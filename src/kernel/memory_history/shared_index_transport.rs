@@ -1,5 +1,5 @@
-//! Pointer index reconstruction. Only selected native leaves enter the existing
-//! memory authority checks; shared arithmetic is walked once per distinct node.
+//! Rebuild shared indices and numeric predicates at a checked frame.
+//! Each selected read keeps its own point, address and access kind.
 use super::*;
 use crate::kernel::{
     KernelTerm, KernelTermNode, KernelType, MachineBinaryOp, MachineOperandView,
@@ -12,11 +12,9 @@ pub(super) fn transport_framed_index(
     after: &ProgramPoint,
     assumptions: Option<(&PureFactContext, bool)>,
 ) -> Option<SharedMachineIntegerTerm> {
-    map_index_operand(
-        value,
-        |leaf| transport_framed_atomic_bitvector(leaf, after, assumptions),
-        |root| transport_framed_machine_root(root, after, assumptions),
-    )
+    map_retained_index(value, |root| {
+        transport_framed_machine_root(root, after, assumptions)
+    })
 }
 
 pub(super) fn transport_framed_machine_root(
@@ -24,19 +22,100 @@ pub(super) fn transport_framed_machine_root(
     after: &ProgramPoint,
     assumptions: Option<(&PureFactContext, bool)>,
 ) -> Option<KernelTerm> {
-    map_root_with_guard(
+    use KernelTermNode as Node;
+    let map = |node: &KernelTerm| transport_framed_machine_root(node, after, assumptions);
+    let guard = |node: &KernelTerm| transport_framed_common_condition(node, after, assumptions);
+    walk_machine_root(
         root,
-        |leaf| transport_framed_atomic_bitvector(leaf, after, assumptions),
+        |node| Some(node.clone()),
         crate::kernel::proof::equality_rewrite::rebuild_transported_machine_node,
         |_| true,
-        |root| transport_framed_index_read(root, after, assumptions),
-        |guard| transport_framed_common_condition(guard, after, assumptions),
+        |node| {
+            if crate::kernel::assumptions::reasoning_interrupted() {
+                return None;
+            }
+            let mapped = match node.node() {
+                Node::Variable(variable) => {
+                    let next = transport_framed_load_variable(*variable, after, assumptions)?;
+                    if next == *variable {
+                        node.clone()
+                    } else {
+                        KernelTerm::variable(node.ty().clone(), next)
+                    }
+                }
+                Node::BoolCast {
+                    destination,
+                    operand,
+                } => {
+                    let updated = guard(operand)?;
+                    if updated == *operand {
+                        node.clone()
+                    } else {
+                        let KernelType::Program(ty) = node.ty() else {
+                            return None;
+                        };
+                        KernelTerm::bool_cast(*destination, updated)
+                            .ok()?
+                            .with_machine_observation_type(MachineIntegerType::from_program_type(
+                                *ty,
+                            )?)
+                    }
+                }
+                Node::FloatRead(read) => {
+                    let format = FloatOperandView::from_shared(node)?.format();
+                    let kind = format.load_kind();
+                    let (point, address) = read.parts();
+                    let (target, unchanged) = framed_atomic_read_target(
+                        point,
+                        address.written().ok()?,
+                        kind,
+                        after,
+                        assumptions,
+                        |target| {
+                            checked_selected_load_equality(
+                                read.written_read(kind),
+                                target.written_read(kind),
+                            )
+                        },
+                    )?;
+                    if unchanged {
+                        let (point, address) = target.parts();
+                        KernelTerm::float_read(format, point.clone(), address.clone())
+                    } else {
+                        node.clone()
+                    }
+                }
+                Node::FloatNegate { .. } | Node::FloatBinary { .. } | Node::FloatConvert { .. } => {
+                    return Some(Visit::Float);
+                }
+                Node::If { .. } if FloatOperandView::from_shared(node).is_some() => {
+                    return Some(Visit::Float);
+                }
+                Node::ObservedArgument(_) | Node::CallArgument(_) | Node::NativeDescriptor(_)
+                    if FloatOperandView::from_shared(node).is_some() =>
+                {
+                    let argument = FloatOperandView::argument_root(node)?;
+                    let next = map(argument)?;
+                    if next == *argument {
+                        node.clone()
+                    } else {
+                        next
+                    }
+                }
+                _ if node.integer_read_form().is_some()
+                    || node.held_written_machine_read().is_some() =>
+                {
+                    transport_framed_index_read(node, after, assumptions)?
+                }
+                _ => return map_index_input(node, map),
+            };
+            Some(Visit::Replace(mapped))
+        },
+        guard,
         &mut HashMap::new(),
     )
 }
 
-/// A selected index read can be imported at either signed reading of its
-/// width without opening its written word.
 fn held_index_read(root: &KernelTerm) -> Option<std::borrow::Cow<'_, WrittenMachineRead>> {
     let read = root.owned_integer_read()?;
     let KernelType::Program(ty) = root.ty() else {
@@ -63,65 +142,40 @@ fn transport_framed_index_read(
     root: &KernelTerm,
     after: &ProgramPoint,
     assumptions: Option<(&PureFactContext, bool)>,
-) -> Result<Option<KernelTerm>, ()> {
-    // A count projection keeps the opaque application across a frame.
-    if matches!(root.node(), KernelTermNode::ApplicationCount(_)) {
-        return Ok(Some(root.clone()));
-    }
+) -> Option<KernelTerm> {
     let KernelType::Program(ty) = root.ty() else {
-        return Ok(None);
+        return None;
     };
-    let Some(format) = MachineIntegerType::from_program_type(*ty) else {
-        return Ok(None);
-    };
-    if let Some(read) = held_index_read(root) {
-        let transported = transport_framed_read(&read, after, assumptions).ok_or(())?;
+    let format = MachineIntegerType::from_program_type(*ty)?;
+    if let Some(read) = root.held_written_machine_read() {
+        let transported = transport_framed_read(&read, after, assumptions)?;
         if transported.borrowed_identity() == read.borrowed_identity() {
-            return Ok(Some(root.clone()));
+            return Some(root.clone());
         }
         let (point, address, kind) = transported.written_read_parts();
-        return Ok(Some(
+        return Some(
             KernelTerm::scalar_read_descriptor(format, point, address, kind)
                 .unwrap_or_else(|| KernelTerm::from_owned_machine_read(format, transported)),
-        ));
+        );
     }
-    if format.format().bits() > 64
-        || !matches!(
-            root.node(),
-            KernelTermNode::MemoryLoad {
-                written_point: true,
-                ..
-            }
-        )
-    {
-        return Ok(None);
-    }
-    let Some((point, address, kind)) = root.borrowed_read_descriptor() else {
-        return Ok(None);
-    };
-    if point.read_version_id().is_none() {
-        return Ok(None);
-    }
+    let (point, address, kind) = root.borrowed_read_descriptor()?;
     let (target, unchanged) =
         framed_atomic_read_target(point, address, kind, after, assumptions, |target| {
-            // The proof witness needs a load identity. Only obtain it when
-            // the cheaper frame checks cannot establish the transport.
             let read = root.held_machine_read().unwrap_or_else(|| {
                 WrittenMachineRead::named(point.clone(), Box::new(address.clone()), kind)
             });
             checked_selected_load_equality(read, target.written_read(kind))
-        })
-        .ok_or(())?;
+        })?;
     if !unchanged {
-        return Ok(Some(root.clone()));
+        return Some(root.clone());
     }
     let (point, address) = target.parts();
-    let address = address.written().map_err(|_| ())?;
-    Ok(Some(
-        KernelTerm::scalar_read_descriptor(format, point, address, kind).unwrap_or_else(|| {
-            KernelTerm::retained_native_machine_operand(format, &target.written_scalar(kind))
-        }),
-    ))
+    Some(
+        KernelTerm::scalar_read_descriptor(format, point, address.written().ok()?, kind)
+            .unwrap_or_else(|| {
+                KernelTerm::from_owned_machine_read(format, target.written_read(kind))
+            }),
+    )
 }
 
 pub(in crate::kernel) fn normalize_exact_index(
@@ -183,7 +237,13 @@ fn map_index_input(
         || matches!(node.node(), KernelTermNode::MachineObservationInput { .. })
         || matches!(
             node.node().written_word_slot(),
-            Some(Slot::Compound(_) | Slot::Produced(_) | Slot::BoolCast(..) | Slot::Float(_))
+            Some(
+                Slot::Compound(_)
+                    | Slot::Produced(_)
+                    | Slot::BoolCast(..)
+                    | Slot::Float(_)
+                    | Slot::Leaf(..)
+            )
         )
     {
         return Some(Visit::Replace(node.map_word_slot_roots(map)?));
@@ -198,6 +258,16 @@ fn normalize_exact_root(root: &KernelTerm, assumptions: &PureFactContext) -> Opt
         crate::kernel::proof::equality_rewrite::rebuild_normalized_machine_node,
         |node| !matches!(node.node(), KernelTermNode::Fold(_)),
         |node| {
+            if matches!(
+                node.node(),
+                KernelTermNode::FloatBinary { .. }
+                    | KernelTermNode::FloatNegate { .. }
+                    | KernelTermNode::FloatConvert { .. }
+            ) || (matches!(node.node(), KernelTermNode::If { .. })
+                && FloatOperandView::from_shared(node).is_some())
+            {
+                return Some(Visit::Float);
+            }
             if let Some(terminal) = normalize_stored_index_read(node) {
                 return Some(Visit::Replace(terminal));
             }
@@ -270,55 +340,6 @@ pub(in crate::kernel) fn index_syntax_equal(
     crate::kernel::shared_machine_syntax_equal(&left, &right)
 }
 
-fn map_index_operand(
-    value: &SharedMachineIntegerTerm,
-    map_leaf: impl FnOnce(&OldMachineTerm) -> Option<OldMachineTerm>,
-    map_root: impl FnOnce(&KernelTerm) -> Option<KernelTerm>,
-) -> Option<SharedMachineIntegerTerm> {
-    match value.shared_operand() {
-        Some(root) => SharedMachineIntegerTerm::from_shared(value.ty(), map_root(root)?),
-        None => Some(SharedMachineIntegerTerm::index(
-            value.ty(),
-            map_leaf(value.retained_written_operand()?)?,
-        )),
-    }
-}
-
-fn map_root_with_guard(
-    root: &KernelTerm,
-    map_leaf: impl Fn(&OldMachineTerm) -> Option<OldMachineTerm>,
-    rebuild: impl Fn(&KernelTerm, &[KernelTerm]) -> Option<KernelTerm>,
-    descend: impl Fn(&KernelTerm) -> bool,
-    map_root: impl Fn(&KernelTerm) -> Result<Option<KernelTerm>, ()>,
-    map_guard: impl Fn(&KernelTerm) -> Option<KernelTerm>,
-    results: &mut HashMap<u64, KernelTerm>,
-) -> Option<KernelTerm> {
-    map_machine_root(
-        root,
-        |node| {
-            let view = MachineOperandView::Shared(node);
-            let leaf = view
-                .literal()
-                .map(std::borrow::Cow::Owned)
-                .or_else(|| view.read_source())?;
-            let next = map_leaf(&leaf)?;
-            let KernelType::Program(ty) = node.ty() else {
-                return None;
-            };
-            Some(node.rewritten_machine_leaf(
-                MachineIntegerType::from_program_type(*ty)?,
-                &leaf,
-                &next,
-            ))
-        },
-        rebuild,
-        descend,
-        map_root,
-        map_guard,
-        results,
-    )
-}
-
 /// Reuse a result only in one substitution scope. A selected root (a read,
 /// match or fold) owns its children, including any binder changes.
 pub(in crate::kernel) fn map_machine_root(
@@ -345,6 +366,7 @@ pub(in crate::kernel) fn map_machine_root(
 
 enum Visit {
     Descend,
+    Float,
     Replace(KernelTerm),
     Follow(KernelTerm),
 }
@@ -360,6 +382,7 @@ fn walk_machine_root(
 ) -> Option<KernelTerm> {
     enum Step {
         Walk(KernelTerm, bool),
+        Float(KernelTerm),
         Resolved(KernelTerm, KernelTerm),
     }
     let mut pending = vec![Step::Walk(root.clone(), false)];
@@ -370,6 +393,26 @@ fn walk_machine_root(
         }
         let (owned, finish) = match step {
             Step::Walk(node, finish) => (node, finish),
+            Step::Float(node) => {
+                let updated = if let KernelTermNode::If {
+                    arguments: [guard, yes, no],
+                } = node.node()
+                {
+                    KernelTerm::conditional(
+                        node.ty().clone(),
+                        [
+                            map_guard(guard)?,
+                            results[&yes.id()].clone(),
+                            results[&no.id()].clone(),
+                        ],
+                        false,
+                    )
+                } else {
+                    node.rebuild_float_operation(|child| results[&child.id()].clone())
+                };
+                results.insert(node.id(), updated);
+                continue;
+            }
             Step::Resolved(source, producer) => {
                 active.remove(&source.id());
                 let KernelType::Program(ty) = source.ty() else {
@@ -403,6 +446,20 @@ fn walk_machine_root(
             }
             match visit(node)? {
                 Visit::Descend => {}
+                Visit::Float => {
+                    let children = match node.node() {
+                        KernelTermNode::If { arguments } => &arguments[1..],
+                        _ => node.children(),
+                    };
+                    pending.push(Step::Float(node.clone()));
+                    pending.extend(
+                        children
+                            .iter()
+                            .rev()
+                            .map(|child| Step::Walk(child.clone(), false)),
+                    );
+                    continue;
+                }
                 Visit::Replace(mapped) => {
                     results.insert(node.id(), mapped);
                     continue;
@@ -761,33 +818,110 @@ mod tests {
         ] {
             let input = SharedMachineIntegerTerm::from_shared(format, root.clone()).unwrap();
             let exports = KernelTermExport::machine_export_count();
-            let targets = [&disjoint, &changed].map(ProgramPoint::starting_at);
-            let outcomes = targets
-                .each_ref()
-                .map(|after| transport_framed_index(&input, after, None).unwrap());
+            let facts = PureFactContext::new();
+            // Without a frame proof both writes can affect this block. The
+            // direct check can rule out just the store past the read.
+            for policy in [None, Some((&facts, true))] {
+                for (target, moves) in [(&disjoint, policy.is_some()), (&changed, false)] {
+                    let after = ProgramPoint::starting_at(target);
+                    let output = transport_framed_index(&input, &after, policy).unwrap();
+                    let mapped = output.shared_operand().unwrap();
+                    assert!(!mapped.has_cached_machine_leaf());
+                    let (actual_point, actual_address, actual_kind) =
+                        output.operand_view().written_read_parts().unwrap();
+                    let expected = if moves {
+                        let selected = after
+                            .point_for_read(&pointer, kind)
+                            .unwrap_or_else(|| after.for_exact_read());
+                        assert!(selected.written_read_key() != point.written_read_key());
+                        selected
+                    } else {
+                        assert_eq!(output, input);
+                        point.clone()
+                    };
+                    assert!(
+                        actual_point.written_read_key() == expected.written_read_key(),
+                        "direct = {}, moves = {moves}",
+                        policy.is_some()
+                    );
+                    assert_eq!((actual_address, actual_kind), (&pointer, kind));
+                }
+            }
             assert_eq!(KernelTermExport::machine_export_count(), exports);
             assert!(!root.has_cached_machine_leaf());
-            if let Some(crate::kernel::IntegerReadForm::Slot(_, word)) = root.integer_read_form() {
+            if let Some(IntegerReadForm::Slot(_, word)) = root.integer_read_form() {
                 assert!(word.get().is_none());
-            }
-            assert_eq!(outcomes[1], input);
-            for (output, after) in outcomes.into_iter().zip(targets) {
-                let mapped = output.shared_operand().unwrap();
-                assert!(!mapped.has_cached_machine_leaf());
-                let (actual_point, actual_address, actual_kind) =
-                    output.operand_view().written_read_parts().unwrap();
-                let native = KernelMemoryRead::at(point.clone(), &pointer).written_scalar(kind);
-                let expected = transport_framed_atomic_bitvector(&native, &after, None).unwrap();
-                let (expected_point, expected_address, expected_kind) =
-                    MachineOperandView::Old(&expected)
-                        .written_read_parts()
-                        .unwrap();
-                assert!(actual_point.written_read_key() == expected_point.written_read_key());
-                assert_eq!(actual_address, expected_address);
-                assert_eq!(actual_kind, expected_kind);
             }
         }
     }
+
+    #[test]
+    fn framed_float_and_call_operands_move_only_across_disjoint_writes() {
+        use crate::kernel::{KernelFloatType, WrittenWordSlot as Slot};
+        let _session = VerificationSession::enter();
+        let cell = Address::new("frame-input".into(), AddressOffset::constant(0));
+        let before = SymbolicMemory::new().with_block("frame-input", 16);
+        let at = ProgramPoint::starting_at(&before).for_exact_read();
+        let source = KernelMemoryRead::at(at.clone(), &cell);
+        let format = MachineIntegerType::Int32;
+        let kind = LoadKind::Int32;
+        let call = KernelTerm::written_word_call(
+            format,
+            "read_slot".into(),
+            [
+                Slot::Read(source.written_read(kind), Default::default()),
+                Slot::rewritten_argument(KernelTerm::int32_literal(8)).unwrap(),
+            ],
+        );
+        let width = KernelFloatType::Float32;
+        let float = |point| {
+            KernelTerm::float_negate(
+                width,
+                KernelTerm::float_read(width, point, cell.shared().clone()),
+            )
+            .unwrap()
+        };
+        let negate = float(at.clone());
+        let exports = KernelTermExport::machine_export_count();
+        let facts = PureFactContext::new();
+        for policy in [None, Some((&facts, true))] {
+            for bytes in [0, 8] {
+                let after = before.clone().store(
+                    cell.offset_by_bytes(bytes),
+                    crate::kernel::test_terms::int32_literal_value(2),
+                );
+                let end = ProgramPoint::starting_at(&after);
+                let expected = |kind| {
+                    if bytes == 0 || policy.is_none() {
+                        at.clone()
+                    } else {
+                        end.point_for_read(&cell, kind)
+                            .unwrap_or_else(|| end.clone().for_exact_read())
+                    }
+                };
+                let output = transport_framed_machine_root(&call, &end, policy).unwrap();
+                let (name, arguments) = output.node().written_word_slots().unwrap();
+                assert_eq!(name, "read_slot");
+                let (point, address, selected) = arguments[0].written_read_point().unwrap();
+                assert!(
+                    point.written_read_key() == expected(kind).written_read_key(),
+                    "direct = {}, bytes = {bytes}",
+                    policy.is_some()
+                );
+                assert_eq!((address, selected), (cell.clone(), kind));
+                assert_eq!(
+                    arguments[1].written_leaf(),
+                    call.node().written_word_slots().unwrap().1[1].written_leaf()
+                );
+                assert!(!output.node().written_call_has_native_output());
+                let result = transport_framed_machine_root(&negate, &end, policy).unwrap();
+                assert_eq!(result, float(expected(LoadKind::Float32)));
+            }
+        }
+        assert!(!call.node().written_call_has_native_output());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
     #[test]
     fn scaled_unsized_pure_call_keeps_its_written_read_cold() {
         let _session = VerificationSession::enter();
@@ -812,6 +946,9 @@ mod tests {
             let exports = KernelTermExport::machine_export_count();
             let normalized = normalize_exact_index(&value, &PureFactContext::new()).unwrap();
             assert_eq!(normalized.written_root(), Some(&root));
+            assert!(!root.node().written_call_has_native_output());
+            let framed = transport_framed_index(&value, &point, None).unwrap();
+            assert_eq!(framed.written_root(), Some(&root));
             assert!(!root.node().written_call_has_native_output());
             let wide = (format != MachineIntegerType::Int32)
                 .then_some(format == MachineIntegerType::UInt64);
@@ -903,19 +1040,36 @@ mod tests {
     // expected value supplied by the fixture below.
     fn build_operator(
         term: &OldMachineTerm,
+        raw32: bool,
         child: impl Fn(&OldMachineTerm) -> OldMachineTerm,
     ) -> OldMachineTerm {
         if let Some((op, a, b)) = term.as_binary() {
-            op.build(child(a), child(b))
+            if raw32 && op.is_bitvector32() {
+                op.build_raw(child(a), child(b))
+            } else {
+                op.build(child(a), child(b))
+            }
         } else if let Some((op, value)) = term.as_unary() {
-            op.build(child(value))
+            if raw32 && op.is_bitvector32() {
+                op.build_raw(child(value))
+            } else {
+                op.build(child(value))
+            }
         } else {
             term.clone()
         }
     }
 
     fn smart_result(term: &OldMachineTerm) -> OldMachineTerm {
-        build_operator(term, |child| build_operator(child, Clone::clone))
+        build_operator(term, false, |child| {
+            build_operator(child, false, Clone::clone)
+        })
+    }
+
+    fn framed_result(term: &OldMachineTerm) -> OldMachineTerm {
+        build_operator(term, true, |child| {
+            build_operator(child, true, Clone::clone)
+        })
     }
 
     fn normalization_parity(
@@ -1013,11 +1167,12 @@ mod tests {
         }
     }
 
-    fn parity(
+    fn check_transport(
         ty: MachineIntegerType,
         term: &OldMachineTerm,
         after: &SymbolicMemory,
         facts: Option<(&PureFactContext, bool)>,
+        expected: Option<OldMachineTerm>,
     ) {
         let value = retained(ty, term);
         let before = KernelTermExport::machine_export_count();
@@ -1029,11 +1184,6 @@ mod tests {
         assert_eq!(before, KernelTermExport::machine_export_count());
         // Deref on the old offset path read the structural operand, including
         // registered names already imported as read descriptors.
-        let expected = transport_framed_atomic_bitvector(
-            value.structural_value(),
-            &crate::kernel::ProgramPoint::of_memory(after),
-            facts,
-        );
         assert_eq!(result.is_some(), expected.is_some(), "{term:?}");
         if let (Some(result), Some(expected)) = (result, expected) {
             assert_eq!(
@@ -1125,7 +1275,7 @@ mod tests {
                     for b in std::iter::once(&x).chain(constants.iter()) {
                         let term = OldMachineTerm::written_binary(ty, op, a.clone(), b.clone());
                         normalization_parity(ty, &term, &PureFactContext::new());
-                        parity(ty, &term, &after, None);
+                        check_transport(ty, &term, &after, None, Some(framed_result(&term)));
                     }
                 }
             }
@@ -1166,7 +1316,13 @@ mod tests {
                 );
                 for input in [term, product] {
                     normalization_parity(destination, &input, &PureFactContext::new());
-                    parity(destination, &input, &after, None);
+                    check_transport(
+                        destination,
+                        &input,
+                        &after,
+                        None,
+                        Some(framed_result(&input)),
+                    );
                 }
             }
         }
@@ -1214,7 +1370,17 @@ mod tests {
                     OldMachineTerm::constant(14),
                     &facts,
                 );
-                parity(MachineIntegerType::Int32, &term, &after, policy);
+                let read = WrittenMachineRead::from_word(load.clone()).unwrap();
+                let next = transport_framed_read(&read, &ProgramPoint::of_memory(&after), policy)
+                    .unwrap()
+                    .into_word();
+                check_transport(
+                    MachineIntegerType::Int32,
+                    &term,
+                    &after,
+                    policy,
+                    Some(OldMachineTerm::add(next.clone(), next)),
+                );
             }
         }
         let unchanged = transport_framed_index(
@@ -1245,11 +1411,19 @@ mod tests {
         );
         let facts = PureFactContext::new();
         normalization_parity(MachineIntegerType::Int32, &term, &facts);
-        parity(
+        let policy = Some((&facts, true));
+        let next =
+            transport_framed_load_variable(variable, &ProgramPoint::of_memory(&after), policy)
+                .unwrap();
+        check_transport(
             MachineIntegerType::Int32,
             &term,
             &after,
-            Some((&facts, true)),
+            policy,
+            Some(OldMachineTerm::add(
+                OldMachineTerm::var(next),
+                OldMachineTerm::var(next),
+            )),
         );
     }
 
@@ -1263,10 +1437,11 @@ mod tests {
         };
         let term = OldMachineTerm::add(term, OldMachineTerm::var(Variable(1018902)));
         normalization_parity(MachineIntegerType::Int32, &term, &PureFactContext::new());
-        parity(
+        check_transport(
             MachineIntegerType::Int32,
             &term,
             &SymbolicMemory::new(),
+            None,
             None,
         );
         assert!(
@@ -1341,9 +1516,7 @@ mod tests {
                     retained(ty, &expected).structural_value(),
                     "{term:?}"
                 );
-                let expected =
-                    transport_framed_atomic_bitvector(value.structural_value(), &point, None)
-                        .unwrap();
+                let expected = framed_result(term);
                 let expected = retained(ty, &expected);
                 assert_eq!(
                     transported.structural_value(),

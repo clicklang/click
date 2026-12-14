@@ -3630,8 +3630,8 @@ impl<'a> OriginsUnchanged<'a> {
                 ))
                 || left_pointer == right_pointer
                     && crate::kernel::explicit_atomic_equality_from_memory_derivations(
-                        &left_load.written_scalar(left_kind),
-                        &right_load.written_scalar(right_kind),
+                        &left_load.written_read(left_kind),
+                        &right_load.written_read(right_kind),
                         self.assumptions,
                     ))
     }

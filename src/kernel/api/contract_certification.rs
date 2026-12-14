@@ -3391,19 +3391,7 @@ fn names_of_one_cell_framed(
     }
     let prove = |left: &crate::kernel::WrittenMachineRead,
                  right: &crate::kernel::WrittenMachineRead| {
-        if let (Some(left), Some(right)) = (left.integer_operand(), right.integer_operand()) {
-            crate::kernel::memory_history::explicit_atomic_equality_from_memory_derivations_views(
-                Operand::Shared(&left),
-                Operand::Shared(&right),
-                assumptions,
-            )
-        } else {
-            crate::kernel::explicit_atomic_equality_from_memory_derivations(
-                &left.clone().into_word(),
-                &right.clone().into_word(),
-                assumptions,
-            )
-        }
+        crate::kernel::explicit_atomic_equality_from_memory_derivations(left, right, assumptions)
     };
     if left_pointer == right_pointer {
         return prove(&left, &right);

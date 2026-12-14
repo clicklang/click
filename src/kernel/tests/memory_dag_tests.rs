@@ -104,24 +104,21 @@ fn checked_call_event_equality_requires_one_proof_owned_event_and_exact_query() 
     let right_memory = crate::kernel::intern_memory_ref(&right);
     let event = crate::kernel::proof::CheckedCallEvent::new(left_memory.clone());
     let events = crate::kernel::proof::CheckedCallEvents::containing_for_test(&event);
-    let left_load = int32_read(left_point.clone(), loaded.clone());
-    let right_load = int32_read(right_point.clone(), loaded.clone());
+    let read = |point, cell: &Address| {
+        crate::kernel::KernelMemoryRead::at(point, cell).written_read(LoadKind::Int32)
+    };
+    let left_load = read(left_point.clone(), &loaded);
+    let right_load = read(right_point.clone(), &loaded);
     {
         let _scope = CheckedCallEventScope::start(&events);
         assert!(
-            !checked_call_event_load_equality_for_test(
-                &old_word(&left_load),
-                &old_word(&right_load)
-            ),
+            !checked_call_event_load_equality_for_test(&left_load, &right_load),
             "a read-only scope cannot adopt a structurally matching recomputed view",
         );
     }
     let _scope = CheckedCallEventScope::start_registering_views(&events);
     let capture = CheckedLoadEqualityCapture::start_with_call_events(&events);
-    assert!(checked_atomic_load_equality(
-        &old_word(&left_load),
-        &old_word(&right_load),
-    ));
+    assert!(checked_selected_load_equality(left_load, right_load));
     let equalities = capture.finish();
     let [equality] = equalities.as_slice() else {
         panic!("expected one retained equality, got {equalities:?}");
@@ -140,8 +137,8 @@ fn checked_call_event_equality_requires_one_proof_owned_event_and_exact_query() 
     let retargeted = arc_pointer(4);
     assert!(
         !equality.checks_retargeted_for_test(
-            old_word(&int32_read(left_point.clone(), retargeted.clone())),
-            old_word(&int32_read(right_point.clone(), retargeted)),
+            read(left_point, &retargeted),
+            read(right_point, &retargeted),
             &assumptions,
             &events,
         ),
@@ -165,16 +162,15 @@ fn nested_checked_load_equality_captures_keep_evidence_with_the_inner_owner() {
     };
     let written = store(&entry, pointer.clone(), 5);
     let later = store(&written, arc_pointer(8), 6);
-    let read =
-        |state: &crate::kernel::ExecutionState| int32_read(state.program_point(), pointer.clone());
+    let read = |state: &crate::kernel::ExecutionState| {
+        crate::kernel::KernelMemoryRead::at(state.program_point(), &pointer)
+            .written_read(LoadKind::Int32)
+    };
     let assumptions = PureFactContext::new();
 
     let outer = CheckedLoadEqualityCapture::start();
     let inner = CheckedLoadEqualityCapture::start();
-    assert!(checked_atomic_load_equality(
-        &old_word(&read(&written)),
-        &old_word(&read(&later))
-    ));
+    assert!(checked_selected_load_equality(read(&written), read(&later)));
     let inner_equalities = inner.finish();
     let outer_equalities = outer.finish();
 
@@ -2000,8 +1996,8 @@ fn kept_constant_offset_fields_have_checkable_call_havoc_evidence() {
             .with_call_memory_havoc(Variable(977_006), &ranges, &assumptions, None);
     assert!(
         with_extended_dag_bridging(|| atomic_memory_load_equality_evidence(
-            &old_word(&load(&without_kept)),
-            &old_word(&load(&base))
+            view(&load(&without_kept)),
+            view(&load(&base))
         ))
         .is_none()
     );
@@ -2011,8 +2007,8 @@ fn kept_constant_offset_fields_have_checkable_call_havoc_evidence() {
     );
     assert!(
         with_extended_dag_bridging(|| atomic_memory_load_equality_evidence(
-            &old_word(&load(&overwritten)),
-            &old_word(&load(&base))
+            view(&load(&overwritten)),
+            view(&load(&base))
         ))
         .is_none()
     );
@@ -2578,18 +2574,14 @@ fn equal_object_origins_frame_neighbor_fields_without_equating_index_atoms() {
             .store(right, ProgramValue::uint64_literal(0)),
     );
     let load = |memory: &SharedMemory, pointer: &Address| {
-        OldMachineTerm::read_named(
-            ProgramPoint::at(memory),
-            Box::new(pointer.clone()),
-            LoadKind::Bits64,
-        )
+        read_word(ProgramPoint::at(memory), pointer.clone(), LoadKind::Bits64)
     };
     let overlapping = left.offset_by_bytes(4);
     assert!(
         with_extended_dag_bridging(|| {
             atomic_memory_load_equality_evidence(
-                &load(&after, &overlapping),
-                &load(&before, &overlapping),
+                view(&load(&after, &overlapping)),
+                view(&load(&before, &overlapping)),
             )
         })
         .is_none(),

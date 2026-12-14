@@ -7728,17 +7728,14 @@ pub(crate) mod duplicate_read_names {
         };
         let stored = version.memory().known_value(pointer);
         let read = |memory: &SharedMemory| {
-            crate::kernel::OldMachineTerm::read_named(
-                ProgramPoint::at(memory),
-                pointer.clone(),
-                kind,
-            )
+            crate::kernel::KernelMemoryRead::at(ProgramPoint::at(memory), pointer)
+                .written_read(kind)
         };
         let duplicate = earlier.iter().any(|earlier| {
             !(stored.is_some() && earlier.memory().known_value(pointer) == stored)
-                && crate::kernel::memory_history::checked_atomic_load_equality(
-                    &read(earlier),
-                    &read(version),
+                && crate::kernel::memory_history::checked_selected_load_equality(
+                    read(earlier),
+                    read(version),
                 )
         });
         CENSUS.with(|census| {

@@ -7173,10 +7173,10 @@ pub(super) fn collect_loop_effect_check_obligations(
                 || !explicit_atomic_equality_from_memory_derivations(
                     &before_state
                         .program_point()
-                        .symbolic_scalar_read(pointer, kind),
+                        .symbolic_scalar_read_descriptor(pointer, kind),
                     &after_state
                         .program_point()
-                        .symbolic_scalar_read(pointer, kind),
+                        .symbolic_scalar_read_descriptor(pointer, kind),
                     &effective_assumptions,
                 )
         })

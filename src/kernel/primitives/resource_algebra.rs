@@ -12372,9 +12372,11 @@ fn range_endpoint_views_equal(
         }
         let bridged = match (left.read(), right.read()) {
             (Some((_, lp, lk)), Some((_, rp, rk))) if lp == rp && lk == rk => {
-                let a = left.read_source().expect("selected read");
-                let b = right.read_source().expect("selected read");
-                crate::kernel::explicit_atomic_equality_from_memory_derivations(&a, &b, assumptions)
+                crate::kernel::explicit_atomic_equality_from_memory_derivations_views(
+                    left,
+                    right,
+                    assumptions,
+                )
             }
             _ => false,
         };

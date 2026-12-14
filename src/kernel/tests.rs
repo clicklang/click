@@ -9,22 +9,16 @@ fn checked_memory_load_equality(
     right: &SymbolicMemory,
     pointer: &Address,
 ) -> bool {
-    checked_atomic_load_equality(
-        &OldMachineTerm::read_named(
-            ProgramPoint::at(&(intern_memory_ref(left))),
-            Box::new(pointer.clone()),
-            crate::kernel::LoadKind::Int32,
-        ),
-        &OldMachineTerm::read_named(
-            ProgramPoint::at(&(intern_memory_ref(right))),
-            Box::new(pointer.clone()),
-            crate::kernel::LoadKind::Int32,
-        ),
-    )
+    let read = |memory| {
+        crate::kernel::KernelMemoryRead::at(
+            ProgramPoint::at(&crate::kernel::intern_memory_ref(memory)),
+            pointer,
+        )
+        .written_read(LoadKind::Int32)
+    };
+    crate::kernel::memory_history::checked_selected_load_equality(read(left), read(right))
 }
 
-/// A program read the facts do not show initialized evaluates to its value
-/// and owes a `MemoryReadDefined` obligation instead of failing.
 pub(in crate::kernel) fn owes_initialized_read(path: &ExpressionPath) -> bool {
     matches!(path.outcome, ExpressionOutcome::Value(_)) && owes_read_definedness(&path.obligations)
 }
