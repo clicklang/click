@@ -89,15 +89,21 @@ impl KernelTerm {
 
     /// Preserve this producer's typed root through a still-native field.
     pub(crate) fn retained_machine_leaf(&self) -> Option<OldMachineTerm> {
+        Some(self.written_operand_leaf()?.word())
+    }
+
+    /// An argument slot holds a leaf directly, including its original
+    /// literal carrier or a variable with no written width.
+    pub(super) fn written_operand_leaf(&self) -> Option<WrittenOperandLeaf> {
         match self.node() {
-            KernelTermNode::MachineLiteral(_) => Some(OldMachineTerm::RetainedLiteral(
-                SharedMachineLeaf(self.clone()),
-            )),
+            KernelTermNode::MachineLiteral(_) => {
+                Some(WrittenOperandLeaf::Literal(SharedMachineLeaf(self.clone())))
+            }
             KernelTermNode::ThreadHandle(_) => {
-                Some(OldMachineTerm::SharedLeaf(SharedMachineLeaf(self.clone())))
+                Some(WrittenOperandLeaf::Shared(SharedMachineLeaf(self.clone())))
             }
             KernelTermNode::Variable(_) if self.is_machine_variable() => Some(
-                OldMachineTerm::RetainedVariable(RetainedMachineVariable(self.clone())),
+                WrittenOperandLeaf::Variable(RetainedMachineVariable(self.clone())),
             ),
             _ => None,
         }

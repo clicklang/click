@@ -2812,14 +2812,29 @@ impl KernelTerm {
     }
 
     pub(in crate::kernel) fn owned_imported_scalar(ty: ProgramType, value: OldMachineTerm) -> Self {
+        Self::exact_scalar_input(ty, WrittenWordInput::new(value))
+    }
+
+    /// Keep an unrecognized floating signature opaque when a substitution
+    /// changes its argument slots. Rebuilding it cannot change its signature.
+    pub(in crate::kernel) fn opaque_float_call(
+        format: KernelFloatType,
+        name: String,
+        arguments: Vec<WrittenWordSlot>,
+    ) -> Self {
+        Self::exact_scalar_input(
+            format.program_type(),
+            WrittenWordInput::from_call(name, arguments),
+        )
+    }
+
+    fn exact_scalar_input(ty: ProgramType, input: WrittenWordInput) -> Self {
         Self::intern(
             KernelType::Program(ty),
             KernelTermNode::ImportedScalar(KernelImportedScalar {
                 carrier: ty,
                 machine_key: None,
-                source: ImportedScalarSource::Exact(Arc::new(ExactWordInput::new(
-                    WrittenWordInput::new(value),
-                ))),
+                source: ImportedScalarSource::Exact(Arc::new(ExactWordInput::new(input))),
             }),
         )
     }

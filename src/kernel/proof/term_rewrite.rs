@@ -10258,9 +10258,24 @@ impl<'a> TermRewrite<'a> {
                             mapped.insert(term.id(), value);
                             continue;
                         }
+                        KernelTermNode::ImportedScalar(_)
+                            if let Some((name, slots)) = term.node().written_word_slots()
+                                && self.can_replay_written_call() =>
+                        {
+                            let Some(value) =
+                                self.replay_written_call(term, name, slots, |name, arguments| {
+                                    KernelTerm::opaque_float_call(format, name, arguments)
+                                })
+                            else {
+                                self.unsupported_integer_scope = true;
+                                return root;
+                            };
+                            mapped.insert(term.id(), value);
+                            continue;
+                        }
                         KernelTermNode::ImportedScalar(input) => {
-                            // TODO(M5-delete): raw inputs with unrecognized signatures
-                            // still carry their original payload for exact refusals.
+                            // TODO(M5-delete): exact compound matching and non-call
+                            // inputs still need their original payload for refusal.
                             let source = input.value();
                             let rewritten = self.bits(source);
                             if self.checked_work_exhausted() {
@@ -14318,6 +14333,44 @@ mod tests {
             assert_eq!(crate::omt_census::bits_conversion_count(), before);
             assert_eq!(KernelTermExport::float_export_count(), exports);
         }
+    }
+
+    #[test]
+    fn opaque_float_calls_rewrite_arguments_without_acquiring_a_conversion() {
+        let _session = VerificationSession::enter();
+        let format = KernelFloatType::Float32;
+        let [from, to] = [1_007_612, 1_007_613]
+            .map(|id| KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(id)));
+        // Recognized name, wrong destination. Substitution preserves the
+        // refusal even when the argument itself is a valid int32.
+        let name = "c_int32_to_float64";
+        let root = KernelTerm::opaque_float_call(
+            format,
+            name.into(),
+            vec![WrittenWordSlot::rewritten_argument(from.clone()).unwrap()],
+        );
+        let exports = KernelTermExport::machine_export_count();
+        let mut rewrite = TermRewrite::for_bits_checked(&from, &to);
+        let result = rewrite.float_root(FloatOperandView::Shared(&root));
+        assert_eq!(rewrite.refusal(), None);
+        assert!(rewrite.replaced_anything());
+        for (call, variable) in [(&root, &from), (&result, &to)] {
+            assert_eq!(call.ty(), &KernelType::Program(ProgramType::Float32));
+            assert!(matches!(call.node(), KernelTermNode::ImportedScalar(_)));
+            let (signature, [WrittenWordSlot::Leaf(leaf, output)]) =
+                call.node().written_word_slots().unwrap()
+            else {
+                panic!("one opaque argument")
+            };
+            assert_eq!(signature, name);
+            assert_eq!(
+                leaf.argument().1.variable(),
+                MachineOperandView::Shared(variable).variable()
+            );
+            assert!(output.get().is_none());
+            assert!(!call.node().written_call_has_native_output());
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]

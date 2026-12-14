@@ -437,15 +437,38 @@ impl TermRewrite<'_> {
                     KernelTerm::application_count(&self.rewrite_application(&count.application)?)
                         .with_machine_observation_type(format)
                 }
-                node if let Some(WrittenWordSlot::Count(application, _)) =
-                    node.written_word_slot() =>
+                node if let Some(
+                    slot @ (WrittenWordSlot::Leaf(..)
+                    | WrittenWordSlot::Count(..)
+                    | WrittenWordSlot::Read(..)
+                    | WrittenWordSlot::Address(..)
+                    | WrittenWordSlot::IntegerConversion(..)
+                    | WrittenWordSlot::BoolCast(..)
+                    | WrittenWordSlot::Binary(..)
+                    | WrittenWordSlot::MixedCall(..)
+                    | WrittenWordSlot::Produced(..)),
+                ) = match node {
+                    KernelTermNode::MachineObservationInput { observation, .. } => {
+                        observation.written_slot()
+                    }
+                    KernelTermNode::WrittenMachine(_) => node.written_word_slot(),
+                    _ => None,
+                } =>
                 {
-                    let rewritten = self.rewrite_application(application)?;
-                    if rewritten.payload_id() == application.payload_id() {
+                    // Opening a retained 128-bit read for storage returns the
+                    // slot itself. Traverse its descriptor and keep the exact
+                    // selected read (including its point) on an unchanged walk.
+                    let producer = match slot {
+                        WrittenWordSlot::Read(read, _) => read.producer(format),
+                        _ => slot.opened(format),
+                    };
+                    let rewritten = self
+                        .shared_machine_operand(&producer)?
+                        .with_machine_observation_type(format);
+                    if producer == rewritten {
                         term.clone()
                     } else {
-                        KernelTerm::application_count(&rewritten)
-                            .with_machine_observation_type(format)
+                        rewritten
                     }
                 }
                 KernelTermNode::MachineObservationInput { observation, .. }
@@ -477,7 +500,9 @@ impl TermRewrite<'_> {
                 } && self.can_replay_written_call()
                     && !is_written_float_conversion(name, slots.len()) =>
                 {
-                    self.replay_written_call(&term, format, name, slots)?
+                    self.replay_written_call(&term, name, slots, |name, arguments| {
+                        KernelTerm::written_word_call(format, name, arguments)
+                    })?
                 }
                 KernelTermNode::MachineObservationInput { .. }
                 | KernelTermNode::WrittenMachine(_) => {
@@ -646,7 +671,7 @@ impl TermRewrite<'_> {
         get(root)
     }
 
-    fn can_replay_written_call(&self) -> bool {
+    pub(super) fn can_replay_written_call(&self) -> bool {
         // Exact compound sources have to be matched before descending into
         // any argument. A variable source cannot be the call itself.
         self.bitvector.is_none_or(|(source, _)| {
@@ -656,12 +681,12 @@ impl TermRewrite<'_> {
         })
     }
 
-    fn replay_written_call(
+    pub(super) fn replay_written_call(
         &mut self,
         term: &KernelTerm,
-        format: MachineIntegerType,
         name: &str,
         slots: &[WrittenWordSlot],
+        rebuild: impl FnOnce(String, Vec<WrittenWordSlot>) -> KernelTerm,
     ) -> Option<KernelTerm> {
         if !self.source_variables_reserved {
             let mut variables = self.new_carrier_variables();
@@ -695,35 +720,47 @@ impl TermRewrite<'_> {
                         continue;
                     }
                 }
-                let output = match input {
-                    WrittenWordSlot::Produced(producer) => {
-                        let MachineOperandView::Shared(root) = producer.operand_view() else {
-                            let written = producer.old_form();
-                            let output = self.bits(written);
-                            changed |= &output != written;
-                            outputs.push(
-                                StoredMachineTerm::from_root(
-                                    KernelTerm::owned_written_machine_operand(
-                                        producer.format(),
-                                        output,
-                                    ),
-                                )?
-                                .into(),
-                            );
-                            continue;
+                // An unsized call never lends its result width to an argument.
+                let root = match input {
+                    WrittenWordSlot::Leaf(leaf, _) => {
+                        let (_, MachineOperandView::Shared(root)) = leaf.argument() else {
+                            unreachable!("a retained leaf owns its root")
                         };
-                        let rewritten = self.shared_machine_operand(root)?;
-                        changed |= rewritten.id() != root.id();
-                        StoredMachineTerm::from_root(rewritten)?.into()
+                        root.clone()
                     }
+                    WrittenWordSlot::Read(read, _)
+                        if let Some(format) =
+                            read.written_read_parts().2.written_integer_format() =>
+                    {
+                        read.producer(format)
+                    }
+                    WrittenWordSlot::IntegerConversion(_, format, _)
+                    | WrittenWordSlot::BoolCast(format, _, _) => input.opened(*format),
+                    WrittenWordSlot::Count(..) | WrittenWordSlot::Address(..) => {
+                        input.opened(MachineIntegerType::UInt64)
+                    }
+                    WrittenWordSlot::Produced(producer) => producer.operand_root().clone(),
                     _ => {
                         let written = input.written();
                         let output = self.bits(written);
                         changed |= &output != written;
-                        output.into()
+                        outputs.push(output.into());
+                        continue;
                     }
                 };
-                outputs.push(output);
+                let rewritten = self.shared_machine_operand(&root)?;
+                changed |= rewritten != root;
+                // If a sibling changes, the unchanged read or boxed value
+                // still selects its own producer, including its payload.
+                outputs.push(match input {
+                    WrittenWordSlot::Read(read, _) if rewritten == root => {
+                        WrittenWordSlot::Read(read.clone(), Default::default())
+                    }
+                    WrittenWordSlot::Produced(producer) if rewritten == root => {
+                        producer.clone().into()
+                    }
+                    _ => WrittenWordSlot::rewritten_argument(rewritten)?,
+                });
                 continue;
             }
             let (name, _, outputs) = calls.pop().expect("finished written call");
@@ -732,7 +769,7 @@ impl TermRewrite<'_> {
                 continue;
             }
             return Some(if changed {
-                KernelTerm::written_word_call(format, name.into(), outputs)
+                rebuild(name.into(), outputs)
             } else {
                 term.clone()
             });
@@ -2452,6 +2489,22 @@ mod tests {
         assert!(rewrite.integer_observation(&index).is_err());
         assert_eq!(rewrite.refusal(), Some(RewriteRefusal::UnsupportedScope));
 
+        // An unrecognized floating signature cannot absorb a failed
+        // substitution into its integer conversion argument.
+        let call = KernelTerm::opaque_float_call(
+            KernelFloatType::Float32,
+            "opaque_float".into(),
+            vec![WrittenWordSlot::IntegerConversion(
+                from.clone(),
+                format,
+                Default::default(),
+            )],
+        );
+        let mut rewrite = TermRewrite::for_integer_exact(&from, &to);
+        assert_eq!(rewrite.float_root(FloatOperandView::Shared(&call)), call);
+        assert_eq!(rewrite.refusal(), Some(RewriteRefusal::UnsupportedScope));
+        assert!(!call.node().written_call_has_native_output());
+
         let endpoint = SharedIntegerRangeEndpoint::from_shared(
             KernelTerm::integer_to_machine(
                 MachineIntegerType::Int32,
@@ -2514,6 +2567,21 @@ mod call_tests {
         assert!(!result.node().written_call_has_native_output());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
 
+        for call in [&root, &result] {
+            let Some((_, MachineCallWords::Written([WrittenWordSlot::Call(nested)]))) =
+                MachineOperandView::Shared(call).word_call()
+            else {
+                panic!("nested call");
+            };
+            assert!(!nested.has_native_output());
+            for slot in nested.parts().1 {
+                let WrittenWordSlot::Leaf(_, cache) = slot else {
+                    panic!("untyped variable");
+                };
+                assert!(cache.get().is_none());
+            }
+        }
+
         let (name, slots) = MachineOperandView::Shared(&result).word_call().unwrap();
         assert_eq!(name, "outer");
         let (format, name, children) = slots.nested_call(0).unwrap();
@@ -2527,6 +2595,132 @@ mod call_tests {
             sibling.written_variable()
         );
         assert_eq!(KernelTermExport::machine(&result).unwrap(), written(to));
+    }
+
+    #[test]
+    fn unsized_call_keeps_conversion_destinations_and_selected_count_when_a_sibling_changes() {
+        let _session = VerificationSession::enter();
+        use crate::kernel::test_terms::{int32_literal, int32_variable};
+        use MachineIntegerType as T;
+        let from = int32_variable(996840);
+        let to = int32_literal(13);
+        let application = SharedPureApplication::intern_fixture("other_count".into(), vec![]);
+        let guard = StoredConditionTerm::variable(Variable(996841));
+        let value = SharedIntegerTerm::from_root(KernelTerm::variable(
+            KernelType::Integer,
+            Variable(996842),
+        ));
+        let root = KernelTerm::written_word_call(
+            T::Int32,
+            "with_conversions".into(),
+            [
+                WrittenWordSlot::rewritten_argument(from.clone()).unwrap(),
+                WrittenWordSlot::BoolCast(T::UInt8, guard.clone(), Default::default()),
+                WrittenWordSlot::IntegerConversion(value.clone(), T::Int64, Default::default()),
+                WrittenWordSlot::Count(application.clone(), Default::default()),
+            ],
+        );
+        let before = KernelTermExport::machine_export_count();
+        let mut rewrite = TermRewrite::for_bits_checked(&from, &to);
+        let rewritten = rewrite.shared_machine_operand(&root).unwrap();
+        assert_eq!(rewrite.refusal(), None);
+        assert_ne!(rewritten, root);
+        for call in [&root, &rewritten] {
+            let Some((
+                "with_conversions",
+                [
+                    _,
+                    WrittenWordSlot::BoolCast(T::UInt8, condition, b),
+                    WrittenWordSlot::IntegerConversion(integer, T::Int64, i),
+                    WrittenWordSlot::Count(count, c),
+                ],
+            )) = call.node().written_word_slots()
+            else {
+                panic!("typed conversion arguments")
+            };
+            assert_eq!(condition, &guard);
+            assert_eq!(integer, &value);
+            assert_eq!(count.payload_id(), application.payload_id());
+            assert!(b.get().is_none() && i.get().is_none() && c.get().is_none());
+            assert!(!call.node().written_call_has_native_output());
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), before);
+    }
+
+    #[test]
+    fn selected_read_slots_keep_their_point_and_stay_cold_on_a_noop() {
+        let _session = VerificationSession::enter();
+        let point = ProgramPoint::starting_at(&SymbolicMemory::new()).for_exact_read();
+        let address = Address::symbolic(Variable(996838));
+        let source = crate::kernel::test_terms::int32_variable(996839);
+        let replacement = crate::kernel::test_terms::int32_literal(47);
+        let exports = KernelTermExport::machine_export_count();
+        for (format, kind) in [
+            (MachineIntegerType::Int32, LoadKind::UInt32),
+            (MachineIntegerType::UInt128, LoadKind::UInt128),
+        ] {
+            let read = KernelMemoryRead::at(point.clone(), &address).written_read(kind);
+            let root = KernelTerm::from_owned_machine_read(format, read);
+            let mut rewrite = TermRewrite::for_bits_checked(&source, &replacement);
+            let result = rewrite.shared_machine_operand(&root).unwrap();
+            assert_eq!(result, root);
+            assert_eq!(rewrite.refusal(), None);
+            let Some(WrittenWordSlot::Read(read, cached)) = result.node().written_word_slot()
+            else {
+                panic!("retained read slot")
+            };
+            assert_eq!(read.written_read_parts(), (&point, &address, kind));
+            assert!(cached.get().is_none());
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
+    fn unsized_call_replay_keeps_literal_width_and_a_sibling_read_cold() {
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::Int64;
+        let from = KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(996833));
+        let to = KernelTerm::written_machine_literal(MachineIntegerType::UInt8, 0x101);
+        let point = ProgramPoint::starting_at(&SymbolicMemory::new()).for_exact_read();
+        let address = Address::symbolic(Variable(996834));
+        let kind = LoadKind::UInt16;
+        let read = KernelMemoryRead::at(point.clone(), &address).written_read(kind);
+        let root = KernelTerm::written_word_call(
+            format,
+            "unsized_read".into(),
+            [
+                WrittenWordSlot::rewritten_argument(from.clone()).unwrap(),
+                WrittenWordSlot::Read(read, Default::default()),
+            ],
+        );
+        let exports = KernelTermExport::machine_export_count();
+        let mut rewrite = TermRewrite::for_bits_checked(&from, &to);
+        let result = rewrite.shared_machine_operand(&root).unwrap();
+        assert_eq!(rewrite.refusal(), None);
+        for call in [&root, &result] {
+            let Some((
+                "unsized_read",
+                [
+                    WrittenWordSlot::Leaf(_, leaf),
+                    WrittenWordSlot::Read(read, output),
+                ],
+            )) = call.node().written_word_slots()
+            else {
+                panic!("two unsized arguments");
+            };
+            assert_eq!(read.written_read_parts(), (&point, &address, kind));
+            assert!(leaf.get().is_none());
+            assert!(output.get().is_none());
+            assert!(!call.node().written_call_has_native_output());
+        }
+        let (_, slots) = result.node().written_word_slots().unwrap();
+        let (written, argument) = slots[0].argument();
+        assert_eq!(written, Some(MachineIntegerType::UInt8));
+        assert_eq!(
+            argument.written_literal_bits(),
+            Some((MachineIntegerType::UInt8, 0x101))
+        );
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]
