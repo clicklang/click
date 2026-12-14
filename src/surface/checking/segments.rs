@@ -1,5 +1,5 @@
 use super::*;
-use crate::kernel::binary_term;
+use crate::kernel::{KernelAddressOffset as Offset, KernelTerm, MachineOperandView};
 use crate::kernel::{OffsetTree as _, OffsetView};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -194,7 +194,7 @@ pub(in crate::surface) fn pointer_element_index_from_base(
     pointer: &Address,
     base: &Address,
     assumptions: &PureFactContext,
-) -> Option<OldMachineTerm> {
+) -> Option<KernelTerm> {
     pointer_element_index_from_base_with_width(pointer, base, 4, assumptions)
 }
 
@@ -203,7 +203,7 @@ fn pointer_element_index_from_base_with_width(
     base: &Address,
     element_width: u32,
     assumptions: &PureFactContext,
-) -> Option<OldMachineTerm> {
+) -> Option<KernelTerm> {
     if pointer.base != base.base {
         return None;
     }
@@ -211,11 +211,11 @@ fn pointer_element_index_from_base_with_width(
     if pointer.offset == base.offset
         || pointer_offsets_equal_for_effect(&pointer.offset, &base.offset, assumptions)
     {
-        return Some(OldMachineTerm::constant(0));
+        return Some(root32_constant(0));
     }
 
     if matches!(base.offset.view(), OffsetView::Constant(0)) {
-        return element_index_from_pointer_offset(&pointer.offset, element_width);
+        return element_index_from_pointer_offset(pointer.offset.shared(), element_width);
     }
 
     match pointer.offset.view() {
@@ -223,20 +223,20 @@ fn pointer_element_index_from_base_with_width(
             if left == &base.offset
                 || pointer_offsets_equal_for_effect(left, &base.offset, assumptions) =>
         {
-            element_index_from_pointer_offset(right, element_width)
+            element_index_from_pointer_offset(right.shared(), element_width)
         }
         OffsetView::Add(left, right)
             if right == &base.offset
                 || pointer_offsets_equal_for_effect(right, &base.offset, assumptions) =>
         {
-            element_index_from_pointer_offset(left, element_width)
+            element_index_from_pointer_offset(left.shared(), element_width)
         }
         _ => {
             if let (Some(pointer_index), Some(base_index)) = (
-                element_index_from_pointer_offset(&pointer.offset, element_width),
-                element_index_from_pointer_offset(&base.offset, element_width),
+                element_index_from_pointer_offset(pointer.offset.shared(), element_width),
+                element_index_from_pointer_offset(base.offset.shared(), element_width),
             ) {
-                Some(bitvector_index_relative_to_base(pointer_index, base_index))
+                Some(index_relative_to_base(pointer_index, base_index))
             } else {
                 None
             }
@@ -253,52 +253,86 @@ fn pointer_offsets_equal_for_effect(
 }
 
 fn element_index_from_pointer_offset(
-    offset: &AddressOffset,
+    offset: &crate::kernel::SharedAddressOffset,
     element_width: u32,
-) -> Option<OldMachineTerm> {
+) -> Option<KernelTerm> {
     if element_width == 0 {
         return None;
     }
-    match offset.view() {
-        OffsetView::Constant(offset) if offset % i64::from(element_width) == 0 => {
+    match offset.node() {
+        Offset::Constant(offset) if offset % i64::from(element_width) == 0 => {
             let index = offset / i64::from(element_width);
             (i32::MIN as i64..=i32::MAX as i64)
                 .contains(&index)
-                .then_some(OldMachineTerm::constant((index as i32) as u32))
+                .then_some(root32_constant((index as i32) as u32))
         }
-        OffsetView::Int32Scaled { index, byte_width } if byte_width == i64::from(element_width) => {
-            Some(index.structural_value().clone())
-        }
-        OffsetView::Int64Scaled {
-            index, byte_width, ..
-        } if byte_width == i64::from(element_width) => Some(index.structural_value().clone()),
-        OffsetView::Add(left, right) if matches!(left.view(), OffsetView::Constant(0)) => {
+        Offset::Int32Scaled { value, byte_width }
+        | Offset::Int64Scaled {
+            value, byte_width, ..
+        } if *byte_width == i64::from(element_width) => Some(value.clone()),
+        Offset::Add([left, right]) if matches!(left.node(), Offset::Constant(0)) => {
             element_index_from_pointer_offset(right, element_width)
         }
-        OffsetView::Add(left, right) if matches!(right.view(), OffsetView::Constant(0)) => {
+        Offset::Add([left, right]) if matches!(right.node(), Offset::Constant(0)) => {
             element_index_from_pointer_offset(left, element_width)
         }
-        OffsetView::Add(left, right) => Some(bitvector32_add(
+        Offset::Add([left, right]) => Some(root32_add_with(
             element_index_from_pointer_offset(left, element_width)?,
             element_index_from_pointer_offset(right, element_width)?,
+            same_index,
         )),
         _ => None,
     }
 }
-fn bitvector_index_relative_to_base(
-    pointer_index: OldMachineTerm,
-    base_index: OldMachineTerm,
-) -> OldMachineTerm {
-    if pointer_index == base_index {
-        return OldMachineTerm::constant(0);
+fn same_index(left: &KernelTerm, right: &KernelTerm) -> bool {
+    MachineOperandView::Shared(left).same_predicate_operand(right.into())
+}
+
+fn index_relative_to_base(pointer_index: KernelTerm, base_index: KernelTerm) -> KernelTerm {
+    if same_index(&pointer_index, &base_index) {
+        return root32_constant(0);
     }
-    if let binary_term!(Int32, Add, left, right) = &pointer_index {
-        if left.as_ref() == &base_index {
-            return right.as_ref().clone();
+    // Prefer the entire base before cancelling individual summands.
+    if let Some([left, right]) =
+        root32_operands(&pointer_index, crate::kernel::MachineBinaryOp::Add)
+    {
+        if same_index(left, &base_index) {
+            return right.clone();
         }
-        if right.as_ref() == &base_index {
-            return left.as_ref().clone();
+        if same_index(right, &base_index) {
+            return left.clone();
         }
     }
-    bitvector32_subtract(pointer_index, base_index)
+    root32_subtract_with(&pointer_index, &base_index, same_index)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::kernel::test_terms::{int32_add, int32_variable, scale_int32};
+    use crate::kernel::{KernelTermExport, VerificationSession};
+
+    #[test]
+    fn segment_indices_cancel_either_base_and_refuse_inexact_widths() {
+        let _session = VerificationSession::enter();
+        let base = int32_add(int32_variable(6001), int32_variable(6002));
+        let index = int32_variable(6003);
+        let exports = KernelTermExport::machine_export_count();
+        for sum in [
+            int32_add(base.clone(), index.clone()),
+            int32_add(index.clone(), base.clone()),
+        ] {
+            let offset = scale_int32(sum, 4);
+            let selected = element_index_from_pointer_offset(offset.shared(), 4).unwrap();
+            assert_eq!(index_relative_to_base(selected, base.clone()), index);
+            assert!(element_index_from_pointer_offset(offset.shared(), 8).is_none());
+        }
+        for (bytes, width) in [(3, 4), (4, 0), (4 * (i64::from(i32::MAX) + 1), 4)] {
+            assert!(
+                element_index_from_pointer_offset(AddressOffset::constant(bytes).shared(), width)
+                    .is_none()
+            );
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
 }

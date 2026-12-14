@@ -16,12 +16,12 @@ impl KernelTerm {
         point: ProgramPoint,
         address: SharedAddress,
     ) -> Self {
-        // Named as `OldMachineTerm::read_named` names a read.
+        // Keep an already selected version even when the same cell is read again.
         let point = match point.read_version_id() {
             None => address
-                .export()
+                .written()
                 .ok()
-                .and_then(|pointer| point.point_for_read(&pointer, format.load_kind()))
+                .and_then(|pointer| point.point_for_read(pointer, format.load_kind()))
                 .unwrap_or_else(|| point.for_exact_read()),
             Some(_) => point,
         };
@@ -68,12 +68,7 @@ mod tests {
         for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
             for memory in [&first, &second] {
                 let point = ProgramPoint::at(memory);
-                let source = OldMachineTerm::read_named(
-                    point.clone(),
-                    Box::new(pointer.clone()),
-                    format.load_kind(),
-                );
-                let root = KernelTermImport::default().float(format, &source);
+                let root = KernelTerm::float_read(format, point.clone(), address.clone());
                 assert!(identities.insert(root.id()));
                 assert!(!root.is_shared_machine_operand());
                 let KernelTermNode::FloatRead(read) = root.node() else {
@@ -88,7 +83,7 @@ mod tests {
                 assert_eq!(read_kind, format.load_kind());
                 assert_eq!(
                     root,
-                    KernelTerm::float_read(format, point.clone(), address.clone())
+                    KernelTerm::float_read(format, read_point.clone(), address.clone())
                 );
                 let exports = KernelTermExport::float_export_count();
                 let value = KernelTermExport::float(&root).unwrap();
@@ -100,7 +95,12 @@ mod tests {
                 assert_eq!(operand, &root);
                 assert!(root.0.machine_leaf.0.get().is_none());
                 assert_eq!(KernelTermExport::float_export_count(), exports);
-                assert_eq!(KernelTermExport::float_machine(&root).unwrap(), source);
+                let source = KernelTermExport::float_machine(&root).unwrap();
+                assert_eq!(
+                    MachineOperandView::from(&source).written_read_parts(),
+                    Some((read_point, &pointer, format.load_kind()))
+                );
+                assert_eq!(KernelTermImport::default().float(format, &source), root);
             }
         }
         // A malformed native carrier is preserved at its existing boundary,

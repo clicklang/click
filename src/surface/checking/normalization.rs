@@ -420,13 +420,13 @@ fn evaluate_bitvector_constant(operand: MachineOperandView<'_>) -> Option<u32> {
                     Op::ShiftLeft => {
                         // Both word formats use the signed left-shift rule in Surface.
                         let positive = i32::try_from(left).ok()?;
-                        let shifted = i64::from(positive) << bitvector32_shift_count(right)?;
+                        let shifted = i64::from(positive) << root32_shift_count(right)?;
                         i32::try_from(shifted).ok()? as u32
                     }
                     Op::ShiftRight if signed => {
-                        ((left as i32) >> bitvector32_shift_count(right)?) as u32
+                        ((left as i32) >> root32_shift_count(right)?) as u32
                     }
-                    Op::ShiftRight => left >> bitvector32_shift_count(right)?,
+                    Op::ShiftRight => left >> root32_shift_count(right)?,
                     Op::BitwiseAnd => left & right,
                     Op::BitwiseOr => left | right,
                     Op::BitwiseXor => left ^ right,

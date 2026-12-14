@@ -528,14 +528,17 @@ impl<'a> FloatOperandView<'a> {
     }
 
     pub(crate) fn same_written_operand(self, other: Self) -> bool {
+        use crate::kernel::execution_value::storage_keys::ScalarStorageKey;
+        let key = |view: Self| match view {
+            Self::Shared(root) => root.scalar_storage_key(),
+            Self::Native(_, word) => ScalarStorageKey::native(word),
+        };
         if let (Self::Shared(left), Self::Shared(right)) = (self, other)
             && left == right
         {
             return true;
         }
-        self.written_operand()
-            .zip(other.written_operand())
-            .is_some_and(|(left, right)| left == right)
+        key(self) == key(other)
     }
 }
 
@@ -574,27 +577,23 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let empty_context = crate::kernel::PureFactContext::new();
         for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
-            let mut values = match format {
-                KernelFloatType::Float32 => [
-                    OldMachineTerm::constant(0x7fc01234),
-                    OldMachineTerm::constant(0x80000000),
-                    OldMachineTerm::constant(0),
-                ],
-                KernelFloatType::Float64 => [
-                    OldMachineTerm::uint64_constant(0x7ff8000000001234),
-                    OldMachineTerm::uint64_constant(0x8000000000000000),
-                    OldMachineTerm::uint64_constant(0),
-                ],
-            }
-            .to_vec();
-            values.push(OldMachineTerm::var(Variable(999978)));
-            values.push(OldMachineTerm::opaque_conversion(
-                match format {
-                    KernelFloatType::Float32 => "c_int32_to_float32",
-                    KernelFloatType::Float64 => "c_int32_to_float64",
-                },
-                OldMachineTerm::var(Variable(999979)),
+            let bits = match format {
+                KernelFloatType::Float32 => [0x7fc01234, 0x80000000, 0],
+                KernelFloatType::Float64 => [0x7ff8000000001234, 0x8000000000000000, 0],
+            };
+            let mut values = bits.map(|bits| format.literal_from_bits(bits)).to_vec();
+            values.push(KernelTerm::variable(
+                KernelType::Program(format.program_type()),
+                Variable(999978),
             ));
+            values.push(
+                KernelTerm::float_convert(
+                    format,
+                    ProgramType::Int32,
+                    crate::kernel::test_terms::int32_variable(999979),
+                )
+                .unwrap(),
+            );
             for value in values {
                 let mut predicates = vec![];
                 for operator in [
@@ -607,8 +606,8 @@ mod tests {
                 ] {
                     predicates.push(FloatCondition::Comparison {
                         operator,
-                        left: Box::new(value.clone()),
-                        right: Box::new(value.clone()),
+                        left: value.clone(),
+                        right: value.clone(),
                     });
                 }
                 for classification in [
@@ -620,11 +619,15 @@ mod tests {
                 ] {
                     predicates.push(FloatCondition::Classification {
                         classification,
-                        value: Box::new(value.clone()),
+                        value: value.clone(),
                     });
                 }
                 for predicate in predicates {
-                    let query = format.written_predicate(&predicate);
+                    let root = predicate
+                        .map_operands(FloatOperandView::Shared)
+                        .try_rewrite(|operand| Some(operand.retained_operand()))
+                        .unwrap();
+                    let query = StoredConditionTerm::from_root(root).unwrap();
                     let root = query.root().unwrap();
                     let nested = StoredConditionTerm::boolean_equal_raw(
                         query.clone(),
@@ -646,8 +649,8 @@ mod tests {
                     assert!(round_trip.operand_view().syntax_equal(query.operand_view()));
                     let written = round_trip.operand_view().float_predicate().unwrap();
                     assert_eq!(
-                        written.map_operands(|operand| operand.written_operand().unwrap()),
-                        predicate.map_operands(Box::as_ref)
+                        written.map_operands(|operand| operand.retained_operand()),
+                        predicate
                     );
                     assert_eq!(KernelTermExport::machine_export_count(), before);
                 }
@@ -658,21 +661,17 @@ mod tests {
     #[test]
     fn float_predicate_syntax_keeps_width_operator_and_zero_bits() {
         let _session = crate::kernel::VerificationSession::enter();
-        let predicate = |format, value| {
-            KernelTermImport::default().float_condition(
+        let predicate = |format: KernelFloatType, bits| {
+            KernelTerm::float_classify(
                 format,
-                &FloatCondition::Classification {
-                    classification: FloatClassification::Zero,
-                    value: Box::new(value),
-                },
+                FloatClassification::Zero,
+                format.literal_from_bits(bits),
             )
+            .unwrap()
         };
-        let positive = predicate(KernelFloatType::Float32, OldMachineTerm::constant(0));
-        let negative = predicate(
-            KernelFloatType::Float32,
-            OldMachineTerm::constant(0x80000000),
-        );
-        let wide = predicate(KernelFloatType::Float64, OldMachineTerm::uint64_constant(0));
+        let positive = predicate(KernelFloatType::Float32, 0);
+        let negative = predicate(KernelFloatType::Float32, 0x80000000);
+        let wide = predicate(KernelFloatType::Float64, 0);
         assert!(
             !BooleanOperandView::Shared(&positive)
                 .syntax_equal(BooleanOperandView::Shared(&negative))

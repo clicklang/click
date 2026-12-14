@@ -209,30 +209,27 @@ mod tests {
                 MachineIntegerType::UInt64,
             ] {
                 let literals = match source {
-                    KernelFloatType::Float32 => vec![
-                        OldMachineTerm::var(Variable(999970)),
-                        OldMachineTerm::constant(0x3fc00000),
-                        OldMachineTerm::constant(0x80000000),
-                        OldMachineTerm::constant(0x7f800000),
-                        OldMachineTerm::constant(0x7fc00001),
-                    ],
-                    KernelFloatType::Float64 => vec![
-                        OldMachineTerm::var(Variable(999970)),
-                        OldMachineTerm::uint64_constant(0x3ff8000000000000),
-                        OldMachineTerm::uint64_constant(0x8000000000000000),
-                        OldMachineTerm::uint64_constant(0x7ff0000000000000),
-                        OldMachineTerm::uint64_constant(0x7ff8000000000001),
+                    KernelFloatType::Float32 => [0x3fc00000, 0x80000000, 0x7f800000, 0x7fc00001],
+                    KernelFloatType::Float64 => [
+                        0x3ff8000000000000,
+                        0x8000000000000000,
+                        0x7ff0000000000000,
+                        0x7ff8000000000001,
                     ],
                 };
-                for operand in literals {
-                    let native = OldMachineTerm::PureFunctionApplication {
-                        name: numeric_float_conversion_name(
-                            source.program_type(),
-                            target.program_type(),
-                        ),
-                        arguments: vec![operand],
-                    };
-                    let root = KernelTermImport::default().machine(target, &native);
+                let variable = KernelTerm::variable(
+                    KernelType::Program(source.program_type()),
+                    Variable(999970),
+                );
+                for input in std::iter::once(variable)
+                    .chain(literals.map(|bits| source.literal_from_bits(bits)))
+                {
+                    let root = KernelTerm::numeric_float_convert(
+                        target.program_type(),
+                        source.program_type(),
+                        input.clone(),
+                    )
+                    .unwrap();
                     let KernelTermNode::FloatConvert {
                         source: actual,
                         operand,
@@ -244,7 +241,9 @@ mod tests {
                     assert_eq!(*actual, source.program_type());
                     assert_eq!(operand.ty(), &KernelType::Program(source.program_type()));
                     assert_eq!(root.ty(), &KernelType::Program(target.program_type()));
-                    assert_eq!(KernelTermExport::machine(&root).unwrap(), native);
+                    assert_eq!(operand, &input);
+                    let native = KernelTermExport::machine(&root).unwrap();
+                    assert_eq!(KernelTermImport::default().machine(target, &native), root);
                     let observed = root.with_machine_observation_type(MachineIntegerType::UInt64);
                     assert_eq!(KernelTermExport::machine(&observed).unwrap(), native);
                 }
@@ -295,11 +294,8 @@ mod tests {
                 if source == target.program_type() {
                     continue;
                 }
-                let native = OldMachineTerm::PureFunctionApplication {
-                    name: float_conversion_name(source, target),
-                    arguments: vec![OldMachineTerm::var(Variable(999960))],
-                };
-                let root = KernelTermImport::default().float(target, &native);
+                let input = KernelTerm::variable(KernelType::Program(source), Variable(999960));
+                let root = KernelTerm::float_convert(target, source, input.clone()).unwrap();
                 let count = KernelTermExport::machine_export_count();
                 let view = FloatOperandView::from_shared(&root)
                     .unwrap()
@@ -309,34 +305,33 @@ mod tests {
                 assert_eq!(root.children().len(), 1);
                 assert_eq!(root.children()[0].ty(), &KernelType::Program(source));
                 assert_eq!(KernelTermExport::machine_export_count(), count);
-                assert_eq!(KernelTermExport::float_machine(&root).unwrap(), native);
+                assert_eq!(view.shared(), Some(&input));
+                let native = KernelTermExport::float_machine(&root).unwrap();
+                assert_eq!(KernelTermImport::default().float(target, &native), root);
             }
         }
-        // Structural import/export never calls the evaluating native constructor.
+        // Structural conversion preserves exact operands, including signaling NaNs.
         for (source, target, literal) in [
             (
                 ProgramType::Int32,
                 KernelFloatType::Float32,
-                OldMachineTerm::constant(1),
+                KernelTerm::int32_literal(1),
             ),
             (
                 ProgramType::Float32,
                 KernelFloatType::Float64,
-                OldMachineTerm::constant(0x7f800123),
+                KernelFloatType::Float32.literal_from_bits(0x7f800123),
             ),
             (
                 ProgramType::Float64,
                 KernelFloatType::Float32,
-                OldMachineTerm::uint64_constant(0x8000000000000000),
+                KernelFloatType::Float64.literal_from_bits(0x8000000000000000),
             ),
         ] {
-            let native = OldMachineTerm::PureFunctionApplication {
-                name: float_conversion_name(source, target),
-                arguments: vec![literal],
-            };
-            let root = KernelTermImport::default().float(target, &native);
-            assert!(matches!(root.node(), KernelTermNode::FloatConvert { .. }));
-            assert_eq!(KernelTermExport::float_machine(&root).unwrap(), native);
+            let root = KernelTerm::float_convert(target, source, literal.clone()).unwrap();
+            assert_eq!(root.children(), &[literal]);
+            let native = KernelTermExport::float_machine(&root).unwrap();
+            assert_eq!(KernelTermImport::default().float(target, &native), root);
         }
     }
 

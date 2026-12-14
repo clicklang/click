@@ -400,120 +400,6 @@ pub(super) fn normalize(root: &KernelTerm) -> Option<KernelTerm> {
     values.remove(&root.id())
 }
 
-fn word32_literal(root: &KernelTerm) -> Option<(MachineIntegerType, u32)> {
-    let (format, bits) = MachineOperandView::Shared(root).written_literal_bits()?;
-    matches!(
-        format,
-        MachineIntegerType::Int32 | MachineIntegerType::UInt32
-    )
-    .then_some((format, u32::try_from(bits).ok()?))
-}
-
-/// The written Int32 sum rules can select a grandchild, including a read at
-/// an earlier point. Keep the selected operand throughout cancellation.
-fn normalize_sum(operator: MachineBinaryOp, left: &KernelTerm, right: &KernelTerm) -> KernelTerm {
-    use MachineBinaryOp::{Add, Subtract};
-    use MachineIntegerType::Int32;
-
-    let same =
-        |a, b| MachineOperandView::Shared(a).same_predicate_operand(MachineOperandView::Shared(b));
-    fn parts(term: &KernelTerm, op: MachineBinaryOp) -> Option<&[KernelTerm; 2]> {
-        match term.node() {
-            KernelTermNode::MachineBinary {
-                format: MachineIntegerType::Int32,
-                operator,
-                arguments,
-            } if *operator == op => Some(arguments),
-            _ => None,
-        }
-    }
-    if operator == Add {
-        let (a, b) = (word32_literal(left), word32_literal(right));
-        if let (Some((_, a)), Some((_, b))) = (a, b) {
-            return KernelTerm::int32_literal(a.wrapping_add(b));
-        }
-        if let Some([base, offset]) = parts(right, Subtract)
-            && let Some((Int32, bits)) = a
-            && word32_literal(offset) == Some((Int32, bits))
-        {
-            return base.clone();
-        }
-        if let Some([base, offset]) = parts(left, Subtract)
-            && let Some((_, bits)) = b
-            && word32_literal(offset) == Some((Int32, bits))
-        {
-            return base.clone();
-        }
-        for (difference, sum) in [(left, right), (right, left)] {
-            if let Some([zero, negative]) = parts(difference, Subtract)
-                && word32_literal(zero) == Some((Int32, 0))
-                && let Some([a, b]) = parts(sum, Add)
-            {
-                if same(negative, a) {
-                    return b.clone();
-                }
-                if same(negative, b) {
-                    return a.clone();
-                }
-            }
-        }
-        if b.is_some_and(|(_, bits)| bits == 0) {
-            return left.clone();
-        }
-        if a == Some((Int32, 0)) {
-            return right.clone();
-        }
-        return KernelTerm::machine_binary_shared(Int32, Add, [left.clone(), right.clone()]);
-    }
-
-    let zero = std::cell::LazyCell::new(|| KernelTerm::int32_literal(0));
-    let (mut left, mut right) = (left, right);
-    loop {
-        crate::instrumentation::record_deterministic_work(1);
-        let (a, b) = (word32_literal(left), word32_literal(right));
-        if let (Some((_, a)), Some((_, b))) = (a, b) {
-            return KernelTerm::int32_literal(a.wrapping_sub(b));
-        }
-        if b.is_some_and(|(_, bits)| bits == 0) {
-            return left.clone();
-        }
-        if same(left, right) {
-            return (*zero).clone();
-        }
-        let left_sum = parts(left, Add);
-        let right_sum = parts(right, Add);
-        if let (Some(a), Some(b)) = (left_sum, right_sum)
-            && let Some((i, j)) = [(0, 0), (0, 1), (1, 0), (1, 1)]
-                .into_iter()
-                .find(|&(i, j)| same(&a[i], &b[j]))
-        {
-            (left, right) = (&a[1 - i], &b[1 - j]);
-            continue;
-        }
-        if let Some([a, b]) = left_sum {
-            if same(a, right) {
-                return b.clone();
-            }
-            if same(b, right) {
-                return a.clone();
-            }
-        }
-        if let Some([a, b]) = right_sum
-            && let Some(rest) = if same(left, a) {
-                Some(b)
-            } else if same(left, b) {
-                Some(a)
-            } else {
-                None
-            }
-        {
-            (left, right) = (&zero, rest);
-            continue;
-        }
-        return KernelTerm::machine_binary_shared(Int32, Subtract, [left.clone(), right.clone()]);
-    }
-}
-
 /// Normalize literal pairs with the Surface arithmetic constructors. The
 /// identity cases select the written child, including the signed spelling
 /// required for a product's left factor.
@@ -525,9 +411,6 @@ fn normalize_word32_binary(
     use MachineBinaryOp as Op;
     use MachineIntegerType::Int32;
 
-    if matches!(operator, Op::Add | Op::Subtract) {
-        return normalize_sum(operator, left, right);
-    }
     if matches!(operator, Op::BitwiseAnd | Op::BitwiseOr | Op::BitwiseXor) {
         return match reduce_bitwise(
             operator,
@@ -542,33 +425,23 @@ fn normalize_word32_binary(
             }
         };
     }
-    let a = word32_literal(left);
-    let b = word32_literal(right);
-    if let (Some((af, a)), Some((bf, b))) = (a, b) {
-        let a = OldMachineTerm::literal_word(af, u128::from(a));
-        let b = OldMachineTerm::literal_word(bf, u128::from(b));
-        let constant = match operator {
-            Op::Multiply => Some(bitvector32_multiply(a, b)),
-            Op::Divide => bitvector32_divide(a, b).ok(),
-            Op::Remainder => bitvector32_remainder(a, b).ok(),
-            Op::ShiftLeft => bitvector32_shift_left(a, b).ok(),
-            Op::ShiftRight => bitvector32_shift_right(a, b).ok(),
-            _ => unreachable!("selected Surface word operator"),
-        };
-        if let Some(bits) = constant.and_then(|word| word.written_word32_bits()) {
-            return KernelTerm::int32_literal(bits as u32);
-        }
-    }
-    match (operator, a, b) {
-        (Op::Multiply | Op::Divide, _, Some((_, 1))) | (Op::ShiftRight, _, Some((_, 0))) => {
-            left.clone()
-        }
-        (Op::Multiply, Some((Int32, 1)), _) => right.clone(),
-        (Op::Multiply, Some((Int32, 0)), _)
-        | (Op::Multiply, _, Some((_, 0)))
-        | (Op::Remainder, _, Some((_, 1))) => KernelTerm::int32_literal(0),
-        _ => KernelTerm::machine_binary_shared(Int32, operator, [left.clone(), right.clone()]),
-    }
+    let same = |a: &KernelTerm, b: &KernelTerm| {
+        MachineOperandView::Shared(a).same_predicate_operand(b.into())
+    };
+    let result = match operator {
+        Op::Add => return root32_add_with(left.clone(), right.clone(), same),
+        Op::Subtract => return root32_subtract_with(left, right, same),
+        Op::Multiply => return root32_multiply(left.clone(), right.clone()),
+        Op::Divide => root32_divide(left.clone(), right.clone()),
+        Op::Remainder => root32_remainder(left.clone(), right.clone()),
+        Op::ShiftLeft => root32_shift_left(left.clone(), right.clone()),
+        Op::ShiftRight => root32_shift_right(left.clone(), right.clone()),
+        _ => unreachable!("selected Surface word operator"),
+    };
+    // A refused fold leaves the original operation in the normalized term.
+    result.unwrap_or_else(|_| {
+        KernelTerm::machine_binary_shared(Int32, operator, [left.clone(), right.clone()])
+    })
 }
 
 enum BitwiseReduction {

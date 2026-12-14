@@ -971,14 +971,6 @@ impl OldMachineTerm {
         Self::rebuild_pure_application(name.into(), vec![value])
     }
 
-    pub(crate) fn float32_as_const(&self) -> Option<u32> {
-        float32_bits_as_const(self)
-    }
-
-    pub(crate) fn float64_as_const(&self) -> Option<u64> {
-        float64_bits_as_const(self)
-    }
-
     pub fn var(var: Variable) -> Self {
         let root = KernelTerm::variable(KernelType::Program(ProgramType::Int32), var);
         Self::RetainedVariable(RetainedMachineVariable(root))
@@ -1628,57 +1620,6 @@ enum DecodedFloat {
         significand: u64,
         exponent: i32,
     },
-}
-
-fn float32_bits_as_const(term: &OldMachineTerm) -> Option<u32> {
-    match term {
-        literal_word if let Some(value) = &literal_word.written_word32_bits() => {
-            Some(constant_u32(*value))
-        }
-        OldMachineTerm::FloatArithmetic(operation)
-            if operation.format() == crate::kernel::KernelFloatType::Float32 =>
-        {
-            crate::kernel::FloatOperandView::Shared(&operation.root())
-                .closed_arithmetic_bits()
-                .map(|bits| bits as u32)
-        }
-        OldMachineTerm::If {
-            condition,
-            then_term,
-            else_term,
-        } => match condition.producer_view().constant() {
-            Some(true) => float32_bits_as_const(then_term),
-            Some(false) => float32_bits_as_const(else_term),
-            _ => None,
-        },
-        _ => None,
-    }
-}
-
-fn float64_bits_as_const(term: &OldMachineTerm) -> Option<u64> {
-    match term {
-        literal_word
-            if let Some((crate::kernel::MachineIntegerType::UInt64, value)) =
-                &literal_word.written_literal_bits() =>
-        {
-            Some(constant_u64(*value))
-        }
-        OldMachineTerm::FloatArithmetic(operation)
-            if operation.format() == crate::kernel::KernelFloatType::Float64 =>
-        {
-            crate::kernel::FloatOperandView::Shared(&operation.root()).closed_arithmetic_bits()
-        }
-        OldMachineTerm::If {
-            condition,
-            then_term,
-            else_term,
-        } => match condition.producer_view().constant() {
-            Some(true) => float64_bits_as_const(then_term),
-            Some(false) => float64_bits_as_const(else_term),
-            _ => None,
-        },
-        _ => None,
-    }
 }
 
 fn decode_float_bits(bits: u64, exponent_bits: u32, fraction_bits: u32, bias: i32) -> DecodedFloat {

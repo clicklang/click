@@ -293,14 +293,10 @@ impl<'a> FloatOperandView<'a> {
 impl KernelTermImport {
     fn float_atom(&mut self, format: KernelFloatType, term: &OldMachineTerm) -> KernelTerm {
         crate::instrumentation::record_deterministic_work(1);
-        if let OldMachineTerm::MemoryLoad(point, pointer, kind) = term
-            && *kind == format.load_kind()
+        if let Some((point, pointer, kind)) = MachineOperandView::from(term).written_read_parts()
+            && kind == format.load_kind()
         {
-            return KernelTerm::float_read(
-                format,
-                point.point().clone(),
-                pointer.address().shared().clone(),
-            );
+            return KernelTerm::float_read(format, point.clone(), pointer.shared().clone());
         }
         let view = FloatOperandView::Native(format, term);
         let ty = KernelType::Program(format.program_type());
@@ -363,7 +359,6 @@ mod tests {
             let mut identities = std::collections::HashSet::new();
             for carrier in carriers {
                 for bits in patterns {
-                    let native = OldMachineTerm::literal_word(*carrier, *bits);
                     let value = format.retain(format.written_literal(*carrier, *bits));
                     let argument = PureFunctionArgument::Value(value.clone());
                     let root = KernelTermImport::default().argument(&argument);
@@ -379,19 +374,22 @@ mod tests {
                     assert_eq!(view.constant_bits(), Some(*bits as u64));
                     assert!(root.0.argument_leaf.get().is_none());
                     assert_eq!(view.variable(), None);
-                    assert_eq!(view.old_form(), Some(&native));
+                    assert!(!root.has_cached_machine_leaf());
                     assert_eq!(KernelTermExport::float(&root).unwrap(), value);
                     assert_eq!(
                         KernelTermExport::default().argument(&root).unwrap(),
                         argument
                     );
+                    let native = KernelTermExport::float_machine(&root).unwrap();
+                    assert_eq!(native.written_literal_bits(), Some((*carrier, *bits)));
                     assert_eq!(KernelTermImport::default().float(format, &native), root);
                 }
             }
         }
-        let native = OldMachineTerm::var(Variable(999801));
+
         let roots = [KernelFloatType::Float32, KernelFloatType::Float64].map(|format| {
-            let root = KernelTermImport::default().float(format, &native);
+            let root =
+                KernelTerm::variable(KernelType::Program(format.program_type()), Variable(999801));
             let view = FloatOperandView::from_shared(&root).unwrap();
             assert_eq!(view.variable(), Some(Variable(999801)));
             assert_eq!(view.literal(), None);
@@ -416,15 +414,30 @@ mod tests {
     fn float_selections_are_typed_conditional_roots() {
         let _session = crate::kernel::VerificationSession::enter();
         for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
-            let native = OldMachineTerm::If {
-                condition: crate::kernel::StoredConditionTerm::constant(true),
-                then_term: Box::new(OldMachineTerm::var(Variable(999937))),
-                else_term: Box::new(OldMachineTerm::var(Variable(999938))),
+            let ty = KernelType::Program(format.program_type());
+            let sign = if format == KernelFloatType::Float32 {
+                1 << 31
+            } else {
+                1 << 63
             };
-            let root = KernelTermImport::default().float(format, &native);
-            assert!(matches!(root.node(), KernelTermNode::If { .. }));
-            assert_eq!(root.ty(), &KernelType::Program(format.program_type()));
-            assert_eq!(KernelTermExport::float_machine(&root).unwrap(), native);
+            let negative_zero = format.literal_from_bits(sign);
+            let symbolic = KernelTerm::variable(ty.clone(), Variable(999938));
+            for chosen in [true, false] {
+                let root = KernelTerm::conditional_raw(
+                    ty.clone(),
+                    [
+                        KernelTerm::boolean_literal(chosen),
+                        negative_zero.clone(),
+                        symbolic.clone(),
+                    ],
+                );
+                let view = FloatOperandView::Shared(&root);
+                assert_eq!(view.constant_bits(), chosen.then_some(sign));
+                assert_eq!(view.closed_arithmetic_bits(), None);
+                assert!(!root.has_cached_machine_leaf());
+                let native = KernelTermExport::float_machine(&root).unwrap();
+                assert_eq!(KernelTermImport::default().float(format, &native), root);
+            }
         }
     }
 
@@ -432,29 +445,21 @@ mod tests {
     fn float_arithmetic_uses_shared_operands_and_explicit_export() {
         let _session = crate::kernel::VerificationSession::enter();
         for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
-            let native = match format {
-                KernelFloatType::Float32 => crate::kernel::KernelFloatType::Float32.written_binary(
-                    FloatBinaryOperator::Add,
-                    [
-                        &OldMachineTerm::var(Variable(999802)),
-                        &OldMachineTerm::constant(0),
-                    ],
-                ),
-                KernelFloatType::Float64 => crate::kernel::KernelFloatType::Float64.written_binary(
-                    FloatBinaryOperator::Add,
-                    [
-                        &OldMachineTerm::var(Variable(999802)),
-                        &OldMachineTerm::uint64_constant(0),
-                    ],
-                ),
-            };
-            let root = KernelTermImport::default().float(format, &native);
+            let variable =
+                KernelTerm::variable(KernelType::Program(format.program_type()), Variable(999802));
+            let root = KernelTerm::float_binary(
+                format,
+                FloatBinaryOperator::Add,
+                [variable, format.literal_from_bits(0)],
+            )
+            .unwrap();
             assert!(matches!(root.node(), KernelTermNode::FloatBinary { .. }));
             let view = FloatOperandView::from_shared(&root).unwrap();
             assert_eq!(view.literal(), None);
             assert_eq!(view.variable(), None);
-            assert!(view.old_form().is_none());
-            assert_eq!(KernelTermExport::float_machine(&root).unwrap(), native);
+            assert!(!root.has_cached_machine_leaf());
+            let native = KernelTermExport::float_machine(&root).unwrap();
+            assert_eq!(KernelTermImport::default().float(format, &native), root);
         }
     }
 }

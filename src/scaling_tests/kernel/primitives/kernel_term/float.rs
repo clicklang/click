@@ -8,18 +8,19 @@ fn float_atom_views_do_constant_work_beside_growing_arenas() {
             .map(|index| KernelTerm::variable(KernelType::Integer, Variable(999900 + index)))
             .collect::<Vec<_>>();
         for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
-            let native = match format {
-                KernelFloatType::Float32 => OldMachineTerm::constant(0x7fc00001),
-                KernelFloatType::Float64 => OldMachineTerm::uint64_constant(0x7ff8000000000001),
+            let bits = match format {
+                KernelFloatType::Float32 => 0x7fc00001,
+                KernelFloatType::Float64 => 0x7ff8000000000001,
             };
             let exports = KernelTermExport::machine_export_count();
             let (root, work) = crate::instrumentation::measure_deterministic_work(|| {
-                let root = KernelTermImport::default().float(format, &native);
+                let root = format.literal_from_bits(bits);
                 let view = FloatOperandView::from_shared(&root).unwrap();
                 assert_eq!(view.format(), format);
                 assert!(view.literal().is_some());
                 assert_eq!(view.variable(), None);
-                assert_eq!(view.old_form(), Some(&native));
+                assert_eq!(view.literal_bits(), Some(bits));
+                assert!(!root.has_cached_machine_leaf());
                 root
             });
             assert!(work <= 4, "size={size}, work={work}");
@@ -114,10 +115,12 @@ fn float_arithmetic_machine_boundaries_reuse_the_typed_operands() {
     for size in [16, 64, 256] {
         let _session = crate::kernel::VerificationSession::enter();
         for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
-            let mut native = OldMachineTerm::var(Variable(999932));
+            let mut input =
+                KernelTerm::variable(KernelType::Program(format.program_type()), Variable(999932));
             for _ in 0..size {
-                native = format.written_negate(&native);
+                input = KernelTerm::float_negate(format, input).unwrap();
             }
+            let native = KernelTermExport::float_machine(&input).unwrap();
             let (root, import_work) = crate::instrumentation::measure_deterministic_work(|| {
                 KernelTermImport::default().float(format, &native)
             });
@@ -140,7 +143,7 @@ fn evaluated_float_arithmetic_reuses_symbolic_prefixes() {
     for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
         let _session = crate::kernel::VerificationSession::enter();
         let mut root =
-            KernelTermImport::default().float(format, &OldMachineTerm::var(Variable(999958)));
+            KernelTerm::variable(KernelType::Program(format.program_type()), Variable(999958));
         for _ in 0..256 {
             let (next, work) = crate::instrumentation::measure_deterministic_work(|| {
                 let operand = FloatOperandView::Shared(&root);
@@ -159,17 +162,22 @@ fn evaluated_float_arithmetic_reuses_symbolic_prefixes() {
 #[test]
 fn conversion_rebuild_does_not_scan_symbolic_operand_prefixes() {
     for size in [16, 64, 256] {
-        let mut operand = OldMachineTerm::var(Variable(999951));
+        let _session = crate::kernel::VerificationSession::enter();
+        let mut operand =
+            KernelTerm::variable(KernelType::Program(ProgramType::Float32), Variable(999951));
         for _ in 0..size {
-            operand = crate::kernel::KernelFloatType::Float32.written_negate(&operand);
+            operand = KernelTerm::float_negate(KernelFloatType::Float32, operand).unwrap();
         }
         let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
-            OldMachineTerm::rebuild_pure_application("c_float32_to_float64".into(), vec![operand])
+            KernelTerm::numeric_conversion_folded(
+                ProgramType::Float32,
+                ProgramType::Float64,
+                operand.clone(),
+            )
+            .unwrap()
         });
-        assert!(matches!(
-            result,
-            OldMachineTerm::PureFunctionApplication { .. }
-        ));
+        assert_eq!(result.children(), std::slice::from_ref(&operand));
+        assert!(!operand.has_cached_machine_leaf());
         assert!(work <= 1, "size={size}: work={work}");
     }
 }
@@ -359,11 +367,8 @@ fn float_call_import_and_export_scale_with_explicit_native_output() {
         for _ in 1..size {
             child = KernelTerm::float_call(format, "step".into(), vec![(child, None)]);
         }
-        let native = OldMachineTerm::ClickFunctionApplication {
-            name: "step".into(),
-            arguments: vec![PureFunctionArgument::Value(format.retain(child.clone()))],
-            declared: DeclaredResultType::declared(ty),
-        };
+        let call = KernelTerm::float_call(format, "step".into(), vec![(child.clone(), None)]);
+        let native = KernelTermExport::float_machine(&call).unwrap();
         let (root, import_work) = crate::instrumentation::measure_deterministic_work(|| {
             KernelTermImport::default().float(format, &native)
         });
@@ -390,7 +395,7 @@ fn closed_float_predicate_checks_each_shared_arithmetic_node_once() {
     for size in [16, 64, 256] {
         let _session = crate::kernel::VerificationSession::enter();
         let format = KernelFloatType::Float64;
-        let zero = KernelTermImport::default().float(format, &OldMachineTerm::uint64_constant(0));
+        let zero = format.literal_from_bits(0);
         let mut operand = zero.clone();
         for _ in 0..size {
             operand = KernelTerm::float_binary(
@@ -408,6 +413,32 @@ fn closed_float_predicate_checks_each_shared_arithmetic_node_once() {
         });
         assert_eq!(value, Some(true));
         assert!(work <= 4 * size + 16, "size={size}, work={work}");
+        assert_eq!(KernelTermExport::float_export_count(), exports);
+    }
+}
+
+#[test]
+fn float_selections_skip_unselected_shared_arithmetic() {
+    for size in [8, 16, 32, 64] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = KernelFloatType::Float64;
+        let negative_zero = format.literal_from_bits(1 << 63);
+        let mut other = format.literal_from_bits(0x7ff8_0000_0000_0123);
+        for _ in 0..size {
+            other =
+                KernelTerm::float_binary(format, FloatBinaryOperator::Add, [other.clone(), other])
+                    .unwrap();
+        }
+        let selected = KernelTerm::conditional_raw(
+            KernelType::Program(format.program_type()),
+            [KernelTerm::boolean_literal(true), negative_zero, other],
+        );
+        let exports = KernelTermExport::float_export_count();
+        let (bits, work) = crate::instrumentation::measure_deterministic_work(|| {
+            FloatOperandView::Shared(&selected).constant_bits()
+        });
+        assert_eq!(bits, Some(1 << 63));
+        assert!(work <= 4, "size={size}, work={work}");
         assert_eq!(KernelTermExport::float_export_count(), exports);
     }
 }
