@@ -1,6 +1,5 @@
 // These tests exercise discovery explicitly through kernel::search::ProofSearch.
 use super::*;
-use crate::kernel::binary_term;
 use crate::kernel::test_terms::*;
 
 /// A load variable's origin is first-seen per verified function. A name the
@@ -394,10 +393,10 @@ fn check_call_havoc_path_local_evidence(empty_first: bool) {
         )
     };
     let load = |memory: &SymbolicMemory| {
-        canonicalize_atomic_loads_deep(&old_word(&int32_read(
-            ProgramPoint::at(&(crate::kernel::intern_memory_ref(memory))),
+        crate::kernel::memory_history::structural_root(&int32_read(
+            ProgramPoint::at(&intern_memory_ref(memory)),
             arc_pointer(0),
-        )))
+        ))
     };
     let (first_context, second_context) = if empty_first {
         (&empty, &positive)
@@ -1085,19 +1084,28 @@ fn canonical_form_resolves_loads_at_any_depth() {
         }
         crate::kernel::memory_history::clear_canonical_form_caches();
         crate::kernel::memory_history::reset_atomic_canonicalization_term_visits();
-        let canonical = crate::kernel::api::canonicalize_atomic_loads(&old_word(&term));
-        let visits = crate::kernel::memory_history::atomic_canonicalization_term_visits();
+        let canonical = crate::kernel::memory_history::structural_root(&term);
+        let visits = crate::kernel::memory_history::root_canonicalization_visits();
         assert!(
             visits <= 2 * depth + 2,
             "canonicalization should visit each explicit term node once: depth={depth}, visits={visits}",
         );
         let mut leaf = &canonical;
-        while let binary_term!(Int32, Add, left, _) = leaf {
+        let mut additions = 0;
+        while let crate::kernel::KernelTermNode::MachineBinary {
+            operator: crate::kernel::MachineBinaryOp::Add,
+            arguments: [left, right],
+            ..
+        } = leaf.node()
+        {
+            assert_eq!(right, &int32_literal(1));
+            additions += 1;
             leaf = left;
         }
+        assert_eq!(additions, depth);
         assert_eq!(
             leaf,
-            &old_word(&int32_literal(7)),
+            &int32_literal(7),
             "the load at depth {depth} should resolve to its cell"
         );
         samples.push((depth, visits));

@@ -56,11 +56,10 @@ fn canonical_root_work_is_linear_in_depth_and_flat_in_unrelated_state() {
     eprintln!("canonical_root work: unrelated {flat:?}, depth {deep:?}");
 }
 
-/// The root walk charges no more deterministic work than the written passes
-/// charge for the exported term, at every size: each level holds a stored
-/// read, an unresolved read under a comparison guard and a Boolean cast.
+/// Bound the retained walk by its measured work at each depth. Each level
+/// shares a stored read, an unresolved read under a guard and a Boolean cast.
 #[test]
-fn canonical_root_charges_no_more_than_the_written_passes() {
+fn canonical_root_charges_once_per_shared_guard_and_arm() {
     let format = MachineIntegerType::UInt64;
     let build = |depth: u32| {
         let (cell, entry, stored) = stored_states("canonical-root-charge", 0);
@@ -96,23 +95,15 @@ fn canonical_root_charges_no_more_than_the_written_passes() {
         }
         term
     };
-    let mut charges = Vec::new();
-    for depth in [4_u32, 16, 64] {
-        let root_work = {
-            let _session = VerificationSession::enter();
-            let term = build(depth);
-            crate::instrumentation::measure_deterministic_work(|| canonical_root(&term)).1
-        };
-        let written_work = {
-            let _session = VerificationSession::enter();
-            let term = written(&build(depth));
-            crate::instrumentation::measure_deterministic_work(|| canonical_term(&term)).1
-        };
-        charges.push((depth, root_work, written_work));
+    // The retained walk measured 51, 195 and 771 units before deletion of
+    // the written walker. The latter cost 125, 497 and 1985 respectively.
+    for (depth, limit) in [(4, 51), (16, 195), (64, 771)] {
+        let _session = VerificationSession::enter();
+        let term = build(depth);
+        let exports = KernelTermExport::machine_export_count();
+        let (_, work) =
+            crate::instrumentation::measure_deterministic_work(|| canonical_root(&term));
+        assert!(work <= limit, "depth {depth} cost {work}, limit {limit}");
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
-    eprintln!("canonical_root charges (depth, root, written): {charges:?}");
-    assert!(
-        charges.iter().all(|(_, root, written)| root <= written),
-        "the root walk charges more than the written passes: {charges:?}"
-    );
 }

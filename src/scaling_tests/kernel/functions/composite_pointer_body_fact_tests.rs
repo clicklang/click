@@ -450,9 +450,9 @@ fn numeric_resource_facts_do_not_repeat_the_canonical_read_walk() {
         // Each query uses another unconstrained address in the same block,
         // so the canonical walk cannot be warmed by the preceding measurement.
         let (_, canonical_work) = crate::instrumentation::measure_deterministic_work(|| {
-            crate::kernel::memory_history::canonicalize_atomic_loads(&OldMachineTerm::read_named(
-                ProgramPoint::at(&(crate::kernel::intern_memory_ref(&memory))),
-                Box::new(input(719_104)),
+            crate::kernel::memory_history::structural_root(&crate::kernel::test_terms::read_word(
+                ProgramPoint::at(&intern_memory_ref(&memory)),
+                input(719_104),
                 LoadKind::Bits64,
             ))
         });

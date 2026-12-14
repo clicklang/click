@@ -1314,8 +1314,10 @@ fn canonical_read_chain_keeps_the_stored_exact_uint64_producer_cold() {
         .program_point()
         .indexed_integer_version(&destination, kind)
         .expect("defining indexed store");
-    let check_result = |canonical| {
-        let canonical = WrittenMachineRead::from_word(canonical).expect("selected source read");
+    let check_result = |input: &WrittenMachineRead| {
+        let result =
+            crate::kernel::memory_history::structural_read_value(input).expect("structural read");
+        let canonical = result.as_read().expect("selected source read");
         let (point, address, actual_kind) = canonical.written_read_parts();
         assert!(point.written_read_key() == selected.written_read_key());
         assert_eq!((address, actual_kind), (&source, kind));
@@ -1327,14 +1329,14 @@ fn canonical_read_chain_keeps_the_stored_exact_uint64_producer_cold() {
         );
     };
     for point in [indexed, state.program_point().for_exact_read()] {
-        let input = OldMachineTerm::read_named(point, destination.clone(), kind);
-        check_result(crate::kernel::memory_history::canonicalize_atomic_loads(
-            &input,
-        ));
-        assert!(crate::kernel::memory_history::atomic_canonicalization_keeps_owned_uint64(&input));
-        check_result(crate::kernel::memory_history::canonicalize_atomic_loads(
-            &input,
-        ));
+        let input = crate::kernel::KernelMemoryRead::at(point, &destination).written_read(kind);
+        check_result(&input);
+        assert!(
+            crate::kernel::memory_history::atomic_canonicalization_keeps_owned_read(
+                &input, carrier
+            )
+        );
+        check_result(&input);
     }
 }
 
@@ -1342,11 +1344,11 @@ fn canonical_read_chain_keeps_the_stored_exact_uint64_producer_cold() {
 fn canonical_slice_count_keeps_its_own_checked_read_after_registry_restore() {
     use crate::kernel::eval::{
         capture_load_variable_registry, observed_scalar_read_width, read_observation_at,
-        restore_load_variable_registry, scalar_read_for_exact_cell_at,
+        restore_load_variable_registry, scalar_read_for_exact_cell_at, select_exact_scalar_cell,
     };
     use crate::kernel::memory_history::{
-        atomic_canonicalization_keeps_owned_uint64, canonicalize_atomic_loads,
-        clear_canonical_form_caches,
+        atomic_canonicalization_keeps_owned_read, clear_canonical_form_caches,
+        structural_read_value,
     };
 
     let _session = VerificationSession::enter();
@@ -1387,9 +1389,10 @@ fn canonical_slice_count_keeps_its_own_checked_read_after_registry_restore() {
         .store_retained(destination.clone(), whole.clone().into());
     let after = state.with_memory(memory);
     let exact = after.program_point().for_exact_read();
-    let read = scalar_read_for_exact_cell_at(&exact, &destination, kind, bytes);
-    let thin = scalar_read_for_exact_cell_at(&exact, &unrelated_cell, kind, bytes);
-    let scalar = scalar_read_for_exact_cell_at(&exact, &destination, LoadKind::Bits64, 8);
+    let read = select_exact_scalar_cell(&exact, &destination, kind, bytes).written_read(kind);
+    let thin = select_exact_scalar_cell(&exact, &unrelated_cell, kind, bytes).written_read(kind);
+    let scalar = select_exact_scalar_cell(&exact, &destination, LoadKind::Bits64, 8)
+        .written_read(LoadKind::Bits64);
     let registered = capture_load_variable_registry();
     let registered_loads = crate::kernel::interned_load_contents();
     assert!(
@@ -1404,13 +1407,13 @@ fn canonical_slice_count_keeps_its_own_checked_read_after_registry_restore() {
     ] {
         restore_load_variable_registry(registry);
         clear_canonical_form_caches();
-        let selected = WrittenMachineRead::from_word(canonicalize_atomic_loads(&read))
-            .expect("selected stored count");
+        let selected = structural_read_value(&read).expect("structural slice count");
+        let selected = selected.as_read().expect("selected stored count");
         let (selected_point, selected_cell, selected_kind) = selected.written_read_parts();
         assert!(selected_point.written_read_key() == point.written_read_key());
         assert_eq!((selected_cell, selected_kind), (&slice_cell, kind));
         assert_eq!(selected.identity(), source.identity());
-        assert!(atomic_canonicalization_keeps_owned_uint64(&read));
+        assert!(atomic_canonicalization_keeps_owned_read(&read, carrier));
         let observation = read_observation_at(selected.written_read_parts());
         assert_eq!(observation.bytes, bytes);
         assert_eq!(
@@ -1425,10 +1428,11 @@ fn canonical_slice_count_keeps_its_own_checked_read_after_registry_restore() {
     }
 
     // A scalar read cannot use the slice's count, and a thin cell has none.
-    assert_eq!(canonicalize_atomic_loads(&scalar), scalar);
-    assert_eq!(canonicalize_atomic_loads(&thin), thin);
-    assert!(!atomic_canonicalization_keeps_owned_uint64(&scalar));
-    assert!(!atomic_canonicalization_keeps_owned_uint64(&thin));
+    for other in [&scalar, &thin] {
+        let unchanged = structural_read_value(other).expect("unresolved read");
+        assert_eq!(unchanged.as_read().unwrap().as_ref(), other);
+        assert!(!atomic_canonicalization_keeps_owned_read(other, carrier));
+    }
 }
 
 #[test]
@@ -1503,7 +1507,8 @@ fn check_wide_union_read_canonicalization(
     );
     let state = initial.with_memory(initial_memory);
     let input = scalar_read_for_exact_cell_at(&state.program_point(), &intermediate, kind, 8);
-    let root = KernelTerm::owned_imported_scalar(destination, input.clone());
+    let root = KernelTerm::owned_imported_scalar(destination, input);
+    let input = root.held_written_machine_read().expect("exact read");
     let make_union = |name, observed| {
         let cell = SymbolicMemory::local_pointer(name);
         let mut memory = SymbolicMemory::new().store_retained_union_views(

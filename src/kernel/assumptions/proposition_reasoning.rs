@@ -5797,42 +5797,36 @@ mod shared_wide_order_evidence_tests {
 
     #[test]
     fn wide_order_evidence_connects_mixed_load_syntax_only_at_its_registered_variable() {
+        use crate::kernel::test_terms::{machine_binary, machine_read, machine_variable};
         use crate::kernel::{
-            Address, AddressOffset, LoadKind, MachineOperandView, SymbolicMemory, intern_memory,
+            Address, AddressOffset, KernelTerm, LoadKind, MachineOperandView, SymbolicMemory,
+            intern_memory,
         };
         for ty in [MachineIntegerType::Int64, MachineIntegerType::UInt64] {
             let _session = crate::kernel::VerificationSession::enter();
             let memory = intern_memory(SymbolicMemory::new().with_block("wide-order", 16));
-            let load = |offset| {
-                OldMachineTerm::read_named(
+            let variable = |id| machine_variable(ty, Variable(id));
+            let product = |offset| {
+                let read = machine_read(
+                    ty,
                     ProgramPoint::at(&memory),
-                    Box::new(Address::new(
-                        "wide-order".into(),
-                        AddressOffset::constant(offset),
-                    )),
+                    Address::new("wide-order".into(), AddressOffset::constant(offset)),
                     LoadKind::Bits64,
-                )
+                );
+                machine_binary(ty, MachineBinaryOp::Multiply, read, variable(987010))
             };
-            let native = OldMachineTerm::logical_machine_binary(
-                ty,
-                MachineBinaryOp::Multiply,
-                load(0),
-                OldMachineTerm::var(Variable(987010)),
-            );
-            let named = crate::kernel::eval::canonical_term(&native);
-            let observe = |term: &OldMachineTerm| {
-                IntegerTerm::Machine(MachineOperandView::Old(term).retain(ty))
+            let native = product(0);
+            let named = crate::kernel::eval::canonical_root(&native);
+            let observe = |term: &KernelTerm| {
+                IntegerTerm::Machine(MachineOperandView::Shared(term).retain(ty))
             };
-            let a = OldMachineTerm::var(Variable(987011));
-            let b = OldMachineTerm::var(Variable(987012));
+            let a = variable(987011);
+            let b = variable(987012);
             let first = Proposition::condition_is(
-                StoredConditionTerm::machine_compare(
+                StoredConditionTerm::machine_compare_views(
                     ty,
                     CompareRelation::LessEqual,
-                    [
-                        crate::kernel::MachineOperandView::Old(&a),
-                        crate::kernel::MachineOperandView::Old(&native),
-                    ],
+                    [&a, &native].map(MachineOperandView::Shared),
                 ),
                 true,
             );
@@ -5855,13 +5849,7 @@ mod shared_wide_order_evidence_tests {
                 AtomicPropositionDerivationEvidence::WideOrderPath { .. }
             ));
             assert!(context.checks_atomic_derivation(&goal, false, id, &evidence));
-            let different = OldMachineTerm::logical_machine_binary(
-                ty,
-                MachineBinaryOp::Multiply,
-                load(8),
-                OldMachineTerm::var(Variable(987010)),
-            );
-            let different = crate::kernel::eval::canonical_term(&different);
+            let different = crate::kernel::eval::canonical_root(&product(8));
             let unrelated = Proposition::condition_is(
                 crate::kernel::IntegerComparisonOperator::LessThan
                     .condition(observe(&different), observe(&b)),

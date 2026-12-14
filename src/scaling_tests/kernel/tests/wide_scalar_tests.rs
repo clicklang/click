@@ -58,7 +58,7 @@ fn wide_cached_load_canonicalization_ignores_unrelated_cells() {
     let mut samples = Vec::new();
     for count in [16, 64, 256] {
         let pointer = Address::new("wide-cached-scaling".into(), AddressOffset::constant(0));
-        let bits = OldMachineTerm::uint64_constant(0x1_0000_0001);
+        let bits = uint64_literal(0x1_0000_0001);
         let mut memory = SymbolicMemory::new().with_block("wide-cached-scaling", (count + 1) * 8);
         for index in 1..=count {
             memory = memory.store(
@@ -68,17 +68,18 @@ fn wide_cached_load_canonicalization_ignores_unrelated_cells() {
         }
         memory = memory.store(
             pointer.clone(),
-            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(bits.clone())),
+            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_root(bits.clone())),
         );
-        let load = OldMachineTerm::read_named(
-            ProgramPoint::at(&(intern_memory(memory))),
-            Box::new(pointer),
+        let load = read_root(
+            MachineIntegerType::UInt64,
+            ProgramPoint::at(&intern_memory(memory)),
+            pointer,
             LoadKind::Bits64,
         );
         crate::kernel::memory_history::clear_canonical_form_caches();
         crate::kernel::memory_history::reset_atomic_canonicalization_term_visits();
         let (result, work) = crate::persistent::measure_persistent_work(|| {
-            crate::kernel::api::canonicalize_atomic_loads(&load)
+            crate::kernel::memory_history::structural_root(&load)
         });
         assert_eq!(result, bits);
         samples.push((
@@ -121,7 +122,7 @@ fn selected_wide_read_value_bounds_unselected_call_history() {
     for count in [128, 256, 512] {
         let mut memory = SymbolicMemory::new().store(
             pointer.clone(),
-            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(bits.clone())),
+            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_root(bits.clone())),
         );
         for index in 0..count {
             memory = memory.with_call_memory_havoc(

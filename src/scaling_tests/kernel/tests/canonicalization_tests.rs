@@ -116,7 +116,7 @@ fn variable_collection_after_a_store_costs_the_store() {
 /// the same reads were canonicalized by an earlier function.
 #[test]
 fn canonical_form_memo_charges_do_not_depend_on_earlier_entries() {
-    fn reads(prefix: &str, count: usize) -> Vec<OldMachineTerm> {
+    fn reads(prefix: &str, count: usize) -> Vec<KernelTerm> {
         let base = SymbolicMemory::new().with_block("memo-data", 8);
         (0..count)
             .map(|index| {
@@ -127,23 +127,17 @@ fn canonical_form_memo_charges_do_not_depend_on_earlier_entries() {
                     ),
                     crate::kernel::test_terms::int32_literal_value(0),
                 ));
-                let load = OldMachineTerm::read_named(
+                let load = int32_read(
                     ProgramPoint::at(&memory),
-                    Box::new(Address::new("memo-data".into(), AddressOffset::constant(0))),
-                    crate::kernel::LoadKind::Int32,
+                    Address::new("memo-data".into(), AddressOffset::constant(0)),
                 );
-                OldMachineTerm::written_binary(
-                    MachineIntegerType::Int32,
-                    MachineBinaryOp::Add,
-                    load,
-                    OldMachineTerm::constant(1),
-                )
+                binary_root!(Int32, Add, load, int32_literal(1))
             })
             .collect()
     }
-    let canonicalize = |terms: &[OldMachineTerm]| {
+    let canonicalize = |terms: &[KernelTerm]| {
         for term in terms {
-            crate::kernel::eval::canonical_term(term);
+            canonical_root(term);
         }
     };
     for count in [4, 16, 64] {

@@ -581,33 +581,17 @@ mod tests {
 
     #[test]
     fn a_wider_observation_of_an_untyped_read_stays_conservative() {
-        let _session = VerificationSession::enter();
+        let _session = crate::kernel::VerificationSession::enter();
         let memory = intern_memory(SymbolicMemory::new());
         let pointer = Address::symbolic(Variable(998_709));
-        let untyped = canonical_scalar_read(&crate::kernel::OldMachineTerm::read_named(
-            ProgramPoint::at(&memory),
-            pointer.clone(),
-            LoadKind::Int32,
-        ));
-        assert_eq!(
-            for_operand(MachineOperandView::Old(&untyped))
-                .unwrap()
-                .bytes,
-            8
-        );
-        // A genuine wider observation remains conservative when a narrower
-        // producer later names the same descriptor.
-        let OldMachineTerm::MemoryLoad(selected, address, kind) = &untyped else {
-            unreachable!()
-        };
-        record(&selected.seen_memory(), address, *kind, &memory, 8);
-        record(&selected.seen_memory(), address, *kind, &memory, 4);
-        assert_eq!(
-            for_operand(MachineOperandView::Old(&untyped))
-                .unwrap()
-                .bytes,
-            8
-        );
+        let untyped = crate::kernel::test_terms::int32_read(ProgramPoint::at(&memory), pointer);
+        let operand = crate::kernel::MachineOperandView::Shared(&untyped);
+        assert_eq!(for_operand(operand).unwrap().bytes, 8);
+        let (selected, address, kind) = operand.written_read_parts().unwrap();
+        record(&selected.seen_memory(), address, kind, &memory, 8);
+        record(&selected.seen_memory(), address, kind, &memory, 4);
+        assert_eq!(for_operand(operand).unwrap().bytes, 8);
+        assert!(!untyped.has_cached_machine_leaf());
     }
 
     #[test]

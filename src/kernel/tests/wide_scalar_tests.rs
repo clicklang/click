@@ -656,19 +656,11 @@ fn wide_cast_canonicalization_keeps_source_load_width_and_memory_dependencies() 
             crate::kernel::test_terms::int32_literal_value((-1i32) as u32),
         );
     let load = int32_read(ProgramPoint::at(&(intern_memory(memory))), pointer);
-    let wide = OldMachineTerm::machine_integer_cast(
-        MachineIntegerType::Int32,
-        MachineIntegerType::Int128,
-        old_word(&load),
-    );
+    let wide = machine_cast(MachineIntegerType::Int32, MachineIntegerType::Int128, load);
+    let selected = crate::kernel::memory_history::structural_root(&wide);
     assert_eq!(
-        crate::kernel::api::canonicalize_atomic_loads(&wide),
-        MachineIntegerType::Int128
-            .constant_term(
-                MachineIntegerConstant::from_signed(MachineIntegerType::Int128.format(), -1)
-                    .unwrap()
-            )
-            .unwrap()
+        selected,
+        machine_literal(MachineIntegerType::Int128, u128::MAX)
     );
 }
 
@@ -800,17 +792,21 @@ fn wide_cached_load_canonicalization_preserves_kind_and_all_bits() {
                 .with_block("wide-cached-read", 8)
                 .store(pointer.clone(), value),
         );
-        let load = |kind| {
-            OldMachineTerm::read_named(ProgramPoint::at(&memory), Box::new(pointer.clone()), kind)
+        let format = if signed {
+            MachineIntegerType::Int64
+        } else {
+            MachineIntegerType::UInt64
         };
-        assert_eq!(
-            crate::kernel::api::canonicalize_atomic_loads(&load(LoadKind::Bits64)),
-            old_word(&bits)
+        let load = read_root(
+            format,
+            ProgramPoint::at(&memory),
+            pointer.clone(),
+            LoadKind::Bits64,
         );
-        assert_ne!(
-            crate::kernel::api::canonicalize_atomic_loads(&load(LoadKind::Int32)),
-            old_word(&bits)
-        );
+        let narrow = int32_read(ProgramPoint::at(&memory), pointer.clone());
+        let select = crate::kernel::memory_history::structural_root;
+        assert_eq!(select(&load), bits);
+        assert_eq!(view(&select(&narrow)).read_kind(), Some(LoadKind::Int32));
         let overwritten = intern_memory(
             memory
                 .as_ref()
@@ -825,15 +821,16 @@ fn wide_cached_load_canonicalization_preserves_kind_and_all_bits() {
                     crate::kernel::test_terms::int32_literal_value(0),
                 ),
         );
-        let changed = OldMachineTerm::read_named(
+        let changed = read_root(
+            format,
             ProgramPoint::at(&overwritten),
-            Box::new(pointer.clone()),
+            pointer.clone(),
             LoadKind::Bits64,
         );
         assert!(
             !crate::kernel::memory_history::wide_loads_have_same_canonical_value(
-                &changed,
-                &load(LoadKind::Bits64),
+                view(&changed),
+                view(&load)
             )
         );
     }

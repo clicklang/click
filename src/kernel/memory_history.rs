@@ -1,7 +1,7 @@
 use super::primitives::*;
 use super::reasoning::*;
 use super::resource_tracker::cell_source::*;
-use crate::kernel::execution_value::storage_keys::{ScalarAtom, ScalarStorageKey};
+use crate::kernel::execution_value::storage_keys::ScalarAtom;
 use crate::kernel::{BitvectorUnaryOp, MachineCastSpelling, cast_term};
 use crate::kernel::{CompareRelation, MachineIntegerType, MachineOperandView};
 use crate::kernel::{
@@ -578,11 +578,11 @@ pub(in crate::kernel) fn canonicalize_retained_arithmetic(
     )
 }
 
-/// Which pass of the comparison form ([`crate::kernel::canonical_term`]) a
+/// Which pass of the comparison form ([`crate::kernel::eval::canonical_root`]) a
 /// root walk performs.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(in crate::kernel) enum RootStage {
-    /// Read-over-write only, as [`canonicalize_atomic_loads`] rewrites.
+    /// Read-over-write only, as [`structural_root`] rewrites.
     Structural,
     /// Read selection of a root the structural pass already rewrote.
     Selection,
@@ -883,6 +883,8 @@ fn canonicalize_retained_tree(
         match step {
             Step::Visit(term, stage) if seen.insert((term.id(), stage)) => {
                 if root_stage.is_some() {
+                    #[cfg(test)]
+                    ROOT_CANONICALIZATION_VISITS.with(|visits| visits.set(visits.get() + 1));
                     let plan = root_plan(term, stage);
                     if let RootPlan::Children(operands, operand_stage) = plan {
                         pending.push(Step::Ready(term, stage));
@@ -1088,12 +1090,12 @@ fn canonicalize_retained_tree(
             RootPlan::Read(read) => {
                 let key = canonical_written_read_key(&read);
                 match resolve_read(&read, carrier, stage)? {
-                    CanonicalReadValue::RetainedRead(_, selected)
+                    CanonicalReadValue::RetainedRead(selected)
                         if canonical_written_read_key(&selected) == key =>
                     {
                         term.clone()
                     }
-                    CanonicalReadValue::RetainedRead(_, selected) => {
+                    CanonicalReadValue::RetainedRead(selected) => {
                         KernelTerm::from_owned_machine_read(carrier, selected)
                     }
                     CanonicalReadValue::RetainedOperand(value) => {
@@ -4845,85 +4847,17 @@ fn prove_program_condition_fact_transport_with_assumptions(
     }
 }
 
-/// Canonicalizes every load in a term for structural comparison: cached
-/// cells resolve to their values and remaining loads use the canonical
-/// memory for their pointer.
-pub(crate) fn canonicalize_atomic_loads(term: &OldMachineTerm) -> OldMachineTerm {
-    match canonical_word_key(term) {
-        CanonicalWordInput::Unchanged => term.clone(),
-        CanonicalWordInput::Rewrite(key) => canonicalize_atomic_loads_for_key(term, key.as_ref()),
-    }
-}
-
-pub(in crate::kernel) fn canonicalize_atomic_loads_for_key(
-    term: &OldMachineTerm,
-    key: Option<&CanonicalWordKey>,
-) -> OldMachineTerm {
-    use crate::instrumentation::{MemoCharge, without_charging};
-    // A read key always names the same retained producer, including when
-    // the first query arrives through a remaining written consumer.
-    if let (Some(key), OldMachineTerm::MemoryLoad(_, _, kind)) = (key, term)
-        && let Some(carrier) = kind.written_integer_format()
-    {
-        let read = WrittenMachineRead::from_word(term.clone()).expect("matched read");
-        return canonicalize_atomic_written_read(&read, key, carrier)
-            .into_canonical()
-            .into_word();
-    }
-    let compute = || {
-        crate::instrumentation::measure_operation(
-            "kernel",
-            "canonical form",
-            "canonicalize atomic loads: miss",
-            || {
-                if let OldMachineTerm::MemoryLoad(point, cell, kind) = term {
-                    #[cfg(test)]
-                    ATOMIC_CANONICALIZATION_TERM_VISITS.with(|visits| visits.set(visits.get() + 1));
-                    return canonicalize_root_read(
-                        point.point(),
-                        cell.address(),
-                        *kind,
-                        cell.load(),
-                    )
-                    .map_or_else(|| term.clone(), |value| value.into_canonical().into_word());
-                }
-                canonicalize_atomic_loads_deep(term)
-            },
-        )
-    };
-    let Some(key) = key else {
-        return compute();
-    };
-    // The memo outlives a function's verification, so a lookup charges as
-    // if cold: its probe's key comparisons charge nothing, and a hit charges
-    // the entry's computation once per function (see `MemoCharge`).
-    if let Some(hit) = atomic_load_memo_hit(key, |word| word.written().clone()) {
-        return hit;
-    }
-    let ((result, slot), charge) = MemoCharge::compute([], || {
-        let result = compute();
-        let slot = CanonicalWordMemo::Word(result.clone().into());
-        (result, slot)
-    });
-    without_charging(|| {
-        ATOMIC_LOADS_CACHE.with(|cache| cache.borrow_mut().insert(key.clone(), (slot, charge)));
-    });
-    result
-}
-
-/// Use the existing atomic memo while keeping a read result in its descriptor.
-/// A read key's slot is always root-shaped ([`CanonicalWordMemo::root_read_value`]).
+/// A structural read keeps the producer selected by the recorded cell.
 pub(in crate::kernel) fn canonicalize_atomic_written_read(
     read: &WrittenMachineRead,
-    key: &CanonicalWordKey,
+    key: &CanonicalKey,
     carrier: MachineIntegerType,
 ) -> RootReadValue {
     use crate::instrumentation::{MemoCharge, without_charging};
-
-    if let Some(hit) = atomic_load_memo_hit(key, CanonicalWordMemo::root_read_value) {
+    if let Some(hit) = atomic_load_memo_hit(key, Clone::clone) {
         return hit;
     }
-    let ((result, slot), charge) = MemoCharge::compute([], || {
+    let (result, charge) = MemoCharge::compute([], || {
         crate::instrumentation::measure_operation(
             "kernel",
             "canonical form",
@@ -4932,23 +4866,17 @@ pub(in crate::kernel) fn canonicalize_atomic_written_read(
                 #[cfg(test)]
                 ATOMIC_CANONICALIZATION_TERM_VISITS.with(|visits| visits.set(visits.get() + 1));
                 let (point, address, kind) = read.written_read_parts();
-                if let Some(result) =
-                    canonicalize_root_read(point, address, kind, read.borrowed_identity().0)
-                {
-                    let slot = result.atomic_memo_slot();
-                    (result, slot)
-                } else {
-                    let slot = CanonicalWordMemo::Word(crate::kernel::WrittenWordSlot::Read(
-                        read.clone(),
-                        std::sync::OnceLock::new(),
-                    ));
-                    (RootReadValue::Read(carrier, read.clone()), slot)
-                }
+                canonicalize_root_read(point, address, kind, read.borrowed_identity().0)
+                    .unwrap_or_else(|| RootReadValue::Read(carrier, read.clone()))
             },
         )
     });
     without_charging(|| {
-        ATOMIC_LOADS_CACHE.with(|cache| cache.borrow_mut().insert(key.clone(), (slot, charge)));
+        ATOMIC_LOADS_CACHE.with(|cache| {
+            cache
+                .borrow_mut()
+                .insert(key.clone(), (result.clone(), charge))
+        });
     });
     result
 }
@@ -4988,8 +4916,8 @@ impl RootReadValue {
 }
 
 fn atomic_load_memo_hit<T>(
-    key: &CanonicalWordKey,
-    inspect: impl FnOnce(&CanonicalWordMemo) -> T,
+    key: &CanonicalKey,
+    inspect: impl FnOnce(&RootReadValue) -> T,
 ) -> Option<T> {
     use crate::instrumentation::{MemoCharge, without_charging};
     let (result, charge) = without_charging(|| {
@@ -5008,19 +4936,13 @@ fn atomic_load_memo_hit<T>(
 /// view. The ordinary decoder remains the only producer on a miss.
 fn memoized_narrow_union_read(value: &StoredMemoryValue) -> Option<StoredMemoryValue> {
     use crate::instrumentation::{MemoCharge, without_charging};
-    use crate::kernel::WrittenWordSlot;
-
     let (stored, charge) = without_charging(|| {
         let input = value.written_machine_read()?;
         value.narrow_read_carrier(&input)?;
-        let (point, address, kind) = input.written_read_parts();
-        let (load, _) = input.identity();
-        let key = canonical_read_key(point, address, kind, &load);
+        let key = canonical_written_read_key(&input);
         ATOMIC_LOADS_CACHE.with(|cache| {
             let cache = cache.borrow();
-            let (CanonicalWordMemo::Word(WrittenWordSlot::Read(result, _)), charge) =
-                cache.get(&key)?
-            else {
+            let (RootReadValue::Read(_, result), charge) = cache.get(&key)? else {
                 return None;
             };
             Some((value.with_memoized_narrow_read(result)?, charge.clone()))
@@ -5034,8 +4956,6 @@ fn memoized_narrow_union_read(value: &StoredMemoryValue) -> Option<StoredMemoryV
 /// checked read results cross back into storage through this entry point.
 fn canonicalize_stored_wide_read(value: &StoredMemoryValue) -> Option<StoredMemoryValue> {
     use crate::instrumentation::{MemoCharge, without_charging};
-    use crate::kernel::WrittenWordSlot;
-
     let carrier = MachineIntegerType::from_program_type(value.program_type())?;
     if !matches!(
         carrier,
@@ -5043,21 +4963,19 @@ fn canonicalize_stored_wide_read(value: &StoredMemoryValue) -> Option<StoredMemo
     ) {
         return None;
     }
-    let input =
-        StoredMachineTerm::from_written_read(carrier, value.written_machine_read()?.into_owned());
-    let (_, read) = input.exact_written_read()?;
+    let read = value.written_machine_read()?;
     let (point, address, kind) = read.written_read_parts();
-    let (load, _) = read.identity();
-    let key = canonical_read_key(point, address, kind, &load);
-    if let Some(result) = atomic_load_memo_hit(&key, |slot| match slot {
-        CanonicalWordMemo::Word(WrittenWordSlot::Produced(producer)) => {
-            value.with_checked_machine_read(producer)
+    let (load, _) = read.borrowed_identity();
+    let key = canonical_written_read_key(&read);
+    let stored = |slot: &RootReadValue| match slot {
+        RootReadValue::Produced(source, producer) => {
+            value.with_checked_machine_read(*source, producer)
         }
         _ => None,
-    }) {
+    };
+    if let Some(result) = atomic_load_memo_hit(&key, stored) {
         return result;
     }
-
     let (slot, charge) = MemoCharge::compute([], || {
         crate::instrumentation::measure_operation(
             "kernel",
@@ -5066,20 +4984,12 @@ fn canonicalize_stored_wide_read(value: &StoredMemoryValue) -> Option<StoredMemo
             || {
                 #[cfg(test)]
                 ATOMIC_CANONICALIZATION_TERM_VISITS.with(|visits| visits.set(visits.get() + 1));
-                canonicalize_root_read(point, address, kind, &load)
-                    .map(|result| result.atomic_memo_slot())
-                    .unwrap_or_else(|| {
-                        CanonicalWordMemo::Word(WrittenWordSlot::Produced(input.clone()))
-                    })
+                canonicalize_root_read(point, address, kind, load)
+                    .unwrap_or_else(|| RootReadValue::Produced(carrier, read.as_ref().clone()))
             },
         )
     });
-    let result = match &slot {
-        CanonicalWordMemo::Word(WrittenWordSlot::Produced(producer)) => {
-            value.with_checked_machine_read(producer)
-        }
-        _ => None,
-    };
+    let result = stored(&slot);
     without_charging(|| {
         ATOMIC_LOADS_CACHE.with(|cache| cache.borrow_mut().insert(key, (slot, charge)));
     });
@@ -5094,10 +5004,12 @@ thread_local! {
     > = std::cell::RefCell::new(std::collections::HashMap::new());
     static ATOMIC_LOADS_CACHE: std::cell::RefCell<
         std::collections::HashMap<
-            CanonicalWordKey,
-            (CanonicalWordMemo, std::rc::Rc<crate::instrumentation::MemoCharge>),
+            CanonicalKey,
+            (RootReadValue, std::rc::Rc<crate::instrumentation::MemoCharge>),
         >,
     > = std::cell::RefCell::new(std::collections::HashMap::new());
+    #[cfg(test)]
+    static ROOT_CANONICALIZATION_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     #[cfg(test)]
     static ATOMIC_CANONICALIZATION_TERM_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
@@ -5105,6 +5017,12 @@ thread_local! {
 #[cfg(test)]
 pub(crate) fn reset_atomic_canonicalization_term_visits() {
     ATOMIC_CANONICALIZATION_TERM_VISITS.with(|visits| visits.set(0));
+    ROOT_CANONICALIZATION_VISITS.with(|visits| visits.set(0));
+}
+
+#[cfg(test)]
+pub(crate) fn root_canonicalization_visits() -> usize {
+    ROOT_CANONICALIZATION_VISITS.with(std::cell::Cell::get)
 }
 
 #[cfg(test)]
@@ -5113,22 +5031,18 @@ pub(crate) fn atomic_canonicalization_term_visits() -> usize {
 }
 
 #[cfg(test)]
-pub(crate) fn atomic_canonicalization_keeps_owned_uint64(term: &OldMachineTerm) -> bool {
-    atomic_canonicalization_keeps_owned_read(term, MachineIntegerType::UInt64)
-}
-
-#[cfg(test)]
 pub(crate) fn atomic_canonicalization_keeps_owned_read(
-    term: &OldMachineTerm,
+    read: &WrittenMachineRead,
     carrier: MachineIntegerType,
 ) -> bool {
-    let CanonicalWordInput::Rewrite(Some(key)) = canonical_word_key(term) else {
-        return false;
-    };
-    ATOMIC_LOADS_CACHE.with(|cache| {
-        matches!(cache.borrow().get(&key),
-            Some((CanonicalWordMemo::Retained(value) | CanonicalWordMemo::Word(crate::kernel::WrittenWordSlot::Produced(value)), _))
-                if value.format() == carrier && !value.has_written_output())
+    let key = canonical_written_read_key(read);
+    ATOMIC_LOADS_CACHE.with(|cache| match cache.borrow().get(&key) {
+        Some((RootReadValue::Produced(format, _), _)) => *format == carrier,
+        Some((RootReadValue::Operand(root), _)) => {
+            root.ty() == &crate::kernel::KernelType::Program(carrier.program_type())
+                && !root.has_cached_machine_leaf()
+        }
+        _ => false,
     })
 }
 
@@ -5140,498 +5054,60 @@ pub(crate) fn clear_canonical_form_caches() {
     crate::kernel::resource_tracker::clear_version_memos();
 }
 
-/// A canonicalization memo stores a complete transformed output. Equal words
-/// may share the scalar projection only when their selected producers agree.
-#[derive(Clone, Eq, PartialEq, Hash)]
-pub(in crate::kernel) enum CanonicalWordKey {
-    Atom(ScalarAtom),
-    SelectedAtom(ScalarAtom, CanonicalSource),
-    Syntax(ScalarStorageKey, Vec<CanonicalSource>),
-    /// A compound retained root canonicalized without export, by its
-    /// identity. Its `Syntax` sources would need the compatibility word's
-    /// shape, so it does not share the written word's slot; a read inside it
-    /// still shares its read's slot.
-    Root(CanonicalSource),
-}
-
+/// Keys keep the producer alive. A scalar observation alone can coalesce
+/// two declarations or two address spellings that must raise separately.
 #[derive(Clone)]
-pub(in crate::kernel) enum CanonicalSource {
-    Read(ProgramPoint, Address),
-    Address(Address, Option<crate::kernel::effective_type::CAccessClass>),
-    Count(SharedPureApplication),
+pub(in crate::kernel) enum CanonicalKey {
     Root(KernelTerm),
+    Read(WrittenMachineRead),
 }
 
-// The enclosing key owns each handle while its local identity is in use.
 #[derive(Eq, PartialEq, Hash)]
-enum SourceIdentity<'a, R> {
-    Read(R, usize),
-    Address(
-        usize,
-        &'a Option<crate::kernel::effective_type::CAccessClass>,
-    ),
-    Count(usize),
+enum CanonicalIdentity<'a, R> {
     Root(u64),
+    Read((&'a Load, LoadKind), R, usize),
 }
 
-impl CanonicalSource {
-    fn identity(&self) -> SourceIdentity<'_, impl Eq + Hash + '_> {
+impl CanonicalKey {
+    fn identity(&self) -> CanonicalIdentity<'_, impl Eq + Hash + '_> {
         match self {
-            Self::Read(point, address) => SourceIdentity::Read(
-                point.written_read_key(),
-                address.shared().written_handle_id(),
-            ),
-            Self::Address(address, class) => {
-                SourceIdentity::Address(address.shared().written_handle_id(), class)
+            Self::Root(root) => CanonicalIdentity::Root(root.id()),
+            Self::Read(read) => {
+                let (point, address, _) = read.written_read_parts();
+                CanonicalIdentity::Read(
+                    read.borrowed_identity(),
+                    point.written_read_key(),
+                    address.shared().written_handle_id(),
+                )
             }
-            Self::Count(application) => SourceIdentity::Count(application.payload_id()),
-            Self::Root(root) => SourceIdentity::Root(root.id()),
         }
     }
 }
-impl PartialEq for CanonicalSource {
+impl PartialEq for CanonicalKey {
     fn eq(&self, other: &Self) -> bool {
         self.identity() == other.identity()
     }
 }
-impl Eq for CanonicalSource {}
-impl Hash for CanonicalSource {
+impl Eq for CanonicalKey {}
+impl Hash for CanonicalKey {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
         self.identity().hash(state)
     }
 }
 
-pub(in crate::kernel) enum CanonicalWordInput {
-    Unchanged,
-    Rewrite(Option<CanonicalWordKey>),
-}
-
-fn canonical_read_key(
-    point: &ProgramPoint,
-    address: &Address,
-    kind: LoadKind,
-    load: &Load,
-) -> CanonicalWordKey {
-    CanonicalWordKey::SelectedAtom(
-        ScalarAtom::Read(load.clone(), kind),
-        CanonicalSource::Read(point.clone(), address.clone()),
-    )
-}
-
-pub(in crate::kernel) fn canonical_written_read_key(read: &WrittenMachineRead) -> CanonicalWordKey {
-    let (point, address, kind) = read.written_read_parts();
-    canonical_read_key(point, address, kind, read.borrowed_identity().0)
-}
-
-pub(in crate::kernel) fn canonical_word_key(term: &OldMachineTerm) -> CanonicalWordInput {
-    use CanonicalWordInput::{Rewrite, Unchanged};
-    if let Some(atom) = ScalarAtom::native(term) {
-        let source = match term {
-            OldMachineTerm::MemoryLoad(point, cell, kind) => {
-                return Rewrite(Some(canonical_read_key(
-                    point.point(),
-                    cell.address(),
-                    *kind,
-                    cell.load(),
-                )));
-            }
-            OldMachineTerm::PureApplicationCount(app) => CanonicalSource::Count(app.clone()),
-            OldMachineTerm::SharedLeaf(leaf) => CanonicalSource::Root(leaf.root().clone()),
-            OldMachineTerm::RetainedVariable(variable) => {
-                CanonicalSource::Root(variable.root().clone())
-            }
-            _ => return Rewrite(Some(CanonicalWordKey::Atom(atom))),
-        };
-        return Rewrite(Some(CanonicalWordKey::SelectedAtom(atom, source)));
-    }
-    if SharedMachineIntegerTerm::read_free_arithmetic_depth(term).is_some() {
-        return Unchanged;
-    }
-    let mut sources = Vec::new();
-    if !shallow_canonical_sources(term, &mut sources) {
-        return Rewrite(None);
-    }
-    Rewrite(Some(CanonicalWordKey::Syntax(
-        ScalarStorageKey::native(term),
-        sources,
-    )))
-}
-
-/// Recursive `Hash` and `Eq` implementations make a whole-term cache key
-/// unsafe at arbitrary depth. This iterative preflight controls only whether
-/// memoization is used. Shared address indices are retained children whose
-/// keys hash by identity; this preflight does not reopen their expressions.
-/// The remaining explicit native term and offset structure determines depth.
-#[cfg(test)]
-pub(crate) fn term_is_shallow_structural_cache_key(term: &OldMachineTerm) -> bool {
-    shallow_canonical_sources(term, &mut Vec::new())
-}
-
-const MAX_RECURSIVE_KEY_DEPTH: usize = 256;
-
-fn shallow_canonical_sources(term: &OldMachineTerm, sources: &mut Vec<CanonicalSource>) -> bool {
-    enum Node<'a> {
-        Term(&'a OldMachineTerm, usize),
-        Condition(&'a StoredConditionTerm, usize),
-        Offset(&'a AddressOffset, usize),
-    }
-    let mut pending = vec![Node::Term(term, 1)];
-    while let Some(node) = pending.pop() {
-        let depth = match node {
-            Node::Term(_, depth) | Node::Condition(_, depth) | Node::Offset(_, depth) => depth,
-        };
-        if depth > MAX_RECURSIVE_KEY_DEPTH {
-            return false;
-        }
-        if let Node::Condition(condition, _) = &node
-            && let Some(root) = condition.root()
-        {
-            sources.push(CanonicalSource::Root(root.clone()));
-        }
-        match node {
-            Node::Term(term, depth) => match term {
-                OldMachineTerm::SharedLeaf(leaf) => {
-                    sources.push(CanonicalSource::Root(leaf.root().clone()))
-                }
-                OldMachineTerm::RetainedVariable(variable) => {
-                    sources.push(CanonicalSource::Root(variable.root().clone()))
-                }
-                OldMachineTerm::RetainedLiteral(_) => {}
-                OldMachineTerm::MemoryLoad(point, pointer, _) => {
-                    sources.push(CanonicalSource::Read(
-                        point.point().clone(),
-                        pointer.address().clone(),
-                    ));
-                    pending.push(Node::Offset(&pointer.offset, depth + 1));
-                }
-                OldMachineTerm::IntegerAddress(pointer, class) => {
-                    sources.push(CanonicalSource::Address(
-                        pointer.as_ref().clone(),
-                        class.class(),
-                    ));
-                    pending.push(Node::Offset(&pointer.offset, depth + 1));
-                }
-                OldMachineTerm::RetainedBinary { left, right, .. } => {
-                    sources.push(CanonicalSource::Root(left.root().clone()));
-                    sources.push(CanonicalSource::Root(right.root().clone()));
-                }
-                OldMachineTerm::RetainedUnary(unary) => {
-                    sources.push(CanonicalSource::Root(unary.root()));
-                }
-                OldMachineTerm::FloatArithmetic(operation) => pending.extend(
-                    operation
-                        .written_operands()
-                        .rev()
-                        .map(|operand| Node::Term(operand, depth + 1)),
-                ),
-                OldMachineTerm::Cast { value, .. } => {
-                    pending.push(Node::Term(value, depth + 1));
-                }
-                OldMachineTerm::BoolCast { value, .. } => {
-                    // A cached rewrite keyed by semantic call identity could return
-                    // a different producer's argument descriptors, even inside a cast.
-                    if value.root().is_some() && value.operand_view().is_bool_value_form() {
-                        return false;
-                    }
-                    pending.push(Node::Condition(value, depth + 1));
-                }
-                OldMachineTerm::If {
-                    condition,
-                    then_term,
-                    else_term,
-                } => {
-                    pending.push(Node::Term(else_term, depth + 1));
-                    pending.push(Node::Term(then_term, depth + 1));
-                    if condition.root().is_some() && condition.operand_view().is_bool_value_form() {
-                        return false;
-                    }
-                    pending.push(Node::Condition(condition, depth + 1));
-                }
-                OldMachineTerm::RangeFold {
-                    start,
-                    end,
-                    initial,
-                    body,
-                    ..
-                } => {
-                    pending.push(Node::Term(body, depth + 1));
-                    pending.push(Node::Term(initial, depth + 1));
-                    pending.push(Node::Term(end, depth + 1));
-                    pending.push(Node::Term(start, depth + 1));
-                }
-                OldMachineTerm::PureFunctionApplication { arguments, .. } => {
-                    pending.extend(
-                        arguments
-                            .iter()
-                            .map(|argument| Node::Term(argument, depth + 1)),
-                    );
-                }
-                OldMachineTerm::PureApplicationCount(application) => {
-                    sources.push(CanonicalSource::Count(application.clone()))
-                }
-                OldMachineTerm::IntegerToMachine { value, .. } => {
-                    sources.push(CanonicalSource::Root(value.root().clone()))
-                }
-                OldMachineTerm::ClickFunctionApplication { .. }
-                | OldMachineTerm::AlgebraicMatch { .. } => return false,
-            },
-            Node::Condition(condition, _) if condition.producer_view().constant().is_some() => {}
-            Node::Condition(condition, depth)
-                if let Some((_, [left, right])) =
-                    condition.written_machine_predicate_operands() =>
-            {
-                pending.push(Node::Term(right, depth + 1));
-                pending.push(Node::Term(left, depth + 1));
-            }
-            Node::Condition(condition, depth)
-                if let Some(predicate) = condition.producer_view().float_predicate() =>
-            {
-                for operand in predicate.operands().rev() {
-                    pending.push(Node::Term(
-                        operand.written_operand().expect("float operand"),
-                        depth + 1,
-                    ));
-                }
-            }
-            Node::Condition(condition, depth) => {
-                // Structural equality omits address declarations and Boolean call
-                // descriptors. Rebuild those guards from the queried producer.
-                let Some([left, right]) = condition.operand_view().written_offset_operands() else {
-                    return false;
-                };
-                pending.push(Node::Offset(right, depth + 1));
-                pending.push(Node::Offset(left, depth + 1));
-            }
-            Node::Offset(offset, depth) => match offset.view() {
-                OffsetView::Constant(_) | OffsetView::Variable(_) => {}
-                OffsetView::Add(left, right) => {
-                    pending.push(Node::Offset(right, depth + 1));
-                    pending.push(Node::Offset(left, depth + 1));
-                }
-                // Scaled indices hash by retained identity, including legacy
-                // operands; they add no recursive native-key depth.
-                OffsetView::Int32Scaled { .. } | OffsetView::Int64Scaled { .. } => {}
-            },
-        }
-    }
-    true
-}
-
-/// A cache of canonical forms that lives for one operation, such as one
-/// equality rewrite, and is dropped when it ends. Canonicalizing a term
-/// records the canonical form of each of its integer operation subterms at
-/// both stages of `canonical_term` (the deep load walk and read selection),
-/// so canonicalizing such a subterm again inside the same operation looks it
-/// up instead of walking it again. Each stage walks a subterm the same way
-/// wherever it meets it: read selection returns a read-free term unchanged
-/// before its walk starts, so its walk, and every lookup, only meets a term
-/// the walk rebuilds node by node. A hit therefore returns exactly what the
-/// walk would. The cache is scoped to one
-/// operation, so a hit costs a lookup without making the work depend on what
-/// ran before it, unlike a cache that outlives a function's verification.
-pub(in crate::kernel) struct CanonicalFormScope {
-    owner: bool,
-}
-
-type CanonicalFormKey = (
-    crate::kernel::MachineBinaryOp,
-    crate::kernel::MachineIntegerType,
-    u64,
-    u64,
-);
-
-#[derive(Default)]
-struct CanonicalFormCaches {
-    loads: std::collections::HashMap<CanonicalFormKey, OldMachineTerm>,
-    selected: std::collections::HashMap<CanonicalFormKey, OldMachineTerm>,
-}
-
-thread_local! {
-    static CANONICAL_FORM_SCOPE: std::cell::RefCell<Option<CanonicalFormCaches>> =
-        const { std::cell::RefCell::new(None) };
-}
-
-/// Which of the scope's two stages a cache entry belongs to.
-#[derive(Clone, Copy)]
-pub(in crate::kernel) enum CanonicalFormStage {
-    Loads,
-    Selected,
-}
-
-impl CanonicalFormScope {
-    /// Opens a scope unless one is already open; the scope that opened the
-    /// cache drops it.
-    pub(in crate::kernel) fn enter() -> Self {
-        let owner = CANONICAL_FORM_SCOPE.with(|scope| {
-            let mut scope = scope.borrow_mut();
-            let owner = scope.is_none();
-            if owner {
-                *scope = Some(CanonicalFormCaches::default());
-            }
-            owner
-        });
-        Self { owner }
-    }
-
-    /// The key of an integer operation, by its operands' identities; other
-    /// terms are not cached.
-    fn key(term: &OldMachineTerm) -> Option<CanonicalFormKey> {
-        let OldMachineTerm::RetainedBinary {
-            op,
-            format,
-            left,
-            right,
-        } = term
-        else {
-            return None;
-        };
-        Some((*op, *format, left.root().id(), right.root().id()))
-    }
-
-    /// Whether `term` would be cached by an open scope.
-    pub(in crate::kernel) fn records(term: &OldMachineTerm) -> bool {
-        CANONICAL_FORM_SCOPE.with(|scope| scope.borrow().is_some()) && Self::key(term).is_some()
-    }
-
-    /// The canonical form `stage` recorded for `term` in the open scope.
-    pub(in crate::kernel) fn lookup(
-        stage: CanonicalFormStage,
-        term: &OldMachineTerm,
-    ) -> Option<OldMachineTerm> {
-        let key = Self::key(term)?;
-        let hit = CANONICAL_FORM_SCOPE.with(|scope| {
-            let scope = scope.borrow();
-            let caches = scope.as_ref()?;
-            match stage {
-                CanonicalFormStage::Loads => caches.loads.get(&key),
-                CanonicalFormStage::Selected => caches.selected.get(&key),
-            }
-            .cloned()
-        })?;
-        crate::instrumentation::record_deterministic_work(1);
-        Some(hit)
-    }
-
-    /// Records the canonical form `stage` computed for `term`.
-    pub(in crate::kernel) fn record(
-        stage: CanonicalFormStage,
-        term: &OldMachineTerm,
-        canonical: &OldMachineTerm,
-    ) {
-        let Some(key) = Self::key(term) else {
-            return;
-        };
-        CANONICAL_FORM_SCOPE.with(|scope| {
-            if let Some(caches) = scope.borrow_mut().as_mut() {
-                match stage {
-                    CanonicalFormStage::Loads => caches.loads.insert(key, canonical.clone()),
-                    CanonicalFormStage::Selected => caches.selected.insert(key, canonical.clone()),
-                };
-            }
-        });
-    }
-
-    #[cfg(test)]
-    pub(crate) fn is_open() -> bool {
-        CANONICAL_FORM_SCOPE.with(|scope| scope.borrow().is_some())
-    }
-}
-
-impl Drop for CanonicalFormScope {
-    fn drop(&mut self) {
-        if self.owner {
-            CANONICAL_FORM_SCOPE.with(|scope| scope.borrow_mut().take());
-        }
-    }
-}
-
-enum AtomicCanonicalizationTask<'a> {
-    Visit(&'a OldMachineTerm),
-    VisitCondition(&'a crate::kernel::StoredConditionTerm),
-    VisitOffset(&'a AddressOffset),
-    RebuildBinary(BitvectorBinaryOp),
-    RebuildUnary(BitvectorUnaryOp),
-    RebuildConditionBinary(BitvectorComparisonOp),
-    RebuildFloatCondition(FloatCondition<FloatOperandView<'a>>, usize),
-    RebuildAddressOffsetEqual,
-    RebuildAddressEqual {
-        left_block: AddressBase,
-        right_block: AddressBase,
-    },
-    RebuildOffsetAdd,
-    RebuildIf,
-    RebuildRangeFold {
-        accumulator: Variable,
-        item: Variable,
-    },
-    RebuildPureFunction {
-        name: String,
-        argument_count: usize,
-    },
-    /// Records the result of the subterm just rebuilt in the open
-    /// [`CanonicalFormScope`].
-    Record(&'a OldMachineTerm),
+pub(in crate::kernel) fn canonical_written_read_key(read: &WrittenMachineRead) -> CanonicalKey {
+    CanonicalKey::Read(read.clone())
 }
 
 pub(in crate::kernel) enum CanonicalReadValue {
     /// A read-free integer producer already canonical in its written form.
     RetainedOperand(StoredMachineTerm),
-    RetainedRead(MachineIntegerType, WrittenMachineRead),
-}
-
-pub(in crate::kernel) enum CanonicalWordMemo {
-    Word(crate::kernel::WrittenWordSlot),
-    Retained(StoredMachineTerm),
-}
-
-impl CanonicalWordMemo {
-    pub(in crate::kernel) fn written(&self) -> &OldMachineTerm {
-        match self {
-            Self::Word(slot) => slot.written(),
-            Self::Retained(value) => value.old_form(),
-        }
-    }
-}
-
-impl CanonicalWordMemo {
-    /// The value an integer read key's slot holds, in either memo. In the
-    /// structural memo only a read's own structural pass writes under a read
-    /// key: the written path keys a rewritten word by its syntax, and a bare
-    /// written read resolves through [`canonicalize_root_read`], whose
-    /// values are roots. In the selection memo only
-    /// [`crate::kernel::eval::canonical_selected_read_value`] writes a
-    /// versioned read's key. So the slot is a retained root or a read.
-    pub(in crate::kernel) fn root_read_value(&self) -> RootReadValue {
-        use crate::kernel::WrittenWordSlot;
-        let read = |read: &WrittenMachineRead| {
-            let carrier = read
-                .borrowed_identity()
-                .1
-                .written_integer_format()
-                .expect("an integer read key");
-            RootReadValue::Read(carrier, read.clone())
-        };
-        match self {
-            Self::Retained(value) => RootReadValue::Operand(
-                value
-                    .root()
-                    .cloned()
-                    .expect("a read key's retained value is a root"),
-            ),
-            Self::Word(WrittenWordSlot::Read(selected, _)) => read(selected),
-            Self::Word(WrittenWordSlot::Produced(producer)) => {
-                let (carrier, selected) = producer
-                    .exact_written_read()
-                    .expect("a read key's produced value is a read");
-                RootReadValue::Produced(carrier, selected.into_owned())
-            }
-            Self::Word(_) => unreachable!("a read key holds a root or a read"),
-        }
-    }
+    RetainedRead(WrittenMachineRead),
 }
 
 /// A read's value after the structural pass: a retained machine-integer
 /// root, or the read it selects (itself when nothing resolves it).
+#[derive(Clone)]
 pub(in crate::kernel) enum RootReadValue {
     Operand(KernelTerm),
     /// A read the chain followed to, memoized as a bare read slot.
@@ -5657,41 +5133,11 @@ impl RootReadValue {
             Self::Operand(root) => CanonicalReadValue::RetainedOperand(
                 StoredMachineTerm::from_root(root).expect("a machine-integer root"),
             ),
-            Self::Read(carrier, read) | Self::Produced(carrier, read) => {
-                CanonicalReadValue::RetainedRead(carrier, read)
-            }
+            Self::Read(_, read) | Self::Produced(_, read) => CanonicalReadValue::RetainedRead(read),
         }
     }
 
     /// The selection memo's slot for this value.
-    pub(in crate::kernel) fn selected_memo_slot(&self) -> CanonicalWordMemo {
-        match self {
-            Self::Operand(root) => CanonicalWordMemo::Retained(
-                StoredMachineTerm::from_root(root.clone()).expect("a machine-integer root"),
-            ),
-            Self::Read(_, read) | Self::Produced(_, read) => CanonicalWordMemo::Word(
-                crate::kernel::WrittenWordSlot::Read(read.clone(), std::sync::OnceLock::new()),
-            ),
-        }
-    }
-
-    fn atomic_memo_slot(&self) -> CanonicalWordMemo {
-        match self {
-            Self::Operand(root) => CanonicalWordMemo::Retained(
-                StoredMachineTerm::from_root(root.clone()).expect("a machine-integer root"),
-            ),
-            // A followed read keeps the bare read slot a narrow union view
-            // takes from the memo; a checked producer keeps its producer.
-            Self::Read(_, read) => CanonicalWordMemo::Word(crate::kernel::WrittenWordSlot::Read(
-                read.clone(),
-                std::sync::OnceLock::new(),
-            )),
-            Self::Produced(carrier, read) => CanonicalWordMemo::Word(
-                StoredMachineTerm::from_written_read(*carrier, read.clone()).into(),
-            ),
-        }
-    }
-
     fn read_parts(&self) -> Option<(&ProgramPoint, &Address, LoadKind, Load)> {
         let (Self::Read(_, read) | Self::Produced(_, read)) = self else {
             return None;
@@ -5701,17 +5147,6 @@ impl RootReadValue {
     }
 }
 
-impl CanonicalReadValue {
-    pub(in crate::kernel) fn into_word(self) -> OldMachineTerm {
-        match self {
-            Self::RetainedOperand(value) => value.old_form().clone(),
-            Self::RetainedRead(_, read) => read.into_word(),
-        }
-    }
-}
-
-/// The stored whole slice supplies its own count producer. Only a completed
-/// SliceCount read can carry a checked load through this path.
 fn exact_stored_slice_count(stored: &StoredMemoryValue) -> Option<WrittenMachineRead> {
     if !stored.program_type().is_slice_pointer()
         || stored.byte_width() != crate::kernel::WIDE_POINTER_BYTE_WIDTH
@@ -5762,7 +5197,7 @@ fn canonicalize_stored_integer_expression(
             return None;
         }
         if point.is_entry_read() {
-            return Some(CanonicalReadValue::RetainedRead(carrier, read.clone()));
+            return Some(CanonicalReadValue::RetainedRead(read.clone()));
         }
         let memory = point.seen_memory();
         // Compact run decoding can name a fresh load. A tentative walk
@@ -5770,7 +5205,7 @@ fn canonicalize_stored_integer_expression(
         let cells = &memory.memory().cells;
         let Some(cell) = cells.concrete().get(address) else {
             return (!cells.contains_key(address))
-                .then(|| CanonicalReadValue::RetainedRead(carrier, read.clone()));
+                .then(|| CanonicalReadValue::RetainedRead(read.clone()));
         };
         if cell.has_pointer_integer_payload()
             || LoadKind::of_type(cell.program_type()) != Some(kind)
@@ -5913,10 +5348,11 @@ fn reads_have_one_canonical_value(left: &WrittenMachineRead, right: &WrittenMach
             MachineOperandView::Shared(&left)
                 .same_predicate_operand(MachineOperandView::Shared(&right))
         }
-        // TODO(M5-delete): X root node for a float or algebraic read
+        // Float and algebraic reads have no integer cell to decode.
+        // Compare the selected descriptors, including the full load kind.
         (None, None) => {
-            crate::kernel::canonical_term(&left.clone().into_word())
-                == crate::kernel::canonical_term(&right.clone().into_word())
+            crate::kernel::eval::selected_scalar_read(left)
+                == crate::kernel::eval::selected_scalar_read(right)
         }
         _ => false,
     }
@@ -5975,9 +5411,6 @@ fn decoded_canonical_integer_atoms_stay_retained_in_both_memos() {
             assert!(!operand.has_written_output());
         }
         assert_eq!(KernelTermExport::machine_export_count(), exports);
-        let legacy = canonicalize_atomic_loads(&read.into_word());
-        let (_, expected) = value.written_integer_operand().unwrap();
-        assert!(MachineOperandView::Old(&legacy).same_predicate_operand(expected));
     }
 }
 
@@ -6032,10 +5465,6 @@ fn decoded_canonical_integer_expression_stays_retained_in_both_memos() {
             panic!("inner addition must stay written");
         };
         assert_eq!(arguments[1], KernelTerm::machine_word(format, 13));
-    }
-    let legacy = canonicalize_atomic_loads_deep(&read.into_word());
-    for result in actual {
-        assert_eq!(result.into_word(), legacy);
     }
 }
 
@@ -6093,12 +5522,6 @@ fn stored_integer_expression_resolves_selected_inputs_without_export() {
         };
         assert_eq!(arguments, &[expected.clone(), expected.clone()]);
     }
-    let written = KernelTermExport::condition_machine_operand(&root).unwrap();
-    let legacy = canonicalize_atomic_loads_deep(&written);
-    for result in results {
-        assert_eq!(result.into_word(), legacy);
-    }
-
     let unresolved = build(read(&entry, &source));
     let stored = stored.clone().with_memory(
         stored
@@ -6120,15 +5543,22 @@ fn stored_integer_expression_resolves_selected_inputs_without_export() {
         };
         assert!(!operand.has_written_output());
     }
-    let written = KernelTermExport::condition_machine_operand(&unresolved).unwrap();
-    let legacy_atomic = canonicalize_atomic_loads_deep(&written);
-    let legacy_selected = crate::kernel::canonical_term(&written);
-    for result in atomic {
-        assert_eq!(result.into_word(), legacy_atomic);
+    let selected_read = crate::kernel::eval::comparison_cell_of_exact_read(
+        &entry.program_point().for_exact_read(),
+        &source,
+        kind,
+    )
+    .written_read(kind);
+    let expected = build(selected_read);
+    for (stage, root) in [(atomic, &unresolved), (selected, &expected)] {
+        for result in stage {
+            let CanonicalReadValue::RetainedOperand(operand) = result else {
+                panic!("expected addition")
+            };
+            assert_eq!(operand.operand_root(), root);
+        }
     }
-    for result in selected {
-        assert_eq!(result.into_word(), legacy_selected);
-    }
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
 }
 
 #[test]
@@ -6168,25 +5598,26 @@ fn retained_arithmetic_canonicalizes_one_read_and_preserves_the_other() {
     let held = arguments[1].held_written_machine_read().unwrap();
     assert!(canonical_written_read_key(&held) == canonical_written_read_key(&right));
 
-    let legacy =
-        canonicalize_atomic_loads_deep(&KernelTermExport::condition_machine_operand(&sum).unwrap());
-    assert_eq!(
-        KernelTermExport::condition_machine_operand(&output).unwrap(),
-        legacy
-    );
     let selected = canonicalize_retained_arithmetic(&sum, |read, _| {
         crate::kernel::eval::canonical_selected_read_value(read)
     })
     .expect("selected arithmetic");
-    let written = KernelTermExport::condition_machine_operand(&sum).unwrap();
-    assert_eq!(
-        KernelTermExport::condition_machine_operand(&selected).unwrap(),
-        crate::kernel::canonical_term(&written)
-    );
+    let selected_right = crate::kernel::eval::comparison_cell_of_exact_read(
+        &entry.program_point().for_exact_read(),
+        &other,
+        kind,
+    )
+    .written_read(kind);
+    let KernelTermNode::MachineBinary { arguments, .. } = selected.node() else {
+        panic!("selected addition")
+    };
+    assert_eq!(arguments[0], KernelTerm::machine_word(format, 13));
+    let held = arguments[1].held_written_machine_read().unwrap();
+    assert!(canonical_written_read_key(&held) == canonical_written_read_key(&selected_right));
 }
 
 #[test]
-fn retained_casts_and_conditionals_keep_the_legacy_written_operands() {
+fn retained_casts_and_conditionals_preserve_source_widths_and_guards() {
     use crate::kernel::{ExecutionState, KernelMemoryRead, VerificationSession};
 
     let _session = VerificationSession::enter();
@@ -6239,23 +5670,56 @@ fn retained_casts_and_conditionals_keep_the_legacy_written_operands() {
             KernelTerm::machine_word(MachineIntegerType::UInt8, 0),
         ],
     );
-    for input in [&conditional, &sum, &guarded_cast] {
-        let written = KernelTermExport::condition_machine_operand(input).unwrap();
-        let structural = canonicalize_retained_arithmetic(input, structural_arithmetic_read)
-            .expect("retained structural operand");
-        let selected = canonicalize_retained_arithmetic(input, |read, _| {
+    let expected_cast = KernelTerm::machine_cast_shared(
+        MachineCastSpelling::Int64FromUInt32,
+        narrow,
+        wide,
+        KernelTerm::int32_literal(u32::MAX),
+    );
+    let expected_sum = KernelTerm::machine_binary_shared(
+        narrow,
+        MachineBinaryOp::Add,
+        [
+            KernelTerm::machine_word(narrow, u128::from(u32::MAX)),
+            KernelTerm::machine_word(narrow, 3),
+        ],
+    );
+    let expected_guard = StoredConditionTerm::from_written_machine_comparison(
+        narrow,
+        CompareRelation::LessThan,
+        [&expected_sum, &KernelTerm::machine_word(narrow, 4)].map(MachineOperandView::Shared),
+    )
+    .kernel_operand();
+    let byte = MachineIntegerType::UInt8;
+    let expected_narrow = expected_sum.checking_machine_cast_preserving_sign_pairs(narrow, byte);
+    let expected_conditional = KernelTerm::machine_if_shared(
+        wide,
+        [guard, expected_cast, KernelTerm::machine_word(wide, 1)],
+    );
+    let expected_guarded = KernelTerm::machine_if_shared(
+        byte,
+        [
+            expected_guard,
+            expected_narrow,
+            KernelTerm::machine_word(byte, 0),
+        ],
+    );
+    let exports = KernelTermExport::machine_export_count();
+    for (input, expected) in [
+        (conditional, expected_conditional),
+        (sum, expected_sum),
+        (guarded_cast, expected_guarded),
+    ] {
+        let structural = canonicalize_retained_arithmetic(&input, structural_arithmetic_read)
+            .expect("structural operand");
+        let selected = canonicalize_retained_arithmetic(&input, |read, _| {
             crate::kernel::eval::canonical_selected_read_value(read)
         })
-        .expect("retained selected operand");
-        assert_eq!(
-            KernelTermExport::condition_machine_operand(&structural).unwrap(),
-            canonicalize_atomic_loads_deep(&written)
-        );
-        assert_eq!(
-            KernelTermExport::condition_machine_operand(&selected).unwrap(),
-            crate::kernel::canonical_term(&written)
-        );
+        .expect("selected operand");
+        assert_eq!(structural, expected);
+        assert_eq!(selected, expected);
     }
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
 }
 
 #[test]
@@ -6294,35 +5758,35 @@ fn selected_wide_canonical_equality_requires_a_complete_recorded_read() {
     let changed = read(&overlapping);
     assert!(stored.memory().cells.concrete().get(&cell).is_some());
     assert!(overlapping.memory().cells.concrete().get(&cell).is_none());
-    let native_origin = origin.clone().into_word();
+    let origin_root =
+        KernelTerm::from_owned_machine_read(MachineIntegerType::UInt64, origin.clone());
+    let exports = KernelTermExport::machine_export_count();
     for (read, expected) in [(preserved, true), (changed, false)] {
-        let native_read = read.clone().into_word();
-        let same_native = crate::kernel::canonical_term(&native_origin)
-            == crate::kernel::canonical_term(&native_read)
-            && !crate::kernel::reasoning::load_equality_lacks_recorded_evidence(
-                (&native_origin).into(),
-                (&native_read).into(),
-            );
-        assert_eq!(same_native, expected);
         assert_eq!(canonical_read_values_equal(&origin, &read), expected);
+        let root = KernelTerm::from_owned_machine_read(MachineIntegerType::UInt64, read);
         assert_eq!(
-            wide_loads_have_same_canonical_value(&native_origin, &native_read),
-            expected,
+            wide_loads_have_same_canonical_value(
+                MachineOperandView::Shared(&origin_root),
+                MachineOperandView::Shared(&root)
+            ),
+            expected
         );
     }
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
 }
 
 /// Compare only the two named wide reads, retaining their kind and recorded
 /// history. Do not route wide arithmetic through the int32 equality graph.
 pub(crate) fn wide_loads_have_same_canonical_value(
-    left: &OldMachineTerm,
-    right: &OldMachineTerm,
+    left: MachineOperandView<'_>,
+    right: MachineOperandView<'_>,
 ) -> bool {
-    let read = |term: &OldMachineTerm| {
-        if let Some(variable) = term.written_variable() {
+    let kind = LoadKind::of_type(ProgramType::UInt64).expect("wide word read kind");
+    let read = |operand: MachineOperandView<'_>| {
+        if let Some(variable) = operand.variable() {
             crate::kernel::eval::registered_load_origin_read_for_variable(variable)
-        } else if matches!(term, OldMachineTerm::MemoryLoad(..)) {
-            WrittenMachineRead::from_word(term.clone()).ok()
+        } else if operand.read_kind() == Some(kind) {
+            crate::kernel::eval::written_read_operand(operand)
         } else {
             None
         }
@@ -6330,7 +5794,6 @@ pub(crate) fn wide_loads_have_same_canonical_value(
     let (Some(left), Some(right)) = (read(left), read(right)) else {
         return false;
     };
-    let kind = LoadKind::of_type(ProgramType::UInt64).expect("wide word read kind");
     left.borrowed_identity().1 == kind
         && right.borrowed_identity().1 == kind
         && canonical_read_values_equal(&left, &right)
@@ -6783,273 +6246,6 @@ pub(crate) fn read_is_of_a_recorded_store(
         version.seen_memory().derivation().as_deref(),
         Some(MemoryDerivation::Store { .. })
     ) && version_read_value(&point, pointer, kind, bytes, assumptions).is_some()
-}
-
-/// Deep, assumption-free canonical form for a term: every load resolves its
-/// cached cell or canonicalizes its state and pointer, at every depth,
-/// including inside conditionals, folds, and pointer offsets. Two forms
-/// of the same value produced from different memory states canonicalize
-/// identically whenever the difference is representational. The walk is
-/// over the term and the values its loads resolve to, each recorded before
-/// the state that holds it, so it is finite with no depth cut.
-pub(super) fn canonicalize_atomic_loads_deep(term: &OldMachineTerm) -> OldMachineTerm {
-    let mut tasks = vec![AtomicCanonicalizationTask::Visit(term)];
-    let mut results = Vec::new();
-    let mut condition_results = Vec::new();
-    let mut offset_results = Vec::new();
-    while let Some(task) = tasks.pop() {
-        match task {
-            AtomicCanonicalizationTask::Visit(term) => {
-                #[cfg(test)]
-                ATOMIC_CANONICALIZATION_TERM_VISITS.with(|visits| visits.set(visits.get() + 1));
-                if let OldMachineTerm::MemoryLoad(point, cell, kind) = term {
-                    let word =
-                        canonicalize_root_read(point.point(), cell.address(), *kind, cell.load())
-                            .map_or_else(
-                                || term.clone(),
-                                |value| value.into_canonical().into_word(),
-                            );
-                    results.push(word);
-                    continue;
-                }
-                match term {
-                    OldMachineTerm::SharedLeaf(_) => results.push(term.clone()),
-                    OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::RetainedVariable(_) => {
-                        results.push(term.clone())
-                    }
-                    OldMachineTerm::IntegerAddress(_, _) => results.push(term.clone()),
-                    OldMachineTerm::If {
-                        condition,
-                        then_term,
-                        else_term,
-                    } => {
-                        tasks.push(AtomicCanonicalizationTask::RebuildIf);
-                        tasks.push(AtomicCanonicalizationTask::Visit(else_term));
-                        tasks.push(AtomicCanonicalizationTask::Visit(then_term));
-                        tasks.push(AtomicCanonicalizationTask::VisitCondition(condition));
-                    }
-                    OldMachineTerm::RangeFold {
-                        start,
-                        end,
-                        initial,
-                        accumulator,
-                        item,
-                        body,
-                    } => {
-                        tasks.push(AtomicCanonicalizationTask::RebuildRangeFold {
-                            accumulator: *accumulator,
-                            item: *item,
-                        });
-                        tasks.push(AtomicCanonicalizationTask::Visit(body));
-                        tasks.push(AtomicCanonicalizationTask::Visit(initial));
-                        tasks.push(AtomicCanonicalizationTask::Visit(end));
-                        tasks.push(AtomicCanonicalizationTask::Visit(start));
-                    }
-                    OldMachineTerm::PureFunctionApplication { name, arguments } => {
-                        tasks.push(AtomicCanonicalizationTask::RebuildPureFunction {
-                            name: name.clone(),
-                            argument_count: arguments.len(),
-                        });
-                        for argument in arguments.iter().rev() {
-                            tasks.push(AtomicCanonicalizationTask::Visit(argument));
-                        }
-                    }
-                    // A `Bool`'s cast is kept as built, as the `Bool` forms are.
-                    OldMachineTerm::ClickFunctionApplication { .. }
-                    | OldMachineTerm::PureApplicationCount(_)
-                    | OldMachineTerm::AlgebraicMatch { .. }
-                    | OldMachineTerm::BoolCast { .. }
-                    | OldMachineTerm::IntegerToMachine { .. } => results.push(term.clone()),
-                    term => match (term.as_binary(), term.as_unary()) {
-                        (Some((op, left, right)), _) => {
-                            if let Some(canonical) =
-                                CanonicalFormScope::lookup(CanonicalFormStage::Loads, term)
-                            {
-                                results.push(canonical);
-                                continue;
-                            }
-                            if CanonicalFormScope::records(term) {
-                                tasks.push(AtomicCanonicalizationTask::Record(term));
-                            }
-                            tasks.push(AtomicCanonicalizationTask::RebuildBinary(op));
-                            tasks.push(AtomicCanonicalizationTask::Visit(right));
-                            tasks.push(AtomicCanonicalizationTask::Visit(left));
-                        }
-                        (_, Some((op, value))) => {
-                            tasks.push(AtomicCanonicalizationTask::RebuildUnary(op));
-                            tasks.push(AtomicCanonicalizationTask::Visit(value));
-                        }
-                        _ => unreachable!("every other variant has its own arm"),
-                    },
-                }
-            }
-            AtomicCanonicalizationTask::VisitCondition(field)
-                if field.producer_view().is_bool_value_form()
-                    || field.producer_view().constant().is_some()
-                    || field.operand_view().pointer_values().is_some()
-                    || field.producer_view().is_integer_comparison()
-                    || field.operand_view().algebraic_equality().is_some() =>
-            {
-                condition_results.push(field.clone())
-            }
-            AtomicCanonicalizationTask::VisitCondition(field)
-                if let Some((op, [left, right])) = field.written_machine_predicate_operands() =>
-            {
-                tasks.push(AtomicCanonicalizationTask::RebuildConditionBinary(op));
-                tasks.push(AtomicCanonicalizationTask::Visit(right));
-                tasks.push(AtomicCanonicalizationTask::Visit(left));
-            }
-            AtomicCanonicalizationTask::VisitCondition(field)
-                if let Some(predicate) = field.producer_view().float_predicate() =>
-            {
-                tasks.push(AtomicCanonicalizationTask::RebuildFloatCondition(
-                    predicate,
-                    results.len(),
-                ));
-                tasks.extend(predicate.operands().rev().map(|operand| {
-                    AtomicCanonicalizationTask::Visit(
-                        operand.written_operand().expect("float operand"),
-                    )
-                }));
-            }
-            AtomicCanonicalizationTask::VisitCondition(field)
-                if let Some([left, right]) = field.operand_view().written_offset_operands() =>
-            {
-                tasks.push(AtomicCanonicalizationTask::RebuildAddressOffsetEqual);
-                tasks.push(AtomicCanonicalizationTask::VisitOffset(right));
-                tasks.push(AtomicCanonicalizationTask::VisitOffset(left));
-            }
-            AtomicCanonicalizationTask::VisitCondition(field)
-                if let Some([left, right]) = field.operand_view().written_address_operands() =>
-            {
-                tasks.push(AtomicCanonicalizationTask::RebuildAddressEqual {
-                    left_block: left.base.clone(),
-                    right_block: right.base.clone(),
-                });
-                tasks.push(AtomicCanonicalizationTask::VisitOffset(&right.offset));
-                tasks.push(AtomicCanonicalizationTask::VisitOffset(&left.offset));
-            }
-            AtomicCanonicalizationTask::VisitCondition(field) => {
-                condition_results.push(field.clone());
-            }
-            AtomicCanonicalizationTask::VisitOffset(offset) => match offset.view() {
-                OffsetView::Constant(_) | OffsetView::Variable(_) => {
-                    offset_results.push(offset.clone())
-                }
-                OffsetView::Add(left, right) => {
-                    tasks.push(AtomicCanonicalizationTask::RebuildOffsetAdd);
-                    tasks.push(AtomicCanonicalizationTask::VisitOffset(right));
-                    tasks.push(AtomicCanonicalizationTask::VisitOffset(left));
-                }
-                OffsetView::Int32Scaled { .. } | OffsetView::Int64Scaled { .. } => {
-                    // A shared index retains its chosen read states. Its
-                    // stored values are comparison evidence, not address syntax.
-                    offset_results.push(offset.clone());
-                }
-            },
-            // Integer operators and conversions are rebuilt as bare nodes;
-            // float operators and the machine cast through their smart
-            // constructors.
-            AtomicCanonicalizationTask::Record(term) => {
-                let canonical = results.last().expect("rebuilt subterm");
-                CanonicalFormScope::record(CanonicalFormStage::Loads, term, canonical);
-            }
-            AtomicCanonicalizationTask::RebuildBinary(op) => {
-                let right = results.pop().expect("visited right term");
-                let left = results.pop().expect("visited left term");
-                results.push(if op.is_float() {
-                    op.build(left, right)
-                } else {
-                    op.build_raw(left, right)
-                });
-            }
-            AtomicCanonicalizationTask::RebuildUnary(op) => {
-                let value = results.pop().expect("visited unary term");
-                let smart = op.is_float()
-                    || matches!(
-                        op,
-                        BitvectorUnaryOp::Cast {
-                            spelling: MachineCastSpelling::Generic,
-                            ..
-                        }
-                    );
-                results.push(if smart {
-                    op.build(value)
-                } else {
-                    op.build_raw(value)
-                });
-            }
-            AtomicCanonicalizationTask::RebuildConditionBinary(op) => {
-                let right = results.pop().expect("visited right condition operand");
-                let left = results.pop().expect("visited left condition operand");
-                condition_results.push(
-                    op.build_written([&left, &right].map(crate::kernel::MachineOperandView::Old)),
-                );
-            }
-            AtomicCanonicalizationTask::RebuildFloatCondition(predicate, first) => {
-                condition_results.push(predicate.rebuild_written(results.drain(first..)));
-            }
-            AtomicCanonicalizationTask::RebuildAddressOffsetEqual => {
-                let right = offset_results.pop().expect("visited right pointer offset");
-                let left = offset_results.pop().expect("visited left pointer offset");
-                condition_results.push(crate::kernel::StoredConditionTerm::written_offset_equal(
-                    &left, &right,
-                ));
-            }
-            AtomicCanonicalizationTask::RebuildAddressEqual {
-                left_block,
-                right_block,
-            } => {
-                let right = offset_results.pop().expect("visited right pointer offset");
-                let left = offset_results.pop().expect("visited left pointer offset");
-                condition_results.push(crate::kernel::StoredConditionTerm::written_address_equal(
-                    &Address::new(left_block, left),
-                    &Address::new(right_block, right),
-                ));
-            }
-            AtomicCanonicalizationTask::RebuildOffsetAdd => {
-                let right = offset_results.pop().expect("visited right pointer offset");
-                let left = offset_results.pop().expect("visited left pointer offset");
-                offset_results.push(AddressOffset::add(left, right));
-            }
-            AtomicCanonicalizationTask::RebuildIf => {
-                let else_term = results.pop().expect("visited else term");
-                let then_term = results.pop().expect("visited then term");
-                let condition = condition_results.pop().expect("visited condition");
-                results.push(OldMachineTerm::If {
-                    condition,
-                    then_term: Box::new(then_term),
-                    else_term: Box::new(else_term),
-                });
-            }
-            AtomicCanonicalizationTask::RebuildRangeFold { accumulator, item } => {
-                let body = results.pop().expect("visited fold body");
-                let initial = results.pop().expect("visited fold initial value");
-                let end = results.pop().expect("visited fold end");
-                let start = results.pop().expect("visited fold start");
-                results.push(OldMachineTerm::RangeFold {
-                    start: Box::new(start),
-                    end: Box::new(end),
-                    initial: Box::new(initial),
-                    accumulator,
-                    item,
-                    body: Box::new(body),
-                });
-            }
-            AtomicCanonicalizationTask::RebuildPureFunction {
-                name,
-                argument_count,
-            } => {
-                let first = results.len() - argument_count;
-                let arguments = results.split_off(first);
-                results.push(OldMachineTerm::rebuild_pure_application(name, arguments));
-            }
-        }
-    }
-    assert_eq!(results.len(), 1, "canonicalization produces one term");
-    assert!(condition_results.is_empty());
-    assert!(offset_results.is_empty());
-    results.pop().unwrap()
 }
 
 /// Rebuilds the offset's sums; every scaled index is a machine root and is kept.
@@ -8605,9 +7801,7 @@ pub(super) fn normalize_exact_memory_loads_in_bitvector(
     normalize_exact_memory_loads_in_bitvector_iterative(term, assumptions)
 }
 
-// TODO(M5-delete): these tests pin `canonicalize_atomic_loads_deep` and
-// `normalize_exact_memory_loads_in_bitvector`, which take and return written
-// words; they stay on the old form until those routes are deleted.
+// TODO(M5-delete): exact normalization still takes and returns written words.
 #[cfg(test)]
 mod exact_load_normalization_tests {
     use super::*;
@@ -8674,16 +7868,34 @@ mod exact_load_normalization_tests {
                 OldMachineTerm::narrow_constant(MachineIntegerType::Int8, 0xFF),
             ),
         ] {
-            assert_eq!(
-                canonicalize_atomic_loads_deep(&load(memory, own)),
-                value,
-                "the cell is the value of a read of its own kind"
+            let structural = |kind: LoadKind| {
+                let read = crate::kernel::test_terms::read_word(
+                    ProgramPoint::at(&intern_memory(memory.clone())),
+                    pointer.clone(),
+                    kind,
+                );
+                structural_root(&read)
+            };
+            let resolved = structural(own);
+            assert!(
+                MachineOperandView::Shared(&resolved)
+                    .same_predicate_operand(MachineOperandView::Old(&value))
             );
-            assert_ne!(
-                canonicalize_atomic_loads_deep(&load(memory, other)),
-                value,
-                "the cell is not the value of a read of another kind"
-            );
+            let other_read = structural(other);
+            // A byte at a wider cell stays unresolved. A same-width
+            // signed byte can be read through an unsigned reinterpretation.
+            let other_view = MachineOperandView::Shared(&other_read);
+            assert!(!other_view.same_predicate_operand(MachineOperandView::Old(&value)));
+            match own {
+                LoadKind::Int32 => assert_eq!(other_view.read_kind(), Some(other)),
+                LoadKind::Int8 => assert!(other_view.same_predicate_operand(
+                    MachineOperandView::Shared(&KernelTerm::machine_word(
+                        MachineIntegerType::UInt8,
+                        0xff,
+                    )),
+                )),
+                _ => unreachable!(),
+            }
             assert_ne!(
                 normalize_exact_memory_loads_in_bitvector(&load(memory, other), &context),
                 value,
@@ -8856,22 +8068,14 @@ pub(super) fn condition_with_canonicalized_loads(
     }
     // A retained operand takes the root walk's structural pass; a written
     // operand is still a written word.
-    enum Structural {
-        Root(KernelTerm),
-        // TODO(M5-delete): X root node for a written comparison operand
-        Written(OldMachineTerm),
-    }
-    let operands = operands.map(|operand| match operand {
-        MachineOperandView::Shared(root) => Structural::Root(structural_root(root)),
-        MachineOperandView::Old(word) => Structural::Written(canonicalize_atomic_loads_deep(word)),
+    let operands = operands.map(|operand| {
+        let root = KernelTerm::written_machine_operand_view(format, operand);
+        structural_root(&root)
     });
     Some(StoredConditionTerm::written_machine_comparison(
         format,
         relation,
-        operands.each_ref().map(|operand| match operand {
-            Structural::Root(root) => MachineOperandView::Shared(root),
-            Structural::Written(word) => MachineOperandView::Old(word),
-        }),
+        operands.each_ref().map(MachineOperandView::Shared),
     ))
 }
 
@@ -9576,8 +8780,6 @@ mod opaque_pointer_frame_tests {
         assert!(!same_value());
     }
 
-    // TODO(M5-delete): pins `canonicalize_atomic_loads` and `canonical_term`,
-    // which take and return written words; delete with those routes.
     #[test]
     fn cached_canonical_words_keep_each_integer_address_declaration() {
         use crate::kernel::effective_type::{CAccessClass, CScalarClass};
@@ -9588,21 +8790,23 @@ mod opaque_pointer_frame_tests {
             let _session = crate::kernel::VerificationSession::enter();
             let address = Address::symbolic(Variable(998897));
             let inputs = classes.map(|class| {
-                OldMachineTerm::IntegerAddress(
-                    Box::new(address.clone()),
+                KernelTerm::numeric_address_term(
+                    MachineIntegerType::UInt64,
+                    &address,
                     AddressObjectClass::new(Some(CAccessClass::Scalar(class))),
                 )
             });
             for (input, class) in inputs.iter().zip(classes).cycle().take(4) {
                 for selected in [
-                    canonicalize_atomic_loads(input),
-                    crate::kernel::canonical_term(input),
+                    structural_root(input),
+                    crate::kernel::eval::canonical_root(input),
                 ] {
-                    let OldMachineTerm::IntegerAddress(selected, declaration) = selected else {
-                        panic!("integer address")
-                    };
-                    assert_eq!(*selected, address);
-                    assert_eq!(declaration.class(), Some(CAccessClass::Scalar(class)));
+                    let (pointer, declaration) = MachineOperandView::Shared(&selected)
+                        .integer_address_parts()
+                        .expect("integer address");
+                    assert_eq!(pointer.written().unwrap(), &address);
+                    assert_eq!(declaration, Some(&CAccessClass::Scalar(class)));
+                    assert_eq!(selected, *input);
                 }
             }
         }
@@ -11136,44 +10340,42 @@ fn retained_float_match_and_conversion_keep_the_written_read_points() {
     assert_eq!(KernelMatch::scalar_output_count(), arm_outputs);
 }
 
-// TODO(M5-delete): pins `term_is_shallow_structural_cache_key`,
-// `canonicalize_atomic_loads` and `canonical_term`, which take written words.
 #[test]
-fn atomic_canonicalization_skips_the_recursive_key_for_a_stored_integer_guard() {
+fn canonicalizing_a_stored_integer_guard_preserves_the_producer() {
+    use crate::kernel::test_terms::{int32_literal, machine_if};
     use crate::kernel::{IntegerComparisonOperator, IntegerTerm};
-
     let _session = crate::kernel::VerificationSession::enter();
     let condition = IntegerComparisonOperator::LessThan.written(
         IntegerTerm::var(Variable(989_794)).into(),
         IntegerTerm::constant_i64(0).into(),
     );
-    let term = OldMachineTerm::If {
-        condition,
-        then_term: Box::new(OldMachineTerm::constant(1)),
-        else_term: Box::new(OldMachineTerm::constant(0)),
-    };
-    assert!(!term_is_shallow_structural_cache_key(&term));
-    assert_eq!(canonicalize_atomic_loads(&term), term);
-    assert_eq!(crate::kernel::canonical_term(&term), term);
+    let term = machine_if(&condition, int32_literal(1), int32_literal(0));
+    let exports = KernelTermExport::machine_export_count();
+    assert_eq!(structural_root(&term), term);
+    assert_eq!(crate::kernel::eval::canonical_root(&term), term);
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
 }
 
-// TODO(M5-delete): pins `canonicalize_atomic_loads` and `canonical_term`,
-// which take written words.
 #[test]
 fn atomic_canonicalization_keeps_two_written_read_points() {
     let _session = crate::kernel::VerificationSession::enter();
     let memory = SymbolicMemory::new();
     let pointer = Address::symbolic(Variable(989_790));
-    let first = ProgramPoint::starting_at(&memory).for_exact_read();
-    let second = ProgramPoint::starting_at(&memory).for_exact_read();
-    let kind = LoadKind::Bits64;
-    let first = crate::kernel::OldMachineTerm::read_named(first, pointer.clone(), kind);
-    let second = crate::kernel::OldMachineTerm::read_named(second, pointer, kind);
+    let read = || {
+        crate::kernel::test_terms::read_word(
+            ProgramPoint::starting_at(&memory).for_exact_read(),
+            pointer.clone(),
+            LoadKind::Bits64,
+        )
+    };
+    let first = read();
+    let second = read();
     assert_ne!(first, second);
-    assert_eq!(canonicalize_atomic_loads(&first), first);
-    assert_eq!(canonicalize_atomic_loads(&second), second);
-    assert_eq!(crate::kernel::canonical_term(&first), first);
-    assert_eq!(crate::kernel::canonical_term(&second), second);
+    for root in [&first, &second, &first, &second] {
+        assert_eq!(structural_root(root), *root);
+        assert_eq!(crate::kernel::eval::canonical_root(root), *root);
+        assert!(!root.has_cached_machine_leaf());
+    }
 }
 
 #[test]
