@@ -2680,31 +2680,7 @@ pub(super) fn plan_recorded_int32_equal_one_predecessor_is_zero(
     premise_pairs: &[(Proposition, SyntaxProposition)],
 ) -> Option<Vec<ProofTactic>> {
     let path = derivation.int32_equal_one_predecessor_is_zero_path()?;
-    let available = premise_pairs
-        .iter()
-        .map(|(kernel, _)| kernel.clone())
-        .collect::<Vec<_>>();
-    let mut current = goal.clone();
-    let mut tactics = Vec::with_capacity(path.len() + 1);
-    for step in path {
-        let (_, surface) = premise_pairs
-            .iter()
-            .find(|(kernel, _)| kernel == step.premise())?;
-        let oriented_surface = orient_surface_bitvector_equality(step, surface)?;
-        let oriented_kernel = Proposition::condition_is(
-            StoredConditionTerm::written_machine_comparison(
-                MachineIntegerType::Int32,
-                CompareRelation::Equal,
-                [step.source_view(), step.target_view()],
-            ),
-            true,
-        );
-        current =
-            rewrite_proposition_by_exact_equality(&current, &oriented_kernel, &available).ok()?;
-        tactics.push(ProofTactic::Rewrite(oriented_surface));
-    }
-    tactics.push(plan_context_free_closer(&current)?);
-    Some(tactics)
+    plan_equality_steps(goal, path, premise_pairs)
 }
 
 /// A recorded 32-bit order chain closed by Integer arithmetic over its
@@ -2868,6 +2844,14 @@ pub(super) fn plan_recorded_bitvector_equality_path(
     premise_pairs: &[(Proposition, SyntaxProposition)],
 ) -> Option<Vec<ProofTactic>> {
     let path = derivation.bitvector_equality_path()?;
+    plan_equality_steps(goal, path, premise_pairs)
+}
+
+fn plan_equality_steps(
+    goal: &Proposition,
+    path: &[BitvectorEqualityDerivationStep],
+    premise_pairs: &[(Proposition, SyntaxProposition)],
+) -> Option<Vec<ProofTactic>> {
     let available = premise_pairs
         .iter()
         .map(|(kernel, _)| kernel.clone())

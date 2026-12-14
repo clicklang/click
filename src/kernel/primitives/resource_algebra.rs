@@ -11818,6 +11818,46 @@ macro_rules! impl_exact_resource_algebra {
 impl_exact_resource_algebra!(TokenResourceAlgebra, ResourceFamily::Token);
 impl_exact_resource_algebra!(CompositeResourceAlgebra, ResourceFamily::Composite);
 
+// These families require one whole owned unit and consume it in full.
+// Each family defines its own conflicts independently of entailment.
+macro_rules! exclusive_resource_operations {
+    () => {
+        fn entails(
+            &self,
+            available: &ResourceFact,
+            required: &ResourceFact,
+            assumptions: &PureFactContext,
+        ) -> bool {
+            matches!(
+                (available, required),
+                (ResourceFact::Own(_, a), ResourceFact::Own(_, b))
+                    if a.as_const() == Some(1) && b.as_const() == Some(1)
+            )
+                && exact_resources_proven_equal(available.resource(), required.resource(), assumptions)
+        }
+        fn consume(
+            &self,
+            available: &ResourceFact,
+            required: &ResourceFact,
+            assumptions: &PureFactContext,
+        ) -> Option<ResourceFactConsumption> {
+            self.entails(available, required, assumptions)
+                .then(|| ResourceFactConsumption::Replace(vec![]))
+        }
+        fn normalize_pair(
+            &self,
+            _: &ResourceFact,
+            _: &ResourceFact,
+            _: &PureFactContext,
+        ) -> Option<ResourceFact> {
+            None
+        }
+        fn core(&self, _: &ResourceFact) -> Option<ResourceFact> {
+            None
+        }
+    };
+}
+
 impl ResourceFamilyAlgebra for InstanceResourceAlgebra {
     fn family(&self) -> ResourceFamily {
         ResourceFamily::Instance
@@ -11835,35 +11875,7 @@ impl ResourceFamilyAlgebra for InstanceResourceAlgebra {
             _ => None,
         }
     }
-    fn entails(
-        &self,
-        available: &ResourceFact,
-        required: &ResourceFact,
-        assumptions: &PureFactContext,
-    ) -> bool {
-        matches!((available,required),(ResourceFact::Own(_,a),ResourceFact::Own(_,b)) if a.as_const()==Some(1) && b.as_const()==Some(1))
-            && exact_resources_proven_equal(available.resource(), required.resource(), assumptions)
-    }
-    fn consume(
-        &self,
-        available: &ResourceFact,
-        required: &ResourceFact,
-        assumptions: &PureFactContext,
-    ) -> Option<ResourceFactConsumption> {
-        self.entails(available, required, assumptions)
-            .then(|| ResourceFactConsumption::Replace(vec![]))
-    }
-    fn normalize_pair(
-        &self,
-        _: &ResourceFact,
-        _: &ResourceFact,
-        _: &PureFactContext,
-    ) -> Option<ResourceFact> {
-        None
-    }
-    fn core(&self, _: &ResourceFact) -> Option<ResourceFact> {
-        None
-    }
+    exclusive_resource_operations!();
 }
 
 impl ResourceFamilyAlgebra for PopulationAuthorityResourceAlgebra {
@@ -11883,35 +11895,7 @@ impl ResourceFamilyAlgebra for PopulationAuthorityResourceAlgebra {
             _ => None,
         }
     }
-    fn entails(
-        &self,
-        available: &ResourceFact,
-        required: &ResourceFact,
-        assumptions: &PureFactContext,
-    ) -> bool {
-        matches!((available,required),(ResourceFact::Own(_,a),ResourceFact::Own(_,b)) if a.as_const()==Some(1) && b.as_const()==Some(1))
-            && exact_resources_proven_equal(available.resource(), required.resource(), assumptions)
-    }
-    fn consume(
-        &self,
-        available: &ResourceFact,
-        required: &ResourceFact,
-        assumptions: &PureFactContext,
-    ) -> Option<ResourceFactConsumption> {
-        self.entails(available, required, assumptions)
-            .then(|| ResourceFactConsumption::Replace(vec![]))
-    }
-    fn normalize_pair(
-        &self,
-        _: &ResourceFact,
-        _: &ResourceFact,
-        _: &PureFactContext,
-    ) -> Option<ResourceFact> {
-        None
-    }
-    fn core(&self, _: &ResourceFact) -> Option<ResourceFact> {
-        None
-    }
+    exclusive_resource_operations!();
 }
 
 impl ResourceFamilyAlgebra for MutexGuardResourceAlgebra {
@@ -11938,35 +11922,7 @@ impl ResourceFamilyAlgebra for MutexGuardResourceAlgebra {
             _ => None,
         }
     }
-    fn entails(
-        &self,
-        available: &ResourceFact,
-        required: &ResourceFact,
-        assumptions: &PureFactContext,
-    ) -> bool {
-        matches!((available,required),(ResourceFact::Own(_,a),ResourceFact::Own(_,b)) if a.as_const()==Some(1) && b.as_const()==Some(1))
-            && exact_resources_proven_equal(available.resource(), required.resource(), assumptions)
-    }
-    fn consume(
-        &self,
-        available: &ResourceFact,
-        required: &ResourceFact,
-        assumptions: &PureFactContext,
-    ) -> Option<ResourceFactConsumption> {
-        self.entails(available, required, assumptions)
-            .then(|| ResourceFactConsumption::Replace(vec![]))
-    }
-    fn normalize_pair(
-        &self,
-        _: &ResourceFact,
-        _: &ResourceFact,
-        _: &PureFactContext,
-    ) -> Option<ResourceFact> {
-        None
-    }
-    fn core(&self, _: &ResourceFact) -> Option<ResourceFact> {
-        None
-    }
+    exclusive_resource_operations!();
 }
 
 /// A publication right is unique: initialization mints one of each side and
@@ -11992,35 +11948,7 @@ impl ResourceFamilyAlgebra for PublicationResourceAlgebra {
             _ => None,
         }
     }
-    fn entails(
-        &self,
-        available: &ResourceFact,
-        required: &ResourceFact,
-        assumptions: &PureFactContext,
-    ) -> bool {
-        matches!((available,required),(ResourceFact::Own(_,a),ResourceFact::Own(_,b)) if a.as_const()==Some(1) && b.as_const()==Some(1))
-            && exact_resources_proven_equal(available.resource(), required.resource(), assumptions)
-    }
-    fn consume(
-        &self,
-        available: &ResourceFact,
-        required: &ResourceFact,
-        assumptions: &PureFactContext,
-    ) -> Option<ResourceFactConsumption> {
-        self.entails(available, required, assumptions)
-            .then(|| ResourceFactConsumption::Replace(vec![]))
-    }
-    fn normalize_pair(
-        &self,
-        _: &ResourceFact,
-        _: &ResourceFact,
-        _: &PureFactContext,
-    ) -> Option<ResourceFact> {
-        None
-    }
-    fn core(&self, _: &ResourceFact) -> Option<ResourceFact> {
-        None
-    }
+    exclusive_resource_operations!();
 }
 
 impl ResourceFamilyAlgebra for MutexLiveResourceAlgebra {
@@ -12040,35 +11968,7 @@ impl ResourceFamilyAlgebra for MutexLiveResourceAlgebra {
             _ => None,
         }
     }
-    fn entails(
-        &self,
-        available: &ResourceFact,
-        required: &ResourceFact,
-        assumptions: &PureFactContext,
-    ) -> bool {
-        matches!((available,required),(ResourceFact::Own(_,a),ResourceFact::Own(_,b)) if a.as_const()==Some(1) && b.as_const()==Some(1))
-            && exact_resources_proven_equal(available.resource(), required.resource(), assumptions)
-    }
-    fn consume(
-        &self,
-        available: &ResourceFact,
-        required: &ResourceFact,
-        assumptions: &PureFactContext,
-    ) -> Option<ResourceFactConsumption> {
-        self.entails(available, required, assumptions)
-            .then(|| ResourceFactConsumption::Replace(vec![]))
-    }
-    fn normalize_pair(
-        &self,
-        _: &ResourceFact,
-        _: &ResourceFact,
-        _: &PureFactContext,
-    ) -> Option<ResourceFact> {
-        None
-    }
-    fn core(&self, _: &ResourceFact) -> Option<ResourceFact> {
-        None
-    }
+    exclusive_resource_operations!();
 }
 
 impl ResourceFamilyAlgebra for MutexUseResourceAlgebra {
@@ -12088,35 +11988,7 @@ impl ResourceFamilyAlgebra for MutexUseResourceAlgebra {
             _ => None,
         }
     }
-    fn entails(
-        &self,
-        available: &ResourceFact,
-        required: &ResourceFact,
-        assumptions: &PureFactContext,
-    ) -> bool {
-        matches!((available,required),(ResourceFact::Own(_,a),ResourceFact::Own(_,b)) if a.as_const()==Some(1) && b.as_const()==Some(1))
-            && exact_resources_proven_equal(available.resource(), required.resource(), assumptions)
-    }
-    fn consume(
-        &self,
-        available: &ResourceFact,
-        required: &ResourceFact,
-        assumptions: &PureFactContext,
-    ) -> Option<ResourceFactConsumption> {
-        self.entails(available, required, assumptions)
-            .then(|| ResourceFactConsumption::Replace(vec![]))
-    }
-    fn normalize_pair(
-        &self,
-        _: &ResourceFact,
-        _: &ResourceFact,
-        _: &PureFactContext,
-    ) -> Option<ResourceFact> {
-        None
-    }
-    fn core(&self, _: &ResourceFact) -> Option<ResourceFact> {
-        None
-    }
+    exclusive_resource_operations!();
 }
 
 impl ResourceFamilyAlgebra for IteratedResourceAlgebra {

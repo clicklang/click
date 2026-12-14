@@ -5342,32 +5342,13 @@ impl Parser {
                     self.position += 1;
                     let resource = self.parse_owned_resource_target()?;
                     let proof = self.parse_proof_clause_or_default()?;
-                    requires.push(
-                        apply_contract_lets_to_requirement(
-                            Requirement::Resource(resource.clone()),
-                            &contract_lets,
-                        )
-                        .map_err(|message| self.error(message))?,
-                    );
+                    let (resource, ensure) =
+                        borrowed_resource_clauses(resource, proof, &contract_lets)
+                            .map_err(|message| self.error(message))?;
+                    requires.push(Requirement::Resource(resource));
                     ensure_kinds.push(ClaimClauseKind::Owns);
                     clause_positions.push(clause_start.clone());
-                    ensures.push(
-                        apply_contract_lets_to_ensure_clause(
-                            EnsureClause {
-                                refinement: None,
-                                proof_bindings: Vec::new(),
-                                proof_goal: None,
-                                name: None,
-                                ensure: Ensure::Resource(resource),
-                                proof,
-                                borrowed: true,
-                                view_source: None,
-                                condition: None,
-                            },
-                            &contract_lets,
-                        )
-                        .map_err(|message| self.error(message))?,
-                    );
+                    ensures.push(ensure);
                 }
                 Some("views") => {
                     self.position += 1;
@@ -6201,42 +6182,20 @@ impl Parser {
                     let resource = self.parse_function_contract_memory_binding()?;
                     self.record_entry_resource_target(&resource);
                     let proof = self.parse_proof_clause_or_default()?;
-                    let binder_resource =
-                        apply_contract_lets_to_resource_clause(resource.clone(), &contract_lets)
+                    let (resource, ensure) =
+                        borrowed_resource_clauses(resource, proof, &contract_lets)
                             .map_err(|message| self.error(message))?;
                     self.record_callee_resource_binder(
                         signature.name(),
-                        &binder_resource,
+                        &resource,
                         &parameter_names_in_order,
                         CalleeResourceBinderKind::Supplied,
                     );
                     requirement_positions.push(clause_start.clone());
-                    requires.push(
-                        apply_contract_lets_to_requirement(
-                            Requirement::Resource(resource.clone()),
-                            &contract_lets,
-                        )
-                        .map_err(|message| self.error(message))?,
-                    );
+                    requires.push(Requirement::Resource(resource));
                     ensure_kinds.push(ClaimClauseKind::Owns);
                     clause_positions.push(clause_start.clone());
-                    ensures.push(
-                        apply_contract_lets_to_ensure_clause(
-                            EnsureClause {
-                                refinement: None,
-                                proof_bindings: Vec::new(),
-                                proof_goal: None,
-                                name: None,
-                                ensure: Ensure::Resource(resource),
-                                proof,
-                                borrowed: true,
-                                view_source: None,
-                                condition: None,
-                            },
-                            &contract_lets,
-                        )
-                        .map_err(|message| self.error(message))?,
-                    );
+                    ensures.push(ensure);
                 }
                 Some("forall") => {
                     if !external {

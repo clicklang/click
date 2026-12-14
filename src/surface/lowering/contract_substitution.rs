@@ -1842,6 +1842,46 @@ pub(in crate::surface) fn apply_contract_lets_to_requirement(
     }
 }
 
+fn contract_proof_bindings(
+    bindings: &[ContractLetBinding],
+) -> Vec<(String, Option<ClickType>, SyntaxTerm)> {
+    // The proof binds each alias in declaration order, so a value reads an
+    // earlier alias by its name, as written.
+    bindings
+        .iter()
+        .filter_map(|binding| {
+            binding.value().map(|value| {
+                (
+                    binding.name.clone(),
+                    binding.click_type.clone(),
+                    value.clone(),
+                )
+            })
+        })
+        .collect()
+}
+
+/// Both halves of an owns clause describe the same entry resource.
+pub(in crate::surface) fn borrowed_resource_clauses(
+    resource: ResourceClause,
+    proof: SourceProof,
+    bindings: &[ContractLetBinding],
+) -> Result<(ResourceClause, EnsureClause), String> {
+    let resource = apply_contract_lets_to_resource_clause(resource, bindings)?;
+    let ensure = EnsureClause {
+        refinement: None,
+        proof_bindings: contract_proof_bindings(bindings),
+        proof_goal: None,
+        name: None,
+        ensure: Ensure::Resource(resource.clone()),
+        proof,
+        borrowed: true,
+        view_source: None,
+        condition: None,
+    };
+    Ok((resource, ensure))
+}
+
 pub(in crate::surface) fn apply_contract_lets_to_ensure_clause(
     clause: EnsureClause,
     bindings: &[ContractLetBinding],
@@ -1857,20 +1897,7 @@ pub(in crate::surface) fn apply_contract_lets_to_ensure_clause(
         view_source,
         condition,
     } = clause;
-    // The proof binds each alias in declaration order, so a value reads an
-    // earlier alias by its name, as written.
-    let proof_bindings = bindings
-        .iter()
-        .filter_map(|binding| {
-            binding.value().map(|value| {
-                (
-                    binding.name.clone(),
-                    binding.click_type.clone(),
-                    value.clone(),
-                )
-            })
-        })
-        .collect::<Vec<_>>();
+    let proof_bindings = contract_proof_bindings(bindings);
     // The proof binds each value alias by its name, so the goal it reads
     // keeps those names; only aliases without a value are applied.
     let unvalued = bindings
