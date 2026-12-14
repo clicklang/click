@@ -91,3 +91,26 @@ mod scaling_tests {
     use super::*;
     include!("../../scaling_tests/kernel/functions/literal_objects.rs");
 }
+
+#[test]
+fn literal_storage_uses_exact_byte_extents_including_empty() {
+    for bytes in [b"".as_slice(), b"a\0b", "é".as_bytes()] {
+        let id = StringLiteralId::new("exact", 0);
+        let function = program_function(ProgramType::Void, "exact", vec![], ProgramStatement::Skip)
+            .with_string_literals(vec![StringLiteral::from_bytes(id.clone(), bytes.to_vec())]);
+        let state = initialize_program_function_globals(&ExecutionState::new(), &function);
+        let base = &state
+            .literal_values
+            .get(&id)
+            .unwrap()
+            .pointer()
+            .unwrap()
+            .address()
+            .base;
+        assert!(state.memory().is_read_only_block(base));
+        assert_eq!(
+            state.memory().block_size(base),
+            Some(&(bytes.len() as u32).into())
+        );
+    }
+}

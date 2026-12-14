@@ -11622,7 +11622,7 @@ pub(in crate::kernel) fn resources_structurally_separate(
     }
 }
 
-/// Equal-content string literal blocks may be merged by the C implementation.
+/// Literal blocks may overlap even with different contents (suffix pooling).
 /// They provide shared, read-only access, so two such literal facts do not
 /// compete for mutable ownership and cannot establish separation by spelling.
 pub(super) fn string_literal_blocks_may_alias(left: &AddressBase, right: &AddressBase) -> bool {
@@ -11632,9 +11632,9 @@ pub(super) fn string_literal_blocks_may_alias(left: &AddressBase, right: &Addres
     matches!(
         (left, right),
         (
-            AddressBase::StringLiteral { bytes: left, .. },
-            AddressBase::StringLiteral { bytes: right, .. }
-        ) if left == right
+            AddressBase::StringLiteral { .. },
+            AddressBase::StringLiteral { .. }
+        )
     )
 }
 

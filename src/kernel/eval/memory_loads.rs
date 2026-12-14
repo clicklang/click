@@ -2259,7 +2259,7 @@ fn evaluate_retained_memory_load_case(
             // A cell in a block proven distinct from the load's is never
             // resolution-equal to it, so only the candidates can match, and
             // they are visited in the whole map's order.
-            let candidates = AliasCandidates::of_block(&pointer.base);
+            let candidates = AliasCandidates::for_load(&pointer.base);
             let normalized = std::cell::OnceCell::new();
             let normalized_without_facts = std::cell::OnceCell::new();
             let point = (reads_written_state
@@ -2505,7 +2505,7 @@ fn evaluate_retained_memory_load_case(
         && !(branches_on_unresolved_aliases
             && memory
                 .cells
-                .candidate_logical_entries(&AliasCandidates::of_block(&pointer.base))
+                .candidate_logical_entries(&AliasCandidates::for_load(&pointer.base))
                 .any(|(stored_pointer, _)| {
                     crate::instrumentation::record_deterministic_work(1);
                     stored_pointer != pointer
@@ -2618,7 +2618,7 @@ fn evaluate_retained_memory_load_case(
             // by this rule (its address is distinct on the first rung and its
             // bytes are `Separate`), so the reduced map is exactly the
             // candidates the rule keeps, built without visiting the rest.
-            let candidates = AliasCandidates::of_block(&pointer.base);
+            let candidates = AliasCandidates::for_load(&pointer.base);
             let mut reduced = (*memory.cells).clone();
             let normalized = std::cell::OnceCell::new();
             let visited = reduced.retain_only_candidates_by(
@@ -3398,7 +3398,7 @@ fn compact_index_read(
     {
         return None;
     }
-    let candidates = AliasCandidates::of_block(&pointer.base);
+    let candidates = AliasCandidates::for_load(&pointer.base);
     if candidates.entries(&memory.union_cells).next().is_some() {
         return None;
     }
@@ -3858,7 +3858,7 @@ fn symbolic_index_run_load(
             })
             .flatten()
     };
-    let candidates = AliasCandidates::of_block(&pointer.base);
+    let candidates = AliasCandidates::for_load(&pointer.base);
     let (run, index, scale, shift, wide) =
         memory.cells.candidate_runs(&candidates).find_map(|run| {
             crate::instrumentation::record_deterministic_work(1);

@@ -17,7 +17,7 @@ impl ResourceContext {
                     &held.base().base,
                 )
             {
-                // Distinct equal-content literals are shared read-only storage,
+                // Possibly overlapping literals are shared read-only storage,
                 // rather than competing mutable owners. Select a singleton
                 // frame by its cached footprint; do not enumerate literals.
                 return Clear;

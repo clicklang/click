@@ -3439,9 +3439,8 @@ impl AddressBase {
             left.is_local_block()
                 && matches!(right, Self::ExternalArgument | Self::ExternalObject(_))
         };
-        // A string literal is an object of its own (C11 6.4.5p6). Only
-        // another literal with the same bytes may share its storage, so it
-        // is never a declared object or a function.
+        // A literal can overlap another literal (including a suffix)
+        // but is never a declared object or a function.
         let literal_versus_declared = |left: &Self, right: &Self| {
             matches!(left, Self::StringLiteral { .. })
                 && matches!(
@@ -3459,13 +3458,6 @@ impl AddressBase {
         self != other
             && (matches!(self, Self::Heap(_) | Self::Temporary(_))
                 || matches!(other, Self::Heap(_) | Self::Temporary(_))
-                || match (self, other) {
-                    (
-                        Self::StringLiteral { bytes: left, .. },
-                        Self::StringLiteral { bytes: right, .. },
-                    ) => left != right,
-                    _ => false,
-                }
                 || matches!(
                     (self, other),
                     (Self::Concrete(left), Self::Concrete(right)) if left != right

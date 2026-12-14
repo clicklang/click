@@ -38,20 +38,23 @@
 //!   storage the program declares, bounded by source size and not by the
 //!   number of allocations.
 //!
-//! [`AliasCandidates`] names exactly those key ranges. An entry outside them
+//! [`AliasCandidates`] names exactly those key ranges. For ordinary alias queries, an entry outside them
 //! is in a block `proven_distinct` from the access's block, so every alias,
 //! containment or overlap question a memory rule asks of it is already
 //! answered "separate" by the first rung of its ladder. A rule that keeps
 //! such entries (a store, a havoc) or never matches them (an exact-pointer
 //! heap lookup) may therefore visit the candidate ranges alone and decide
 //! the same thing, at a cost bounded by the storage that can actually alias
-//! the access rather than by all of memory. The candidate set is a superset
+//! the access rather than by all of memory. The ordinary candidate set is a superset
 //! of the non-distinct blocks, never a subset: every rule still asks its own
 //! question of every candidate, so a coarser range only costs time.
 //!
 //! Iteration is in ascending key order and visits each entry at most once,
 //! so a "first matching entry" search over the candidates finds the same
 //! entry a search over the whole collection would.
+//!
+//! Load resolution additionally excludes other immutable literal definitions
+//! when the read already names its literal. See [`AliasCandidates::for_load`].
 
 use super::{
     Address, AddressBase, AddressOffset, HashedOrdMap, HashedOrdSet, ProgramType, Variable,
@@ -227,6 +230,26 @@ pub(crate) struct AliasCandidates {
 }
 
 impl AliasCandidates {
+    /// A literal read has its own immutable definition. Another occurrence
+    /// may share some bytes but is never an alternative initializer of
+    /// this one. Keep ordinary alias queries (notably pointer comparisons)
+    /// independent of this choice of read source.
+    pub(in crate::kernel) fn for_load(block: &AddressBase) -> Self {
+        if matches!(block, AddressBase::StringLiteral { .. }) {
+            return Self::merged(vec![
+                BlockInterval {
+                    start: Some(block.clone()),
+                    end: Upper::Through(block.clone()),
+                },
+                BlockInterval {
+                    start: Some(first_function()),
+                    end: Upper::Before(first_heap()),
+                },
+            ]);
+        }
+        Self::of_block(block)
+    }
+
     /// Every block, for a transition with no finite address footprint.
     pub(super) fn every_block() -> Self {
         Self {
