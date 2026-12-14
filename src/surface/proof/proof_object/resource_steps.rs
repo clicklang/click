@@ -959,6 +959,20 @@ impl<'a> Proof<'a> {
             {
                 summary.push_str(&format!(": `{declaration}`"));
             }
+            // The kernel names the child the step left out; the step's
+            // syntax for giving it is spelled here.
+            if let crate::kernel::ResourceRewriteRefusal::NamedChildUnselected {
+                tactic,
+                child,
+                ..
+            } = &refusal
+            {
+                summary.push_str(&if *tactic == "unfold" {
+                    format!(": `let {{ {child}: name }} = unfold(...)`")
+                } else {
+                    format!(": `{{ {child}: name }}`")
+                });
+            }
             // The instantiated fact the fold could not establish is the
             // refused step's goal, reported on the standard `goal:` line.
             let requirement = match &refusal {

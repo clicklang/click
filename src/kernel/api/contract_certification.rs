@@ -997,6 +997,7 @@ pub(in crate::kernel) fn describe_certification_runtime_error(error: &RuntimeErr
         | RuntimeError::UnsuppliedResourceValue(message) => {
             message.clone()
         }
+        RuntimeError::CallSelectionRequired(required) => required.kernel_summary(),
         RuntimeError::PendingCallObligations(pending) => format!(
             "call cannot finish while {} proof obligation(s) remain", pending.len()
         ),

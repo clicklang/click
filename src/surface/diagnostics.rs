@@ -1883,6 +1883,41 @@ pub(super) fn describe_pending_call_obligations(
     message
 }
 
+/// The kernel's account of what a call is missing, completed with the proof
+/// syntax that supplies it.
+fn describe_call_selection_required(required: &crate::kernel::CallSelectionRequired) -> String {
+    use crate::kernel::CallSelectionRequired;
+    let remedy = match required {
+        CallSelectionRequired::BinderMapOnInlineHelper => {
+            "give the helper a Click contract, or step the call with `step()`".to_string()
+        }
+        CallSelectionRequired::UnboundInstanceBinder {
+            binder,
+            statement_free: true,
+            ..
+        } => format!("supply a complete input map with `{binder}: instance` as an entry"),
+        CallSelectionRequired::UnboundInstanceBinder { binder, .. } => {
+            format!("bind it in `step(..., {{ {binder}: instance }})`")
+        }
+        CallSelectionRequired::AmbiguousCallbackTransition => {
+            "use step(Contract) to select one".to_string()
+        }
+        CallSelectionRequired::ValueParameter {
+            function,
+            parameter,
+            held,
+            ..
+        } => {
+            // The step names the function as the sidecar writes it: the
+            // unqualified spelling of the C function.
+            let written = crate::languages::c::function_names::source_spelling(function);
+            let or = if *held == 0 { "or " } else { "" };
+            format!("{or}give the value with `step({written}, {{ {parameter}: value }})`")
+        }
+    };
+    format!("{}; {remedy}", required.kernel_summary())
+}
+
 pub(super) fn describe_runtime_error(
     error: &crate::kernel::RuntimeError,
     parameter_binding: ParameterBinding<'_>,
@@ -2088,6 +2123,10 @@ pub(super) fn describe_runtime_error(
         | crate::kernel::RuntimeError::UnsuppliedResourceValue(message) => {
             format!("function contract could not be applied: {message}")
         }
+        crate::kernel::RuntimeError::CallSelectionRequired(required) => format!(
+            "function contract could not be applied: {}",
+            describe_call_selection_required(required)
+        ),
         crate::kernel::RuntimeError::ContractEntryInvariant(message)
         | crate::kernel::RuntimeError::UnsupportedContractEntry(message) => message.clone(),
         crate::kernel::RuntimeError::UninitializedMutex { mutex } => format!(

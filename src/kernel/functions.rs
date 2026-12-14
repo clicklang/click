@@ -2456,8 +2456,8 @@ pub(super) fn execute_program_function_call_paths(
             .as_ref()
             .is_some_and(|transport| transport.names_call_to(function.name()))
     {
-        return Ok(vec![resource_call_failure(
-            "a binder map cannot select a contract for a `static inline` helper that has none: its body executes at the call site on the caller's resources; give the helper a Click contract, or step the call with `step()`",
+        return Ok(vec![call_selection_failure(
+            CallSelectionRequired::BinderMapOnInlineHelper,
         )]);
     }
     // Every other callee is opaque: its verified rule is the call. Bodies
@@ -3771,17 +3771,13 @@ fn execute_verified_function_applications_with_suspension(
                     .map(|resource| (application, resource.binding_name().unwrap_or("<unnamed>")))
             })
     {
-        let name = unbound.name;
-        let message = if unbound.statement_free {
-            format!(
-                "tactic `{name}` cannot infer a unique owned instance for `{unbound_binder}`; supply a complete input map with `{unbound_binder}: instance` as an entry"
-            )
-        } else {
-            format!(
-                "calls with named resource instances require checked binder transport: `{name}` has an unbound instance binder `{unbound_binder}`; bind it in `step(..., {{ {unbound_binder}: instance }})`"
-            )
-        };
-        return Ok(vec![resource_call_failure(&message)]);
+        return Ok(vec![call_selection_failure(
+            CallSelectionRequired::UnboundInstanceBinder {
+                contract: unbound.name.to_string(),
+                binder: unbound_binder.to_string(),
+                statement_free: unbound.statement_free,
+            },
+        )]);
     }
     budget.consume_function_call()?;
     let fact_bound = assumptions.execution_variable_ceiling();
@@ -3897,10 +3893,9 @@ fn execute_verified_function_applications_with_suspension(
             })
         {
             paths.push(FunctionPath::new(
-                FunctionOutcome::RuntimeError(RuntimeError::FunctionContract(
-                    "ambiguous callback resource transition; use step(Contract) to select one"
-                        .to_string(),
-                )),
+                FunctionOutcome::RuntimeError(RuntimeError::CallSelectionRequired(Box::new(
+                    CallSelectionRequired::AmbiguousCallbackTransition,
+                ))),
                 arguments_path.facts,
                 arguments_path.obligations,
             ));
@@ -6764,9 +6759,9 @@ fn prepare_verified_function_call<'a>(
             budget,
         )? {
             Ok(values) => values,
-            Err(message) => {
+            Err(error) => {
                 return Ok(Err(FunctionPath::new(
-                    FunctionOutcome::RuntimeError(RuntimeError::FunctionContract(message)),
+                    FunctionOutcome::RuntimeError(error),
                     arguments_path.facts,
                     argument_obligations,
                 )));
@@ -8495,7 +8490,7 @@ fn call_value_arguments(
     environment: &ExecutionEnvironment,
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
-) -> ExecutionResult<Result<Vec<StoredProgramValue>, String>> {
+) -> ExecutionResult<Result<Vec<StoredProgramValue>, RuntimeError>> {
     let parameters = interface.value_parameters();
     let selected = environment
         .selected_call_value_arguments
@@ -8522,12 +8517,12 @@ fn call_value_arguments(
             .find(|(written, _)| written == parameter.name())
         {
             if value.program_type() != parameter.program_type() {
-                return Ok(Err(format!(
+                return Ok(Err(RuntimeError::FunctionContract(format!(
                     "call to `{function}`: the call map gives `{}` a `{}` value; it takes a `{}`",
                     parameter.name(),
                     named_contract_refinement::program_type_spelling(value.program_type()),
                     named_contract_refinement::program_type_spelling(parameter.program_type())
-                )));
+                ))));
             }
             values.push(value.clone());
             continue;
@@ -8557,10 +8552,10 @@ fn call_value_arguments(
         let Some((spec, name, arguments, argument_state_sources, parameter_types, position)) =
             clause
         else {
-            return Ok(Err(format!(
+            return Ok(Err(RuntimeError::FunctionContract(format!(
                 "call to `{function}` needs a value for `{}`, which no resource clause selects",
                 parameter.name()
-            )));
+            ))));
         };
         let probe = match evaluate_function_declared_resource_spec(
             &probe_state,
@@ -8578,10 +8573,10 @@ fn call_value_arguments(
         )? {
             Ok(fact) => fact,
             Err(_) => {
-                return Ok(Err(format!(
+                return Ok(Err(RuntimeError::FunctionContract(format!(
                     "call to `{function}` could not evaluate the `{name}` clause that selects `{}`",
                     parameter.name()
-                )));
+                ))));
             }
         };
         let Resource::Composite {
@@ -8658,27 +8653,29 @@ fn call_value_arguments(
                 budget,
             )?;
         }
-        // The step that gives the value names the function as the sidecar
-        // writes it: the unqualified spelling of the C function.
-        let written = crate::languages::c::function_names::source_spelling(function);
         match found.as_slice() {
             [value] => values.push(value.clone()),
-            [] => {
-                return Ok(Err(format!(
-                    "call to `{function}` needs a held `{name}` instance to give `{0}` its value; the caller holds none that matches its other arguments; or give the value with `step({written}, {{ {0}: value }})`",
-                    parameter.name()
-                )));
-            }
             _ => {
-                return Ok(Err(format!(
-                    "call to `{function}` cannot choose `{0}`: the caller holds {1} `{name}` instances that match; give the value with `step({written}, {{ {0}: value }})`",
-                    parameter.name(),
-                    found.len()
-                )));
+                return Ok(Err(RuntimeError::CallSelectionRequired(Box::new(
+                    CallSelectionRequired::ValueParameter {
+                        function: function.to_string(),
+                        parameter: parameter.name().to_string(),
+                        resource: name.to_string(),
+                        held: found.len(),
+                    },
+                ))));
             }
         }
     }
     Ok(Ok(values))
+}
+
+fn call_selection_failure(required: CallSelectionRequired) -> FunctionPath {
+    FunctionPath::new(
+        FunctionOutcome::RuntimeError(RuntimeError::CallSelectionRequired(Box::new(required))),
+        vec![].into(),
+        vec![],
+    )
 }
 
 fn resource_call_failure(message: &str) -> FunctionPath {
@@ -15773,6 +15770,14 @@ pub enum ResourceRewriteRefusal {
         count: usize,
         proposition: Box<Proposition>,
     },
+    /// `tactic` (`fold`, `create`, `unfold`) was not given `definition`'s
+    /// named child `child`: an unfold binds it, the others take it in their
+    /// input map. The surface spells how.
+    NamedChildUnselected {
+        tactic: &'static str,
+        definition: String,
+        child: String,
+    },
 }
 
 impl ResourceRewriteRefusal {
@@ -15787,6 +15792,18 @@ impl ResourceRewriteRefusal {
             ResourceRewriteRefusal::BodyResourceMissing(_) => {
                 format!("{operation} requires ownership of the complete instance body")
             }
+            ResourceRewriteRefusal::NamedChildUnselected {
+                tactic: "unfold",
+                definition,
+                child,
+            } => format!("unfold of `{definition}` must bind its named child `{child}`"),
+            ResourceRewriteRefusal::NamedChildUnselected {
+                tactic,
+                definition,
+                child,
+            } => format!(
+                "{tactic} of `{definition}` must supply its named child `{child}` in its input map"
+            ),
             ResourceRewriteRefusal::ChildArgumentNotEstablished { child, index, .. } => format!(
                 "child `{child}` is not proven to have the arguments the parent body gives it: argument {} equality is not established",
                 index + 1
@@ -15840,6 +15857,9 @@ impl From<ResourceRewriteRefusal> for &'static str {
         match refusal {
             ResourceRewriteRefusal::Message(message) => message,
             ResourceRewriteRefusal::OwnedMessage(_) => "resource rewrite refused",
+            ResourceRewriteRefusal::NamedChildUnselected { .. } => {
+                "resource rewrite did not select a named child"
+            }
             ResourceRewriteRefusal::BodyResourceMissing(_) => {
                 "fold requires ownership of the complete instance body"
             }
@@ -16771,29 +16791,18 @@ fn rewrite_resource_instance_selecting_children_unspelled(
         .iter()
         .find(|child| !explicit_children.contains_key(child.name.as_str()))
     {
-        return Err(ResourceRewriteRefusal::OwnedMessage(
-            if matches!(operation, InstanceBodyOperation::Destroy) {
-                format!(
-                    "destroy of `{}` could not select its named child `{}`",
-                    definition.name(),
-                    child.name
-                )
-            } else if unfold {
-                format!(
-                    "unfold of `{}` must bind its named child `{}`: `let {{ {}: name }} = unfold(...)`",
-                    definition.name(),
-                    child.name,
-                    child.name
-                )
-            } else {
-                format!(
-                    "{tactic} of `{}` must supply its named child `{}` in its input map: `{{ {}: name }}`",
-                    definition.name(),
-                    child.name,
-                    child.name
-                )
-            },
-        ));
+        if matches!(operation, InstanceBodyOperation::Destroy) {
+            return Err(ResourceRewriteRefusal::OwnedMessage(format!(
+                "destroy of `{}` could not select its named child `{}`",
+                definition.name(),
+                child.name
+            )));
+        }
+        return Err(ResourceRewriteRefusal::NamedChildUnselected {
+            tactic,
+            definition: definition.name().to_string(),
+            child: child.name.clone(),
+        });
     }
     if let Some(extra) = explicit_children.keys().find(|name| {
         !body_children

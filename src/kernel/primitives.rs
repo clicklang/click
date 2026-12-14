@@ -9022,6 +9022,67 @@ pub struct WideRangeNoWrap {
     pub factor: u64,
 }
 
+/// A call the kernel cannot apply until the proof selects something only the
+/// proof can give: a contract, an instance binder, or a value parameter. The
+/// kernel says what is missing; the surface spells how a proof gives it.
+#[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub enum CallSelectionRequired {
+    /// A binder map names a call to a contract-less inline helper, whose
+    /// body runs at the call site and so has no contract to select.
+    BinderMapOnInlineHelper,
+    /// `contract` has an instance binder no binding selects. A
+    /// `statement_free` contract is a tactic applied with an input map.
+    UnboundInstanceBinder {
+        contract: String,
+        binder: String,
+        statement_free: bool,
+    },
+    /// Several callback contracts apply, and one has resource effects.
+    AmbiguousCallbackTransition,
+    /// `function`'s value parameter `parameter` takes its value from a
+    /// held `resource` instance, and `held` such instances match.
+    ValueParameter {
+        function: String,
+        parameter: String,
+        resource: String,
+        held: usize,
+    },
+}
+
+impl CallSelectionRequired {
+    /// What is missing, without how a proof supplies it.
+    pub fn kernel_summary(&self) -> String {
+        match self {
+            Self::BinderMapOnInlineHelper => "a binder map cannot select a contract for a `static inline` helper that has none: its body executes at the call site on the caller's resources".to_string(),
+            Self::UnboundInstanceBinder {
+                contract,
+                binder,
+                statement_free: true,
+            } => format!("tactic `{contract}` cannot infer a unique owned instance for `{binder}`"),
+            Self::UnboundInstanceBinder {
+                contract,
+                binder,
+                statement_free: false,
+            } => format!("calls with named resource instances require checked binder transport: `{contract}` has an unbound instance binder `{binder}`"),
+            Self::AmbiguousCallbackTransition => {
+                "ambiguous callback resource transition".to_string()
+            }
+            Self::ValueParameter {
+                function,
+                parameter,
+                resource,
+                held: 0,
+            } => format!("call to `{function}` needs a held `{resource}` instance to give `{parameter}` its value; the caller holds none that matches its other arguments"),
+            Self::ValueParameter {
+                function,
+                parameter,
+                resource,
+                held,
+            } => format!("call to `{function}` cannot choose `{parameter}`: the caller holds {held} `{resource}` instances that match"),
+        }
+    }
+}
+
 /// Source-level evidence for a refused returned borrow. These are the
 /// resources the checker already selected, retained only on refusal.
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
@@ -9138,6 +9199,8 @@ pub enum RuntimeError {
     UnsupportedOpaqueFunctionContract(String),
     AbstractFunctionPointerCall(String),
     FunctionContract(String),
+    /// A call that needs a selection only the proof can give.
+    CallSelectionRequired(Box<CallSelectionRequired>),
     /// A resource clause violates a contract rule.
     InvalidContractResource(String),
     /// An argument or state produced for opening a contract had the wrong representation.

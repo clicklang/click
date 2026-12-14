@@ -86,6 +86,7 @@ fn call_map_keeps_the_selected_value_parameter_producer() {
         select(ProgramType::Int32)
             .0
             .unwrap_err()
+            .kernel_summary()
             .contains("call map gives `n`")
     );
 }
