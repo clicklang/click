@@ -1001,6 +1001,7 @@ impl OldMachineTerm {
         crate::kernel::MachineOperandView::Old(self).int64_width_interval()
     }
 
+    #[cfg(test)]
     pub(crate) fn opaque_conversion(name: impl Into<String>, value: Self) -> Self {
         Self::rebuild_pure_application(name.into(), vec![value])
     }
