@@ -678,36 +678,29 @@ impl ObservationComparisons {
     }
 }
 
-// TODO(M5-delete): these tests compare native (written) conditions built by
-// `StoredConditionTerm::machine_compare` and friends (S) with their shared
-// forms; delete the native halves with those constructors.
 #[cfg(test)]
 mod compound_observation_lookup_tests {
     use super::*;
+    use crate::kernel::test_terms as terms;
     use crate::kernel::{KernelTerm, KernelTermExport, KernelType, MachineBinaryOp};
-
     #[test]
-    fn compound_sum_equalities_match_native_and_retained_carriers() {
+    fn compound_sum_equalities_match_machine_and_integer_observations() {
         use crate::kernel::machine_integer::comparison::retained_arithmetic_comparison;
         for format in [MachineIntegerType::Int32, MachineIntegerType::UInt32] {
             let _session = crate::kernel::VerificationSession::enter();
-            let sum = OldMachineTerm::written_binary(
+            let sum = terms::machine_binary(
                 format,
                 MachineBinaryOp::Add,
-                OldMachineTerm::var(Variable(991450)),
-                OldMachineTerm::constant_at32(format, 1),
+                terms::machine_variable(format, Variable(991450)),
+                KernelTerm::machine_word(format, 1),
             );
             let fact = |shared, second, truth| {
                 let leaf = |bound, truth| {
                     let native = StoredConditionTerm::machine_compare(
                         format,
                         CompareRelation::Equal,
-                        [
-                            crate::kernel::MachineOperandView::Old(&sum),
-                            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant_at32(
-                                format, bound,
-                            )),
-                        ],
+                        [&sum, &KernelTerm::machine_word(format, bound)]
+                            .map(MachineOperandView::Shared),
                     );
                     Proposition::condition_is(
                         if shared {
@@ -744,7 +737,7 @@ mod compound_observation_lookup_tests {
         let source = IntegerComparisonOperator::LessThan.written(
             IntegerTerm::from_machine(
                 ty,
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(991447))),
+                MachineOperandView::Shared(&terms::int32_variable(991447)),
             )
             .unwrap()
             .into(),
@@ -819,8 +812,8 @@ mod compound_observation_lookup_tests {
 
     #[test]
     fn native_order_sources_retain_polarity_and_scope() {
+        use crate::kernel::MachineOperandView as V;
         use crate::kernel::machine_integer::comparison::condition_for_operand_views;
-        use crate::kernel::{KernelTermImport, MachineOperandView as V};
         for format in [
             MachineIntegerType::Int32,
             MachineIntegerType::UInt32,
@@ -829,32 +822,22 @@ mod compound_observation_lookup_tests {
         ] {
             for truth in [false, true] {
                 let _session = crate::kernel::VerificationSession::enter();
-                let operand = OldMachineTerm::written_binary(
+                let root = terms::machine_binary(
                     format,
                     MachineBinaryOp::Add,
-                    OldMachineTerm::var(Variable(989101)),
-                    OldMachineTerm::var(Variable(989102)),
+                    terms::machine_variable(format, Variable(989101)),
+                    terms::machine_variable(format, Variable(989102)),
                 );
-                let bound = crate::kernel::machine_integer::range::constant_word(
-                    format,
-                    &num_bigint::BigInt::from(5),
-                )
-                .unwrap();
+                let bound = KernelTerm::machine_word(format, 5);
                 let native = StoredConditionTerm::machine_compare(
                     format,
                     CompareRelation::LessThan,
-                    [
-                        crate::kernel::MachineOperandView::Old(&operand),
-                        crate::kernel::MachineOperandView::Old(&bound),
-                    ],
+                    [&root, &bound].map(V::Shared),
                 );
-                let root = KernelTermImport::default()
-                    .machine_arithmetic(format, &operand)
-                    .unwrap();
                 let query = condition_for_operand_views(
                     format,
                     CompareRelation::LessThan,
-                    [V::Shared(&root), V::Old(&bound)],
+                    [V::Shared(&root), V::Shared(&bound)],
                 );
                 let parent = PureFactContext::new();
                 let mut child = parent.clone();
@@ -949,14 +932,14 @@ mod compound_observation_lookup_tests {
         assert!(!retained.has_boxed_operand());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
 
-        let native = StoredConditionTerm::int32_equal(
-            OldMachineTerm::logical_machine_binary(
+        let native = terms::root_condition::int32_equal(
+            terms::machine_binary(
                 ty,
                 MachineBinaryOp::Multiply,
-                OldMachineTerm::var(Variable(989001)),
-                OldMachineTerm::var(Variable(989002)),
+                terms::int32_variable(989001),
+                terms::int32_variable(989002),
             ),
-            OldMachineTerm::constant(u32::MAX),
+            terms::int32_literal(u32::MAX),
         );
         let native_guard = guard(native.clone(), false);
         let native_context = PureFactContext::new().assume_proposition(native_guard.clone());
@@ -1153,14 +1136,12 @@ mod resource_relation_tests {
 }
 
 #[cfg(test)]
-mod machine_source_view_parity_tests {
+mod machine_source_key_tests {
     use super::*;
     use crate::kernel::{KernelTerm, KernelType, MachineBinaryOp, Variable};
 
-    /// The observation key of a comparison is the same from its typed operand
-    /// views as from their exported written words.
     #[test]
-    fn typed_observation_key_matches_the_exported_key() {
+    fn typed_observation_keys_preserve_relation_orientation_and_polarity() {
         let _session = crate::kernel::VerificationSession::enter();
         let mut checked = 0;
         for format in [
@@ -1209,7 +1190,7 @@ mod machine_source_view_parity_tests {
                         else {
                             continue;
                         };
-                        let (_, _, words) = condition.written_comparison_operands().unwrap();
+                        use CompareRelation as R;
                         for truth in [true, false] {
                             let directed = |operands| {
                                 let (relation, operands) =
@@ -1220,7 +1201,30 @@ mod machine_source_view_parity_tests {
                             };
                             assert_eq!(
                                 directed(views),
-                                directed(words.map(MachineOperandView::Old)),
+                                {
+                                    let (expected, reverse) = match (relation, truth) {
+                                        (R::Equal, true) => (Relation::Equal, false),
+                                        (R::Equal, false) => (Relation::NotEqual, false),
+                                        (R::LessThan, true) | (R::GreaterEqual, false) => {
+                                            (Relation::Less, false)
+                                        }
+                                        (R::LessEqual, true) | (R::GreaterThan, false) => {
+                                            (Relation::LessEqual, false)
+                                        }
+                                        (R::LessEqual, false) | (R::GreaterThan, true) => {
+                                            (Relation::Less, true)
+                                        }
+                                        (R::LessThan, false) | (R::GreaterEqual, true) => {
+                                            (Relation::LessEqual, true)
+                                        }
+                                    };
+                                    let mut original =
+                                        [left, right].map(MachineOperandView::Shared);
+                                    if reverse {
+                                        original.reverse();
+                                    }
+                                    operand_key(format, expected, original)
+                                },
                                 "{format:?} {relation:?} {truth} {left:?} {right:?}"
                             );
                             checked += 1;
