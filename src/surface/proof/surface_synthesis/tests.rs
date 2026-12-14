@@ -7573,8 +7573,8 @@ fn a_boolean_cell_read_round_trips_as_a_typed_load() {
     let ProgramValue::Bool(word) = value else {
         panic!("the typed source read is a Boolean");
     };
-    let condition = crate::kernel::StoredConditionTerm::truth_of_bool_word(word.old_form());
-    let root = condition.kernel_operand();
+    let root = word.truth();
+    let condition = crate::kernel::StoredConditionTerm::from_root(root.clone()).unwrap();
     let captured = crate::kernel::StoredProgramValue::from(crate::kernel::ExecutionValue::Shared(
         root.clone(),
     ));

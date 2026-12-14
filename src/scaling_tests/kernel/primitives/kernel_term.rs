@@ -1271,9 +1271,9 @@ fn boolean_substitution_retains_shared_connective_prefixes() {
         }
         // An Int32 word is not a typed Bool literal. Preserve the native
         // truth conversion, including its explicit UInt8 comparison.
-        let expected =
-            crate::kernel::StoredConditionTerm::truth_of_bool_word(&OldMachineTerm::constant(1))
-                .kernel_operand();
+        let word = crate::kernel::test_terms::int32_literal(1)
+            .with_machine_observation_type(crate::kernel::MachineIntegerType::UInt8);
+        let expected = crate::kernel::KernelTerm::nonzero_byte(word);
         assert_eq!(rewritten, expected);
     }
 }

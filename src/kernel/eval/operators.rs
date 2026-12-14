@@ -5560,16 +5560,13 @@ fn shift_operands_with_signed_word(
 ) -> Option<crate::kernel::spec::ShiftOperands> {
     let values = [left, right].map(ProgramValue::numeric_value);
     let bool_words = values.map(|value| match value {
-        ProgramValue::Bool(word) => Some(OldMachineTerm::bool_word_as(
-            MachineIntegerType::Int32,
-            word.old_form(),
-        )),
+        ProgramValue::Bool(word) => Some(bool_word_root(word, MachineIntegerType::Int32)),
         _ => None,
     });
     let view = |index: usize| {
         bool_words[index]
             .as_ref()
-            .map(|word| (MachineIntegerType::Int32, MachineOperandView::Old(word)))
+            .map(|word| (MachineIntegerType::Int32, MachineOperandView::Shared(word)))
             .or_else(|| values[index].written_integer_operand())
     };
     let (left_format, left) = view(0)?;

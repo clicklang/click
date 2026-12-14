@@ -1117,11 +1117,14 @@ mod pointer_observation_tests {
         let mut import = KernelTermImport::default();
         assert_eq!(import.argument(&argument), call);
         for format in [MachineIntegerType::Int32, MachineIntegerType::UInt64] {
-            let machine = KernelTerm::boolean_cast(format, call.clone());
-            let recast = OldMachineTerm::bool_word_as(format, word.old_form());
-            assert_eq!(recast.bool_cast_operand().unwrap().root(), Some(&call));
-            assert_eq!(machine.machine_conversion_leaf(), Some(&recast));
-            assert_eq!(import.machine(format, &recast), machine);
+            let machine = KernelTerm::boolean_cast(format, word.truth());
+            let (destination, guard) = crate::kernel::MachineOperandView::Shared(&machine)
+                .boolean_conversion()
+                .expect("retained cast");
+            assert_eq!(destination, format);
+            assert_eq!(guard.root(), Some(&call));
+            assert!(!word.has_compatibility_word());
+            assert!(!machine.has_cached_machine_leaf());
         }
         let replacement = crate::kernel::test_terms::int32_literal(7);
         let mapped = crate::kernel::reasoning::substitute_bitvector_variable_in_program_value(

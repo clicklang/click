@@ -22,7 +22,9 @@
 //! termination is checked where it is declared. No rule here reads an
 //! integer value of a `Bool`: the sort has none.
 
-use super::{Proposition, PureFunctionArgument, StoredConditionTerm};
+#[cfg(test)]
+use super::Proposition;
+use super::{PureFunctionArgument, StoredConditionTerm};
 use crate::kernel::SharedPureApplication;
 use crate::kernel::{KernelTerm, MachineOperandView};
 
@@ -41,46 +43,12 @@ impl SharedPureApplication {
 
 impl super::StoredConditionTerm {
     pub fn boolean_cell_read(point: super::ProgramPoint, address: super::Address) -> Self {
-        Self::nonzero_bool_word(
-            &super::KernelMemoryRead::at(point, &address).written_scalar(super::LoadKind::UInt8),
-        )
-    }
-
-    pub(in crate::kernel) fn nonzero_bool_word(word: &super::OldMachineTerm) -> Self {
         let byte = super::MachineIntegerType::UInt8;
-        let zero = super::OldMachineTerm::bool_literal_word(byte, false);
-        crate::kernel::StoredConditionTerm::machine_compare(
-            byte,
-            super::CompareRelation::Equal,
-            [
-                crate::kernel::MachineOperandView::Old(word),
-                crate::kernel::MachineOperandView::Old(&zero),
-            ],
-        )
-        .negated()
+        let read = super::KernelMemoryRead::at(point, &address)
+            .selected_scalar_operand(byte, super::LoadKind::UInt8);
+        Self::from_root(KernelTerm::nonzero_byte(read)).expect("byte truth is Boolean")
     }
 
-    pub(crate) fn truth_of_bool_word(word: &super::OldMachineTerm) -> Self {
-        if let Some(condition) = word.bool_cast_operand() {
-            return condition.clone();
-        }
-        if let Some(value) = word.bool_constant_value() {
-            return Self::constant(value);
-        }
-        Self::nonzero_bool_word(word)
-    }
-
-    pub(in crate::kernel) fn bool_word_truth_claim(
-        word: &super::OldMachineTerm,
-        value: bool,
-    ) -> Proposition {
-        Self::truth_of_bool_word(word)
-            .producer_view()
-            .truth_claim(value)
-    }
-}
-
-impl super::StoredConditionTerm {
     /// Open one Boolean conditional at the requested polarity.
     #[cfg(test)]
     pub(crate) fn open_bool_if(&self, value: bool) -> Option<Proposition> {
@@ -145,23 +113,6 @@ impl crate::kernel::OldMachineTerm {
             _ => None,
         }
     }
-
-    /// Rule C1: the integer value at format `to` of the `Bool` a
-    /// `ProgramValue::Bool` word carries, `b as to`. A constant word is its own
-    /// value, 0 or 1 at every format; a cast is recast at `to`; and any other
-    /// word reaches `Bool` by `w != 0` first ([`super::StoredConditionTerm::truth_of_bool_word`]).
-    pub(crate) fn bool_word_as(to: crate::kernel::MachineIntegerType, word: &Self) -> Self {
-        Self::bool_cast_stored(to, super::StoredConditionTerm::truth_of_bool_word(word))
-    }
-
-    /// The truth a `Bool` constant carrier holds: the `uint8` constant 0 or
-    /// 1 (rule C1). `None` for every other term. One match on the root.
-    pub(crate) fn bool_constant_value(&self) -> Option<bool> {
-        match self.written_literal_bits()? {
-            (crate::kernel::MachineIntegerType::UInt8, bits @ 0..=1) => Some(bits != 0),
-            _ => None,
-        }
-    }
 }
 
 impl super::StoredConditionTerm {
@@ -189,7 +140,7 @@ impl super::StoredConditionTerm {
     /// `(bool)2` and `(bool)-1` are true, with no reduction anywhere. `None`
     /// for a value with no such test (a float, an abstract value).
     pub(crate) fn nonzero_test(value: &crate::kernel::ProgramValue) -> Option<Self> {
-        use crate::kernel::{IntegerTerm, MachineIntegerType, OldMachineTerm, ProgramValue};
+        use crate::kernel::{IntegerTerm, MachineIntegerType, ProgramValue};
         let value = value.numeric_value();
         // Rule C1a: a cast is nonzero exactly when its `Bool` holds.
         if let Some((format, word)) = value.written_integer_operand()
@@ -208,21 +159,15 @@ impl super::StoredConditionTerm {
             | ProgramValue::UInt8(_)
             | ProgramValue::UInt16(_)) => {
                 let (format, operand) = narrow.written_integer_operand()?;
-                let zero = format.constant_term(
-                    crate::kernel::MachineIntegerConstant::from_unsigned(format.format(), 0)?,
-                )?;
-                crate::kernel::StoredConditionTerm::machine_compare_views(
+                let zero = KernelTerm::machine_word(format, 0);
+                Self::machine_compare_views(
                     format,
                     crate::kernel::CompareRelation::Equal,
-                    [operand, crate::kernel::MachineOperandView::Old(&zero)],
+                    [operand, MachineOperandView::Shared(&zero)],
                 )
             }
             ProgramValue::Int32(_) | ProgramValue::UInt32(_) => {
-                let (_, word) = value.written_integer_operand()?;
-                StoredConditionTerm::int32_equal(
-                    word.try_written_predicate_operand().ok()?.into_owned(),
-                    OldMachineTerm::constant(0),
-                )
+                Self::int32_is_zero(value.written_integer_operand()?.1)
             }
             ProgramValue::Int64(word) => {
                 let format = MachineIntegerType::Int64;

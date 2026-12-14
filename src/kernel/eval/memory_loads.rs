@@ -5276,7 +5276,7 @@ fn read_over_write_boolean(condition: BooleanOperandView<'_>) -> Option<KernelTe
             .map_or(operand, MachineOperandView::Old),
         MachineOperandView::Old(_) => operand,
     });
-    if right.literal()?.bool_constant_value() != Some(false) {
+    if right.written_literal_bits()? != (MachineIntegerType::UInt8, 0) {
         return None;
     }
     let (point, pointer, LoadKind::UInt8) = left.read_point()? else {

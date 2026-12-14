@@ -1523,6 +1523,47 @@ fn wide_shift_counts_are_checked_before_narrowing() {
 }
 
 #[test]
+fn integer_truthiness_keeps_the_selected_read_and_folds_literal_zeros() {
+    use crate::kernel::{KernelTermExport, ProgramPoint, VerificationSession};
+    let _session = VerificationSession::enter();
+    let cell = Address::new(
+        AddressBase::Symbolic(Variable(996_081)),
+        AddressOffset::constant(0),
+    );
+    let point = ProgramPoint::at(&crate::kernel::intern_memory(
+        crate::kernel::SymbolicMemory::new(),
+    ));
+    let read = int32_read(point, cell);
+    let value = int32_value(read.clone());
+    let exports = KernelTermExport::machine_export_count();
+    assert!(!read.has_cached_machine_leaf());
+    let truth = StoredConditionTerm::nonzero_test(&value).unwrap();
+    let equality = root_condition::int32_equal(read.clone(), int32_literal(0));
+    assert_eq!(truth, equality.negated());
+    use crate::kernel::MachineIntegerType as Ty;
+    for format in [
+        Ty::Int8,
+        Ty::UInt8,
+        Ty::Int16,
+        Ty::UInt16,
+        Ty::Int32,
+        Ty::UInt32,
+    ] {
+        for bits in [0, 1, format.format().mask()] {
+            let value = machine_value(format, machine_literal(format, bits));
+            let test = StoredConditionTerm::nonzero_test(&value).unwrap();
+            assert_eq!(
+                test.operand_view().constant(),
+                Some(bits != 0),
+                "{format:?} {bits}"
+            );
+        }
+    }
+    assert!(!read.has_cached_machine_leaf());
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+}
+
+#[test]
 fn condition_evaluation_certifies_c_truthiness_directly() {
     let state = ExecutionState::new();
     let condition = crate::kernel::program_expression::less_than(

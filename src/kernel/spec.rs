@@ -11578,10 +11578,8 @@ fn bool_word_truth_proposition(word: &ProgramValue, value: bool) -> Option<Propo
     // A word that is not a cast (a havocked carrier) holds C's test
     // `w != 0` at `uint8`: the claim is that test, the very condition the
     // program's own test of the local decides, so the two are one fact.
-    Some(StoredConditionTerm::bool_word_truth_claim(
-        term.old_form(),
-        value,
-    ))
+    let truth = term.operand_root().bool_word_truth();
+    Some(crate::kernel::BooleanOperandView::Shared(&truth).truth_claim(value))
 }
 
 /// A comparison with a `bool` operand (Stage 5). `Bool` has equality and
@@ -11615,10 +11613,9 @@ fn bool_comparison_proposition(
     let (ProgramValue::Bool(left_term), ProgramValue::Bool(right_term)) = (left, right) else {
         unreachable!("both operands are `bool`");
     };
-    let literal = OldMachineTerm::bool_constant_value;
     match (
-        literal(left_term.old_form()),
-        literal(right_term.old_form()),
+        left_term.bool_constant_value(),
+        right_term.bool_constant_value(),
     ) {
         // Two literals keep their comparison; checking decides it
         // (`closed_condition_value`).
@@ -11642,7 +11639,7 @@ fn bool_comparison_proposition(
     // Rule L-Eq over the operands' truths, each read at its root. Two casts
     // compare their `Bool`s. When either word is not a cast (a `match` whose
     // arms are carriers, a havocked carrier), both truths are C's test
-    // `w != 0` at `uint8` (`nonzero_bool_word`), exact for a cast by rule
+    // `w != 0` at `uint8` (`nonzero_byte`), exact for a cast by rule
     // C1a: the two tests are then one class once their words are, as when
     // the `match` reduces to the other side's cast, and the `match` stays
     // inside its test for that reduction.
@@ -11650,7 +11647,12 @@ fn bool_comparison_proposition(
     let operands = if words.iter().all(|word| word.cast_operand().is_some()) {
         words.map(|word| word.truth())
     } else {
-        words.map(|word| StoredConditionTerm::nonzero_bool_word(word.old_form()).kernel_operand())
+        words.map(|word| {
+            KernelTerm::nonzero_byte(
+                word.operand_root()
+                    .with_machine_observation_type(MachineIntegerType::UInt8),
+            )
+        })
     };
     let condition = KernelTerm::boolean_equal(operands);
     Some(Ok(Proposition::condition_is(

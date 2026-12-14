@@ -118,23 +118,26 @@ impl KernelTerm {
 mod tests {
     use super::*;
     #[test]
-    fn bool_word_truth_preserves_the_written_byte_test() {
+    fn bool_word_truth_folds_byte_literals_and_preserves_symbolic_carriers() {
         let _session = crate::kernel::VerificationSession::enter();
-        for word in [
-            OldMachineTerm::bool_literal_word(MachineIntegerType::UInt8, false),
-            OldMachineTerm::bool_literal_word(MachineIntegerType::UInt8, true),
-            OldMachineTerm::literal_word(MachineIntegerType::UInt8, 255),
-            OldMachineTerm::constant(1),
-            OldMachineTerm::var(Variable(999421)),
-            OldMachineTerm::bool_cast_stored(
-                MachineIntegerType::Int64,
-                crate::kernel::StoredConditionTerm::variable(Variable(999421)),
-            ),
-        ] {
-            let root = KernelTermImport::default().truth_of_bool_word(&word);
-            let stored = StoredConditionTerm::truth_of_bool_word(&word);
-            assert_eq!(root, stored.kernel_operand(), "{word:?}");
+        let byte = MachineIntegerType::UInt8;
+        let exports = KernelTermExport::machine_export_count();
+        for bits in [0, 1, 255] {
+            let root = KernelTerm::machine_word(byte, bits);
+            assert_eq!(
+                root.bool_word_truth(),
+                KernelTerm::boolean_literal(bits != 0)
+            );
         }
+        let variable = Variable(999421);
+        let word = crate::kernel::test_terms::machine_variable(byte, variable);
+        let test = word.bool_word_truth();
+        assert_eq!(test, KernelTerm::nonzero_byte(word.clone()));
+        let guard = StoredConditionTerm::variable(variable).kernel_operand();
+        let cast = KernelTerm::boolean_cast(MachineIntegerType::Int64, guard.clone());
+        assert_eq!(cast.bool_word_truth(), guard);
+        assert!(!word.has_cached_machine_leaf());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]
