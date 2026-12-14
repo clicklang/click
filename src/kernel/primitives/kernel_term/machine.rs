@@ -154,6 +154,35 @@ impl KernelTerm {
         )
     }
 
+    /// In address coordinates only, peel the outer sign cast between the
+    /// 32-bit carriers and name a bare unsigned literal by its signed word.
+    /// Preserve the operand of a peeled cast exactly, including nested casts.
+    #[track_caller]
+    pub(in crate::kernel) fn offset_index_word(&self) -> Self {
+        use crate::kernel::machine_integer::format_audit::{self, WordIdentity};
+        if let KernelTermNode::MachineCast {
+            encoding: MachineCastSpelling::Generic,
+            source,
+            destination,
+            operand,
+        } = self.node()
+            && crate::kernel::is_sign_cast32(*source, *destination)
+        {
+            format_audit::record(WordIdentity::SignCastPeeled, std::panic::Location::caller());
+            return operand.clone();
+        }
+        if let Some((MachineIntegerType::UInt32, bits)) =
+            MachineOperandView::Shared(self).written_literal_bits()
+        {
+            format_audit::record(
+                WordIdentity::UInt32ConstantPeeled,
+                std::panic::Location::caller(),
+            );
+            return Self::int32_literal(bits as u32);
+        }
+        self.clone()
+    }
+
     pub(crate) fn int32_literal(bits: u32) -> Self {
         Self::intern(
             KernelType::Program(ProgramType::Int32),

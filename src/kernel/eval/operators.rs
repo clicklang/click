@@ -3589,7 +3589,7 @@ fn pointer_add_wide_index_paths(
     obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
 ) -> Vec<ExpressionPath> {
-    let Some(offset) = super::canonicalized_offset_index(MachineOperandView::Shared(index)) else {
+    let Some(offset) = super::canonicalized_offset_index(index) else {
         return vec![ExpressionPath {
             outcome: ExpressionOutcome::RuntimeError(RuntimeError::InternalRefusal {
                 operation: "pointer arithmetic",
@@ -8026,10 +8026,8 @@ mod pointer_domain_tests {
 mod pointer_index_root_tests {
     use super::*;
 
-    /// A narrow or `int32` index displaces an address by its `int32` root to
-    /// the address the written index word names, without exporting the word.
     #[test]
-    fn int32_index_roots_name_the_written_index_address() {
+    fn narrow_and_int32_indices_keep_the_promoted_root_at_each_element_width() {
         use MachineIntegerType as T;
         let _session = crate::kernel::VerificationSession::enter();
         let base = Address::symbolic(Variable(997_300));
@@ -8038,23 +8036,27 @@ mod pointer_index_root_tests {
             .enumerate()
         {
             let value = source.symbolic_value(Variable(997_310 + index as u64));
-            let Some(PointerIndex::Int32(root)) = pointer_index_term(value.clone()) else {
+            let Some(PointerIndex::Int32(root)) = pointer_index_term(value) else {
                 panic!("{source:?} indexes at int32");
             };
-            let word = promote_program_path_value(value, T::Int32).expect("written index");
-            let written = canonicalized_offset_index_term(word);
+            let exports = crate::kernel::KernelTermExport::machine_export_count();
+            let index = super::canonicalized_offset_index(&root).expect("promoted int32 index");
+            assert_eq!(index.ty(), T::Int32);
+            assert_eq!(index.shared_operand(), Some(&root));
             for byte_width in [1, 4] {
                 assert_eq!(
                     PointerIndex::Int32(root.clone()).offset_address(&base, byte_width),
-                    base.offset_by_typed_elements(
-                        crate::kernel::MachineOperandView::Old(&written),
-                        byte_width,
-                        false,
-                        false
-                    ),
+                    base.with_offset(AddressOffset::int32_scaled(
+                        index.clone(),
+                        i64::from(byte_width)
+                    )),
                     "{source:?} at {byte_width}"
                 );
             }
+            assert_eq!(
+                crate::kernel::KernelTermExport::machine_export_count(),
+                exports
+            );
         }
     }
 }

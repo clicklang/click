@@ -35,10 +35,10 @@ fn scaled_int32_offset(value: MachineOperandView<'_>) -> Option<AddressOffset> {
     match value {
         // TODO(M5-delete): X; a written index word scales as written.
         MachineOperandView::Old(word) => Some(AddressOffset::scale_int32(word.clone(), BYTES)),
-        MachineOperandView::Shared(_) => Some(match value.written_word32() {
+        MachineOperandView::Shared(root) => Some(match value.written_word32() {
             Some(bits) => AddressOffset::constant(i64::from(bits as i32) * BYTES),
             None => <AddressOffset as crate::kernel::OffsetTree>::int32_scaled(
-                crate::kernel::eval::canonicalized_offset_index(value)?,
+                crate::kernel::eval::canonicalized_offset_index(root)?,
                 BYTES,
             ),
         }),

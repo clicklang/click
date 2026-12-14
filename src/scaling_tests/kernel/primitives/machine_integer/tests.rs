@@ -154,7 +154,7 @@ fn machine_integer_constant_work_is_linear_and_oversized_integer_rejection_is_co
 }
 
 /// Building σ, the 32-bit sign cast, building σ of it back, and reading an
-/// index's word through it (`into_index_word32`, decision G1) inspect only
+/// index's word through it (`offset_index_word`, decision G1) inspect only
 /// the operand's root: the work is the same for operands of 16 to 1,024
 /// nodes. σ is a node of its own: σ of σ(x) is kept as written (R0 relates
 /// it to `x` in the e-graph), its observation reads as `x`'s through both σ
@@ -184,9 +184,17 @@ fn sign_cast_construction_and_word_reads_do_constant_work_on_deep_operands() {
             );
         });
         assert_eq!(read_work, 0, "size {size}");
+        let root =
+            crate::kernel::KernelTerm::written_machine_operand(MachineIntegerType::Int32, &operand);
+        let index_cast = crate::kernel::KernelTerm::machine_cast_shared(
+            crate::kernel::MachineCastSpelling::Generic,
+            MachineIntegerType::Int32,
+            MachineIntegerType::UInt32,
+            root.clone(),
+        );
         let (index, index_work) =
-            crate::instrumentation::measure_deterministic_work(|| cast.clone().into_index_word32());
-        assert_eq!(index, operand, "size {size}");
+            crate::instrumentation::measure_deterministic_work(|| index_cast.offset_index_word());
+        assert_eq!(index, root, "size {size}");
         assert_eq!(index_work, 0, "size {size}");
         let (back, work) = crate::instrumentation::measure_deterministic_work(|| {
             OldMachineTerm::sign_cast32(

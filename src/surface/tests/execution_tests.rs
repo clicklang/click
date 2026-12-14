@@ -1357,8 +1357,8 @@ fn verifies_fill3_c_source_with_sidecar_specification() {
     };
     let base = argument.address().clone();
     let first = base.clone();
-    let second = offset_pointer_by_int32_elements(base.clone(), OldMachineTerm::constant(1));
-    let third = offset_pointer_by_int32_elements(base.clone(), OldMachineTerm::constant(2));
+    let second = offset_pointer_by_constant_elements(base.clone(), 1, 4);
+    let third = offset_pointer_by_constant_elements(base.clone(), 2, 4);
     let local_i_block = crate::kernel::AddressBase::AutomaticLocal {
         binding: crate::kernel::LocalBindingId::new(
             crate::kernel::LocalFunctionId::new(Some("fill3.c".into()), "fill3".into()),

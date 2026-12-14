@@ -873,29 +873,6 @@ impl OldMachineTerm {
         self.constant_word32()
     }
 
-    /// The word an element index names in `int32` index coordinates: σ is
-    /// peeled, so a sign-cleared `unsigned` index's σ to `int32` indexes by
-    /// its word, and a `uint32` constant is its word's `Constant`. Index
-    /// coordinates stay words, the address-only exception decision G1 names
-    /// (`design/machine-integers.md`); everywhere else σ is a node of its
-    /// own. One match on the root.
-    #[track_caller]
-    pub(crate) fn into_index_word32(self) -> Self {
-        match self {
-            Self::Cast {
-                spelling: MachineCastSpelling::Generic,
-                value,
-                from: source,
-                to: destination,
-            } if is_sign_cast32(source, destination) => {
-                format_audit::record(WordIdentity::SignCastPeeled, std::panic::Location::caller());
-                *value
-            }
-            term => term.constant_word32(),
-        }
-    }
-
-    /// The unsigned operand of an exact `uint8` to `int8` conversion.
     pub(crate) fn signed_byte_operand(&self) -> Option<&Self> {
         match self {
             Self::Cast {

@@ -6618,38 +6618,9 @@ pub(crate) fn canonical_offset_term(offset: &AddressOffset) -> AddressOffset {
 /// does: it is never narrowed to `int32`.
 ///
 /// `None` for a retained root that is not a 32- or 64-bit machine operand.
-pub(crate) fn canonicalized_offset_index(
-    index: MachineOperandView<'_>,
-) -> Option<SharedMachineIntegerTerm> {
+pub(crate) fn canonicalized_offset_index(index: &KernelTerm) -> Option<SharedMachineIntegerTerm> {
     let format = MachineIntegerType::Int32;
-    let root = match index {
-        MachineOperandView::Shared(root) => {
-            let view = MachineOperandView::Shared(root);
-            match view.cast() {
-                Some((MachineCastSpelling::Generic, source, destination, operand))
-                    if crate::kernel::is_sign_cast32(source, destination)
-                        && let MachineOperandView::Shared(operand) = operand =>
-                {
-                    operand.clone()
-                }
-                _ => match view.written_literal_bits() {
-                    Some((MachineIntegerType::UInt32, bits)) => {
-                        KernelTerm::machine_word(format, bits)
-                    }
-                    _ => root.clone(),
-                },
-            }
-        }
-        // TODO(M5-delete): A, B, U, X — a written index word. It need not
-        // import as a root (`SharedMachineIntegerTerm::index` keeps a
-        // written identity for one that does not), and its reads are
-        // selected before the import, which decides how it imports.
-        MachineOperandView::Old(word) => return Some(written_offset_index(word.clone())),
-    };
-    // Selection names each read by its selected identity and each
-    // registered load variable by the read it names, so an index spelled
-    // with a load's variable and one spelled with the raw read select one
-    // root. A plain word (literals and unreserved names) is returned as is.
+    let root = index.offset_index_word();
     let selected = crate::kernel::memory_history::select_stored_integer_expression(&root);
     // A 64-bit index keeps its own width, as the written word does; a
     // `uint32` index root is its word read at `int32`.
@@ -6665,23 +6636,17 @@ pub(crate) fn canonicalized_offset_index(
     }
 }
 
-/// [`canonicalized_offset_index`] of a written index word, in its written
-/// spelling.
-// TODO(M5-delete): A (eval/operators.rs), B (spec.rs), U
-// (surface/lowering/contract_environment.rs) and X (kernel_term/reads.rs)
-// still pass and consume a written index word.
-pub(crate) fn canonicalized_offset_index_term(bits: OldMachineTerm) -> OldMachineTerm {
-    written_offset_index(bits).structural_value().clone()
-}
-
-fn written_offset_index(bits: OldMachineTerm) -> SharedMachineIntegerTerm {
-    let bits = bits.into_index_word32();
-    let observed = if term_mentions_a_memory_load(&bits) {
-        select_scalar_reads(&bits)
-    } else {
-        bits
-    };
-    SharedMachineIntegerTerm::index(MachineIntegerType::Int32, observed)
+/// Contract and specification bounds use the same signed displacement.
+pub(crate) fn canonical_int32_offset(
+    index: MachineOperandView<'_>,
+    byte_width: i64,
+) -> AddressOffset {
+    let root = KernelTerm::written_machine_operand_view(MachineIntegerType::Int32, index);
+    let selected = canonicalized_offset_index(&root).expect("an int32 index");
+    match selected.operand_view().written_word32() {
+        Some(bits) => AddressOffset::constant(i64::from(bits as i32) * byte_width),
+        None => AddressOffset::int32_scaled(selected, byte_width),
+    }
 }
 
 /// Legacy selected-version read policy shared by execution, resource
@@ -9038,11 +9003,8 @@ mod tests {
         );
         let stale = read_word(point(&changed), pointer, LoadKind::Int32);
         let index = |term: &KernelTerm| {
-            super::canonicalized_offset_index(MachineOperandView::Shared(&folded_add(
-                term.clone(),
-                int32_literal(1),
-            )))
-            .expect("an int32 index")
+            super::canonicalized_offset_index(&folded_add(term.clone(), int32_literal(1)))
+                .expect("an int32 index")
         };
         assert_eq!(index(&named), index(&raw));
         assert_ne!(index(&named), index(&stale));
@@ -9053,10 +9015,8 @@ mod tests {
             StoredConditionTerm::address_offset_equal(
                 &scaled(index(term)),
                 &scaled(
-                    super::canonicalized_offset_index(MachineOperandView::Shared(&int32_var(
-                        Variable(999_001),
-                    )))
-                    .expect("an int32 index"),
+                    super::canonicalized_offset_index(&int32_var(Variable(999_001)))
+                        .expect("an int32 index"),
                 ),
             )
         };
@@ -9084,6 +9044,34 @@ mod tests {
     }
 
     #[test]
+    fn index_coordinates_peel_one_sign_cast_and_scale_signed_literal_bits() {
+        use crate::kernel::{KernelTermExport, MachineIntegerType as T};
+        let _session = crate::kernel::VerificationSession::enter();
+        let word = crate::kernel::test_terms::int32_variable(95_303);
+        let cast = |from, to, operand| {
+            KernelTerm::machine_cast_shared(MachineCastSpelling::Generic, from, to, operand)
+        };
+        let unsigned = cast(T::Int32, T::UInt32, word.clone());
+        let signed = cast(T::UInt32, T::Int32, unsigned.clone());
+        let exports = KernelTermExport::machine_export_count();
+        assert_eq!(unsigned.offset_index_word(), word);
+        assert_eq!(signed.offset_index_word(), unsigned);
+        let literal = KernelTerm::machine_word(T::UInt32, u128::from(u32::MAX));
+        assert_eq!(
+            literal.offset_index_word(),
+            KernelTerm::int32_literal(u32::MAX)
+        );
+        assert_eq!(
+            canonical_int32_offset(MachineOperandView::Shared(&literal), 4),
+            AddressOffset::constant(-4),
+        );
+        for root in [&word, &unsigned, &signed, &literal] {
+            assert!(!root.has_cached_machine_leaf());
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
     fn a_wide_offset_index_root_keeps_its_own_width() {
         // A 64-bit index word is kept at its width, as the written form keeps
         // it; only a 32-bit index is read at `int32`.
@@ -9093,8 +9081,7 @@ mod tests {
             (MachineIntegerType::UInt64, 95_301),
         ] {
             let root = crate::kernel::test_terms::machine_variable(format, Variable(id));
-            let index = super::canonicalized_offset_index(MachineOperandView::Shared(&root))
-                .expect("a 64-bit index root");
+            let index = super::canonicalized_offset_index(&root).expect("a 64-bit index root");
             assert_eq!(index.ty(), format);
             assert_eq!(index.shared_operand(), Some(&root));
         }
@@ -9102,8 +9089,7 @@ mod tests {
             MachineIntegerType::Int32,
             Variable(95_302),
         );
-        let index = super::canonicalized_offset_index(MachineOperandView::Shared(&narrow))
-            .expect("a 32-bit index root");
+        let index = super::canonicalized_offset_index(&narrow).expect("a 32-bit index root");
         assert_eq!(index.ty(), MachineIntegerType::Int32);
     }
 

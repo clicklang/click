@@ -298,35 +298,6 @@ fn add_bool_cast_range_facts(
 /// not convert so: one `destination` neither contains nor reads modulo
 /// 2^N as an unsigned type at least as wide, a 128-bit value, a pointer or
 /// a float.
-#[cfg(test)]
-pub(in crate::kernel) fn promote_program_path_value(
-    value: ProgramValue,
-    destination: MachineIntegerType,
-) -> Option<OldMachineTerm> {
-    let value = value.numeric_value();
-    let to = destination.format();
-    if let ProgramValue::Bool(word) = value {
-        return matches!(to.bits(), 32 | 64)
-            .then(|| OldMachineTerm::bool_word_as(destination, word.old_form()));
-    }
-    let (source, _) = value.written_integer_operand()?;
-    let from = source.format();
-    if from.bits() > 64 || !(to.contains(from) || (!to.is_signed() && from.bits() <= to.bits())) {
-        return None;
-    }
-    // This caller returns a word to the legacy conversion API.
-    let term = crate::kernel::spec::program_value_bitvector_term(value)?;
-    Some(crate::kernel::machine_integer::conversion::convert_term(
-        source,
-        destination,
-        term,
-    ))
-}
-
-/// [`promote_program_path_value`] built on the value's operand root: the C
-/// conversion of a narrow or 32-bit value, or a `Bool`'s 0-or-1 word, at
-/// `destination`, without exporting the operand. `None` refuses the
-/// promotion; a caller does not retry it through the written word.
 pub(in crate::kernel) fn promote_program_path_root(
     value: &ProgramValue,
     destination: MachineIntegerType,
@@ -6415,36 +6386,45 @@ mod integer_to_float_tests {
     }
 }
 
-#[cfg(test)]
-mod promotion_root_tests {
-    use super::*;
-
-    /// The root promotion is the written word's C conversion, built without
-    /// exporting the operand, and it refuses exactly the promotions the
-    /// written route refuses.
-    #[test]
-    fn promoted_roots_export_to_the_written_promotion() {
-        use MachineIntegerType as T;
-        let _session = crate::kernel::VerificationSession::enter();
-        let sources = [T::Int8, T::UInt8, T::Int16, T::UInt16, T::Int32, T::UInt32];
-        for (index, source) in sources.into_iter().enumerate() {
-            let value = source.symbolic_value(Variable(997_100 + index as u64));
-            for destination in [T::Int32, T::UInt32, T::Int64, T::UInt64] {
-                let written = promote_program_path_value(value.clone(), destination);
-                let root = promote_program_path_root(&value, destination);
-                assert_eq!(
-                    written.is_some(),
-                    root.is_some(),
-                    "{source:?} -> {destination:?}"
-                );
-                if let (Some(written), Some(root)) = (written, root) {
-                    assert_eq!(
-                        KernelTermExport::condition_machine_operand(&root).ok(),
-                        Some(written),
-                        "{source:?} -> {destination:?}"
-                    );
+#[test]
+fn promotion_preserves_the_source_and_selects_the_destination_cast() {
+    use crate::kernel::{KernelTermExport, MachineCastSpelling as E, MachineIntegerType as T};
+    let _session = crate::kernel::VerificationSession::enter();
+    let exports = KernelTermExport::machine_export_count();
+    for (index, source) in [T::Int8, T::UInt8, T::Int16, T::UInt16, T::Int32, T::UInt32]
+        .into_iter()
+        .enumerate()
+    {
+        let variable = Variable(997_100 + index as u64);
+        let value = source.symbolic_value(variable);
+        let operand = crate::kernel::test_terms::machine_variable(source, variable);
+        for destination in [T::Int32, T::UInt32, T::Int64, T::UInt64] {
+            let expected = match (source, destination) {
+                (T::UInt32, T::Int32) => None,
+                _ if source == destination => Some(operand.clone()),
+                _ => {
+                    let spelling = match (source, destination) {
+                        (T::Int32, T::Int64) => E::Int64From32,
+                        (T::Int32, T::UInt64) => E::UInt64FromInt32,
+                        (T::UInt32, T::Int64) => E::Int64FromUInt32,
+                        (T::UInt32, T::UInt64) => E::UInt64From32,
+                        _ => E::Generic,
+                    };
+                    Some(KernelTerm::machine_cast_shared(
+                        spelling,
+                        source,
+                        destination,
+                        operand.clone(),
+                    ))
                 }
-            }
+            };
+            assert_eq!(
+                promote_program_path_root(&value, destination),
+                expected,
+                "{source:?} -> {destination:?}"
+            );
         }
+        assert!(!operand.has_cached_machine_leaf());
     }
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
 }

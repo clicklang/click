@@ -38,20 +38,11 @@ impl EvaluatedContractSegment {
     }
 
     pub(in crate::surface) fn written_start_pointer(&self) -> Address {
-        let start = self
-            .range
-            .retained_bounds()
-            .0
-            .operand_view()
-            .written_input_view();
-        if start.written_word32() == Some(0) {
+        let start = self.range.retained_bounds().0.operand_view();
+        if start.written_input_view().written_word32() == Some(0) {
             return self.range.base().clone();
         }
-        offset_pointer_by_elements(
-            self.range.base().clone(),
-            start.written_predicate_operand().into_owned(),
-            self.range.element_width(),
-        )
+        offset_pointer_by_elements(self.range.base().clone(), start, self.range.element_width())
     }
 }
 

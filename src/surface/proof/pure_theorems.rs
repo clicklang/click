@@ -1194,7 +1194,7 @@ fn theorem_parameter_pointer(
     ProgramValue::typed_pointer(
         Address::new(
             AddressBase::ExternalArgument,
-            scale_int32_offset(OldMachineTerm::var(pointer_variable), element_width),
+            scale_int32_variable(pointer_variable, element_width),
         ),
         program_type,
     )
