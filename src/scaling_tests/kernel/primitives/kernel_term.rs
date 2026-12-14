@@ -1257,9 +1257,7 @@ fn boolean_substitution_retains_shared_connective_prefixes() {
             crate::kernel::reasoning::substitute_bitvector_variable_in_common_condition(
                 &root,
                 variable,
-                &crate::kernel::proof::term_rewrite::written_replacement_root(
-                    &OldMachineTerm::constant(1),
-                ),
+                &crate::kernel::test_terms::int32_literal(1),
             )
             .unwrap()
         });
@@ -1313,9 +1311,7 @@ fn boolean_substitution_reuses_overlapping_arithmetic_operands() {
                 crate::kernel::reasoning::substitute_bitvector_variable_in_common_condition(
                     &condition,
                     source,
-                    &crate::kernel::proof::term_rewrite::written_replacement_root(
-                        &OldMachineTerm::var(Variable(971_152)),
-                    ),
+                    &crate::kernel::test_terms::int32_var(Variable(971_152)),
                 )
                 .unwrap();
             assert_ne!(result, condition);

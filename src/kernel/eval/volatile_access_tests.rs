@@ -63,7 +63,7 @@ fn substitution_reaches_operands_and_preserves_event_identity() {
     let mapped = substitute_bitvector_variable_in_proposition(
         fact.proposition(),
         Variable(800_002),
-        &crate::kernel::proof::term_rewrite::written_replacement_root(&OldMachineTerm::constant(9)),
+        &crate::kernel::test_terms::int32_literal(9),
     );
     let mapped = substitute_pointer_variable_in_proposition(
         &mapped,

@@ -523,9 +523,7 @@ fn algebraic_condition_substitution_visits_scalar_fields() {
         substitute_bitvector_variable_in_proposition(
             &Proposition::condition_is(condition.clone(), true),
             variable,
-            &crate::kernel::proof::term_rewrite::written_replacement_root(&old_word(
-                &int32_literal(0),
-            )),
+            &int32_literal(0),
         )
     else {
         panic!("expected the substituted equality");
@@ -4358,10 +4356,7 @@ fn simultaneous_proposition_substitution_does_not_rewrite_installed_values() {
             true,
         )),
     );
-    let substitutions = BTreeMap::from([
-        (first, old_word(&int32_var(second))),
-        (second, old_word(&int32_literal(0))),
-    ]);
+    let substitutions = BTreeMap::from([(first, int32_var(second)), (second, int32_literal(0))]);
 
     let substituted = substitute_bitvector_variables_in_proposition(&proposition, &substitutions);
     assert_eq!(
@@ -4421,11 +4416,7 @@ fn range_fold_substitution_renames_a_captured_binder() {
     );
     let term = int32_sum(int32_var(source), fold);
 
-    let substituted = substitute_bitvector_variable(
-        &old_word(&term),
-        source,
-        &crate::kernel::proof::term_rewrite::written_replacement_root(&old_word(&int32_var(item))),
-    );
+    let substituted = substitute_bitvector_variable(&old_word(&term), source, &int32_var(item));
     let binary_term!(Int32, Add, left, fold) = &substituted else {
         panic!("substitution should preserve the outer addition");
     };
@@ -5875,9 +5866,7 @@ fn range_fold_alpha_identity_keeps_renamed_binders_and_shared_free_variables_equ
     let other_free = crate::kernel::reasoning::substitute_bitvector_variable(
         &old_word(&other_free),
         free,
-        &crate::kernel::proof::term_rewrite::written_replacement_root(&old_word(&int32_var(
-            Variable(197),
-        ))),
+        &int32_var(Variable(197)),
     );
     assert!(!assumptions.range_fold_terms_alpha_equivalent(&left, &other_free));
 }

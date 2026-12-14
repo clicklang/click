@@ -182,7 +182,7 @@ fn sequence_substitution_and_collection_keep_shared_producers() {
     let unchanged = crate::kernel::reasoning::substitute_bitvector_variable_in_term(
         &value,
         Variable(10993405),
-        &crate::kernel::proof::term_rewrite::written_replacement_root(&OldMachineTerm::constant(7)),
+        &crate::kernel::test_terms::int32_literal(7),
     );
     let Term::Sequence(sequence) = unchanged else {
         panic!("sequence")
@@ -194,7 +194,7 @@ fn sequence_substitution_and_collection_keep_shared_producers() {
     let changed = crate::kernel::reasoning::substitute_bitvector_variable_in_term(
         &value,
         variable,
-        &crate::kernel::proof::term_rewrite::written_replacement_root(&OldMachineTerm::constant(7)),
+        &crate::kernel::test_terms::int32_literal(7),
     );
     let Term::Sequence(sequence) = &changed else {
         panic!("sequence")
@@ -218,9 +218,7 @@ fn sequence_substitution_and_collection_keep_shared_producers() {
         crate::kernel::reasoning::substitute_bitvector_variable_in_term(
             &native,
             variable,
-            &crate::kernel::proof::term_rewrite::written_replacement_root(
-                &OldMachineTerm::constant(7)
-            )
+            &crate::kernel::test_terms::int32_literal(7)
         )
     );
 }

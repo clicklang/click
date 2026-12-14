@@ -178,9 +178,7 @@ fn substituting_an_independent_slice_count_preserves_both_producers() {
             crate::kernel::reasoning::substitute_bitvector_variable_in_program_value(
                 &slice,
                 from,
-                &crate::kernel::proof::term_rewrite::written_replacement_root(
-                    &OldMachineTerm::var(target),
-                ),
+                &crate::kernel::test_terms::int32_var(target),
             )
         else {
             panic!("a slice")

@@ -221,7 +221,7 @@ fn bitvector_substitution_reaches_machine_integer_proposition() {
     let substituted = crate::kernel::reasoning::substitute_bitvector_variable_in_proposition(
         &proposition,
         variable,
-        &crate::kernel::proof::term_rewrite::written_replacement_root(&OldMachineTerm::constant(7)),
+        &crate::kernel::test_terms::int32_literal(7),
     );
     // Substitution reached inside the machine-backed Integer term. The
     // observation it left behind is decided -- `to_integer(7)` is the
