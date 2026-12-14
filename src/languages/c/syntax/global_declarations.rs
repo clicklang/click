@@ -713,51 +713,15 @@ impl Parser {
         if self.peek() != Some(&Token::LBracket) {
             return Ok(None);
         }
-        self.position += 1;
-        if self.peek() == Some(&Token::RBracket) {
-            self.position += 1;
-            let mut incomplete_shape = Vec::new();
-            while self.peek() == Some(&Token::LBracket) {
-                self.position += 1;
-                let length = match self.peek().cloned() {
-                    Some(Token::Number(number)) => {
-                        self.position += 1;
-                        let length =
-                            parse_integer_literal_magnitude(&number).map_err(|reason| {
-                                self.error_at_previous(format!(
-                                    "invalid file-scope array length `{number}`: {reason}"
-                                ))
-                            })?;
-                        u32::try_from(length).map_err(|_| {
-                            self.error_at_previous(format!(
-                                "file-scope array length `{number}` is out of range"
-                            ))
-                        })?
-                    }
-                    Some(token) => {
-                        return Err(self.error_at_previous(format!(
-                            "expected positive file-scope array length, got {}",
-                            token.describe()
-                        )));
-                    }
-                    None => {
-                        return Err(self.error_here(
-                            "expected positive file-scope array length, got end of input",
-                        ));
-                    }
-                };
-                if length == 0 {
-                    return Err(self.error_at_previous(format!(
-                        "file-scope array `{name}` must have positive length"
-                    )));
-                }
-                incomplete_shape.push(length);
-                self.expect(Token::RBracket)?;
-            }
-            return Ok(Some(GlobalArrayLength::Incomplete(incomplete_shape)));
-        }
         let mut dimensions = Vec::new();
-        loop {
+        let mut incomplete = false;
+        while self.peek() == Some(&Token::LBracket) {
+            self.position += 1;
+            if !incomplete && dimensions.is_empty() && self.peek() == Some(&Token::RBracket) {
+                incomplete = true;
+                self.position += 1;
+                continue;
+            }
             let length = match self.peek().cloned() {
                 Some(Token::Number(number)) => {
                     self.position += 1;
@@ -791,12 +755,12 @@ impl Parser {
             }
             dimensions.push(length);
             self.expect(Token::RBracket)?;
-            if self.peek() != Some(&Token::LBracket) {
-                break;
-            }
-            self.position += 1;
         }
-        Ok(Some(GlobalArrayLength::Complete(dimensions)))
+        Ok(Some(if incomplete {
+            GlobalArrayLength::Incomplete(dimensions)
+        } else {
+            GlobalArrayLength::Complete(dimensions)
+        }))
     }
 
     pub(super) fn parse_global_array_initializer(
