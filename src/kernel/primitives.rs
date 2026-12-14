@@ -422,7 +422,6 @@ mod term_width;
 pub(super) use derivations::*;
 pub(crate) use memory_state::resource_context_has_symbolic_range_read;
 pub(super) use resource_algebra::*;
-pub(in crate::kernel) use term_operations::written_uint64_constant;
 pub(crate) use term_operations::{
     PointerEqualityKind, first_unavailable_connective_side, listed_premise_holds,
     mirrored_equality, proposition_holds_without_facts, single_variable_of_program_value,
@@ -432,6 +431,7 @@ pub(in crate::kernel) use term_operations::{
     int64_add_interval_fits, int64_signed_order_by_width_views, int64_subtract_interval_fits,
     word64_alignment,
 };
+pub(in crate::kernel) use term_operations::{scaled_index_offset, written_uint64_constant};
 pub(crate) use term_shape::{BitvectorBinaryOp, BitvectorComparisonOp, BitvectorUnaryOp};
 pub(crate) use term_width::*;
 

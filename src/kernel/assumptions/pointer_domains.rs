@@ -311,14 +311,15 @@ mod tests {
 
     #[test]
     fn admitted_selected_domain_matches_only_covered_authority() {
+        use crate::kernel::test_terms::{int32_literal, stored, view};
         let _session = crate::kernel::VerificationSession::enter();
         let parent = pointer(997_021);
         let selected = member(&parent);
         let returned = pointer(997_022);
         let held = MemoryRange::from_pointer_value(
             &selected,
-            crate::kernel::MachineOperandView::Old(&0u32.into()),
-            crate::kernel::MachineOperandView::Old(&1u32.into()),
+            view(&int32_literal(0)),
+            view(&int32_literal(1)),
             4,
         );
         let empty = PureFactContext::new();
@@ -355,9 +356,17 @@ mod tests {
             4,
             &facts
         ));
-        let sibling = held.with_bounds(parent.address().clone(), 0u32.into(), 1u32.into());
+        let sibling = held.with_stored_bounds(
+            parent.address().clone(),
+            stored(int32_literal(0)),
+            stored(int32_literal(1)),
+        );
         assert!(!facts.access_provenance_match(returned.access_provenance(), &sibling));
-        let oversized = held.with_bounds(held.base().clone(), 0u32.into(), 2u32.into());
+        let oversized = held.with_stored_bounds(
+            held.base().clone(),
+            stored(int32_literal(0)),
+            stored(int32_literal(2)),
+        );
         assert!(!facts.access_provenance_match(returned.access_provenance(), &oversized));
         assert!(!empty.access_provenance_match(returned.access_provenance(), &held));
 
@@ -365,8 +374,8 @@ mod tests {
         // names the parent, with no selected bounds of its own.
         let parent_range = MemoryRange::from_pointer_value(
             &parent,
-            crate::kernel::MachineOperandView::Old(&0u32.into()),
-            crate::kernel::MachineOperandView::Old(&2u32.into()),
+            view(&int32_literal(0)),
+            view(&int32_literal(2)),
             4,
         );
         let resources = ResourceContext::new()

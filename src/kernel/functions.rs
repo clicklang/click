@@ -1786,19 +1786,43 @@ fn canonical_memory_range(range: MemoryRange) -> MemoryRange {
     // A literal bound selects no read and is already canonical; keep its
     // stored form rather than canonicalizing its written word.
     let format = range.bound_format();
-    let canonical = |bound: &StoredMachineTerm| match bound.root() {
-        Some(root) if matches!(root.node(), KernelTermNode::MachineLiteral(_)) => bound.clone(),
-        Some(root) if root.ty() == &KernelType::Program(format.program_type()) => {
-            StoredMachineTerm::from_root(crate::kernel::eval::canonical_root(root))
-                .expect("machine-integer bound")
+    let canonical = |bound: &StoredMachineTerm| {
+        let root = bound.operand_root();
+        if matches!(root.node(), KernelTermNode::MachineLiteral(_)) {
+            return bound.clone();
         }
-        _ => StoredMachineTerm::from_written_word(
-            format,
-            crate::kernel::eval::canonical_term(bound.old_form()),
-        ),
+        StoredMachineTerm::new(format, crate::kernel::eval::canonical_root(root))
     };
     let (start, end) = range.retained_bounds();
     range.with_stored_bounds(base, canonical(start), canonical(end))
+}
+
+#[test]
+fn canonical_range_bounds_resolve_a_held_read_and_keep_the_element_width() {
+    use crate::kernel::test_terms::{int32_literal, int32_literal_value, int32_width_range};
+    let _session = crate::kernel::VerificationSession::enter();
+    let cell = SymbolicMemory::global_pointer("range-bound");
+    let memory = SymbolicMemory::new()
+        .with_block("range-bound", 4)
+        .store(cell.clone(), int32_literal_value(13));
+    let point = ProgramPoint::starting_at(&memory).for_exact_read();
+    let read = crate::kernel::WrittenMachineRead::named(point, Box::new(cell), LoadKind::Int32);
+    let root = KernelTerm::from_owned_machine_read(MachineIntegerType::Int32, read);
+    let start = int32_literal(3);
+    let base = Address::symbolic(Variable(928154));
+    let range = int32_width_range(base.clone(), start.clone(), root.clone(), 8);
+    let exports = crate::kernel::KernelTermExport::machine_export_count();
+    let canonical = canonical_memory_range(range);
+    assert_eq!(canonical.base(), &base);
+    assert_eq!(canonical.element_width(), 8);
+    let (lo, hi) = canonical.retained_bounds();
+    assert_eq!(lo.operand_root(), &start);
+    assert_eq!(hi.operand_view().written_word32(), Some(13));
+    assert!(!root.has_cached_machine_leaf());
+    assert_eq!(
+        crate::kernel::KernelTermExport::machine_export_count(),
+        exports
+    );
 }
 
 fn function_needs_outcome_resource_transfer(function: &ProgramFunction) -> bool {
@@ -15556,29 +15580,26 @@ fn bind_composite_witness_values(
             };
             // A complete pointer-sized record is not a scalar witness.
             // The tag recognizer and canonical witness name consume written words.
-            let value = path.value.native();
-            let (format, _) = value.written_integer_operand()?;
+            let (format, operand) = path.value.written_machine()?;
             if !matches!(
                 format,
                 MachineIntegerType::Int64 | MachineIntegerType::UInt64
             ) {
                 return None;
             }
-            super::spec::program_value_bitvector_term(&value)
+            Some(KernelTerm::written_machine_operand_view(format, operand))
         });
         let origin = word
             .as_ref()
             .and_then(|term| {
-                if term.uint64_as_const() == Some(0) {
+                let view = MachineOperandView::Shared(term);
+                if view.uint64_constant() == Some(0) {
                     return Some(Address::null());
                 }
                 let mut used = super::eval::pointer_tags::UsedFacts::new();
-                super::eval::pointer_tags::tagged_address_form(term, assumptions, &mut used)
+                super::eval::pointer_tags::tagged_address_form_view(view, assumptions, &mut used)
                     .map(|form| form.pointer)
             })
-            // Explicit folds retain the legacy held-child inference when a
-            // word supplies no origin. Return construction passes None and
-            // never searches a retained frame or constructed sibling here.
             .or_else(|| {
                 held.and_then(|held| {
                     held_child_witness(definition, witness.name(), arguments, held, assumptions)
@@ -15606,7 +15627,7 @@ fn bind_composite_witness_values(
             // the state it was read from, so the key is the same before
             // and after the body's cells are materialized.
             word.as_ref()
-                .map(super::eval::canonical_term)
+                .map(|root| super::eval::canonical_root(root).scalar_storage_key())
                 .hash(&mut hasher);
             let variable =
                 Variable::produced(crate::kernel::Producer::ResourceWitness, hasher.finish());

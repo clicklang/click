@@ -203,11 +203,8 @@ fn memory_range_can_be_framed_as_a_byte_footprint() {
     assert_eq!(int32_length, old_word(&int32_literal(12)));
     assert_ne!(range, int32_range);
 
-    let rebased = range.with_bounds(
-        base,
-        old_word(&int32_literal(0)),
-        old_word(&int32_literal(3)),
-    );
+    let rebased =
+        range.with_stored_bounds(base, stored(int32_literal(0)), stored(int32_literal(3)));
     assert_eq!(rebased.element_width(), 1);
 }
 
