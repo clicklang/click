@@ -1,4 +1,4 @@
-//! Cargo resolves a locked registry graph at capture. Cargo also builds
+//! Cargo resolves a locked workspace and registry graph at capture and builds
 //! host plugins and target libraries with the pinned compiler.
 //! Replay reads only the capture and the caller's locked local inputs.
 use super::{
@@ -28,6 +28,10 @@ const LIMITS: CompilerLimits = CompilerLimits {
 #[serde(deny_unknown_fields)]
 pub(crate) struct Resolution {
     manifest: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    workspace: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    member_files: BTreeSet<String>,
     packages: BTreeMap<String, Package>,
     direct: Vec<String>,
     #[serde(default, skip_serializing_if = "BuildTrust::empty")]
@@ -42,7 +46,10 @@ pub(crate) struct Resolution {
 struct Package {
     name: String,
     version: String,
-    checksum: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    checksum: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    member: Option<String>,
     features: Vec<String>,
     dependencies: Vec<String>,
     exports: BTreeMap<String, String>,
@@ -82,40 +89,60 @@ fn parse_lock(bytes: &[u8]) -> Result<CargoLock, String> {
 }
 impl Resolution {
     pub(super) fn inputs(&self, files: &SourceFiles) -> Result<BTreeSet<String>, String> {
-        let lock = lock_path(&self.manifest);
+        let manifest = self.workspace.as_ref().unwrap_or(&self.manifest);
+        if !files.contains_key(manifest) {
+            return Err("missing locked Cargo.toml".into());
+        }
+        let lock = lock_path(manifest);
         let pinned = parse_lock(files.get(&lock).ok_or("missing locked Cargo.lock")?)?;
         for p in self.packages.values() {
-            if pinned.checksum(&p.name, &p.version)? != p.checksum {
-                return Err(format!("Cargo.lock checksum changed for {}", p.name));
+            match (&p.member, &p.checksum) {
+                (None, Some(hash)) if pinned.checksum(&p.name, &p.version)? == hash => {}
+                (Some(path), None)
+                    if self.member_files.contains(path)
+                        && files.contains_key(path)
+                        && pinned.package.iter().any(|item| {
+                            item.source.is_none()
+                                && item.name == p.name
+                                && item.version == p.version
+                        }) => {}
+                _ => {
+                    return Err(format!(
+                        "Cargo.lock checksum or member changed for {}",
+                        p.name
+                    ));
+                }
             }
         }
         if !files.contains_key(&self.manifest) {
             return Err("missing locked Cargo.toml".into());
         }
         let mut tracked = BTreeSet::from([self.manifest.clone(), lock]);
+        tracked.extend(self.workspace.clone());
+        tracked.extend(self.member_files.iter().cloned());
         tracked.extend(self.script.clone());
         Ok(tracked)
     }
     // Cargo auto-discovers build.rs even if Cargo.toml did not change.
     pub(super) fn check_script(&self, root: &Path, files: &SourceFiles) -> Result<(), String> {
-        if self.script.is_none()
-            && root
-                .join(&self.manifest)
-                .with_file_name("build.rs")
-                .try_exists()
-                .map_err(|e| e.to_string())?
+        for path in std::iter::once(&self.manifest)
+            .chain(self.packages.values().filter_map(|p| p.member.as_ref()))
         {
-            let manifest = files.get(&self.manifest).ok_or("missing Cargo.toml")?;
+            let manifest = files.get(path).ok_or("missing Cargo.toml")?;
+            let script = Path::new(path).with_file_name("build.rs");
+            if files.contains_key(script.to_str().ok_or("invalid build script path")?)
+                || !root.join(&script).try_exists().map_err(|e| e.to_string())?
+            {
+                continue;
+            }
             let doc: toml::Value =
                 toml::from_str(std::str::from_utf8(manifest).map_err(|_| "invalid Cargo.toml")?)
                     .map_err(|e| e.to_string())?;
-            if doc
-                .get("package")
-                .and_then(|p| p.get("build"))
-                .and_then(|b| b.as_bool())
-                != Some(false)
-            {
-                return Err("new Cargo build.rs requires a new capture".into());
+            if doc.get("package").and_then(|p| p.get("build")).is_none() {
+                return Err(format!(
+                    "new Cargo build script `{}` requires a new capture",
+                    script.display()
+                ));
             }
         }
         Ok(())
@@ -180,6 +207,7 @@ struct Metadata {
     packages: Vec<MetadataPackage>,
     resolve: Graph,
     workspace_root: PathBuf,
+    workspace_members: BTreeSet<String>,
 }
 #[derive(Deserialize)]
 struct MetadataPackage {
@@ -338,8 +366,7 @@ pub(super) struct Build {
     _temp: tempfile::TempDir,
     pub flags: Vec<String>,
     pub has_out_dir: bool,
-    pub manifest: Vec<u8>,
-    pub lock: Vec<u8>,
+    inputs: SourceFiles,
 }
 fn unpack(p: &MetadataPackage, checksum: &str, temp: &Path) -> Result<PathBuf, String> {
     let dir = p.manifest_path.parent().ok_or("missing package root")?;
@@ -489,20 +516,36 @@ fn compile(
         if p.id != root_id
             && let Ok(lib) = p.library()
         {
+            let dir = p.manifest_path.parent().ok_or("missing package root")?;
             flags.push(format!(
                 "--remap-path-prefix={}=/click-registry/{}",
-                p.manifest_path
-                    .parent()
-                    .ok_or("missing package root")?
-                    .display(),
+                dir.display(),
                 lib.name
             ));
+            // Cargo passes member sources relative to the workspace, but
+            // registry sources by absolute path.
+            if p.source.is_none()
+                && let Ok(relative) = dir.strip_prefix(&meta.workspace_root)
+            {
+                flags.push(format!(
+                    "--remap-path-prefix={}=/click-registry/{}",
+                    relative.display(),
+                    lib.name
+                ));
+            }
         }
     }
     env.insert("CARGO_ENCODED_RUSTFLAGS".into(), flags.join("\x1f"));
     let args = unit.arguments(&[
         "build",
         "--lib",
+        "--package",
+        &meta
+            .packages
+            .iter()
+            .find(|p| p.id == root_id)
+            .ok_or("missing root package")?
+            .name,
         "--locked",
         "--offline",
         "--manifest-path",
@@ -569,6 +612,36 @@ fn compile(
     Ok(result)
 }
 
+fn relative_input(root: &Path, path: &Path) -> Result<String, String> {
+    let name = path
+        .strip_prefix(root)
+        .map_err(|_| "Cargo workspace must be inside the Rust unit root")?
+        .to_str()
+        .ok_or("invalid Cargo input path")?;
+    crate_inputs::file(root, name)?;
+    Ok(name.to_owned())
+}
+
+// The .d next to each artifact records exactly the files rustc read for
+// this member, including modules and include! inputs.
+fn member_sources(
+    root: &Path,
+    workspace: &Path,
+    artifact: &Path,
+) -> Result<BTreeSet<String>, String> {
+    let stem = artifact
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .and_then(|s| s.strip_prefix("lib"))
+        .ok_or("invalid Cargo artifact name")?;
+    let dep = artifact.with_file_name(format!("{stem}.d"));
+    let bytes = read_regular(&dep, 1 << 20, "Cargo member dependency file", Leaf::Refuse)?;
+    crate_inputs::dep_files(&bytes, workspace)?
+        .into_iter()
+        .map(|name| relative_input(root, &workspace.join(name)))
+        .collect()
+}
+
 pub(super) fn capture(
     runtime: &Runtime,
     root: &Path,
@@ -579,15 +652,20 @@ pub(super) fn capture(
     let root = std::fs::canonicalize(root).map_err(|e| e.to_string())?;
     let temp = tempfile::tempdir().map_err(|e| e.to_string())?;
     let manifest_bytes = input(&root, manifest)?;
-    let lock = lock_path(manifest);
+    let meta = metadata(&root, unit)?;
+    let workspace_path = relative_input(&root, &meta.workspace_root.join("Cargo.toml"))?;
+    let lock = lock_path(&workspace_path);
+    let workspace = (workspace_path != manifest).then_some(workspace_path);
     let bytes = input(&root, &lock).map_err(|e| {
         format!("Cargo manifest units require Cargo.lock; run cargo generate-lockfile: {e}")
     })?;
     let pinned = parse_lock(&bytes)?;
-    let meta = metadata(&root, unit)?;
-    if meta.workspace_root != root.join(manifest).parent().unwrap() {
-        return Err("Cargo workspace selection is unsupported".into());
+    let mut inputs =
+        SourceFiles::from([(manifest.to_owned(), manifest_bytes), (lock.clone(), bytes)]);
+    if let Some(path) = &workspace {
+        inputs.insert(path.clone(), input(&root, path)?);
     }
+    let mut member_files = BTreeSet::new();
     let root_id = meta
         .resolve
         .root
@@ -614,7 +692,21 @@ pub(super) fn capture(
             ));
         }
         if n.id != root_id && p.source.as_deref() != Some(REGISTRY) {
-            return Err("manifest units support crates.io dependencies only; use explicit crate.files for local paths".into());
+            if p.source.is_some() || !meta.workspace_members.contains(&p.id) {
+                return Err(
+                    "manifest units support crates.io and local workspace members only".into(),
+                );
+            }
+            let path = relative_input(&root, &p.manifest_path)?;
+            inputs.insert(path.clone(), input(&root, &path)?);
+            member_files.insert(path);
+            for target in &p.targets {
+                if target.kind.iter().any(|k| k == "custom-build") {
+                    let path = relative_input(&root, &target.src_path)?;
+                    inputs.insert(path.clone(), input(&root, &path)?);
+                    member_files.insert(path);
+                }
+            }
         }
         names.insert(n.id.clone(), (p, lib));
     }
@@ -700,6 +792,8 @@ pub(super) fn capture(
             )?;
             files.extend(script.clone());
             files.extend([manifest.to_string(), lock]);
+            files.extend(workspace.clone());
+            files.extend(member_files.iter().cloned());
             let config = CrateConfig {
                 name: lib.name.clone(),
                 edition: p.edition.clone(),
@@ -708,6 +802,8 @@ pub(super) fn capture(
                 files: files.into_iter().collect(),
                 registry: Some(Resolution {
                     manifest: manifest.into(),
+                    workspace,
+                    member_files,
                     packages,
                     direct: dependencies,
                     build_trust: outputs.trust,
@@ -721,26 +817,37 @@ pub(super) fn capture(
                     _temp: temp,
                     has_out_dir: outputs.out_dir.is_some(),
                     flags,
-                    manifest: manifest_bytes,
-                    lock: bytes,
+                    inputs,
                 },
             ));
         }
-        let checksum = pinned.checksum(&p.name, &p.version)?;
-        let dir = unpack(p, checksum, temp.path())?;
-        let src = lib
-            .src_path
-            .strip_prefix(p.manifest_path.parent().unwrap())
-            .map_err(|_| "Cargo library outside its package")?;
+        let (checksum, member, src) = if p.source.is_none() {
+            let path = relative_input(&root, &p.manifest_path)?;
+            let artifact = outputs
+                .libraries
+                .get(&n.id)
+                .ok_or_else(|| format!("missing workspace library {}", lib.name))?;
+            member_files.extend(member_sources(&root, &meta.workspace_root, artifact)?);
+            (None, Some(path), lib.src_path.clone())
+        } else {
+            let checksum = pinned.checksum(&p.name, &p.version)?;
+            let dir = unpack(p, checksum, temp.path())?;
+            let src = lib
+                .src_path
+                .strip_prefix(p.manifest_path.parent().unwrap())
+                .map_err(|_| "Cargo library outside its package")?;
+            (Some(checksum.to_owned()), None, dir.join(src))
+        };
         packages.insert(
             lib.name.clone(),
             Package {
                 name: p.name.clone(),
                 version: p.version.clone(),
-                checksum: checksum.into(),
+                checksum,
+                member,
                 features: n.features.clone(),
                 dependencies,
-                exports: exports(&lib.name, &dir.join(src)),
+                exports: exports(&lib.name, &src),
             },
         );
     }
@@ -764,9 +871,11 @@ pub(super) fn locked(
     Ok(c)
 }
 impl Build {
-    pub fn check(&self, r: &Resolution, files: &SourceFiles) -> Result<(), String> {
-        if files.get(&r.manifest) != Some(&self.manifest)
-            || files.get(&lock_path(&r.manifest)) != Some(&self.lock)
+    pub fn check(&self, files: &SourceFiles) -> Result<(), String> {
+        if self
+            .inputs
+            .iter()
+            .any(|(name, bytes)| files.get(name) != Some(bytes))
         {
             return Err("Cargo inputs changed during resolution".into());
         }

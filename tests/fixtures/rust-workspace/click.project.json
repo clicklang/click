@@ -1,0 +1,10 @@
+{
+  "units": {
+    "app": {
+      "language": "rust",
+      "manifest": "app/Cargo.toml",
+      "features": ["enhanced"],
+      "roots": ["app::value"]
+    }
+  }
+}
