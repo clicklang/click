@@ -1158,8 +1158,8 @@ fn equal_memory_keys_keep_each_branch_read_and_address_declaration() {
 #[test]
 fn storing_imported_exact_reads_reuses_the_selected_load_without_export() {
     use crate::kernel::eval::{
-        capture_load_variable_registry, restore_load_variable_registry,
-        scalar_read_for_exact_cell_at, written_read_observation,
+        capture_load_variable_registry, read_observation_at, restore_load_variable_registry,
+        scalar_read_for_exact_cell_at,
     };
 
     let _session = VerificationSession::enter();
@@ -1234,7 +1234,7 @@ fn storing_imported_exact_reads_reuses_the_selected_load_without_export() {
             assert_eq!(&crate::kernel::interned_load_contents(), loads);
         }
         if has_observation {
-            let observation = written_read_observation(&*read);
+            let observation = read_observation_at(read.written_read_parts());
             assert_eq!(observation.bytes, 8);
             assert!(observation.origin.is_some());
         }
@@ -1287,7 +1287,7 @@ fn indexed_store_version_checks_keep_its_written_read_cold() {
 
 #[test]
 fn canonical_read_chain_keeps_the_stored_exact_uint64_producer_cold() {
-    use crate::kernel::eval::{scalar_read_for_exact_cell_at, written_read_observation};
+    use crate::kernel::eval::{read_observation_at, scalar_read_for_exact_cell_at};
 
     let _session = VerificationSession::enter();
     let destination = SymbolicMemory::local_pointer("canonical_indexed_store");
@@ -1314,7 +1314,7 @@ fn canonical_read_chain_keeps_the_stored_exact_uint64_producer_cold() {
     let held = StoredMachineTerm::from_uint64_read(read.clone().into_owned());
     assert_eq!(held.format(), carrier);
     assert!(!held.has_written_output());
-    assert_eq!(written_read_observation(&*read).bytes, 8);
+    assert_eq!(read_observation_at(read.written_read_parts()).bytes, 8);
 
     let indexed = state
         .program_point()
@@ -1326,7 +1326,7 @@ fn canonical_read_chain_keeps_the_stored_exact_uint64_producer_cold() {
         assert!(point.written_read_key() == selected.written_read_key());
         assert_eq!((address, actual_kind), (&source, kind));
         assert_eq!(canonical.identity(), read.identity());
-        assert_eq!(written_read_observation(&canonical).bytes, 8);
+        assert_eq!(read_observation_at(canonical.written_read_parts()).bytes, 8);
         assert!(
             stored.0.word_output.get().is_none(),
             "full read canonicalization must leave the source cell's native output cold"
@@ -1347,8 +1347,8 @@ fn canonical_read_chain_keeps_the_stored_exact_uint64_producer_cold() {
 #[test]
 fn canonical_slice_count_keeps_its_own_checked_read_after_registry_restore() {
     use crate::kernel::eval::{
-        capture_load_variable_registry, observed_scalar_read_width, restore_load_variable_registry,
-        scalar_read_for_exact_cell_at, written_read_observation,
+        capture_load_variable_registry, observed_scalar_read_width, read_observation_at,
+        restore_load_variable_registry, scalar_read_for_exact_cell_at,
     };
     use crate::kernel::memory_history::{
         atomic_canonicalization_keeps_owned_uint64, canonicalize_atomic_loads,
@@ -1417,7 +1417,7 @@ fn canonical_slice_count_keeps_its_own_checked_read_after_registry_restore() {
         assert_eq!((selected_cell, selected_kind), (&slice_cell, kind));
         assert_eq!(selected.identity(), source.identity());
         assert!(atomic_canonicalization_keeps_owned_uint64(&read));
-        let observation = written_read_observation(&selected);
+        let observation = read_observation_at(selected.written_read_parts());
         assert_eq!(observation.bytes, bytes);
         assert_eq!(
             observed_scalar_read_width(selected_point, selected_cell, selected_kind),
@@ -1486,7 +1486,7 @@ fn check_wide_union_read_canonicalization(
     source_carrier: MachineIntegerType,
     destination: ProgramType,
 ) {
-    use crate::kernel::eval::{scalar_read_for_exact_cell_at, written_read_observation};
+    use crate::kernel::eval::{read_observation_at, scalar_read_for_exact_cell_at};
     use crate::kernel::memory_history::{
         atomic_canonicalization_keeps_owned_read, atomic_canonicalization_term_visits,
         canonical_memory_deep, reset_atomic_canonicalization_term_visits,
@@ -1538,7 +1538,7 @@ fn check_wide_union_read_canonicalization(
         assert!(point.written_read_key() == selected.written_read_key());
         assert_eq!((address, read_kind), (&source, kind));
         assert_eq!(read.identity(), expected_read.identity());
-        assert_eq!(written_read_observation(&*read).bytes, 8);
+        assert_eq!(read_observation_at(read.written_read_parts()).bytes, 8);
         assert_eq!(actual.program_type(), destination);
         assert_eq!(actual.is_observed(), index == 1);
         let expected = match destination {

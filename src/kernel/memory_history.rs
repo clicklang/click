@@ -1624,7 +1624,9 @@ impl CheckedLoadOperand {
 
     fn observation(&self) -> Option<crate::kernel::eval::ScalarReadObservation> {
         match self {
-            Self::Read(read) => Some(crate::kernel::eval::written_read_observation(read)),
+            Self::Read(read) => Some(crate::kernel::eval::read_observation_at(
+                read.written_read_parts(),
+            )),
             Self::Variable(variable) => {
                 crate::kernel::eval::named_scalar_read_observation(variable)
             }
