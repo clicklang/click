@@ -752,11 +752,11 @@ fn boolean_call_handoffs_retain_nested_boolean_arguments() {
 fn boolean_cell_and_comparisons_preserve_a_call_carrier() {
     let _session = VerificationSession::enter();
     let call = KernelTerm::checked_call(KernelType::Bool, "byte_guard".into(), vec![]);
-    let carrier = OldMachineTerm::bool_cast_stored(
-        MachineIntegerType::UInt8,
-        StoredConditionTerm::from_root(call.clone()).unwrap(),
-    );
-    let value = crate::kernel::bool_value(carrier);
+    let value = ProgramValue::of_stored_bool(StoredConditionTerm::from_root(call.clone()).unwrap());
+    let ProgramValue::Bool(carrier) = &value else {
+        unreachable!()
+    };
+    let exports = crate::kernel::KernelTermExport::machine_export_count();
     let compare = |right| {
         let Proposition::ConditionIs(condition, true) =
             bool_comparison_proposition(&value, ComparisonOperator::Equal, &right)
@@ -777,6 +777,28 @@ fn boolean_cell_and_comparisons_preserve_a_call_carrier() {
     assert_eq!(
         compare(other).root().unwrap().children(),
         &[call.clone(), right]
+    );
+    // Mixed carriers must both stay under byte tests, even when one carries a cast.
+    let byte = crate::kernel::RetainedBool::byte_variable(Variable(999446));
+    let expected =
+        [carrier, &byte].map(|word| KernelTerm::nonzero_byte(word.operand_root().clone()));
+    let mixed = ProgramValue::Bool(byte);
+    let Proposition::ConditionIs(condition, false) =
+        bool_comparison_proposition(&value, ComparisonOperator::NotEqual, &mixed)
+            .unwrap()
+            .unwrap()
+    else {
+        panic!("Boolean inequality")
+    };
+    assert_eq!(condition.root().unwrap().children(), &expected);
+    let ProgramValue::Bool(byte) = &mixed else {
+        unreachable!()
+    };
+    assert!(!byte.has_compatibility_word());
+    assert!(!carrier.has_compatibility_word());
+    assert_eq!(
+        crate::kernel::KernelTermExport::machine_export_count(),
+        exports
     );
     let context = PureFactContext::new();
     let split = |facts| {

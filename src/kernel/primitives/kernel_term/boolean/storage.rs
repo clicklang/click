@@ -158,7 +158,11 @@ impl RetainedBool {
         {
             return KernelTerm::nonzero_byte(read);
         }
-        KernelTermImport::default().truth_of_bool_word(self.old_form())
+        match self.root.retained_machine_input() {
+            // TODO(M5-delete): native payloads still require selection during import.
+            Some(input) => KernelTermImport::default().truth_of_bool_word(input),
+            None => self.root.bool_word_truth(),
+        }
     }
 
     pub(in crate::kernel) fn matches_written(&self, word: &OldMachineTerm) -> bool {

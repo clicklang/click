@@ -5327,19 +5327,6 @@ pub(super) fn retained_program_nonzero_test(value: &ExecutionValue) -> Option<St
     StoredConditionTerm::nonzero_test(&value.clone().into_native())
 }
 
-/// The C truth test `word == 0` of a word of at most 32 bits, read at
-/// `int32`.
-fn int32_is_zero(word: MachineOperandView<'_>) -> StoredConditionTerm {
-    StoredConditionTerm::word32_compare_views(
-        MachineIntegerType::Int32,
-        CompareRelation::Equal,
-        [
-            word,
-            MachineOperandView::Shared(&super::operators::int32_literal(0)),
-        ],
-    )
-}
-
 fn retained_word_match_zero_test(value: &ExecutionValue) -> Option<StoredConditionTerm> {
     use MachineIntegerType as T;
     let (carrier, operand @ MachineOperandView::Shared(root)) = value.machine()? else {
@@ -5388,7 +5375,7 @@ pub(in crate::kernel) fn program_truthiness_paths(
             truthiness_from_condition(condition, holds, facts, obligations, assumptions)
         }
         ProgramValue::Int8(bits) => {
-            let is_zero = int32_is_zero(bits.operand_view());
+            let is_zero = StoredConditionTerm::int32_is_zero(bits.operand_view());
             truthiness_from_zero(is_zero, facts, obligations, assumptions)
         }
         value @ (ProgramValue::Int16(_)
@@ -5397,7 +5384,7 @@ pub(in crate::kernel) fn program_truthiness_paths(
         | ProgramValue::UInt16(_)
         | ProgramValue::UInt32(_)) => {
             let (_, word) = value.written_integer_operand().expect("integer truthiness");
-            let is_zero = int32_is_zero(word);
+            let is_zero = StoredConditionTerm::int32_is_zero(word);
             truthiness_from_zero(is_zero, facts, obligations, assumptions)
         }
         ProgramValue::Int64(bits) => {

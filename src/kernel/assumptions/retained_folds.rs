@@ -463,33 +463,37 @@ mod offset_condition_tests {
     use super::*;
     #[test]
     fn offset_condition_dependencies_preserve_widths() {
+        use crate::kernel::{
+            MachineIntegerType as Ty,
+            test_terms::{read_root, scaled_int32_root, scaled_int64_root},
+        };
         let _session = crate::kernel::VerificationSession::enter();
         let current = SymbolicMemory::new();
-        let read = |id, kind| {
-            OldMachineTerm::read_named(
-                ProgramPoint::at(&(crate::kernel::intern_memory_ref(&current))),
-                Box::new(Address::symbolic(Variable(id))),
-                kind,
-            )
-        };
+        let point = ProgramPoint::at(&crate::kernel::intern_memory_ref(&current));
+        let left = Address::symbolic(Variable(998500));
+        let right = Address::symbolic(Variable(998501));
         let source = StoredConditionTerm::written_offset_equal(
-            &AddressOffset::scaled_int32_node(read(998500, LoadKind::Int32), 4),
-            &AddressOffset::scaled_int64_node(read(998501, LoadKind::Bits64), 8, false),
+            &scaled_int32_root(
+                read_root(Ty::Int32, point.clone(), left.clone(), LoadKind::Int32),
+                4,
+            ),
+            &scaled_int64_root(
+                read_root(Ty::Int64, point, right.clone(), LoadKind::Bits64),
+                8,
+                false,
+            ),
         );
-        let root = crate::kernel::KernelTermImport::default().stored_condition(&source);
-        let mut expected = Vec::new();
+        let root = source.kernel_operand();
+        let mut stored = Vec::new();
         let mut actual = Vec::new();
-        MemoryLoadCollector::new(&current, &mut expected)
+        MemoryLoadCollector::new(&current, &mut stored)
             .condition_operand(source.operand_view())
             .unwrap();
         MemoryLoadCollector::new(&current, &mut actual)
             .common(vec![(&root, None)])
             .unwrap();
-        assert_eq!(actual, expected);
-        assert_eq!(
-            actual.iter().map(|(_, width)| *width).collect::<Vec<_>>(),
-            [4, 8]
-        );
+        assert_eq!(stored, [(left, 4), (right, 8)]);
+        assert_eq!(actual, stored);
     }
 }
 
@@ -498,36 +502,27 @@ mod boolean_read_tests {
     use super::*;
     #[test]
     fn boolean_reads_keep_own_and_index_dependency_widths() {
+        use crate::kernel::{
+            KernelTermExport,
+            test_terms::{int32_read, scaled_int32_root},
+        };
         let _session = crate::kernel::VerificationSession::enter();
         let current = SymbolicMemory::new().with_block("bool-index", 4);
         let memory = crate::kernel::intern_memory(current.clone());
+        let point = ProgramPoint::at(&memory);
+        let index = SymbolicMemory::global_pointer("bool-index");
         let address = Address::new(
             AddressBase::Symbolic(Variable(999360)),
-            AddressOffset::scaled_int32_node(
-                OldMachineTerm::read_named(
-                    ProgramPoint::at(&memory),
-                    Box::new(SymbolicMemory::global_pointer("bool-index")),
-                    LoadKind::Int32,
-                ),
-                4,
-            ),
+            scaled_int32_root(int32_read(point.clone(), index.clone()), 4),
         );
-        let byte =
-            crate::kernel::eval::scalar_read_for_exact_cell(&memory, &address, LoadKind::UInt8, 1);
-        let source = crate::kernel::StoredConditionTerm::nonzero_bool_word(&byte);
+        let exports = KernelTermExport::machine_export_count();
+        let source = StoredConditionTerm::boolean_cell_read(point, address.clone());
         let root = source.kernel_operand();
-        let mut expected = Vec::new();
         let mut actual = Vec::new();
-        MemoryLoadCollector::new(&current, &mut expected)
-            .bitvector(&byte, Some(1))
-            .unwrap();
         MemoryLoadCollector::new(&current, &mut actual)
             .common(vec![(&root, None)])
             .unwrap();
-        assert_eq!(actual, expected);
-        assert_eq!(
-            actual.iter().map(|(_, width)| *width).collect::<Vec<_>>(),
-            vec![1, 4]
-        );
+        assert_eq!(actual, [(address, 1), (index, 4)]);
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 }

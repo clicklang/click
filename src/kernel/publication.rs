@@ -308,12 +308,8 @@ fn release_store(
     let ProgramValue::Int32(desired) = desired else {
         return Ok(Err(refusal("atomic_store_explicit stores an int")));
     };
-    if desired.export_written_word().and_then(|word| {
-        assumptions.decide_boolean_operand(
-            StoredConditionTerm::written_int32_zero_test(&word).producer_view(),
-        )
-    }) != Some(false)
-    {
+    let zero = StoredConditionTerm::written_int32_zero_test(desired.operand_root());
+    if assumptions.decide_boolean_operand(zero.producer_view()) != Some(false) {
         return Ok(Err(refusal(
             "a publishing store must store a value proven nonzero",
         )));
@@ -463,10 +459,7 @@ pub(crate) fn resolve_observed_publications(
         let Some(ProgramValue::Int32(term)) = right.observed() else {
             continue;
         };
-        let Some(word) = term.export_written_word() else {
-            continue;
-        };
-        let zero = StoredConditionTerm::written_int32_zero_test(&word);
+        let zero = StoredConditionTerm::written_int32_zero_test(term.operand_root());
         let Some(unpublished) = assumptions.decide_boolean_operand(zero.producer_view()) else {
             continue;
         };
@@ -499,6 +492,35 @@ pub(crate) fn resolve_observed_publications(
 mod tests {
     use super::*;
     use crate::kernel::{ResourceDescription, ResourceFieldSchema};
+
+    #[test]
+    fn publication_keeps_the_written_zero_comparison_for_literal_statuses() {
+        use crate::kernel::{
+            CompareRelation, KernelTermExport, MachineIntegerType, MachineOperandView::Shared,
+            VerificationSession, test_terms::int32_literal,
+        };
+        let _session = VerificationSession::enter();
+        let zero = int32_literal(0);
+        let exports = KernelTermExport::machine_export_count();
+        for bits in [0, 1, u32::MAX] {
+            let value = int32_literal(bits);
+            let status = StoredConditionTerm::written_int32_zero_test(&value);
+            let Some((
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                [Shared(left), Shared(right)],
+            )) = status.producer_view().comparison()
+            else {
+                panic!("expected the publication comparison")
+            };
+            assert_eq!([left, right], [&value, &zero]);
+            assert_eq!(
+                PureFactContext::new().decide_boolean_operand(status.producer_view()),
+                Some(bits == 0)
+            );
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
 
     fn flag(index: usize) -> Address {
         Address::new(
@@ -598,6 +620,7 @@ mod tests {
             }
             current
         });
+        let exports = crate::kernel::KernelTermExport::machine_export_count();
         let published = values
             .into_iter()
             .fold(PureFactContext::new(), |facts, value| {
@@ -605,9 +628,7 @@ mod tests {
                     unreachable!()
                 };
                 facts.assume_proposition(Proposition::condition_is(
-                    StoredConditionTerm::written_int32_zero_test(
-                        &term.export_written_word().unwrap(),
-                    ),
+                    StoredConditionTerm::written_int32_zero_test(term.operand_root()),
                     false,
                 ))
             });
@@ -618,6 +639,10 @@ mod tests {
         let (settled, settle_work) = crate::instrumentation::measure_deterministic_work(|| {
             resolve_observed_publications(&observed, &published)
         });
+        assert_eq!(
+            crate::kernel::KernelTermExport::machine_export_count(),
+            exports
+        );
         assert!(!settled.resources.has_observed_publication_rights());
         for index in 0..subscribers {
             assert!(

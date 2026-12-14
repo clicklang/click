@@ -16,11 +16,12 @@ pub(super) fn pointer_index_displacement(
         if root.ty() != &crate::kernel::KernelType::Program(ProgramType::Bool) {
             return None;
         }
-        let truth =
-            |word: &OldMachineTerm| StoredConditionTerm::truth_of_bool_word(word).kernel_operand();
         match root.node() {
-            KernelTermNode::Variable(variable) => Some(truth(&OldMachineTerm::var(*variable))),
-            KernelTermNode::ImportedScalar(input) => Some(truth(input.value())),
+            KernelTermNode::Variable(_) => Some(root.bool_word_truth()),
+            KernelTermNode::ImportedScalar(input) => Some(
+                crate::kernel::KernelTermImport::for_exact_field_inputs()
+                    .truth_of_bool_word(input.value()),
+            ),
             _ => match root.written_argument()? {
                 PureFunctionArgument::Value(ProgramValue::Bool(word)) => Some(word.truth()),
                 _ => None,

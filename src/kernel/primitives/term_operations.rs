@@ -293,15 +293,24 @@ impl StoredConditionTerm {
         .expect("machine comparison is Boolean")
     }
 
-    /// The signed C status test used for conditional resource transfer.
-    pub(in crate::kernel) fn written_int32_zero_test(status: &OldMachineTerm) -> Self {
-        Self::from_written_machine_comparison(
+    /// C truthiness observes a word at `int32` and folds known values.
+    pub(in crate::kernel) fn int32_is_zero(word: MachineOperandView<'_>) -> Self {
+        let zero = KernelTerm::written_machine_literal(MachineIntegerType::Int32, 0);
+        Self::word32_compare_views(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
-            [
-                crate::kernel::MachineOperandView::Old(status),
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
-            ],
+            [word, MachineOperandView::Shared(&zero)],
+        )
+    }
+
+    /// A resource transfer cites the written status equality, even for a literal.
+    pub(in crate::kernel) fn written_int32_zero_test(status: &KernelTerm) -> Self {
+        let format = MachineIntegerType::Int32;
+        let zero = KernelTerm::written_machine_literal(format, 0);
+        Self::written_machine_comparison_with_raw_reads(
+            format,
+            CompareRelation::Equal,
+            [status, &zero].map(MachineOperandView::Shared),
         )
     }
 
