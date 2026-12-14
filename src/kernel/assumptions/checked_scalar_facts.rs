@@ -83,45 +83,21 @@ impl ScalarOperandKey {
     }
 
     pub(super) fn canonical(ty: MachineIntegerType, view: MachineOperandView<'_>) -> Self {
-        use crate::kernel::memory_history::canonicalize_retained_order_arithmetic;
-
-        match view {
-            MachineOperandView::Shared(root)
-                if (root.has_machine_reads() || root.retains_written_arithmetic_source())
-                    && matches!(
-                        root.node(),
-                        crate::kernel::KernelTermNode::MachineBinary { .. }
-                            | crate::kernel::KernelTermNode::MachineUnary { .. }
-                    )
-                    && crate::kernel::eval::operand_mentions_a_memory_load(view) =>
-            {
-                if let Some(canonical) = canonicalize_retained_order_arithmetic(root) {
-                    return Self::for_format(ty, MachineOperandView::Shared(&canonical));
-                }
-                let written = root.written_operator().expect("selected arithmetic");
-                Self::for_format(
-                    ty,
-                    MachineOperandView::Old(&crate::kernel::eval::canonical_term(&written)),
+        // Shared order endpoints are already selected. Only arithmetic
+        // containing reads can change below its top-level operator.
+        if let MachineOperandView::Shared(root) = view
+            && (!(root.has_machine_reads() || root.retains_written_arithmetic_source())
+                || !matches!(
+                    root.node(),
+                    crate::kernel::KernelTermNode::MachineBinary { .. }
+                        | crate::kernel::KernelTermNode::MachineUnary { .. }
                 )
-            }
-            MachineOperandView::Shared(_) => Self::for_format(ty, view),
-            MachineOperandView::Old(term) => {
-                if matches!(
-                    term,
-                    OldMachineTerm::RetainedBinary { .. } | OldMachineTerm::RetainedUnary(_)
-                ) && crate::kernel::eval::operand_mentions_a_memory_load(view)
-                {
-                    let root = crate::kernel::KernelTerm::written_machine_operand(ty, term);
-                    if let Some(canonical) = canonicalize_retained_order_arithmetic(&root) {
-                        return Self::for_format(ty, MachineOperandView::Shared(&canonical));
-                    }
-                }
-                Self::for_format(
-                    ty,
-                    MachineOperandView::Old(&crate::kernel::eval::canonical_term(term)),
-                )
-            }
+                || !crate::kernel::eval::operand_mentions_a_memory_load(view))
+        {
+            return Self::for_format(ty, view);
         }
+        let root = crate::kernel::eval::canonical_machine_operand(ty, view);
+        Self::for_format(ty, MachineOperandView::Shared(&root))
     }
 
     pub(in crate::kernel) fn new(view: MachineOperandView<'_>) -> Self {
@@ -310,10 +286,10 @@ impl CheckedScalarFacts {
                 let key = ScalarOperandKey::new(endpoint);
                 let alias = match endpoint {
                     MachineOperandView::Shared(_) => None,
-                    MachineOperandView::Old(term) => {
-                        let canonical = crate::kernel::eval::canonical_term(term);
-                        (canonical != *term)
-                            .then(|| ScalarOperandKey::new(MachineOperandView::Old(&canonical)))
+                    MachineOperandView::Old(_) => {
+                        let canonical =
+                            ScalarOperandKey::canonical(MachineIntegerType::Int32, endpoint);
+                        (canonical != key).then_some(canonical)
                     }
                 };
                 for key in std::iter::once(key).chain(alias) {
@@ -426,17 +402,22 @@ fn opaque_scalar_keys_keep_each_written_read_producer() {
 }
 
 #[test]
-fn retained_order_arithmetic_keys_match_written_keys_without_export() {
+fn order_arithmetic_keys_resolve_stores_and_keep_unresolved_read_widths() {
     use crate::kernel::{
         KernelMemoryRead, KernelTerm, KernelTermExport, MachineBinaryOp, ProgramValue,
         RetainedInt32, SymbolicMemory, VerificationSession,
     };
-    for (format, value) in [
+    for (format, value, bits) in [
         (
             MachineIntegerType::Int32,
             ProgramValue::Int32(RetainedInt32::literal(13)),
+            13,
         ),
-        (MachineIntegerType::UInt64, ProgramValue::uint64_literal(29)),
+        (
+            MachineIntegerType::UInt64,
+            ProgramValue::uint64_literal(29),
+            29,
+        ),
     ] {
         let _session = VerificationSession::enter();
         let kind = LoadKind::of_type(format.program_type()).unwrap();
@@ -459,36 +440,40 @@ fn retained_order_arithmetic_keys_match_written_keys_without_export() {
                 ],
             )
         };
-        let root = arithmetic(&stored, &address);
-        let exports = KernelTermExport::machine_export_count();
-        let key = ScalarOperandKey::canonical(format, MachineOperandView::Shared(&root));
-        assert_eq!(KernelTermExport::machine_export_count(), exports);
-
-        let written = KernelTermExport::condition_machine_operand(&root).unwrap();
-        let legacy = |term| {
-            let canonical = crate::kernel::eval::canonical_term(term);
-            ScalarOperandKey::for_format(format, MachineOperandView::Old(&canonical))
+        let check = |root: &KernelTerm, expected: &KernelTerm| {
+            let exports = KernelTermExport::machine_export_count();
+            let key = ScalarOperandKey::canonical(format, MachineOperandView::Shared(root));
+            let expected =
+                ScalarOperandKey::for_format(format, MachineOperandView::Shared(expected));
+            assert_eq!(key, expected);
+            assert!(
+                key.operand_view()
+                    .same_predicate_operand(expected.operand_view())
+            );
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
         };
-        let expected = legacy(&written);
-        assert_eq!(key, expected);
-        assert_eq!(
-            ScalarOperandKey::canonical(format, MachineOperandView::Old(&written)),
-            expected
+        let resolved = KernelTerm::machine_binary_shared(
+            format,
+            MachineBinaryOp::Add,
+            [
+                KernelTerm::machine_word(format, bits),
+                KernelTerm::machine_word(format, 2),
+            ],
         );
-        assert!(
-            key.operand_view()
-                .same_predicate_operand(expected.operand_view())
-        );
+        check(&arithmetic(&stored, &address), &resolved);
 
-        let unresolved = arithmetic(&entry, &address);
-        let project = crate::kernel::memory_history::canonicalize_retained_order_arithmetic;
-        assert!(project(&unresolved).is_none());
         let read_point = entry.program_point().for_exact_read();
+        let unresolved = arithmetic(&entry, &address);
+        let width =
+            |address: &Address| crate::kernel::eval::read_access_width(&read_point, address, kind);
+        assert_eq!(width(&address), None);
+        check(&unresolved, &unresolved);
         if format == MachineIntegerType::Int32 {
             let wider_address = address.offset_by_bytes(8);
             let wider = arithmetic(&entry, &wider_address);
             crate::kernel::eval::record_read_access_width(&read_point, &wider_address, kind, 8);
-            assert!(project(&wider).is_none());
+            check(&wider, &wider);
+            assert_eq!(width(&wider_address), Some(8));
         }
         crate::kernel::eval::record_read_access_width(
             &read_point,
@@ -496,11 +481,7 @@ fn retained_order_arithmetic_keys_match_written_keys_without_export() {
             kind,
             kind.byte_width(),
         );
-        let exports = KernelTermExport::machine_export_count();
-        assert!(project(&unresolved).is_some());
-        let key = ScalarOperandKey::canonical(format, MachineOperandView::Shared(&unresolved));
-        assert_eq!(KernelTermExport::machine_export_count(), exports);
-        let written = KernelTermExport::condition_machine_operand(&unresolved).unwrap();
-        assert_eq!(key, legacy(&written));
+        check(&unresolved, &unresolved);
+        assert_eq!(width(&address), Some(kind.byte_width()));
     }
 }

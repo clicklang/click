@@ -58,6 +58,21 @@ impl CheckedOrderBounds {
         MachineAtom::from_numeric_operand(MachineIntegerType::Int32, term)
     }
 
+    /// A written endpoint may still name its read indirectly. Shared
+    /// endpoints already have their selected key.
+    fn canonical_alias(
+        format: MachineIntegerType,
+        endpoint: MachineOperandView<'_>,
+        key: &MachineAtom,
+    ) -> Option<MachineAtom> {
+        let MachineOperandView::Old(_) = endpoint else {
+            return None;
+        };
+        let root = crate::kernel::eval::canonical_machine_operand(format, endpoint);
+        let alias = MachineAtom::from_numeric_operand(format, MachineOperandView::Shared(&root));
+        (&alias != key).then_some(alias)
+    }
+
     fn adjust_word_endpoints(
         &mut self,
         kind: usize,
@@ -95,14 +110,7 @@ impl CheckedOrderBounds {
                     }
             });
             let key = Self::word_key(endpoint);
-            let alias = match endpoint {
-                MachineOperandView::Shared(_) => None,
-                MachineOperandView::Old(term) => {
-                    let canonical = crate::kernel::eval::canonical_term(term);
-                    (canonical != *term)
-                        .then(|| Self::word_key(MachineOperandView::Old(&canonical)))
-                }
-            };
+            let alias = Self::canonical_alias(MachineIntegerType::Int32, endpoint, &key);
             for key in std::iter::once(key).chain(alias) {
                 crate::instrumentation::record_deterministic_work(1);
                 let mut bounds = self.endpoints[kind].get(&key).cloned().unwrap_or_default();
@@ -191,20 +199,13 @@ impl CheckedOrderBounds {
                     MachineIntegerType::UInt64,
                     endpoint.operand_view(),
                 );
-                self.adjust_wide_endpoint(key, number, upper, condition, value);
-                // Shared arithmetic has no atomic load/cast payload to
-                // canonicalize; legacy inputs retain their exact alias key.
-                if let crate::kernel::MachineOperandView::Old(term) = endpoint.operand_view() {
-                    let canonical = crate::kernel::eval::canonical_term(term);
-                    if canonical != *term {
-                        self.adjust_wide_endpoint(
-                            MachineAtom::uint64(canonical),
-                            number,
-                            upper,
-                            condition,
-                            value,
-                        );
-                    }
+                let alias = Self::canonical_alias(
+                    MachineIntegerType::UInt64,
+                    endpoint.operand_view(),
+                    &key,
+                );
+                for key in std::iter::once(key).chain(alias) {
+                    self.adjust_wide_endpoint(key, number, upper, condition, value);
                 }
             }
             return true;
