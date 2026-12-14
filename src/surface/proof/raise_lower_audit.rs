@@ -2402,6 +2402,64 @@ void check(struct link* node, struct sized* other) {
 
     #[test]
     #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: check the aggregate temporary across C++ assignment and cleanup"]
+    fn materialized_record_separation_keeps_the_record_width() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("mdtests/cpp_preserve_names_an_ambiguous_read.md");
+        let target = crate::cli::load_target_inputs(&path, None).unwrap();
+        let records = capture(|| {
+            crate::surface::verify_project_functions(
+                &target.project,
+                &target.inputs.program_inputs(),
+                ["probe".to_owned()],
+            )
+            .expect_err("the return-value postcondition is intentionally unproved");
+        });
+        let mut checked = false;
+        for line in records {
+            let fields = line.split('\t').collect::<Vec<_>>();
+            if fields[2] == "ResourceSeparate" && fields[6].contains("<temporary storage>") {
+                assert_eq!(fields[0], "same", "{line}");
+                checked = true;
+            }
+        }
+        assert!(checked, "missing the materialized record's separation");
+    }
+
+    #[test]
+    fn a_negative_signed_literal_keeps_the_signed_reading_of_an_unsigned_name() {
+        let records = round_trip_records(
+            "int64_conversion_from_an_unsigned_long_wraps_modulo_2_to_the_64.md",
+            include_str!(
+                "../../../mdtests/int64_conversion_from_an_unsigned_long_wraps_modulo_2_to_the_64.md"
+            ),
+        );
+        assert!(
+            records.iter().any(|row| row[6] == "x == -1i64"),
+            "{records:#?}"
+        );
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
+    }
+
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: audit string literal loads with computed offsets"]
+    fn string_literal_offsets_keep_the_proof_function() {
+        let records = round_trip_records(
+            "a_string_literal_provides_its_c_string_view.md",
+            include_str!("../../../mdtests/a_string_literal_provides_its_c_string_view.md"),
+        );
+        assert!(
+            records
+                .iter()
+                .any(|row| row[6].contains("string_literal(") && row[6].contains("string_size(")),
+            "{records:#?}"
+        );
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
+    }
+
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
     fn an_array_index_can_name_the_contract_result() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("examples/label-build-flags/label.click");
