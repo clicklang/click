@@ -293,6 +293,62 @@ impl WrittenWordSlot {
         Self::Call(WrittenWordCall::new(name, slots))
     }
 
+    /// A substitution in a word-only call supplies a new producer. A
+    /// variable still has no written width, even if it has a typed root.
+    pub(in crate::kernel) fn rewritten_argument(root: KernelTerm) -> Option<Self> {
+        if let Some(leaf) = root.written_operand_leaf() {
+            return Some(Self::Leaf(leaf, OnceLock::new()));
+        }
+        match root.node() {
+            KernelTermNode::ApplicationCount(count) => {
+                return Some(Self::Count(count.application.clone(), OnceLock::new()));
+            }
+            KernelTermNode::BoolCast {
+                destination,
+                operand,
+            } => {
+                return Some(Self::BoolCast(
+                    *destination,
+                    StoredConditionTerm::from_root(operand.clone())?,
+                    OnceLock::new(),
+                ));
+            }
+            KernelTermNode::IntegerToMachine {
+                destination,
+                operand,
+            } => {
+                return Some(Self::IntegerConversion(
+                    SharedIntegerTerm::from_root(operand.clone()),
+                    *destination,
+                    OnceLock::new(),
+                ));
+            }
+            KernelTermNode::IntegerAddress {
+                address,
+                object_class,
+                ..
+            } => {
+                return Some(Self::Address(
+                    Box::new(address.written().ok()?.clone()),
+                    AddressObjectClass::new(object_class.clone()),
+                    OnceLock::new(),
+                ));
+            }
+            _ => {}
+        }
+        if let Some(read) = root.integer_read_form() {
+            let read = match read {
+                IntegerReadForm::Slot(read, _) => read.clone(),
+                IntegerReadForm::Descriptor { .. } => {
+                    let (point, address, kind) = root.written_read_descriptor()?;
+                    WrittenMachineRead::named(point.clone(), Box::new(address), kind)
+                }
+            };
+            return Some(Self::Read(read, OnceLock::new()));
+        }
+        Some(Self::Produced(StoredMachineTerm::from_root(root)?))
+    }
+
     pub(in crate::kernel) fn argument(
         &self,
     ) -> (Option<MachineIntegerType>, MachineOperandView<'_>) {
@@ -416,9 +472,12 @@ fn transitional_written_import(result: MachineIntegerType, word: &OldMachineTerm
 
 impl WrittenWordSlot {
     /// This slot's root observed as `result`, as importing its written form builds it.
-    pub(in crate::kernel::primitives) fn opened(&self, result: MachineIntegerType) -> KernelTerm {
+    pub(in crate::kernel) fn opened(&self, result: MachineIntegerType) -> KernelTerm {
         let carrier = KernelType::Program(result.program_type());
         match self {
+            Self::Produced(producer) => producer
+                .operand_root()
+                .with_machine_observation_type(result),
             Self::Leaf(WrittenOperandLeaf::Literal(leaf) | WrittenOperandLeaf::Shared(leaf), _) => {
                 leaf.root().with_machine_observation_type(result)
             }
@@ -495,7 +554,7 @@ impl WrittenWordSlot {
             }
             // Deletion blockers: a compound stores its written word natively,
             // and these slots have no structured constructor yet.
-            Self::Compound(_) | Self::FloatArithmetic(..) | Self::Produced(_) | Self::Call(_) => {
+            Self::Compound(_) | Self::FloatArithmetic(..) | Self::Call(_) => {
                 transitional_written_import(result, self.written())
             }
         }
