@@ -3290,7 +3290,7 @@ pub(crate) fn condition_holds_by_memory_resolution(
                     return names_of_one_cell_framed(left.into(), right.into(), assumptions)
                         // TODO(M5-delete): the comparison's operands are read as
                         // written words by the other rules here.
-                        || int32_values_proven_equal_for_memory_resolution(
+                        || int32_operand_values_equal_for_memory_resolution(
                             left.into(),
                             right.into(),
                             assumptions,

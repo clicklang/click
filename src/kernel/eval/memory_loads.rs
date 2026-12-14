@@ -6168,14 +6168,6 @@ pub(crate) fn registered_load_origin_point_for_variable(
     Some((read.origin?, read.pointer))
 }
 
-/// [`registered_load_origin_for_variable`] as the load term it names there:
-/// the same read, kind included, at the live origin.
-pub(crate) fn registered_load_origin_term_for_variable(
-    variable: &Variable,
-) -> Option<OldMachineTerm> {
-    registered_load_origin_read_for_variable(variable).map(WrittenMachineRead::into_word)
-}
-
 pub(in crate::kernel) fn registered_load_origin_read_for_variable(
     variable: &Variable,
 ) -> Option<WrittenMachineRead> {

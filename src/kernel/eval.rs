@@ -177,6 +177,7 @@ pub(crate) use memory_loads::record_load_variable_defining_fact;
 pub(in crate::kernel) use memory_loads::record_read_access_width;
 pub(crate) use memory_loads::registered_load_bytes_for_variable;
 pub(crate) use memory_loads::registered_load_for_variable;
+pub(crate) use memory_loads::registered_load_kind_for_variable;
 #[cfg(test)]
 pub(crate) use memory_loads::registered_load_origin_for_variable;
 pub(crate) use memory_loads::registered_load_read_for_variable;
@@ -235,9 +236,6 @@ pub(crate) use memory_loads::{
 pub(in crate::kernel) use memory_loads::{memory_shown_cell_value, with_memory_shown_cell};
 pub(in crate::kernel) use memory_loads::{name_written_load, named_scalar_read_observation};
 pub(in crate::kernel) use memory_loads::{observe_entry_integer_cell, point_named_cell_read};
-pub(crate) use memory_loads::{
-    registered_load_kind_for_variable, registered_load_origin_term_for_variable,
-};
 pub(crate) use memory_loads::{
     registered_load_origin_point_for_variable, registered_load_point_for_variable,
 };
