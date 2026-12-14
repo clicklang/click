@@ -134,47 +134,51 @@ impl ConditionFacts {
         .map(|(_, value)| value)
     }
 
-    /// Probe the fact a signed word comparison constructor would spell, including its closed result.
-    pub(in crate::kernel) fn signed_word_comparison_fact(
+    /// Order evidence cites the admitted spelling. A UInt32 literal in an
+    /// Int32 premise has the same bits read as signed. The written pair
+    /// constructor folds two literals, while retained order steps can still
+    /// cite a structural comparison.
+    pub(in crate::kernel) fn signed_order_fact(
         &self,
         relation: CompareRelation,
-        left: &OldMachineTerm,
-        right: &OldMachineTerm,
+        [left, right]: [MachineOperandView<'_>; 2],
     ) -> Option<(&StoredConditionTerm, bool)> {
-        let normalized_literal = |term: &OldMachineTerm| {
-            matches!(
-                term.written_literal_bits(),
-                Some((crate::kernel::MachineIntegerType::UInt32, _))
-            )
-            .then(|| term.clone().into_word32())
-        };
-        let (a, b) = (normalized_literal(left), normalized_literal(right));
-        let (left, right) = (a.as_ref().unwrap_or(left), b.as_ref().unwrap_or(right));
-        if let (Some(a), Some(b)) = (left.as_const(), right.as_const()) {
+        if matches!(
+            [left, right],
+            [MachineOperandView::Old(_), MachineOperandView::Old(_)]
+        ) && let [Some(a), Some(b)] = [left, right].map(MachineOperandView::written_word32)
+        {
             return self.atomic_fact(ConditionIdentity::Constant(
                 relation.holds(a as i32, b as i32),
             ));
         }
+        let signed = |operand: MachineOperandView<'_>| {
+            let (MachineIntegerType::UInt32, bits) = operand.written_literal_bits()? else {
+                return None;
+            };
+            Some(crate::kernel::KernelTerm::int32_literal(bits as u32))
+        };
+        let (a, b) = (signed(left), signed(right));
         self.retained_comparison_fact(
             MachineIntegerType::Int32,
             relation,
-            [left, right].map(MachineOperandView::Old),
+            [
+                a.as_ref().map_or(left, MachineOperandView::Shared),
+                b.as_ref().map_or(right, MachineOperandView::Shared),
+            ],
         )
     }
 
-    /// `signed_word_comparison_fact` over operand views. A 32-bit literal
-    /// view is its word, so two closed operands probe the closed result.
     pub(in crate::kernel) fn signed_word_comparison_view_fact(
         &self,
         relation: CompareRelation,
         operands: [MachineOperandView<'_>; 2],
     ) -> Option<(&StoredConditionTerm, bool)> {
-        if let [
-            MachineOperandView::Old(left),
-            MachineOperandView::Old(right),
-        ] = operands
-        {
-            return self.signed_word_comparison_fact(relation, left, right);
+        if matches!(
+            operands,
+            [MachineOperandView::Old(_), MachineOperandView::Old(_)]
+        ) {
+            return self.signed_order_fact(relation, operands);
         }
         let constant = |operand: MachineOperandView<'_>| {
             operand
