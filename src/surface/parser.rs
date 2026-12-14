@@ -12417,15 +12417,12 @@ impl Parser {
         };
         let mut bindings = Vec::with_capacity(names.len());
         let previous_integer_context = self.integer_literal_context;
-        let binding_count = names.len();
-        for (index, name) in names.into_iter().enumerate() {
+        for name in names {
             let (click_type, body) = match source {
                 SyntaxProposition::Exists {
                     click_type, body, ..
                 } => (Some(click_type.clone()), body.as_ref()),
-                SyntaxProposition::RangeAny { body, .. } if index + 1 == binding_count => {
-                    (None, body.as_ref())
-                }
+                SyntaxProposition::RangeAny { body, .. } => (None, body.as_ref()),
                 _ => return Err(self.error(
                     "`obtain` needs an existential proposition with at least one binder per output",
                 )),

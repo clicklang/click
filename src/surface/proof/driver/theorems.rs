@@ -136,22 +136,28 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             if !proved.insert(spelling.surface.clone()) {
                 return Err(refusal);
             }
-            current =
-                current
-                    .driver()
-                    .prove_application_obligation(spelling.surface, true, |_| refusal)?;
+            current = current.driver().prove_application_obligation(
+                spelling.surface,
+                None,
+                true,
+                |_| refusal,
+            )?;
         }
     }
 
     /// An application's missing fact is an ordinary nested proof. Retaining
     /// the joined scope makes the same application replay using checked facts.
-    fn prove_application_obligation(
+    pub(in crate::surface::proof) fn prove_application_obligation(
         &self,
         surface: SyntaxProposition,
+        kernel: Option<Proposition>,
         allow_solve: bool,
         refusal: impl FnOnce(&Proof<'a>) -> ClickError,
     ) -> Result<Proof<'a>, ClickError> {
-        let scope = self.open_have(surface)?;
+        let scope = match kernel {
+            Some(goal) => self.open_have_kernel(goal, surface)?,
+            None => self.open_have(surface)?,
+        };
         if let Ok(closed) = scope.driver().apply_step(ProofStep::CloseByFact) {
             return closed.join();
         }
@@ -189,6 +195,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 .surface;
             current = current.driver().prove_application_obligation(
                 surface.clone(),
+                None,
                 allow_solve,
                 |body| {
                     let goal = crate::surface::printing::source_click_proposition(&surface);

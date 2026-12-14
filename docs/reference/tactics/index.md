@@ -2670,8 +2670,9 @@ reports the work of the check.
 universal fact, in binder order. For example, `instantiate(F, x, n)`
 specializes `forall (i: int32) { forall (j: uint64) { B } }` at `x` and
 `n`. Each substitution adds its resulting fact, including any implication
-guards. Supplying fewer values leaves a universal available. Each
-argument must have a remaining outer universal binder.
+guards. Supply one value per consecutive universal binder, including
+nested ranges. A partial instantiation leaves the remaining universal
+under any range conditions introduced so far.
 
 **Accepts:**
 
@@ -2684,7 +2685,13 @@ argument must have a remaining outer universal binder.
   preserve their width and signedness.
   [Checked mixed-binder example](https://github.com/clicklang/click/blob/master/mdtests/instantiate_uses_the_quantified_binder_type.md).
 
-A range quantifier retains the range condition. The selected values are
+For `F` stating `(0..n).all(|i| { (i..n).all(|j| { P(i, j) }) })`,
+`instantiate(F, a, b)` adds
+`(0 <= a and a < n) implies ((a <= b and b < n) implies P(a, b))`.
+Neither bound needs to be established in advance.
+[Checked nested ranges](https://github.com/clicklang/click/blob/master/mdtests/nested_range_binders.md).
+
+The selected values are
 captured at the operation's program point. Any `old` or `at` in the body
 reads its own state while using those captured values.
 
@@ -3316,9 +3323,12 @@ just a nonempty prefix, leaving the remaining existential goal open.
   for `uint64`), a pointer, an `Integer` expression such as `0` or
   `to_integer(n)` for `Integer`, or an algebraic value of that datatype.
 
-The goal becomes `B` with the value substituted; for `.any` it becomes
-`lo <= value and value < hi` and `B`. No fact is added and the body is not
-checked; prove it next.
+The goal becomes `B` with the value substituted. For each `.any`, the
+implicit closer must prove `lo <= value and value < hi` before continuing
+with the body. Establish difficult bounds with `have` before `witness`.
+On nested ranges, `witness(a, b);` and `witness(a); witness(b);` both
+check the second interval with `a` substituted into its endpoints.
+[Checked nested ranges](https://github.com/clicklang/click/blob/master/mdtests/nested_range_binders.md).
 
 **Outside it**, with what to write instead:
 
@@ -3358,7 +3368,9 @@ remain in scope for later claims in the block.
   `exists (y: int32) { a < y }` available.
 - For a range existential, write `let k = obtain((lo..hi).any(|i| { B }));`.
   The range determines the witness type. The proof gains `lo <= k`, `k < hi`,
-  and the predicate body at `k`.
+  and the predicate body at `k`. For consecutive ranges,
+  `let (a, b) = obtain((0..n).any(|i| { (i..n).any(|j| { P(i, j) }) }));`
+  exposes both sets of bounds and `P(a, b)`.
 - To open a historical existential, write
   `let a = obtain(at(point, exists (x: int32) { P }));`.
 - Output names must be distinct and fresh in the proof block. The quantifier

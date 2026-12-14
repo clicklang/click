@@ -1310,8 +1310,10 @@ impl<'a> Proof<'a> {
         // for premise lookups; see `ProofLocals::surface_facts`.
         let mut written_body = Some(self.fact_spelling(&binding.proposition));
         let mut substitutions = BTreeMap::new();
-        let mut range_body = None;
-        for (output, click_type) in &binding.bindings {
+        for (index, ((output, click_type), fact)) in
+            binding.bindings.iter().zip(&checked).enumerate()
+        {
+            let mut range_body = None;
             written_body = match written_body {
                 Some(SyntaxProposition::Exists { name, body, .. }) => {
                     if name.written() == Some(output) {
@@ -1350,14 +1352,17 @@ impl<'a> Proof<'a> {
                         output.clone().into(),
                     ));
                     substitutions.insert(item.clone(), value.clone());
-                    let body = substitute_click_proposition(body, &substitutions).map_err(error)?;
-                    range_body = Some(range_witness_body(start, end, value, body));
-                    None
+                    let instance =
+                        substitute_click_proposition(body, &substitutions).map_err(error)?;
+                    range_body = Some(range_witness_body(start, end, value, instance));
+                    Some(body.as_ref())
                 }
                 _ => None,
             };
-        }
-        if let Some(body) = checked.last() {
+            // Preserve each range's bounds as well as the innermost body.
+            if range_body.is_none() && index + 1 < checked.len() {
+                continue;
+            }
             let renamed;
             let spelling = if let Some(spelling) = &range_body {
                 Some(spelling)
@@ -1370,7 +1375,7 @@ impl<'a> Proof<'a> {
             };
             if let Some(spelling) = spelling {
                 let mut spelled = locals.surface_facts.clone();
-                if spelled.record_lowering(spelling, body).is_ok() {
+                if spelled.record_lowering(spelling, fact).is_ok() {
                     locals.surface_facts = spelled;
                 }
             }
@@ -1665,6 +1670,37 @@ impl<'a> Proof<'a> {
         Ok(self.checked_fact_transition(locals, facts, false, added, vec![fact]))
     }
 
+    fn machine_witness_body(
+        &self,
+        witness: &ProofWitness,
+    ) -> Result<Option<SyntaxProposition>, ClickError> {
+        let (name, body, range) = match self.surface_goal() {
+            Some(SyntaxProposition::Exists { name, body, .. }) => (name, body, None),
+            Some(SyntaxProposition::RangeAny {
+                start,
+                end,
+                item,
+                body,
+                ..
+            }) => (item, body, Some((start, end))),
+            _ => return Ok(None),
+        };
+        // Only the body is in the binder's scope. Both endpoints and the
+        // supplied value can refer to an outer binding with the same name.
+        let value = witness.value().clone();
+        let body =
+            substitute_click_proposition(body, &BTreeMap::from([(name.clone(), value.clone())]))
+                .map_err(|message| {
+                    self.step_error(format!(
+                        "could not instantiate machine witness goal: {message}"
+                    ))
+                })?;
+        Ok(Some(match range {
+            Some((start, end)) => range_witness_body(start.clone(), end.clone(), value, body),
+            None => body,
+        }))
+    }
+
     pub(super) fn apply_fixed_state_witness(
         &self,
         witness: &ProofWitness,
@@ -1777,54 +1813,18 @@ impl<'a> Proof<'a> {
             view.spec_definitions,
             view.fixed_state.recorded_states,
         )?;
-        let goal = apply_witness_tactic(value, goal, view.claim_label, 0, view.tactic_index)?;
-        let surface_goal = match self.surface_goal() {
-            Some(SyntaxProposition::Exists { name, body, .. }) => {
-                let substitutions = BTreeMap::from([(name.clone(), witness.value().clone())]);
-                Some(
-                    substitute_click_proposition(body, &substitutions).map_err(|message| {
-                        self.step_error(format!(
-                            "could not instantiate Surface witness goal: {message}"
-                        ))
-                    })?,
-                )
-            }
-            Some(SyntaxProposition::RangeAny {
-                start,
-                end,
-                item,
-                body,
-                ..
-            }) => {
-                let substitutions = BTreeMap::from([(item.clone(), witness.value().clone())]);
-                let start =
-                    substitute_contract_expression(start, &substitutions).map_err(|message| {
-                        self.step_error(format!(
-                            "could not instantiate Surface range start: {message}"
-                        ))
-                    })?;
-                let end =
-                    substitute_contract_expression(end, &substitutions).map_err(|message| {
-                        self.step_error(format!(
-                            "could not instantiate Surface range end: {message}"
-                        ))
-                    })?;
-                let value = substitute_contract_expression(witness.value(), &substitutions)
-                    .map_err(|message| {
-                        self.step_error(format!(
-                            "could not instantiate Surface range witness: {message}"
-                        ))
-                    })?;
-                let body =
-                    substitute_click_proposition(body, &substitutions).map_err(|message| {
-                        self.step_error(format!(
-                            "could not instantiate Surface range witness goal: {message}"
-                        ))
-                    })?;
-                Some(range_witness_body(start, end, value, body))
-            }
-            _ => None,
-        };
+        let goal = apply_witness_tactic(
+            value,
+            goal,
+            matches!(
+                self.surface_goal(),
+                Some(SyntaxProposition::RangeAny { .. })
+            ),
+            view.claim_label,
+            0,
+            view.tactic_index,
+        )?;
+        let surface_goal = self.machine_witness_body(witness)?;
         let context = self.refined_branch_state(self.facts().clone());
         Ok(CheckedFocusedTransition::replacing(
             self.state().locals().clone(),
@@ -1957,24 +1957,16 @@ impl<'a> Proof<'a> {
         let proposition = apply_witness_tactic(
             value,
             goal,
+            matches!(
+                self.surface_goal(),
+                Some(SyntaxProposition::RangeAny { .. })
+            ),
             self.claim_label().printed(),
             0,
             self.certificate().steps().len(),
         )
         .map_err(|error| self.attach_step_diagnostic(error))?;
-        let surface_goal = match self.surface_goal() {
-            Some(SyntaxProposition::Exists { name, body, .. }) => {
-                let substitutions = BTreeMap::from([(name.clone(), witness.value().clone())]);
-                Some(
-                    substitute_click_proposition(body, &substitutions).map_err(|message| {
-                        self.step_error(format!(
-                            "could not instantiate machine witness goal: {message}"
-                        ))
-                    })?,
-                )
-            }
-            _ => None,
-        };
+        let surface_goal = self.machine_witness_body(witness)?;
         let branch = self.refined_branch_state(self.facts().clone());
         Ok(CheckedFocusedTransition::replacing(
             self.state().locals().clone(),
@@ -2446,6 +2438,7 @@ impl<'a> Proof<'a> {
             quantified,
             Some(self.fact_spelling(&surface)),
             first,
+            0,
         )?;
         if remaining.is_empty() {
             return Ok(state);
@@ -2454,8 +2447,18 @@ impl<'a> Proof<'a> {
         // Each intermediate instance is available to check the next value.
         // Keep the fact deltas from every supplied argument.
         let mut added = state.state().added_facts().to_vec();
+        let mut binder = self.fact_spelling(&surface);
+        let mut guard_count = 0;
         for (index, argument) in remaining.iter().enumerate() {
-            if !matches!(residual, Proposition::ForAll { .. }) {
+            binder = match binder {
+                SyntaxProposition::RangeAll { body, .. } => {
+                    guard_count += 1;
+                    body
+                }
+                SyntaxProposition::ForAll { body, .. } => body,
+                _ => binder,
+            };
+            if !matches!(residual, Proposition::ForAll { .. }) && guard_count == 0 {
                 return Err(self.step_error(format!(
                     "`instantiate` argument {} has no remaining universal binder",
                     index + 2,
@@ -2463,7 +2466,7 @@ impl<'a> Proof<'a> {
             }
             let proof = self.with_kernel_state(state);
             (state, residual, written) =
-                proof.instantiate_one(source, residual, written.as_ref(), argument)?;
+                proof.instantiate_one(source, residual, written.as_ref(), argument, guard_count)?;
             added.extend_from_slice(state.state().added_facts());
         }
         Ok(state.with_fact_deltas(added.clone(), added))
@@ -2475,8 +2478,16 @@ impl<'a> Proof<'a> {
         quantified: Proposition,
         surface: Option<&SyntaxProposition>,
         argument: &SyntaxTerm,
+        guard_count: usize,
     ) -> Result<(KernelProofHandle, Proposition, Option<SyntaxProposition>), ClickError> {
-        let Proposition::ForAll { sort, .. } = &quantified else {
+        let mut universal = &quantified;
+        for _ in 0..guard_count {
+            let Proposition::Implies(_, body) = universal else {
+                return Err(self.step_error("`instantiate` requires a guarded universal"));
+            };
+            universal = body;
+        }
+        let Proposition::ForAll { sort, .. } = universal else {
             return Err(self.step_error("`instantiate` requires a universally quantified fact"));
         };
         let source_instance = match surface {
@@ -2506,27 +2517,27 @@ impl<'a> Proof<'a> {
             InstanceArgument::Integer(_) | InstanceArgument::Algebraic(_) => None,
         };
 
-        let (checked, conclusion) =
-            self.state
-                .apply_instantiate(quantified, argument)
-                .map_err(|error| match error {
-                    PropositionCloseError::NotProposition => {
-                        self.step_error("`instantiate` requires an open proof branch")
-                    }
-                    PropositionCloseError::InstantiateQuantifiedUnavailable => {
-                        self.step_error(format!(
-                            "`instantiate` quantified fact is not exactly available: {}",
-                            describe_click_proposition(source)
-                        ))
-                    }
-                    PropositionCloseError::InstantiateInvalid(message) => self.step_error(format!(
-                        "`instantiate` failed: {}",
-                        format_forall_instantiation_error(message, &|missing| {
-                            self.render_diagnostic_proposition(missing)
-                        })
-                    )),
-                    _ => unreachable!("kernel returned an unrelated instantiate error"),
-                })?;
+        let (checked, conclusion) = self
+            .state
+            .apply_instantiate(quantified, argument, guard_count)
+            .map_err(|error| match error {
+                PropositionCloseError::NotProposition => {
+                    self.step_error("`instantiate` requires an open proof branch")
+                }
+                PropositionCloseError::InstantiateQuantifiedUnavailable => {
+                    self.step_error(format!(
+                        "`instantiate` quantified fact is not exactly available: {}",
+                        describe_click_proposition(source)
+                    ))
+                }
+                PropositionCloseError::InstantiateInvalid(message) => self.step_error(format!(
+                    "`instantiate` failed: {}",
+                    format_forall_instantiation_error(message, &|missing| {
+                        self.render_diagnostic_proposition(missing)
+                    })
+                )),
+                _ => unreachable!("kernel returned an unrelated instantiate error"),
+            })?;
         let keeps_spelling = matches!(self.context.as_ref(), ProofContext::FixedState(_))
             || self.focused_outcome_data().is_some();
         let written = match (surface, surface_argument) {
