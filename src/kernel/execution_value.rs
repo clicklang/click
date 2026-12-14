@@ -3178,12 +3178,29 @@ pub(in crate::kernel) fn machine_word_root(
         OldMachineTerm::IntegerAddress(address, class) => {
             KernelTerm::shared_pointer_address_observation(carrier, address.shared().clone(), class)
         }
-        OldMachineTerm::Cast {
-            spelling,
-            value,
-            from,
-            to,
-        } => KernelTerm::machine_cast_shared(spelling, from, to, machine_word_root(from, *value)),
+        mut word @ OldMachineTerm::Cast { .. } => {
+            // Cast chains can be deep. Keep the spelling of every conversion
+            // and the source format at which its child was written.
+            let mut casts = Vec::new();
+            let mut observed = carrier;
+            while let OldMachineTerm::Cast {
+                spelling,
+                value,
+                from,
+                to,
+            } = word
+            {
+                casts.push((spelling, from, to, observed));
+                word = *value;
+                observed = from;
+            }
+            let mut root = machine_word_root(observed, word);
+            for (spelling, from, to, observed) in casts.into_iter().rev() {
+                root = KernelTerm::machine_cast_shared(spelling, from, to, root)
+                    .with_machine_observation_type(observed);
+            }
+            return root;
+        }
         OldMachineTerm::BoolCast { to, value } => {
             KernelTerm::bool_cast(to, value.kernel_operand()).expect("Bool operand")
         }

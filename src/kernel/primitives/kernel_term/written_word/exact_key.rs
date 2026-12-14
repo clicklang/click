@@ -207,14 +207,17 @@ impl ExactMixedCallKey {
         if let KernelType::Program(ty) = root.ty()
             && let Some(format) = MachineIntegerType::from_program_type(*ty)
         {
-            let word = root.retained_machine_leaf().or_else(|| {
-                RetainedArithmeticWord::from_cast_source(root.clone())
-                    .ok()
-                    .and_then(|_| root.written_operator())
-            })?;
-            return Some(PureFunctionArgument::Value(
-                crate::kernel::wrap_exact_machine_value(format, word)?,
-            ));
+            // A boxed machine argument is a leaf or an admitted operator.
+            // Keep its selected children when constructing the call key.
+            match root.node() {
+                KernelTermNode::MachineLiteral(_) | KernelTermNode::ThreadHandle(_) => {}
+                KernelTermNode::Variable(_) if root.is_machine_variable() => {}
+                KernelTermNode::MachineBinary { .. } | KernelTermNode::MachineUnary { .. } => {
+                    RetainedArithmeticWord::from_cast_source(root.clone()).ok()?;
+                }
+                _ => return None,
+            }
+            return crate::kernel::wrap_machine_root(format, root).map(PureFunctionArgument::Value);
         }
         // An Integer, algebraic or array argument is exported as a call
         // captures it: a constructor with fields keeps them, and an array
@@ -991,6 +994,29 @@ mod tests {
         assert_ne!(operands[9], operands[10]);
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
+    #[test]
+    fn mixed_call_keys_keep_the_selected_boxed_arithmetic_operand() {
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let name = KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(997_696));
+        let sum = KernelTerm::machine_binary_shared(
+            format,
+            crate::kernel::MachineBinaryOp::Add,
+            [name.clone(), KernelTerm::int32_literal(3)],
+        );
+        let exports = KernelTermExport::machine_export_count();
+        let key = ExactMixedCallKey::for_roots("boxed", &[sum.clone(), name.clone(), sum.clone()])
+            .unwrap();
+        for (argument, original) in key.arguments.iter().zip([&sum, &name, &sum]) {
+            let PureFunctionArgument::Value(ProgramValue::Int32(value)) = argument else {
+                panic!("boxed int32 argument");
+            };
+            assert_eq!(value.operand_root().id(), original.id());
+            assert!(!original.has_cached_machine_leaf());
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
     #[test]
     fn ordered_call_key_matches_native_and_preserves_selected_unsized_slots() {
         let _session = VerificationSession::enter();

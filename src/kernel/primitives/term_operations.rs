@@ -4022,41 +4022,24 @@ impl ProgramType {
         if self.accepts(stored) {
             return Some(stored.clone());
         }
-        let reinterpret = |source, destination, term: &OldMachineTerm| {
-            OldMachineTerm::machine_integer_cast(source, destination, term.clone())
-        };
         match (self, stored) {
+            // At one or two bytes the modular cast can cancel a round trip.
+            // At four bytes the pair of sign casts is part of rule K5.
             (Self::UInt8, ProgramValue::Int8(_))
             | (Self::Int8, ProgramValue::UInt8(_))
             | (Self::UInt16, ProgramValue::Int16(_))
-            | (Self::Int16, ProgramValue::UInt16(_)) => {
+            | (Self::Int16, ProgramValue::UInt16(_))
+            | (Self::UInt32, ProgramValue::Int32(_))
+            | (Self::Int32, ProgramValue::UInt32(_)) => {
                 let (source, operand) = stored.written_integer_operand()?;
                 let destination = MachineIntegerType::from_program_type(self)?;
-                let word = operand.written_predicate_operand();
-                crate::kernel::wrap_exact_machine_value(
+                let cast = KernelTerm::machine_cast_folded(
+                    MachineCastSpelling::Generic,
+                    source,
                     destination,
-                    reinterpret(source, destination, &word),
-                )
-            }
-            // Rule K5: the four bytes read in the other signedness are the
-            // stored word under the sign cast σ.
-            (Self::UInt32, ProgramValue::Int32(_)) | (Self::Int32, ProgramValue::UInt32(_)) => {
-                let (source, operand) = stored.written_integer_operand()?;
-                let destination = MachineIntegerType::from_program_type(self)?;
-                let value = crate::kernel::ExecutionValue::Native(stored.clone());
-                if let Some(root) = crate::kernel::spec::execution_machine_cast(
-                    &value,
-                    destination,
-                    crate::kernel::IntegerCastMode::Modulo,
-                ) && let Some(value) = ProgramValue::from_word32_root(&root)
-                {
-                    return Some(value);
-                }
-                let word = operand.try_written_predicate_operand().ok()?.into_owned();
-                wrap_exact_machine_value(
-                    destination,
-                    OldMachineTerm::sign_cast32(source, destination, word),
-                )
+                    operand,
+                );
+                crate::kernel::wrap_machine_root(destination, &cast)
             }
             (Self::UInt64, ProgramValue::Int64(_)) => {
                 crate::kernel::machine_integer::conversion::convert_value(
@@ -4064,12 +4047,11 @@ impl ProgramType {
                     MachineIntegerType::UInt64,
                 )
             }
-            (Self::Int64, ProgramValue::UInt64(_)) => {
-                let term = crate::kernel::spec::program_value_bitvector_term(stored)?;
-                wrap_exact_machine_value(
-                    MachineIntegerType::Int64,
-                    OldMachineTerm::int64_from_uint64_bits(term),
-                )
+            (Self::Int64, ProgramValue::UInt64(word)) => {
+                let cast = KernelTerm::int64_from_uint64_bits(MachineOperandView::Shared(
+                    word.operand_root(),
+                ));
+                crate::kernel::wrap_machine_root(MachineIntegerType::Int64, &cast)
             }
             _ => None,
         }
