@@ -1127,7 +1127,7 @@ mod pointer_observation_tests {
         let mapped = crate::kernel::reasoning::substitute_bitvector_variable(
             word.old_form(),
             variable,
-            &crate::kernel::proof::term_rewrite::written_replacement_root(&replacement),
+            &crate::kernel::test_terms::int32_literal(7),
         );
         let root = mapped.bool_cast_operand().unwrap().root().unwrap();
         let expected = KernelTerm::fixture_call(

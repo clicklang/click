@@ -4017,7 +4017,7 @@ mod tests {
             let substituted = crate::kernel::reasoning::substitute_bitvector_variable_in_pointer(
                 &pointer,
                 Variable(1081001),
-                &crate::kernel::proof::term_rewrite::written_replacement_root(&y),
+                &crate::kernel::test_terms::int32_variable(1081002),
             );
             assert_ne!(substituted, pointer);
             assert_eq!(KernelTermExport::machine_export_count(), exports);

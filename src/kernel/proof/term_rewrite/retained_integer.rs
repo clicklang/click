@@ -745,27 +745,17 @@ mod tests {
                 KernelTermNode::MachineObservation { .. }
             ));
             for replacement in [
-                OldMachineTerm::constant(7),
-                OldMachineTerm::var(Variable(991972)),
+                crate::kernel::test_terms::int32_literal(7),
+                crate::kernel::test_terms::int32_variable(991972),
             ] {
                 for source in [
-                    OldMachineTerm::var(from),
-                    OldMachineTerm::var(Variable(991973)),
+                    crate::kernel::proof::term_rewrite::machine_variable_root(from),
+                    crate::kernel::test_terms::int32_variable(991973),
                 ] {
-                    let source_root =
-                        crate::kernel::proof::term_rewrite::written_source_root(&source);
-                    let replacement_replacement =
-                        crate::kernel::proof::term_rewrite::written_replacement_root(&replacement);
-                    let mut baseline =
-                        TermRewrite::for_bits_checked(&source_root, &replacement_replacement);
+                    let mut baseline = TermRewrite::for_bits_checked(&source, &replacement);
                     let expected = baseline.integer(&input);
                     let expected_debug = format!("{expected:?}");
-                    let source_root =
-                        crate::kernel::proof::term_rewrite::written_source_root(&source);
-                    let replacement_replacement =
-                        crate::kernel::proof::term_rewrite::written_replacement_root(&replacement);
-                    let mut rewrite =
-                        TermRewrite::for_bits_checked(&source_root, &replacement_replacement);
+                    let mut rewrite = TermRewrite::for_bits_checked(&source, &replacement);
                     let exports = KernelTermExport::machine_export_count();
                     let was_cached = root.has_cached_native_argument();
                     let actual = rewrite.shared_integer_operand(&root);

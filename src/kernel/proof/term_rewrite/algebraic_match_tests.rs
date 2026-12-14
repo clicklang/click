@@ -278,18 +278,12 @@ fn algebraic_conditional_is_one_branch_once_its_condition_is_decided() {
     assert!(matches!(conditional.node, AlgebraicTermNode::If { .. }));
     // Substituting the compared variable decides the condition, and the
     // rewrite leaves the selected branch.
-    let variable = OldMachineTerm::var(Variable(7));
-    let (zero_value, one_value) = (OldMachineTerm::constant(0), OldMachineTerm::constant(1));
-    let variable_root = crate::kernel::proof::term_rewrite::written_source_root(&variable);
-    let zero_value_replacement =
-        crate::kernel::proof::term_rewrite::written_replacement_root(&zero_value);
-    let mut zero = TermRewrite::for_bits(&variable_root, &zero_value_replacement);
-    assert_eq!(zero.algebraic(&conditional), empty());
-    let variable_root = crate::kernel::proof::term_rewrite::written_source_root(&variable);
-    let one_value_replacement =
-        crate::kernel::proof::term_rewrite::written_replacement_root(&one_value);
-    let mut one = TermRewrite::for_bits(&variable_root, &one_value_replacement);
-    assert_eq!(one.algebraic(&conditional), pair(var(1), var(2)));
+    let variable = crate::kernel::test_terms::int32_variable(7);
+    for (bits, expected) in [(0, empty()), (1, pair(var(1), var(2)))] {
+        let replacement = crate::kernel::test_terms::int32_literal(bits);
+        let mut rewrite = TermRewrite::for_bits(&variable, &replacement);
+        assert_eq!(rewrite.algebraic(&conditional), expected);
+    }
     assert!(!normalizes(conditional.clone(), empty()));
     assert!(normalizes(conditional.clone(), conditional));
 }

@@ -321,10 +321,8 @@ mod tests {
                 result.ok_or("unsupported shared child")
             }
         }
-        let from = OldMachineTerm::var(free);
-        let to = OldMachineTerm::var(item);
-        let from_root = crate::kernel::proof::term_rewrite::written_source_root(&from);
-        let to_replacement = crate::kernel::proof::term_rewrite::written_replacement_root(&to);
+        let from_root = crate::kernel::proof::term_rewrite::machine_variable_root(free);
+        let to_replacement = crate::kernel::proof::term_rewrite::machine_variable_root(item);
         let mut scoped = TermRewrite::for_bits_checked(&from_root, &to_replacement);
         let exports = KernelTermExport::machine_export_count();
         let output = address.try_rewrite(&mut Scoped(&mut scoped)).unwrap();

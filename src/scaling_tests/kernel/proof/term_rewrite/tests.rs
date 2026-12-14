@@ -659,9 +659,9 @@ fn integer_fold_nested_capture_and_nocapture_work_scales_linearly() {
         let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
             let source_term = int32_var(c_source);
             let source_term_root = (source_term).clone();
-            let c_to_integer_replacement_replacement = (c_to_integer_replacement).clone();
+            let c_to_integer_replacement_root = (c_to_integer_replacement).clone();
             let mut rewrite =
-                TermRewrite::for_bits(&source_term_root, &c_to_integer_replacement_replacement);
+                TermRewrite::for_bits(&source_term_root, &c_to_integer_replacement_root);
             let result = rewrite.term(&Term::Integer(nested.into()));
             (
                 result,
@@ -944,9 +944,8 @@ fn checked_fold_collectors_bound_mixed_carrier_payloads_and_opaque_states() {
             with_checked_simple_budget(1_000_000, || {
                 let source = int32_var(c_source);
                 let source_root = (source).clone();
-                let c_replacement_replacement = (c_replacement).clone();
-                let mut rewrite =
-                    TermRewrite::for_bits_checked(&source_root, &c_replacement_replacement);
+                let c_replacement_root = (c_replacement).clone();
+                let mut rewrite = TermRewrite::for_bits_checked(&source_root, &c_replacement_root);
                 let output = rewrite.term(&Term::Integer(c_to_integer_body.clone().into()));
                 (
                     rewrite.unsupported_integer_scope,
@@ -2285,8 +2284,8 @@ fn shared_machine_fold_endpoints_rewrite_in_linear_dag_work() {
         let exports = KernelTermExport::machine_export_count();
         let (output, measured) = crate::instrumentation::measure_deterministic_work(|| {
             let source_root = (source).clone();
-            let replacement_replacement = (replacement).clone();
-            let mut rewrite = TermRewrite::for_bits_checked(&source_root, &replacement_replacement);
+            let replacement_root = (replacement).clone();
+            let mut rewrite = TermRewrite::for_bits_checked(&source_root, &replacement_root);
             let output = rewrite.term(&fold);
             assert!(rewrite.refusal().is_none());
             let (Term::Integer(original), Term::Integer(rewritten)) = (&fold, &output) else {
@@ -2329,8 +2328,8 @@ fn retained_rewrite_sources_do_not_expand_growing_dags() {
                 let goal = IntegerTerm::Machine(
                     SharedMachineIntegerTerm::from_shared(format, source.clone()).unwrap(),
                 );
-                let replacement_replacement = (replacement).clone();
-                let mut rewrite = TermRewrite::for_bits_checked(&source, &replacement_replacement);
+                let replacement_root = (replacement).clone();
+                let mut rewrite = TermRewrite::for_bits_checked(&source, &replacement_root);
                 assert_eq!(rewrite.integer(&goal), expected);
                 assert!(rewrite.changed);
                 assert!(rewrite.refusal().is_none());
@@ -2622,10 +2621,10 @@ fn narrowing_rewrite_visits_scale_with_selected_expression() {
         crate::kernel::KernelType::Program(ProgramType::UInt64),
         Variable(91),
     );
-    let from_root = crate::kernel::proof::term_rewrite::written_source_root(&from);
+    let from_root = crate::kernel::test_terms::int32_variable(91);
     for source in [&from_root, &declared] {
         for size in [16, 64, 256] {
-            let to_replacement = crate::kernel::proof::term_rewrite::written_replacement_root(&to);
+            let to_replacement = crate::kernel::test_terms::int32_variable(92);
             let mut rewrite = TermRewrite::for_bits(source, &to_replacement);
             assert_eq!(rewrite.term(&make(&from, size)), make(&to, size));
             assert!(rewrite.changed);

@@ -12201,14 +12201,18 @@ mod tests {
         let _session = VerificationSession::enter();
         let variable = OldMachineTerm::var(Variable(3_103_905));
         for (replacement, wide) in [
-            (OldMachineTerm::constant(u32::MAX), None),
-            (OldMachineTerm::int64_constant(-1), Some(false)),
-            (OldMachineTerm::uint64_constant(1 << 63), Some(true)),
+            (crate::kernel::test_terms::int32_literal(u32::MAX), None),
+            (crate::kernel::test_terms::int64_literal(-1), Some(false)),
             (
-                OldMachineTerm::PureFunctionApplication {
-                    name: "opaque_index".into(),
-                    arguments: vec![],
-                },
+                crate::kernel::test_terms::uint64_literal(1 << 63),
+                Some(true),
+            ),
+            (
+                KernelTerm::machine_word_call(
+                    MachineIntegerType::Int32,
+                    "opaque_index".into(),
+                    vec![],
+                ),
                 None,
             ),
         ] {
@@ -12218,13 +12222,10 @@ mod tests {
             };
             let native = AddressOffset::raw_add(AddressOffset::constant(0), index);
             let input = StoredPointerOffset::from(native.clone());
-            let variable_root = crate::kernel::proof::term_rewrite::written_source_root(&variable);
-            let replacement_replacement =
-                crate::kernel::proof::term_rewrite::written_replacement_root(&replacement);
+            let variable_root = crate::kernel::test_terms::int32_variable(3_103_905);
             for resolve_registered_loads in [false, true] {
                 let rewrite = || {
-                    let mut rewrite =
-                        TermRewrite::for_bits_checked(&variable_root, &replacement_replacement);
+                    let mut rewrite = TermRewrite::for_bits_checked(&variable_root, &replacement);
                     if resolve_registered_loads {
                         rewrite.enable_registered_load_resolution();
                     }
@@ -12284,12 +12285,9 @@ mod tests {
         assert_eq!(actual.old_form(), &expected);
 
         let refused = with_checked_simple_budget(4, || {
-            let replacement = OldMachineTerm::var(Variable(3_103_907));
-            let variable_root = crate::kernel::proof::term_rewrite::written_source_root(&variable);
-            let replacement_replacement =
-                crate::kernel::proof::term_rewrite::written_replacement_root(&replacement);
-            let mut rewrite =
-                TermRewrite::for_bits_checked(&variable_root, &replacement_replacement);
+            let variable_root = crate::kernel::test_terms::int32_variable(3_103_906);
+            let replacement_root = crate::kernel::test_terms::int32_variable(3_103_907);
+            let mut rewrite = TermRewrite::for_bits_checked(&variable_root, &replacement_root);
             rewrite.term(&Term::PointerOffset(input.clone()));
             rewrite.refusal()
         });
@@ -15272,7 +15270,6 @@ mod tests {
     fn checked_mixed_call_rewrite_leaves_unvisited_arguments_cold() {
         let _session = crate::kernel::VerificationSession::enter();
         let source = OldMachineTerm::var(Variable(996_095));
-        let target = OldMachineTerm::constant(1);
         for arity in [2, 64, 256] {
             let mut arguments = vec![PureFunctionArgument::Integer(
                 IntegerTerm::constant(num_bigint::BigInt::from(1) << 512usize).into(),
@@ -15283,9 +15280,8 @@ mod tests {
             );
             let application =
                 SharedPureApplication::intern_fixture("checked_call".into(), arguments);
-            let source_root = crate::kernel::proof::term_rewrite::written_source_root(&source);
-            let target_replacement =
-                crate::kernel::proof::term_rewrite::written_replacement_root(&target);
+            let source_root = crate::kernel::test_terms::int32_variable(996_095);
+            let target_replacement = crate::kernel::test_terms::int32_literal(1);
             let mut rewrite = TermRewrite::for_bits(&source_root, &target_replacement);
             rewrite.enforce_integer_work_limit = true;
             let result =
@@ -15332,14 +15328,11 @@ mod tests {
                     crate::instrumentation::emit(
                         crate::instrumentation::VerificationEvent::TacticStarted(tactic.clone()),
                     );
-                    let source_term = OldMachineTerm::var(source);
-                    let replacement = OldMachineTerm::constant(7);
                     let source_term_root =
-                        crate::kernel::proof::term_rewrite::written_source_root(&source_term);
-                    let replacement_replacement =
-                        crate::kernel::proof::term_rewrite::written_replacement_root(&replacement);
+                        crate::kernel::proof::term_rewrite::machine_variable_root(source);
+                    let replacement_root = crate::kernel::test_terms::int32_literal(7);
                     let mut rewrite =
-                        TermRewrite::for_bits_checked(&source_term_root, &replacement_replacement);
+                        TermRewrite::for_bits_checked(&source_term_root, &replacement_root);
                     let output = rewrite.term(&input);
                     let visits = rewrite.visits;
                     let exhausted = rewrite.integer_work_exhausted;
@@ -15360,23 +15353,21 @@ mod tests {
 
     #[test]
     fn checked_machine_replacement_collection_stops_before_rewrite() {
-        let source = OldMachineTerm::var(Variable(3_025_000));
-        let mut replacement = OldMachineTerm::var(Variable(3_025_001));
+        use crate::kernel::test_terms::{int32_add, int32_literal, int32_variable, stored};
+        let source = int32_variable(3_025_000);
+        let mut replacement = int32_variable(3_025_001);
         for _ in 0..128 {
-            replacement = binary_node!(Int32, Add, replacement, OldMachineTerm::constant(1),);
+            replacement = int32_add(replacement, int32_literal(1));
         }
+        let input = Term::Bitvector32(stored(source.clone()));
         let (output, visits, exhausted) = with_checked_simple_budget(4, || {
-            let source_root = crate::kernel::proof::term_rewrite::written_source_root(&source);
-            let replacement_replacement =
-                crate::kernel::proof::term_rewrite::written_replacement_root(&replacement);
-            let mut rewrite = TermRewrite::for_bits_checked(&source_root, &replacement_replacement);
-            let output = rewrite.term(&Term::Bitvector32(
-                crate::kernel::StoredMachineTerm::from_written_word(
-                    crate::kernel::MachineIntegerType::Int32,
-                    source.clone(),
-                ),
-            ));
-            (output, rewrite.visits, rewrite.integer_work_exhausted)
+            let mut rewrite = TermRewrite::for_bits_checked(&source, &replacement);
+            // Carrier collection is lazy. A bare variable alone needs no capture check.
+            assert!(!rewrite.integer_work_exhausted);
+            rewrite.ensure_replacement_carriers();
+            assert!((1..=5).contains(&rewrite.collector_visits));
+            let exhausted = rewrite.integer_work_exhausted;
+            (rewrite.term(&input), rewrite.visits, exhausted)
         });
         assert!(
             exhausted,
@@ -15394,7 +15385,6 @@ mod tests {
     #[test]
     fn checked_rewrite_stops_before_wide_sibling_payloads() {
         let source = OldMachineTerm::var(Variable(3_020_000));
-        let replacement = OldMachineTerm::constant(7);
         let input = Term::Bitvector32(crate::kernel::StoredMachineTerm::from_written_word(
             crate::kernel::MachineIntegerType::Int32,
             OldMachineTerm::PureFunctionApplication {
@@ -15403,10 +15393,9 @@ mod tests {
             },
         ));
         let (output, visits, exhausted) = with_checked_simple_budget(4, || {
-            let source_root = crate::kernel::proof::term_rewrite::written_source_root(&source);
-            let replacement_replacement =
-                crate::kernel::proof::term_rewrite::written_replacement_root(&replacement);
-            let mut rewrite = TermRewrite::for_bits_checked(&source_root, &replacement_replacement);
+            let source_root = crate::kernel::test_terms::int32_variable(3_020_000);
+            let replacement_root = crate::kernel::test_terms::int32_literal(7);
+            let mut rewrite = TermRewrite::for_bits_checked(&source_root, &replacement_root);
             let output = rewrite.term(&input);
             (output, rewrite.visits, rewrite.integer_work_exhausted)
         });
@@ -15434,10 +15423,8 @@ mod tests {
             binder,
             body,
         );
-        let from = OldMachineTerm::var(binder);
-        let to = OldMachineTerm::constant(7);
-        let from_root = crate::kernel::proof::term_rewrite::written_source_root(&from);
-        let to_replacement = crate::kernel::proof::term_rewrite::written_replacement_root(&to);
+        let from_root = crate::kernel::proof::term_rewrite::machine_variable_root(binder);
+        let to_replacement = crate::kernel::test_terms::int32_literal(7);
         let mut rewrite = TermRewrite::for_bits(&from_root, &to_replacement);
         let output = rewrite.term(&Term::Integer(fold.into()));
         let term_source_0 @ Term::Integer(_) = output else {
@@ -15471,10 +15458,8 @@ mod tests {
             binder,
             body,
         );
-        let from = OldMachineTerm::var(binder);
-        let to = OldMachineTerm::constant(7);
-        let from_root = crate::kernel::proof::term_rewrite::written_source_root(&from);
-        let to_replacement = crate::kernel::proof::term_rewrite::written_replacement_root(&to);
+        let from_root = crate::kernel::proof::term_rewrite::machine_variable_root(binder);
+        let to_replacement = crate::kernel::test_terms::int32_literal(7);
         let mut rewrite = TermRewrite::for_bits(&from_root, &to_replacement);
         let output = rewrite.term(&Term::Integer(fold.into()));
         let term_source_0 @ Term::Integer(_) = output else {
@@ -15510,10 +15495,8 @@ mod tests {
             binder,
             body,
         );
-        let from = OldMachineTerm::var(Variable(996));
-        let to = OldMachineTerm::var(binder);
-        let from_root = crate::kernel::proof::term_rewrite::written_source_root(&from);
-        let to_replacement = crate::kernel::proof::term_rewrite::written_replacement_root(&to);
+        let from_root = crate::kernel::test_terms::int32_variable(996);
+        let to_replacement = crate::kernel::proof::term_rewrite::machine_variable_root(binder);
         let mut rewrite = TermRewrite::for_bits(&from_root, &to_replacement);
         let term_source_0 @ Term::Integer(_) = rewrite.term(&Term::Integer(fold.into())) else {
             unreachable!()
@@ -15699,13 +15682,9 @@ mod tests {
             replacement_item,
             nested,
         );
-        let source_term = OldMachineTerm::var(source);
-        let replacement = OldMachineTerm::var(replacement_item);
-        let source_term_root =
-            crate::kernel::proof::term_rewrite::written_source_root(&source_term);
-        let replacement_replacement =
-            crate::kernel::proof::term_rewrite::written_replacement_root(&replacement);
-        let mut rewrite = TermRewrite::for_bits(&source_term_root, &replacement_replacement);
+        let source_root = machine_variable_root(source);
+        let replacement = machine_variable_root(replacement_item);
+        let mut rewrite = TermRewrite::for_bits(&source_root, &replacement);
         let term_source_0 @ Term::Integer(_) = rewrite.term(&Term::Integer(fold.into())) else {
             unreachable!()
         };
@@ -15726,7 +15705,7 @@ mod tests {
         assert_eq!(*retained_item, nested_item);
         assert!(
             matches!(retained_body.as_ref(), IntegerTerm::Machine(machine)
-            if machine.value() == &replacement)
+            if machine.producer_root().as_ref() == &replacement)
         );
     }
 
@@ -15752,16 +15731,12 @@ mod tests {
             Variable(1_032),
             body,
         );
-        let replacement = OldMachineTerm::IntegerToMachine {
-            value: SharedIntegerTerm::from(IntegerTerm::Variable(accumulator)),
-            destination: crate::kernel::MachineIntegerType::Int32,
-        };
-        let source_term = OldMachineTerm::var(source);
-        let source_term_root =
-            crate::kernel::proof::term_rewrite::written_source_root(&source_term);
-        let replacement_replacement =
-            crate::kernel::proof::term_rewrite::written_replacement_root(&replacement);
-        let mut rewrite = TermRewrite::for_bits(&source_term_root, &replacement_replacement);
+        let replacement = crate::kernel::test_terms::integer_to_machine(
+            MachineIntegerType::Int32,
+            IntegerTerm::Variable(accumulator),
+        );
+        let source_term_root = crate::kernel::proof::term_rewrite::machine_variable_root(source);
+        let mut rewrite = TermRewrite::for_bits(&source_term_root, &replacement);
         let term_source_0 @ Term::Integer(_) = rewrite.term(&Term::Integer(fold.into())) else {
             unreachable!()
         };
@@ -15780,7 +15755,7 @@ mod tests {
         assert!(matches!(integer.as_ref(), IntegerTerm::Variable(variable)
             if *variable == *fresh_accumulator));
         assert!(matches!(machine.as_ref(), IntegerTerm::Machine(machine)
-            if machine.value() == &replacement));
+            if machine.producer_root().as_ref() == &replacement));
     }
 
     #[test]
@@ -15823,16 +15798,12 @@ mod tests {
             Variable(1_054),
             body,
         );
-        let replacement = OldMachineTerm::IntegerToMachine {
-            value: SharedIntegerTerm::from(IntegerTerm::Variable(accumulator)),
-            destination: crate::kernel::MachineIntegerType::Int32,
-        };
-        let source_term = OldMachineTerm::var(source);
-        let source_term_root =
-            crate::kernel::proof::term_rewrite::written_source_root(&source_term);
-        let replacement_replacement =
-            crate::kernel::proof::term_rewrite::written_replacement_root(&replacement);
-        let mut rewrite = TermRewrite::for_bits(&source_term_root, &replacement_replacement);
+        let replacement = crate::kernel::test_terms::integer_to_machine(
+            MachineIntegerType::Int32,
+            IntegerTerm::Variable(accumulator),
+        );
+        let source_term_root = crate::kernel::proof::term_rewrite::machine_variable_root(source);
+        let mut rewrite = TermRewrite::for_bits(&source_term_root, &replacement);
         let body = KernelTermImport::default().integer(&match &fold {
             IntegerTerm::RangeFold { body, .. } => body.clone(),
             _ => unreachable!(),
@@ -16301,64 +16272,68 @@ mod tests {
     #[should_panic(expected = "never read `refusal()`")]
     fn refused_scope_dropped_unread_panics_in_debug_builds() {
         let source_variable = Variable(3_104_000);
-        let source = binary_node!(
-            Int32,
-            Add,
-            OldMachineTerm::var(source_variable),
-            OldMachineTerm::constant(1),
+        let source_root = crate::kernel::test_terms::int32_add(
+            machine_variable_root(source_variable),
+            crate::kernel::test_terms::int32_literal(1),
         );
-        let replacement = OldMachineTerm::var(Variable(3_104_001));
         let fold = IntegerTerm::range_fold(
             crate::kernel::IntegerRangeFoldIndex::Int32 {
-                start: crate::kernel::SharedIntegerRangeEndpoint::intern(OldMachineTerm::constant(
-                    0,
-                )),
-                end: crate::kernel::SharedIntegerRangeEndpoint::intern(OldMachineTerm::constant(1)),
+                start: crate::kernel::SharedIntegerRangeEndpoint::from_shared(
+                    crate::kernel::test_terms::int32_literal(0),
+                )
+                .unwrap(),
+                end: crate::kernel::SharedIntegerRangeEndpoint::from_shared(
+                    crate::kernel::test_terms::int32_literal(1),
+                )
+                .unwrap(),
             },
             IntegerTerm::constant_i64(0),
             Variable(3_104_002),
             source_variable,
-            IntegerTerm::Machine(crate::kernel::SharedMachineIntegerTerm::intern(
-                crate::kernel::MachineIntegerType::Int32,
-                source.clone(),
-            )),
+            IntegerTerm::Machine(
+                crate::kernel::SharedMachineIntegerTerm::from_shared(
+                    MachineIntegerType::Int32,
+                    source_root.clone(),
+                )
+                .unwrap(),
+            ),
         );
-        let source_root = crate::kernel::proof::term_rewrite::written_source_root(&source);
-        let replacement_replacement =
-            crate::kernel::proof::term_rewrite::written_replacement_root(&replacement);
-        let mut rewrite = TermRewrite::for_bits(&source_root, &replacement_replacement);
+        let replacement_root = crate::kernel::test_terms::int32_variable(3_104_001);
+        let mut rewrite = TermRewrite::for_bits(&source_root, &replacement_root);
         let _placeholder = rewrite.term(&Term::Integer(fold.into()));
     }
 
     #[test]
     fn composite_machine_source_is_rejected_under_program_binder() {
         let source_variable = Variable(3_103_000);
-        let source = binary_node!(
-            Int32,
-            Add,
-            OldMachineTerm::var(source_variable),
-            OldMachineTerm::constant(1),
+        let source_root = crate::kernel::test_terms::int32_add(
+            machine_variable_root(source_variable),
+            crate::kernel::test_terms::int32_literal(1),
         );
-        let replacement = OldMachineTerm::var(Variable(3_103_001));
         let fold = IntegerTerm::range_fold(
             crate::kernel::IntegerRangeFoldIndex::Int32 {
-                start: crate::kernel::SharedIntegerRangeEndpoint::intern(OldMachineTerm::constant(
-                    0,
-                )),
-                end: crate::kernel::SharedIntegerRangeEndpoint::intern(OldMachineTerm::constant(1)),
+                start: crate::kernel::SharedIntegerRangeEndpoint::from_shared(
+                    crate::kernel::test_terms::int32_literal(0),
+                )
+                .unwrap(),
+                end: crate::kernel::SharedIntegerRangeEndpoint::from_shared(
+                    crate::kernel::test_terms::int32_literal(1),
+                )
+                .unwrap(),
             },
             IntegerTerm::constant_i64(0),
             Variable(3_103_002),
             source_variable,
-            IntegerTerm::Machine(crate::kernel::SharedMachineIntegerTerm::intern(
-                crate::kernel::MachineIntegerType::Int32,
-                source.clone(),
-            )),
+            IntegerTerm::Machine(
+                crate::kernel::SharedMachineIntegerTerm::from_shared(
+                    MachineIntegerType::Int32,
+                    source_root.clone(),
+                )
+                .unwrap(),
+            ),
         );
-        let source_root = crate::kernel::proof::term_rewrite::written_source_root(&source);
-        let replacement_replacement =
-            crate::kernel::proof::term_rewrite::written_replacement_root(&replacement);
-        let mut rewrite = TermRewrite::for_bits(&source_root, &replacement_replacement);
+        let replacement_root = crate::kernel::test_terms::int32_variable(3_103_001);
+        let mut rewrite = TermRewrite::for_bits(&source_root, &replacement_root);
         let output = rewrite.term(&Term::Integer(fold.into()));
         assert_eq!(rewrite.refusal(), Some(RewriteRefusal::UnsupportedScope));
         assert!(matches!(&(
@@ -16494,8 +16469,8 @@ mod pointer_integer_rewrite_tests {
         for depth in 1..=32 {
             input = Address::loaded_value_at(&point, &input);
             expected = Address::loaded_value_at(&point, &expected);
-            let from_root = crate::kernel::proof::term_rewrite::written_source_root(&from);
-            let to_replacement = crate::kernel::proof::term_rewrite::written_replacement_root(&to);
+            let from_root = crate::kernel::test_terms::int32_variable(996_020);
+            let to_replacement = crate::kernel::test_terms::int32_variable(996_021);
             assert_eq!(
                 TermRewrite::for_bits(&from_root, &to_replacement).pointer(&input),
                 expected,
@@ -16508,15 +16483,15 @@ mod pointer_integer_rewrite_tests {
         );
         let _ = crate::kernel::ProgramPoint::starting_at(&later)
             .symbolic_pointer_version_load(&address(to.clone()), ProgramType::Int32Pointer);
-        let from_root = crate::kernel::proof::term_rewrite::written_source_root(&from);
-        let to_replacement = crate::kernel::proof::term_rewrite::written_replacement_root(&to);
+        let from_root = crate::kernel::test_terms::int32_variable(996_020);
+        let to_replacement = crate::kernel::test_terms::int32_variable(996_021);
         assert_eq!(
             TermRewrite::for_bits(&from_root, &to_replacement).pointer(&input),
             expected
         );
         let value = ProgramValue::pointer(input);
-        let from_root = crate::kernel::proof::term_rewrite::written_source_root(&from);
-        let to_replacement = crate::kernel::proof::term_rewrite::written_replacement_root(&to);
+        let from_root = crate::kernel::test_terms::int32_variable(996_020);
+        let to_replacement = crate::kernel::test_terms::int32_variable(996_021);
         assert_eq!(
             TermRewrite::for_bits(&from_root, &to_replacement).value(&value),
             ProgramValue::pointer(expected),
@@ -16868,19 +16843,14 @@ mod pointer_integer_rewrite_tests {
             &context,
         )
         .unwrap();
-        let from = crate::kernel::spec::program_value_bitvector_term(&word).unwrap();
-        let alias = OldMachineTerm::var(Variable(996_002));
-        let from_root = crate::kernel::proof::term_rewrite::written_source_root(&from);
-        let alias_replacement =
-            crate::kernel::proof::term_rewrite::written_replacement_root(&alias);
-        let rewritten = TermRewrite::for_bits(&from_root, &alias_replacement).value(&word);
+        let (_, from) = word.numeric_value().written_integer_root().unwrap();
+        let alias = crate::kernel::test_terms::int32_variable(996_002);
+        let rewritten = TermRewrite::for_bits(from, &alias).value(&word);
         let ProgramValue::PointerInteger(record) = &rewritten else {
             panic!("complete word")
         };
         assert_eq!(*record.pointer, pointer);
-        let alias_value =
-            crate::kernel::wrap_exact_machine_value(MachineIntegerType::UInt64, alias.clone())
-                .expect("written UInt64 alias");
+        let alias_value = crate::kernel::test_terms::uint64_variable_value(996_002);
         assert_eq!(*record.numeric, alias_value);
         let back = crate::kernel::eval::cast_program_value_to_type(
             rewritten,
@@ -16891,10 +16861,8 @@ mod pointer_integer_rewrite_tests {
         )
         .unwrap();
         assert_eq!(back, ProgramValue::Pointer(pointer));
-        let alias_root = crate::kernel::proof::term_rewrite::written_source_root(&alias);
-        let from_replacement = crate::kernel::proof::term_rewrite::written_replacement_root(&from);
         assert!(matches!(
-            TermRewrite::for_bits(&alias_root, &from_replacement).value(&alias_value),
+            TermRewrite::for_bits(&alias, from).value(&alias_value),
             ProgramValue::UInt64(_)
         ));
     }
@@ -17120,18 +17088,15 @@ mod comparison_read_batch_tests {
             (MachineIntegerType::Int64, LoadKind::Bits64),
             (MachineIntegerType::UInt64, LoadKind::Bits64),
         ] {
-            let read = crate::kernel::OldMachineTerm::read_named(
-                ProgramPoint::at(&memory),
-                Address::symbolic(Variable(401_020)),
+            let point = ProgramPoint::at(&memory);
+            let address = Address::symbolic(Variable(401_020));
+            let read = crate::kernel::test_terms::machine_read(
+                format,
+                point.clone(),
+                address.clone(),
                 kind,
             );
-            let literal = |bits| {
-                OldMachineTerm::machine_constant(
-                    crate::kernel::MachineIntegerConstant::from_bits(format.format(), bits)
-                        .unwrap(),
-                )
-            };
-            let three = literal(3);
+            let three = machine_literal(format, 3);
             for (relation, rhs, expected) in [
                 (CompareRelation::Equal, 3, true),
                 (CompareRelation::Equal, 4, false),
@@ -17143,8 +17108,10 @@ mod comparison_read_batch_tests {
                         format,
                         relation,
                         [
-                            crate::kernel::MachineOperandView::Old(&read),
-                            crate::kernel::MachineOperandView::Old(&literal(rhs)),
+                            crate::kernel::MachineOperandView::Shared(&read),
+                            crate::kernel::MachineOperandView::Shared(&machine_literal(
+                                format, rhs,
+                            )),
                         ],
                     ),
                     true,
@@ -17152,7 +17119,10 @@ mod comparison_read_batch_tests {
                 assert_eq!(
                     TermRewrite::comparison_read_batch(
                         &input,
-                        [(source(&read), stored(machine_literal(format, 3)))]
+                        [(
+                            ComparisonReadSource::read_at(point.clone(), &address, kind),
+                            stored(three.clone())
+                        )]
                     ),
                     Some(Proposition::condition_is(
                         crate::kernel::StoredConditionTerm::constant(expected),
@@ -17160,10 +17130,7 @@ mod comparison_read_batch_tests {
                     )),
                 );
                 // Ordinary rewriting retains the machine comparison syntax.
-                let read_root = crate::kernel::proof::term_rewrite::written_source_root(&read);
-                let three_replacement =
-                    crate::kernel::proof::term_rewrite::written_replacement_root(&three);
-                let mut structural = TermRewrite::for_bits(&read_root, &three_replacement);
+                let mut structural = TermRewrite::for_bits(&read, &three);
                 let result = structural.proposition(&input);
                 assert!(structural.refusal().is_none());
                 assert!(

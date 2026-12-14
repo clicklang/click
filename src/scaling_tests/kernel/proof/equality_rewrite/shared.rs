@@ -1,3 +1,5 @@
+use crate::kernel::proof::term_rewrite::TermRewrite;
+
 #[test]
 fn exact_rewrite_keeps_cold_and_growing_shared_goals() {
     for ty in [T::Int32, T::UInt64] {
@@ -101,13 +103,14 @@ fn opaque_replacement_rewrites_keep_cold_dags_shared() {
             let mut samples = Vec::new();
             for size in [16, 64, 256] {
                 let _session = VerificationSession::enter();
-                let x = OldMachineTerm::var(Variable(1006500));
-                let to = OldMachineTerm::If {
-                    condition: crate::kernel::StoredConditionTerm::variable(Variable(1006501)),
-                    then_term: x.clone().into(),
-                    else_term: OldMachineTerm::var(Variable(1006502)).into(),
-                };
-                let mut root = imported(ty, &x);
+                let source = crate::kernel::test_terms::int32_variable(1006500);
+                let condition = crate::kernel::StoredConditionTerm::variable(Variable(1006501));
+                let to = crate::kernel::test_terms::machine_if(
+                    &condition,
+                    source.clone(),
+                    crate::kernel::test_terms::int32_variable(1006502),
+                );
+                let mut root = crate::kernel::test_terms::machine_variable(ty, Variable(1006500));
                 for _ in 0..size {
                     root = KernelTerm::machine_binary_shared(ty, O::Add, [root.clone(), root]);
                 }
@@ -117,22 +120,15 @@ fn opaque_replacement_rewrites_keep_cold_dags_shared() {
                 let exports = KernelTermExport::machine_export_count();
                 let (mut result, work) = crate::instrumentation::measure_deterministic_work(|| {
                     if exact {
-                        let x_root = crate::kernel::proof::term_rewrite::written_source_root(&x);
-                        let to_replacement =
-                            crate::kernel::proof::term_rewrite::written_replacement_root(&to);
-                        rewrite(&root, &x_root, &to_replacement, |leaf, format| {
-                            super::super::super::rewrite_term_at(leaf, format, &x, &to)
-                        })
+                        rewrite(
+                            &root,
+                            &source,
+                            &to,
+                            super::super::super::written_leaf_rewrite(&source, &to),
+                        )
                         .unwrap()
                     } else {
-                        let x_root = crate::kernel::proof::term_rewrite::written_source_root(&x);
-                        let to_replacement =
-                            crate::kernel::proof::term_rewrite::written_replacement_root(&to);
-                        let mut rewrite =
-                            crate::kernel::proof::term_rewrite::TermRewrite::for_bits_checked(
-                                &x_root,
-                                &to_replacement,
-                            );
+                        let mut rewrite = TermRewrite::for_bits_checked(&source, &to);
                         let IntegerTerm::Machine(value) = rewrite.integer(&input) else {
                             panic!("observation")
                         };
@@ -148,7 +144,7 @@ fn opaque_replacement_rewrites_keep_cold_dags_shared() {
                     assert_eq!(arguments[0], arguments[1]);
                     result = arguments[0].clone();
                 }
-                assert_eq!(KernelTermExport::machine(&result).unwrap(), to);
+                assert_eq!(result, to.with_machine_observation_type(ty));
                 samples.push(work);
             }
             for pair in samples.windows(2) {
@@ -166,19 +162,21 @@ fn opaque_sources_match_growing_sources_and_shared_goals_linearly() {
             for size in [16, 64, 256] {
                 let _session = VerificationSession::enter();
                 let ty = T::Int32;
-                let leaf = OldMachineTerm::If {
-                    condition: crate::kernel::StoredConditionTerm::variable(Variable(1006700)),
-                    then_term: OldMachineTerm::var(Variable(1006701)).into(),
-                    else_term: OldMachineTerm::var(Variable(1006702)).into(),
-                };
+                let leaf = crate::kernel::test_terms::machine_if(
+                    &crate::kernel::StoredConditionTerm::variable(Variable(1006700)),
+                    crate::kernel::test_terms::int32_variable(1006701),
+                    crate::kernel::test_terms::int32_variable(1006702),
+                );
                 let mut source = leaf.clone();
                 for n in 0..size {
-                    source =
-                        OldMachineTerm::add(source, OldMachineTerm::var(Variable(1006800 + n)));
+                    source = crate::kernel::test_terms::int32_add(
+                        source,
+                        crate::kernel::test_terms::int32_variable(1006800 + n),
+                    );
                 }
-                let mut root = retained(ty, if hit { &source } else { &leaf });
-                let to = OldMachineTerm::var(Variable(1006703));
-                let mut expected = if hit { imported(ty, &to) } else { root.clone() };
+                let mut root = if hit { source.clone() } else { leaf };
+                let to = crate::kernel::test_terms::int32_variable(1006703);
+                let mut expected = if hit { to.clone() } else { root.clone() };
                 for _ in 0..size {
                     root = KernelTerm::machine_binary_shared(ty, O::Add, [root.clone(), root]);
                     expected =
@@ -190,24 +188,15 @@ fn opaque_sources_match_growing_sources_and_shared_goals_linearly() {
                 let exports = KernelTermExport::machine_export_count();
                 let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
                     if exact {
-                        let source_root =
-                            crate::kernel::proof::term_rewrite::written_source_root(&source);
-                        let to_replacement =
-                            crate::kernel::proof::term_rewrite::written_replacement_root(&to);
-                        rewrite(&root, &source_root, &to_replacement, |leaf, format| {
-                            super::super::super::rewrite_term_at(leaf, format, &source, &to)
-                        })
+                        rewrite(
+                            &root,
+                            &source,
+                            &to,
+                            super::super::super::written_leaf_rewrite(&source, &to),
+                        )
                         .unwrap()
                     } else {
-                        let source_root =
-                            crate::kernel::proof::term_rewrite::written_source_root(&source);
-                        let to_replacement =
-                            crate::kernel::proof::term_rewrite::written_replacement_root(&to);
-                        let mut rewrite =
-                            crate::kernel::proof::term_rewrite::TermRewrite::for_bits_checked(
-                                &source_root,
-                                &to_replacement,
-                            );
+                        let mut rewrite = TermRewrite::for_bits_checked(&source, &to);
                         let IntegerTerm::Machine(value) = rewrite.integer(&input) else {
                             panic!("observation")
                         };

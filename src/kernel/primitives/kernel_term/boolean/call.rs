@@ -328,7 +328,7 @@ mod tests {
         let mapped = crate::kernel::reasoning::substitute_bitvector_variable_in_common_condition(
             &root,
             variable,
-            &crate::kernel::proof::term_rewrite::written_replacement_root(&seven),
+            &crate::kernel::test_terms::uint32_literal(7),
         )
         .unwrap();
         let KernelTermNode::Call { arguments, .. } = mapped.node() else {

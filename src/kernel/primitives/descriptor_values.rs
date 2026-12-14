@@ -4557,16 +4557,16 @@ mod protocol_value_tests {
             assert_eq!(actual, expected);
             assert!(actual.contains(&variable));
         }
-        let replacement = OldMachineTerm::var(Variable(10993714));
+        let replacement = crate::kernel::test_terms::int32_variable(10993714);
         let expected = crate::kernel::reasoning::substitute_bitvector_variable_in_proposition(
             &native,
             variable,
-            &crate::kernel::proof::term_rewrite::written_replacement_root(&replacement),
+            &replacement,
         );
         let actual = crate::kernel::reasoning::substitute_bitvector_variable_in_proposition(
             &shared,
             variable,
-            &crate::kernel::proof::term_rewrite::written_replacement_root(&replacement),
+            &replacement,
         );
         let Proposition::ConditionIs(stored, _) = &actual else {
             unreachable!();
