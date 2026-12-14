@@ -2333,6 +2333,23 @@ impl SharedMachineIntegerTerm {
         self.shared_operand()
     }
 
+    /// The observation's producer, including the selected point of a read.
+    /// Only a written slot needs to build a root before traversal.
+    pub(in crate::kernel) fn producer_root(&self) -> std::borrow::Cow<'_, KernelTerm> {
+        use std::borrow::Cow;
+        match &self.0.operand {
+            MachineIntegerOperand::Written(slot)
+            | MachineIntegerOperand::ExactWritten { value: slot, .. } => {
+                Cow::Owned(slot.opened(self.ty()))
+            }
+            MachineIntegerOperand::Shared { .. }
+            | MachineIntegerOperand::ExactShared { .. }
+            | MachineIntegerOperand::Selected { .. } => {
+                Cow::Borrowed(self.written_root().expect("retained machine producer"))
+            }
+        }
+    }
+
     /// The root that carries this value's identity; a differently spelled
     /// producer of the same value (`ExactShared`) answers with the root its
     /// identity stores.

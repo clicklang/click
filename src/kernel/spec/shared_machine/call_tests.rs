@@ -829,19 +829,16 @@ fn boolean_composition_producers_preserve_casts_and_comparison_rules() {
     let combined = SpecValue::conditional(&guard, &left, &right, true)
         .unwrap()
         .unwrap();
-    assert!(matches!(
-        combined.shared().unwrap().node(),
-        KernelTermNode::If { .. }
-    ));
-    assert_eq!(
-        combined.clone().into_native(),
-        conditional_spec_value(
-            &guard,
-            left.clone().into_native(),
-            right.clone().into_native()
-        )
-        .unwrap()
-    );
+    let expected = KernelTerm::boolean_if_raw([
+        KernelTerm::variable(KernelType::Bool, Variable(999442)),
+        right_condition.kernel_operand(),
+        condition.kernel_operand(),
+    ]);
+    assert_eq!(combined.shared(), Some(&expected));
+    let ProgramValue::Bool(result) = combined.clone().into_native() else {
+        panic!("Boolean conditional")
+    };
+    assert_eq!(result.truth(), expected);
     for target in FORMATS
         .into_iter()
         .chain([MachineIntegerType::Int128, MachineIntegerType::UInt128])

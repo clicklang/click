@@ -3,8 +3,6 @@
 //! checked at their full width.
 use super::{OldMachineTerm as B, StoredConditionTerm};
 use crate::kernel::MachineBinaryOp;
-#[cfg(test)]
-use crate::kernel::binary_node;
 use crate::kernel::binary_term;
 use crate::kernel::{CompareRelation, MachineIntegerType};
 use crate::kernel::{MachineCastSpelling, cast_term};
@@ -286,8 +284,11 @@ impl B {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kernel::Variable;
     use crate::kernel::proof::term_rewrite::TermRewrite;
+    use crate::kernel::test_terms::{
+        binary, conditions, int32_literal, int32_var, legacy_cast, uint64_literal, uint64_var,
+    };
+    use crate::kernel::{KernelTerm, Variable};
     use std::collections::HashMap;
 
     #[test]
@@ -375,17 +376,38 @@ mod tests {
 
     #[test]
     fn quotient_and_remainder_bounds_need_every_signed_range_guard() {
-        let n = B::var(Variable(100));
-        let d = B::var(Variable(101));
+        let _session = crate::kernel::VerificationSession::enter();
+        let n = int32_var(Variable(100));
+        let d = int32_var(Variable(101));
         for result in [
-            binary_node!(Int32, Divide, n.clone(), d.clone()),
-            binary_node!(UInt32, Divide, n.clone(), d.clone()),
-            binary_node!(Int32, Remainder, n.clone(), d.clone()),
-            binary_node!(UInt32, Remainder, n.clone(), d.clone()),
+            binary(
+                MachineIntegerType::Int32,
+                MachineBinaryOp::Divide,
+                n.clone(),
+                d.clone(),
+            ),
+            binary(
+                MachineIntegerType::UInt32,
+                MachineBinaryOp::Divide,
+                n.clone(),
+                d.clone(),
+            ),
+            binary(
+                MachineIntegerType::Int32,
+                MachineBinaryOp::Remainder,
+                n.clone(),
+                d.clone(),
+            ),
+            binary(
+                MachineIntegerType::UInt32,
+                MachineBinaryOp::Remainder,
+                n.clone(),
+                d.clone(),
+            ),
         ] {
             for goal in [
-                StoredConditionTerm::signed_less_equal(B::constant(0), result.clone()),
-                StoredConditionTerm::signed_less_equal(result, B::constant(65535)),
+                conditions::signed_less_equal(int32_literal(0), result.clone()),
+                conditions::signed_less_equal(result, int32_literal(65535)),
             ] {
                 let guards = goal
                     .producer_view()
@@ -423,82 +445,95 @@ mod tests {
         }
     }
 
+    fn rewrite_remainder(
+        input: &KernelTerm,
+        facts: &HashMap<StoredConditionTerm, bool>,
+    ) -> KernelTerm {
+        let premises = HashMap::new();
+        let mut rewrite = TermRewrite::for_decided_guards(&premises, facts);
+        let output = rewrite
+            .shared_machine_operand(input)
+            .expect("remainder rewrite");
+        assert_eq!(rewrite.refusal(), None);
+        output
+    }
+
     #[test]
     fn remainder_rewrites_require_nonnegative_and_full_width_guards() {
-        let n = B::var(Variable(100));
-        let d = B::constant(4);
-        let input = B::remainder(B::subtract(n.clone(), d.clone()), d.clone());
-        let guard = StoredConditionTerm::signed_less_equal(d.clone(), n.clone());
+        use MachineBinaryOp::{Remainder, Subtract};
+        use MachineIntegerType::{Int32, UInt64};
+        let _session = crate::kernel::VerificationSession::enter();
+        let n = int32_var(Variable(100));
+        let d = int32_literal(4);
+        let input = binary(
+            Int32,
+            Remainder,
+            binary(Int32, Subtract, n.clone(), d.clone()),
+            d.clone(),
+        );
+        let guard = conditions::signed_less_equal(d.clone(), n.clone());
+        let exports = crate::kernel::KernelTermExport::machine_export_count();
+        assert_eq!(rewrite_remainder(&input, &HashMap::new()), input);
         assert_eq!(
-            TermRewrite::for_decided_guards(&HashMap::new(), &HashMap::new()).bits(&input),
+            rewrite_remainder(&input, &HashMap::from([(guard.clone(), false)])),
             input
         );
         assert_eq!(
-            TermRewrite::for_decided_guards(
-                &HashMap::new(),
-                &HashMap::from([(guard.clone(), false)])
-            )
-            .bits(&input),
-            input
-        );
-        assert_eq!(
-            TermRewrite::for_decided_guards(&HashMap::new(), &HashMap::from([(guard, true)]))
-                .bits(&input),
-            B::remainder(n.clone(), d)
+            rewrite_remainder(&input, &HashMap::from([(guard, true)])),
+            binary(Int32, Remainder, n.clone(), d)
         );
 
-        let wide_d = B::uint64_constant(4);
-        let complete = B::uint32_from_64(B::uint64_subtract(
-            n.clone(),
-            B::uint64_remainder(n.clone(), wide_d),
-        ));
-        let input = B::remainder(complete, B::constant(4));
-        let guard =
-            StoredConditionTerm::uint64_less_equal(n.clone(), B::uint64_constant(i32::MAX as u64));
-        assert_eq!(
-            TermRewrite::for_decided_guards(&HashMap::new(), &HashMap::new()).bits(&input),
-            input
+        let wide = uint64_var(Variable(100));
+        let tail = binary(UInt64, Remainder, wide.clone(), uint64_literal(4));
+        let complete = legacy_cast(
+            MachineCastSpelling::UInt32From64,
+            binary(UInt64, Subtract, wide.clone(), tail),
         );
+        let input = binary(Int32, Remainder, complete, int32_literal(4));
+        let guard = conditions::uint64_less_equal(wide, uint64_literal(i32::MAX as u64));
+        assert_eq!(rewrite_remainder(&input, &HashMap::new()), input);
         assert_eq!(
-            TermRewrite::for_decided_guards(&HashMap::new(), &HashMap::from([(guard, true)]))
-                .bits(&input),
-            B::constant(0)
+            rewrite_remainder(&input, &HashMap::from([(guard, true)])),
+            int32_literal(0)
         );
 
         for divisor in [0u32, u32::MAX] {
-            let input = B::remainder(
-                B::subtract(n.clone(), B::constant(divisor)),
-                B::constant(divisor),
+            let d = int32_literal(divisor);
+            let input = binary(
+                Int32,
+                Remainder,
+                binary(Int32, Subtract, n.clone(), d.clone()),
+                d,
             );
-            assert_eq!(
-                TermRewrite::for_decided_guards(&HashMap::new(), &HashMap::new()).bits(&input),
-                input
-            );
+            assert_eq!(rewrite_remainder(&input, &HashMap::new()), input);
         }
+        assert_eq!(
+            crate::kernel::KernelTermExport::machine_export_count(),
+            exports
+        );
     }
 
     #[test]
     fn remainder_small_dividend_needs_both_signed_bounds() {
-        let n = B::var(Variable(100));
-        let input = B::remainder(n.clone(), B::constant(4));
-        let lower = StoredConditionTerm::signed_less_equal(B::constant(0), n.clone());
-        let upper = StoredConditionTerm::signed_less_than(n.clone(), B::constant(4));
+        let _session = crate::kernel::VerificationSession::enter();
+        let n = int32_var(Variable(100));
+        let input = binary(
+            MachineIntegerType::Int32,
+            MachineBinaryOp::Remainder,
+            n.clone(),
+            int32_literal(4),
+        );
+        let lower = conditions::signed_less_equal(int32_literal(0), n.clone());
+        let upper = conditions::signed_less_than(n.clone(), int32_literal(4));
         for facts in [
             HashMap::new(),
             HashMap::from([(lower.clone(), true)]),
             HashMap::from([(upper.clone(), true)]),
         ] {
-            assert_eq!(
-                TermRewrite::for_decided_guards(&HashMap::new(), &facts).bits(&input),
-                input
-            );
+            assert_eq!(rewrite_remainder(&input, &facts), input);
         }
         assert_eq!(
-            TermRewrite::for_decided_guards(
-                &HashMap::new(),
-                &HashMap::from([(lower, true), (upper, true)])
-            )
-            .bits(&input),
+            rewrite_remainder(&input, &HashMap::from([(lower, true), (upper, true)])),
             n
         );
     }

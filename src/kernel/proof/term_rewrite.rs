@@ -6689,85 +6689,42 @@ impl<'a> TermRewrite<'a> {
         &mut self,
         value: &SharedMachineIntegerTerm,
     ) -> Result<IntegerTerm, IntegerTerm> {
-        // Every rewrite mode retains the shared arithmetic traversal;
-        // conditional reductions consult only their selected guards.
-        // An observation retained only in its written form is
-        // imported, so it takes the same traversal.
-        let imported = value
-            .shared_operand()
-            .is_none()
-            .then(|| KernelTermImport::default().machine(value.ty(), value.value()));
-        if let Some(root) = value.shared_operand().or(imported.as_ref())
-            && let Some(result) = self.shared_machine_operand(root)
-        {
-            let changed = result != *root;
-            if imported.is_some() && !changed {
-                // An untouched written observation keeps its handle.
-                return Ok(IntegerTerm::Machine(value.clone()));
+        let root = value.producer_root();
+        let Some(result) = self.shared_machine_operand(&root) else {
+            if self.refusal_status().is_none() {
+                self.unsupported_integer_scope = true;
             }
-            let operand = MachineOperandView::Shared(&result);
-            // A substituted carrier need not admit the observation's
-            // numeric reading (for example a full-width unsigned
-            // literal in a signed conversion). Preserve that typed
-            // machine observation, as the native path below does.
-            let result = if self.integer_exact.is_some() {
-                IntegerTerm::Machine(operand.retain(value.ty()))
-            } else {
-                operand
-                    .observe(value.ty())
-                    .unwrap_or_else(|| IntegerTerm::Machine(operand.retain(value.ty())))
-            };
-            // A changed observation must use the same numeric opaque
-            // keys as freshly lowered syntax. A no-op keeps its exact
-            // retained handle, including producer metadata.
-            let result = match result {
-                IntegerTerm::Machine(machine) if changed => {
-                    if let Some(root) = machine.shared_operand() {
-                        IntegerTerm::Machine(
-                            SharedMachineIntegerTerm::observe_shared(machine.ty(), root.clone())
-                                .expect("rewritten machine observation"),
-                        )
-                    } else {
-                        IntegerTerm::Machine(machine)
-                    }
-                }
-                result => result,
-            };
-            return Ok(result);
-        }
-        if self.refusal().is_some() {
             return Err(IntegerTerm::constant_i64(0));
+        };
+        let changed = result != *root;
+        if !changed && value.shared_operand().is_none() {
+            // An untouched written observation keeps its handle.
+            return Ok(IntegerTerm::Machine(value.clone()));
         }
-        let bits = self.bits(value.value());
-        if self.checked_work_exhausted() {
-            return Err(IntegerTerm::constant_i64(0));
-        }
-        // The mathematical observation of a machine *constant* is that
-        // constant: `from_machine` folds it and keeps the carrier
-        // whenever the bits are still symbolic. Without this, a rewrite
-        // that resolves the observed machine term to a literal leaves
-        // `to_integer(1)` beside the `1` a reader wrote, and the two
-        // are the same Integer. This folds one already-decided
-        // observation, never a symbolic expression.
-        Ok(if self.integer_exact.is_some() {
-            // Preserve the observation's carrier and cast syntax even
-            // when an explicit Integer payload was substituted.
-            IntegerTerm::Machine(crate::kernel::SharedMachineIntegerTerm::intern(
-                value.ty(),
-                bits,
-            ))
+        let operand = MachineOperandView::Shared(&result);
+        // A substituted carrier need not admit the observation's numeric
+        // reading (for example a full-width unsigned literal in a signed
+        // conversion). Keep that typed observation. An exact substitution
+        // also preserves its carrier and cast syntax.
+        let observed = if self.integer_exact.is_some() {
+            IntegerTerm::Machine(operand.retain(value.ty()))
         } else {
-            IntegerTerm::from_machine(
-                value.ty(),
-                crate::kernel::MachineOperandView::Old(&bits.clone()),
-            )
-            .unwrap_or_else(|| {
-                IntegerTerm::Machine(crate::kernel::SharedMachineIntegerTerm::intern(
-                    value.ty(),
-                    bits,
-                ))
-            })
-        })
+            operand
+                .observe(value.ty())
+                .unwrap_or_else(|| IntegerTerm::Machine(operand.retain(value.ty())))
+        };
+        // A changed observation must use the numeric opaque keys of
+        // freshly lowered syntax. A no-op keeps its exact producer.
+        if changed
+            && let IntegerTerm::Machine(machine) = &observed
+            && let Some(root) = machine.shared_operand()
+        {
+            return Ok(IntegerTerm::Machine(
+                SharedMachineIntegerTerm::observe_shared(machine.ty(), root.clone())
+                    .expect("rewritten machine observation"),
+            ));
+        }
+        Ok(observed)
     }
 
     /// An opaque Integer application's rewrite, shared by the native and
@@ -8489,12 +8446,11 @@ impl<'a> TermRewrite<'a> {
             })
     }
 
-    fn cited_machine_comparison_value(
-        &self,
-        format: MachineIntegerType,
-        relation: CompareRelation,
-        operands: [MachineOperandView<'_>; 2],
-    ) -> Option<bool> {
+    fn cited_machine_comparison_value(&self, view: BooleanOperandView<'_>) -> Option<bool> {
+        if self.machine_citations.is_none() && self.cited_conditions.is_none() {
+            return None;
+        }
+        let (format, relation, operands) = view.comparison()?;
         self.machine_citations
             .and_then(|citations| {
                 let [left, right] = operands;
@@ -8670,7 +8626,7 @@ impl<'a> TermRewrite<'a> {
     ) -> StoredConditionTerm {
         let view = field.producer_view();
         if self.comparison_reads.is_some()
-            && let Some((format, relation, operands)) = view.comparison()
+            && let Some((format, relation, operands)) = view.comparison_roots()
         {
             // The read batch reserves sources before this visit and has no
             // proof premises or exact-condition replacements to apply.
@@ -8718,15 +8674,10 @@ impl<'a> TermRewrite<'a> {
         field: &StoredConditionTerm,
     ) -> Option<StoredConditionTerm> {
         let view = field.producer_view();
-        let (format, relation, operands) = view.comparison()?;
-        let plain_without_binders = matches!(
-            operands,
-            [
-                MachineOperandView::Shared(left),
-                MachineOperandView::Shared(right),
-            ] if left.is_plain_machine_without_binders()
-                && right.is_plain_machine_without_binders()
-        );
+        let (format, relation, operands) = view.comparison_roots()?;
+        let plain_without_binders = operands
+            .into_iter()
+            .all(KernelTerm::is_plain_machine_without_binders);
         if plain_without_binders && self.is_pure_integer_exact_rewrite() {
             return Some(field.clone());
         }
@@ -8746,7 +8697,7 @@ impl<'a> TermRewrite<'a> {
         if let Some(value) = self
             .logical_conditions
             .and_then(|conditions| conditions.get(field).copied())
-            .or_else(|| self.cited_machine_comparison_value(format, relation, operands))
+            .or_else(|| self.cited_machine_comparison_value(view))
         {
             return Some(StoredConditionTerm::constant(value));
         }
@@ -8763,73 +8714,16 @@ impl<'a> TermRewrite<'a> {
         &mut self,
         format: MachineIntegerType,
         relation: CompareRelation,
-        operands: [MachineOperandView<'_>; 2],
+        roots: [&KernelTerm; 2],
     ) -> StoredConditionTerm {
-        if let Some(roots) = self.retained_comparison_rewrite_roots(format, operands) {
-            return self.rewrite_retained_machine_comparison(format, relation, roots);
-        }
-        // A stored old-tree operand enters the shared walker as its
-        // structural root.
-        // TODO(M5-delete): X — comparison operands are always roots.
-        if operands
-            .iter()
-            .any(|operand| matches!(operand, MachineOperandView::Old(_)))
-        {
-            let imported = operands.map(|operand| match operand {
-                MachineOperandView::Shared(root) => root.clone(),
-                MachineOperandView::Old(written) => {
-                    KernelTermImport::default().machine(format, written)
-                }
-            });
-            if let Some(roots) = self.retained_comparison_rewrite_roots(
-                format,
-                [&imported[0], &imported[1]].map(MachineOperandView::Shared),
-            ) {
-                return self.rewrite_retained_machine_comparison(format, relation, roots);
-            }
-        }
-        let [left, right] = operands.map(MachineOperandView::written_predicate_operand);
-        self.rewrite_machine_comparison(format, relation, [&left, &right])
-    }
-
-    fn retained_comparison_rewrite_roots<'term>(
-        &self,
-        format: MachineIntegerType,
-        operands: [MachineOperandView<'term>; 2],
-    ) -> Option<[(&'term KernelTerm, bool); 2]> {
-        let [
-            MachineOperandView::Shared(left),
-            MachineOperandView::Shared(right),
-        ] = operands
-        else {
-            return None;
-        };
-        let roots = [left, right];
-        if roots.iter().any(|root| !root.is_shared_machine_operand()) {
-            return None;
-        }
-        if !roots
-            .iter()
-            .any(|root| matches!(root.node(), KernelTermNode::Match(_)))
-        {
-            // Without a Match the native path's only mode is the 32-bit
-            // literal word, which the shared walker applies itself, so these
-            // roots need no native operand. The walker folds arithmetic,
-            // selects a choice's arm and rewrites calls, casts and folds as
-            // the native rewrite does.
-            return Some([(left, false), (right, false)]);
-        }
-        // A simple int32 match keeps its written form while matches are
-        // preserved; every other match is rewritten, and reduced unless a
-        // rename suspends match reduction
-        // (`rewrite_retained_match_value_in`).
-        let preserve = if format == MachineIntegerType::Int32 && self.preserves_algebraic_matches()
-        {
-            roots.map(Self::preserve_simple_machine_match)
-        } else {
-            [false; 2]
-        };
-        Some([(left, preserve[0]), (right, preserve[1])])
+        // While a rename suspends match reduction, a simple int32 match
+        // keeps its exact arms. Other roots follow the ordinary walker.
+        let preserve = format == MachineIntegerType::Int32 && self.preserves_algebraic_matches();
+        self.rewrite_retained_machine_comparison(
+            format,
+            relation,
+            roots.map(|root| (root, preserve && Self::preserve_simple_machine_match(root))),
+        )
     }
 
     /// A match whose arms each give a 32-bit literal or an `int32` binding of
@@ -9055,21 +8949,6 @@ impl<'a> TermRewrite<'a> {
             }
         })
         .unwrap_or_else(|| v.clone())
-    }
-
-    fn rewrite_machine_comparison(
-        &mut self,
-        format: MachineIntegerType,
-        relation: CompareRelation,
-        [left, right]: [&OldMachineTerm; 2],
-    ) -> StoredConditionTerm {
-        let (left, right) = (self.bits(left), self.bits(right));
-        if format == MachineIntegerType::Int64 && relation == CompareRelation::Equal {
-            return self.finish_int64_equality([&left, &right].map(MachineOperandView::Old));
-        }
-        self.finish_condition(super::equality_rewrite::rebuild_machine_comparison(
-            format, relation, left, right,
-        ))
     }
 
     fn finish_int64_equality(
@@ -9631,17 +9510,19 @@ impl<'a> TermRewrite<'a> {
         &mut self,
         endpoint: &SharedIntegerRangeEndpoint,
     ) -> SharedIntegerRangeEndpoint {
-        if let Some(root) = endpoint.machine_operand().shared_operand()
-            && let Some(rewritten) = self.shared_machine_operand(root)
-        {
-            return endpoint
-                .with_shared_operand(rewritten)
-                .expect("range endpoint carrier");
-        }
-        if self.checked_work_exhausted() {
+        let root = endpoint.machine_operand().producer_root();
+        let Some(rewritten) = self.shared_machine_operand(&root) else {
+            if self.refusal_status().is_none() {
+                self.unsupported_integer_scope = true;
+            }
+            return endpoint.clone();
+        };
+        if rewritten == *root {
             return endpoint.clone();
         }
-        SharedIntegerRangeEndpoint::intern(self.bits(endpoint.value()))
+        endpoint
+            .with_shared_operand(rewritten)
+            .expect("range endpoint carrier")
     }
 
     fn matches_written_word_call_source(
@@ -15539,31 +15420,27 @@ mod tests {
             let _session = VerificationSession::enter();
             let source = Variable(989901);
             let item = Variable(989902);
-            let source_term = OldMachineTerm::var(source);
-            let replacement = OldMachineTerm::var(item);
             let format = if unsigned {
                 MachineIntegerType::UInt64
             } else {
                 MachineIntegerType::Int32
             };
-            let sum = |value: OldMachineTerm| {
-                OldMachineTerm::written_binary(
+            let variable =
+                |name| KernelTerm::variable(KernelType::Program(format.program_type()), name);
+            // Both range kinds keep Int32 endpoint carriers. The UInt64
+            // producer still performs its addition at its own width.
+            let sum = |name| {
+                KernelTerm::machine_binary_shared_as(
+                    MachineIntegerType::Int32,
                     format,
                     MachineBinaryOp::Add,
-                    value,
-                    if unsigned {
-                        OldMachineTerm::uint64_constant(1)
-                    } else {
-                        OldMachineTerm::constant(1)
-                    },
+                    [
+                        variable(name),
+                        KernelTerm::written_machine_literal(format, 1),
+                    ],
                 )
             };
-            let root = KernelTermImport::default()
-                .machine_arithmetic(MachineIntegerType::Int32, &sum(source_term.clone()))
-                .unwrap();
-            let endpoint = SharedIntegerRangeEndpoint::intern(OldMachineTerm::constant(0))
-                .with_shared_operand(root)
-                .unwrap();
+            let endpoint = SharedIntegerRangeEndpoint::from_shared(sum(source)).unwrap();
             let index = if unsigned {
                 IntegerRangeFoldIndex::UInt64 {
                     start: endpoint.clone(),
@@ -15575,10 +15452,9 @@ mod tests {
                     end: endpoint,
                 }
             };
-            let body = IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
-                format,
-                OldMachineTerm::var(item),
-            ));
+            let body = IntegerTerm::Machine(
+                SharedMachineIntegerTerm::from_shared(format, variable(item)).unwrap(),
+            );
             let fold = IntegerTerm::range_fold(
                 index,
                 IntegerTerm::constant_i64(0),
@@ -15587,12 +15463,9 @@ mod tests {
                 body,
             );
             let exports = KernelTermExport::machine_export_count();
-            let source_term_root =
-                crate::kernel::proof::term_rewrite::written_source_root(&source_term);
-            let replacement_replacement =
-                crate::kernel::proof::term_rewrite::written_replacement_root(&replacement);
-            let mut rewrite =
-                TermRewrite::for_bits_checked(&source_term_root, &replacement_replacement);
+            let source_root = KernelTerm::variable(KernelType::Program(ProgramType::Int32), source);
+            let replacement = KernelTerm::variable(KernelType::Program(ProgramType::Int32), item);
+            let mut rewrite = TermRewrite::for_bits_checked(&source_root, &replacement);
             let output = rewrite.term(&Term::Integer(fold.into()));
             assert!(rewrite.refusal().is_none());
             assert_eq!(KernelTermExport::machine_export_count(), exports);
@@ -15623,9 +15496,7 @@ mod tests {
                 }
                 _ => panic!("machine range"),
             };
-            let expected = KernelTermImport::default()
-                .machine_arithmetic(MachineIntegerType::Int32, &sum(replacement.clone()))
-                .unwrap();
+            let expected = sum(item);
             assert_eq!(start.machine_operand().shared_operand(), Some(&expected));
             assert_eq!(end.machine_operand().shared_operand(), Some(&expected));
             let IntegerTerm::Machine(body) = body.as_ref() else {

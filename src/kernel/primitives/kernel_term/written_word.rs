@@ -416,7 +416,7 @@ fn transitional_written_import(result: MachineIntegerType, word: &OldMachineTerm
 
 impl WrittenWordSlot {
     /// This slot's root observed as `result`, as importing its written form builds it.
-    fn opened(&self, result: MachineIntegerType) -> KernelTerm {
+    pub(in crate::kernel::primitives) fn opened(&self, result: MachineIntegerType) -> KernelTerm {
         let carrier = KernelType::Program(result.program_type());
         match self {
             Self::Leaf(WrittenOperandLeaf::Literal(leaf) | WrittenOperandLeaf::Shared(leaf), _) => {

@@ -1,11 +1,8 @@
 use super::*;
 use crate::kernel::VerificationSession;
 
-fn word(format: MachineIntegerType, value: i64) -> SpecValue {
-    SpecValue::Shared(KernelTerm::retained_native_machine_operand(
-        format,
-        &crate::kernel::machine_integer::range::constant_word(format, &value.into()).unwrap(),
-    ))
+fn word(format: MachineIntegerType, value: u128) -> SpecValue {
+    SpecValue::Shared(KernelTerm::written_machine_literal(format, value))
 }
 fn variable(format: MachineIntegerType, id: u64) -> SpecValue {
     SpecValue::Shared(KernelTerm::variable(
@@ -64,10 +61,15 @@ fn retained_raw_bool_join_preserves_the_word_and_uses_a_shared_guard() {
     assert_eq!(arguments[0], guard);
     assert_eq!(arguments[1], KernelTerm::boolean_literal(false));
     assert!(!guard.has_cached_native_argument());
-    assert_eq!(
-        joined.into_native(),
-        conditional_spec_value(&claim, raw, other).unwrap()
-    );
+    let ProgramValue::Bool(raw) = raw else {
+        unreachable!()
+    };
+    assert_eq!(arguments[2], raw.truth());
+    let expected = joined.shared().unwrap().clone();
+    let ProgramValue::Bool(value) = joined.into_native() else {
+        panic!("Boolean conditional")
+    };
+    assert_eq!(value.truth(), expected);
 }
 
 #[test]
@@ -138,12 +140,6 @@ fn conditional_arms_keep_shared_identity_and_native_observations() {
         );
         let right = variable(format, 998101);
         let guard = crate::kernel::StoredConditionTerm::variable(Variable(998102));
-        let native = conditional_spec_value(
-            &Proposition::condition_is(guard.clone(), true),
-            left.clone().into_native(),
-            right.clone().into_native(),
-        )
-        .unwrap();
         let exports = KernelTermExport::machine_export_count();
         let result = join(&guard, &left, &right);
         let SpecValue::Shared(root) = &result else {
@@ -155,8 +151,20 @@ fn conditional_arms_keep_shared_identity_and_native_observations() {
         let SpecValue::Shared(left) = left else {
             unreachable!()
         };
-        assert_eq!(arguments[1], left);
-        assert_eq!(result.observe(), SpecValue::Native(native).observe());
+        assert_eq!(
+            arguments,
+            &[
+                guard.kernel_operand(),
+                left,
+                right.shared().unwrap().clone(),
+            ]
+        );
+        let observation =
+            crate::kernel::SharedMachineIntegerTerm::observe_shared(format, root.clone()).unwrap();
+        assert_eq!(
+            result.observe(),
+            Some(crate::kernel::IntegerTerm::Machine(observation))
+        );
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         let repeated = join(&guard, &result, &result);
         let KernelTermNode::If { arguments } = repeated.shared().unwrap().node() else {
@@ -193,13 +201,19 @@ fn conditional_join_preserves_mixed_word_rules_and_bool_refusals() {
     let guard = crate::kernel::StoredConditionTerm::variable(Variable(998122));
     let result = join(&guard, &left, &right);
     assert_eq!(result.program_type(), ProgramType::UInt32);
-    let expected = conditional_spec_value(
-        &Proposition::condition_is(guard.clone(), true),
-        left.clone().into_native(),
-        right.clone().into_native(),
-    )
-    .unwrap();
-    assert_eq!(result.into_native(), expected);
+    let expected = KernelTerm::machine_if_shared(
+        MachineIntegerType::UInt32,
+        [
+            guard.kernel_operand(),
+            crate::kernel::test_terms::uint32_var(Variable(998120)),
+            crate::kernel::test_terms::uint32_var(Variable(998121)),
+        ],
+    );
+    assert_eq!(result.shared(), Some(&expected));
+    let ProgramValue::UInt32(native) = result.into_native() else {
+        panic!("uint32 result")
+    };
+    assert_eq!(native.operand_root(), &expected);
     let boolean = SpecValue::Native(ProgramValue::from_written_bool(
         OldMachineTerm::bool_cast_stored(MachineIntegerType::UInt8, guard.clone()),
     ));

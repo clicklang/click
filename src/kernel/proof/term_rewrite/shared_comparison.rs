@@ -2435,6 +2435,24 @@ mod tests {
         let mut rewrite = TermRewrite::for_integer_exact(&from, &to);
         assert_eq!(rewrite.index_bits(&index), index);
         assert_eq!(rewrite.refusal(), Some(RewriteRefusal::UnsupportedScope));
+
+        let exports = KernelTermExport::machine_export_count();
+        let mut rewrite = TermRewrite::for_integer_exact(&from, &to);
+        assert!(rewrite.integer_observation(&index).is_err());
+        assert_eq!(rewrite.refusal(), Some(RewriteRefusal::UnsupportedScope));
+
+        let endpoint = SharedIntegerRangeEndpoint::from_shared(
+            KernelTerm::integer_to_machine(
+                MachineIntegerType::Int32,
+                KernelTermImport::default().integer(&from),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let mut rewrite = TermRewrite::for_integer_exact(&from, &to);
+        assert_eq!(rewrite.range_endpoint(&endpoint), endpoint);
+        assert_eq!(rewrite.refusal(), Some(RewriteRefusal::UnsupportedScope));
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 }
 

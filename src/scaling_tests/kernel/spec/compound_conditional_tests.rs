@@ -2,7 +2,7 @@
 use super::*;
 
 #[test]
-fn compound_guard_construction_and_native_output_scale_linearly() {
+fn compound_guard_construction_and_retained_output_scale_linearly() {
     let mut previous = None;
     let mut unit_cost = None;
     for size in [16, 64, 256, 1024] {
@@ -19,10 +19,19 @@ fn compound_guard_construction_and_native_output_scale_linearly() {
                 )),
             );
         }
+        let yes = SpecValue::Shared(KernelTerm::int32_literal(7));
+        let no = SpecValue::Shared(KernelTerm::int32_literal(9));
+        let exports = KernelTermExport::machine_export_count();
         let (value, work) = crate::instrumentation::measure_deterministic_work(|| {
-            conditional_spec_value(&guard, int32(7), int32(9))
+            SpecValue::conditional(&guard, &yes, &no, true)
+                .unwrap()
+                .unwrap()
         });
-        assert!(value.is_some());
+        assert!(matches!(
+            value.shared().unwrap().node(),
+            KernelTermNode::If { .. }
+        ));
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
         // Constructing shared word equalities does bounded work per operand.
         // Leave room for that bookkeeping as the representation evolves.
         assert!(work <= 8 * size as usize, "size={size} work={work}");

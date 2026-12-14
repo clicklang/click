@@ -277,6 +277,12 @@ read selects both components together. Keep
 
 ### Step 7: census, consumer-arm deletion, and the engine
 
+Comparisons now expose their typed operands to the rewrite. An integer
+observation or range endpoint supplies its producer root directly or
+opens the exact stored input at its declared width. Preserve outer-scope
+guard selection, the strict full-width bound on a small remainder,
+and the cold-session work limits on growing composition prefixes.
+
 1. Rerun the census (`#[track_caller]` on the `KernelTerm::from_written_word_input`
    builders plus `crate::omt_census::wm_probe`). Census at the pause, by
    `WrittenWordSlot` kind (corpus / unit hits): Read 115,074 / 56,750;
