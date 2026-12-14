@@ -17010,11 +17010,23 @@ impl KernelProposition {
     pub(crate) fn machine_comparison_kind(
         &self,
     ) -> Option<(MachineIntegerType, CompareRelation, bool)> {
+        let (format, relation, _, truth) = self.machine_comparison_operands()?;
+        Some((format, relation, truth))
+    }
+
+    pub(crate) fn machine_comparison_operands(
+        &self,
+    ) -> Option<(
+        MachineIntegerType,
+        CompareRelation,
+        [MachineOperandView<'_>; 2],
+        bool,
+    )> {
         let Self::ConditionIs(stored, truth) = self else {
             return None;
         };
-        let (format, relation, _) = stored.producer_view().comparison()?;
-        Some((format, relation, *truth))
+        let (format, relation, operands) = stored.producer_view().comparison()?;
+        Some((format, relation, operands, *truth))
     }
 
     pub(crate) fn written_machine_comparison(

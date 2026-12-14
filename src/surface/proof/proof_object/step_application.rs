@@ -1,10 +1,9 @@
 //! Simple-step dispatch (`apply_step`) and checked frame application.
 
 use super::*;
-use crate::kernel::binary_term;
+use crate::kernel::MachineBinaryOp;
 use crate::kernel::{CompareRelation, MachineIntegerType};
 use crate::kernel::{LoweringIntroduction, MachineOperandView, StoredConditionTerm};
-use crate::kernel::{constant_i64, constant_u32, constant_u64};
 
 /// Shift the existing aliases for this one name by one lexical level.
 fn shift_intro_outer_bindings<T: Clone>(
@@ -32,137 +31,129 @@ fn is_positive_predecessor_goal(proposition: &crate::kernel::Proposition) -> boo
         crate::kernel::CompareRelation::LessThan,
         [left, right],
         true,
-    )) = proposition.written_machine_comparison()
+    )) = proposition.machine_comparison_operands()
     else {
         return false;
     };
-    let binary_term!(Int32, Subtract, value, amount) = left else {
+    let Some((MachineIntegerType::Int32, MachineBinaryOp::Subtract, [value, amount])) =
+        left.binary()
+    else {
         return false;
     };
-    signed_atom_matches(value, right)
-        && matches!(
-            amount.as_ref().written_literal_bits(),
-            Some((
-                crate::kernel::MachineIntegerType::Int32
-                    | crate::kernel::MachineIntegerType::UInt32,
-                1
-            ))
-        )
+    signed_atom_matches(value, right) && amount.written_word32() == Some(1)
 }
 
-fn signed_atom_matches(
-    left: &crate::kernel::OldMachineTerm,
-    right: &crate::kernel::OldMachineTerm,
-) -> bool {
-    let left = crate::kernel::canonical_term(left);
-    let right = crate::kernel::canonical_term(right);
-    let mut pending = vec![(&left, &right)];
+fn signed_atom_matches(left: MachineOperandView<'_>, right: MachineOperandView<'_>) -> bool {
+    use crate::kernel::proof::signed_arithmetic::{SignedArithmeticAtom, canonical_atom_operand};
+    use MachineBinaryOp as Op;
+    use MachineIntegerType as T;
+    let (Some(left), Some(right)) = (canonical_atom_operand(left), canonical_atom_operand(right))
+    else {
+        return false;
+    };
+    let mut pending = vec![(
+        MachineOperandView::Shared(&left),
+        MachineOperandView::Shared(&right),
+    )];
     let mut visited = 0usize;
     while let Some((left, right)) = pending.pop() {
         visited += 1;
         if visited > 4096 {
             return false;
         }
-        match (left, right) {
-            (left_word, right_word)
-                if let Some((crate::kernel::MachineIntegerType::Int32, left)) =
-                    &left_word.written_literal_bits()
-                    && let Some((crate::kernel::MachineIntegerType::Int32, right)) =
-                        &right_word.written_literal_bits()
-                    && constant_u32(*left) == constant_u32(*right) => {}
-            (left_word, right_word)
-                if let Some((crate::kernel::MachineIntegerType::Int64, left)) =
-                    &left_word.written_literal_bits()
-                    && let Some((crate::kernel::MachineIntegerType::Int64, right)) =
-                        &right_word.written_literal_bits()
-                    && constant_i64(*left) == constant_i64(*right) => {}
-            (left_word, right_word)
-                if let Some((crate::kernel::MachineIntegerType::UInt64, left)) =
-                    &left_word.written_literal_bits()
-                    && let Some((crate::kernel::MachineIntegerType::UInt64, right)) =
-                        &right_word.written_literal_bits()
-                    && constant_u64(*left) == constant_u64(*right) => {}
-            (
-                crate::kernel::OldMachineTerm::RetainedVariable(left),
-                crate::kernel::OldMachineTerm::RetainedVariable(right),
-            ) if left.variable() == right.variable() => {}
-            (left, right)
-                if let (Some(left), Some(right)) = (
-                    crate::kernel::proof::signed_arithmetic::SignedArithmeticAtom::from_term(left),
-                    crate::kernel::proof::signed_arithmetic::SignedArithmeticAtom::from_term(right),
-                ) =>
-            {
-                if left != right {
-                    return false;
-                }
-            }
-            (
-                binary_term!(Int32, Add, left, right),
-                binary_term!(Int32, Add, other_left, other_right),
-            )
-            | (
-                binary_term!(Int32, Subtract, left, right),
-                binary_term!(Int32, Subtract, other_left, other_right),
-            )
-            | (
-                binary_term!(Int32, Multiply, left, right),
-                binary_term!(Int32, Multiply, other_left, other_right),
-            )
-            | (
-                binary_term!(Int32, Remainder, left, right),
-                binary_term!(Int32, Remainder, other_left, other_right),
-            ) => {
-                pending.push((left, other_left));
-                pending.push((right, other_right));
-            }
-            _ => return false,
+        if let Some(literal @ (T::Int32 | T::Int64 | T::UInt64, _)) = left.written_literal_bits()
+            && right.written_literal_bits() == Some(literal)
+        {
+            continue;
         }
+        if let Some(name) = left.variable()
+            && right.variable() == Some(name)
+        {
+            continue;
+        }
+        if let (Some(a), Some(b)) = (
+            SignedArithmeticAtom::from_operand(left),
+            SignedArithmeticAtom::from_operand(right),
+        ) {
+            if a != b {
+                return false;
+            }
+            continue;
+        }
+        let (
+            Some((T::Int32, op @ (Op::Add | Op::Subtract | Op::Multiply | Op::Remainder), [a, b])),
+            Some((T::Int32, other, [c, d])),
+        ) = (left.binary(), right.binary())
+        else {
+            return false;
+        };
+        if op != other {
+            return false;
+        }
+        pending.push((a, c));
+        pending.push((b, d));
     }
     true
 }
 
-fn signed_term_constant_value(term: &crate::kernel::OldMachineTerm) -> Option<i64> {
+fn signed_term_constant_value(term: MachineOperandView<'_>) -> Option<i64> {
+    use MachineBinaryOp as Op;
     enum Task<'a> {
-        Visit(&'a crate::kernel::OldMachineTerm),
-        Combine(bool),
+        Visit(MachineOperandView<'a>),
+        Combine(Option<u64>, Op),
     }
     let mut pending = vec![Task::Visit(term)];
-    let mut values = Vec::new();
+    let mut values = Vec::<i64>::new();
+    let mut known = std::collections::HashMap::new();
     while let Some(task) = pending.pop() {
         match task {
-            Task::Visit(term) => match term {
-                literal_word if let Some(value) = &literal_word.written_word32_bits() => {
-                    values.push(Some(constant_u32(*value) as i32 as i64));
+            Task::Visit(term) => {
+                crate::instrumentation::record_deterministic_work(1);
+                if let Some(bits) = term.written_word32() {
+                    values.push(i64::from(bits as i32));
+                    continue;
                 }
-                binary_term!(Int32, Add, left, right) => {
-                    pending.push(Task::Combine(true));
+                let id = match term {
+                    MachineOperandView::Shared(root) => Some(root.id()),
+                    MachineOperandView::Old(_) => None,
+                };
+                if let Some(id) = id
+                    && let Some(value) = known.get(&id)
+                {
+                    values.push(*value);
+                    continue;
+                }
+                let (MachineIntegerType::Int32, op @ (Op::Add | Op::Subtract), [left, right]) =
+                    term.binary()?
+                else {
+                    return None;
+                };
+                if op == Op::Subtract && signed_atom_matches(left, right) {
+                    values.push(0);
+                } else {
+                    pending.push(Task::Combine(id, op));
                     pending.push(Task::Visit(right));
                     pending.push(Task::Visit(left));
                 }
-                binary_term!(Int32, Subtract, left, right) => {
-                    if signed_atom_matches(left, right) {
-                        values.push(Some(0));
-                    } else {
-                        pending.push(Task::Combine(false));
-                        pending.push(Task::Visit(right));
-                        pending.push(Task::Visit(left));
-                    }
-                }
-                _ => values.push(None),
-            },
-            Task::Combine(add) => {
-                let right = values.pop()??;
-                let left = values.pop()??;
-                values.push(if add {
-                    left.checked_add(right)
+            }
+            Task::Combine(id, op) => {
+                let right = values.pop()?;
+                let left = values.pop()?;
+                let value = if op == Op::Add {
+                    left.checked_add(right)?
                 } else {
-                    left.checked_sub(right)
-                });
+                    left.checked_sub(right)?
+                };
+                if let Some(id) = id {
+                    known.insert(id, value);
+                }
+                values.push(value);
             }
         }
     }
-    values.pop().flatten()
+    values.pop()
 }
+
 /// What arithmetic over the empty list of `deduce()` says in place of
 /// "the listed premises": it listed none, and it never reads the context for
 /// them.
@@ -222,59 +213,64 @@ fn describe_integer_premise_reading(
 /// small, iterative shape scan keeps the established diagnostics useful for
 /// unsupported nonlinear products and for goals whose machine operations lack
 /// enough definedness evidence.
-fn signed_goal_shape_flags(goal: &crate::kernel::Proposition) -> Option<(bool, bool)> {
+pub(super) fn signed_goal_shape_flags(goal: &crate::kernel::Proposition) -> Option<(bool, bool)> {
     // Both polarities have the same operand shape.
     let inner = match goal {
         Proposition::Not(body) => body.as_ref(),
         other => other,
     };
     let (MachineIntegerType::Int32 | MachineIntegerType::UInt32, _, [left, right], _) =
-        inner.written_machine_comparison()?
+        inner.machine_comparison_operands()?
     else {
         return None;
     };
     let mut machine_operation = false;
     let mut nonlinear = false;
+    use MachineBinaryOp as Op;
+    use MachineIntegerType as T;
     let mut pending = vec![left, right];
+    let mut seen = std::collections::HashSet::new();
     while let Some(term) = pending.pop() {
-        match term {
-            binary_term!(Int32, Add, left, right)
-            | binary_term!(Int32, Subtract, left, right)
-            | binary_term!(Int32, Multiply, left, right)
-            | binary_term!(Int32, Divide, left, right)
-            | binary_term!(Int32, Remainder, left, right)
-            | binary_term!(Int32, ShiftLeft, left, right)
-            | binary_term!(Int32, ShiftRight, left, right)
-            | binary_term!(UInt32, ShiftRight, left, right) => {
+        if let MachineOperandView::Shared(root) = term
+            && !seen.insert(root.id())
+        {
+            continue;
+        }
+        crate::instrumentation::record_deterministic_work(1);
+        match term.binary() {
+            Some((
+                T::Int32,
+                op @ (Op::Add
+                | Op::Subtract
+                | Op::Multiply
+                | Op::Divide
+                | Op::Remainder
+                | Op::ShiftLeft
+                | Op::ShiftRight),
+                [left, right],
+            ))
+            | Some((T::UInt32, op @ Op::ShiftRight, [left, right])) => {
                 machine_operation = true;
-                if matches!(term, binary_term!(Int32, Multiply, _, _))
+                if op == Op::Multiply
                     && signed_term_constant_value(left).is_none()
                     && signed_term_constant_value(right).is_none()
                 {
                     nonlinear = true;
                 }
-                pending.push(left);
-                pending.push(right);
+                pending.extend([left, right]);
             }
-            // Bitwise operations are total. Inspect their operands for
-            // partial arithmetic, but do not invent an overflow obligation
-            // for the mask or the unsigned-order sign-bit xor itself.
-            binary_term!(Int32, BitwiseAnd, left, right)
-            | binary_term!(Int32, BitwiseOr, left, right)
-            | binary_term!(Int32, BitwiseXor, left, right) => {
-                pending.push(left);
-                pending.push(right);
+            Some((T::Int32, Op::BitwiseAnd | Op::BitwiseOr | Op::BitwiseXor, children)) => {
+                pending.extend(children)
             }
-            crate::kernel::OldMachineTerm::RetainedUnary(unary)
-                if unary.parts().0 == crate::kernel::MachineIntegerType::Int32 =>
-            {
-                let inner = unary.written_child();
-                pending.push(inner);
+            _ => {
+                if let Some((T::Int32, _, inner)) = term.unary() {
+                    pending.push(inner);
+                } else if let Some((_, arguments)) = term.word_call() {
+                    for index in 0..arguments.len() {
+                        pending.push(arguments.get(index)?);
+                    }
+                }
             }
-            crate::kernel::OldMachineTerm::PureFunctionApplication { arguments, .. } => {
-                pending.extend(arguments.iter());
-            }
-            _ => {}
         }
     }
     Some((nonlinear, machine_operation))
@@ -282,8 +278,8 @@ fn signed_goal_shape_flags(goal: &crate::kernel::Proposition) -> Option<(bool, b
 
 /// Whether a held `uint32` order goal has a plain variable as an operand.
 fn unsigned_order_names_a_variable(goal: &crate::kernel::Proposition) -> bool {
-    matches!(goal.written_machine_comparison(), Some((MachineIntegerType::UInt32, relation, operands, true)) if
-        relation != CompareRelation::Equal && operands.iter().any(|operand| matches!(operand, OldMachineTerm::RetainedVariable(_))))
+    matches!(goal.machine_comparison_operands(), Some((MachineIntegerType::UInt32, relation, operands, true)) if
+        relation != CompareRelation::Equal && operands.iter().any(|operand| operand.variable().is_some()))
 }
 
 /// The bare application that a planned theorem step proposes for expansion.
@@ -1656,7 +1652,9 @@ impl<'a> Proof<'a> {
                         CompareRelation::GreaterEqual,
                         [
                             current.operand_view(),
-                            MachineOperandView::Old(&OldMachineTerm::constant(0)),
+                            MachineOperandView::Shared(&crate::kernel::KernelTerm::int32_literal(
+                                0,
+                            )),
                         ],
                     ),
                     true,

@@ -3324,3 +3324,50 @@ fn fact_name_lookup_uses_the_local_binding_index() {
         assert!(work < 256, "{size} names cost {work} work units");
     }
 }
+
+#[test]
+fn signed_goal_diagnostics_visit_each_shared_sum_once() {
+    use super::super::step_application::signed_goal_shape_flags;
+    use crate::kernel::test_terms::{binary_root, int32_literal, int32_variable, root_condition};
+    use crate::kernel::{KernelTermExport, MachineIntegerType as T};
+
+    let mut samples = Vec::new();
+    for size in [8, 32, 128, 512] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let x = int32_variable(912770);
+        let mut sum = binary_root!(Int32, Subtract, x.clone(), x.clone());
+        for _ in 0..size {
+            sum = binary_root!(Int32, Add, sum.clone(), sum);
+        }
+        let product = binary_root!(Int32, Multiply, x.clone(), sum.clone());
+        let relation = |root| {
+            Proposition::condition_is(
+                root_condition::compare(
+                    T::Int32,
+                    CompareRelation::LessThan,
+                    root,
+                    &int32_literal(10),
+                ),
+                true,
+            )
+        };
+        let goal = relation(&product);
+        let exports = KernelTermExport::machine_export_count();
+        let (flags, work) =
+            crate::instrumentation::measure_deterministic_work(|| signed_goal_shape_flags(&goal));
+        assert_eq!(flags, Some((false, true)));
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        let nonlinear = binary_root!(Int32, Multiply, x, int32_variable(912771));
+        assert_eq!(
+            signed_goal_shape_flags(&relation(&nonlinear)),
+            Some((true, true))
+        );
+        samples.push(work);
+    }
+    assert!(
+        samples
+            .windows(2)
+            .all(|pair| pair[0] < pair[1] && pair[1] <= 5 * pair[0]),
+        "{samples:?}"
+    );
+}
