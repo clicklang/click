@@ -233,9 +233,13 @@ and numeric conversions use the rewritten root directly. Keep
 `float_rewrite_visits_shared_conditional_arms_once`, the mixed call
 scaling test and the conversion tests for signed zero and NaN.
 
-The remaining leaf substitution in `float_root` still needs to move
-off `rewrite_leaf` and `bits`. Include scoped variable renaming, raw
-literal carriers and selected argument producers.
+Floating variables, raw literal carriers and selected argument producers
+now stay on the typed walk. A bound variable is renamed before a free
+substitution, and a replacement must match the use's sort and width.
+Keep `typed_float_replacement_requires_a_matching_use` and
+`rewritten_float_literals_keep_the_supplied_carrier_and_bits`.
+The raw `ImportedScalar` case for unrecognized floating signatures
+still calls `bits`. Preserve exact refusal of those inputs when removing it.
 
 ### Step 6: pointer element counts are roots
 
