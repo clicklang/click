@@ -3333,7 +3333,13 @@ impl EqualityGraphState {
         let (representative, delta) = self.find(&pointer.base);
         Some(CanonicalPointer {
             representative,
-            offset: delta.checked_add(&offset)?,
+            // The representative already uses these coordinates. Move
+            // the normalized offset instead of rebuilding its term map.
+            offset: if delta.is_constant() && delta.constant == 0 {
+                offset
+            } else {
+                delta.checked_add(&offset)?
+            },
         })
     }
 

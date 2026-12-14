@@ -7542,7 +7542,8 @@ impl PureFactContext {
     pub(crate) fn with_prepared_resource_addresses(mut self, resources: &ResourceContext) -> Self {
         let observable = resources.observable_composition();
         observable.synchronize_memory_equalities(&self);
-        self.composition_object_resources.admit(&observable);
+        self.composition_object_resources
+            .admit(&mut observable.admission_changes());
         self
     }
 
@@ -7579,8 +7580,9 @@ impl PureFactContext {
             if !self.resource_compositions.contains(resources) {
                 self.resource_compositions =
                     self.resource_compositions.with_value(resources.clone());
-                self.composition_members.admit(resources);
-                self.composition_object_resources.admit(resources);
+                let mut changes = resources.admission_changes();
+                self.composition_members.admit(&mut changes);
+                self.composition_object_resources.admit(&mut changes);
                 self.composition_object_resources
                     .advance_memory_equalities(self);
                 self.content_fingerprint ^= Self::fingerprint(3, &resources);
