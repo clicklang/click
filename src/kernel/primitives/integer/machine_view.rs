@@ -1128,13 +1128,12 @@ impl<'a> MachineOperandView<'a> {
             Self::Shared(root) => match root.node() {
                 KernelTermNode::ApplicationCount(count) => return Some(&count.application),
                 node => {
-                    match node.written_word_slot() {
-                        // Neither a read nor a written cast is a count, and
-                        // neither exports its word to say so.
-                        Some(WrittenWordSlot::Read(..) | WrittenWordSlot::BoolCast(..)) => {
-                            return None;
-                        }
-                        _ => {}
+                    // Neither a read nor a written cast is a count, and
+                    // neither exports its word to say so.
+                    if let Some(WrittenWordSlot::Read(..) | WrittenWordSlot::BoolCast(..)) =
+                        node.written_word_slot()
+                    {
+                        return None;
                     }
                     root.written_machine_input()
                         .or_else(|| root.retained_non_call_input())?

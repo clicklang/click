@@ -54,6 +54,7 @@ impl<'a> ScalarReadDescriptor<'a> {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn from_term(term: &'a OldMachineTerm) -> Option<Self> {
         let (point, pointer, kind) = crate::kernel::MachineOperandView::Old(term).read_point()?;
         Some(Self {

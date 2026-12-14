@@ -7030,20 +7030,6 @@ impl<'a> TermRewrite<'a> {
         })
     }
 
-    fn in_match_arm<T>(
-        &mut self,
-        declarations: &[AlgebraicValue],
-        body: impl FnOnce(&mut Self) -> Option<T>,
-    ) -> Option<(Vec<AlgebraicValue>, T)> {
-        self.in_match_scope(|rewrite, changes| {
-            let mut bindings = declarations.to_vec();
-            if !rewrite.rewrite_match_bindings(&mut bindings, changes) {
-                return None;
-            }
-            Some((bindings, body(rewrite)?))
-        })
-    }
-
     fn in_match_scope<T>(
         &mut self,
         body: impl FnOnce(&mut Self, &mut Vec<ScopeChange>) -> Option<T>,
@@ -10035,7 +10021,7 @@ mod tests {
                 BTreeSet::from([variable, Variable(120_482)])
             );
             let reads = retained.read_terms.unwrap();
-            assert_eq!(reads.ordered, [expected.clone()]);
+            assert_eq!(reads.ordered, std::slice::from_ref(&expected));
             assert_eq!(reads.seen, HashSet::from([expected.clone()]));
             assert!(!root.node().written_call_has_native_output());
             assert!(!nested.has_native_output());
@@ -12969,7 +12955,7 @@ mod tests {
             assert!(carriers.integer.is_empty());
             assert!(carriers.algebraic.is_empty());
             let reads = carriers.read_terms.unwrap();
-            assert_eq!(reads.ordered, [expected_read.clone()]);
+            assert_eq!(reads.ordered, std::slice::from_ref(&expected_read));
             assert_eq!(reads.seen, HashSet::from([expected_read.clone()]));
             carriers.pointer_terms
         };
@@ -13036,7 +13022,7 @@ mod tests {
                 collect_pointers.then(|| vec![pointer.clone()])
             );
             let reads = carriers.read_terms.unwrap();
-            assert_eq!(reads.ordered, [expected.clone()]);
+            assert_eq!(reads.ordered, std::slice::from_ref(&expected));
             assert_eq!(reads.seen, HashSet::from([expected.clone()]));
             // Term, field, value, read, pointer, scaled offset, index root
             // and the variable carried by that root.

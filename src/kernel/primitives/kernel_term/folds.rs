@@ -284,6 +284,7 @@ impl KernelFold {
         )
     }
 
+    #[cfg(test)]
     pub(crate) fn import_machine(source: &OldMachineTerm) -> Option<Self> {
         Self::import_machine_in(&mut KernelTermImport::default(), source)
     }
