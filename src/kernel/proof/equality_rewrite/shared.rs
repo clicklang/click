@@ -977,29 +977,31 @@ fn rewrite_guard(
                 to.with_machine_observation_type(T::UInt8),
             ));
         }
+    } else if matches!(root.node(), KernelTermNode::Call { .. }) {
+        // A guard keeps its producer when none of its arguments changes.
+        // A stored Boolean field instead rebuilds the exact argument descriptors.
+        let call = root.boolean_call_application()?;
+        return Some(super::super::term_rewrite::TermRewrite::rewrite_call_guard(
+            root, &call, from, to,
+        ));
     } else if matches!(
         root.node(),
-        KernelTermNode::Call { .. }
-            | KernelTermNode::BoolCompare { .. }
-            | KernelTermNode::BoolOverflow { .. }
+        KernelTermNode::BoolCompare { .. } | KernelTermNode::BoolOverflow { .. }
     ) {
         use super::super::term_rewrite::{TermRewrite, folded_stored_machine_condition};
         let mut walk = TermRewrite::for_bits(from, to);
-        let result = if matches!(root.node(), KernelTermNode::Call { .. }) {
-            let field = StoredConditionTerm::from_root(root.clone())?;
-            walk.rewrite_stored_boolean_call(&field)?.kernel_operand()
+        let rewritten = walk.shared_boolean_operand(root)?;
+        if walk.refusal().is_some() {
+            return None;
+        }
+        // The comparison walker preserves raw predicates. A newly closed
+        // guard uses the same folding rules as a rewritten Boolean cast.
+        return Some(if rewritten == *root {
+            rewritten
         } else {
-            let rewritten = walk.shared_boolean_operand(root)?;
-            // The comparison walker preserves raw predicates. A newly closed
-            // guard uses the same folding rules as a rewritten Boolean cast.
-            if rewritten == *root {
-                rewritten
-            } else {
-                folded_stored_machine_condition(StoredConditionTerm::from_root(rewritten)?)
-                    .kernel_operand()
-            }
-        };
-        return walk.refusal().is_none().then_some(result);
+            folded_stored_machine_condition(StoredConditionTerm::from_root(rewritten)?)
+                .kernel_operand()
+        });
     }
     let cast = KernelTerm::bool_cast(T::UInt8, root.clone()).ok()?;
     let rewritten = rewrite_at(&cast, from, to, wide_equality)?;

@@ -22,8 +22,22 @@
 //! termination is checked where it is declared. No rule here reads an
 //! integer value of a `Bool`: the sort has none.
 
-use super::{Proposition, StoredConditionTerm};
+use super::{Proposition, PureFunctionArgument, StoredConditionTerm};
+use crate::kernel::SharedPureApplication;
 use crate::kernel::{KernelTerm, MachineOperandView};
+
+impl SharedPureApplication {
+    pub(in crate::kernel) fn map_arguments(
+        &self,
+        map: impl FnMut(&PureFunctionArgument) -> PureFunctionArgument,
+    ) -> Self {
+        Self::intern_declared(
+            self.name().to_owned(),
+            self.arguments().iter().map(map).collect(),
+            self.declared().clone(),
+        )
+    }
+}
 
 impl super::StoredConditionTerm {
     pub fn boolean_cell_read(point: super::ProgramPoint, address: super::Address) -> Self {
