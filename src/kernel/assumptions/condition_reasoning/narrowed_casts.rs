@@ -188,12 +188,8 @@ pub(in crate::kernel) fn narrowed_cast_identity(
     Some((bounds, carrier))
 }
 
-/// The written carrier `narrowed_cast_identity` names, for the native
-/// rewriting walks that still produce written words.
-// TODO(M5-delete): native callers: `simplify_bitvector_under_assumptions`
-// (decision.rs), the assumed-condition path in assumptions.rs, and
-// `TermRewrite::narrowed_cast_carrier` (term_rewrite.rs).
-pub(in crate::kernel) fn narrowed_cast_written_carrier(
+// TODO(M5-delete): remove with PureFactContext::narrowed_cast_carrier.
+fn narrowed_cast_written_carrier(
     value: &crate::kernel::OldMachineTerm,
     source: Ty,
 ) -> crate::kernel::OldMachineTerm {

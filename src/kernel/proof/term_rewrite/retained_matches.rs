@@ -302,12 +302,14 @@ impl TermRewrite<'_> {
         Some(reduced.unwrap_or_else(|| matched.into_term()))
     }
 
-    fn reserve_retained_match_variables(&mut self, matched: &KernelMatch) -> Option<()> {
+    pub(super) fn reserve_retained_match_variables(&mut self, matched: &KernelMatch) -> Option<()> {
         self.ensure_replacement_carriers();
         if self.source_variables_reserved {
             return Some(());
         }
         let mut variables = self.new_carrier_variables();
+        variables.reserve_guard_names =
+            self.bitvector.is_some() && matches!(matched.result_type, KernelType::Program(_));
         collect_match_carriers(matched, &mut variables);
         self.reserve_source_variables(variables);
         (!self.checked_work_exhausted()).then_some(())
@@ -1476,7 +1478,7 @@ mod tests {
     }
 
     #[test]
-    fn written_match_rewrite_source_checks_retained_payload_and_binder_keys() {
+    fn written_match_key_checks_retained_payload_and_binders() {
         let _session = crate::kernel::VerificationSession::enter();
         let format = MachineIntegerType::Int32;
         let binder = Variable(996_026);
@@ -1517,10 +1519,10 @@ mod tests {
                 )
             };
             let before = outputs();
-            let mut rewrite = TermRewrite::empty();
-            assert!(rewrite.matches_machine_source(&native, &retained));
-            assert!(!rewrite.matches_machine_source(&build(Variable(996_028), payload), &retained));
-            assert!(!rewrite.matches_machine_source(&build(binder, Variable(996_029)), &retained));
+            let key = retained.scalar_storage_key();
+            assert!(key.matches_native(&native));
+            assert!(!key.matches_native(&build(Variable(996_028), payload)));
+            assert!(!key.matches_native(&build(binder, Variable(996_029))));
             assert_eq!(outputs(), before);
         }
     }

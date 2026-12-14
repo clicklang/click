@@ -8,7 +8,7 @@ mod decision;
 mod memory_conditions;
 mod narrowed_casts;
 mod shared_simplification;
-pub(in crate::kernel) use narrowed_casts::{narrowed_cast_identity, narrowed_cast_written_carrier};
+pub(in crate::kernel) use narrowed_casts::narrowed_cast_identity;
 mod order_paths;
 pub(in crate::kernel) use order_paths::cancel_common_offset_addends;
 pub(in crate::kernel) use order_paths::{WIDE_ORDER_FORMATS, order_view_at_format};

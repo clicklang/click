@@ -10123,15 +10123,12 @@ mod integer_match_substitution_scope_tests {
         }
     }
 
-    #[test]
-    fn unsized_match_arguments_keep_wide_declarations_retained_during_scope_walks() {
-        use crate::kernel::proof::term_rewrite::IntegerSubstitutionVariableCollector;
-        use crate::kernel::{
-            AlgebraicBitvectorMatchArm, AlgebraicValueType, KernelMatch, KernelTermExport,
-            VerificationSession,
-        };
-
-        let _session = VerificationSession::enter();
+    fn wide_written_match(
+        signed: Variable,
+        unsigned: Variable,
+        body: OldMachineTerm,
+    ) -> (Variable, OldMachineTerm) {
+        use crate::kernel::{AlgebraicBitvectorMatchArm, AlgebraicValueType, KernelMatch};
         let formats = [MachineIntegerType::Int128, MachineIntegerType::UInt128];
         let scrutinee = KernelMatch::test_scrutinee(
             formats
@@ -10141,8 +10138,6 @@ mod integer_match_substitution_scope_tests {
         let AlgebraicTermNode::Variable(selector) = scrutinee.node else {
             panic!("symbolic scrutinee");
         };
-        let signed = Variable(996_478);
-        let unsigned = Variable(996_479);
         let bindings = formats
             .into_iter()
             .zip([signed, unsigned])
@@ -10153,10 +10148,59 @@ mod integer_match_substitution_scope_tests {
             arms: vec![AlgebraicBitvectorMatchArm {
                 variant: "Arm".into(),
                 bindings,
-                body: OldMachineTerm::var(unsigned),
+                body,
                 binding_names: BindingNames::written(&["signed".into(), "unsigned".into()]),
             }],
         };
+        (selector, matched)
+    }
+
+    #[test]
+    fn a_written_match_renames_only_the_capturing_binding_before_substitution() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let [signed, unsigned, free] = [996_478, 996_479, 996_480].map(Variable);
+        let format = MachineIntegerType::UInt128;
+        let guard = Variable(996_481);
+        let choice = |left, right| OldMachineTerm::If {
+            condition: crate::kernel::StoredConditionTerm::variable(guard),
+            then_term: Box::new(OldMachineTerm::var(left)),
+            else_term: Box::new(OldMachineTerm::var(right)),
+        };
+        let (selector, matched) = wide_written_match(signed, unsigned, choice(free, unsigned));
+        let replacement = crate::kernel::test_terms::machine_variable(format, unsigned);
+        let OldMachineTerm::AlgebraicMatch { scrutinee, arms } =
+            substitute_bitvector_variable(&matched, free, &replacement)
+        else {
+            panic!("written match result");
+        };
+        assert_eq!(scrutinee.node, AlgebraicTermNode::Variable(selector));
+        let [arm] = arms.as_slice() else {
+            panic!("one arm")
+        };
+        let [first, AlgebraicValue::Program(second)] = arm.bindings.as_slice() else {
+            panic!("two bindings")
+        };
+        let fresh =
+            crate::kernel::proof::term_rewrite::program_declaration_variable(second).unwrap();
+        assert!(![selector, signed, unsigned, free, guard].contains(&fresh));
+        assert_eq!(
+            first,
+            &AlgebraicValue::Program(MachineIntegerType::Int128.symbolic_value(signed))
+        );
+        assert_eq!(second, &format.symbolic_value(fresh));
+        assert_eq!(arm.binding_names.get(1), Some("unsigned"));
+        assert_eq!(arm.body, choice(unsigned, fresh));
+    }
+
+    #[test]
+    fn unsized_match_arguments_keep_wide_declarations_retained_during_scope_walks() {
+        use crate::kernel::proof::term_rewrite::IntegerSubstitutionVariableCollector;
+        use crate::kernel::{KernelTermExport, VerificationSession};
+        let _session = VerificationSession::enter();
+        let signed = Variable(996_478);
+        let unsigned = Variable(996_479);
+        let (selector, matched) =
+            wide_written_match(signed, unsigned, OldMachineTerm::var(unsigned));
         let format = MachineIntegerType::Int32;
         let root =
             KernelTerm::written_word_call(format, "selected".into(), [matched.clone().into()]);
