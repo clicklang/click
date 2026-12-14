@@ -894,15 +894,8 @@ pub(in crate::surface) fn register_kernel_fold_read_definitions(
             continue;
         };
         let entry_state = ExecutionState::new().with_population_creation_tracking();
-        let mut lowerer = AnnotationLowerer {
-            capture_referenced_names: None,
-            source_bindings: None,
-            structural_clauses: StructuralClauses::empty(),
-            elaborated_loop_invariants: BTreeMap::new(),
+        let mut lowerer = AnnotationLowerer::new(AnnotationInputs {
             spelled_local_types: Default::default(),
-            implicit_contract_mutable_segments: &[],
-            loop_resources: BTreeMap::new(),
-            inherits_resource_derived_frame: false,
             spec_definitions,
             entry_state: &entry_state,
             result_type: ProgramType::Int32,
@@ -918,10 +911,6 @@ pub(in crate::surface) fn register_kernel_fold_read_definitions(
                 .map(|parameter| (parameter.name().to_string(), parameter.click_type().clone()))
                 .collect::<BTreeMap<_, _>>()
                 .into(),
-            result_pointer_struct: None,
-            local_type_state: None,
-            global_declarations: None,
-            type_inference_failure: None,
             pointer_element_types: definition
                 .parameters()
                 .iter()
@@ -938,21 +927,8 @@ pub(in crate::surface) fn register_kernel_fold_read_definitions(
                 struct_layouts,
             )
             .into(),
-            quantified_values: BinderMap::new(),
-            algebraic_variables: BinderMap::new(),
-            algebraic_types: BTreeMap::new(),
-            loop_index: 0,
-            statement_index: 0,
-            next_quantifier_variable: 0,
-            binder_scope_depth: 0,
-            quantifier_high_water: 0,
             quantifier_producer: crate::kernel::Producer::ResourceQuantifier,
-            branch_join_target: None,
-            retained_states: None,
-            loop_records: None,
-            reads_retired_instances: false,
-            unfolding_predicates: None,
-        };
+        });
         let Some(body) = definition.body() else {
             continue;
         };
@@ -1087,40 +1063,23 @@ fn resource_body_name_types(
     types
 }
 
-pub(in crate::surface) fn lower_composite_resource_condition(
+fn resource_lowerer<'a>(
     definition: &ResourceDefinition,
-    spec_definitions: SpecDefinitions<'_>,
+    spec_definitions: SpecDefinitions<'a>,
     struct_layouts: &BTreeMap<String, crate::languages::interface::RecordLayout>,
-) -> Result<Option<SpecProposition>, ClickError> {
-    let Some(condition) = definition
-        .composite_body()
-        .expect("only composite definitions have conditions")
-        .condition()
-    else {
-        return Ok(None);
-    };
-    let entry_state = ExecutionState::new().with_population_creation_tracking();
-    let mut lowerer = AnnotationLowerer {
-        capture_referenced_names: None,
-        source_bindings: None,
-        structural_clauses: StructuralClauses::empty(),
-        elaborated_loop_invariants: BTreeMap::new(),
+    entry_state: &'a ExecutionState,
+    program_parameter_types: BTreeMap<String, ProgramType>,
+) -> AnnotationLowerer<'a> {
+    AnnotationLowerer::new(AnnotationInputs {
         spelled_local_types: Default::default(),
-        implicit_contract_mutable_segments: &[],
-        loop_resources: BTreeMap::new(),
-        inherits_resource_derived_frame: false,
         spec_definitions,
-        entry_state: &entry_state,
+        entry_state,
         result_type: ProgramType::Int32,
         entry_values: Default::default(),
         aggregate_parameters: Default::default(),
-        program_parameter_types: resource_parameter_types(definition).into(),
+        program_parameter_types: program_parameter_types.into(),
         parameter_pointer_structs: Default::default(),
         click_parameter_types: Default::default(),
-        result_pointer_struct: None,
-        local_type_state: None,
-        global_declarations: None,
-        type_inference_failure: None,
         pointer_element_types: definition
             .parameters()
             .iter()
@@ -1137,21 +1096,30 @@ pub(in crate::surface) fn lower_composite_resource_condition(
             struct_layouts,
         )
         .into(),
-        quantified_values: BinderMap::new(),
-        algebraic_variables: BinderMap::new(),
-        algebraic_types: BTreeMap::new(),
-        loop_index: 0,
-        statement_index: 0,
-        next_quantifier_variable: 0,
-        binder_scope_depth: 0,
-        quantifier_high_water: 0,
         quantifier_producer: crate::kernel::Producer::ResourceQuantifier,
-        branch_join_target: None,
-        retained_states: None,
-        loop_records: None,
-        reads_retired_instances: false,
-        unfolding_predicates: None,
+    })
+}
+
+pub(in crate::surface) fn lower_composite_resource_condition(
+    definition: &ResourceDefinition,
+    spec_definitions: SpecDefinitions<'_>,
+    struct_layouts: &BTreeMap<String, crate::languages::interface::RecordLayout>,
+) -> Result<Option<SpecProposition>, ClickError> {
+    let Some(condition) = definition
+        .composite_body()
+        .expect("only composite definitions have conditions")
+        .condition()
+    else {
+        return Ok(None);
     };
+    let entry_state = ExecutionState::new().with_population_creation_tracking();
+    let mut lowerer = resource_lowerer(
+        definition,
+        spec_definitions,
+        struct_layouts,
+        &entry_state,
+        resource_parameter_types(definition),
+    );
     lowerer.unfolding_predicates = Some(UnfoldingPredicates::default());
     lowerer
         .click_proposition_to_spec_proposition(condition, &SpecElaborationContext::default())
@@ -1196,58 +1164,13 @@ pub(in crate::surface) fn lower_composite_resource_body_with_bindings(
         .composite_body()
         .expect("only composite definitions have logical facts");
     let entry_state = ExecutionState::new().with_population_creation_tracking();
-    let mut lowerer = AnnotationLowerer {
-        capture_referenced_names: None,
-        source_bindings: None,
-        structural_clauses: StructuralClauses::empty(),
-        elaborated_loop_invariants: BTreeMap::new(),
-        spelled_local_types: Default::default(),
-        implicit_contract_mutable_segments: &[],
-        loop_resources: BTreeMap::new(),
-        inherits_resource_derived_frame: false,
+    let mut lowerer = resource_lowerer(
+        definition,
         spec_definitions,
-        entry_state: &entry_state,
-        result_type: ProgramType::Int32,
-        entry_values: Default::default(),
-        aggregate_parameters: Default::default(),
-        program_parameter_types: resource_body_name_types(definition, body).into(),
-        parameter_pointer_structs: Default::default(),
-        click_parameter_types: Default::default(),
-        result_pointer_struct: None,
-        local_type_state: None,
-        global_declarations: None,
-        type_inference_failure: None,
-        pointer_element_types: definition
-            .parameters()
-            .iter()
-            .filter_map(|parameter| {
-                Some((
-                    parameter.name().to_string(),
-                    click_array_element_type(parameter.interface_type())?,
-                ))
-            })
-            .collect::<BTreeMap<_, _>>()
-            .into(),
-        parameter_pointer_element_widths: click_parameter_pointer_element_widths_with_layouts(
-            definition.parameters(),
-            struct_layouts,
-        )
-        .into(),
-        quantified_values: BinderMap::new(),
-        algebraic_variables: BinderMap::new(),
-        algebraic_types: BTreeMap::new(),
-        loop_index: 0,
-        statement_index: 0,
-        next_quantifier_variable: 0,
-        binder_scope_depth: 0,
-        quantifier_high_water: 0,
-        quantifier_producer: crate::kernel::Producer::ResourceQuantifier,
-        branch_join_target: None,
-        retained_states: None,
-        loop_records: None,
-        reads_retired_instances: false,
-        unfolding_predicates: None,
-    };
+        struct_layouts,
+        &entry_state,
+        resource_body_name_types(definition, body),
+    );
     let mut facts = Vec::new();
     let mut fact_source_indices = Vec::new();
     let mut environment = SpecElaborationContext::default();
@@ -1736,52 +1659,38 @@ pub(in crate::surface) fn annotated_loop_function_extending(
         shape.contract_mutable.as_slice()
     };
     let mut lowerer = AnnotationLowerer {
-        capture_referenced_names: None,
-        source_bindings: None,
         structural_clauses: function_block.structural_clauses(),
-        elaborated_loop_invariants: BTreeMap::new(),
-        spelled_local_types: parsed_function
-            .spelled_local_types()
-            .cloned()
-            .unwrap_or_default()
-            .into(),
         implicit_contract_mutable_segments,
-        loop_resources: BTreeMap::new(),
         inherits_resource_derived_frame: shape.resource_derived_mutable_frame,
-        spec_definitions,
-        entry_state: frame_entry
-            .and_then(|frame_entry| frame_entry.checked_entry_state)
-            .unwrap_or(entry_state),
-        result_type: if parsed_function.return_struct_name().is_some() {
-            ProgramType::UInt8Pointer
-        } else {
-            parsed_function.return_type().to_kernel_type()
-        },
-        entry_values: shape.entry_values.clone(),
-        aggregate_parameters: shape.aggregate_parameters.clone(),
-        program_parameter_types: shape.program_parameter_types.clone(),
-        parameter_pointer_structs: shape.parameter_pointer_structs.clone(),
-        click_parameter_types: shape.click_parameter_types.clone(),
         result_pointer_struct: shape.result_pointer_struct.clone(),
-        pointer_element_types: shape.pointer_element_types.clone(),
-        parameter_pointer_element_widths: shape.parameter_pointer_element_widths.clone(),
-        local_type_state: None,
         global_declarations: Some(parsed_function.global_declarations()),
-        type_inference_failure: None,
-        quantified_values: BinderMap::new(),
-        algebraic_variables: BinderMap::new(),
-        algebraic_types: BTreeMap::new(),
         loop_index,
         statement_index: record.statement_index,
         next_quantifier_variable: previous.quantifiers_after,
-        binder_scope_depth: 0,
-        quantifier_high_water: 0,
-        quantifier_producer: crate::kernel::Producer::FunctionQuantifier,
-        branch_join_target: None,
-        retained_states: None,
-        loop_records: None,
-        reads_retired_instances: false,
-        unfolding_predicates: None,
+        ..AnnotationLowerer::new(AnnotationInputs {
+            spelled_local_types: parsed_function
+                .spelled_local_types()
+                .cloned()
+                .unwrap_or_default()
+                .into(),
+            spec_definitions,
+            entry_state: frame_entry
+                .and_then(|frame_entry| frame_entry.checked_entry_state)
+                .unwrap_or(entry_state),
+            result_type: if parsed_function.return_struct_name().is_some() {
+                ProgramType::UInt8Pointer
+            } else {
+                parsed_function.return_type().to_kernel_type()
+            },
+            entry_values: shape.entry_values.clone(),
+            aggregate_parameters: shape.aggregate_parameters.clone(),
+            program_parameter_types: shape.program_parameter_types.clone(),
+            parameter_pointer_structs: shape.parameter_pointer_structs.clone(),
+            click_parameter_types: shape.click_parameter_types.clone(),
+            pointer_element_types: shape.pointer_element_types.clone(),
+            parameter_pointer_element_widths: shape.parameter_pointer_element_widths.clone(),
+            quantifier_producer: crate::kernel::Producer::FunctionQuantifier,
+        })
     };
     lowerer.elaborated_loop_invariants = elaborate_loop_invariants(
         lowerer.structural_clauses,
@@ -2252,97 +2161,82 @@ fn annotate_function(
         contract_mutable.as_slice()
     };
     let mut lowerer = AnnotationLowerer {
-        capture_referenced_names: None,
-        source_bindings: None,
         structural_clauses: function_block.structural_clauses(),
-        elaborated_loop_invariants: BTreeMap::new(),
-        spelled_local_types: parsed_function
-            .spelled_local_types()
-            .cloned()
-            .unwrap_or_default()
-            .into(),
         implicit_contract_mutable_segments,
-        loop_resources: BTreeMap::new(),
         inherits_resource_derived_frame: resource_derived_mutable_frame,
-        spec_definitions,
-        // `old(...)` names the function entry. A frontier loop is annotated
-        // from the proof's execution start, which a proof that unfolds a
-        // resource before its first step has already moved past: the unfold
-        // names the body's cells in a new state. Lowering `old` there
-        // would give the loop's entry-state reads a state the proof's
-        // own `old(...)` and `at(function.entry, ...)` never name, so the
-        // checked function entry is used when the proof recorded one.
-        entry_state: frame_entry
-            .and_then(|frame_entry| frame_entry.checked_entry_state)
-            .unwrap_or(entry_state),
-        result_type: if parsed_function.return_struct_name().is_some() {
-            ProgramType::UInt8Pointer
-        } else {
-            parsed_function.return_type().to_kernel_type()
-        },
-        entry_values: parameter_values(ParameterBinding::new(
-            parsed_function.parameters(),
-            arguments,
-        ))?
-        .into(),
-        aggregate_parameters: parsed_function
-            .parameters()
-            .iter()
-            .filter(|p| p.is_struct_value())
-            .map(|p| p.name().to_string())
-            .collect::<BTreeSet<_>>()
-            .into(),
-        program_parameter_types: parsed_function
-            .parameters()
-            .iter()
-            .map(|parameter| {
-                (
-                    parameter.name().to_string(),
-                    parameter.interface_type().to_kernel_type(),
-                )
-            })
-            .collect::<BTreeMap<_, _>>()
-            .into(),
-        parameter_pointer_structs: parameter_pointer_structs(parsed_function.parameters()).into(),
-        click_parameter_types: Default::default(),
         result_pointer_struct: parsed_function
             .return_pointer_struct_name()
             .map(str::to_owned),
-        local_type_state: None,
         global_declarations: Some(parsed_function.global_declarations()),
-        type_inference_failure: None,
-        pointer_element_types: parsed_function
-            .parameters()
-            .iter()
-            .filter_map(|parameter| {
-                if parameter.is_struct_value() {
-                    return Some((parameter.name().to_string(), ProgramType::Int32));
-                }
-                Some((
-                    parameter.name().to_string(),
-                    click_array_element_type(parameter.interface_type())?,
-                ))
-            })
-            .collect::<BTreeMap<_, _>>()
-            .into(),
-        parameter_pointer_element_widths: parameter_pointer_element_widths(
-            parsed_function.parameters(),
-        )
-        .into(),
-        quantified_values: BinderMap::new(),
-        algebraic_variables: BinderMap::new(),
-        algebraic_types: BTreeMap::new(),
-        loop_index: 0,
-        statement_index: 0,
-        next_quantifier_variable: 0,
-        binder_scope_depth: 0,
-        quantifier_high_water: 0,
-        quantifier_producer: crate::kernel::Producer::FunctionQuantifier,
-        branch_join_target: None,
-        retained_states: None,
         loop_records: record_loops.then(Vec::new),
-        reads_retired_instances: false,
-        unfolding_predicates: None,
+        ..AnnotationLowerer::new(AnnotationInputs {
+            spelled_local_types: parsed_function
+                .spelled_local_types()
+                .cloned()
+                .unwrap_or_default()
+                .into(),
+            spec_definitions,
+            // `old(...)` names the function entry. A frontier loop is annotated
+            // from the proof's execution start, which a proof that unfolds a
+            // resource before its first step has already moved past: the unfold
+            // names the body's cells in a new state. Lowering `old` there
+            // would give the loop's entry-state reads a state the proof's
+            // own `old(...)` and `at(function.entry, ...)` never name, so the
+            // checked function entry is used when the proof recorded one.
+            entry_state: frame_entry
+                .and_then(|frame_entry| frame_entry.checked_entry_state)
+                .unwrap_or(entry_state),
+            result_type: if parsed_function.return_struct_name().is_some() {
+                ProgramType::UInt8Pointer
+            } else {
+                parsed_function.return_type().to_kernel_type()
+            },
+            entry_values: parameter_values(ParameterBinding::new(
+                parsed_function.parameters(),
+                arguments,
+            ))?
+            .into(),
+            aggregate_parameters: parsed_function
+                .parameters()
+                .iter()
+                .filter(|p| p.is_struct_value())
+                .map(|p| p.name().to_string())
+                .collect::<BTreeSet<_>>()
+                .into(),
+            program_parameter_types: parsed_function
+                .parameters()
+                .iter()
+                .map(|parameter| {
+                    (
+                        parameter.name().to_string(),
+                        parameter.interface_type().to_kernel_type(),
+                    )
+                })
+                .collect::<BTreeMap<_, _>>()
+                .into(),
+            parameter_pointer_structs: parameter_pointer_structs(parsed_function.parameters())
+                .into(),
+            click_parameter_types: Default::default(),
+            pointer_element_types: parsed_function
+                .parameters()
+                .iter()
+                .filter_map(|parameter| {
+                    if parameter.is_struct_value() {
+                        return Some((parameter.name().to_string(), ProgramType::Int32));
+                    }
+                    Some((
+                        parameter.name().to_string(),
+                        click_array_element_type(parameter.interface_type())?,
+                    ))
+                })
+                .collect::<BTreeMap<_, _>>()
+                .into(),
+            parameter_pointer_element_widths: parameter_pointer_element_widths(
+                parsed_function.parameters(),
+            )
+            .into(),
+            quantifier_producer: crate::kernel::Producer::FunctionQuantifier,
+        })
     };
     lowerer.elaborated_loop_invariants = elaborate_loop_invariants(
         lowerer.structural_clauses,
@@ -2624,78 +2518,61 @@ pub(in crate::surface) fn lower_branch_interface_fact(
         None => parameter_binding.parameters.iter().collect(),
     };
     let mut lowerer = AnnotationLowerer {
-        capture_referenced_names: None,
-        source_bindings: None,
-        structural_clauses: StructuralClauses::empty(),
-        elaborated_loop_invariants: BTreeMap::new(),
-        spelled_local_types: parsed_function
-            .spelled_local_types()
-            .cloned()
-            .unwrap_or_default()
-            .into(),
-        implicit_contract_mutable_segments: &[],
-        loop_resources: BTreeMap::new(),
-        inherits_resource_derived_frame: false,
-        spec_definitions,
-        entry_state,
-        result_type: if parsed_function.return_struct_name().is_some() {
-            ProgramType::UInt8Pointer
-        } else {
-            parsed_function.return_type().to_kernel_type()
-        },
-        entry_values: parameter_values_named(parameter_binding, &names)?.into(),
-        aggregate_parameters: parameters
-            .iter()
-            .filter(|p| p.is_struct_value())
-            .map(|p| p.name().to_string())
-            .collect::<BTreeSet<_>>()
-            .into(),
-        program_parameter_types: parameters
-            .iter()
-            .map(|parameter| {
-                (
-                    parameter.name().to_string(),
-                    parameter.interface_type().to_kernel_type(),
-                )
-            })
-            .collect::<BTreeMap<_, _>>()
-            .into(),
-        parameter_pointer_structs: parameter_pointer_structs(parameters.iter().copied()).into(),
-        click_parameter_types: Default::default(),
         result_pointer_struct: parsed_function
             .return_pointer_struct_name()
             .map(str::to_owned),
         local_type_state: Some(current_state),
         global_declarations: Some(parsed_function.global_declarations()),
-        type_inference_failure: None,
-        pointer_element_types: parameters
-            .iter()
-            .filter_map(|parameter| {
-                Some((
-                    parameter.name().to_string(),
-                    click_array_element_type(parameter.interface_type())?,
-                ))
-            })
-            .collect::<BTreeMap<_, _>>()
-            .into(),
-        parameter_pointer_element_widths: parameter_pointer_element_widths(
-            parameters.iter().copied(),
-        )
-        .into(),
-        quantified_values: BinderMap::new(),
-        algebraic_variables: BinderMap::new(),
-        algebraic_types: BTreeMap::new(),
-        loop_index: 0,
-        statement_index: 0,
-        next_quantifier_variable: 0,
-        binder_scope_depth: 0,
-        quantifier_high_water: 0,
-        quantifier_producer: crate::kernel::Producer::ProofQuantifier,
         branch_join_target: Some(branch_join_target),
         retained_states: Some(retained_states),
-        loop_records: None,
-        reads_retired_instances: false,
-        unfolding_predicates: None,
+        ..AnnotationLowerer::new(AnnotationInputs {
+            spelled_local_types: parsed_function
+                .spelled_local_types()
+                .cloned()
+                .unwrap_or_default()
+                .into(),
+            spec_definitions,
+            entry_state,
+            result_type: if parsed_function.return_struct_name().is_some() {
+                ProgramType::UInt8Pointer
+            } else {
+                parsed_function.return_type().to_kernel_type()
+            },
+            entry_values: parameter_values_named(parameter_binding, &names)?.into(),
+            aggregate_parameters: parameters
+                .iter()
+                .filter(|p| p.is_struct_value())
+                .map(|p| p.name().to_string())
+                .collect::<BTreeSet<_>>()
+                .into(),
+            program_parameter_types: parameters
+                .iter()
+                .map(|parameter| {
+                    (
+                        parameter.name().to_string(),
+                        parameter.interface_type().to_kernel_type(),
+                    )
+                })
+                .collect::<BTreeMap<_, _>>()
+                .into(),
+            parameter_pointer_structs: parameter_pointer_structs(parameters.iter().copied()).into(),
+            click_parameter_types: Default::default(),
+            pointer_element_types: parameters
+                .iter()
+                .filter_map(|parameter| {
+                    Some((
+                        parameter.name().to_string(),
+                        click_array_element_type(parameter.interface_type())?,
+                    ))
+                })
+                .collect::<BTreeMap<_, _>>()
+                .into(),
+            parameter_pointer_element_widths: parameter_pointer_element_widths(
+                parameters.iter().copied(),
+            )
+            .into(),
+            quantifier_producer: crate::kernel::Producer::ProofQuantifier,
+        })
     };
     // The fact was elaborated with the C names in scope where the arms
     // rejoin, so its C locals are typed from those.
@@ -2725,50 +2602,31 @@ fn fixed_state_elaboration<'a>(
 ) -> (AnnotationLowerer<'a>, SpecElaborationContext) {
     let result = result.map(|value| RetainedProgramValue::from(value.to_stored().into_value()));
     let lowerer = AnnotationLowerer {
-        capture_referenced_names: None,
-        source_bindings: None,
-        structural_clauses: StructuralClauses::empty(),
-        elaborated_loop_invariants: BTreeMap::new(),
-        spelled_local_types: Default::default(),
-        spec_definitions,
-        entry_state,
-        result_type: result
-            .as_ref()
-            .map(|value| value.program_type())
-            .unwrap_or(ProgramType::Int32),
-        entry_values: entry_values.into(),
-        aggregate_parameters: Default::default(),
-        program_parameter_types: Default::default(),
-        parameter_pointer_structs: Default::default(),
-        click_parameter_types: Default::default(),
         result_pointer_struct: result.as_ref().and_then(|value| {
             match crate::surface::PointerElement::of(value.value().pointer()?) {
                 crate::surface::PointerElement::Struct(name) => Some(name),
                 _ => None,
             }
         }),
-        local_type_state: None,
-        global_declarations: None,
-        type_inference_failure: None,
-        pointer_element_types: array_element_types.into(),
-        parameter_pointer_element_widths: parameter_pointer_element_widths.into(),
-        quantified_values: BinderMap::new(),
-        algebraic_variables: BinderMap::new(),
-        algebraic_types: BTreeMap::new(),
-        loop_index: 0,
-        statement_index: 0,
-        next_quantifier_variable: 0,
-        binder_scope_depth: 0,
-        quantifier_high_water: 0,
-        quantifier_producer: crate::kernel::Producer::ProofQuantifier,
-        branch_join_target: None,
-        implicit_contract_mutable_segments: &[],
-        loop_resources: BTreeMap::new(),
-        inherits_resource_derived_frame: false,
         retained_states: Some(retained_states),
-        loop_records: None,
         reads_retired_instances: true,
-        unfolding_predicates: None,
+        ..AnnotationLowerer::new(AnnotationInputs {
+            spelled_local_types: Default::default(),
+            spec_definitions,
+            entry_state,
+            result_type: result
+                .as_ref()
+                .map(|value| value.program_type())
+                .unwrap_or(ProgramType::Int32),
+            entry_values: entry_values.into(),
+            aggregate_parameters: Default::default(),
+            program_parameter_types: Default::default(),
+            parameter_pointer_structs: Default::default(),
+            click_parameter_types: Default::default(),
+            pointer_element_types: array_element_types.into(),
+            parameter_pointer_element_widths: parameter_pointer_element_widths.into(),
+            quantifier_producer: crate::kernel::Producer::ProofQuantifier,
+        })
     };
     // The proof's current locals are fixed values in every context: a name a
     // state or the entry does not bind keeps its current value, as the
@@ -3393,63 +3251,42 @@ fn contract_term_lowerer<'a>(
     result_type: Option<ProgramType>,
 ) -> AnnotationLowerer<'a> {
     AnnotationLowerer {
-        capture_referenced_names: None,
-        source_bindings: None,
-        structural_clauses: StructuralClauses::empty(),
-        elaborated_loop_invariants: BTreeMap::new(),
-        spelled_local_types: Default::default(),
-        implicit_contract_mutable_segments: &[],
-        loop_resources: BTreeMap::new(),
-        inherits_resource_derived_frame: false,
-        spec_definitions,
-        entry_state,
-        result_type: result_type.unwrap_or(ProgramType::Int32),
-        entry_values: Default::default(),
-        aggregate_parameters: Default::default(),
-        program_parameter_types: parameters
-            .iter()
-            .map(|parameter| {
-                (
-                    parameter.name().to_string(),
-                    parameter.interface_type().to_kernel_type(),
-                )
-            })
-            .collect::<BTreeMap<_, _>>()
-            .into(),
-        parameter_pointer_structs: parameter_pointer_structs(parameters.iter().copied()).into(),
-        click_parameter_types: Default::default(),
-        result_pointer_struct: None,
-        local_type_state: None,
         global_declarations: Some(global_declarations),
-        type_inference_failure: None,
-        pointer_element_types: parameters
-            .iter()
-            .filter_map(|parameter| {
-                Some((
-                    parameter.name().to_string(),
-                    click_array_element_type(parameter.interface_type())?,
-                ))
-            })
-            .collect::<BTreeMap<_, _>>()
+        ..AnnotationLowerer::new(AnnotationInputs {
+            spelled_local_types: Default::default(),
+            spec_definitions,
+            entry_state,
+            result_type: result_type.unwrap_or(ProgramType::Int32),
+            entry_values: Default::default(),
+            aggregate_parameters: Default::default(),
+            program_parameter_types: parameters
+                .iter()
+                .map(|parameter| {
+                    (
+                        parameter.name().to_string(),
+                        parameter.interface_type().to_kernel_type(),
+                    )
+                })
+                .collect::<BTreeMap<_, _>>()
+                .into(),
+            parameter_pointer_structs: parameter_pointer_structs(parameters.iter().copied()).into(),
+            click_parameter_types: Default::default(),
+            pointer_element_types: parameters
+                .iter()
+                .filter_map(|parameter| {
+                    Some((
+                        parameter.name().to_string(),
+                        click_array_element_type(parameter.interface_type())?,
+                    ))
+                })
+                .collect::<BTreeMap<_, _>>()
+                .into(),
+            parameter_pointer_element_widths: parameter_pointer_element_widths(
+                parameters.iter().copied(),
+            )
             .into(),
-        parameter_pointer_element_widths: parameter_pointer_element_widths(
-            parameters.iter().copied(),
-        )
-        .into(),
-        quantified_values: BinderMap::new(),
-        algebraic_variables: BinderMap::new(),
-        algebraic_types: BTreeMap::new(),
-        loop_index: 0,
-        statement_index: 0,
-        next_quantifier_variable: 0,
-        binder_scope_depth: 0,
-        quantifier_high_water: 0,
-        quantifier_producer: crate::kernel::Producer::RequirementQuantifier,
-        branch_join_target: None,
-        retained_states: None,
-        loop_records: None,
-        reads_retired_instances: false,
-        unfolding_predicates: None,
+            quantifier_producer: crate::kernel::Producer::RequirementQuantifier,
+        })
     }
 }
 
@@ -3977,71 +3814,53 @@ fn function_contract_summary_with_source(
         parsed_kernel_function,
     );
     let mut lowerer = AnnotationLowerer {
-        capture_referenced_names: None,
-        source_bindings: None,
         structural_clauses: function_block.structural_clauses(),
-        elaborated_loop_invariants: BTreeMap::new(),
-        spelled_local_types: parsed_function
-            .spelled_local_types()
-            .cloned()
-            .unwrap_or_default()
-            .into(),
-        implicit_contract_mutable_segments: &[],
-        loop_resources: BTreeMap::new(),
-        inherits_resource_derived_frame: false,
-        spec_definitions,
-        entry_state: &entry_state,
-        result_type: parsed_function.return_type().to_kernel_type(),
-        entry_values: Default::default(),
-        aggregate_parameters: Default::default(),
-        program_parameter_types: parsed_function
-            .parameters()
-            .iter()
-            .map(|parameter| {
-                (
-                    parameter.name().to_string(),
-                    parameter.interface_type().to_kernel_type(),
-                )
-            })
-            .collect::<BTreeMap<_, _>>()
-            .into(),
-        parameter_pointer_structs: parameter_pointer_structs(parsed_function.parameters()).into(),
-        click_parameter_types: Default::default(),
         result_pointer_struct: parsed_function
             .return_pointer_struct_name()
             .map(str::to_owned),
-        local_type_state: None,
         global_declarations: Some(parsed_function.global_declarations()),
-        type_inference_failure: None,
-        pointer_element_types: parsed_function
-            .parameters()
-            .iter()
-            .filter_map(|parameter| {
-                Some((
-                    parameter.name().to_string(),
-                    click_array_element_type(parameter.interface_type())?,
-                ))
-            })
-            .collect::<BTreeMap<_, _>>()
+        ..AnnotationLowerer::new(AnnotationInputs {
+            spelled_local_types: parsed_function
+                .spelled_local_types()
+                .cloned()
+                .unwrap_or_default()
+                .into(),
+            spec_definitions,
+            entry_state: &entry_state,
+            result_type: parsed_function.return_type().to_kernel_type(),
+            entry_values: Default::default(),
+            aggregate_parameters: Default::default(),
+            program_parameter_types: parsed_function
+                .parameters()
+                .iter()
+                .map(|parameter| {
+                    (
+                        parameter.name().to_string(),
+                        parameter.interface_type().to_kernel_type(),
+                    )
+                })
+                .collect::<BTreeMap<_, _>>()
+                .into(),
+            parameter_pointer_structs: parameter_pointer_structs(parsed_function.parameters())
+                .into(),
+            click_parameter_types: Default::default(),
+            pointer_element_types: parsed_function
+                .parameters()
+                .iter()
+                .filter_map(|parameter| {
+                    Some((
+                        parameter.name().to_string(),
+                        click_array_element_type(parameter.interface_type())?,
+                    ))
+                })
+                .collect::<BTreeMap<_, _>>()
+                .into(),
+            parameter_pointer_element_widths: parameter_pointer_element_widths(
+                parsed_function.parameters(),
+            )
             .into(),
-        parameter_pointer_element_widths: parameter_pointer_element_widths(
-            parsed_function.parameters(),
-        )
-        .into(),
-        quantified_values: BinderMap::new(),
-        algebraic_variables: BinderMap::new(),
-        algebraic_types: BTreeMap::new(),
-        loop_index: 0,
-        statement_index: 0,
-        next_quantifier_variable: 0,
-        binder_scope_depth: 0,
-        quantifier_high_water: 0,
-        quantifier_producer: crate::kernel::Producer::RequirementQuantifier,
-        branch_join_target: None,
-        retained_states: None,
-        loop_records: None,
-        reads_retired_instances: false,
-        unfolding_predicates: None,
+            quantifier_producer: crate::kernel::Producer::RequirementQuantifier,
+        })
     };
     // Each clause is elaborated once, from the function's declarations,
     // before it is lowered.
@@ -4951,6 +4770,66 @@ struct LoopResourceDeclaration {
 struct UnfoldingPredicates {
     active: BTreeSet<String>,
     unfolded: bool,
+}
+
+/// The entry environment and binder identity for a fresh lowering pass.
+/// Supply the shared maps directly to avoid allocating temporary empty maps.
+struct AnnotationInputs<'a> {
+    spelled_local_types: Arc<BTreeMap<String, ProgramType>>,
+    spec_definitions: SpecDefinitions<'a>,
+    entry_state: &'a ExecutionState,
+    result_type: ProgramType,
+    entry_values: Arc<ProgramValueBindings>,
+    program_parameter_types: Arc<BTreeMap<String, ProgramType>>,
+    parameter_pointer_structs: Arc<BTreeMap<String, String>>,
+    click_parameter_types: Arc<BTreeMap<String, ClickType>>,
+    pointer_element_types: Arc<BTreeMap<String, ProgramType>>,
+    aggregate_parameters: Arc<BTreeSet<String>>,
+    parameter_pointer_element_widths: Arc<BTreeMap<String, u32>>,
+    quantifier_producer: crate::kernel::Producer,
+}
+
+impl<'a> AnnotationLowerer<'a> {
+    fn new(inputs: AnnotationInputs<'a>) -> Self {
+        Self {
+            spelled_local_types: inputs.spelled_local_types,
+            capture_referenced_names: None,
+            source_bindings: None,
+            structural_clauses: StructuralClauses::empty(),
+            elaborated_loop_invariants: BTreeMap::new(),
+            implicit_contract_mutable_segments: &[],
+            loop_resources: BTreeMap::new(),
+            inherits_resource_derived_frame: false,
+            spec_definitions: inputs.spec_definitions,
+            entry_state: inputs.entry_state,
+            result_type: inputs.result_type,
+            entry_values: inputs.entry_values,
+            local_type_state: None,
+            global_declarations: None,
+            type_inference_failure: None,
+            program_parameter_types: inputs.program_parameter_types,
+            parameter_pointer_structs: inputs.parameter_pointer_structs,
+            result_pointer_struct: None,
+            click_parameter_types: inputs.click_parameter_types,
+            pointer_element_types: inputs.pointer_element_types,
+            aggregate_parameters: inputs.aggregate_parameters,
+            parameter_pointer_element_widths: inputs.parameter_pointer_element_widths,
+            quantified_values: BinderMap::new(),
+            algebraic_variables: BinderMap::new(),
+            algebraic_types: BTreeMap::new(),
+            loop_index: 0,
+            statement_index: 0,
+            next_quantifier_variable: 0,
+            binder_scope_depth: 0,
+            quantifier_high_water: 0,
+            quantifier_producer: inputs.quantifier_producer,
+            branch_join_target: None,
+            retained_states: None,
+            reads_retired_instances: false,
+            unfolding_predicates: None,
+            loop_records: None,
+        }
+    }
 }
 
 struct AnnotationLowerer<'a> {
