@@ -744,3 +744,50 @@ fn cargo_workspace_recaptures_one_member_with_shared_lock() {
     );
     assert_eq!(original, fs::read_to_string(lock).unwrap());
 }
+
+const ALIAS_PROJECT: &str = "tests/fixtures/rust-aliases";
+#[test]
+fn cargo_aliases_replay_with_distinct_contracts() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("project");
+    examples::committed_project(&root, ALIAS_PROJECT);
+    let verify = || {
+        cli(
+            Path::new(env!("CARGO_BIN_EXE_click")),
+            &temp.path().join("home"),
+            &root,
+            &["verify", "--locked", "search.click"],
+        )
+    };
+    success(verify());
+    let proof = root.join("search.click");
+    let original = fs::read_to_string(&proof).unwrap();
+    for alias in ["legacy", "modern"] {
+        let text = original.replace(&format!("import \"{alias}.interface.click\";"), "");
+        fs::write(&proof, text).unwrap();
+        let out = verify();
+        assert!(
+            !out.status.success()
+                && String::from_utf8_lossy(&out.stderr).contains(&format!("{alias}::memchr")),
+            "{out:?}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires Cargo, both memchr versions and the pinned Rust frontend"]
+fn cargo_aliases_recapture_two_registry_versions() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("project");
+    examples::committed_project(&root, ALIAS_PROJECT);
+    let lock = root.join(".click/captures/manifest.json");
+    let original = fs::read_to_string(&lock).unwrap();
+    success(
+        Command::new(env!("CARGO_BIN_EXE_cargo-click"))
+            .current_dir(&root)
+            .args(["click", "capture", "search.click"])
+            .output()
+            .unwrap(),
+    );
+    assert_eq!(original, fs::read_to_string(lock).unwrap());
+}
