@@ -248,3 +248,151 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         }
     }
 }
+
+/// One fixed order law surrounding a library step. Both applications
+/// consume explicit evidence and replay as ordinary applications.
+#[derive(Clone)]
+pub(super) struct Adaptation {
+    pub(super) before: bool,
+    pub(super) law: TheoremApplication,
+    pub(super) intermediate: SyntaxProposition,
+}
+
+pub(super) struct Bounds {
+    inputs: Vec<Link>,
+    goal: Option<Link>,
+}
+
+impl Bounds {
+    pub(super) fn new(
+        proof: &Proof<'_>,
+        cited: Option<&[CitedPremise]>,
+        premises: &[&SyntaxProposition],
+        goal: &SyntaxProposition,
+    ) -> Self {
+        let signed = |p: &Proposition| {
+            matches!(
+                p.written_machine_comparison(),
+                Some((MachineIntegerType::Int32, _, _, true))
+            )
+        };
+        let Some(cited) = cited else {
+            return Self {
+                inputs: vec![],
+                goal: None,
+            };
+        };
+        let inputs = cited
+            .iter()
+            .zip(premises)
+            .filter(|(fact, _)| signed(&fact.kernel))
+            .filter_map(|(_, source)| Link::from_surface(source))
+            .collect();
+        let goal = proof
+            .goal()
+            .filter(|p| signed(p))
+            .and_then(|_| Link::from_surface(goal))
+            .filter(|link| !link.strict && Link::literal(&link.right).is_some());
+        Self { inputs, goal }
+    }
+
+    pub(super) fn applicable(&self, matched: bool) -> bool {
+        self.goal.is_some() || (matched && self.has_inputs())
+    }
+
+    pub(super) fn has_inputs(&self) -> bool {
+        !self.inputs.is_empty()
+    }
+
+    // A concrete stronger upper bound has the same indexed conclusion
+    // shape. Match the theorem against that bound to infer its arguments.
+    pub(super) fn output(&self, conclusion: &SyntaxProposition) -> Option<Adaptation> {
+        let goal = self.goal.as_ref()?;
+        let (_, middle) = surface_nonstrict_parts(conclusion)?;
+        Link::gap(&middle, &goal.right)?;
+        let bound = Link {
+            left: goal.left.clone(),
+            right: middle.clone(),
+            strict: false,
+        };
+        Some(Adaptation {
+            before: false,
+            law: Self::transitive(goal, middle),
+            intermediate: bound.surface(),
+        })
+    }
+
+    fn transitive(goal: &Link, middle: SyntaxTerm) -> TheoremApplication {
+        TheoremApplication {
+            name: "click::integer::int32_le_trans".into(),
+            arguments: vec![goal.left.clone(), middle, goal.right.clone()],
+        }
+    }
+
+    fn bridge(&self, goal: &Link) -> Option<TheoremApplication> {
+        if crate::instrumentation::deadline_exceeded_with_work(self.inputs.len()) {
+            return None;
+        }
+        // Index just the cited edges ending at this bound. Never enumerate
+        // pairs of facts or extend a path beyond one intermediate operand.
+        let mut ends = std::collections::HashSet::new();
+        for edge in &self.inputs {
+            if edge.right == goal.right {
+                if edge.left == goal.left {
+                    return edge.strict.then(|| TheoremApplication {
+                        name: "click::integer::int32_le_of_lt".into(),
+                        arguments: vec![goal.left.clone(), goal.right.clone()],
+                    });
+                }
+                if !edge.strict {
+                    ends.insert(&edge.left);
+                }
+            }
+        }
+        self.inputs
+            .iter()
+            .find(|edge| {
+                !edge.strict
+                    && edge.left == goal.left
+                    && (ends.contains(&edge.right) || Link::gap(&edge.right, &goal.right).is_some())
+            })
+            .map(|edge| Self::transitive(goal, edge.right.clone()))
+    }
+
+    pub(super) fn input(
+        &self,
+        theorem: &TheoremDefinition,
+        application: &TheoremApplication,
+    ) -> Option<Adaptation> {
+        let bindings = theorem
+            .parameters()
+            .iter()
+            .zip(&application.arguments)
+            .map(|(p, argument)| (p.name().to_owned(), argument.clone()))
+            .collect::<BTreeMap<_, _>>();
+        for requirement in theorem.requires() {
+            if crate::instrumentation::deadline_exceeded_with_work(1) {
+                return None;
+            }
+            let Some(
+                source @ SyntaxProposition::Comparison {
+                    operator: ComparisonOperator::LessEqual | ComparisonOperator::GreaterEqual,
+                    ..
+                },
+            ) = requirement.proposition()
+            else {
+                continue;
+            };
+            let intermediate = substitute_click_proposition(source, &bindings).ok()?;
+            let goal = Link::from_surface(&intermediate)?;
+            if let Some(law) = self.bridge(&goal) {
+                return Some(Adaptation {
+                    before: true,
+                    law,
+                    intermediate,
+                });
+            }
+        }
+        None
+    }
+}

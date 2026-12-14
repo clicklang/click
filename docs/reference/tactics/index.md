@@ -1679,9 +1679,12 @@ identity, such as `to_integer(x + 1) == to_integer(x) + 1`. Expansion writes
 the range proofs and a `close()` identity step. An
 unsigned operation is used this way only when those bounds prove it does not wrap.
 
-Available verified theorems are reasoning rules, not extra hypotheses. If the
-existing strategies miss, `deduce` searches for one theorem application
-whose conclusion structurally matches the goal. A single `ensures P and Q;`
+After checking for an exact citation of the goal, `deduce` tries to find
+one visible theorem whose conclusion structurally matches the goal. It
+checks the theorem's requirements against the cited facts. If discovery
+misses, specialized strategies such as arithmetic can still prove the step.
+
+A single `ensures P and Q;`
 can supply either conjunct, just like separate `ensures P;` and `ensures Q;`
 clauses. This works through nested conjunctions. Expansion applies the
 whole theorem and closes the selected goal. See the
@@ -1702,10 +1705,17 @@ Conclusion matching treats reversed `==` and `!=` operands and mirrored
 orders (`a > b` / `b < a`, `a >= b` / `b <= a`) as the same comparison.
 Both symmetric orientations remain available when theorem prerequisites
 must disambiguate the inferred arguments. Repeated parameters retain one
-consistent assignment across the whole conclusion. This adds no conversion
-between strict and non-strict orders or between negated and complementary
-float comparisons, where NaNs matter. Expansion still cites the original
-theorem with its inferred arguments.
+consistent assignment across the whole conclusion. Float matching keeps
+strict and non-strict orders distinct and respects NaNs.
+
+If direct applications miss, `deduce` can use one additional `int32` order
+law. For example, a theorem requiring `x <= 10` can use `deduce(x < 10)`,
+`deduce(x <= 7)`, or `deduce(x <= y, y <= 10)`. The two links can appear
+in either order and both must be cited. In the other direction, a theorem
+ensuring `x <= 10` can establish the weaker goal `x <= 11`. Expansion shows
+the library application and the explicit `int32_le_of_lt` or `int32_le_trans`
+step before or after it. See the [checked examples](https://github.com/clicklang/click/blob/master/mdtests/deduce_adapts_one_int32_bound.md)
+and [omitted link](https://github.com/clicklang/click/blob/master/mdtests/deduce_adaptation_requires_both_links.md).
 
 <!-- verified-example: mdtests/deduce_equivalent_comparisons.md -->
 ```click
@@ -1728,11 +1738,11 @@ theorem test(value: Integer) {
 }
 ```
 
-This first slice supports binder-free structural matching of comparisons,
+Discovery supports binder-free structural matching of comparisons,
 predicate calls, definedness, and proposition expressions, including ordinary
 arithmetic and function-call operands. It does not invent arguments absent
 from both the conclusion and matched premises, match modulo arbitrary equality,
-or chain applications.
+or recursively discover further theorems.
 Discovery uses an index of conclusion shapes and function/predicate symbols,
 runs under the normal solve work budget, and expands to
 `apply(theorem(args))` when its obligations can be checked from the facts in

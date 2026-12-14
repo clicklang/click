@@ -4218,17 +4218,26 @@ fn selected_bounds_and_cross_width_viewability_expand_and_replay() {
         ),
         (
             "ensures (x as float) <= float32_from_bits(0x44800000) by {",
-            "float_order::uint64_to_float32_le",
+            "apply(cast_bound(x));",
         ),
         (
+            // Both ranges lower to the same byte view, so the cited
+            // proposition supplies the goal directly.
             "ensures viewable((p as (uint8 *))[0..4]) by {",
-            "separation::viewable_restrict",
+            "ensures viewable((p as (uint8 *))[0..4]) by { close(); }",
         ),
     ] {
         let claim = crate::surface::claim_labels::claim(source, &[], label);
         let expanded = expand_c_claim_source_by_label(source, &[], &claim)
             .unwrap_or_else(|error| panic!("{label}: {}", error.message()));
-        assert!(expanded.contains(expected), "{expanded}");
+        assert!(
+            expanded
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .contains(expected),
+            "{expanded}"
+        );
         assert!(!expanded.contains("normalize()"), "{expanded}");
         crate::surface::check_audit_claim(&claim, true, || {
             verify_c_sources(&expanded, &[]).map_err(|error| error.report())
