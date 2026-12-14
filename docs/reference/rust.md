@@ -258,13 +258,21 @@ depends on `memchr` and verifies a search on an empty slice. Its
 ```
 
 The manifest path is relative to the unit root. Cargo supplies the library
-name, edition, default feature selection and resolved dependencies. Click
+name, edition, activated features and resolved dependencies. Click
 uses rustc's dependency information to discover local modules and included
 files. Keep the usual `verifying "src/lib.rs";` in the sidecar and import
 `"memchr.interface.click"` explicitly. The contract names
 `memchr::memchr`. Click recognizes simple unconditional
 `pub use crate::module::item` exports at the crate root. Otherwise use the
 compiler's qualified declaration path. A missing contract names the item.
+
+By default Cargo enables the package's default features. To select a
+different build, add `"features": ["fast", "logging"]` and optionally
+`"default_features": false` beside `manifest` in the unit. Each array entry
+names one feature of the selected package. Cargo expands feature dependencies.
+An empty list with defaults disabled requests no features. Both resolution
+and compilation use the same selection. Changing either setting requires a
+new capture, even when the source files are unchanged.
 
 1. Generate and commit `Cargo.lock`. In a trusted checkout run
    `cargo click capture search.click` with

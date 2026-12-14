@@ -54,7 +54,8 @@ for constraints on unsafe Rust.
 - **Registry packages.** [Manifest units](../docs/reference/rust.md#cargo-registry-dependencies)
   use the separate `cargo click capture` build command to resolve the locked graph. Cargo builds
   libraries and host plugins with the pinned rustc. The capture records
-  resolved versions and features. Verification replays without dependency
+  resolved versions and features, including explicit `features` and
+  `default_features` selections. Verification replays without dependency
   sources, Cargo or the frontend. A project imports its own contracts
   explicitly and reviews their applicability on upgrades.
 - **Release.** No tagged Click release exists yet. A first tagged release
@@ -78,7 +79,7 @@ for constraints on unsafe Rust.
    every host, so `cfg` code for another target is not what is checked.
 2. **Crates with dependencies.** The remaining work:
    - **Cargo coverage.** Extend the standalone library workflow to
-     workspace packages, explicit feature selection, renamed dependencies
+     workspace packages, renamed dependencies
      and multiple versions of the same library.
    - **Dependency interfaces.** Extend explicit free-function contracts to
      dependency types, trait implementations and generics. Decide how to

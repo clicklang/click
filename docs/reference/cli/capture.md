@@ -125,7 +125,8 @@ requires no layout or file names in it, and never writes into it.
 
 A Rust unit is one crate or one single-file program. It takes no `compiler`,
 `env`, `option_profile` or `args`. A [Cargo manifest unit](../rust.md#cargo-registry-dependencies)
-uses `manifest` and `roots` to infer the library and its inputs. Capture
+uses `manifest` and `roots` to infer the library and its inputs. Optional
+`features` and `default_features` select the Cargo build. Capture
 for a manifest unit runs separately via `cargo click capture <sidecar.click>`
 in a trusted checkout. Install it with `click add rust`. Neither `click capture`
 nor automatic refresh starts Cargo.

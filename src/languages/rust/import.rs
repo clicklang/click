@@ -502,7 +502,7 @@ fn load_locked(
 #[derive(Clone, Debug)]
 pub(crate) struct UnitConfig {
     pub interfaces: std::collections::BTreeSet<String>,
-    pub manifest: Option<(String, Vec<String>)>,
+    pub manifest: Option<super::registry::CargoUnit>,
     pub unit_name: String,
     /// The project file, re-read to detect a change during extraction.
     pub project_file: PathBuf,
@@ -568,9 +568,9 @@ pub(crate) fn prepare_unit(
     let runtime = super::runtime::resolve(None)?;
     let mut resolved = unit.clone();
     let mut build = None;
-    if let Some((manifest, roots)) = &unit.manifest {
+    if let Some(manifest) = &unit.manifest {
         let (config, libraries) =
-            super::registry::capture(&runtime, &unit.root, manifest, &unit.source, roots)?;
+            super::registry::capture(&runtime, &unit.root, manifest, &unit.source)?;
         resolved.crate_config = Some(config);
         build = Some(libraries);
     }
@@ -609,11 +609,11 @@ pub(crate) fn load_unit(
     lock: &serde_json::Value,
 ) -> Result<PreparedRustImport, String> {
     let mut resolved = unit.clone();
-    if let Some((manifest, roots)) = &unit.manifest {
+    if let Some(manifest) = &unit.manifest {
         resolved.crate_config = Some(super::registry::locked(
             &read(&unit.artifact, 4 << 20)?,
-            manifest,
-            roots,
+            &manifest.path,
+            &manifest.roots,
         )?);
     }
     let (config, root, _) = resolved.config()?;
