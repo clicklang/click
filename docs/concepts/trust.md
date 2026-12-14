@@ -372,7 +372,10 @@ each at the edge of its type. The `Vec` contracts also assume that pushing
 past `u64::MAX` elements, the model's bound, cannot happen before Rust's own
 allocation limit aborts.
 
-`click verify` reports every model a verification relied on in one place: an
+For imported project function contracts, `click verify` reports the number
+of distinct interface files trusted by the selected proofs. The project
+summary retains each function name and its interface file. Other models
+appear on an
 `assumptions:` line for each verified function, its models grouped by the
 tags above, after one `assumptions: every function -> runtime: ...` line when
 the sidecar selects a thread runtime

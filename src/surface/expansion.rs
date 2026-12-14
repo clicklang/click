@@ -2349,6 +2349,9 @@ fn proof_function_blocks(file: &ClickFile) -> impl Iterator<Item = &FunctionBloc
                 .map(TacticDefinition::function_block),
         )
         .filter(|block| file.function_is_selected(block.signature().name()))
+        // A selected interface is proved implicitly. Its clause spans
+        // belong to the imported file and cannot be edited in this sidecar.
+        .filter(|block| !file.verify_interfaces.contains(block.signature().name()))
         // An `extern` declaration has no proof, and a synthesized one, such
         // as a trait object's pack, has no source text.
         .filter(|block| !block.is_external())

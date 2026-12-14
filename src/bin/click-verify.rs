@@ -1867,12 +1867,34 @@ fn print_assumptions(
         .iter()
         .map(|theorem| theorem.function_block.signature().name())
         .collect::<std::collections::BTreeSet<_>>();
+    let mut trusted = std::collections::BTreeSet::new();
     for (function, assumed) in &summary.assumptions {
         if verified_functions.contains(function.as_str()) {
-            // An imported name reads as its source language spells it.
-            let line = format!("assumptions: {function} -> {}", render_assumptions(assumed));
-            println!("{}", click::surface::display_source_names(&line));
+            let other = assumed
+                .iter()
+                .filter(|model| {
+                    if model.family == click::surface::ModelFamily::Extern
+                        && let Some(path) = summary.interface_files.get(&model.name)
+                    {
+                        trusted.insert(path);
+                        return false;
+                    }
+                    true
+                })
+                .cloned()
+                .collect::<Vec<_>>();
+            if !other.is_empty() {
+                let line = format!("assumptions: {function} -> {}", render_assumptions(&other));
+                println!("{}", click::surface::display_source_names(&line));
+            }
         }
+    }
+    if !trusted.is_empty() {
+        println!(
+            "trusts {} interface file{}",
+            trusted.len(),
+            plural(trusted.len())
+        );
     }
 }
 

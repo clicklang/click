@@ -1616,7 +1616,12 @@ fn sidecars_under(directory: &Path) -> Result<Vec<PathBuf>, String> {
             {
                 let source = fs::read_to_string(&path)
                     .map_err(|error| format!("failed to read `{}`: {error}", path.display()))?;
-                if !crate::surface::click_source_is_declaration_module(&source) {
+                let declarations = if name.ends_with(".interface.click") {
+                    crate::surface::interface_is_declaration_module(&source)
+                } else {
+                    crate::surface::click_source_is_declaration_module(&source)
+                };
+                if !declarations {
                     sidecars.push(path);
                 }
             }
@@ -2481,6 +2486,12 @@ mod tests {
         let theorem = "theorem reflexive(x: int32) { ensures x == x by { close(); } }\n";
         let entry = "import \"module.click\";\nverifying \"answer.c\";\n\
             int32 answer() { ensures result == 1; }\n";
+        fs::write(
+            root.join("api.interface.click"),
+            "int32 g() { ensures result == 1; }",
+        )
+        .unwrap();
+        fs::write(root.join("proof.interface.click"), theorem).unwrap();
         fs::write(root.join("module.click"), module).unwrap();
         fs::write(root.join("theorems.click"), theorem).unwrap();
         fs::write(root.join("entry.click"), entry).unwrap();
@@ -2493,7 +2504,11 @@ mod tests {
         let selection = select_sidecars(&root).unwrap();
         assert_eq!(
             selection.sidecars().collect::<Vec<_>>(),
-            vec![root.join("entry.click"), root.join("theorems.click")]
+            vec![
+                root.join("entry.click"),
+                root.join("proof.interface.click"),
+                root.join("theorems.click")
+            ]
         );
         fs::remove_dir_all(&root).unwrap();
     }

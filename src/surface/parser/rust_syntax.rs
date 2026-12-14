@@ -68,8 +68,9 @@ pub(super) fn rewrite_function_values<V>(
             if !matches!(
                 tokens.get(end),
                 Some(Token::LParen | Token::LessThan | Token::ColonColon)
-            ) && !(tokens.get(end) == Some(&Token::Dot)
-                && matches!(index.checked_sub(1).and_then(|at| tokens.get(at)), Some(Token::Ident(word)) if word == "fn"))
+            ) && !matches!(index.checked_sub(1).and_then(|at| tokens.get(at)), Some(Token::Ident(word)) if word == "verify")
+                && !(tokens.get(end) == Some(&Token::Dot)
+                    && matches!(index.checked_sub(1).and_then(|at| tokens.get(at)), Some(Token::Ident(word)) if word == "fn"))
                 && functions.contains_key(&name)
             {
                 out_tokens.push(Token::Amp);

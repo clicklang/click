@@ -142,7 +142,13 @@ pub use modules::resolve_click_project;
 /// so it owns no claim and is verified only through the sidecars that import
 /// it. Directory targets do not select such a file as an entry.
 pub fn click_source_is_declaration_module(source: &str) -> bool {
-    parser::declares_only_definitions(source)
+    parser::declares_only_definitions(source, false)
+}
+
+/// Interface function heads are declarations even when written in a
+/// language whose syntax requires the importing sidecar's compiler inputs.
+pub(crate) fn interface_is_declaration_module(source: &str) -> bool {
+    parser::declares_only_definitions(source, true)
 }
 use parser::ContractLetBinding;
 pub use printing::{format_proof_certificate, format_proof_tactics};
@@ -884,6 +890,8 @@ pub struct ClickFile {
     /// their `library/` identities, once each in source order.
     library_imports: Vec<String>,
     verifying_sources: Vec<String>,
+    /// Imported function contracts the entry sidecar asks to prove.
+    verify_interfaces: BTreeSet<String>,
     c_library_values: BTreeMap<String, CLibraryValue>,
     /// The C implementation target this file selects with a `target`
     /// directive. `None` selects the default target.
@@ -11711,12 +11719,20 @@ impl ClickFile {
         self.declaration_owners.get(identity).map(String::as_str)
     }
 
+    fn interface_owner(&self, name: &str) -> Option<&str> {
+        self.declaration_owner(&DeclarationIdentity::ProgramFunction(name.to_owned()))
+            .filter(|owner| owner.ends_with(".interface.click"))
+    }
+
     fn function_is_selected(&self, name: &str) -> bool {
-        self.entry_module.as_ref().is_none_or(|entry| {
-            self.declaration_owner(&DeclarationIdentity::ProgramFunction(name.to_string()))
-                .or_else(|| self.declaration_owner(&DeclarationIdentity::Tactic(name.to_string())))
-                == Some(entry.as_str())
-        })
+        self.verify_interfaces.contains(name)
+            || self.entry_module.as_ref().is_none_or(|entry| {
+                self.declaration_owner(&DeclarationIdentity::ProgramFunction(name.to_string()))
+                    .or_else(|| {
+                        self.declaration_owner(&DeclarationIdentity::Tactic(name.to_string()))
+                    })
+                    == Some(entry.as_str())
+            })
     }
 
     fn theorem_is_selected(&self, theorem: &TheoremDefinition) -> bool {
