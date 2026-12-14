@@ -49,7 +49,7 @@ impl TermRewrite<'_> {
                     self.shared_machine_operand(&arguments[0])?,
                     self.shared_machine_operand(&arguments[1])?,
                 ];
-                // rebuild_machine_comparison reads UInt32 literal operands as
+                // Comparisons read UInt32 literal operands as
                 // words; it does not normalize a nested arithmetic prefix.
                 if matches!(
                     format,

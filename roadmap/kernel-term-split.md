@@ -346,20 +346,23 @@ returns 0.
 
 ### Equality rewrite
 
-The old engine is `equality_rewrite.rs` `rewrite_term` (~1572),
-`rewrite_term_at` (~1582) and `rewrite_term_as` (~1595).
+Exact machine equality uses `shared::rewrite` on the selected source,
+replacement and goal operands. Both comparison and overflow goals keep
+their declared formats. The written leaf callback and `rewrite_term`,
+`rewrite_term_at` and `rewrite_term_as` are gone.
 
-- The only live entry is `written_leaf_rewrite_for` (~40, called ~54; about
-  362 gate hits): the old-leaf callback that `equality_rewrite::shared::rewrite`
-  invokes on `WrittenMachine` leaves. It dies when step 3 makes those leaves
-  roots.
-- The Bool and Float `rewrite_term(old_form)` arms and the overflow-operand
-  `rewrite_term` are never hit in the gate; delete them with the engine.
-- End state: `shared::rewrite` takes no old callback; `rewrite_term*` and the
-  old arm of `cited_source_root` are deleted.
-- The `collect_stored_program_carriers` `old_form` fallback (#6930) is live
-  (about 7,214 rootless hits). Keep it until stored program values always
-  carry roots.
+A whole guard can match its byte cast before argument substitution. Keep
+the difference between a word32 replacement and a byte literal. A raw
+32-bit complement remains an operator. Wide literal complements can fold.
+When recovering a widened literal, preserve the source signedness and the
+replacement's own declared carrier. See
+`exact_rewrite_of_a_call_guard_matches_its_whole_word_before_arguments` and
+`a_recovered_literal_widening_reads_its_replacement_at_its_own_type`.
+
+The canonicalization of equality operands and pointer-read congruence still
+have written inputs. The `collect_stored_program_carriers` bridge from
+#6930 also has live rootless inputs. Keep it until stored program values
+always carry roots.
 
 ### Machine integers and stored values
 

@@ -8251,26 +8251,6 @@ impl<'a> TermRewrite<'a> {
         [canonical(left), canonical(right)]
     }
 
-    /// Exact machine substitution inside a call used as a conditional guard.
-    /// The enclosing byte cast has already been checked as a whole occurrence.
-    pub(super) fn rewrite_call_guard(
-        root: &KernelTerm,
-        call: &SharedPureApplication,
-        from: &'a KernelTerm,
-        to: &'a KernelTerm,
-    ) -> KernelTerm {
-        let mut rewrite = Self::for_bits(from, to);
-        let mut variables = rewrite.new_carrier_variables();
-        collect_argument_list_carriers(call.arguments(), &mut variables);
-        rewrite.reserve_source_variables(variables);
-        let rewritten = call.map_arguments(|argument| rewrite.argument(argument));
-        if rewrite.refusal().is_some() || rewritten == *call {
-            root.clone()
-        } else {
-            KernelTermImport::for_exact_field_inputs().boolean_call(&rewritten)
-        }
-    }
-
     fn cited_logical_value(&self, field: &StoredConditionTerm) -> Option<bool> {
         self.logical_conditions
             .and_then(|facts| facts.get(field))
@@ -8316,13 +8296,18 @@ impl<'a> TermRewrite<'a> {
         if let Some(collected) = &mut self.collected_conditions {
             collected.push(condition.clone());
         }
-        let rewritten = call.map_arguments(|argument| self.argument(argument));
+        let rewritten = self.rewrite_application(&call);
         if self.checked_work_exhausted() {
             return Some(StoredConditionTerm::constant(false));
         }
-        let result = StoredConditionTerm::from_root(
-            KernelTermImport::for_exact_field_inputs().boolean_call(&rewritten),
-        )?;
+        let rewritten = rewritten?;
+        let result = if rewritten.payload_id() == call.payload_id() {
+            condition.clone()
+        } else {
+            StoredConditionTerm::from_root(
+                KernelTermImport::for_exact_field_inputs().boolean_call(&rewritten),
+            )?
+        };
         Some(
             self.cited_logical_value(&result)
                 .map(StoredConditionTerm::constant)
