@@ -5231,11 +5231,16 @@ pub(in crate::surface) fn parse_verified_sources_context_with_entry(
         .iter()
         .filter(|block| block.is_external())
     {
+        // A prepared C++ entry can be a header named `streams.h`. Its
+        // library models are supplied by the frontend, even when the
+        // extension alone would suggest a C translation unit.
         let name = block.signature().name();
         if file.interface_owner(name).is_some() {
             interfaces.insert(name);
-        } else if file.source_language() == crate::languages::SourceLanguage::C
-            && functions.contains_key(name)
+        } else if matches!(
+            c_sources.source,
+            ProgramSource::Bundle(_) | ProgramSource::PreparedC { .. }
+        ) && functions.contains_key(name)
         {
             return Err(ClickError::new(format!(
                 "external function `{name}` is also defined by a `verifying` source"
