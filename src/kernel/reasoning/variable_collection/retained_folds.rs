@@ -264,18 +264,18 @@ pub(super) fn common_variables(
                     FoldVariableRead::MachineCapture => {
                         collect_application_capture_variables(arguments, &mut leaf_variables, seen)
                     }
-                    FoldVariableRead::IntegerBinders => collect_application_binder_variables(
-                        arguments,
-                        &mut leaf_variables,
-                        &mut BTreeSet::new(),
+                    FoldVariableRead::IntegerBinders => BinderVariables {
+                        integers: &mut leaf_variables,
+                        machines: &mut BTreeSet::new(),
                         seen,
-                    ),
-                    FoldVariableRead::MachineBinders => collect_application_binder_variables(
-                        arguments,
-                        &mut BTreeSet::new(),
-                        &mut leaf_variables,
+                    }
+                    .application(arguments),
+                    FoldVariableRead::MachineBinders => BinderVariables {
+                        integers: &mut BTreeSet::new(),
+                        machines: &mut leaf_variables,
                         seen,
-                    ),
+                    }
+                    .application(arguments),
                 }
             }
             KernelTermNode::ImportedScalar(_)
@@ -580,7 +580,12 @@ fn collect_word_input(
         FoldVariableRead::IntegerBinders | FoldVariableRead::MachineBinders => {
             let mut integers = BTreeSet::new();
             let mut machines = BTreeSet::new();
-            WordVariables::Binders(&mut integers, &mut machines, seen).input(term);
+            WordVariables::Binders(&mut BinderVariables {
+                integers: &mut integers,
+                machines: &mut machines,
+                seen,
+            })
+            .input(term);
             variables.extend(if mode == FoldVariableRead::IntegerBinders {
                 integers
             } else {
@@ -606,12 +611,12 @@ pub(super) fn collect_argument(
         FoldVariableRead::IntegerBinders | FoldVariableRead::MachineBinders => {
             let mut integers = BTreeSet::new();
             let mut machines = BTreeSet::new();
-            collect_binder_variables_in_pure_argument(
-                argument,
-                &mut integers,
-                &mut machines,
-                native_seen,
-            );
+            BinderVariables {
+                integers: &mut integers,
+                machines: &mut machines,
+                seen: native_seen,
+            }
+            .pure_argument(argument);
             variables.extend(if mode == FoldVariableRead::IntegerBinders {
                 integers
             } else {
@@ -1303,12 +1308,12 @@ mod tests {
             collect_condition_capture_variables(view, &mut capture, &mut SeenTerms::default());
             let mut integers = BTreeSet::new();
             let mut machines = BTreeSet::new();
-            collect_condition_binder_variables(
-                view,
-                &mut integers,
-                &mut machines,
-                &mut SeenTerms::default(),
-            );
+            BinderVariables {
+                integers: &mut integers,
+                machines: &mut machines,
+                seen: &mut SeenTerms::default(),
+            }
+            .condition(view);
             let scope = collect_condition_scope_summary(view, &mut Default::default());
             (capture, integers, machines, scope.max)
         };
@@ -1320,12 +1325,12 @@ mod tests {
         );
         let mut integers = BTreeSet::new();
         let mut machines = BTreeSet::new();
-        collect_binder_variables_in_pure_argument(
-            written,
-            &mut integers,
-            &mut machines,
-            &mut SeenTerms::default(),
-        );
+        BinderVariables {
+            integers: &mut integers,
+            machines: &mut machines,
+            seen: &mut SeenTerms::default(),
+        }
+        .pure_argument(written);
         let scope = collect_scope_summary_in_argument(written, &mut Default::default());
         assert_eq!(
             checked_variables(V::Shared(&common)),

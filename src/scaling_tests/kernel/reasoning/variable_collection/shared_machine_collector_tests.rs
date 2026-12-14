@@ -32,12 +32,12 @@ fn shared_machine_collector_dag_work_is_linear() {
             );
             assert_eq!(variables, BTreeSet::from([variable]));
             let (mut integers, mut machines) = Default::default();
-            collect_integer_binder_variables_seen(
-                &term,
-                &mut integers,
-                &mut machines,
-                &mut SeenTerms::default(),
-            );
+            BinderVariables {
+                integers: &mut integers,
+                machines: &mut machines,
+                seen: &mut SeenTerms::default(),
+            }
+            .integer(&term);
             assert!(integers.is_empty() && machines.is_empty());
             assert_eq!(
                 collect_integer_scope_summary(&term, &mut Default::default()).max,
@@ -211,12 +211,12 @@ fn pointer_index_collectors_keep_cold_dags_shared() {
                 collect_pointer_offset_bitvector_variables(&offset.clone(), &mut variables);
                 assert_eq!(variables, BTreeSet::from([var]));
                 let (mut integers, mut machines) = Default::default();
-                collect_pointer_offset_binder_variables(
-                    &offset.clone(),
-                    &mut integers,
-                    &mut machines,
-                    &mut SeenTerms::default(),
-                );
+                BinderVariables {
+                    integers: &mut integers,
+                    machines: &mut machines,
+                    seen: &mut SeenTerms::default(),
+                }
+                .pointer_offset(&offset.clone());
                 assert!(integers.is_empty() && machines.is_empty());
                 assert_eq!(
                     collect_pointer_offset_scope_summary(&offset.clone(), &mut Default::default())

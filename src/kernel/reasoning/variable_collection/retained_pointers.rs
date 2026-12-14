@@ -336,7 +336,12 @@ mod tests {
             FoldVariableRead::IntegerBinders | FoldVariableRead::MachineBinders => {
                 let mut integers = BTreeSet::new();
                 let mut machines = BTreeSet::new();
-                collect_pointer_binder_variables(pointer, &mut integers, &mut machines, &mut seen);
+                BinderVariables {
+                    integers: &mut integers,
+                    machines: &mut machines,
+                    seen: &mut seen,
+                }
+                .pointer(pointer);
                 result = if mode == FoldVariableRead::IntegerBinders {
                     integers
                 } else {

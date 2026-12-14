@@ -761,17 +761,8 @@ pub(in crate::surface) fn collect_click_function_calls_in_proposition(
     proposition: &SyntaxProposition,
     calls: &mut BTreeSet<String>,
 ) {
-    let mut pending = vec![proposition];
-    while let Some(proposition) = pending.pop() {
-        match proposition {
-            SyntaxProposition::And(left, right)
-            | SyntaxProposition::Or(left, right)
-            | SyntaxProposition::Implies(left, right) => {
-                pending.push(right);
-                pending.push(left);
-            }
-            proposition => collect_click_function_calls_in_proposition_one(proposition, calls),
-        }
+    for proposition in super::proposition_leaves(proposition) {
+        collect_click_function_calls_in_proposition_one(proposition, calls);
     }
 }
 

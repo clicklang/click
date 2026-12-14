@@ -23,3 +23,21 @@ pub(super) use declaration_table::*;
 pub(super) use definition_validation::*;
 pub(super) use expression_analysis::*;
 pub(super) use type_validation::*;
+
+/// Walk the binary connectives left to right without recursing on deep chains.
+fn proposition_leaves(root: &SyntaxProposition) -> impl Iterator<Item = &SyntaxProposition> {
+    let mut pending = vec![root];
+    std::iter::from_fn(move || {
+        loop {
+            match pending.pop()? {
+                SyntaxProposition::And(left, right)
+                | SyntaxProposition::Or(left, right)
+                | SyntaxProposition::Implies(left, right) => {
+                    pending.push(right);
+                    pending.push(left);
+                }
+                leaf => return Some(leaf),
+            }
+        }
+    })
+}

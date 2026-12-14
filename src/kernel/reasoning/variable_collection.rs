@@ -407,142 +407,6 @@ fn collect_operand_integer_variables_seen(
     }
 }
 
-fn collect_machine_binder_variables_seen(
-    operand: MachineOperandView<'_>,
-    integer_variables: &mut BTreeSet<Variable>,
-    bitvector_variables: &mut BTreeSet<Variable>,
-    seen: &mut SeenTerms,
-) {
-    if let Some(call) = operand.counted_application() {
-        collect_application_binder_variables(
-            call.arguments(),
-            integer_variables,
-            bitvector_variables,
-            seen,
-        );
-    } else {
-        visit_machine_operand_carrier_leaves(operand, |leaf| {
-            collect_operand_binder_variables_seen(
-                leaf,
-                integer_variables,
-                bitvector_variables,
-                seen,
-            );
-        });
-    }
-}
-
-fn collect_operand_binder_variables_seen(
-    operand: MachineOperandView<'_>,
-    integer_variables: &mut BTreeSet<Variable>,
-    bitvector_variables: &mut BTreeSet<Variable>,
-    seen: &mut SeenTerms,
-) {
-    if let MachineOperandView::Shared(root) = operand {
-        if has_word_input(root) {
-            WordVariables::Binders(integer_variables, bitvector_variables, seen).input(root);
-            return;
-        }
-        if let Some((_, integer)) = operand.stored_integer_conversion() {
-            collect_integer_binder_variables_shared(
-                &integer,
-                integer_variables,
-                bitvector_variables,
-                seen,
-            );
-            return;
-        }
-        if let Some((_, guard)) = operand.boolean_conversion() {
-            collect_condition_binder_variables(
-                guard.variable_collection_view(),
-                integer_variables,
-                bitvector_variables,
-                seen,
-            );
-            return;
-        }
-    }
-    if let MachineOperandView::Shared(root) = operand
-        && matches!(root.node(), KernelTermNode::FloatConvert { .. })
-    {
-        integer_variables.extend(
-            retained_folds::common_variables(
-                root,
-                retained_folds::FoldVariableRead::IntegerBinders,
-                &mut Default::default(),
-            )
-            .iter()
-            .copied(),
-        );
-        bitvector_variables.extend(
-            retained_folds::common_variables(
-                root,
-                retained_folds::FoldVariableRead::MachineBinders,
-                &mut Default::default(),
-            )
-            .iter()
-            .copied(),
-        );
-        return;
-    }
-    if let MachineOperandView::Shared(root) = operand
-        && let KernelTermNode::Match(fold) = root.node()
-    {
-        retained_matches::collect_match_variables(
-            fold,
-            retained_folds::FoldVariableRead::IntegerBinders,
-            integer_variables,
-        );
-        retained_matches::collect_match_variables(
-            fold,
-            retained_folds::FoldVariableRead::MachineBinders,
-            bitvector_variables,
-        );
-        return;
-    }
-    if let MachineOperandView::Shared(root) = operand
-        && let KernelTermNode::Fold(fold) = root.node()
-    {
-        retained_folds::collect_fold_variables(
-            fold,
-            retained_folds::FoldVariableRead::IntegerBinders,
-            integer_variables,
-        );
-        retained_folds::collect_fold_variables(
-            fold,
-            retained_folds::FoldVariableRead::MachineBinders,
-            bitvector_variables,
-        );
-        return;
-    }
-    // The existing binder collector treats read addresses as binder-free.
-    if operand.read().is_some() {
-        return;
-    }
-    if let MachineOperandView::Shared(root) = operand
-        && let Some(leaf) = conversion_leaf(root)
-    {
-        if checked_collection_checkpoint() {
-            return;
-        }
-        // An address observation is binder-free, as its read is.
-        if let Some(arguments) = leaf.arguments() {
-            collect_application_binder_variables(
-                arguments,
-                integer_variables,
-                bitvector_variables,
-                seen,
-            );
-        }
-        return;
-    }
-    if let MachineOperandView::Old(term) = operand {
-        WordVariables::Binders(integer_variables, bitvector_variables, seen).written(term);
-    } else {
-        unreachable!("carrier leaf");
-    }
-}
-
 #[derive(Default)]
 struct SeenTerms {
     integers: BTreeSet<u64>,
@@ -2954,25 +2818,6 @@ fn collect_application_scope_summary(
     summary
 }
 
-fn collect_application_binder_variables(
-    arguments: &[PureFunctionArgument],
-    integer_variables: &mut BTreeSet<Variable>,
-    bitvector_variables: &mut BTreeSet<Variable>,
-    integer_seen: &mut SeenTerms,
-) {
-    for argument in arguments {
-        if crate::instrumentation::checked_collection_exhausted() {
-            return;
-        }
-        collect_binder_variables_in_pure_argument(
-            argument,
-            integer_variables,
-            bitvector_variables,
-            integer_seen,
-        );
-    }
-}
-
 /// An application's arguments are not free bitvector variables of the
 /// term, but a fact about one of them is related to it.
 fn collect_application_connection_variables(
@@ -4069,15 +3914,11 @@ pub(crate) fn collect_bitvector_variables<'a>(
 /// Each question sees the same operands, but treats binders and addresses
 /// differently. In particular, a fresh name must avoid the fold binders
 /// that disappear from a free-variable or capture set.
-enum WordVariables<'a> {
+enum WordVariables<'a, 'sets> {
     Expression(&'a mut BTreeSet<Variable>),
     Integer(&'a mut BTreeSet<Variable>, &'a mut SeenTerms),
     Capture(&'a mut BTreeSet<Variable>, &'a mut SeenTerms),
-    Binders(
-        &'a mut BTreeSet<Variable>,
-        &'a mut BTreeSet<Variable>,
-        &'a mut SeenTerms,
-    ),
+    Binders(&'a mut BinderVariables<'sets>),
     Maximum(&'a mut IntegerScopeSummary, &'a mut ScopeSummaries),
 }
 
@@ -4092,7 +3933,7 @@ fn has_word_input(root: &KernelTerm) -> bool {
     )
 }
 
-impl WordVariables<'_> {
+impl WordVariables<'_, '_> {
     fn input(&mut self, root: &KernelTerm) {
         if let KernelTermNode::MachineObservationInput { observation, .. } = root.node() {
             if let Some(slot) = observation.written_slot() {
@@ -4175,9 +4016,7 @@ impl WordVariables<'_> {
             Self::Capture(out, seen) => {
                 collect_capture_variables_in_program_value(value, out, seen)
             }
-            Self::Binders(integers, machines, seen) => {
-                collect_binder_variables_in_program_value(value, integers, machines, seen)
-            }
+            Self::Binders(binders) => binders.program_value(value),
             Self::Maximum(out, summaries) => {
                 out.merge(collect_program_value_scope_summary(value, summaries))
             }
@@ -4200,8 +4039,8 @@ impl WordVariables<'_> {
                 collect_operand_integer_variables_seen(leaf, out, seen);
             }),
             Self::Capture(out, seen) => collect_machine_capture_variables_seen(operand, out, seen),
-            Self::Binders(integers, machines, seen) => {
-                collect_machine_binder_variables_seen(operand, integers, machines, seen);
+            Self::Binders(binders) => {
+                binders.machine(operand);
             }
             Self::Maximum(out, summaries) => {
                 out.merge(collect_machine_operand_scope_summary(operand, summaries))
@@ -4215,10 +4054,10 @@ impl WordVariables<'_> {
             Self::Expression(out) => collect_float_variables(root, Read::ExpressionFree, out),
             Self::Integer(out, _) => collect_float_variables(root, Read::IntegerFree, out),
             Self::Capture(out, _) => collect_float_variables(root, Read::MachineCapture, out),
-            Self::Binders(integers, machines, _) => {
-                collect_float_variables(root, Read::IntegerBinders, integers);
+            Self::Binders(binders) => {
+                collect_float_variables(root, Read::IntegerBinders, binders.integers);
                 if !crate::instrumentation::checked_collection_exhausted() {
-                    collect_float_variables(root, Read::MachineBinders, machines);
+                    collect_float_variables(root, Read::MachineBinders, binders.machines);
                 }
             }
             Self::Maximum(out, summaries) => {
@@ -4234,12 +4073,7 @@ impl WordVariables<'_> {
             Self::Capture(out, seen) => {
                 collect_condition_capture_variables(guard.variable_collection_view(), out, seen)
             }
-            Self::Binders(integers, machines, seen) => collect_condition_binder_variables(
-                guard.variable_collection_view(),
-                integers,
-                machines,
-                seen,
-            ),
+            Self::Binders(binders) => binders.condition(guard.variable_collection_view()),
             Self::Maximum(out, summaries) => out.merge(collect_condition_scope_summary(
                 guard.variable_collection_view(),
                 summaries,
@@ -4252,9 +4086,7 @@ impl WordVariables<'_> {
             Self::Expression(out) => collect_application_connection_variables(arguments, out),
             Self::Integer(out, seen) => collect_application_integer_variables(arguments, out, seen),
             Self::Capture(out, seen) => collect_application_capture_variables(arguments, out, seen),
-            Self::Binders(integers, machines, seen) => {
-                collect_application_binder_variables(arguments, integers, machines, seen)
-            }
+            Self::Binders(binders) => binders.application(arguments),
             Self::Maximum(out, summaries) => {
                 out.merge(collect_application_scope_summary(arguments, summaries))
             }
@@ -4293,9 +4125,7 @@ impl WordVariables<'_> {
             Self::Capture(out, seen) => {
                 collect_shared_integer_bitvector_capture_variables(integer, out, seen)
             }
-            Self::Binders(integers, machines, seen) => {
-                collect_integer_binder_variables_shared(integer, integers, machines, seen)
-            }
+            Self::Binders(binders) => binders.shared_integer(integer),
             Self::Maximum(out, summaries) => {
                 out.merge(collect_integer_scope_summary_shared(integer, summaries))
             }
@@ -4313,9 +4143,7 @@ impl WordVariables<'_> {
             Self::Capture(out, seen) => {
                 collect_capture_variables_in_algebraic_term(input, out, seen)
             }
-            Self::Binders(integers, machines, seen) => {
-                collect_binder_variables_in_algebraic_term(input, integers, machines, seen)
-            }
+            Self::Binders(binders) => binders.algebraic_term(input),
             Self::Maximum(out, summaries) => {
                 out.merge(collect_algebraic_scope_summary(input, summaries))
             }
@@ -4331,9 +4159,7 @@ impl WordVariables<'_> {
             Self::Capture(out, seen) => {
                 collect_capture_variables_in_algebraic_value(binding, out, seen)
             }
-            Self::Binders(integers, machines, seen) => {
-                collect_binder_variables_in_algebraic_value(binding, integers, machines, seen)
-            }
+            Self::Binders(binders) => binders.algebraic_value(binding),
             Self::Maximum(out, summaries) => {
                 out.merge(collect_algebraic_value_scope_summary(binding, summaries))
             }
@@ -4359,9 +4185,9 @@ impl WordVariables<'_> {
             }
             _ => {
                 match self {
-                    Self::Binders(_, machines, _) => {
-                        machines.insert(accumulator);
-                        machines.insert(item);
+                    Self::Binders(binders) => {
+                        binders.machines.insert(accumulator);
+                        binders.machines.insert(item);
                     }
                     Self::Maximum(out, _) => {
                         out.reserve(accumulator);
@@ -6078,706 +5904,510 @@ pub(crate) fn collect_integer_binder_variables(
     bitvector_variables: &mut BTreeSet<Variable>,
 ) {
     let mut integer_seen = SeenTerms::default();
-    collect_integer_binder_variables_seen(
-        term,
-        integer_variables,
-        bitvector_variables,
-        &mut integer_seen,
-    );
+    BinderVariables {
+        integers: integer_variables,
+        machines: bitvector_variables,
+        seen: &mut integer_seen,
+    }
+    .integer(term);
 }
 
-fn collect_integer_binder_variables_seen(
-    term: &IntegerTerm,
-    integer_variables: &mut BTreeSet<Variable>,
-    bitvector_variables: &mut BTreeSet<Variable>,
-    integer_seen: &mut SeenTerms,
-) {
-    if checked_collection_checkpoint() {
-        return;
-    }
-    match term {
-        IntegerTerm::Constant(_) | IntegerTerm::Variable(_) => {}
-        IntegerTerm::Machine(value) => visit_machine_carrier_leaves(value, |leaf| {
-            collect_operand_binder_variables_seen(
-                leaf,
-                integer_variables,
-                bitvector_variables,
-                integer_seen,
-            )
-        }),
-        IntegerTerm::PureFunctionApplication(application) => {
-            for argument in application.arguments() {
-                if crate::instrumentation::checked_collection_exhausted() {
-                    return;
-                }
-                collect_binder_variables_in_pure_argument(
-                    argument,
-                    integer_variables,
-                    bitvector_variables,
-                    integer_seen,
-                );
-            }
-        }
-        IntegerTerm::Negate(value) => collect_integer_binder_variables_shared(
-            value,
-            integer_variables,
-            bitvector_variables,
-            integer_seen,
-        ),
-        crate::kernel::binary_integer_term!(left, right) => {
-            collect_integer_binder_variables_shared(
-                left,
-                integer_variables,
-                bitvector_variables,
-                integer_seen,
-            );
-            if crate::instrumentation::checked_collection_exhausted() {
-                return;
-            }
-            collect_integer_binder_variables_shared(
-                right,
-                integer_variables,
-                bitvector_variables,
-                integer_seen,
-            );
-        }
-        IntegerTerm::If {
-            condition,
-            then_term,
-            else_term,
-        } => {
-            collect_condition_binder_variables(
-                condition.variable_collection_view(),
-                integer_variables,
-                bitvector_variables,
-                integer_seen,
-            );
-            for branch in [then_term, else_term] {
-                if crate::instrumentation::checked_collection_exhausted() {
-                    return;
-                }
-                collect_integer_binder_variables_shared(
-                    branch,
-                    integer_variables,
-                    bitvector_variables,
-                    integer_seen,
-                );
-            }
-        }
-        IntegerTerm::AlgebraicMatch { scrutinee, arms } => {
-            collect_binder_variables_in_algebraic_term(
-                scrutinee,
-                integer_variables,
-                bitvector_variables,
-                integer_seen,
-            );
-            if crate::instrumentation::checked_collection_exhausted() {
-                return;
-            }
-            for arm in arms {
-                for binding in &arm.bindings {
-                    if crate::instrumentation::checked_collection_exhausted() {
-                        return;
-                    }
-                    collect_binder_variables_in_algebraic_value(
-                        binding,
-                        integer_variables,
-                        bitvector_variables,
-                        integer_seen,
-                    );
-                }
-                if crate::instrumentation::checked_collection_exhausted() {
-                    return;
-                }
-                collect_integer_binder_variables_shared(
-                    &arm.body,
-                    integer_variables,
-                    bitvector_variables,
-                    integer_seen,
-                );
-                if crate::instrumentation::checked_collection_exhausted() {
-                    return;
-                }
-            }
-        }
-        IntegerTerm::RangeFold {
-            index,
-            initial,
-            accumulator,
-            item,
-            body,
-        } => {
-            integer_variables.insert(*accumulator);
-            match index {
-                IntegerRangeFoldIndex::Int32 { start, end }
-                | IntegerRangeFoldIndex::UInt64 { start, end } => {
-                    bitvector_variables.insert(*item);
-                    visit_machine_carrier_leaves(start.machine_operand(), |leaf| {
-                        collect_operand_binder_variables_seen(
-                            leaf,
-                            integer_variables,
-                            bitvector_variables,
-                            integer_seen,
-                        )
-                    });
-                    if crate::instrumentation::checked_collection_exhausted() {
-                        return;
-                    }
-                    visit_machine_carrier_leaves(end.machine_operand(), |leaf| {
-                        collect_operand_binder_variables_seen(
-                            leaf,
-                            integer_variables,
-                            bitvector_variables,
-                            integer_seen,
-                        )
-                    });
-                }
-                IntegerRangeFoldIndex::Integer { start, end } => {
-                    integer_variables.insert(*item);
-                    collect_integer_binder_variables_shared(
-                        start,
-                        integer_variables,
-                        bitvector_variables,
-                        integer_seen,
-                    );
-                    if crate::instrumentation::checked_collection_exhausted() {
-                        return;
-                    }
-                    collect_integer_binder_variables_shared(
-                        end,
-                        integer_variables,
-                        bitvector_variables,
-                        integer_seen,
-                    );
-                }
-            }
-            if crate::instrumentation::checked_collection_exhausted() {
-                return;
-            }
-            collect_integer_binder_variables_shared(
-                initial,
-                integer_variables,
-                bitvector_variables,
-                integer_seen,
-            );
-            if crate::instrumentation::checked_collection_exhausted() {
-                return;
-            }
-            collect_integer_binder_variables_shared(
-                body,
-                integer_variables,
-                bitvector_variables,
-                integer_seen,
-            );
-        }
-    }
+struct BinderVariables<'a> {
+    integers: &'a mut BTreeSet<Variable>,
+    machines: &'a mut BTreeSet<Variable>,
+    seen: &'a mut SeenTerms,
 }
 
-fn collect_integer_binder_variables_shared(
-    term: &SharedIntegerTerm,
-    integer_variables: &mut BTreeSet<Variable>,
-    bitvector_variables: &mut BTreeSet<Variable>,
-    integer_seen: &mut SeenTerms,
-) {
-    if crate::instrumentation::checked_collection_exhausted() {
-        return;
-    }
-    if integer_seen.insert(term.id()) {
-        collect_integer_binder_variables_seen(
-            term.as_ref(),
-            integer_variables,
-            bitvector_variables,
-            integer_seen,
-        );
-    }
-}
-
-fn collect_condition_binder_variables(
-    view: BooleanOperandView<'_>,
-    integer_variables: &mut BTreeSet<Variable>,
-    bitvector_variables: &mut BTreeSet<Variable>,
-    integer_seen: &mut SeenTerms,
-) {
-    visit_checked_condition_inputs(view, |input| match input {
-        ConditionInput::Variable(_) => {}
-        ConditionInput::IntegerOperands(operands) => collect_integer_comparison_binder_variables(
-            operands,
-            integer_variables,
-            bitvector_variables,
-            integer_seen,
-        ),
-        ConditionInput::MachineOperands(operands) => {
-            collect_machine_predicate_binder_variables(
-                operands,
-                integer_variables,
-                bitvector_variables,
-                integer_seen,
-            );
+impl BinderVariables<'_> {
+    fn machine(&mut self, operand: MachineOperandView<'_>) {
+        if let Some(call) = operand.counted_application() {
+            self.application(call.arguments());
+        } else {
+            visit_machine_operand_carrier_leaves(operand, |leaf| {
+                self.operand(leaf);
+            });
         }
-        ConditionInput::PointerEquality(root) => {
-            retained_folds::collect_boolean_variables(
-                BooleanOperandView::Shared(root),
-                retained_folds::FoldVariableRead::IntegerBinders,
-                integer_variables,
+    }
+
+    fn operand(&mut self, operand: MachineOperandView<'_>) {
+        if let MachineOperandView::Shared(root) = operand {
+            if has_word_input(root) {
+                WordVariables::Binders(self).input(root);
+                return;
+            }
+            if let Some((_, integer)) = operand.stored_integer_conversion() {
+                self.shared_integer(&integer);
+                return;
+            }
+            if let Some((_, guard)) = operand.boolean_conversion() {
+                self.condition(guard.variable_collection_view());
+                return;
+            }
+        }
+        if let MachineOperandView::Shared(root) = operand
+            && matches!(root.node(), KernelTermNode::FloatConvert { .. })
+        {
+            self.integers.extend(
+                retained_folds::common_variables(
+                    root,
+                    retained_folds::FoldVariableRead::IntegerBinders,
+                    &mut Default::default(),
+                )
+                .iter()
+                .copied(),
             );
-            if !crate::instrumentation::checked_collection_exhausted() {
-                retained_folds::collect_boolean_variables(
-                    BooleanOperandView::Shared(root),
+            self.machines.extend(
+                retained_folds::common_variables(
+                    root,
                     retained_folds::FoldVariableRead::MachineBinders,
-                    bitvector_variables,
-                );
-            }
+                    &mut Default::default(),
+                )
+                .iter()
+                .copied(),
+            );
+            return;
         }
-        ConditionInput::FloatOperand(root) => {
-            collect_float_variables(
-                root,
+        if let MachineOperandView::Shared(root) = operand
+            && let KernelTermNode::Match(fold) = root.node()
+        {
+            retained_matches::collect_match_variables(
+                fold,
                 retained_folds::FoldVariableRead::IntegerBinders,
-                integer_variables,
+                self.integers,
             );
-            collect_float_variables(
-                root,
+            retained_matches::collect_match_variables(
+                fold,
                 retained_folds::FoldVariableRead::MachineBinders,
-                bitvector_variables,
+                self.machines,
             );
+            return;
         }
-        ConditionInput::AlgebraicOperand(value) => collect_binder_variables_in_algebraic_term(
-            value,
-            integer_variables,
-            bitvector_variables,
-            integer_seen,
-        ),
-        ConditionInput::Argument(value) => collect_binder_variables_in_pure_argument(
-            value,
-            integer_variables,
-            bitvector_variables,
-            integer_seen,
-        ),
-    });
-}
-
-fn collect_integer_comparison_binder_variables(
-    [left, right]: [&SharedIntegerTerm; 2],
-    integer_variables: &mut BTreeSet<Variable>,
-    bitvector_variables: &mut BTreeSet<Variable>,
-    integer_seen: &mut SeenTerms,
-) {
-    collect_integer_binder_variables_shared(
-        left,
-        integer_variables,
-        bitvector_variables,
-        integer_seen,
-    );
-    if crate::instrumentation::checked_collection_exhausted() {
-        return;
+        if let MachineOperandView::Shared(root) = operand
+            && let KernelTermNode::Fold(fold) = root.node()
+        {
+            retained_folds::collect_fold_variables(
+                fold,
+                retained_folds::FoldVariableRead::IntegerBinders,
+                self.integers,
+            );
+            retained_folds::collect_fold_variables(
+                fold,
+                retained_folds::FoldVariableRead::MachineBinders,
+                self.machines,
+            );
+            return;
+        }
+        // The existing binder collector treats read addresses as binder-free.
+        if operand.read().is_some() {
+            return;
+        }
+        if let MachineOperandView::Shared(root) = operand
+            && let Some(leaf) = conversion_leaf(root)
+        {
+            if checked_collection_checkpoint() {
+                return;
+            }
+            // An address observation is binder-free, as its read is.
+            if let Some(arguments) = leaf.arguments() {
+                self.application(arguments);
+            }
+            return;
+        }
+        if let MachineOperandView::Old(term) = operand {
+            WordVariables::Binders(self).written(term);
+        } else {
+            unreachable!("carrier leaf");
+        }
     }
-    collect_integer_binder_variables_shared(
-        right,
-        integer_variables,
-        bitvector_variables,
-        integer_seen,
-    );
-}
 
-fn collect_machine_predicate_binder_variables(
-    operands: [MachineOperandView<'_>; 2],
-    integer_variables: &mut BTreeSet<Variable>,
-    bitvector_variables: &mut BTreeSet<Variable>,
-    integer_seen: &mut SeenTerms,
-) {
-    use retained_folds::FoldVariableRead::{IntegerBinders, MachineBinders};
-    let mut integer_summaries = Default::default();
-    let mut machine_summaries = Default::default();
-    for operand in operands {
-        match operand {
-            MachineOperandView::Old(_) => collect_operand_binder_variables_seen(
-                operand,
-                integer_variables,
-                bitvector_variables,
-                integer_seen,
-            ),
-            MachineOperandView::Shared(root) => {
-                if root.is_shared_machine_operand()
-                    && !root.has_machine_conversions()
-                    && !root.has_machine_reads()
-                {
-                    continue;
+    fn application(&mut self, arguments: &[PureFunctionArgument]) {
+        for argument in arguments {
+            if crate::instrumentation::checked_collection_exhausted() {
+                return;
+            }
+            self.pure_argument(argument);
+        }
+    }
+
+    fn integer(&mut self, term: &IntegerTerm) {
+        if checked_collection_checkpoint() {
+            return;
+        }
+        match term {
+            IntegerTerm::Constant(_) | IntegerTerm::Variable(_) => {}
+            IntegerTerm::Machine(value) => {
+                visit_machine_carrier_leaves(value, |leaf| self.operand(leaf))
+            }
+            IntegerTerm::PureFunctionApplication(application) => {
+                for argument in application.arguments() {
+                    if crate::instrumentation::checked_collection_exhausted() {
+                        return;
+                    }
+                    self.pure_argument(argument);
                 }
-                integer_variables.extend(
-                    retained_folds::common_variables(root, IntegerBinders, &mut integer_summaries)
-                        .iter()
-                        .copied(),
-                );
-                bitvector_variables.extend(
-                    retained_folds::common_variables(root, MachineBinders, &mut machine_summaries)
-                        .iter()
-                        .copied(),
-                );
+            }
+            IntegerTerm::Negate(value) => self.shared_integer(value),
+            crate::kernel::binary_integer_term!(left, right) => {
+                self.shared_integer(left);
+                if crate::instrumentation::checked_collection_exhausted() {
+                    return;
+                }
+                self.shared_integer(right);
+            }
+            IntegerTerm::If {
+                condition,
+                then_term,
+                else_term,
+            } => {
+                self.condition(condition.variable_collection_view());
+                for branch in [then_term, else_term] {
+                    if crate::instrumentation::checked_collection_exhausted() {
+                        return;
+                    }
+                    self.shared_integer(branch);
+                }
+            }
+            IntegerTerm::AlgebraicMatch { scrutinee, arms } => {
+                self.algebraic_term(scrutinee);
+                if crate::instrumentation::checked_collection_exhausted() {
+                    return;
+                }
+                for arm in arms {
+                    for binding in &arm.bindings {
+                        if crate::instrumentation::checked_collection_exhausted() {
+                            return;
+                        }
+                        self.algebraic_value(binding);
+                    }
+                    if crate::instrumentation::checked_collection_exhausted() {
+                        return;
+                    }
+                    self.shared_integer(&arm.body);
+                    if crate::instrumentation::checked_collection_exhausted() {
+                        return;
+                    }
+                }
+            }
+            IntegerTerm::RangeFold {
+                index,
+                initial,
+                accumulator,
+                item,
+                body,
+            } => {
+                self.integers.insert(*accumulator);
+                match index {
+                    IntegerRangeFoldIndex::Int32 { start, end }
+                    | IntegerRangeFoldIndex::UInt64 { start, end } => {
+                        self.machines.insert(*item);
+                        visit_machine_carrier_leaves(start.machine_operand(), |leaf| {
+                            self.operand(leaf)
+                        });
+                        if crate::instrumentation::checked_collection_exhausted() {
+                            return;
+                        }
+                        visit_machine_carrier_leaves(end.machine_operand(), |leaf| {
+                            self.operand(leaf)
+                        });
+                    }
+                    IntegerRangeFoldIndex::Integer { start, end } => {
+                        self.integers.insert(*item);
+                        self.shared_integer(start);
+                        if crate::instrumentation::checked_collection_exhausted() {
+                            return;
+                        }
+                        self.shared_integer(end);
+                    }
+                }
+                if crate::instrumentation::checked_collection_exhausted() {
+                    return;
+                }
+                self.shared_integer(initial);
+                if crate::instrumentation::checked_collection_exhausted() {
+                    return;
+                }
+                self.shared_integer(body);
             }
         }
+    }
+
+    fn shared_integer(&mut self, term: &SharedIntegerTerm) {
         if crate::instrumentation::checked_collection_exhausted() {
             return;
         }
+        if self.seen.insert(term.id()) {
+            self.integer(term.as_ref());
+        }
     }
-}
 
-fn collect_pointer_offset_binder_variables(
-    offset: &AddressOffset,
-    integer_variables: &mut BTreeSet<Variable>,
-    bitvector_variables: &mut BTreeSet<Variable>,
-    integer_seen: &mut SeenTerms,
-) {
-    if checked_collection_checkpoint() {
-        return;
+    fn condition(&mut self, view: BooleanOperandView<'_>) {
+        visit_checked_condition_inputs(view, |input| match input {
+            ConditionInput::Variable(_) => {}
+            ConditionInput::IntegerOperands(operands) => self.integer_comparison(operands),
+            ConditionInput::MachineOperands(operands) => {
+                self.machine_predicate(operands);
+            }
+            ConditionInput::PointerEquality(root) => {
+                retained_folds::collect_boolean_variables(
+                    BooleanOperandView::Shared(root),
+                    retained_folds::FoldVariableRead::IntegerBinders,
+                    self.integers,
+                );
+                if !crate::instrumentation::checked_collection_exhausted() {
+                    retained_folds::collect_boolean_variables(
+                        BooleanOperandView::Shared(root),
+                        retained_folds::FoldVariableRead::MachineBinders,
+                        self.machines,
+                    );
+                }
+            }
+            ConditionInput::FloatOperand(root) => {
+                collect_float_variables(
+                    root,
+                    retained_folds::FoldVariableRead::IntegerBinders,
+                    self.integers,
+                );
+                collect_float_variables(
+                    root,
+                    retained_folds::FoldVariableRead::MachineBinders,
+                    self.machines,
+                );
+            }
+            ConditionInput::AlgebraicOperand(value) => self.algebraic_term(value),
+            ConditionInput::Argument(value) => self.pure_argument(value),
+        });
     }
-    match offset.view() {
-        OffsetView::Constant(_) | OffsetView::Variable(_) => {}
-        OffsetView::Add(left, right) => {
-            collect_pointer_offset_binder_variables(
-                left,
-                integer_variables,
-                bitvector_variables,
-                integer_seen,
-            );
+
+    fn integer_comparison(&mut self, [left, right]: [&SharedIntegerTerm; 2]) {
+        self.shared_integer(left);
+        if crate::instrumentation::checked_collection_exhausted() {
+            return;
+        }
+        self.shared_integer(right);
+    }
+
+    fn machine_predicate(&mut self, operands: [MachineOperandView<'_>; 2]) {
+        use retained_folds::FoldVariableRead::{IntegerBinders, MachineBinders};
+        let mut integer_summaries = Default::default();
+        let mut machine_summaries = Default::default();
+        for operand in operands {
+            match operand {
+                MachineOperandView::Old(_) => self.operand(operand),
+                MachineOperandView::Shared(root) => {
+                    if root.is_shared_machine_operand()
+                        && !root.has_machine_conversions()
+                        && !root.has_machine_reads()
+                    {
+                        continue;
+                    }
+                    self.integers.extend(
+                        retained_folds::common_variables(
+                            root,
+                            IntegerBinders,
+                            &mut integer_summaries,
+                        )
+                        .iter()
+                        .copied(),
+                    );
+                    self.machines.extend(
+                        retained_folds::common_variables(
+                            root,
+                            MachineBinders,
+                            &mut machine_summaries,
+                        )
+                        .iter()
+                        .copied(),
+                    );
+                }
+            }
             if crate::instrumentation::checked_collection_exhausted() {
                 return;
             }
-            collect_pointer_offset_binder_variables(
-                right,
-                integer_variables,
-                bitvector_variables,
-                integer_seen,
-            );
-        }
-        OffsetView::Int32Scaled { index, .. } | OffsetView::Int64Scaled { index, .. } => {
-            collect_machine_binder_variables_seen(
-                index.operand_view(),
-                integer_variables,
-                bitvector_variables,
-                integer_seen,
-            );
         }
     }
-}
 
-fn collect_pointer_binder_variables(
-    pointer: &Address,
-    integer_variables: &mut BTreeSet<Variable>,
-    bitvector_variables: &mut BTreeSet<Variable>,
-    integer_seen: &mut SeenTerms,
-) {
-    if checked_collection_checkpoint() {
-        return;
-    }
-    if let AddressBase::PureFunctionApplication(application) = &pointer.base
-        && integer_seen.pointers.insert(application.id())
-    {
-        for argument in application.arguments() {
-            collect_binder_variables_in_pure_argument(
-                argument,
-                integer_variables,
-                bitvector_variables,
-                integer_seen,
-            );
+    fn pointer_offset(&mut self, offset: &AddressOffset) {
+        if checked_collection_checkpoint() {
+            return;
         }
-    }
-    collect_pointer_offset_binder_variables(
-        &pointer.offset,
-        integer_variables,
-        bitvector_variables,
-        integer_seen,
-    );
-}
-
-fn collect_binder_variables_in_program_value(
-    value: &ProgramValue,
-    integer_variables: &mut BTreeSet<Variable>,
-    bitvector_variables: &mut BTreeSet<Variable>,
-    integer_seen: &mut SeenTerms,
-) {
-    if checked_collection_checkpoint() {
-        return;
-    }
-    match value {
-        ProgramValue::PointerInteger(record) => {
-            collect_binder_variables_in_program_value(
-                &record.numeric,
-                integer_variables,
-                bitvector_variables,
-                integer_seen,
-            );
-            collect_binder_variables_in_program_value(
-                &ProgramValue::Pointer(*record.pointer.clone()),
-                integer_variables,
-                bitvector_variables,
-                integer_seen,
-            );
-        }
-        ProgramValue::Parameter(term) => collect_binder_variables_in_algebraic_term(
-            term,
-            integer_variables,
-            bitvector_variables,
-            integer_seen,
-        ),
-        ProgramValue::Void => {}
-        value @ (ProgramValue::Int8(_)
-        | ProgramValue::UInt8(_)
-        | ProgramValue::Int16(_)
-        | ProgramValue::UInt16(_)
-        | ProgramValue::Int32(_)
-        | ProgramValue::UInt32(_)
-        | ProgramValue::Int64(_)
-        | ProgramValue::UInt64(_)
-        | ProgramValue::Int128(_)
-        | ProgramValue::UInt128(_)) => {
-            let (_, operand) = value
-                .written_integer_operand()
-                .expect("retained integer operand");
-            collect_machine_binder_variables_seen(
-                operand,
-                integer_variables,
-                bitvector_variables,
-                integer_seen,
-            )
-        }
-        ProgramValue::Bool(bits) => {
-            if let Some((_, condition)) = bits.operand_view().boolean_conversion() {
-                if !checked_collection_checkpoint() {
-                    collect_condition_binder_variables(
-                        condition.variable_collection_view(),
-                        integer_variables,
-                        bitvector_variables,
-                        integer_seen,
-                    );
-                }
-            } else {
-                collect_machine_binder_variables_seen(
-                    bits.operand_view(),
-                    integer_variables,
-                    bitvector_variables,
-                    integer_seen,
-                );
-            }
-        }
-        ProgramValue::Float32(bits) => {
-            collect_float_variables(
-                bits.root(),
-                retained_folds::FoldVariableRead::IntegerBinders,
-                integer_variables,
-            );
-            collect_float_variables(
-                bits.root(),
-                retained_folds::FoldVariableRead::MachineBinders,
-                bitvector_variables,
-            );
-        }
-        ProgramValue::Float64(bits) => {
-            collect_float_variables(
-                bits.root(),
-                retained_folds::FoldVariableRead::IntegerBinders,
-                integer_variables,
-            );
-            collect_float_variables(
-                bits.root(),
-                retained_folds::FoldVariableRead::MachineBinders,
-                bitvector_variables,
-            );
-        }
-        ProgramValue::Pointer(pointer) => {
-            for address in pointer.pointers() {
-                collect_pointer_binder_variables(
-                    address,
-                    integer_variables,
-                    bitvector_variables,
-                    integer_seen,
-                );
-            }
-            for count in pointer.metadata_operands() {
-                collect_machine_binder_variables_seen(
-                    count,
-                    integer_variables,
-                    bitvector_variables,
-                    integer_seen,
-                );
-            }
-        }
-    }
-}
-
-fn collect_binder_variables_in_pure_argument(
-    argument: &PureFunctionArgument,
-    integer_variables: &mut BTreeSet<Variable>,
-    bitvector_variables: &mut BTreeSet<Variable>,
-    integer_seen: &mut SeenTerms,
-) {
-    if checked_collection_checkpoint() {
-        return;
-    }
-    match argument {
-        PureFunctionArgument::SharedMachine(value) => collect_machine_binder_variables_seen(
-            value.operand_view(),
-            integer_variables,
-            bitvector_variables,
-            integer_seen,
-        ),
-        PureFunctionArgument::Value(value) => collect_binder_variables_in_program_value(
-            value,
-            integer_variables,
-            bitvector_variables,
-            integer_seen,
-        ),
-        PureFunctionArgument::Integer(value) => collect_integer_binder_variables_shared(
-            value,
-            integer_variables,
-            bitvector_variables,
-            integer_seen,
-        ),
-        PureFunctionArgument::Algebraic(value) => collect_binder_variables_in_algebraic_term(
-            value,
-            integer_variables,
-            bitvector_variables,
-            integer_seen,
-        ),
-        PureFunctionArgument::ArrayRef { pointer, .. } => {
-            collect_binder_variables_in_program_value(
-                pointer,
-                integer_variables,
-                bitvector_variables,
-                integer_seen,
-            )
-        }
-    }
-}
-
-fn collect_binder_variables_in_algebraic_term(
-    term: &AlgebraicTerm,
-    integer_variables: &mut BTreeSet<Variable>,
-    bitvector_variables: &mut BTreeSet<Variable>,
-    integer_seen: &mut SeenTerms,
-) {
-    if checked_collection_checkpoint() {
-        return;
-    }
-    match &term.node {
-        AlgebraicTermNode::Variable(_) => {}
-        AlgebraicTermNode::Constructor { fields, .. } => {
-            for field in fields {
+        match offset.view() {
+            OffsetView::Constant(_) | OffsetView::Variable(_) => {}
+            OffsetView::Add(left, right) => {
+                self.pointer_offset(left);
                 if crate::instrumentation::checked_collection_exhausted() {
                     return;
                 }
-                collect_binder_variables_in_algebraic_value(
-                    field,
-                    integer_variables,
-                    bitvector_variables,
-                    integer_seen,
+                self.pointer_offset(right);
+            }
+            OffsetView::Int32Scaled { index, .. } | OffsetView::Int64Scaled { index, .. } => {
+                self.machine(index.operand_view());
+            }
+        }
+    }
+
+    fn pointer(&mut self, pointer: &Address) {
+        if checked_collection_checkpoint() {
+            return;
+        }
+        if let AddressBase::PureFunctionApplication(application) = &pointer.base
+            && self.seen.pointers.insert(application.id())
+        {
+            for argument in application.arguments() {
+                self.pure_argument(argument);
+            }
+        }
+        self.pointer_offset(&pointer.offset);
+    }
+
+    fn program_value(&mut self, value: &ProgramValue) {
+        if checked_collection_checkpoint() {
+            return;
+        }
+        match value {
+            ProgramValue::PointerInteger(record) => {
+                self.program_value(&record.numeric);
+                self.program_value(&ProgramValue::Pointer(*record.pointer.clone()));
+            }
+            ProgramValue::Parameter(term) => self.algebraic_term(term),
+            ProgramValue::Void => {}
+            value @ (ProgramValue::Int8(_)
+            | ProgramValue::UInt8(_)
+            | ProgramValue::Int16(_)
+            | ProgramValue::UInt16(_)
+            | ProgramValue::Int32(_)
+            | ProgramValue::UInt32(_)
+            | ProgramValue::Int64(_)
+            | ProgramValue::UInt64(_)
+            | ProgramValue::Int128(_)
+            | ProgramValue::UInt128(_)) => {
+                let (_, operand) = value
+                    .written_integer_operand()
+                    .expect("retained integer operand");
+                self.machine(operand)
+            }
+            ProgramValue::Bool(bits) => {
+                if let Some((_, condition)) = bits.operand_view().boolean_conversion() {
+                    if !checked_collection_checkpoint() {
+                        self.condition(condition.variable_collection_view());
+                    }
+                } else {
+                    self.machine(bits.operand_view());
+                }
+            }
+            ProgramValue::Float32(bits) => {
+                collect_float_variables(
+                    bits.root(),
+                    retained_folds::FoldVariableRead::IntegerBinders,
+                    self.integers,
+                );
+                collect_float_variables(
+                    bits.root(),
+                    retained_folds::FoldVariableRead::MachineBinders,
+                    self.machines,
                 );
             }
-        }
-        // A read is binder-free, its address included.
-        AlgebraicTermNode::MemoryLoad { .. } => {}
-        AlgebraicTermNode::If {
-            condition,
-            then_term,
-            else_term,
-        } => {
-            collect_condition_binder_variables(
-                condition.variable_collection_view(),
-                integer_variables,
-                bitvector_variables,
-                integer_seen,
-            );
-            collect_binder_variables_in_algebraic_term(
-                then_term,
-                integer_variables,
-                bitvector_variables,
-                integer_seen,
-            );
-            collect_binder_variables_in_algebraic_term(
-                else_term,
-                integer_variables,
-                bitvector_variables,
-                integer_seen,
-            );
-        }
-        AlgebraicTermNode::Match { scrutinee, arms } => {
-            collect_binder_variables_in_algebraic_term(
-                scrutinee,
-                integer_variables,
-                bitvector_variables,
-                integer_seen,
-            );
-            if crate::instrumentation::checked_collection_exhausted() {
-                return;
+            ProgramValue::Float64(bits) => {
+                collect_float_variables(
+                    bits.root(),
+                    retained_folds::FoldVariableRead::IntegerBinders,
+                    self.integers,
+                );
+                collect_float_variables(
+                    bits.root(),
+                    retained_folds::FoldVariableRead::MachineBinders,
+                    self.machines,
+                );
             }
-            for arm in arms {
-                for binding in &arm.bindings {
+            ProgramValue::Pointer(pointer) => {
+                for address in pointer.pointers() {
+                    self.pointer(address);
+                }
+                for count in pointer.metadata_operands() {
+                    self.machine(count);
+                }
+            }
+        }
+    }
+
+    fn pure_argument(&mut self, argument: &PureFunctionArgument) {
+        if checked_collection_checkpoint() {
+            return;
+        }
+        match argument {
+            PureFunctionArgument::SharedMachine(value) => self.machine(value.operand_view()),
+            PureFunctionArgument::Value(value) => self.program_value(value),
+            PureFunctionArgument::Integer(value) => self.shared_integer(value),
+            PureFunctionArgument::Algebraic(value) => self.algebraic_term(value),
+            PureFunctionArgument::ArrayRef { pointer, .. } => self.program_value(pointer),
+        }
+    }
+
+    fn algebraic_term(&mut self, term: &AlgebraicTerm) {
+        if checked_collection_checkpoint() {
+            return;
+        }
+        match &term.node {
+            AlgebraicTermNode::Variable(_) => {}
+            AlgebraicTermNode::Constructor { fields, .. } => {
+                for field in fields {
                     if crate::instrumentation::checked_collection_exhausted() {
                         return;
                     }
-                    collect_binder_variables_in_algebraic_value(
-                        binding,
-                        integer_variables,
-                        bitvector_variables,
-                        integer_seen,
-                    );
-                }
-                if crate::instrumentation::checked_collection_exhausted() {
-                    return;
-                }
-                collect_binder_variables_in_algebraic_term(
-                    &arm.body,
-                    integer_variables,
-                    bitvector_variables,
-                    integer_seen,
-                );
-                if crate::instrumentation::checked_collection_exhausted() {
-                    return;
+                    self.algebraic_value(field);
                 }
             }
-        }
-        AlgebraicTermNode::PureFunctionApplication { arguments, .. } => {
-            for argument in arguments {
+            // A read is binder-free, its address included.
+            AlgebraicTermNode::MemoryLoad { .. } => {}
+            AlgebraicTermNode::If {
+                condition,
+                then_term,
+                else_term,
+            } => {
+                self.condition(condition.variable_collection_view());
+                self.algebraic_term(then_term);
+                self.algebraic_term(else_term);
+            }
+            AlgebraicTermNode::Match { scrutinee, arms } => {
+                self.algebraic_term(scrutinee);
                 if crate::instrumentation::checked_collection_exhausted() {
                     return;
                 }
-                collect_binder_variables_in_pure_argument(
-                    argument,
-                    integer_variables,
-                    bitvector_variables,
-                    integer_seen,
-                );
+                for arm in arms {
+                    for binding in &arm.bindings {
+                        if crate::instrumentation::checked_collection_exhausted() {
+                            return;
+                        }
+                        self.algebraic_value(binding);
+                    }
+                    if crate::instrumentation::checked_collection_exhausted() {
+                        return;
+                    }
+                    self.algebraic_term(&arm.body);
+                    if crate::instrumentation::checked_collection_exhausted() {
+                        return;
+                    }
+                }
+            }
+            AlgebraicTermNode::PureFunctionApplication { arguments, .. } => {
+                for argument in arguments {
+                    if crate::instrumentation::checked_collection_exhausted() {
+                        return;
+                    }
+                    self.pure_argument(argument);
+                }
             }
         }
     }
-}
 
-fn collect_binder_variables_in_algebraic_value(
-    value: &AlgebraicValue,
-    integer_variables: &mut BTreeSet<Variable>,
-    bitvector_variables: &mut BTreeSet<Variable>,
-    integer_seen: &mut SeenTerms,
-) {
-    if checked_collection_checkpoint() {
-        return;
-    }
-    match value {
-        AlgebraicValue::Program(value) => collect_binder_variables_in_program_value(
-            value,
-            integer_variables,
-            bitvector_variables,
-            integer_seen,
-        ),
-        AlgebraicValue::Integer(value) => collect_integer_binder_variables_seen(
-            value,
-            integer_variables,
-            bitvector_variables,
-            integer_seen,
-        ),
-        AlgebraicValue::Algebraic(value) => collect_binder_variables_in_algebraic_term(
-            value,
-            integer_variables,
-            bitvector_variables,
-            integer_seen,
-        ),
+    fn algebraic_value(&mut self, value: &AlgebraicValue) {
+        if checked_collection_checkpoint() {
+            return;
+        }
+        match value {
+            AlgebraicValue::Program(value) => self.program_value(value),
+            AlgebraicValue::Integer(value) => self.integer(value),
+            AlgebraicValue::Algebraic(value) => self.algebraic_term(value),
+        }
     }
 }
 
@@ -8187,12 +7817,12 @@ mod integer_expression_tests {
 
         let mut integer_binders = BTreeSet::new();
         let mut machine_binders = BTreeSet::new();
-        collect_binder_variables_in_program_value(
-            &value,
-            &mut integer_binders,
-            &mut machine_binders,
-            &mut Default::default(),
-        );
+        BinderVariables {
+            integers: &mut integer_binders,
+            machines: &mut machine_binders,
+            seen: &mut Default::default(),
+        }
+        .program_value(&value);
         assert!(integer_binders.is_empty());
         assert!(machine_binders.is_empty());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
