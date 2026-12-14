@@ -348,20 +348,18 @@ mod tests {
                         }
                     };
                     let root = wrap(source.kernel_operand());
-                    let one = OldMachineTerm::machine_constant(
-                        MachineIntegerConstant::from_signed(format.format(), 1).unwrap(),
-                    );
+                    let one = crate::kernel::test_terms::machine_literal(format, 1);
                     let expected = StoredConditionTerm::machine_overflows(
                         format,
                         operation,
                         [
-                            crate::kernel::MachineOperandView::Old(&one),
+                            crate::kernel::MachineOperandView::Shared(&one),
                             crate::kernel::MachineOperandView::Old(&zero),
                         ],
                     );
                     let actual =
                         crate::kernel::reasoning::substitute_bitvector_variable_in_common_condition(
-                            &root, variable, &crate::kernel::proof::term_rewrite::written_replacement_root(&one),
+                            &root, variable, &one,
                         )
                         .unwrap();
                     assert_eq!(

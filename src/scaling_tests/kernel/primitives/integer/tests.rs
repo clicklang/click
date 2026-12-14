@@ -325,11 +325,9 @@ fn shared_call_argument_readers_keep_dags_through_collection_and_rewrite() {
                 panic!("common call");
             };
             assert_eq!(arguments[0], root);
-            let source = OldMachineTerm::var(variable);
-            let target = OldMachineTerm::var(replacement_variable);
-            let source_root = crate::kernel::proof::term_rewrite::written_source_root(&source);
+            let source_root = crate::kernel::proof::term_rewrite::machine_variable_root(variable);
             let target_replacement =
-                crate::kernel::proof::term_rewrite::written_replacement_root(&target);
+                crate::kernel::proof::term_rewrite::machine_variable_root(replacement_variable);
             let mut rewrite = crate::kernel::proof::term_rewrite::TermRewrite::for_bits_checked(
                 &source_root,
                 &target_replacement,

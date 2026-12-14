@@ -680,9 +680,7 @@ mod tests {
             let zero = OldMachineTerm::machine_constant(
                 MachineIntegerConstant::from_signed(format.format(), 0).unwrap(),
             );
-            let one = OldMachineTerm::machine_constant(
-                MachineIntegerConstant::from_signed(format.format(), 1).unwrap(),
-            );
+            let one = crate::kernel::test_terms::machine_literal(format, 1);
             let term = if format.format().bits() == 128 {
                 OldMachineTerm::var(variable)
             } else {
@@ -703,15 +701,12 @@ mod tests {
                     relation,
                     [
                         crate::kernel::MachineOperandView::Old(&term),
-                        crate::kernel::MachineOperandView::Old(&one),
+                        crate::kernel::MachineOperandView::Shared(&one),
                     ],
                 );
                 let root = KernelTermImport::default().stored_condition(&source);
-                let mapped = crate::kernel::reasoning::substitute_bitvector_variable(
-                    &term,
-                    variable,
-                    &crate::kernel::proof::term_rewrite::written_replacement_root(&one),
-                );
+                let mapped =
+                    crate::kernel::reasoning::substitute_bitvector_variable(&term, variable, &one);
                 let expected = if relation == CompareRelation::Equal
                     && format == MachineIntegerType::Int64
                 {
@@ -720,14 +715,17 @@ mod tests {
                         relation,
                         [
                             crate::kernel::MachineOperandView::Old(&mapped),
-                            crate::kernel::MachineOperandView::Old(&one),
+                            crate::kernel::MachineOperandView::Shared(&one),
                         ],
                     )
                 } else if relation != CompareRelation::Equal && format.format().bits() <= 64 {
                     crate::kernel::machine_integer::comparison::logical_condition_for_operand_views(
                         format,
                         relation,
-                        [&mapped, &one].map(crate::kernel::MachineOperandView::Old),
+                        [
+                            crate::kernel::MachineOperandView::Old(&mapped),
+                            crate::kernel::MachineOperandView::Shared(&one),
+                        ],
                     )
                 } else {
                     StoredConditionTerm::machine_compare(
@@ -735,15 +733,13 @@ mod tests {
                         relation,
                         [
                             crate::kernel::MachineOperandView::Old(&mapped),
-                            crate::kernel::MachineOperandView::Old(&one),
+                            crate::kernel::MachineOperandView::Shared(&one),
                         ],
                     )
                 };
                 let actual =
                     crate::kernel::reasoning::substitute_bitvector_variable_in_common_condition(
-                        &root,
-                        variable,
-                        &crate::kernel::proof::term_rewrite::written_replacement_root(&one),
+                        &root, variable, &one,
                     )
                     .unwrap();
                 let actual = KernelTermExport::stored_condition(&actual).unwrap();

@@ -1391,7 +1391,7 @@ fn retained_pointer_index_rewrite_scales_with_distinct_nodes() {
                 crate::kernel::reasoning::substitute_bitvector_variable_in_pointer(
                     &pointer,
                     Variable(1081301),
-                    &crate::kernel::proof::term_rewrite::written_replacement_root(&y),
+                    &crate::kernel::test_terms::int32_variable(1081302),
                 )
             });
         assert_ne!(substituted, pointer);

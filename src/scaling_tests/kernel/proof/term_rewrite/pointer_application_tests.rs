@@ -73,7 +73,7 @@ fn pure_pointer_legacy_scalar_substitution_visits_the_shared_dag_once() {
             crate::kernel::prelude::substitute_bitvector_variable_in_pointer(
                 &input,
                 variable,
-                &crate::kernel::proof::term_rewrite::written_replacement_root(&replacement),
+                &crate::kernel::test_terms::int32_literal(9),
             )
         });
         assert!(result == expected);
@@ -236,7 +236,6 @@ fn displaced_full_pointer_rewrite_scales_with_the_selected_offset() {
 #[test]
 fn integer_address_rewrite_visits_a_shared_pointer_dag_once() {
     let word = OldMachineTerm::var(Variable(912));
-    let replacement = OldMachineTerm::uint64_constant(1);
     let mut costs = Vec::new();
     for depth in [8, 16, 32] {
         let mut input = Address::from_integer_address(crate::kernel::MachineOperandView::Old(
@@ -247,10 +246,9 @@ fn integer_address_rewrite_visits_a_shared_pointer_dag_once() {
             input = call("pair", vec![argument(input.clone()), argument(input)]);
         }
         let (output, work) = crate::instrumentation::measure_deterministic_work(|| {
-            let word_root = crate::kernel::proof::term_rewrite::written_source_root(&word);
-            let replacement_replacement =
-                crate::kernel::proof::term_rewrite::written_replacement_root(&replacement);
-            let mut rewrite = TermRewrite::for_bits(&word_root, &replacement_replacement);
+            let word_root = crate::kernel::test_terms::int32_variable(912);
+            let replacement_root = crate::kernel::test_terms::uint64_literal(1);
+            let mut rewrite = TermRewrite::for_bits(&word_root, &replacement_root);
             let output = rewrite.pointer(&input);
             assert_eq!(rewrite.refusal(), None);
             output
@@ -286,7 +284,7 @@ fn integer_address_rewrite_visits_a_shared_pointer_dag_once() {
 #[test]
 fn integer_address_rewrite_ignores_unrelated_interned_applications() {
     let word = OldMachineTerm::var(Variable(913));
-    let replacement = OldMachineTerm::uint64_constant(1);
+    let replacement = crate::kernel::test_terms::uint64_literal(1);
     let mut costs = Vec::new();
     let mut repeated_costs = Vec::new();
     for size in [0, 64, 256] {
@@ -306,18 +304,14 @@ fn integer_address_rewrite_ignores_unrelated_interned_applications() {
             })
             .collect::<Vec<_>>();
         let (output, work) = crate::instrumentation::measure_deterministic_work(|| {
-            let word_root = crate::kernel::proof::term_rewrite::written_source_root(&word);
-            let replacement_replacement =
-                crate::kernel::proof::term_rewrite::written_replacement_root(&replacement);
-            TermRewrite::for_bits(&word_root, &replacement_replacement).pointer(&input)
+            let word_root = crate::kernel::test_terms::int32_variable(913);
+            TermRewrite::for_bits(&word_root, &replacement).pointer(&input)
         });
         assert_eq!(output, Address::null());
         costs.push(work);
         let (output, work) = crate::instrumentation::measure_deterministic_work(|| {
-            let word_root = crate::kernel::proof::term_rewrite::written_source_root(&word);
-            let replacement_replacement =
-                crate::kernel::proof::term_rewrite::written_replacement_root(&replacement);
-            TermRewrite::for_bits(&word_root, &replacement_replacement).pointer(&input)
+            let word_root = crate::kernel::test_terms::int32_variable(913);
+            TermRewrite::for_bits(&word_root, &replacement).pointer(&input)
         });
         assert_eq!(output, Address::null());
         repeated_costs.push(work);

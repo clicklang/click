@@ -144,9 +144,7 @@ fn wide_scalar_symbolic_identity_substitution_and_observation_preserve_type() {
             let substituted = substitute_bitvector_variable_in_program_value(
                 &value,
                 variable,
-                &crate::kernel::proof::term_rewrite::written_replacement_root(
-                    &ty.constant_term(constant).unwrap(),
-                ),
+                &crate::kernel::KernelMachineLiteral::constant_term(constant),
             );
             assert_eq!(ty.constant_from_value(&substituted), Some(constant));
             assert_eq!(substituted.program_type(), ty.program_type());

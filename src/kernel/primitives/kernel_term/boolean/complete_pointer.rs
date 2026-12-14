@@ -491,14 +491,13 @@ mod tests {
                     };
                     let root =
                         wrap(KernelTermImport::for_exact_field_inputs().stored_condition(&source));
-                    let bits = OldMachineTerm::constant(3);
                     let expected =
                         crate::kernel::reasoning::substitute_bitvector_variable_in_condition(
                             &source,
                             Variable(999102),
-                            &crate::kernel::proof::term_rewrite::written_replacement_root(&bits),
+                            &crate::kernel::test_terms::int32_literal(3),
                         );
-                    let actual = crate::kernel::reasoning::substitute_bitvector_variable_in_common_condition(&root,Variable(999102),&crate::kernel::proof::term_rewrite::written_replacement_root(&bits)).unwrap();
+                    let actual = crate::kernel::reasoning::substitute_bitvector_variable_in_common_condition(&root,Variable(999102),&crate::kernel::test_terms::int32_literal(3)).unwrap();
                     assert_eq!(
                         super::super::written_substitution_result(&actual),
                         super::super::written_substitution_result(&wrap(

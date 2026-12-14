@@ -210,15 +210,10 @@ fn rewriting_a_count_rewrites_its_application() {
         SliceElement::UInt8,
         bytes(),
     ));
-    let source = OldMachineTerm::var(x);
-    let replacement = OldMachineTerm::var(y);
-    let source_root = crate::kernel::proof::term_rewrite::written_source_root(&source);
-    let replacement_replacement =
-        crate::kernel::proof::term_rewrite::written_replacement_root(&replacement);
-    let mut rewrite = crate::kernel::proof::term_rewrite::TermRewrite::for_bits(
-        &source_root,
-        &replacement_replacement,
-    );
+    let replacement = crate::kernel::proof::term_rewrite::machine_variable_root(y);
+    let source_root = crate::kernel::proof::term_rewrite::machine_variable_root(x);
+    let mut rewrite =
+        crate::kernel::proof::term_rewrite::TermRewrite::for_bits(&source_root, &replacement);
     let checked = rewrite
         .term(&Term::ProgramValue(slice.clone().into()))
         .into_program_value_native()
@@ -227,7 +222,7 @@ fn rewriting_a_count_rewrites_its_application() {
     let renamed = crate::kernel::reasoning::substitute_bitvector_variable_in_program_value(
         &slice,
         x,
-        &crate::kernel::proof::term_rewrite::written_replacement_root(&replacement),
+        &replacement,
     );
     for value in [checked, renamed] {
         let ProgramValue::Pointer(value) = value else {
@@ -250,7 +245,7 @@ fn rewriting_a_count_rewrites_its_application() {
         crate::kernel::reasoning::substitute_bitvector_variable(
             &count(967_010),
             x,
-            &crate::kernel::proof::term_rewrite::written_replacement_root(&int32(967_011))
+            &crate::kernel::test_terms::int32_variable(967_011)
         ),
         count(967_011)
     );

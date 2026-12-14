@@ -406,17 +406,13 @@ mod tests {
             );
             assert!(B::Shared(&root).syntax_equal(source.operand_view()));
             for from in [Variable(998002), Variable(998099)] {
-                let to = OldMachineTerm::constant(3);
+                let to = crate::kernel::test_terms::int32_literal(3);
                 let native = crate::kernel::reasoning::substitute_bitvector_variable_in_condition(
-                    &source,
-                    from,
-                    &crate::kernel::proof::term_rewrite::written_replacement_root(&to),
+                    &source, from, &to,
                 );
                 let shared =
                     crate::kernel::reasoning::substitute_bitvector_variable_in_common_condition(
-                        &root,
-                        from,
-                        &crate::kernel::proof::term_rewrite::written_replacement_root(&to),
+                        &root, from, &to,
                     )
                     .unwrap();
                 assert_eq!(

@@ -7,14 +7,12 @@ fn rewriting_pure_machine_calls_visits_shared_arguments_once() {
         let _session = crate::kernel::VerificationSession::enter();
         let format = MachineIntegerType::UInt64;
         let variable = Variable(1_006_322);
-        let from = OldMachineTerm::var(variable);
-        let to = OldMachineTerm::var(Variable(1_006_323));
         let mut root = KernelTerm::variable(KernelType::Program(ProgramType::UInt64), variable);
         for _ in 0..size {
             root = KernelTerm::machine_word_call(format, "pair".into(), vec![root.clone(), root]);
         }
-        let from_root = crate::kernel::proof::term_rewrite::written_source_root(&from);
-        let to_replacement = crate::kernel::proof::term_rewrite::written_replacement_root(&to);
+        let from_root = crate::kernel::proof::term_rewrite::machine_variable_root(variable);
+        let to_replacement = crate::kernel::test_terms::int32_variable(1_006_323);
         let exports = KernelTermExport::machine_export_count();
         let mut rewrite = crate::kernel::proof::term_rewrite::TermRewrite::for_bits_checked(
             &from_root,
