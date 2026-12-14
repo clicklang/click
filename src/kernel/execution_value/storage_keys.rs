@@ -38,7 +38,9 @@ impl BooleanStorageKey {
                 KernelTermNode::Variable(_)
                 | KernelTermNode::ImportedScalar(_)
                 | KernelTermNode::Match(_) => root.scalar_storage_key().into_boolean(),
-                KernelTermNode::ObservedArgument(_) | KernelTermNode::CallArgument(_) => {
+                KernelTermNode::NativeDescriptor(_)
+                | KernelTermNode::ObservedArgument(_)
+                | KernelTermNode::CallArgument(_) => {
                     let Some(PureFunctionArgument::Value(ProgramValue::Bool(word))) =
                         root.written_argument()
                     else {

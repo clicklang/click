@@ -116,6 +116,9 @@ pub(super) fn collect_common_memory_loads(
                     width,
                     seen_integers,
                 )?,
+                PureFunctionArgument::Value(ProgramValue::Bool(value)) => {
+                    pending.push((value.operand_root(), Some(ProgramType::Bool.byte_width())));
+                }
                 PureFunctionArgument::Value(value) => {
                     collect_cvalue_memory_loads(value, current_memory, loads, seen_integers)?
                 }

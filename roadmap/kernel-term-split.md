@@ -26,14 +26,14 @@ Metric: `git grep -c OldMachineTerm <revision> -- src`, summed.
 | Start of deletion-driven phase (2026-12-13 02:26 UTC) | 16,855 | — |
 | 2026-12-13 16:26 UTC (`3a8b47f934`) | 8,722 | 478 |
 | 2026-12-14 after #7030 (`20dbe1d5f6`) | 8,442 | 460 |
+| 2026-12-14, #7043 (`dddba3dcde`) | 7,994 | 457 |
 
 Other counters on `3a8b47f934`: 313 `TODO(M5-delete)` markers;
 `collect_bitvector_carriers` 36 references; `TermRewrite::bits` at
 `src/kernel/proof/term_rewrite.rs:10262`.
 
-On `20dbe1d5f6`, there are 307 `TODO(M5-delete)` lines and 27
-`collect_bitvector_carriers` lines. The latter are all in
-`src/kernel/proof/term_rewrite.rs`, alongside `TermRewrite::bits`.
+On `dddba3dcde`, there are 298 `TODO(M5-delete)` lines. The
+`TermRewrite::bits` walker and `collect_bitvector_carriers` are gone.
 
 References by area on `3a8b47f934`:
 
@@ -141,11 +141,9 @@ was planned against them.
 
 ## Milestone 2: delete the `TermRewrite` old engine
 
-M2 deletes `TermRewrite::bits(&OldMachineTerm) -> OldMachineTerm` and
-`collect_bitvector_carriers`, the old rewrite engine and its carrier
-collector. Steps 2–4 prepare predicate and operator producers for deletion.
-Float conditionals and pointer counts can move independently once their
-read and address identities are settled. All must converge before step 7.
+#7043 deleted `TermRewrite::bits(&OldMachineTerm) -> OldMachineTerm` and
+`collect_bitvector_carriers`. The remaining written match input and scalar
+constructors are listed in step 7.
 
 ### Step 1: shared IntegerToMachine operands (done)
 
@@ -289,11 +287,10 @@ guard selection, the strict full-width bound on a small remainder,
 and the cold-session work limits on growing composition prefixes.
 
 #7015 moved carrier collection for typed operands, observations and
-unsized calls to their selected producers. The two remaining entries to the
-old collector reserve variables for the old rewrite and its match scopes.
-#7017 moved call arguments to the same producers. #7025 preserved the
-source width of nested casts. #7022 and #7030 converted pointer, fold,
-graph and substitution fixtures to typed inputs.
+unsized calls to their selected producers. #7017 moved call arguments to
+the same producers. #7025 preserved the source width of nested casts.
+#7022 and #7030 converted pointer, fold, graph and substitution fixtures
+to typed inputs.
 
 `WrittenWordSlot::Binary` and `Count` are gone. Both now use `Produced`.
 A count retains the selected slice even when its logical key is shared.
@@ -301,38 +298,33 @@ A binary retains the operator format and both exact children. Keep
 `count_slots_keep_the_selected_slice_when_call_storage_keys_agree` and
 `unsized_binary_slots_build_keys_without_reconstructing_other_words`.
 
-1. Separate top-level inputs from nested slots in the census (`#[track_caller]` on the `KernelTerm::from_written_word_input`
-   builders plus `crate::omt_census::wm_probe`). Census at the pause, by
-   `WrittenWordSlot` kind (corpus / unit hits): Read 115,074 / 56,750;
-   MixedCall 51,058 / 9,785; Compound 37,140 / 25,225; BoolCast 3,140 / 705;
-   Address 3,002 / 5,005; Call 275 / 2,877; IntegerConversion 87 / 1,214;
-   Leaf 0 / 373; Count 0 / 23; Binary 0 / 5; Produced, WordCall,
-   FloatArithmetic 0 / 0.
-2. Remove the remaining written consumer arms in `shared_comparison.rs`
-   and `TermRewrite::float_root` as their inputs acquire typed producers.
-   Check whole-call replacement before descending into unsized arguments.
-   Preserve the selected point on a read and the declared types inside a
-   numeric conversion.
-3. The earlier top-level census misses nested arguments. A local trace
-   of the unit tests exercised `Call`, `Leaf`, `Produced` and
-   `FloatArithmetic` during argument collection. Migrate their nested
-   builders and consumers before deleting those cases. A variable in an
-   unsized argument cannot take the enclosing call's result width.
-4. `KernelMatch`: once no producer builds `OldMachineTerm::AlgebraicMatch`,
-   delete it, `AlgebraicBitvectorMatchArm`, and `term_rewrite.rs` ~7302 (arm
-   bodies) and ~7413 (`substitute_written_machine_match`) in one PR.
-   `from_written_word`'s `AlgebraicMatch` arm is a consumer and goes too.
-5. One PR deletes `bits()` and its body (~10262 to ~10780),
-   `collect_bitvector_carriers`, `written_word()` (~311),
-   the `cfg(test)` helpers `written_source_root` / `written_replacement_root`
-   (~60/77/85), and every `TODO(M5-delete)` whose blocker is gone. The `bits()`
-   callers at ~6728, ~9068 and ~9646 were never hit in the gate. Test oracles
-   of the form `TermRewrite::...bits(&native)` (`shared_comparison` tests
-   ~1482–2034, `term_rewrite` ~11585, ~13825–14089) become root goldens or
-   are deleted.
-6. Then delete the remaining old-taking APIs: `ProgramValue::from_written_bool`,
-   `KernelTermImport::boolean_word_match`, `KernelFloatType::value`. Keep
-   the count as a separate root in `Pointer::map_addresses`.
+#7036 and #7038 moved the remaining compound and comparison consumers
+onto typed arguments. #7040 and #7041 match whole calls before visiting
+unsized arguments and preserve each nested cast's width, selected read
+point and numeric conversion signature. Keep the declaration on each
+argument even when the call's result has a different width.
+
+#7039 and #7042 moved the remaining fixtures to these inputs. A local
+trace of the unit, example and proof suites found no remaining production
+calls to the old walker. #7043 removed the walker, carrier collector,
+written test adapters and differential sweeps. The fixed cases check
+capture, stride, arithmetic, exact keys and call locality.
+
+Two boundaries remain.
+
+1. An exported scalar match can still produce
+   `OldMachineTerm::AlgebraicMatch`. On capture,
+   `substitute_written_machine_match` opens its selected operand as an
+   unsized argument. It reserves guard and arm names, renames the capturing
+   declarations and then substitutes the read or variable. Keep the
+   separate Integer reservation policy. Delete this entry, the old match
+   variant, `AlgebraicBitvectorMatchArm` and the arm import together once
+   the last exporter is gone.
+2. Boolean arguments now keep byte variables, casts and selected call
+   producers separately. Remove `ProgramValue::from_written_bool` and
+   `KernelTermImport::boolean_word_match` after moving substitution and
+   pointer rewrites onto these operands. Remove `KernelFloatType::value`
+   once its callers construct typed reads, calls and operations directly.
 
 M2 acceptance: `git grep -n 'fn bits(' -- src/kernel/proof/term_rewrite.rs`
 and `git grep -c collect_bitvector_carriers -- src` are empty, and the gate,

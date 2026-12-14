@@ -426,6 +426,13 @@ impl<'a> ExactWrittenKey<'a> {
         }
     }
 
+    pub(in crate::kernel::primitives) fn mixed_call(
+        name: &str,
+        arguments: &[PureFunctionArgument],
+    ) -> Option<Self> {
+        ExactMixedCallKey::for_written_arguments(name, arguments).map(Self::MixedCall)
+    }
+
     pub(in crate::kernel::primitives) fn from_native(word: &OldMachineTerm) -> Option<Self> {
         if let OldMachineTerm::PureFunctionApplication { name, arguments } = word {
             return ExactCallKey::from_native(name, arguments)
@@ -446,7 +453,7 @@ pub(super) fn owned_atom_from_native(
         name, arguments, ..
     } = word
     {
-        return ExactMixedCallKey::for_written_arguments(name, arguments).map(Key::MixedCall);
+        return Key::mixed_call(name, arguments);
     }
     if let OldMachineTerm::FloatArithmetic(operation) = word {
         return Some(Key::FloatArithmetic(operation.clone()));

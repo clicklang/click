@@ -122,12 +122,10 @@ fn boolean_lowering_keeps_growing_logical_results_shared() {
                 crate::kernel::StoredConditionTerm::constant(false),
             );
         }
-        let expression = SpecExpression::ProgramExpression(ProgramExpression::value(
-            ProgramValue::from_written_bool(OldMachineTerm::BoolCast {
-                to: MachineIntegerType::UInt8,
-                value: condition,
-            }),
-        ));
+        let expression =
+            SpecExpression::ProgramExpression(ProgramExpression::value(ProgramValue::Bool(
+                crate::kernel::RetainedBool::cast(MachineIntegerType::UInt8, &condition),
+            )));
         let (paths, work) = crate::instrumentation::measure_deterministic_work(|| {
             evaluate_spec_expression_paths_with_loop_entry(
                 &ExecutionState::new(),

@@ -1253,21 +1253,21 @@ mod tests {
             unreachable!()
         };
         let address = Address::symbolic(Variable(983421));
-        let word = OldMachineTerm::var(Variable(983422));
-        let cast = OldMachineTerm::bool_cast_stored(
+        let word = crate::kernel::RetainedBool::byte_variable(Variable(983422));
+        let cast = crate::kernel::RetainedBool::cast(
             MachineIntegerType::UInt8,
-            crate::kernel::StoredConditionTerm::variable(Variable(983423)),
+            &StoredConditionTerm::variable(Variable(983423)),
         );
         for before in [cast, word.clone()] {
             typed_reads::record_at(
                 &footprint.before_point,
                 &address,
-                &ProgramValue::from_written_bool(before.clone()),
+                &ProgramValue::Bool(before.clone()),
             );
             typed_reads::record_at(
                 &footprint.after_point,
                 &address,
-                &ProgramValue::from_written_bool(word.clone()),
+                &ProgramValue::Bool(word.clone()),
             );
             let kind = ReadType::Boolean;
             let Some(Proposition::ConditionIs(condition, true)) =
@@ -1275,7 +1275,8 @@ mod tests {
             else {
                 panic!("expected Boolean observation equality");
             };
-            let [left, right] = [&word, &before].map(StoredConditionTerm::truth_of_bool_word);
+            let [left, right] =
+                [&word, &before].map(|word| StoredConditionTerm::from_root(word.truth()).unwrap());
             let expected = if left == right {
                 StoredConditionTerm::constant(true)
             } else {

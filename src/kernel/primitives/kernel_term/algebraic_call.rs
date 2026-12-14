@@ -104,12 +104,12 @@ mod tests {
         }
         let values = [
             ProgramValue::Parameter(Box::new(parameter)),
-            ProgramValue::from_written_bool(OldMachineTerm::literal_word(
-                MachineIntegerType::UInt8,
-                1,
-            )),
-            ProgramValue::from_written_bool(OldMachineTerm::constant(7)),
-            ProgramValue::from_written_bool(OldMachineTerm::var(Variable(999713))),
+            ProgramValue::bool_constant(true),
+            crate::kernel::test_terms::bool_literal_value(
+                crate::kernel::MachineIntegerType::Int32,
+                7,
+            ),
+            ProgramValue::Bool(crate::kernel::RetainedBool::byte_variable(Variable(999713))),
             ProgramValue::UInt16(crate::kernel::RetainedUInt16::from_written_word(
                 OldMachineTerm::constant(0xffff),
             )),

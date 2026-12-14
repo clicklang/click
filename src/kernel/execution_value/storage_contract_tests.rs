@@ -1727,52 +1727,61 @@ fn word_call_storage_borrows_unsized_arguments_and_their_exact_read_points() {
 #[test]
 fn program_bool_storage_keys_use_the_written_call_slots() {
     let _session = VerificationSession::enter();
-    let value = ProgramValue::from_written_bool(OldMachineTerm::PureFunctionApplication {
-        name: "boolean_storage_input".into(),
-        arguments: vec![
-            old_word(&int32_var(Variable(998697))),
-            OldMachineTerm::literal_word(MachineIntegerType::UInt8, 1),
-        ],
-    });
+    let byte = MachineIntegerType::UInt8;
+    let slots = [
+        int32_var(Variable(998697)),
+        crate::kernel::test_terms::machine_literal(byte, 1),
+    ]
+    .map(|value| crate::kernel::primitives::WrittenWordSlot::rewritten_argument(value).unwrap());
+    let call = KernelTerm::written_word_call(byte, "boolean_storage_input".into(), slots);
+    let value = ProgramValue::Bool(crate::kernel::RetainedBool::from_test_root(call.clone()));
     let root = KernelTermImport::default().argument(&PureFunctionArgument::Value(value.clone()));
-    assert!(root.node().written_word_slots().is_some());
-    assert!(!root.node().written_call_has_native_output());
+    let Some(PureFunctionArgument::Value(ProgramValue::Bool(stored_word))) =
+        root.written_argument()
+    else {
+        panic!("Boolean call descriptor")
+    };
+    assert_eq!(stored_word.operand_root(), &call);
+    assert!(call.node().written_word_slots().is_some());
+    assert!(!call.node().written_call_has_native_output());
+    assert!(!stored_word.has_compatibility_word());
 
     let stored = StoredExecutionValue::from(ExecutionValue::Shared(root.clone()));
     assert_eq!(stored, StoredExecutionValue::from(value.clone()));
     let cell = StoredMemoryValue::from(ExecutionValue::Shared(root.clone()));
     assert_eq!(cell, StoredMemoryValue::from(value));
-    assert!(!root.node().written_call_has_native_output());
+    assert!(!call.node().written_call_has_native_output());
+    assert!(!stored_word.has_compatibility_word());
 }
 
 #[test]
 fn nonnumeric_storage_keys_preserve_native_pairwise_order_and_hash_classes() {
     let _session = VerificationSession::enter();
     let mut values = vec![ProgramValue::Void];
-    for word in [
-        crate::kernel::KernelTerm::thread_handle(crate::kernel::primitives::ThreadHandleId(998696))
-            .retained_machine_leaf()
-            .unwrap(),
-        OldMachineTerm::literal_word(MachineIntegerType::UInt8, 1),
-        OldMachineTerm::BoolCast {
-            to: MachineIntegerType::UInt8,
-            value: crate::kernel::StoredConditionTerm::constant(true),
-        },
-        OldMachineTerm::written_binary(
-            MachineIntegerType::UInt8,
-            MachineBinaryOp::BitwiseAnd,
-            old_word(&int32_var(Variable(998601))),
-            OldMachineTerm::literal_word(MachineIntegerType::UInt8, 1),
-        ),
-        OldMachineTerm::literal_word(MachineIntegerType::UInt8, 2),
-        old_word(&int32_var(Variable(998601))),
-        OldMachineTerm::bool_cast_stored(
-            MachineIntegerType::UInt8,
-            crate::kernel::StoredConditionTerm::variable(Variable(998602)),
-        ),
-    ] {
-        values.push(ProgramValue::from_written_bool(word));
-    }
+    use crate::kernel::{RetainedBool, StoredConditionTerm};
+    let byte = MachineIntegerType::UInt8;
+    let one = crate::kernel::test_terms::machine_literal(byte, 1);
+    let mask = crate::kernel::test_terms::binary(
+        byte,
+        MachineBinaryOp::BitwiseAnd,
+        int32_var(Variable(998601)),
+        one,
+    );
+    let handle = KernelTerm::thread_handle(crate::kernel::primitives::ThreadHandleId(998696));
+    values.extend([
+        ProgramValue::Bool(RetainedBool::from_test_root(
+            handle.with_machine_observation_type(byte),
+        )),
+        ProgramValue::bool_constant(true),
+        ProgramValue::Bool(RetainedBool::cast(
+            byte,
+            &StoredConditionTerm::constant(true),
+        )),
+        ProgramValue::Bool(RetainedBool::from_test_root(mask)),
+        crate::kernel::test_terms::bool_literal_value(byte, 2),
+        ProgramValue::Bool(RetainedBool::byte_variable(Variable(998601))),
+        ProgramValue::bool_variable(Variable(998602)),
+    ]);
     for bits in [0, 0x80000000, 0x7fc00001, 0x7fc00002] {
         values.push(crate::kernel::float32(
             crate::kernel::FloatWord::uint32_bits(bits),
@@ -2332,8 +2341,8 @@ fn algebraic_storage_keys_preserve_native_order_and_carrier_classes() {
             vec![AlgebraicValue::Integer(IntegerTerm::Variable(Variable(
                 998733,
             )))],
-            vec![AlgebraicValue::Program(ProgramValue::from_written_bool(
-                old_word(&int32_var(Variable(998734))),
+            vec![AlgebraicValue::Program(ProgramValue::Bool(
+                crate::kernel::RetainedBool::byte_variable(Variable(998734)),
             ))],
         ] {
             values.push(make(AlgebraicTermNode::Constructor {

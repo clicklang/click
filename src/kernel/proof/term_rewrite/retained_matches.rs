@@ -1215,61 +1215,45 @@ mod tests {
 
     #[test]
     fn nested_scalar_match_rewrite_keeps_unknown_arms_and_selects_the_bound_field() {
-        let _session = VerificationSession::enter();
+        let _session = crate::kernel::VerificationSession::enter();
         for ty in [
             ProgramType::Bool,
             ProgramType::Float32,
             ProgramType::Float64,
         ] {
-            let value = |variable| {
-                ProgramValue::from_bitvector_term(ty, OldMachineTerm::var(Variable(variable)))
-                    .unwrap()
-            };
-            let binding = AlgebraicValue::Program(value(7));
+            let variable = |id| KernelTerm::variable(KernelType::Program(ty), Variable(id));
             let symbolic = KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(ty)]);
             let mut known = symbolic.clone();
+            let field = if ty == ProgramType::Bool {
+                ProgramValue::Bool(crate::kernel::RetainedBool::byte_variable(Variable(8)))
+            } else {
+                KernelFloatType::from_program_type(ty)
+                    .unwrap()
+                    .retain(variable(8))
+            };
             known.node = AlgebraicTermNode::Constructor {
                 variant: "Arm".into(),
-                fields: vec![AlgebraicValue::Program(value(8))],
+                fields: vec![AlgebraicValue::Program(field)],
             };
-            let nested = |scrutinee, body| OldMachineTerm::AlgebraicMatch {
-                scrutinee: Box::new(scrutinee),
-                arms: vec![AlgebraicBitvectorMatchArm {
-                    variant: "Arm".into(),
-                    binding_names: Default::default(),
-                    bindings: vec![binding.clone()],
-                    body,
-                }],
+            let mut import = crate::kernel::KernelTermImport::for_exact_field_inputs();
+            let symbolic = import.algebraic(&symbolic);
+            let known = import.algebraic(&known);
+            let arm = |scrutinee, body| {
+                KernelMatch::test_arm(scrutinee, vec![variable(7)], Default::default(), body)
             };
-            for (source, expected) in [
-                (known, OldMachineTerm::var(Variable(8))),
-                (
-                    symbolic.clone(),
-                    nested(symbolic.clone(), OldMachineTerm::var(Variable(7))),
-                ),
+            let unknown = arm(symbolic.clone(), variable(7)).into_term();
+            for (inner, expected) in [
+                (arm(known, variable(7)).into_term(), variable(8)),
+                (unknown.clone(), unknown),
             ] {
-                let input = ProgramValue::from_bitvector_term(
-                    ty,
-                    nested(
-                        symbolic.clone(),
-                        nested(source, OldMachineTerm::var(Variable(7))),
-                    ),
-                )
-                .unwrap();
-                let root =
-                    KernelTermImport::default().argument(&PureFunctionArgument::Value(input));
-                let KernelTermNode::Match(outer) = root.node() else {
-                    panic!("scalar match")
-                };
+                let input = arm(symbolic.clone(), inner);
+                let expected = arm(symbolic.clone(), expected).into_term();
                 let before = KernelMatch::scalar_output_count();
-                let rewritten = TermRewrite::empty().retained_match(outer).unwrap();
+                let exports = KernelTermExport::machine_export_count();
+                let rewritten = TermRewrite::empty().retained_match(&input).unwrap();
+                assert_eq!(rewritten.into_term(), expected, "{ty:?}");
                 assert_eq!(KernelMatch::scalar_output_count(), before);
-                assert_eq!(
-                    rewritten
-                        .export_machine(&mut KernelTermExport::default())
-                        .unwrap(),
-                    nested(symbolic.clone(), expected)
-                );
+                assert_eq!(KernelTermExport::machine_export_count(), exports);
             }
         }
     }

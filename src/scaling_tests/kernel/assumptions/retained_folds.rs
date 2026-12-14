@@ -117,7 +117,7 @@ fn nested_machine_fold_dependencies_share_initial_and_body_subgraphs() {
 }
 
 #[test]
-fn imported_scalar_fold_dependencies_use_the_written_carrier_and_read_point() {
+fn boolean_fold_dependencies_use_the_written_carrier_and_read_point() {
     let _session = crate::kernel::VerificationSession::enter();
     let current = SymbolicMemory::new();
     let address = Address::symbolic(Variable(972020));
@@ -125,15 +125,19 @@ fn imported_scalar_fold_dependencies_use_the_written_carrier_and_read_point() {
         address.clone(),
         ExecutionValue::Shared(KernelTerm::machine_word(MachineIntegerType::Int8, 1)),
     );
-    let read = OldMachineTerm::read_named(
-        ProgramPoint::at(&crate::kernel::intern_memory_ref(&current)),
-        Box::new(address.clone()),
+    let read = crate::kernel::test_terms::read_root(
+        MachineIntegerType::UInt8,
+        ProgramPoint::at(&intern_memory_ref(&current)),
+        address.clone(),
         LoadKind::Int8,
     );
-    let root = KernelTermImport::default().argument(&PureFunctionArgument::Value(
-        ProgramValue::from_written_bool(read),
-    ));
-    assert!(matches!(root.node(), KernelTermNode::ImportedScalar(_)));
+    let value = ProgramValue::Bool(crate::kernel::RetainedBool::from_test_root(read.clone()));
+    let root = KernelTermImport::default().argument(&PureFunctionArgument::Value(value));
+    let Some(PureFunctionArgument::Value(ProgramValue::Bool(argument))) = root.written_argument()
+    else {
+        panic!("Boolean descriptor")
+    };
+    assert_eq!(argument.operand_root(), &read);
     let exports = KernelTermExport::machine_export_count();
     for size in [16, 64, 256] {
         for memory in [&current, &later] {
@@ -156,5 +160,6 @@ fn imported_scalar_fold_dependencies_use_the_written_carrier_and_read_point() {
         }
     }
     assert_eq!(KernelTermExport::machine_export_count(), exports);
+    assert!(!argument.has_compatibility_word());
     assert!(!root.has_cached_native_argument());
 }

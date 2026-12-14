@@ -2331,9 +2331,9 @@ fn bool_cast_range_is_rule_c1_of_the_cast() {
     );
     assert_eq!(program_bool_cast_range_facts(&bool_value(5)), None);
     assert_eq!(
-        program_bool_cast_range_facts(&ProgramValue::from_written_bool(old_word(&int32_var(
-            Variable(2)
-        )))),
+        program_bool_cast_range_facts(&ProgramValue::Bool(
+            crate::kernel::RetainedBool::byte_variable(Variable(2))
+        )),
         None
     );
     assert_eq!(

@@ -235,8 +235,7 @@ mod storage_tests {
                     declared: crate::kernel::DeclaredResultType::int32(),
                 },
             ),
-            ProgramValue::from_written_bool(OldMachineTerm::bool_cast_stored(
-                MachineIntegerType::UInt8,
+            ProgramValue::of_stored_bool(
                 crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                     MachineIntegerType::UInt32,
                     CompareRelation::Equal,
@@ -245,7 +244,7 @@ mod storage_tests {
                         crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint32_constant(7)),
                     ],
                 ),
-            )),
+            ),
         ];
         for value in values {
             let field = AlgebraicValue::Program(value);
@@ -367,8 +366,10 @@ mod storage_tests {
     #[test]
     fn imported_fields_preserve_raw_boolean_words_and_program_parameter_envelopes() {
         let _session = VerificationSession::enter();
-        let raw_bool =
-            AlgebraicValue::Program(ProgramValue::from_written_bool(OldMachineTerm::constant(2)));
+        let raw_bool = AlgebraicValue::Program(crate::kernel::test_terms::bool_literal_value(
+            crate::kernel::MachineIntegerType::Int32,
+            2,
+        ));
         assert_eq!(
             AlgebraicFieldResult::from_native(raw_bool.clone()).into_native(),
             raw_bool

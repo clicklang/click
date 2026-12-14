@@ -4465,27 +4465,14 @@ mod tests {
         }
     }
 
-    fn written_boolean_match() -> OldMachineTerm {
-        use crate::kernel::{AlgebraicBitvectorMatchArm, KernelMatch};
-
-        OldMachineTerm::AlgebraicMatch {
-            scrutinee: Box::new(KernelMatch::test_scrutinee(vec![])),
-            arms: vec![AlgebraicBitvectorMatchArm {
-                variant: "Arm".into(),
-                bindings: vec![],
-                binding_names: Default::default(),
-                body: OldMachineTerm::literal_word(MachineIntegerType::UInt8, 2),
-            }],
-        }
-    }
-
     #[test]
     fn program_bitwise_not_promotes_bool_match_without_assembling_arms() {
         use crate::kernel::{KernelMatch, KernelTermExport, MachineUnaryOp};
 
         let _session = crate::kernel::VerificationSession::enter();
-        let written = written_boolean_match();
-        let matched = KernelTermImport::default().boolean_word_match(&written);
+        let (matched, native_match) = KernelMatch::test_boolean(
+            crate::kernel::test_terms::bool_literal_value(MachineIntegerType::UInt8, 2),
+        );
         let truth = matched.boolean_match_truth().unwrap();
         let expression = ProgramExpression::BitwiseNot(Box::new(ProgramExpression::value(
             ExecutionValue::Shared(matched),
@@ -4516,11 +4503,7 @@ mod tests {
                 .into_iter()
                 .map(ExecutionValuePath::into_native)
                 .collect::<Vec<_>>(),
-            apply_program_bitwise_not(
-                ProgramValue::from_written_bool(written),
-                ExecutionFacts::new(),
-                vec![]
-            ),
+            apply_program_bitwise_not(native_match, ExecutionFacts::new(), vec![]),
         );
     }
 
@@ -4535,14 +4518,15 @@ mod tests {
         ] {
             for reversed in [false, true] {
                 let _session = crate::kernel::VerificationSession::enter();
-                let written = written_boolean_match();
-                let matched = KernelTermImport::default().boolean_word_match(&written);
+                let (matched, native_match) = KernelMatch::test_boolean(
+                    crate::kernel::test_terms::bool_literal_value(MachineIntegerType::UInt8, 2),
+                );
                 let unsigned =
                     ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
                         OldMachineTerm::var(Variable(991_110)),
                     ));
                 let mut retained = [ExecutionValue::Shared(matched), unsigned.clone().into()];
-                let mut native = [ProgramValue::from_written_bool(written), unsigned];
+                let mut native = [native_match, unsigned];
                 if reversed {
                     retained.reverse();
                     native.reverse();
@@ -5385,7 +5369,9 @@ mod tests {
         let bools = [
             ProgramValue::bool_constant(true),
             ProgramValue::bool_constant(false),
-            ProgramValue::from_written_bool(OldMachineTerm::var(Variable(998_380))),
+            ProgramValue::Bool(crate::kernel::RetainedBool::byte_variable(Variable(
+                998_380,
+            ))),
         ];
         let counts = [0, 1, 30, 31, 32, u32::MAX]
             .map(crate::kernel::test_terms::int32_literal_value)
@@ -6410,10 +6396,7 @@ mod tests {
                 crate::kernel::MachineOperandView::Old(&value),
             ],
         );
-        let word = ProgramValue::from_written_bool(OldMachineTerm::bool_cast_stored(
-            MachineIntegerType::UInt8,
-            written,
-        ));
+        let word = ProgramValue::of_stored_bool(written);
         check(root.clone(), ProgramType::Bool, word);
     }
 

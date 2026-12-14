@@ -54,21 +54,13 @@ fn switch_cases_use_the_promoted_value_of_signed_unsigned_and_boolean_selectors(
 
 #[test]
 fn boolean_match_local_reaches_promoted_switch_guard_without_arm_output() {
-    use crate::kernel::{
-        AlgebraicBitvectorMatchArm, KernelMatch, KernelTermExport, KernelTermImport,
-    };
+    use crate::kernel::{KernelMatch, KernelTermExport};
 
     let _session = crate::kernel::VerificationSession::enter();
-    let written = OldMachineTerm::AlgebraicMatch {
-        scrutinee: Box::new(KernelMatch::test_scrutinee(vec![])),
-        arms: vec![AlgebraicBitvectorMatchArm {
-            variant: "Arm".into(),
-            bindings: vec![],
-            binding_names: Default::default(),
-            body: OldMachineTerm::literal_word(MachineIntegerType::UInt8, 2),
-        }],
-    };
-    let root = KernelTermImport::default().boolean_word_match(&written);
+    let (root, _) = KernelMatch::test_boolean(crate::kernel::test_terms::bool_literal_value(
+        MachineIntegerType::UInt8,
+        2,
+    ));
     let name = "boolean_match_selector";
     let state = ExecutionState::new().with_retained_local(name, root.clone().into());
     let expression = ProgramExpression::Variable(name.into());

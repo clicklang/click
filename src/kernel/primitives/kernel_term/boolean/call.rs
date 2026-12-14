@@ -88,11 +88,7 @@ impl KernelTerm {
             return None;
         };
         let mut slots = arguments.iter().map(|root| match root.node() {
-            KernelTermNode::CallArgument(slot)
-            | KernelTermNode::ImportedScalar(KernelImportedScalar {
-                source: ImportedScalarSource::Call { argument: slot, .. },
-                ..
-            }) => Some(slot),
+            KernelTermNode::CallArgument(slot) => Some(slot),
             _ => None,
         });
         let first = slots.next()??;
@@ -167,12 +163,11 @@ mod tests {
         );
         let application = SharedPureApplication::intern("key_inner".into(), vec![]);
         let described = |width| {
-            let word = PureFunctionArgument::Value(ProgramValue::from_written_bool(
-                OldMachineTerm::bool_cast_stored(
+            let word =
+                PureFunctionArgument::Value(ProgramValue::Bool(crate::kernel::RetainedBool::cast(
                     width,
-                    StoredConditionTerm::from_written_call(&application),
-                ),
-            ));
+                    &StoredConditionTerm::from_written_call(&application),
+                )));
             SharedPureApplication::intern("key_outer".into(), vec![word.clone(), word])
         };
         let written = described(MachineIntegerType::UInt8);

@@ -4323,32 +4323,25 @@ mod tests {
     #[test]
     fn recorded_boolean_renderer_names_keep_raw_matches_and_reads_cold() {
         use crate::kernel::{
-            AlgebraicBitvectorMatchArm, ExecutionValue, KernelMatch, KernelTerm, KernelTermExport,
-            KernelTermImport, KernelType, LoadKind, ProgramPoint, ProgramType,
-            PureFunctionArgument, StoredConditionTerm, StoredExecutionValue, StoredProgramValue,
+            ExecutionValue, KernelMatch, KernelTerm, KernelTermExport, KernelTermImport,
+            KernelType, ProgramPoint, ProgramType, PureFunctionArgument, StoredConditionTerm,
+            StoredExecutionValue, StoredProgramValue,
         };
         let _session = crate::kernel::VerificationSession::enter();
         let point = ProgramPoint::starting_at(&SymbolicMemory::new());
-        let read = OldMachineTerm::read_named(
-            point,
-            Address::symbolic(Variable(985_406)),
-            LoadKind::UInt8,
+        let read = crate::kernel::test_terms::bool_byte_read(
+            &point,
+            &Address::symbolic(Variable(985_406)),
         );
-        let matched = |body| OldMachineTerm::AlgebraicMatch {
-            scrutinee: Box::new(KernelMatch::test_scrutinee(Vec::new())),
-            arms: vec![AlgebraicBitvectorMatchArm {
-                variant: "Arm".into(),
-                bindings: Vec::new(),
-                body,
-                binding_names: Default::default(),
-            }],
-        };
-        let condition = OldMachineTerm::BoolCast {
-            to: MachineIntegerType::UInt8,
-            value: StoredConditionTerm::variable(Variable(985_407)),
-        };
-        for word in [read.clone(), matched(read), matched(condition)] {
-            let written = ProgramValue::from_written_bool(word);
+        let condition = ProgramValue::Bool(crate::kernel::RetainedBool::cast(
+            MachineIntegerType::UInt8,
+            &StoredConditionTerm::variable(Variable(985_407)),
+        ));
+        for written in [
+            read.clone(),
+            KernelMatch::test_boolean(read).1,
+            KernelMatch::test_boolean(condition).1,
+        ] {
             let root =
                 KernelTermImport::default().argument(&PureFunctionArgument::Value(written.clone()));
             let retained = StoredProgramValue::from(ExecutionValue::Shared(root.clone()));

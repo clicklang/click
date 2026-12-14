@@ -1974,13 +1974,10 @@ fn synthesize_surface_value_in_scope(
         return raise_kernel_term(root, parameter_binding, state, bound_variables);
     }
     if let Some(MachineOperandView::Old(word @ OldMachineTerm::AlgebraicMatch { .. })) = operand {
-        let mut import = crate::kernel::KernelTermImport::for_exact_field_inputs();
-        let ty = value.program_type();
-        let root = if let Some(format) = MachineIntegerType::from_program_type(ty) {
-            import.machine(format, word)
-        } else {
-            import.boolean_word_match(word)
-        };
+        // Every Boolean and float already supplied a root above.
+        let format = MachineIntegerType::from_program_type(value.program_type())
+            .expect("a written integer match");
+        let root = crate::kernel::KernelTermImport::for_exact_field_inputs().machine(format, word);
         return raise_kernel_term(&root, parameter_binding, state, bound_variables);
     }
     match value {
@@ -3879,35 +3876,6 @@ fn synthesize_boolean_cell_read(
             expression: Box::new(expression(recorded)?),
         })
     })
-}
-
-/// A Boolean argument may already own the logical call or connective that
-/// produced its word. Raise that root with its own argument descriptors.
-fn synthesize_bool_word(
-    word: &OldMachineTerm,
-    parameter_binding: ParameterBinding<'_>,
-    state: &ExecutionState,
-    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
-) -> Option<SyntaxTerm> {
-    if let Some(condition) = word.bool_cast_operand() {
-        if let Some(root) = condition.root()
-            && condition.operand_view().is_bool_value_form()
-        {
-            return raise_kernel_term(root, parameter_binding, state, bound_variables);
-        }
-        return synthesize_surface_bool(
-            condition.producer_view(),
-            parameter_binding,
-            state,
-            bound_variables,
-        );
-    }
-    synthesize_surface_bool(
-        crate::kernel::StoredConditionTerm::truth_of_bool_word(word).producer_view(),
-        parameter_binding,
-        state,
-        bound_variables,
-    )
 }
 
 /// Spell a retained `Bool` word from its truth. A cast's condition that is
@@ -8364,9 +8332,6 @@ fn raise_kernel_term_dispatch(
             }
         }
         Node::ImportedScalar(input) => match (term.ty(), input.value()) {
-            (KernelType::Program(ProgramType::Bool), word) => {
-                synthesize_bool_word(word, parameter_binding, state, bound_variables)?
-            }
             // A retained call has its own written signature and arguments.
             // Its slot's machine format does not change that spelling.
             (

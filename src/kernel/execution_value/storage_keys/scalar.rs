@@ -899,7 +899,10 @@ impl ScalarStorageKey {
         values.pop().expect("scalar key")
     }
     pub(in crate::kernel) fn shared(root: &KernelTerm) -> Self {
-        if root.ty() == &KernelType::Bool {
+        if root.ty() == &KernelType::Bool
+            || (root.ty() == &KernelType::Program(ProgramType::Bool)
+                && root.written_argument().is_some())
+        {
             return match BooleanStorageKey::shared(root).0 {
                 BooleanKeyKind::Word(word) => word,
                 BooleanKeyKind::Cast(to, condition) => {
@@ -1060,9 +1063,7 @@ impl ScalarStorageKey {
                 Self::written_call_shape(name, slots)
             }
             KernelTermNode::ImportedScalar(input) => {
-                return input
-                    .stored_word_key()
-                    .unwrap_or_else(|| Self::native(input.value()));
+                return input.stored_word_key();
             }
             _ => {
                 if let Some(view) = float {

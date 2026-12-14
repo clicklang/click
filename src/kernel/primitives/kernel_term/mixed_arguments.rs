@@ -29,22 +29,17 @@ fn mixed_call_arguments_import_structurally_and_keep_exact_native_forms() {
             pointer: ProgramValue::Pointer(pointer),
             element_type: ProgramType::Int32,
         },
-        PureFunctionArgument::Value(ProgramValue::from_written_bool(
-            OldMachineTerm::literal_word(MachineIntegerType::UInt8, 1),
+        PureFunctionArgument::Value(ProgramValue::bool_constant(true)),
+        PureFunctionArgument::Value(ProgramValue::Bool(
+            crate::kernel::RetainedBool::byte_variable(Variable(1008505)),
         )),
-        PureFunctionArgument::Value(ProgramValue::from_written_bool(OldMachineTerm::var(
-            Variable(1008505),
-        ))),
-        PureFunctionArgument::Value(ProgramValue::from_written_bool(
-            OldMachineTerm::bool_cast_stored(
-                MachineIntegerType::UInt8,
-                StoredConditionTerm::from_root(KernelTerm::fixture_call(
-                    KernelType::Bool,
-                    "mixed_bool".into(),
-                    vec![],
-                ))
-                .unwrap(),
-            ),
+        PureFunctionArgument::Value(ProgramValue::of_stored_bool(
+            StoredConditionTerm::from_root(KernelTerm::fixture_call(
+                KernelType::Bool,
+                "mixed_bool".into(),
+                vec![],
+            ))
+            .unwrap(),
         )),
         PureFunctionArgument::Value(crate::kernel::KernelFloatType::Float64.value(
             OldMachineTerm::ClickFunctionApplication {
@@ -138,19 +133,30 @@ fn mixed_call_arguments_import_structurally_and_keep_exact_native_forms() {
 #[test]
 fn noncanonical_boolean_carriers_keep_exact_native_payloads() {
     let _session = crate::kernel::VerificationSession::enter();
-    for word in [
-        OldMachineTerm::literal_word(MachineIntegerType::UInt8, 2),
-        OldMachineTerm::bool_cast_stored(
+    use crate::kernel::{RetainedBool, StoredConditionTerm};
+    for value in [
+        crate::kernel::test_terms::bool_literal_value(MachineIntegerType::UInt8, 2),
+        ProgramValue::Bool(RetainedBool::cast(
             MachineIntegerType::UInt16,
-            crate::kernel::StoredConditionTerm::variable(Variable(1008506)),
-        ),
-        OldMachineTerm::BoolCast {
-            to: MachineIntegerType::UInt8,
-            value: crate::kernel::StoredConditionTerm::constant(true),
-        },
+            &StoredConditionTerm::variable(Variable(1008506)),
+        )),
+        ProgramValue::Bool(RetainedBool::cast(
+            MachineIntegerType::UInt8,
+            &StoredConditionTerm::constant(true),
+        )),
     ] {
-        let source = PureFunctionArgument::Value(ProgramValue::from_written_bool(word));
+        let source = PureFunctionArgument::Value(value);
         let root = KernelTermImport::default().argument(&source);
+        let Some(PureFunctionArgument::Value(ProgramValue::Bool(retained))) =
+            root.written_argument()
+        else {
+            panic!("exact Boolean argument")
+        };
+        assert_eq!(
+            root.scalar_storage_key(),
+            retained.operand_root().scalar_storage_key()
+        );
+        assert!(!retained.has_compatibility_word());
         assert_eq!(
             format!("{:?}", KernelTermExport::default().argument(&root).unwrap()),
             format!("{source:?}")
@@ -241,8 +247,9 @@ fn prepared_call_children_do_not_cross_threads_with_equal_session_generations() 
 #[test]
 fn opaque_call_children_borrow_their_producers_exact_argument_slot() {
     let _session = crate::kernel::VerificationSession::enter();
-    let argument = PureFunctionArgument::Value(ProgramValue::from_written_bool(
-        OldMachineTerm::literal_word(MachineIntegerType::UInt8, 2),
+    let argument = PureFunctionArgument::Value(crate::kernel::test_terms::bool_literal_value(
+        crate::kernel::MachineIntegerType::UInt8,
+        2,
     ));
     let name = "opaque_boolean_argument".to_string();
     let first = SharedPureApplication::intern_fixture(name.clone(), vec![argument.clone()]);
@@ -271,7 +278,7 @@ fn opaque_call_children_borrow_their_producers_exact_argument_slot() {
         let [child] = call.children() else {
             panic!("one exact argument");
         };
-        assert!(matches!(child.node(), KernelTermNode::ImportedScalar(_)));
+        assert!(matches!(child.node(), KernelTermNode::CallArgument(_)));
         assert!(std::ptr::eq(
             child.written_argument().unwrap(),
             &first.arguments()[0],
@@ -289,7 +296,7 @@ fn opaque_call_children_borrow_their_producers_exact_argument_slot() {
     let [child] = other.children() else {
         panic!("one exact argument");
     };
-    assert!(matches!(child.node(), KernelTermNode::ImportedScalar(_)));
+    assert!(matches!(child.node(), KernelTermNode::CallArgument(_)));
     assert!(std::ptr::eq(
         child.written_argument().unwrap(),
         &second.arguments()[0],
@@ -325,8 +332,9 @@ fn a_null_array_argument_is_formed_at_no_state() {
 #[test]
 fn opaque_call_observation_borrows_the_written_argument_slot() {
     let _session = crate::kernel::VerificationSession::enter();
-    let native = PureFunctionArgument::Value(ProgramValue::from_written_bool(
-        OldMachineTerm::literal_word(MachineIntegerType::UInt8, 2),
+    let native = PureFunctionArgument::Value(crate::kernel::test_terms::bool_literal_value(
+        crate::kernel::MachineIntegerType::UInt8,
+        2,
     ));
     let build = || {
         let producer =
@@ -343,11 +351,8 @@ fn opaque_call_observation_borrows_the_written_argument_slot() {
     let second = build();
     assert_ne!(first, second);
     let observe = |term: &KernelTerm| {
-        let KernelTermNode::ImportedScalar(input) = term.node() else {
-            panic!("expected a typed scalar input");
-        };
-        assert_eq!(input.carrier(), ProgramType::Bool);
-        term.observe_imported_scalar(input)
+        assert_eq!(term.ty(), &KernelType::Program(ProgramType::Bool));
+        KernelTerm::observe_written_argument(term)
     };
     let key = observe(&first);
     assert!(std::ptr::eq(
@@ -359,7 +364,14 @@ fn opaque_call_observation_borrows_the_written_argument_slot() {
     assert_ne!(direct, first);
     assert_eq!(observe(&direct), key);
     assert_eq!(KernelTermExport::default().argument(&key).unwrap(), native);
+    let PureFunctionArgument::Value(ProgramValue::Bool(word)) = &native else {
+        panic!("Boolean input")
+    };
     for root in [first, second, direct, key] {
+        assert_eq!(
+            root.scalar_storage_key(),
+            word.operand_root().scalar_storage_key()
+        );
         assert!(!root.has_cached_native_argument());
     }
 }

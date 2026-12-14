@@ -624,12 +624,10 @@ mod tests {
         let written = |to| OldMachineTerm::ClickFunctionApplication {
             name: "with_guard".into(),
             arguments: vec![
-                PureFunctionArgument::Value(ProgramValue::from_written_bool(
-                    OldMachineTerm::BoolCast {
-                        to,
-                        value: StoredConditionTerm::from_written_call(&guard),
-                    },
-                )),
+                PureFunctionArgument::Value(ProgramValue::Bool(crate::kernel::RetainedBool::cast(
+                    to,
+                    &StoredConditionTerm::from_written_call(&guard),
+                ))),
                 PureFunctionArgument::Value(
                     crate::kernel::KernelFloatType::Float32.value(float.clone()),
                 ),

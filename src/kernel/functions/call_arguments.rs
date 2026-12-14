@@ -1774,10 +1774,10 @@ mod pointer_argument_tests {
                 .into_native(),
             converted
         );
-        let raw = ProgramValue::from_written_bool(OldMachineTerm::literal_word(
-            MachineIntegerType::UInt8,
+        let raw = crate::kernel::test_terms::bool_literal_value(
+            crate::kernel::MachineIntegerType::UInt8,
             2,
-        ));
+        );
         assert_eq!(
             ExecutionValue::Native(raw.clone())
                 .retain_coerced_argument(raw.clone())

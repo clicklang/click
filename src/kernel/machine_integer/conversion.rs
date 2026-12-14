@@ -294,10 +294,15 @@ pub(crate) fn convert_value(
             }
             _ => {}
         }
-        return ProgramValue::from_bitvector_term(
-            destination.program_type(),
-            crate::kernel::OldMachineTerm::bool_word_as(destination, word.old_form()),
-        );
+        // A conversion reads the byte as supplied, including a registered
+        // load name. Keep that name in the guard of the converted value.
+        let condition = if word.written_variable().is_some() {
+            crate::kernel::KernelTerm::nonzero_byte(word.operand_root().clone())
+        } else {
+            word.truth()
+        };
+        let root = crate::kernel::KernelTerm::boolean_cast(destination, condition);
+        return crate::kernel::wrap_machine_root(destination, &root);
     }
     let source = MachineIntegerType::from_program_type(value.program_type())?;
     let wide = source.format().bits() == 128 || destination.format().bits() == 128;
@@ -926,6 +931,57 @@ fn cast_shared_operand(
 #[cfg(test)]
 mod shared_operand_tests {
     use super::*;
+
+    #[test]
+    fn conversions_keep_boolean_byte_names_separate_from_logical_casts() {
+        use crate::kernel::{
+            KernelTerm, RetainedBool, StoredConditionTerm, Variable, VerificationSession,
+        };
+        use MachineIntegerType as T;
+        let _session = VerificationSession::enter();
+        let name = Variable(992_441);
+        let byte = RetainedBool::byte_variable(name);
+        let truth = StoredConditionTerm::variable(name).kernel_operand();
+        let guard = KernelTerm::nonzero_byte(byte.operand_root().clone());
+        assert_ne!(guard, truth);
+        let exports = KernelTermExport::machine_export_count();
+        assert_eq!(byte.truth(), guard);
+        assert!(!byte.has_compatibility_word());
+        for to in [
+            T::Int8,
+            T::UInt8,
+            T::Int16,
+            T::UInt16,
+            T::Int32,
+            T::UInt32,
+            T::Int64,
+            T::UInt64,
+            T::Int128,
+            T::UInt128,
+        ] {
+            for (value, expected) in [
+                (ProgramValue::Bool(byte.clone()), &guard),
+                (ProgramValue::bool_variable(name), &truth),
+            ] {
+                let result = convert_value(value, to).unwrap();
+                let (format, word) = result.written_integer_operand().unwrap();
+                assert_eq!(format, to);
+                let (target, condition) = word
+                    .boolean_conversion()
+                    .expect("symbolic Boolean conversion");
+                assert_eq!(target, to);
+                assert_eq!(condition.kernel_operand(), *expected);
+            }
+            for flag in [false, true] {
+                let result = convert_value(ProgramValue::bool_constant(flag), to).unwrap();
+                assert_eq!(
+                    to.constant_from_value(&result).unwrap().bits(),
+                    u128::from(flag)
+                );
+            }
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
 
     #[test]
     fn a_narrow_conversion_keeps_the_written_conversion_term() {

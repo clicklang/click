@@ -566,8 +566,7 @@ fn a_contract_uint64_allocation_size_needs_the_no_wrap_decision() {
         context.assume_condition_field(condition, true)
     });
 
-    let product = ProgramValue::from_bitvector_term(ProgramType::UInt64, old_word(&product))
-        .expect("written allocation product");
+    let product = uint64_value(product);
     assert_eq!(
         uint64_allocation_size_argument(&ProgramValue::uint64_literal(16), &unbounded),
         Ok(crate::kernel::test_terms::int32_literal_value(16)),
@@ -584,16 +583,12 @@ fn a_contract_uint64_allocation_size_needs_the_no_wrap_decision() {
         uint64_allocation_size_argument(&product, &unbounded.clone().assume_entry_clause_spans()),
         Ok(product.clone()),
     );
-    let symbolic_product = ProgramValue::from_bitvector_term(
-        ProgramType::UInt64,
-        old_word(&machine_arithmetic(
-            MachineIntegerType::UInt64,
-            crate::kernel::MachineBinaryOp::Multiply,
-            count.clone(),
-            other,
-        )),
-    )
-    .expect("written symbolic product");
+    let symbolic_product = uint64_value(machine_arithmetic(
+        MachineIntegerType::UInt64,
+        MachineBinaryOp::Multiply,
+        count.clone(),
+        other,
+    ));
     assert!(matches!(
         uint64_allocation_size_argument(&symbolic_product, &bounded),
         Err(RuntimeError::FunctionContract(_)),
