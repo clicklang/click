@@ -383,17 +383,16 @@ impl ShiftOperands {
     }
 
     pub(in crate::kernel) fn logical_result(self, op: MachineBinaryOp) -> KernelTerm {
-        if let Some(count_format) = self.exact_word_count_format {
-            logical_binary_with_right_format(
-                self.format,
-                op,
-                self.left,
-                self.word_count,
-                count_format,
-            )
-        } else {
-            logical_binary(self.format, op, self.left, self.word_count)
-        }
+        // The native 32-bit operator observes both operands at its
+        // word type. The count's original type still determines the
+        // domain check above and remains on the cast itself.
+        logical_binary_with_right_format(
+            self.format,
+            op,
+            self.left,
+            self.word_count,
+            self.exact_word_count_format.unwrap_or(self.format),
+        )
     }
 
     pub(in crate::kernel) fn execution_result(self, op: MachineBinaryOp) -> KernelTerm {
