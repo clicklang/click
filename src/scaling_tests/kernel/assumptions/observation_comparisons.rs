@@ -206,9 +206,9 @@ fn common_call_fact_queries_do_not_scan_growing_source_buckets() {
                 true,
             );
             context = context.assume_condition_field(
-                StoredConditionTerm::signed_less_than(
-                    OldMachineTerm::var(Variable(995840 + n as u64)),
-                    OldMachineTerm::constant(n),
+                crate::kernel::test_terms::root_condition::signed_less_than(
+                    crate::kernel::test_terms::int32_var(Variable(995840 + n as u64)),
+                    crate::kernel::test_terms::int32_literal(n),
                 ),
                 true,
             );
@@ -316,9 +316,9 @@ fn compound_native_sum_cancellation_reads_selected_operands_once() {
             true,
         );
         let reduced = Proposition::condition_is(
-            StoredConditionTerm::int32_equal(
-                OldMachineTerm::var(Variable(996_000)),
-                OldMachineTerm::var(Variable(996_001)),
+            crate::kernel::test_terms::root_condition::int32_equal(
+                crate::kernel::test_terms::int32_var(Variable(996_000)),
+                crate::kernel::test_terms::int32_var(Variable(996_001)),
             ),
             true,
         );

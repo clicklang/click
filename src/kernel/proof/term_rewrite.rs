@@ -12743,9 +12743,9 @@ mod tests {
         let variable = SharedIntegerTerm::from(IntegerTerm::Variable(integer));
         let sum = SharedIntegerTerm::from(IntegerTerm::Add(observed.clone(), variable.clone()));
         let chosen = SharedIntegerTerm::from(IntegerTerm::If {
-            condition: StoredConditionTerm::signed_less_equal(
-                OldMachineTerm::constant(4),
-                OldMachineTerm::var(compared),
+            condition: crate::kernel::test_terms::root_condition::signed_less_equal(
+                crate::kernel::test_terms::int32_literal(4),
+                crate::kernel::test_terms::int32_var(compared),
             ),
             then_term: sum.clone(),
             else_term: SharedIntegerTerm::from(IntegerTerm::Negate(SharedIntegerTerm::from(

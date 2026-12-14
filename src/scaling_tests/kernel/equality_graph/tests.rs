@@ -774,9 +774,9 @@ fn same_width_numeric_operands_key_their_erased_root_without_a_typed_reading() {
             .unwrap();
         }
         let guard = KernelTermImport::default().stored_condition(
-            &StoredConditionTerm::unsigned_less_equal(
-                OldMachineTerm::var(Variable(1_210_001)),
-                OldMachineTerm::var(Variable(1_210_002)),
+            &crate::kernel::test_terms::root_condition::unsigned_less_equal(
+                crate::kernel::test_terms::int32_var(Variable(1_210_001)),
+                crate::kernel::test_terms::int32_var(Variable(1_210_002)),
             ),
         );
         let mut conditional = leaf.clone();

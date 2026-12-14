@@ -1296,13 +1296,13 @@ impl<const N: usize> From<[ExecutionPureFact; N]> for ExecutionFacts {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kernel::{OldMachineTerm, PureFactContext, Variable};
+    use crate::kernel::{PureFactContext, Variable};
 
     fn guard(index: u32, value: bool) -> Proposition {
         Proposition::condition_is(
-            StoredConditionTerm::int32_equal(
-                OldMachineTerm::var(Variable(index as u64)),
-                OldMachineTerm::constant(0),
+            crate::kernel::test_terms::root_condition::int32_equal(
+                crate::kernel::test_terms::int32_var(Variable(index as u64)),
+                crate::kernel::test_terms::int32_literal(0),
             ),
             value,
         )

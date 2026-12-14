@@ -3649,9 +3649,9 @@ mod tests {
                 else_branch: Box::new(ProgramExpression::value(int32(8))),
             };
             let facts = PureFactContext::new().assume_condition_field(
-                StoredConditionTerm::int32_equal(
-                    OldMachineTerm::var(Variable(996_038)),
-                    OldMachineTerm::constant(17),
+                crate::kernel::test_terms::root_condition::int32_equal(
+                    crate::kernel::test_terms::int32_var(Variable(996_038)),
+                    crate::kernel::test_terms::int32_literal(17),
                 ),
                 true,
             );

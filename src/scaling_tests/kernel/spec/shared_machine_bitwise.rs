@@ -93,9 +93,9 @@ fn retained_tag_facts_use_constant_work_in_growing_contexts() {
         for n in 0..size {
             for variable in [Variable(995612 + n), Variable(995610)] {
                 context = context.assume_condition_field(
-                    StoredConditionTerm::unsigned_less_equal(
-                        OldMachineTerm::var(variable),
-                        OldMachineTerm::uint32_constant(1000 + n as u32),
+                    crate::kernel::test_terms::root_condition::unsigned_less_equal(
+                        crate::kernel::test_terms::int32_var(variable),
+                        crate::kernel::test_terms::uint32_literal(1000 + n as u32),
                     ),
                     true,
                 );

@@ -82,9 +82,9 @@ fn symbolic_offset_zero_query_does_not_build_unrelated_stated_keys() {
         let mut facts = PureFactContext::new();
         for index in 0..size {
             facts = facts.assume_condition_field(
-                StoredConditionTerm::signed_less_than(
-                    OldMachineTerm::var(Variable(934_000)),
-                    OldMachineTerm::constant(10_000 + index as u32),
+                crate::kernel::test_terms::root_condition::signed_less_than(
+                    crate::kernel::test_terms::int32_var(Variable(934_000)),
+                    crate::kernel::test_terms::int32_literal(10_000 + index as u32),
                 ),
                 true,
             );

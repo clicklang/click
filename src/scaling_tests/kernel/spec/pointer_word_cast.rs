@@ -22,9 +22,9 @@ fn checked_pointer_word_cast_uses_only_the_selected_store_and_alias() {
                 )),
             );
             assumptions = assumptions.assume_proposition(Proposition::condition_is(
-                StoredConditionTerm::int32_equal(
-                    OldMachineTerm::var(Variable(1_100_000 + u64::from(index))),
-                    OldMachineTerm::constant(index),
+                crate::kernel::test_terms::root_condition::int32_equal(
+                    crate::kernel::test_terms::int32_var(Variable(1_100_000 + u64::from(index))),
+                    crate::kernel::test_terms::int32_literal(index),
                 ),
                 true,
             ));

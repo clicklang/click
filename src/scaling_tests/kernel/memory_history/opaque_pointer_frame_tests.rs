@@ -340,9 +340,9 @@ fn converted_narrow_read_value_uses_only_selected_terms_and_cells() {
                 crate::kernel::uint8(7),
             );
             facts = facts.assume_condition_field(
-                StoredConditionTerm::int32_equal(
-                    OldMachineTerm::var(Variable(9_891_000 + index)),
-                    OldMachineTerm::constant(3),
+                crate::kernel::test_terms::root_condition::int32_equal(
+                    crate::kernel::test_terms::int32_var(Variable(9_891_000 + index)),
+                    crate::kernel::test_terms::int32_literal(3),
                 ),
                 true,
             );

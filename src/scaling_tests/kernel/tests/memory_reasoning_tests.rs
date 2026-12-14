@@ -505,9 +505,9 @@ fn shifted_constant_view_spans_match_without_ambient_search() {
             let mut context = PureFactContext::new().assume_proposition(source(bytes.clone()));
             for offset in 0..size {
                 context = context.assume_condition_field(
-                    StoredConditionTerm::int32_equal(
-                        OldMachineTerm::var(Variable(9_319_100 + offset)),
-                        OldMachineTerm::constant(offset as u32),
+                    crate::kernel::test_terms::root_condition::int32_equal(
+                        crate::kernel::test_terms::int32_var(Variable(9_319_100 + offset)),
+                        crate::kernel::test_terms::int32_literal(offset as u32),
                     ),
                     true,
                 );

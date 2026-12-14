@@ -6470,9 +6470,9 @@ mod nonnegative_successor_tests {
                 );
                 for index in 0..unrelated {
                     context = context.assume_condition_field(
-                        StoredConditionTerm::signed_less_than(
-                            OldMachineTerm::var(Variable(96_100 + index)),
-                            OldMachineTerm::var(Variable(96_600 + index)),
+                        crate::kernel::test_terms::root_condition::signed_less_than(
+                            crate::kernel::test_terms::int32_var(Variable(96_100 + index)),
+                            crate::kernel::test_terms::int32_var(Variable(96_600 + index)),
                         ),
                         true,
                     );

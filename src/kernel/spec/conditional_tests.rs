@@ -340,9 +340,9 @@ fn exact_rewrites_keep_opaque_conditional_observation_identity() {
         true,
     );
     let unrelated = Proposition::condition_is(
-        StoredConditionTerm::int32_equal(
-            OldMachineTerm::var(Variable(998207)),
-            OldMachineTerm::constant(99),
+        crate::kernel::test_terms::root_condition::int32_equal(
+            crate::kernel::test_terms::int32_var(Variable(998207)),
+            crate::kernel::test_terms::int32_literal(99),
         ),
         true,
     );

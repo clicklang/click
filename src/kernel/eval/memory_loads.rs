@@ -7477,9 +7477,9 @@ pub(crate) mod load_variable_fact_census {
             LoadKind::Int32,
         );
         let native = Proposition::condition_is(
-            StoredConditionTerm::signed_less_than(
-                OldMachineTerm::var(variable),
-                OldMachineTerm::constant(5),
+            crate::kernel::test_terms::root_condition::signed_less_than(
+                crate::kernel::test_terms::int32_var(variable),
+                crate::kernel::test_terms::int32_literal(5),
             ),
             true,
         );
@@ -11323,9 +11323,9 @@ mod tests {
         let context = PureFactContext::new()
             .allow_symbolic_contract_loads()
             .assume_condition_field(
-                StoredConditionTerm::int32_equal(
-                    OldMachineTerm::var(Variable(95_011)),
-                    OldMachineTerm::constant(3),
+                crate::kernel::test_terms::root_condition::int32_equal(
+                    crate::kernel::test_terms::int32_var(Variable(95_011)),
+                    crate::kernel::test_terms::int32_literal(3),
                 ),
                 true,
             )

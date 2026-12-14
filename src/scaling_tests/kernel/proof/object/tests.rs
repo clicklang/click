@@ -477,9 +477,9 @@ fn pure_match_and_payload_freshening_ignore_unrelated_facts() {
             ProofBranch::new(
                 ProofObligation::Proposition(PropositionObligation::new(
                     Proposition::condition_is(
-                        crate::kernel::StoredConditionTerm::int32_equal(
-                            OldMachineTerm::var(Variable(1)),
-                            OldMachineTerm::var(Variable(1)),
+                        crate::kernel::test_terms::root_condition::int32_equal(
+                            crate::kernel::test_terms::int32_var(Variable(1)),
+                            crate::kernel::test_terms::int32_var(Variable(1)),
                         ),
                         true,
                     ),
@@ -570,13 +570,13 @@ fn typed_universal_intro_adds_fresh_bounds_without_scanning_ambient_facts() {
         let ambient = (0..size)
             .map(|index| {
                 Proposition::condition_is(
-                    StoredConditionTerm::signed_less_than(
-                        OldMachineTerm::var(if related {
+                    crate::kernel::test_terms::root_condition::signed_less_than(
+                        crate::kernel::test_terms::int32_var(if related {
                             binder
                         } else {
                             Variable(700_000 + index)
                         }),
-                        OldMachineTerm::constant(1000 + index as u32),
+                        crate::kernel::test_terms::int32_literal(1000 + index as u32),
                     ),
                     true,
                 )

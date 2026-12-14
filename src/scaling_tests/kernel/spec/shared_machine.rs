@@ -428,9 +428,9 @@ fn closed_order_lowering_ignores_unrelated_state_and_facts() {
             for index in 0..unrelated {
                 state = state.with_local(format!("unused{index}"), int32(index));
                 facts = facts.assume_proposition(Proposition::condition_is(
-                    StoredConditionTerm::signed_less_equal(
-                        OldMachineTerm::var(Variable(999800 + index as u64)),
-                        OldMachineTerm::constant(100),
+                    crate::kernel::test_terms::root_condition::signed_less_equal(
+                        crate::kernel::test_terms::int32_var(Variable(999800 + index as u64)),
+                        crate::kernel::test_terms::int32_literal(100),
                     ),
                     true,
                 ));

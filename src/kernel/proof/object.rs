@@ -3791,9 +3791,9 @@ mod tests {
     fn a_freshened_universal_witness_never_takes_a_program_identity() {
         let bound = Variable(2_000_000);
         let body = Proposition::condition_is(
-            StoredConditionTerm::signed_less_equal(
-                OldMachineTerm::constant(0),
-                OldMachineTerm::var(bound),
+            crate::kernel::test_terms::root_condition::signed_less_equal(
+                crate::kernel::test_terms::int32_literal(0),
+                crate::kernel::test_terms::int32_var(bound),
             ),
             true,
         );
@@ -3823,9 +3823,9 @@ mod tests {
         // A second introduction beside the first must not name it again.
         let second = facts
             .with_fact(Proposition::condition_is(
-                StoredConditionTerm::signed_less_equal(
-                    OldMachineTerm::constant(0),
-                    OldMachineTerm::var(witness),
+                crate::kernel::test_terms::root_condition::signed_less_equal(
+                    crate::kernel::test_terms::int32_literal(0),
+                    crate::kernel::test_terms::int32_var(witness),
                 ),
                 true,
             ))

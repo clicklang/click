@@ -757,9 +757,9 @@ fn preliminary_byte_gap_uses_only_stated_endpoint_order() {
         let mut context = PureFactContext::new();
         for extra in 0..size {
             context = context.assume_condition_field(
-                StoredConditionTerm::int32_equal(
-                    OldMachineTerm::var(Variable(97_400 + extra)),
-                    (extra as u32).into(),
+                crate::kernel::test_terms::root_condition::int32_equal(
+                    crate::kernel::test_terms::int32_var(Variable(97_400 + extra)),
+                    crate::kernel::test_terms::int32_literal(extra as u32),
                 ),
                 true,
             );

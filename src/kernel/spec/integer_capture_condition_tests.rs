@@ -41,9 +41,9 @@ fn zero() -> SpecIntegerExpression {
 
 fn hi_is_positive() -> PureFactContext {
     PureFactContext::new().assume_proposition(Proposition::condition_is(
-        StoredConditionTerm::signed_less_equal(
-            OldMachineTerm::constant(1),
-            OldMachineTerm::var(HI),
+        crate::kernel::test_terms::root_condition::signed_less_equal(
+            crate::kernel::test_terms::int32_literal(1),
+            crate::kernel::test_terms::int32_var(HI),
         ),
         true,
     ))
