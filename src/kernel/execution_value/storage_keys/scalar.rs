@@ -1119,6 +1119,30 @@ impl Ord for ScalarStorageKey {
             // operands need the bounded traversal below.
             return left.cmp(right);
         }
+        // A range endpoint such as i + 1 has a fixed-size native key.
+        // Compare its fields in exactly the same order as the worklist,
+        // without allocating a traversal stack and a visited set for
+        // each comparison in the ordered range indexes.
+        fn leaf_pair(
+            key: &ScalarStorageKey,
+        ) -> Option<(
+            MachineBinaryOp,
+            MachineIntegerType,
+            &ScalarAtom,
+            &ScalarAtom,
+        )> {
+            let ScalarShape::WordBinary(op, format, [left, right]) = &key.0.shape else {
+                return None;
+            };
+            let leaf = |atom: &ScalarAtom| {
+                matches!(atom, ScalarAtom::Constant(..) | ScalarAtom::Variable(_))
+            };
+            let (left, right) = (left.atom()?, right.atom()?);
+            (leaf(left) && leaf(right)).then_some((*op, *format, left, right))
+        }
+        if let (Some(left), Some(right)) = (leaf_pair(self), leaf_pair(other)) {
+            return left.cmp(&right);
+        }
         enum Task<'a> {
             Term(&'a ScalarStorageKey, &'a ScalarStorageKey),
             Argument(&'a ArgumentKey, &'a ArgumentKey),

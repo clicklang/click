@@ -8808,7 +8808,22 @@ impl ResourceContext {
         mut origins: Option<&mut MemorySplitOrigins>,
     ) -> Option<Self> {
         let source = self.clone();
+        // The walk reads the original snapshot. Batch independent removals
+        // until another operation needs the residual footprint.
+        let mut pending = false;
+        let mut discarded = MemorySplitOrigins::default();
         source.walk_symbolic_owned_partition(required, assumptions, |entry, available| {
+            if self.take_exact_memory_owner_without_footprint(
+                source.occurrence(entry),
+                available,
+                origins.as_deref_mut().unwrap_or(&mut discarded),
+            ) {
+                pending = true;
+                return Some(());
+            }
+            if std::mem::take(&mut pending) {
+                self.prepare_boundary_footprints();
+            }
             self.consume_fact_from_candidates_with_origins(
                 available,
                 assumptions,
@@ -8817,6 +8832,9 @@ impl ResourceContext {
             )
             .then_some(())
         })?;
+        if pending {
+            self.prepare_boundary_footprints();
+        }
         Some(self)
     }
 
@@ -8881,7 +8899,11 @@ impl ResourceContext {
                 return None;
             }
             visit(next, available)?;
-            if resource_fact_entails(&combined, required, assumptions) {
+            // A strict prefix cannot satisfy the entire request. Avoid
+            // asking the general entailment checker at every boundary.
+            if !memory_range_definitely_shorter(combined_range, range)
+                && resource_fact_entails(&combined, required, assumptions)
+            {
                 return Some(());
             }
             let successor = candidates.sole_owned_start(&combined_range.end_pointer())?;

@@ -2909,24 +2909,24 @@ impl CreationEvents {
                     let delta =
                         i64::from(import.owned_members) - i64::from(import.entry_owned_members);
                     let entry = entry.operand_view();
-                    let total = offset_count(entry, delta);
-                    let one = KernelTerm::int32_literal(1);
                     if !assumptions.is_some_and(|facts| {
-                        exact_signed_add_overflow(
-                            facts,
-                            total.operand_view(),
-                            MachineOperandView::Shared(&one),
-                        ) == Some(false)
-                            || facts
-                                .equality_graph
-                                .signed_int32_interval(entry)
-                                .is_some_and(|(_, high)| high + delta < i64::from(i32::MAX))
+                        // Try the indexed entry bound before constructing
+                        // and proving an addition on the adjusted count.
+                        facts
+                            .equality_graph
+                            .signed_int32_interval(entry)
+                            .is_some_and(|(_, high)| high + delta < i64::from(i32::MAX))
                             || facts
                                 .indexed_constant_interval_view(entry, false)
                                 .is_some_and(|(_, high)| high + delta < i64::from(i32::MAX))
                             || entry
                                 .word32_constant()
                                 .is_some_and(|n| i64::from(n as i32) + delta < i64::from(i32::MAX))
+                            || exact_signed_add_overflow(
+                                facts,
+                                offset_count(entry, delta).operand_view(),
+                                MachineOperandView::Shared(&KernelTerm::int32_literal(1)),
+                            ) == Some(false)
                     }) {
                         return Err(CreationRefusal::InvalidQuantity);
                     }
