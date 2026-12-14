@@ -1433,6 +1433,11 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
                 _ => unreachable!("checked above"),
             };
             opened.push((current.clone(), chosen, sort));
+            // A range existential opens to bounds AND body. Retain both
+            // as evidence, then project the body for the next binder.
+            if let Proposition::And(_, body) = current {
+                current = *body;
+            }
             next = Variable::witness(
                 chosen
                     .0
@@ -1719,6 +1724,7 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
         &self,
         quantified: Proposition,
         argument: super::fact_reasoning::InstanceArgument,
+        guard_count: usize,
     ) -> Result<(Self, Proposition), PropositionCloseError> {
         let branch = self
             .state
@@ -1734,8 +1740,24 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
             } else {
                 return Err(PropositionCloseError::InstantiateQuantifiedUnavailable);
             };
-        let conclusion = super::fact_reasoning::instantiate_universal(&quantified, &argument)
+        // Specialization under an implication preserves its antecedent.
+        // No guard is assumed, discharged, or dropped.
+        let mut universal = &quantified;
+        let mut guards = Vec::new();
+        for _ in 0..guard_count {
+            let Proposition::Implies(guard, body) = universal else {
+                return Err(PropositionCloseError::InstantiateInvalid(
+                    super::fact_reasoning::ForallInstantiationError::RequiresUniversal,
+                ));
+            };
+            guards.push(guard);
+            universal = body;
+        }
+        let mut conclusion = super::fact_reasoning::instantiate_universal(universal, &argument)
             .map_err(PropositionCloseError::InstantiateInvalid)?;
+        for guard in guards.into_iter().rev() {
+            conclusion = Proposition::Implies(guard.clone(), Box::new(conclusion));
+        }
         let added_facts = (!facts.contains_top_level(&conclusion))
             .then(|| conclusion.clone())
             .into_iter()

@@ -180,10 +180,19 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             && !witness.is_single()
         {
             let mut current = driver_proof.clone();
+            let mut has_range = false;
             for single in witness.singles() {
+                has_range |= matches!(
+                    current.surface_goal(),
+                    Some(SyntaxProposition::RangeAny { .. })
+                );
                 current = current
                     .driver()
                     .apply_step_with_origin_inner(ProofStep::Witness(single), None)?;
+            }
+            // Keep intervening proofs of range bounds in the certificate.
+            if has_range {
+                return Ok(current);
             }
             return Ok(Proof {
                 site: driver_proof.site.clone(),
@@ -613,6 +622,15 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             transition.clear_existential_projection();
         }
 
+        if matches!(step, ProofStep::Witness(_))
+            && matches!(
+                driver_proof.surface_goal(),
+                Some(SyntaxProposition::RangeAny { .. })
+            )
+        {
+            return self.finish_range_witness(step, transition);
+        }
+
         let state = driver_proof.publish_checked_transition(transition)?;
         Ok(Proof {
             site: driver_proof.site.clone(),
@@ -623,6 +641,58 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 driver_proof.focused_branch_id(),
                 Arc::new(step),
             ),
+        })
+    }
+
+    /// The instantiated range is bounds AND body. Discharge the first
+    /// conjunct as an ordinary have before continuing on the second.
+    fn finish_range_witness(
+        &self,
+        step: ProofStep,
+        transition: CheckedFocusedTransition,
+    ) -> Result<Proof<'a>, ClickError> {
+        let proof = self.proof;
+        let Some(Obligation::Proposition(goal)) = transition.branch.as_ref().map(|b| &b.obligation)
+        else {
+            return Err(proof.step_error("expected a range witness refinement"));
+        };
+        let (Proposition::And(bounds, body), Some(SyntaxProposition::And(written, predicate))) =
+            (goal.proposition(), goal.surface.as_deref())
+        else {
+            return Err(proof.step_error("expected the range bounds and witness body"));
+        };
+        let proved = if proof.facts().contains(bounds) {
+            proof.clone()
+        } else {
+            self.prove_application_obligation(
+                written.as_ref().clone(),
+                Some(bounds.as_ref().clone()),
+                !super::execution_statements::implicit_solve_disabled(),
+                |_| {
+                    proof.step_error(format!(
+                        "unproved witness range: `{}`",
+                        crate::surface::printing::source_click_proposition(written)
+                    ))
+                },
+            )?
+        };
+        let branch = proved.refined_proposition(
+            proved.refined_branch_state(proved.facts().clone()),
+            body.as_ref().clone(),
+            Some(predicate.as_ref().clone()),
+            true,
+        );
+        let state = proved.publish_checked_transition(CheckedFocusedTransition::replacing(
+            proved.state().locals().clone(),
+            Some(branch),
+            Vec::new(),
+            Vec::new(),
+        ))?;
+        Ok(Proof {
+            site: proved.site.clone(),
+            context: proved.context.clone(),
+            state,
+            node: ProofNode::step_child(&proved.node, proved.focused_branch_id(), Arc::new(step)),
         })
     }
 
