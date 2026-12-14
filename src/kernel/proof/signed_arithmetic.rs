@@ -1,13 +1,13 @@
 //! Signed-machine affine and interval computations for arithmetic planning.
 //! Internal plans expand into ordinary bounds and observation identities.
-use super::super::{BitvectorBinaryOp, OldMachineTerm, Proposition, Variable};
+use super::super::{Proposition, Variable};
+#[cfg(test)]
+use crate::kernel::KernelTerm;
 use crate::kernel::MachineBinaryOp;
 use crate::kernel::MachineCastSpelling;
 use crate::kernel::MachineIntegerType;
-#[cfg(test)]
-use crate::kernel::binary_node;
+use crate::kernel::MachineOperandView;
 use crate::kernel::machine_integer::{Relation, comparison::directed_machine_comparison};
-use crate::kernel::{MachineOperandView, WrittenMachineLeaf};
 use num_bigint::BigInt;
 use num_traits::{One, Zero};
 use std::collections::BTreeMap;
@@ -39,31 +39,6 @@ pub(crate) enum SignedArithmeticRelation {
     LessEqual,
     Equal,
     Disequal,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Hash)]
-enum SignedArithmeticAtomToken {
-    Constant(u32),
-    Read(crate::kernel::KernelTerm),
-    Variable(Variable),
-    // An opaque signed observation of the low word; it carries no fact
-    // about the original 64-bit value. Keep its identity distinct.
-    Narrow64Variable(Variable),
-    Narrow64Expression,
-    NativeConstant(u64),
-    NativeBinary(BitvectorBinaryOp),
-    PureFunction {
-        name: String,
-        arity: usize,
-    },
-    Binary(BitvectorBinaryOp),
-    UnaryNot,
-    /// A C integer conversion of the following operand, as an opaque
-    /// observation; `IntervalNarrowedCast` alone relates it to the operand.
-    Cast {
-        source: crate::kernel::MachineIntegerType,
-        destination: crate::kernel::MachineIntegerType,
-    },
 }
 
 /// Structural identity for the supported signed-machine term fragment.
@@ -103,26 +78,20 @@ impl SignedArithmeticAtom {
     // TODO(M5-delete): written leaves inside shared roots
     // (`atom_keys::shape`, `canonical_arithmetic`) and the `Old` operand
     // arms still key through the written engine below.
-    pub(crate) fn from_term(term: &OldMachineTerm) -> Option<Self> {
-        signed_arithmetic_atom_key(term)
-    }
-
-    pub(crate) fn from_operand(value: crate::kernel::MachineOperandView<'_>) -> Option<Self> {
-        match value {
-            crate::kernel::MachineOperandView::Old(value) => Self::from_term(value),
-            crate::kernel::MachineOperandView::Shared(value) => atom_keys::from_shared(value),
-        }
+    pub(crate) fn from_operand(value: MachineOperandView<'_>) -> Option<Self> {
+        atom_keys::from_operand(value)
     }
 
     pub(crate) fn from_canonical_operand(
         value: crate::kernel::MachineOperandView<'_>,
     ) -> Option<Self> {
         match value {
-            crate::kernel::MachineOperandView::Old(value) => {
-                Self::from_term(&canonical_term_budgeted(value)?)
+            MachineOperandView::Old(_) => {
+                let root = canonical_atom_operand(value)?;
+                atom_keys::from_shared(&root)
             }
-            crate::kernel::MachineOperandView::Shared(value) => {
-                atom_keys::from_observation(value, MachineIntegerType::Int32)
+            MachineOperandView::Shared(root) => {
+                atom_keys::from_observation(root, MachineIntegerType::Int32)
             }
         }
     }
@@ -146,163 +115,17 @@ impl SignedArithmeticAtom {
     }
 }
 
-fn signed_arithmetic_atom_key(root: &OldMachineTerm) -> Option<SignedArithmeticAtom> {
-    let mut tokens = Vec::new();
-    let mut pending = vec![MachineOperandView::from(root)];
-    macro_rules! push_token {
-        ($token:expr) => {{
-            let growth = if tokens.len() == tokens.capacity() {
-                tokens.capacity().max(1)
-            } else {
-                1
-            };
-            if crate::instrumentation::deadline_exceeded_with_work(growth) {
-                return None;
-            }
-            tokens.push($token);
-        }};
-    }
-    while let Some(term) = pending.pop() {
-        let units = match term {
-            word if let Some(value) = word.written_word32() => {
-                (u32::BITS - value.leading_zeros()) as usize + 2
-            }
-            word if word.variable().is_some() => 2,
-            word if let Some((name, arguments)) = word.word_call() => {
-                name.len().saturating_add(arguments.len()).saturating_add(3)
-            }
-            word if signed_not(word).is_some() => 2,
-            term if signed_binary(term).is_some() => 3,
-            _ => 1,
-        };
-        if crate::instrumentation::deadline_exceeded_with_work(units) {
-            return None;
-        }
-        match term {
-            word if let Some(value) = word.written_word32() => {
-                push_token!(SignedArithmeticAtomToken::Constant(value));
-            }
-            word if let Some(variable) = word.variable() => {
-                push_token!(SignedArithmeticAtomToken::Variable(*variable));
-            }
-            word if let Some(read) = signed_read(word) => {
-                push_token!(SignedArithmeticAtomToken::Read(read));
-            }
-            word if let Some((MachineCastSpelling::UInt32From64, _, _, value)) = word.cast() => {
-                if let Some(variable) = value.variable() {
-                    push_token!(SignedArithmeticAtomToken::Narrow64Variable(*variable));
-                    continue;
-                }
-                // The full native expression is an opaque signed low-word
-                // observation. Encode its identity iteratively, without
-                // assuming that its arithmetic does not wrap or deriving any
-                // bound on its signed result.
-                push_token!(SignedArithmeticAtomToken::Narrow64Expression);
-                let mut native_pending = vec![value];
-                while let Some(native) = native_pending.pop() {
-                    if crate::instrumentation::deadline_exceeded_with_work(1) {
-                        return None;
-                    }
-                    let (operator, left, right) = match native {
-                        word if let Some(variable) = word.variable() => {
-                            push_token!(SignedArithmeticAtomToken::Variable(*variable));
-                            continue;
-                        }
-                        word if let Some(read) = signed_read(word) => {
-                            push_token!(SignedArithmeticAtomToken::Read(read));
-                            continue;
-                        }
-                        word if let Some(WrittenMachineLeaf::Literal(
-                            MachineIntegerType::UInt64,
-                            bits,
-                        )) = word.written_leaf() =>
-                        {
-                            push_token!(SignedArithmeticAtomToken::NativeConstant(bits as u64));
-                            continue;
-                        }
-                        native => {
-                            let (
-                                format @ MachineIntegerType::UInt64,
-                                op @ (MachineBinaryOp::Add
-                                | MachineBinaryOp::Subtract
-                                | MachineBinaryOp::Multiply
-                                | MachineBinaryOp::Divide
-                                | MachineBinaryOp::Remainder),
-                                [left, right],
-                            ) = native.binary()?
-                            else {
-                                return None;
-                            };
-                            (BitvectorBinaryOp::Machine(format, op), left, right)
-                        }
-                    };
-                    push_token!(SignedArithmeticAtomToken::NativeBinary(operator));
-                    native_pending.push(right);
-                    native_pending.push(left);
-                }
-            }
-            word if let Some((name, arguments)) = word.word_call() => {
-                push_token!(SignedArithmeticAtomToken::PureFunction {
-                    name: name.to_owned(),
-                    arity: arguments.len(),
-                });
-                for index in (0..arguments.len()).rev() {
-                    pending.push(arguments.get(index)?);
-                }
-            }
-            word if let Some(operand) = signed_not(word) => {
-                push_token!(SignedArithmeticAtomToken::UnaryNot);
-                pending.push(operand);
-            }
-            term if let Some((value, source, destination)) = widened_narrowed_operand(term) => {
-                push_token!(SignedArithmeticAtomToken::Cast {
-                    source,
-                    destination,
-                });
-                pending.push(value);
-            }
-            // The `int32` widening of an 8- or 16-bit value is that value: an
-            // opaque observation of its operand, as a 32-bit variable is.
-            word if let Some((MachineCastSpelling::Generic, source, destination, value)) =
-                word.cast()
-                && ((destination == MachineIntegerType::Int32 && source.format().bits() < 32)
-                    || crate::kernel::is_sign_cast32(source, destination)) =>
-            {
-                push_token!(SignedArithmeticAtomToken::Cast {
-                    source,
-                    destination
-                });
-                pending.push(value);
-            }
-            term => {
-                let (operator, left, right) = signed_binary(term)?;
-                push_token!(SignedArithmeticAtomToken::Binary(operator));
-                pending.push(right);
-                pending.push(left);
-            }
-        }
-    }
-    atom_keys::from_tokens(tokens)
-}
-
-/// A 32-bit operation of the supported signed fragment: an `int32`
-/// operator, or the logical right shift of a word. The unsigned division
-/// and remainder read their operands unsigned, so they stay out, and so
-/// does a `uint32` sign-free operator: the fragment reads its result as an
-/// `int32` value, which a `uint32` one is only through σ (decision G7,
-/// `design/machine-integers.md`; such a certificate is refused, and its
-/// author writes the `int32` value).
 fn signed_binary(
     term: MachineOperandView<'_>,
 ) -> Option<(
-    BitvectorBinaryOp,
-    MachineOperandView<'_>,
-    MachineOperandView<'_>,
+    MachineIntegerType,
+    MachineBinaryOp,
+    [MachineOperandView<'_>; 2],
 )> {
     let (format, op, [left, right]) = term.binary()?;
     (format == MachineIntegerType::Int32
         || (format == MachineIntegerType::UInt32 && op == MachineBinaryOp::ShiftRight))
-        .then_some((BitvectorBinaryOp::Machine(format, op), left, right))
+        .then_some((format, op, [left, right]))
 }
 
 fn signed_not(term: MachineOperandView<'_>) -> Option<MachineOperandView<'_>> {
@@ -315,29 +138,17 @@ fn signed_not(term: MachineOperandView<'_>) -> Option<MachineOperandView<'_>> {
 }
 
 fn signed_read(term: MachineOperandView<'_>) -> Option<crate::kernel::KernelTerm> {
-    let term = match term {
-        MachineOperandView::Shared(root)
-            if let Some(word @ OldMachineTerm::MemoryLoad(..)) = root.retained_machine_input() =>
-        {
-            MachineOperandView::Old(word)
-        }
-        term => term,
-    };
-    match term {
-        MachineOperandView::Old(word @ OldMachineTerm::MemoryLoad(..)) => {
-            crate::kernel::KernelTermImport::default()
-                .machine_arithmetic(MachineIntegerType::Int32, word)
-        }
-        MachineOperandView::Shared(root)
-            if matches!(
-                root.node(),
-                crate::kernel::KernelTermNode::MemoryLoad { .. }
-            ) =>
-        {
-            Some(root.with_machine_observation_type(MachineIntegerType::Int32))
-        }
-        _ => None,
+    let format = MachineIntegerType::Int32;
+    if let MachineOperandView::Shared(root) = term
+        && matches!(
+            root.node(),
+            crate::kernel::KernelTermNode::MemoryLoad { .. }
+        )
+    {
+        return Some(root.with_machine_observation_type(format));
     }
+    let (point, address, kind) = term.written_read_parts()?;
+    crate::kernel::KernelTerm::scalar_read_descriptor(format, point, address, kind)
 }
 
 /// A normalized signed-machine affine proposition.
@@ -652,9 +463,15 @@ fn charge_bigint_binary_work(left: &BigInt, right: &BigInt) -> bool {
     !crate::instrumentation::deadline_exceeded_with_work(units.max(1))
 }
 
-fn charge_term_work(root: &OldMachineTerm) -> bool {
-    let mut pending = vec![MachineOperandView::from(root)];
+fn charge_term_work(root: MachineOperandView<'_>) -> bool {
+    let mut pending = vec![root];
+    let mut seen = std::collections::HashSet::new();
     while let Some(term) = pending.pop() {
+        if let MachineOperandView::Shared(root) = term
+            && !seen.insert(root.id())
+        {
+            continue;
+        }
         let units = match term {
             word if let Some(value) = word.written_word32() => {
                 (u32::BITS - value.leading_zeros()) as usize + 2
@@ -663,7 +480,7 @@ fn charge_term_work(root: &OldMachineTerm) -> bool {
             word if let Some((name, arguments)) = word.word_call() => {
                 name.len().saturating_add(arguments.len()).saturating_add(2)
             }
-            word if let Some((_, left, right)) = signed_binary(word) => {
+            word if let Some((_, _, [left, right])) = signed_binary(word) => {
                 pending.push(left);
                 pending.push(right);
                 3
@@ -681,55 +498,18 @@ fn charge_term_work(root: &OldMachineTerm) -> bool {
     true
 }
 
-fn canonical_term_budgeted(term: &OldMachineTerm) -> Option<OldMachineTerm> {
+pub(crate) fn canonical_atom_operand(
+    term: MachineOperandView<'_>,
+) -> Option<crate::kernel::KernelTerm> {
     if !charge_term_work(term) {
         return None;
     }
-    let canonical = crate::kernel::eval::canonical_term(term);
-    if !charge_term_work(&canonical) {
-        return None;
-    }
-    Some(canonical)
+    let canonical = crate::kernel::eval::canonical_machine_operand(MachineIntegerType::Int32, term);
+    charge_term_work(MachineOperandView::Shared(&canonical)).then_some(canonical)
 }
 
 fn signed_atom_work(atom: &SignedArithmeticAtom) -> usize {
     atom.work()
-}
-
-#[cfg(test)]
-fn signed_term_work(root: &OldMachineTerm) -> usize {
-    let mut units = 0usize;
-    let mut pending = vec![MachineOperandView::from(root)];
-    while let Some(term) = pending.pop() {
-        units = units.saturating_add(1);
-        match term {
-            word if let Some(value) = word.written_word32() => {
-                units = units.saturating_add((u32::BITS - value.leading_zeros()) as usize + 1);
-            }
-            word if word.variable().is_some() => {}
-            word if let Some((_, left, right)) = signed_binary(word) => {
-                pending.push(left);
-                pending.push(right);
-            }
-            word if let Some(operand) = signed_not(word) => pending.push(operand),
-            word if let Some((name, arguments)) = word.word_call() => {
-                // Function application identity compares the name and every
-                // argument. Arguments are restricted to this same safe
-                // machine-term fragment, so an iterative walk charges the
-                // complete payload without formatting or allocating it.
-                units = units.saturating_add(name.len());
-                units = units.saturating_add(arguments.len());
-                pending
-                    .extend((0..arguments.len()).map(|i| arguments.get(i).expect("call argument")));
-            }
-            _ => {
-                // Unsupported opaque payloads are rejected before they can
-                // enter a checked affine claim; keep this branch bounded for
-                // defensive direct callers.
-            }
-        }
-    }
-    units
 }
 
 pub(crate) fn add_claim(
@@ -791,12 +571,6 @@ pub(crate) fn int32_range_bound(
     })
 }
 
-#[cfg(test)]
-fn is_opaque_atom(term: &OldMachineTerm) -> bool {
-    SignedArithmeticAtom::from_term(term).is_some_and(|atom| atom.is_opaque_root())
-}
-
-/// A signed interval operation leaves the carrier range or lacks its guard.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum SignedIntervalError {
     Overflow(usize),
@@ -891,34 +665,10 @@ fn affine_claim(proposition: &Proposition) -> Option<SignedArithmeticClaim> {
     {
         return None;
     }
-    let retained_cast = |operand: MachineOperandView<'_>| {
-        matches!(operand, MachineOperandView::Shared(root)
-            if matches!(root.node(), crate::kernel::KernelTermNode::MachineCast { .. }))
-            && match operand.cast() {
-                Some((MachineCastSpelling::Generic, source, MachineIntegerType::Int32, _)) => {
-                    source.format().bits() < 32
-                }
-                Some((MachineCastSpelling::UInt32From64, ..)) => true,
-                _ => false,
-            }
-    };
-    let retained = if operands.into_iter().any(retained_cast)
-        && operands
-            .into_iter()
-            .all(|operand| operand.written_word32().is_some() || retained_cast(operand))
-    {
-        affine_difference(order.map(|index| operands[index]))
-    } else {
-        None
-    };
-    let (terms, mut constant) = if let Some(difference) = retained {
-        difference
-    } else {
-        if crate::instrumentation::deadline_exceeded_with_work(0) {
-            return None;
-        }
-        affine_difference(order.map(|index| operands[index]))?
-    };
+    if crate::instrumentation::deadline_exceeded_with_work(0) {
+        return None;
+    }
+    let (terms, mut constant) = affine_difference(order.map(|index| operands[index]))?;
     if relation == Relation::Less {
         if !charge_bigint_binary_work(&constant, &BigInt::one()) {
             return None;
@@ -986,6 +736,21 @@ fn affine_difference(
 }
 
 #[cfg(test)]
+fn atom(root: &KernelTerm) -> Option<SignedArithmeticAtom> {
+    SignedArithmeticAtom::from_operand(MachineOperandView::Shared(root))
+}
+
+#[cfg(test)]
+fn low_word(root: KernelTerm) -> KernelTerm {
+    KernelTerm::machine_cast_shared(
+        MachineCastSpelling::UInt32From64,
+        MachineIntegerType::UInt64,
+        MachineIntegerType::UInt32,
+        root,
+    )
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::kernel::{Address, Variable};
@@ -995,14 +760,14 @@ mod tests {
         use crate::kernel::{CompareRelation as R, MachineOperandView, StoredConditionTerm};
         let _session = crate::kernel::VerificationSession::enter();
         let words = [
-            OldMachineTerm::var(Variable(249903)),
-            OldMachineTerm::constant(7),
+            crate::kernel::test_terms::int32_var(Variable(249903)),
+            KernelTerm::int32_literal(7),
         ];
-        let claim = |format, relation, operands: [&OldMachineTerm; 2], truth| {
+        let claim = |format, relation, operands: [&KernelTerm; 2], truth| {
             let field = StoredConditionTerm::written_machine_comparison(
                 format,
                 relation,
-                operands.map(MachineOperandView::Old),
+                operands.map(MachineOperandView::Shared),
             );
 
             affine_claim(&Proposition::condition_is(field.clone(), truth))
@@ -1030,7 +795,7 @@ mod tests {
     }
 
     #[test]
-    fn affine_cast_claims_match_the_written_keys_without_export() {
+    fn affine_cast_claims_keep_the_observed_width_and_direction_without_export() {
         use crate::kernel::{
             CompareRelation as R, KernelTerm, KernelTermExport, KernelType, StoredConditionTerm,
         };
@@ -1039,7 +804,6 @@ mod tests {
 
         let _session = crate::kernel::VerificationSession::enter();
         let limit = KernelTerm::int32_literal(7);
-        let limit_word = OldMachineTerm::constant(7);
         for (spelling, source, destination) in [
             (S::Generic, T::Int8, T::Int32),
             (S::Generic, T::UInt8, T::Int32),
@@ -1050,7 +814,6 @@ mod tests {
                 Variable(249_905),
             );
             let cast = KernelTerm::machine_cast_shared(spelling, source, destination, variable);
-            let written = KernelTermExport::machine(&cast).unwrap();
             let exports = KernelTermExport::machine_export_count();
             for (relation, value) in [(R::Equal, true), (R::LessEqual, false)] {
                 let comparison = StoredConditionTerm::written_machine_comparison_with_raw_reads(
@@ -1060,14 +823,12 @@ mod tests {
                 );
                 let actual = affine_claim(&Proposition::condition_is(comparison.clone(), value))
                     .expect("written cast admitted as an atom");
-                let (direction, order) = directed_machine_comparison(relation, [0, 1], value);
-                let words = [&written, &limit_word];
-                let (terms, mut constant) =
-                    affine_difference(order.map(|i| MachineOperandView::Old(words[i]))).unwrap();
-                if direction == Relation::Less {
-                    constant += 1;
-                }
-                assert_eq!((actual.terms, actual.constant), (terms, constant));
+                let coefficient = if value { 1 } else { -1 };
+                assert_eq!(
+                    actual.terms,
+                    BTreeMap::from([(atom(&cast).unwrap(), BigInt::from(coefficient))])
+                );
+                assert_eq!(actual.constant, BigInt::from(if value { -7 } else { 8 }));
                 assert!(!comparison.root().unwrap().has_cached_machine_leaf());
             }
             assert_eq!(KernelTermExport::machine_export_count(), exports);
@@ -1147,91 +908,59 @@ mod tests {
     }
 
     #[test]
-    fn signed_read_atom_identity_survives_native_export() {
-        use crate::kernel::{KernelTermExport, KernelTermImport, LoadKind, VerificationSession};
+    fn signed_read_keys_keep_width_and_address_without_export() {
+        use crate::kernel::test_terms::{binary_root, int32_literal, read_word, uint64_literal};
+        use crate::kernel::{KernelTermExport, LoadKind, ProgramPoint, VerificationSession};
         let _session = VerificationSession::enter();
         let memory = crate::kernel::intern_memory(crate::kernel::SymbolicMemory::new());
         let address = Address::symbolic(Variable(997151));
         let read = |offset, kind| {
-            OldMachineTerm::read_named(
-                crate::kernel::ProgramPoint::at(&memory),
-                Box::new(address.offset_by_bytes(offset)),
+            read_word(
+                ProgramPoint::at(&memory),
+                address.offset_by_bytes(offset),
                 kind,
             )
         };
         let scalar = read(0, LoadKind::Int32);
-        let sum = OldMachineTerm::logical_machine_binary(
-            MachineIntegerType::Int32,
-            MachineBinaryOp::Add,
-            scalar.clone(),
-            OldMachineTerm::constant(1),
-        );
-        let low_word = OldMachineTerm::uint32_from_64(OldMachineTerm::logical_machine_binary(
-            MachineIntegerType::UInt64,
-            MachineBinaryOp::Add,
+        let sum = binary_root!(Int32, Add, scalar.clone(), int32_literal(1));
+        let low = low_word(binary_root!(
+            UInt64,
+            Add,
             read(0, LoadKind::Bits64),
-            OldMachineTerm::uint64_constant(1),
+            uint64_literal(1)
         ));
-        for written in [scalar, sum, low_word] {
-            let root = KernelTermImport::default()
-                .machine_arithmetic(MachineIntegerType::Int32, &written)
-                .unwrap();
-            let shared = atom_keys::from_shared(&root).expect("shared read atom");
-            let exported = KernelTermExport::machine(&root).unwrap();
-            assert_eq!(SignedArithmeticAtom::from_term(&exported), Some(shared));
+        let exports = KernelTermExport::machine_export_count();
+        let selected = atom(&scalar).unwrap();
+        assert_eq!(selected.key, scalar);
+        assert!(selected.is_opaque_root());
+        assert_eq!(atom(&sum).unwrap().key, sum);
+        let low_key = atom(&low).unwrap();
+        assert!(low_key.is_opaque_root());
+        assert_ne!(selected, low_key);
+        assert_ne!(Some(selected.clone()), atom(&read(4, LoadKind::Int32)));
+        assert_ne!(Some(selected), atom(&read(0, LoadKind::UInt32)));
+        for root in [&scalar, &sum, &low] {
+            assert!(!root.has_cached_machine_leaf());
         }
-        assert_ne!(
-            SignedArithmeticAtom::from_term(&read(0, LoadKind::Int32)),
-            SignedArithmeticAtom::from_term(&read(4, LoadKind::Int32)),
-        );
-        assert_ne!(
-            SignedArithmeticAtom::from_term(&read(0, LoadKind::Int32)),
-            SignedArithmeticAtom::from_term(&read(0, LoadKind::UInt32)),
-        );
-    }
-
-    fn x() -> OldMachineTerm {
-        OldMachineTerm::var(Variable(1))
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]
-    fn narrowed_native_variable_is_an_opaque_distinct_signed_atom() {
-        let variable = OldMachineTerm::var(Variable(42));
-        let narrowed = OldMachineTerm::legacy_cast(
-            MachineCastSpelling::UInt32From64,
-            Box::new(variable.clone()),
-        );
-        assert!(is_opaque_atom(&narrowed));
-        assert_ne!(
-            SignedArithmeticAtom::from_term(&narrowed),
-            SignedArithmeticAtom::from_term(&variable)
-        );
-        let changed = OldMachineTerm::legacy_cast(
-            MachineCastSpelling::UInt32From64,
-            Box::new(OldMachineTerm::var(Variable(43))),
-        );
-        assert_ne!(
-            SignedArithmeticAtom::from_term(&narrowed),
-            SignedArithmeticAtom::from_term(&changed)
-        );
-        let computed = OldMachineTerm::legacy_cast(
-            MachineCastSpelling::UInt32From64,
-            Box::new(OldMachineTerm::written_binary(
-                MachineIntegerType::UInt64,
-                MachineBinaryOp::Add,
-                variable,
-                OldMachineTerm::uint64_constant(2),
-            )),
-        );
-        assert!(is_opaque_atom(&computed));
-        assert_ne!(
-            SignedArithmeticAtom::from_term(&computed),
-            SignedArithmeticAtom::from_term(&narrowed)
-        );
-        assert_eq!(
-            SignedArithmeticAtom::from_term(&narrowed).unwrap().work(),
-            1
-        );
+    fn narrowed_variable_is_an_opaque_distinct_signed_atom() {
+        use crate::kernel::test_terms::{binary_root, machine_variable, uint64_literal};
+        let _session = crate::kernel::VerificationSession::enter();
+        let variable = machine_variable(MachineIntegerType::UInt64, Variable(42));
+        let narrowed = low_word(variable.clone());
+        let key = atom(&narrowed).unwrap();
+        assert!(key.is_opaque_root());
+        assert_ne!(Some(key.clone()), atom(&variable));
+        let changed = low_word(machine_variable(MachineIntegerType::UInt64, Variable(43)));
+        assert_ne!(Some(key.clone()), atom(&changed));
+        let computed = low_word(binary_root!(UInt64, Add, variable, uint64_literal(2)));
+        let computed = atom(&computed).unwrap();
+        assert!(computed.is_opaque_root());
+        assert_ne!(computed, key);
+        assert_eq!(key.work(), 1);
     }
 
     #[cfg(test)]
@@ -1245,31 +974,29 @@ mod narrowed_expression_tests {
     use super::*;
 
     #[test]
-    fn narrowed_native_expression_atom_preserves_structure_and_width() {
-        let n = OldMachineTerm::var(Variable(100));
-        let native = OldMachineTerm::uint64_subtract(
-            n.clone(),
-            OldMachineTerm::uint64_remainder(n.clone(), OldMachineTerm::uint64_constant(4)),
-        );
-        let narrow = OldMachineTerm::uint32_from_64(native);
-        assert!(is_opaque_atom(&narrow));
-        let other = OldMachineTerm::uint32_from_64(OldMachineTerm::uint64_subtract(
-            n.clone(),
-            OldMachineTerm::uint64_remainder(n.clone(), OldMachineTerm::uint64_constant(3)),
+    fn narrowed_expression_atom_preserves_structure_and_width() {
+        use crate::kernel::test_terms::{binary_root, machine_variable, uint64_literal};
+        let _session = crate::kernel::VerificationSession::enter();
+        let n = machine_variable(MachineIntegerType::UInt64, Variable(100));
+        let narrow = |modulus| {
+            low_word(binary_root!(
+                UInt64,
+                Subtract,
+                n.clone(),
+                binary_root!(UInt64, Remainder, n.clone(), uint64_literal(modulus))
+            ))
+        };
+        let key = atom(&narrow(4)).unwrap();
+        assert!(key.is_opaque_root());
+        assert_ne!(Some(key.clone()), atom(&narrow(3)));
+        assert_ne!(Some(key), atom(&n));
+        let unsupported = low_word(binary_root!(
+            Int64,
+            Add,
+            machine_variable(MachineIntegerType::Int64, Variable(100)),
+            KernelTerm::machine_word(MachineIntegerType::Int64, 1)
         ));
-        assert_ne!(
-            SignedArithmeticAtom::from_term(&narrow),
-            SignedArithmeticAtom::from_term(&other)
-        );
-        assert_ne!(
-            SignedArithmeticAtom::from_term(&narrow),
-            SignedArithmeticAtom::from_term(&n)
-        );
-        let unsupported = OldMachineTerm::uint32_from_64(OldMachineTerm::int64_add(
-            n,
-            OldMachineTerm::int64_constant(1),
-        ));
-        assert!(SignedArithmeticAtom::from_term(&unsupported).is_none());
+        assert!(atom(&unsupported).is_none());
     }
 
     #[cfg(test)]
@@ -1288,20 +1015,21 @@ mod format_tests {
     /// would read as an `int32` one (decision G7).
     #[test]
     fn the_signed_fragment_refuses_a_uint32_sign_free_operator() {
-        let operand = || OldMachineTerm::var(Variable(186_001));
-        assert!(signed_binary((&binary_node!(Int32, Add, operand(), operand())).into()).is_some());
+        use crate::kernel::test_terms::{binary_root, int32_var};
+        let operand = || int32_var(Variable(186_001));
+        assert!(signed_binary((&binary_root!(Int32, Add, operand(), operand())).into()).is_some());
         assert!(
-            signed_binary((&binary_node!(Int32, Divide, operand(), operand())).into()).is_some()
+            signed_binary((&binary_root!(Int32, Divide, operand(), operand())).into()).is_some()
         );
         assert!(
-            signed_binary((&binary_node!(UInt32, ShiftRight, operand(), operand())).into())
+            signed_binary((&binary_root!(UInt32, ShiftRight, operand(), operand())).into())
                 .is_some()
         );
         for node in [
-            binary_node!(UInt32, Add, operand(), operand()),
-            binary_node!(UInt32, Multiply, operand(), operand()),
-            binary_node!(UInt32, Divide, operand(), operand()),
-            binary_node!(UInt32, Remainder, operand(), operand()),
+            binary_root!(UInt32, Add, operand(), operand()),
+            binary_root!(UInt32, Multiply, operand(), operand()),
+            binary_root!(UInt32, Divide, operand(), operand()),
+            binary_root!(UInt32, Remainder, operand(), operand()),
         ] {
             assert!(signed_binary((&node).into()).is_none(), "{node:?}");
         }

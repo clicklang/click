@@ -3,7 +3,7 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
-use crate::kernel::{MachineCastSpelling, OldMachineTerm};
+use crate::kernel::test_terms::{int32_var, machine_variable, word_call};
 
 #[test]
 fn narrowed_variable_atom_identity_work_scales_linearly() {
@@ -11,15 +11,15 @@ fn narrowed_variable_atom_identity_work_scales_linearly() {
     for size in [16usize, 64, 256, 1024] {
         let terms: Vec<_> = (0..size)
             .map(|index| {
-                OldMachineTerm::legacy_cast(
-                    MachineCastSpelling::UInt32From64,
-                    Box::new(OldMachineTerm::var(Variable(index as u64))),
-                )
+                low_word(machine_variable(
+                    MachineIntegerType::UInt64,
+                    Variable(index as u64),
+                ))
             })
             .collect();
         let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
             for term in &terms {
-                assert_eq!(SignedArithmeticAtom::from_term(term).unwrap().work(), 1);
+                assert_eq!(atom(term).unwrap().work(), 1);
             }
         });
         assert!(work > 0);
@@ -34,16 +34,16 @@ fn narrowed_variable_atom_identity_work_scales_linearly() {
 fn opaque_payload_work_scales_with_application_identity() {
     let mut measurements = Vec::new();
     for payload_size in [8usize, 16, 32, 64] {
-        let term = OldMachineTerm::PureFunctionApplication {
-            name: "opaque".repeat(payload_size),
-            arguments: (0..payload_size)
-                .map(|index| OldMachineTerm::var(Variable(index as u64)))
+        let _session = crate::kernel::VerificationSession::enter();
+        let term = word_call(
+            MachineIntegerType::Int32,
+            "opaque".repeat(payload_size),
+            (0..payload_size)
+                .map(|index| int32_var(Variable(index as u64)))
                 .collect(),
-        };
+        );
         let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
-            assert!(!crate::instrumentation::deadline_exceeded_with_work(
-                signed_term_work(&term,)
-            ));
+            assert!(atom(&term).unwrap().is_opaque_root());
         });
         measurements.push(work);
     }
@@ -58,18 +58,13 @@ fn opaque_payload_work_scales_with_application_identity() {
 
 #[test]
 fn deep_opaque_payload_work_is_iterative_and_budgeted() {
-    let mut term = x();
+    let _session = crate::kernel::VerificationSession::enter();
+    let mut term = int32_var(Variable(1));
     for _ in 0..4096 {
-        term = OldMachineTerm::PureFunctionApplication {
-            name: "f".to_string(),
-            arguments: vec![term],
-        };
+        term = word_call(MachineIntegerType::Int32, "f", vec![term]);
     }
-    assert!(is_opaque_atom(&term));
     let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
-        assert!(!crate::instrumentation::deadline_exceeded_with_work(
-            signed_term_work(&term)
-        ));
+        assert!(atom(&term).unwrap().is_opaque_root());
     });
     assert!(work > 4096);
 }

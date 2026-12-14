@@ -1375,6 +1375,7 @@ fn retained_affine_atom_key(operand: MachineOperandView<'_>) -> Option<ScalarSto
 }
 
 pub(super) fn canonical_affine_atom_key(
+    format: MachineIntegerType,
     operand: MachineOperandView<'_>,
 ) -> Option<ScalarStorageKey> {
     if let MachineOperandView::Shared(root) = operand {
@@ -1395,21 +1396,12 @@ pub(super) fn canonical_affine_atom_key(
                 CanonicalReadValue::RetainedOperand(operand) => operand.storage_key().clone(),
             });
         }
+        let KernelType::Program(ty) = root.ty() else {
+            return None;
+        };
+        MachineIntegerType::from_program_type(*ty)?;
     }
-    match operand {
-        // Only a machine-integer root is an affine atom.
-        MachineOperandView::Shared(root) => {
-            let KernelType::Program(ty) = root.ty() else {
-                return None;
-            };
-            MachineIntegerType::from_program_type(*ty)?;
-            Some(crate::kernel::eval::canonical_root(root).scalar_storage_key())
-        }
-        // TODO(M5-delete): X. A written operand is canonicalized in its written form.
-        MachineOperandView::Old(word) => Some(ScalarStorageKey::native(
-            &crate::kernel::eval::canonical_term(word),
-        )),
-    }
+    Some(crate::kernel::eval::canonical_machine_operand(format, operand).scalar_storage_key())
 }
 
 /// Decide a machine equality by flattening sums and differences modulo the
