@@ -1247,6 +1247,7 @@ private:
         (context_.hasSameType(unqualified, context_.IntTy) ||
          context_.hasSameType(unqualified, context_.UnsignedIntTy) ||
          context_.hasSameType(unqualified, context_.UnsignedCharTy) ||
+         context_.hasSameType(unqualified, context_.CharTy) ||
          (supported_byte_enum(type) &&
           type->getAs<clang::EnumType>()->getDecl()->getQualifiedNameAsString() == "std::byte"));
   }
@@ -1314,6 +1315,7 @@ private:
   bool supported_integer_type(clang::QualType type) const {
     return type->isIntegerType() &&
         (context_.hasSameType(type.getUnqualifiedType(), context_.UnsignedCharTy) ||
+         context_.hasSameType(type.getUnqualifiedType(), context_.CharTy) ||
          context_.getTypeSize(type) == 32 || context_.getTypeSize(type) == 64 ||
          context_.getTypeSize(type) == 128);
   }
@@ -5176,6 +5178,31 @@ private:
       result["value_type"] = std::move(*value_type);
       result["span"] = span(cast->getSourceRange());
       return Json(std::move(result));
+    }
+    // Preserve the compiler's decoded execution bytes (including embedded
+    // NULs). The implicit terminator belongs to the array, not getBytes().
+    if (const auto *cast = llvm::dyn_cast<clang::ImplicitCastExpr>(expression);
+        cast && cast->getCastKind() == clang::CK_ArrayToPointerDecay) {
+      const auto *literal = llvm::dyn_cast<clang::StringLiteral>(
+          cast->getSubExpr()->IgnoreParens());
+      if (literal) {
+        if (!literal->isOrdinary() || literal->getCharByteWidth() != 1 ||
+            literal->getByteLength() > 4096) {
+          fail(cast->getExprLoc(), "expected an ordinary narrow C++ string literal of at most 4096 bytes");
+          return std::nullopt;
+        }
+        auto pointer = lower_type(cast->getType(), cast->getExprLoc());
+        if (!pointer) return std::nullopt;
+        llvm::json::Array bytes;
+        for (unsigned char byte : literal->getBytes())
+          bytes.push_back(static_cast<std::int64_t>(byte));
+        llvm::json::Object result;
+        result["kind"] = "string_literal";
+        result["bytes"] = std::move(bytes);
+        result["value_type"] = std::move(*pointer);
+        result["span"] = span(literal->getSourceRange());
+        return Json(std::move(result));
+      }
     }
     // Only literal null conversions are total, effect-free pointer values.
     // A nullptr_t call or variable still has evaluation behavior and is not

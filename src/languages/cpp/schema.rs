@@ -720,6 +720,11 @@ pub enum CppExpression {
         value_type: CppType,
         span: CppSpan,
     },
+    StringLiteral {
+        bytes: Vec<u8>,
+        value_type: CppType,
+        span: CppSpan,
+    },
     NullPointer {
         value_type: CppType,
         span: CppSpan,
@@ -4960,6 +4965,7 @@ impl CppExpression {
         match self {
             Self::ObserverCall { value_type, .. }
             | Self::IntegerLiteral { value_type, .. }
+            | Self::StringLiteral { value_type, .. }
             | Self::NullPointer { value_type, .. }
             | Self::RuntimeConstantEvaluation { value_type, .. }
             | Self::LogicalNot { value_type, .. }
@@ -4987,6 +4993,7 @@ impl CppExpression {
                 .iter()
                 .any(|argument| argument.references_place(declaration_id)),
             Self::IntegerLiteral { .. }
+            | Self::StringLiteral { .. }
             | Self::NullPointer { .. }
             | Self::RuntimeConstantEvaluation { .. }
             | Self::CompilerConstant { .. }
@@ -5138,6 +5145,16 @@ impl CppExpression {
                     .is_some();
                 if !valid {
                     return Err(format!("unsupported C++ integer constant `{value}`"));
+                }
+                span.validate(logical_source)
+            }
+            Self::StringLiteral {
+                bytes,
+                value_type,
+                span,
+            } => {
+                if bytes.len() > 4096 || Scalar::literal_element(value_type).is_none() {
+                    return Err("expected a bounded C++ string literal of type const char *".into());
                 }
                 span.validate(logical_source)
             }
@@ -7444,6 +7461,7 @@ impl CppExpression {
                 right.validate_constant_references(refs)
             }
             Self::IntegerLiteral { .. }
+            | Self::StringLiteral { .. }
             | Self::NullPointer { .. }
             | Self::RuntimeConstantEvaluation { .. }
             | Self::CompilerConstant { .. }
@@ -8031,6 +8049,7 @@ fn lambda_argument_span(argument: &CppCallArgument) -> &CppSpan {
             | CppExpression::LogicalNot { span, .. }
             | CppExpression::ObserverCall { span, .. }
             | CppExpression::IntegerLiteral { span, .. }
+            | CppExpression::StringLiteral { span, .. }
             | CppExpression::NullPointer { span, .. }
             | CppExpression::CompilerConstant { span, .. }
             | CppExpression::ConstantReference { span, .. }
@@ -8264,6 +8283,27 @@ mod tests {
             is_const,
             source_aliases: Vec::new(),
         }
+    }
+
+    #[test]
+    fn string_literal_artifacts_require_bounded_const_character_arrays() {
+        let places = validation_places([]);
+        let records = RecordIndex::default();
+        let validate = |size, bits, is_const| {
+            CppExpression::StringLiteral {
+                bytes: vec![0; size],
+                value_type: CppType::Pointer {
+                    pointee: Box::new(signed_integer(bits, is_const)),
+                },
+                span: cleanup_span(),
+            }
+            .validate(&places, &records, "fixture.cpp")
+        };
+        assert!(validate(0, 8, true).is_ok());
+        assert!(validate(4096, 8, true).is_ok());
+        assert!(validate(4097, 8, true).is_err());
+        assert!(validate(1, 8, false).is_err());
+        assert!(validate(1, 32, true).is_err());
     }
 
     #[test]

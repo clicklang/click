@@ -250,6 +250,7 @@ fn lower_function(
         })
         .collect::<Result<Vec<_>, String>>()?;
     let mut context = LoweringContext {
+        literals: Vec::new(),
         receiver,
         reference_parameters,
         source_unit: import.logical_source(),
@@ -299,7 +300,8 @@ fn lower_function(
     };
     let return_constant = scalar::returns_constant_element(&source.return_type);
     let mut function = program_function(return_type, function_name.to_owned(), parameters, body)
-        .with_return_pointee_constant(return_constant);
+        .with_return_pointee_constant(return_constant)
+        .with_string_literals(std::mem::take(&mut context.literals));
     if let CppFunctionKind::Constructor { record_name, .. } = &source.function_kind {
         function = function.with_construction_parameter(0, context.record_layout(record_name)?);
     }
@@ -491,6 +493,7 @@ struct ScalarEvaluation {
 }
 
 struct LoweringContext<'a> {
+    literals: Vec<crate::kernel::StringLiteral>,
     /// Declarations of the reference parameters, whose carrying pointers are
     /// represented by a typed reference-carrier binding.
     reference_parameters: std::collections::BTreeSet<&'a str>,
@@ -2683,6 +2686,23 @@ impl LoweringContext<'_> {
             }
             CppExpression::ClosureInstance { .. } => {
                 Err("a C++ closure creation is evaluated only as a call argument".into())
+            }
+            CppExpression::StringLiteral {
+                bytes, value_type, ..
+            } => {
+                let element = Scalar::literal_element(value_type)
+                    .ok_or("expected const char * for string literal")?;
+                let ordinal =
+                    u32::try_from(self.literals.len()).map_err(|_| "too many C++ literals")?;
+                let id = crate::kernel::StringLiteralId::new(self.function_name, ordinal)
+                    .with_source(self.source_unit);
+                let mut storage = bytes.clone();
+                storage.push(0);
+                self.literals.push(
+                    crate::kernel::StringLiteral::new(id.clone(), storage)
+                        .with_element_type(element.kernel_type()),
+                );
+                Ok(ProgramExpression::StringLiteral(id))
             }
             CppExpression::NullPointer { value_type, .. } => {
                 Ok(crate::kernel::program_expression::cast(
