@@ -409,3 +409,24 @@ fn conjunction_index_keeps_whole_goals_and_respects_other_connectives() {
     assert_eq!(index.candidates(whole, 1).count(), 1);
     assert_eq!(index.candidates(hidden, 1).count(), 0);
 }
+
+#[test]
+fn deduce_prefers_a_library_step_to_arithmetic_but_keeps_exact_citations() {
+    let source = "theorem useful(x: int32) {
+        requires x <= 7;
+        ensures x <= 10 by { close(); }
+    }
+    theorem test(x: int32) {
+        requires x <= 7;
+        ensures x <= 10 by { deduce(x <= 7); }
+    }";
+    let verified = verify_click_theorems(source).unwrap();
+    let expanded = verified.last().unwrap().expanded_proof_source().unwrap();
+    assert!(expanded.contains("apply(useful(x));"), "{expanded}");
+    let exact = source
+        .replace("requires x <= 7;", "requires x <= 7; requires x <= 10;")
+        .replace("deduce(x <= 7);", "deduce(x <= 7, x <= 10);");
+    let verified = verify_click_theorems(&exact).unwrap();
+    let expanded = verified.last().unwrap().expanded_proof_source().unwrap();
+    assert!(!expanded.contains("apply(useful(x));"), "{expanded}");
+}

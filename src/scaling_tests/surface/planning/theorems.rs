@@ -200,3 +200,47 @@ fn conclusion_lookup_skips_unrelated_conjuncts() {
         "{samples:?}"
     );
 }
+
+#[test]
+fn competing_conclusions_with_absent_predicates_skip_application() {
+    let file = parser::parse(
+        "predicate missing(x: int32) { x == 0 }
+         predicate present(x: int32) { x == 1 }
+         theorem decoy(x: int32) { requires 0 <= x and missing(x); ensures x <= 10; }
+         theorem useful(x: int32) { requires present(x); ensures x <= 10; }",
+    )
+    .unwrap();
+    let predicates = PredicateEnvironment::new(file.predicate_definitions());
+    let fact = crate::kernel::Proposition::Predicate {
+        name: "present".into(),
+        arguments: vec![],
+    };
+    let filter = PremiseFilter::new(&predicates, std::iter::once(&fact));
+    let decoy = &file.theorem_definitions()[0];
+    let useful = &file.theorem_definitions()[1];
+    let Ensure::Proposition(goal) = useful.ensures()[0].ensure() else {
+        panic!()
+    };
+    for size in [0, 8, 64, 256] {
+        let mut index = TheoremConclusionIndex::default();
+        for ordinal in 0..size {
+            index.insert(decoy, ordinal);
+        }
+        index.insert(useful, size);
+        let (remaining, work) = crate::instrumentation::measure_deterministic_work(|| {
+            index
+                .candidates(goal, usize::MAX)
+                .filter(|candidate| {
+                    let theorem = if candidate.name == "decoy" {
+                        decoy
+                    } else {
+                        useful
+                    };
+                    !filter.excludes(theorem)
+                })
+                .count()
+        });
+        assert_eq!(remaining, 1);
+        assert!(work <= 8 * size + 12, "{size} decoys cost {work}");
+    }
+}

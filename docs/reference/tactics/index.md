@@ -1679,9 +1679,12 @@ identity, such as `to_integer(x + 1) == to_integer(x) + 1`. Expansion writes
 the range proofs and a `close()` identity step. An
 unsigned operation is used this way only when those bounds prove it does not wrap.
 
-Available verified theorems are reasoning rules, not extra hypotheses. If the
-existing strategies miss, `deduce` searches for one theorem application
-whose conclusion structurally matches the goal. A single `ensures P and Q;`
+After checking for an exact citation of the goal, `deduce` tries to find
+one visible theorem whose conclusion structurally matches the goal. It
+checks the theorem's requirements against the cited facts. If discovery
+misses, specialized strategies such as arithmetic can still prove the step.
+
+A single `ensures P and Q;`
 can supply either conjunct, just like separate `ensures P;` and `ensures Q;`
 clauses. This works through nested conjunctions. Expansion applies the
 whole theorem and closes the selected goal. See the

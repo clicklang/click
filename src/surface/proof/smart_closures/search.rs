@@ -13578,20 +13578,32 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         // the facts they name. A spelling that does not lower here cites
         // nothing, and only a written theorem application can still read it.
         let cited = search_input.cite_premises(surfaces, "deduce premise").ok();
+        // An explicitly cited goal needs no discovery. Check the entire
+        // list even when the first citation already supplies the goal.
         if let Some(premises) = &cited
             && let Some(goal) = search_input.goal()
             && premises.iter().any(|premise| {
-                search_input.named_fact(&premise.spelling).is_some()
-                    && crate::kernel::proof::propositions_are_alpha_equal(&premise.kernel, goal)
+                &premise.kernel == goal
+                    || (search_input.named_fact(&premise.spelling).is_some()
+                        && crate::kernel::proof::propositions_are_alpha_equal(
+                            &premise.kernel,
+                            goal,
+                        ))
             })
-            // A matching name proves the goal, but lowering the other
-            // citations did not establish that those facts are available.
             && premises.iter().all(|premise| {
                 search_input
                     .facts()
                     .listed_premise_available(&premise.kernel, &[], false)
             })
             && let Ok(closed) = search_input.driver().apply_step(ProofStep::CloseByFact)
+        {
+            return Some(closed);
+        }
+        // Prefer the single library step the author described. Keep the
+        // written-only fallback below for spellings that need a special context.
+        if let Some(premises) = &cited
+            && let Some(closed) =
+                Self::try_single_theorem_using(search_input, surfaces, Some(premises))
         {
             return Some(closed);
         }
@@ -13605,11 +13617,6 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let Some(cited) = cited else {
             return Self::try_single_theorem_using(search_input, surfaces, None);
         };
-        // What the closers above miss goes to the arithmetic engine, as
-        // `arithmetic() using` sends it: a bound from the goal's own terms,
-        // a sum or chain over the premises, or a refutation of
-        // contradictory ones. Existing strategies precede theorem discovery
-        // so a goal they close keeps its expansion.
         search_input
             .driver()
             .apply_cited_arithmetic(&cited)
@@ -13623,7 +13630,6 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 .ok()
                 .flatten()
             })
-            .or_else(|| Self::try_single_theorem_using(search_input, surfaces, Some(&cited)))
     }
 
     /// Replay one candidate with its selected evidence. A reversed equality
@@ -13702,11 +13708,28 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 return Some(closed);
             }
         }
-        let environment = match search_input.context.as_ref() {
-            ProofContext::Pure(context) => context.theorem_environment,
-            ProofContext::FixedState(context) => context.theorem_environment,
-            ProofContext::Execution(context) => context.theorem_environment,
+        let (environment, predicates) = match search_input.context.as_ref() {
+            ProofContext::Pure(context) => (
+                context.theorem_environment,
+                context.spec_definitions.predicates,
+            ),
+            ProofContext::FixedState(context) => (
+                context.theorem_environment,
+                context.spec_definitions.predicates,
+            ),
+            ProofContext::Execution(context) => (
+                context.theorem_environment,
+                context.spec_definitions.predicates,
+            ),
         };
+        let filter = std::cell::LazyCell::new(|| {
+            cited.map(|facts| {
+                crate::surface::planning::theorems::PremiseFilter::new(
+                    predicates,
+                    facts.iter().map(|fact| &fact.kernel),
+                )
+            })
+        });
         // Match the proposition a name denotes. Keep the original citations
         // for application, including facts captured at earlier program points.
         let premises = surfaces
@@ -13725,6 +13748,15 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 continue;
             }
             let definition = environment.get(&candidate.name)?;
+            // Keep one full rejection for the ordinary instantiated
+            // diagnostic. Later incompatible candidates need no matching.
+            if matched
+                && filter
+                    .as_ref()
+                    .is_some_and(|filter| filter.excludes(definition))
+            {
+                continue;
+            }
             for outcome in crate::surface::planning::theorems::theorem_conclusion_matches(
                 definition,
                 candidate.conclusion(definition),

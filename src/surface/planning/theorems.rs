@@ -3,6 +3,78 @@
 //! the checked successor and enforces types, guards, and every requirement.
 use crate::surface::*;
 
+/// A negative filter only. A named native predicate in a requirement
+/// must occur among the cited kernel facts, possibly under conjunction.
+/// Generic, inlined and builtin predicates need ordinary application.
+pub(in crate::surface) struct PremiseFilter<'a> {
+    predicates: &'a PredicateEnvironment,
+    supplied: BTreeSet<&'a str>,
+}
+
+impl<'a> PremiseFilter<'a> {
+    pub(in crate::surface) fn new(
+        predicates: &'a PredicateEnvironment,
+        facts: impl Iterator<Item = &'a crate::kernel::Proposition>,
+    ) -> Self {
+        use crate::kernel::Proposition;
+        let mut supplied = BTreeSet::new();
+        let mut pending = facts.collect::<Vec<_>>();
+        while let Some(fact) = pending.pop() {
+            if crate::instrumentation::deadline_exceeded_with_work(1) {
+                break;
+            }
+            match fact {
+                Proposition::And(left, right) => pending.extend([left.as_ref(), right.as_ref()]),
+                Proposition::Predicate { name, .. } => {
+                    supplied.insert(name.as_str());
+                }
+                _ => {}
+            }
+        }
+        Self {
+            predicates,
+            supplied,
+        }
+    }
+
+    pub(in crate::surface) fn excludes(&self, theorem: &TheoremDefinition) -> bool {
+        let mut pending = Vec::new();
+        for requirement in theorem.requires() {
+            if crate::instrumentation::deadline_exceeded_with_work(1) {
+                return false;
+            }
+            pending.extend(requirement.proposition());
+            while let Some(part) = pending.pop() {
+                match part {
+                    SyntaxProposition::And(left, right) => {
+                        if crate::instrumentation::deadline_exceeded_with_work(1) {
+                            return false;
+                        }
+                        pending.extend([left.as_ref(), right.as_ref()]);
+                    }
+                    SyntaxProposition::PredicateCall { name, .. }
+                        if !self.supplied.contains(name.as_str()) =>
+                    {
+                        if let Some(predicate) = self.predicates.get(name)
+                            && predicate.type_parameters().is_empty()
+                            && !crate::instrumentation::deadline_exceeded_with_work(
+                                predicate.parameters().len(),
+                            )
+                            && predicate.parameters().iter().all(|parameter| {
+                                matches!(parameter.click_type(), ClickType::Program(_))
+                            })
+                        {
+                            return true;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        false
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
 enum ExpressionHead {
     Call(String),
