@@ -72,6 +72,27 @@ esac
         assert [(name, status) for name, _, status in phases] == [
             ("clippy", str(clippy)), ("tests", str(units)), ("fixtures", str(fixtures))
         ], phases
+    # Every unit selection keeps the same targets and gets one nextest
+    # partition. Clippy and the unpartitioned fixture run belong to shard 1.
+    unit_run, fixture_run = runs
+    for index in range(1, 4):
+        log.write_text("")
+        shutil.rmtree(report, ignore_errors=True)
+        shard = f"{index}/3"
+        env.update(CHECK_TEST_UNITS="42", CHECK_TEST_FIXTURES="0")
+        result = subprocess.run(
+            ["bash", str(scripts / "check.sh"), "--nightly", "--shard", shard, "--no-fail-fast"],
+            env=env, capture_output=True, text=True,
+        )
+        assert result.returncode == 42, result.stdout + result.stderr
+        commands = log.read_text().splitlines()
+        runs = [line for line in commands if line.startswith("nextest run ")]
+        assert runs[0].replace(f" --partition hash:{shard}", "") == unit_run, runs
+        assert f"--partition hash:{shard}" in runs[0], runs
+        assert runs[1:] == ([fixture_run] if index == 1 else []), runs
+        assert any(line.startswith("clippy ") for line in commands) == (index == 1)
+        phases = [line.split("\t")[0] for line in (report / "phases.tsv").read_text().splitlines()]
+        assert phases == (["clippy", "tests-1/3", "fixtures"] if index == 1 else [f"tests-{shard}"])
     env = dict(os.environ, PATH=f"{binaries}:{os.environ['PATH']}",
                CHECK_TEST_LOG=str(log), CHECK_TEST_UNITS="0", CHECK_TEST_FIXTURES="0")
     for name in ["CLICK_CHARON", "CLICK_NIGHTLY", "CLICK_REQUIRE_FRONTENDS"]:
@@ -125,6 +146,6 @@ exit "$CHECK_TEST_AUDIT_STATUS"
         assert int(seconds) >= 0
         count_file = report / "counts.tsv"
         assert (count_file.read_text() if count_file.exists() else "") == counts
-print("nightly driver: all four failure-aggregation and phase-record checks passed")
+print("nightly driver: failure aggregation, phase recording and shard selection passed")
 print("local gate: Charon selection checks passed")
 print("audit driver: exit status and counts recorded independently")

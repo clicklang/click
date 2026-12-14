@@ -365,11 +365,11 @@ for corpus entries. For a nightly-only Rust unit test, run
 selection. For a nightly-only integration test, use its standalone
 `--test <target>` in place of `--lib`. Say in the PR what was not run.
 
-The nightly workflow runs five jobs in parallel:
+The nightly workflow runs five suites in parallel. The local commands below run each suite in full.
 
 | Job | Command | Checks |
 |---|---|---|
-| `slow-tests` | `scripts/check.sh --nightly` | production builds, Clippy, CLI behavior and the tests above |
+| `slow-tests` | `scripts/check.sh --nightly` | CI splits the production and CLI tests across three nextest hash partitions. Shard 1 also runs Clippy and the fixture suite. Each shard uploads its own report. |
 | `expansion-audit` | `scripts/check.sh --audit expansion` | every smart tactic expands to a simple proof that verifies |
 | `raise-lower-audit` | `scripts/check.sh --audit raise-lower` | every fact and goal round-trips through Surface |
 | `fact-stability-audit` | `scripts/check.sh --audit fact-stability` | lowering never depends on facts |
