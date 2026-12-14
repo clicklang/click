@@ -166,10 +166,25 @@ fi
 
 gate_started=$SECONDS
 nightly=""
+nightly_partition=()
+tests_phase=tests
+run_shared_checks=1
 if [[ "${1:-}" == "--nightly" ]]; then
     shift
     nightly=1
     export CLICK_NIGHTLY=1
+    if [[ "${1:-}" == "--shard" ]]; then
+        shard="${2:?expected a nightly shard such as 1/3}"
+        shift 2
+        if [[ ! "$shard" =~ ^[1-9][0-9]*/[1-9][0-9]*$ ]] || (( ${shard%/*} > ${shard#*/} )); then
+            echo "invalid nightly shard: $shard" >&2
+            exit 2
+        fi
+        nightly_partition=(--partition "hash:$shard")
+        tests_phase="tests-$shard"
+        # The fixture binaries parallelize internally and run exactly once.
+        [[ "$shard" == 1/* ]] || run_shared_checks=""
+    fi
 fi
 
 ci_build=""
@@ -206,7 +221,7 @@ keep_junit() {
 }
 
 clippy_status=0
-if [[ -z "$ci_build" ]]; then
+if [[ -z "$ci_build" && -n "$run_shared_checks" ]]; then
     run_quality_checks
     if [[ -n "$nightly" ]]; then
         phase_started=$SECONDS
@@ -332,11 +347,12 @@ if [[ -n "$nightly" ]]; then
     # Report both nightly selections even when the first one fails.
     phase_started=$SECONDS
     phase_status=0
-    cargo nextest run "${unit_targets[@]}" --filterset "$unit_filter" "${nextest_args[@]}" \
-        || phase_status=$?
-    record_phase tests $((SECONDS - phase_started)) "$phase_status"
+    cargo nextest run "${unit_targets[@]}" --filterset "$unit_filter" \
+        "${nightly_partition[@]}" "${nextest_args[@]}" || phase_status=$?
+    record_phase "$tests_phase" $((SECONDS - phase_started)) "$phase_status"
     keep_junit tests
     [[ "$phase_status" -eq 0 ]] || suite_status=$phase_status
+    [[ -n "$run_shared_checks" ]] || exit "$suite_status"
     phase_started=$SECONDS
     phase_status=0
     cargo nextest run "${fixture_targets[@]}" --filterset "$fixture_filter" \
