@@ -1,5 +1,5 @@
-// TODO(M5-delete): S2. These tests check term_width over OldMachineTerm and go
-// with it; term_width has no root-form twin yet.
+// TODO(M5-delete): S2. The remaining native width tests exercise the
+// written operator and value constructors until those entry points go.
 use super::*;
 use crate::kernel::CompareRelation;
 use crate::kernel::binary_node;
@@ -132,26 +132,22 @@ fn retained_word64_value_width_checks_keep_valid_words_cold() {
 
 #[test]
 fn a_comparison_takes_operands_of_the_width_it_names() {
-    let wide = OldMachineTerm::int64_constant(1);
+    use crate::kernel::test_terms::{int32_literal, int64_literal, machine_variable};
+    let wide = int64_literal(1);
+    let variable = machine_variable(MachineIntegerType::Int64, Variable(5));
     assert!(
-        stored_condition_width_mismatch(&StoredConditionTerm::from_written_machine_comparison(
+        stored_condition_width_mismatch(&StoredConditionTerm::written_machine_comparison(
             MachineIntegerType::Int64,
             CompareRelation::Equal,
-            [
-                crate::kernel::MachineOperandView::Old(&wide),
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(5)))
-            ]
+            [&wide, &variable].map(MachineOperandView::Shared),
         ))
         .is_none()
     );
     assert_eq!(
-        stored_condition_width_mismatch(&StoredConditionTerm::from_written_machine_comparison(
+        stored_condition_width_mismatch(&StoredConditionTerm::written_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
-            [
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(1)),
-                crate::kernel::MachineOperandView::Old(&wide)
-            ]
+            [&int32_literal(1), &wide].map(MachineOperandView::Shared),
         )),
         Some(WidthMismatch {
             site: "32-bit comparison",
@@ -163,37 +159,34 @@ fn a_comparison_takes_operands_of_the_width_it_names() {
 
 #[test]
 fn a_condition_reports_each_variable_at_the_width_it_is_used() {
+    use crate::kernel::test_terms::{int32_var, uint64_literal, uint64_var};
+    use MachineIntegerType::{Int32, UInt32, UInt64};
+
     let n = Variable(11);
     let i = Variable(12);
-    let below = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-        MachineIntegerType::UInt64,
+    let below = StoredConditionTerm::written_machine_comparison(
+        UInt64,
         CompareRelation::LessThan,
-        [
-            crate::kernel::MachineOperandView::Old(boxed(OldMachineTerm::var(i)).as_ref()),
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(n)),
-        ],
+        [&uint64_var(i), &uint64_var(n)].map(MachineOperandView::Shared),
     );
     assert_eq!(
         condition_variable_widths(&below),
         Ok(vec![(n, CarrierWidth::Bits64), (i, CarrierWidth::Bits64)])
     );
     // One variable at two widths within one condition.
-    let mixed = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-        MachineIntegerType::Int32,
-        CompareRelation::Equal,
-        [
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(n)),
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::legacy_cast(
-                MachineCastSpelling::UInt32From64,
-                boxed(OldMachineTerm::written_binary(
-                    MachineIntegerType::UInt64,
-                    MachineBinaryOp::Add,
-                    *(boxed(OldMachineTerm::var(n))),
-                    *(boxed(OldMachineTerm::uint64_constant(1))),
-                )),
-            )),
-        ],
+    let sum = KernelTerm::machine_binary_shared(
+        UInt64,
+        MachineBinaryOp::Add,
+        [uint64_var(n), uint64_literal(1)],
     );
+    let low =
+        KernelTerm::machine_cast_shared(MachineCastSpelling::UInt32From64, UInt64, UInt32, sum);
+    let mixed = StoredConditionTerm::written_machine_comparison(
+        Int32,
+        CompareRelation::Equal,
+        [&int32_var(n), &low].map(MachineOperandView::Shared),
+    );
+    let exports = KernelTermExport::machine_export_count();
     assert_eq!(
         condition_variable_widths(&mixed),
         Err(variable_conflict(
@@ -201,6 +194,81 @@ fn a_condition_reports_each_variable_at_the_width_it_is_used() {
             CarrierWidth::Bits64
         ))
     );
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+}
+
+#[test]
+fn a_fold_checks_choice_arms_and_casts_without_exporting_the_guard() {
+    use crate::kernel::test_terms::{
+        int32_fold_node, int32_literal, int32_var, root_condition, uint64_literal,
+    };
+    use MachineIntegerType::{Int32, UInt64};
+    let _session = crate::kernel::VerificationSession::enter();
+    let variable = Variable(998920);
+    let guard = root_condition::int32_equal(int32_var(variable), int32_literal(3));
+    let choose = |no| {
+        KernelTerm::machine_if_shared(
+            Int32,
+            [guard.kernel_operand(), int32_var(Variable(998921)), no],
+        )
+    };
+    let fold = |body| {
+        int32_fold_node(
+            int32_literal(0),
+            int32_literal(9),
+            int32_literal(3),
+            Variable(998922),
+            Variable(998923),
+            body,
+        )
+    };
+    let valid = fold(choose(int32_literal(5)));
+    let bad_cast = KernelTerm::machine_cast_shared(
+        MachineCastSpelling::Generic,
+        UInt64,
+        Int32,
+        int32_literal(3),
+    );
+    let invalid = fold(choose(bad_cast));
+    let exports = KernelTermExport::machine_export_count();
+    assert_eq!(
+        operand_width(MachineOperandView::Shared(&valid)),
+        Ok(Some(CarrierWidth::Bits32))
+    );
+    assert_eq!(
+        operand_width(MachineOperandView::Shared(&invalid)),
+        Err(WidthMismatch {
+            site: "MachineIntegerCast operand",
+            expected: CarrierWidth::Bits64,
+            found: CarrierWidth::Bits32,
+        })
+    );
+    let wide = uint64_literal(5).with_machine_observation_type(Int32);
+    let mismatch =
+        KernelTerm::machine_if_shared(Int32, [guard.kernel_operand(), int32_literal(1), wide]);
+    assert_eq!(
+        operand_width(MachineOperandView::Shared(&mismatch)),
+        Err(WidthMismatch {
+            site: "If arms",
+            expected: CarrierWidth::Bits32,
+            found: CarrierWidth::Bits64,
+        })
+    );
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+}
+
+fn below_constant(
+    format: MachineIntegerType,
+    variable: Variable,
+    bits: u128,
+) -> StoredConditionTerm {
+    let left = crate::kernel::test_terms::machine_variable(format, variable);
+    let right = KernelTerm::written_machine_literal(format, bits);
+    StoredConditionTerm::written_machine_comparison(
+        format,
+        CompareRelation::LessThan,
+        [&left, &right].map(MachineOperandView::Shared),
+    )
 }
 
 #[test]
@@ -209,61 +277,20 @@ fn a_condition_reports_each_variable_at_the_width_it_is_used() {
     should_panic(expected = "a variable used at another width")
 )]
 fn one_fact_context_keeps_a_variable_at_one_width() {
-    let n = OldMachineTerm::var(Variable(13));
-    let facts = PureFactContext::new().assume_condition_field(
-        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-            MachineIntegerType::UInt64,
-            CompareRelation::LessThan,
-            [
-                crate::kernel::MachineOperandView::Old(boxed(n.clone()).as_ref()),
-                crate::kernel::MachineOperandView::Old(
-                    boxed(OldMachineTerm::uint64_constant(10)).as_ref(),
-                ),
-            ],
-        ),
-        true,
-    );
+    let n = Variable(13);
+    let facts = PureFactContext::new()
+        .assume_condition_field(below_constant(MachineIntegerType::UInt64, n, 10), true);
     // The same variable in a 32-bit comparison of the same context.
-    let _ = facts.assume_condition_field(
-        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-            MachineIntegerType::Int32,
-            CompareRelation::LessThan,
-            [
-                crate::kernel::MachineOperandView::Old(boxed(n).as_ref()),
-                crate::kernel::MachineOperandView::Old(boxed(OldMachineTerm::constant(5)).as_ref()),
-            ],
-        ),
-        true,
-    );
+    let _ = facts.assume_condition_field(below_constant(MachineIntegerType::Int32, n, 5), true);
 }
 
 #[test]
 fn separate_fact_contexts_may_use_one_variable_number_at_different_widths() {
-    let n = OldMachineTerm::var(Variable(14));
-    let _wide = PureFactContext::new().assume_condition_field(
-        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-            MachineIntegerType::UInt64,
-            CompareRelation::LessThan,
-            [
-                crate::kernel::MachineOperandView::Old(boxed(n.clone()).as_ref()),
-                crate::kernel::MachineOperandView::Old(
-                    boxed(OldMachineTerm::uint64_constant(10)).as_ref(),
-                ),
-            ],
-        ),
-        true,
-    );
-    let _narrow = PureFactContext::new().assume_condition_field(
-        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-            MachineIntegerType::Int32,
-            CompareRelation::LessThan,
-            [
-                crate::kernel::MachineOperandView::Old(boxed(n).as_ref()),
-                crate::kernel::MachineOperandView::Old(boxed(OldMachineTerm::constant(5)).as_ref()),
-            ],
-        ),
-        true,
-    );
+    let n = Variable(14);
+    let _wide = PureFactContext::new()
+        .assume_condition_field(below_constant(MachineIntegerType::UInt64, n, 10), true);
+    let _narrow = PureFactContext::new()
+        .assume_condition_field(below_constant(MachineIntegerType::Int32, n, 5), true);
 }
 
 #[test]

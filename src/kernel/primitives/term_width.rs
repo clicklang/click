@@ -208,11 +208,57 @@ fn expect_operand(
     }
 }
 
-fn operands(site: &'static str, width: CarrierWidth, terms: &[&OldMachineTerm]) -> WidthResult {
-    for term in terms {
-        expect(site, width, term)?;
+fn cast_width(
+    spelling: MachineCastSpelling,
+    source: MachineIntegerType,
+    destination: MachineIntegerType,
+    operand: MachineOperandView<'_>,
+) -> WidthResult {
+    use CarrierWidth::{Bits32, Bits64};
+    use MachineCastSpelling::*;
+    let (site, input, output) = match spelling {
+        Generic => (
+            "MachineIntegerCast operand",
+            CarrierWidth::of_machine_type(source),
+            CarrierWidth::of_machine_type(destination),
+        ),
+        Int64From32 | UInt64From32 | Int64FromUInt32 | UInt64FromInt32 => {
+            ("32-to-64-bit conversion", Bits32, Bits64)
+        }
+        UInt32From64 => ("64-to-32-bit conversion", Bits64, Bits32),
+        UInt64FromInt64 => ("64-bit conversion", Bits64, Bits64),
+    };
+    expect_operand(site, input, operand)?;
+    Ok(Some(output))
+}
+
+fn choice_width(
+    condition: BooleanOperandView<'_>,
+    [yes, no]: [MachineOperandView<'_>; 2],
+) -> WidthResult {
+    condition_width_mismatch(condition).map_or(Ok(()), Err)?;
+    let width = unify("If arms", operand_width(yes)?, operand_width(no)?)?;
+    if let Some(width) = width {
+        for arm in [yes, no] {
+            if let Some(variable) = arm.variable() {
+                note_variable(*variable, width)?;
+            }
+        }
     }
-    Ok(Some(width))
+    Ok(width)
+}
+
+fn fold_width([start, end, initial, body]: [MachineOperandView<'_>; 4]) -> WidthResult {
+    unify(
+        "RangeFold bounds",
+        operand_width(start)?,
+        operand_width(end)?,
+    )?;
+    unify(
+        "RangeFold value",
+        operand_width(initial)?,
+        operand_width(body)?,
+    )
 }
 
 /// The width of a format-carrying operator ([`OldMachineTerm::RetainedBinary`],
@@ -297,29 +343,25 @@ pub(crate) fn term_width(term: &OldMachineTerm) -> WidthResult {
             condition,
             then_term,
             else_term,
-        } => {
-            stored_condition_width_mismatch(condition).map_or(Ok(()), Err)?;
-            let width = unify("If arms", term_width(then_term)?, term_width(else_term)?)?;
-            if let Some(width) = width {
-                if let Some(variable) = then_term.written_variable() {
-                    note_variable(*variable, width)?;
-                }
-                if let Some(variable) = else_term.written_variable() {
-                    note_variable(*variable, width)?;
-                }
-            }
-            Ok(width)
-        }
+        } => choice_width(
+            condition.producer_view(),
+            [then_term.as_ref(), else_term.as_ref()].map(MachineOperandView::Old),
+        ),
         T::RangeFold {
             start,
             end,
             initial,
             body,
             ..
-        } => {
-            unify("RangeFold bounds", term_width(start)?, term_width(end)?)?;
-            unify("RangeFold value", term_width(initial)?, term_width(body)?)
-        }
+        } => fold_width(
+            [
+                start.as_ref(),
+                end.as_ref(),
+                initial.as_ref(),
+                body.as_ref(),
+            ]
+            .map(MachineOperandView::Old),
+        ),
         T::PureFunctionApplication { arguments, .. } => {
             for argument in arguments {
                 term_width(argument)?;
@@ -338,30 +380,11 @@ pub(crate) fn term_width(term: &OldMachineTerm) -> WidthResult {
             Ok(Some(CarrierWidth::of_machine_type(*to)))
         }
         T::Cast {
-            spelling: MachineCastSpelling::Generic,
+            spelling,
             value,
-            from: source,
-            to: destination,
-        } => {
-            expect(
-                "MachineIntegerCast operand",
-                CarrierWidth::of_machine_type(*source),
-                value,
-            )?;
-            Ok(Some(CarrierWidth::of_machine_type(*destination)))
-        }
-        cast_term!(Int64From32, value)
-        | cast_term!(UInt64From32, value)
-        | cast_term!(Int64FromUInt32, value)
-        | cast_term!(UInt64FromInt32, value) => {
-            expect("32-to-64-bit conversion", Bits32, value)?;
-            Ok(Some(Bits64))
-        }
-        cast_term!(UInt32From64, value) => {
-            expect("64-to-32-bit conversion", Bits64, value)?;
-            Ok(Some(Bits32))
-        }
-        cast_term!(UInt64FromInt64, value) => operands("64-bit conversion", Bits64, &[value]),
+            from,
+            to,
+        } => cast_width(*spelling, *from, *to, MachineOperandView::Old(value)),
         T::FloatArithmetic(operation) => {
             let (site, width) = match operation.format() {
                 crate::kernel::KernelFloatType::Float32 => ("float32 operator", Bits32),
@@ -656,7 +679,11 @@ fn value_site(value: &ProgramValue) -> &'static str {
 /// Where a condition's operands disagree with the width its comparison
 /// names, or with themselves.
 fn stored_condition_width_mismatch(condition: &StoredConditionTerm) -> Option<WidthMismatch> {
-    condition.producer_view().fold_connectives(
+    condition_width_mismatch(condition.producer_view())
+}
+
+fn condition_width_mismatch(condition: BooleanOperandView<'_>) -> Option<WidthMismatch> {
+    condition.fold_connectives(
         |leaf| {
             if leaf.constant().is_some()
                 || leaf.variable().is_some()
@@ -688,7 +715,46 @@ fn operand_width(operand: MachineOperandView<'_>) -> WidthResult {
             note_width_read();
             operator_width(operand)
         }
-        KernelTermNode::Match(_) | KernelTermNode::Variable(_) => Ok(None),
+        KernelTermNode::Match(_)
+        | KernelTermNode::Variable(_)
+        | KernelTermNode::IntegerAddress { .. }
+        | KernelTermNode::Call { .. } => Ok(None),
+        KernelTermNode::ThreadHandle(_) | KernelTermNode::ApplicationCount(_) => {
+            Ok(Some(CarrierWidth::Bits64))
+        }
+        KernelTermNode::MachineCast {
+            encoding,
+            source,
+            destination,
+            operand,
+        } => cast_width(
+            *encoding,
+            *source,
+            *destination,
+            MachineOperandView::Shared(operand),
+        ),
+        KernelTermNode::BoolCast {
+            destination,
+            operand,
+        } => {
+            condition_width_mismatch(BooleanOperandView::Shared(operand)).map_or(Ok(()), Err)?;
+            Ok(Some(CarrierWidth::of_machine_type(*destination)))
+        }
+        KernelTermNode::If {
+            arguments: [guard, yes, no],
+        } => choice_width(
+            BooleanOperandView::Shared(guard),
+            [yes, no].map(MachineOperandView::Shared),
+        ),
+        KernelTermNode::Fold(fold) => {
+            fold_width(fold.arguments.each_ref().map(MachineOperandView::Shared))
+        }
+        KernelTermNode::MachineWordCall { arguments, .. } => {
+            for argument in arguments {
+                operand_width(MachineOperandView::Shared(argument))?;
+            }
+            Ok(None)
+        }
         KernelTermNode::MemoryLoad { kind, .. } => Ok(Some(CarrierWidth::of_load(*kind))),
         KernelTermNode::IntegerToMachine { destination, .. } => {
             Ok(Some(CarrierWidth::of_machine_type(*destination)))
@@ -696,7 +762,7 @@ fn operand_width(operand: MachineOperandView<'_>) -> WidthResult {
         KernelTermNode::MachineLiteral(_) => Ok(Some(CarrierWidth::of_machine_type(
             operand.written_literal_bits().expect("machine literal").0,
         ))),
-        // TODO(M5-delete): migrate the remaining written width rules.
+        // TODO(M5-delete): floating conversions and opaque inputs still supply written operands.
         _ => term_width(&operand.written_predicate_operand()),
     }
 }

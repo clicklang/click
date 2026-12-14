@@ -125,6 +125,22 @@ pub(super) fn collect_predicate_word(
     atoms: &mut BTreeSet<BitvectorEqualityAtomKey>,
     seen: &mut BTreeSet<u64>,
 ) {
+    let mut pending = Vec::new();
+    collect_predicate_root(root, atoms, seen, &mut pending);
+    while let Some(child) = pending.pop() {
+        if crate::instrumentation::deadline_exceeded_with_work(1) {
+            return;
+        }
+        collect_predicate_root(&child, atoms, seen, &mut pending);
+    }
+}
+
+fn collect_predicate_root(
+    root: &KernelTerm,
+    atoms: &mut BTreeSet<BitvectorEqualityAtomKey>,
+    seen: &mut BTreeSet<u64>,
+    pending: &mut Vec<KernelTerm>,
+) {
     if !seen.insert(root.id()) {
         return;
     }
@@ -154,6 +170,25 @@ pub(super) fn collect_predicate_word(
                     collect_condition_atoms(BooleanOperandView::Shared(operand), atoms, seen);
                 }
                 KernelTermNode::IntegerToMachine { .. } | KernelTermNode::ApplicationCount(_) => {}
+                // A machine match contributes its arm bodies. Its scrutinee
+                // and the arm declarations are outside the selected syntax.
+                KernelTermNode::Match(matched) => {
+                    for body in matched.arguments[1..].iter().rev() {
+                        if crate::instrumentation::deadline_exceeded_with_work(1) {
+                            return;
+                        }
+                        pending.push(body.clone());
+                    }
+                }
+                KernelTermNode::Fold(fold) => {
+                    pending.extend(fold.arguments.iter().rev().cloned());
+                }
+                KernelTermNode::IntegerAddress { address, .. } => {
+                    collect_pointer_bitvector_atoms(
+                        address.written().expect("address observation"),
+                        atoms,
+                    );
+                }
                 _ => {
                     collect_bitvector_atoms(
                         &MachineOperandView::Shared(leaf).written_predicate_operand(),
@@ -521,6 +556,13 @@ mod tests {
             BitvectorEqualityAtomKey::Variable(Variable(1005397)),
             BitvectorEqualityAtomKey::Variable(Variable(1005398)),
         ]);
+        let exports = KernelTermExport::machine_export_count();
+        let matches = crate::kernel::KernelMatch::scalar_output_count();
+        let mut selected = BTreeSet::new();
+        collect_predicate_word(&root, &mut selected, &mut BTreeSet::new());
+        assert_eq!(selected, expected);
+        assert_eq!(crate::kernel::KernelMatch::scalar_output_count(), matches);
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
         let common =
             SharedMachineIntegerTerm::observe_shared(MachineIntegerType::Int32, root).unwrap();
         let mut actual = BTreeSet::new();
@@ -551,6 +593,12 @@ mod tests {
             BitvectorEqualityAtomKey::Constant(0),
             BitvectorEqualityAtomKey::Variable(Variable(1005390)),
         ]);
+        let mut selected = BTreeSet::new();
+        collect_predicate_word(&root, &mut selected, &mut BTreeSet::new());
+        assert_eq!(
+            summary(&selected),
+            (expected.clone(), 0, 0, vec!["opaque_body".to_owned()])
+        );
         let value = SharedMachineIntegerTerm::from_shared(MachineIntegerType::Int32, root).unwrap();
         let before = KernelTermExport::machine_export_count();
         let mut actual = BTreeSet::new();

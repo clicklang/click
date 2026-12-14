@@ -258,14 +258,7 @@ impl StoredConditionTerm {
     pub(in crate::kernel) fn borrowed_word32_equality_atoms(
         &self,
     ) -> Option<[MachineOperandView<'_>; 2]> {
-        let (
-            MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-            CompareRelation::Equal,
-            operands,
-        ) = self.producer_view().comparison()?
-        else {
-            return None;
-        };
+        let operands = self.word32_equality_operand_views()?;
         let safe_endpoint = |operand: MachineOperandView<'_>| {
             if let MachineOperandView::Shared(root) = operand
                 && !matches!(
@@ -302,27 +295,21 @@ impl StoredConditionTerm {
         operands.into_iter().all(safe_endpoint).then_some(operands)
     }
 
-    /// Preserve the existing written comparison for shapes outside the
-    /// borrowed leaf family.
+    /// Loop reconciliation and signed-order evidence can use the selected
+    /// operands directly, including compound expressions. The atomic memo
+    /// still restricts its endpoints in `borrowed_word32_equality_atoms`.
     pub(in crate::kernel) fn word32_equality_operand_views(
         &self,
     ) -> Option<[MachineOperandView<'_>; 2]> {
-        self.borrowed_word32_equality_atoms().or_else(|| {
-            self.written_word32_equality_operands()
-                .map(|operands| operands.map(MachineOperandView::Old))
-        })
-    }
-
-    pub(in crate::kernel) fn written_word32_equality_operands(
-        &self,
-    ) -> Option<[&OldMachineTerm; 2]> {
-        let (MachineIntegerType::Int32 | MachineIntegerType::UInt32, CompareRelation::Equal, _) =
-            self.producer_view().comparison()?
+        let (
+            MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+            CompareRelation::Equal,
+            operands,
+        ) = self.producer_view().comparison()?
         else {
             return None;
         };
-        self.written_comparison_operands()
-            .map(|(_, _, operands)| operands)
+        Some(operands)
     }
 
     /// Borrow the written operands for worklists over native machine terms.
@@ -512,6 +499,50 @@ impl KernelTerm {
 mod predicate_key_tests {
     use super::*;
     use std::hash::BuildHasher;
+
+    #[test]
+    fn word32_equality_lends_compound_endpoints_without_making_them_atomic() {
+        let _session = crate::kernel::VerificationSession::enter();
+        for format in [MachineIntegerType::Int32, MachineIntegerType::UInt32] {
+            let name =
+                KernelTerm::variable(KernelType::Program(format.program_type()), Variable(998914));
+            let literal = KernelTerm::written_machine_literal(format, 7);
+            let sum = KernelTerm::machine_binary_shared(
+                format,
+                MachineBinaryOp::Add,
+                [name, literal.clone()],
+            );
+            let make = |relation| {
+                StoredConditionTerm::from_root(KernelTerm::boolean_comparison_raw(
+                    format,
+                    relation,
+                    [sum.clone(), literal.clone()],
+                ))
+                .unwrap()
+            };
+            let equal = make(CompareRelation::Equal);
+            let exports = KernelTermExport::machine_export_count();
+            let Some(
+                [
+                    MachineOperandView::Shared(left),
+                    MachineOperandView::Shared(right),
+                ],
+            ) = equal.word32_equality_operand_views()
+            else {
+                panic!("retained compound equality");
+            };
+            assert_eq!(left, &sum);
+            assert_eq!(right, &literal);
+            assert!(equal.borrowed_word32_equality_atoms().is_none());
+            assert!(equal.root().unwrap().cached_predicate_operands().is_none());
+            assert!(
+                make(CompareRelation::LessThan)
+                    .word32_equality_operand_views()
+                    .is_none()
+            );
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+        }
+    }
 
     #[test]
     fn predicate_keys_keep_the_selected_reads_and_the_written_identity() {
