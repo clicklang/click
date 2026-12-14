@@ -413,30 +413,27 @@ pub(crate) fn machine_operation_of_integer_value_shared(
 
 #[test]
 fn explicit_operation_identity_keeps_its_read_operands() {
-    use crate::kernel::{Address, LoadKind, SymbolicMemory, Variable};
+    use crate::kernel::{Address, LoadKind, MachineBinaryOp, SymbolicMemory, Variable};
     let _session = crate::kernel::VerificationSession::enter();
     let format = MachineIntegerType::Int32;
-    let x = OldMachineTerm::var(Variable(989_773));
-    let y = OldMachineTerm::var(Variable(989_774));
+    use crate::kernel::test_terms::{
+        binary, canonical_load, int32_literal, int32_value, int32_var,
+    };
+    let x = int32_var(Variable(989_773));
+    let y = int32_var(Variable(989_774));
     let address = Address::symbolic(Variable(989_775));
-    let stored = OldMachineTerm::logical_machine_binary(
-        format,
-        crate::kernel::MachineBinaryOp::Add,
-        x.clone(),
-        OldMachineTerm::constant(1),
-    );
-    let memory = SymbolicMemory::new().store(address.clone(), crate::kernel::int32(stored));
-    let read = crate::kernel::canonical_form_of_load(
+    let stored = binary(format, MachineBinaryOp::Add, x.clone(), int32_literal(1));
+    let memory = SymbolicMemory::new().store(address.clone(), int32_value(stored));
+    let read = canonical_load(
         crate::kernel::intern_memory_ref(&memory),
-        address,
+        &address,
         LoadKind::Int32,
     );
-    let observe = |value: OldMachineTerm| {
-        IntegerTerm::from_machine(format, crate::kernel::MachineOperandView::Old(&value)).unwrap()
-    };
-    let sum = observe(OldMachineTerm::logical_machine_binary(
+    let observe =
+        |value| IntegerTerm::from_machine(format, MachineOperandView::Shared(&value)).unwrap();
+    let sum = observe(binary(
         format,
-        crate::kernel::MachineBinaryOp::Add,
+        MachineBinaryOp::Add,
         read.clone(),
         y.clone(),
     ));

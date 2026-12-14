@@ -40,6 +40,31 @@ impl TermClasses {
         })
     }
 
+    fn intern_shared_read(&mut self, term: &KernelTerm, width: W) -> u64 {
+        use crate::kernel::MachineOperandView;
+        let selected = crate::kernel::equality_graph::retained_comparison_read(term)
+            .unwrap_or_else(|| term.clone());
+        // Only a complete 64-bit load participates in pointer congruence.
+        // A narrow read observed at 64 bits keeps its own typed identity.
+        if width == W::Bits64
+            && let Some((point, address, _)) = crate::kernel::equality_graph::graph_word_read_parts(
+                width,
+                MachineOperandView::Shared(&selected),
+            )
+        {
+            let node = self.uint64_read_node(point, address);
+            let id = self.intern_node(node);
+            self.enqueue_call_kept_uint64_read(id, point.clone(), address.clone());
+            return id;
+        }
+        if matches!(selected.node(), N::MemoryLoad { .. }) {
+            self.intern_opaque_shared_machine(&selected, width)
+        } else {
+            // Canonicalization can expose the stored producer.
+            self.intern_shared_machine(&selected, width)
+        }
+    }
+
     pub(super) fn intern_shared_machine(&mut self, term: &KernelTerm, width: W) -> u64 {
         let mut pending = vec![(term, false)];
         while let Some((term, finish)) = pending.pop() {
@@ -389,74 +414,7 @@ impl TermClasses {
                 }
                 N::If { .. } => self.intern_opaque_shared_machine(term, width),
                 // Leaves retain load-name registration and literal normalization.
-                N::MemoryLoad { .. } => {
-                    // Match native graph registration at the selected leaf;
-                    // never export the surrounding shared expression.
-                    let format = match width {
-                        W::Bits8 => MachineIntegerType::UInt8,
-                        W::Bits16 => MachineIntegerType::UInt16,
-                        W::Bits32 => MachineIntegerType::Int32,
-                        W::Bits64 => MachineIntegerType::UInt64,
-                        W::Bits128 => MachineIntegerType::UInt128,
-                    };
-                    let view = crate::kernel::MachineOperandView::Shared(term);
-                    let read = crate::kernel::equality_graph::named_graph_word_read(width, view);
-                    if let (W::Bits64, Some((point, address, _))) = (width, read) {
-                        let node = self.uint64_read_node(point, address);
-                        let id = self.intern_node(node);
-                        self.enqueue_call_kept_uint64_read(id, point.clone(), address.clone());
-                        id
-                    } else if width == W::Bits64 {
-                        let selected = crate::kernel::equality_graph::exact_read_comparison_input(
-                            term.machine_read_leaf().expect("read leaf"),
-                        );
-                        self.intern_typed_machine(&selected, width)
-                    } else if width != W::Bits128
-                        && (read.is_some()
-                            || view.read_point().is_some_and(|(point, pointer, kind)| {
-                                crate::kernel::eval::is_selected_scalar_read(point, pointer, kind)
-                            }))
-                    {
-                        let atom = MachineAtom::from_numeric_operand(
-                            format,
-                            crate::kernel::MachineOperandView::Shared(term),
-                        );
-                        self.intern_node(match width {
-                            W::Bits8 | W::Bits16 => Node::MachineNarrow(atom),
-                            W::Bits32 => Node::Int32(atom),
-                            _ => unreachable!(),
-                        })
-                    } else {
-                        // The graph uses the same assumption-free read identity
-                        // as its native entry point. Keep the written descriptor
-                        // intact; only its graph class follows that identity.
-                        let canonical = crate::kernel::equality_graph::exact_read_comparison_input(
-                            term.machine_read_leaf().expect("read leaf"),
-                        );
-                        let shared = crate::kernel::KernelTermImport::default()
-                            .machine_arithmetic(format, &canonical);
-                        if let Some(shared) = shared {
-                            if shared != term.with_machine_observation_type(format) {
-                                self.intern_shared_machine(&shared, width)
-                            } else {
-                                let atom = MachineAtom::from_numeric_operand(
-                                    format,
-                                    crate::kernel::MachineOperandView::Shared(term),
-                                );
-                                self.intern_node(match width {
-                                    W::Bits8 | W::Bits16 => Node::MachineNarrow(atom),
-                                    W::Bits32 => Node::Int32(atom),
-                                    W::Bits128 => Node::Machine128(atom),
-                                    W::Bits64 => unreachable!(),
-                                })
-                            }
-                        } else {
-                            // A stored value can belong to a native-only term
-                            // family even when its read has a shared descriptor.
-                            self.intern_typed_machine(&canonical, width)
-                        }
-                    }
-                }
+                N::MemoryLoad { .. } => self.intern_shared_read(term, width),
                 N::IntegerToMachine {
                     destination,
                     operand,
@@ -560,6 +518,48 @@ impl TermClasses {
 mod tests {
     use super::*;
     use crate::kernel::{IntegerTerm, KernelTermImport, SharedMachineIntegerTerm};
+
+    #[test]
+    fn registering_scalar_reads_keeps_points_addresses_and_widths_without_opening_words() {
+        use crate::kernel::{
+            AddressBase, AddressOffset, KernelMemoryRead, KernelTermExport, LoadKind,
+            SymbolicMemory,
+        };
+        let _session = crate::kernel::VerificationSession::enter();
+        let memory = SymbolicMemory::new();
+        let cell = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
+        let first = ProgramPoint::starting_at(&memory).for_exact_read();
+        let second = ProgramPoint::starting_at(&memory).for_exact_read();
+        let mut classes = TermClasses::default();
+        for (format, kind) in [
+            (MachineIntegerType::UInt8, LoadKind::UInt8),
+            (MachineIntegerType::Int16, LoadKind::Int16),
+            (MachineIntegerType::Int32, LoadKind::Int32),
+            (MachineIntegerType::UInt64, LoadKind::Bits64),
+        ] {
+            let read = |point: &ProgramPoint, address: &Address| {
+                KernelMemoryRead::at(point.clone(), address).scalar_operand(format, kind)
+            };
+            let root = read(&first, &cell);
+            let sibling = read(&first, &cell.offset_by_bytes(8));
+            let later = read(&second, &cell);
+            let width = W::of_machine_type(format);
+            let exports = KernelTermExport::machine_export_count();
+            let id = classes.intern_shared_machine(&root, width);
+            assert_eq!(id, classes.intern_shared_machine(&root, width));
+            assert_ne!(id, classes.intern_shared_machine(&sibling, width));
+            assert_ne!(id, classes.intern_shared_machine(&later, width));
+            if width != W::Bits64 {
+                assert_ne!(id, classes.intern_shared_machine(&root, W::Bits64));
+            }
+            assert!(
+                [root, sibling, later]
+                    .iter()
+                    .all(|term| !term.has_cached_machine_leaf())
+            );
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+        }
+    }
 
     #[test]
     fn stored_cast_classes_match_native_at_the_declared_and_observed_widths() {

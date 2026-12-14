@@ -828,15 +828,17 @@ mod tests {
                 LoadPurpose::Logical,
             )
             .expect("integer read");
-            let read =
-                crate::kernel::spec::program_value_bitvector_term(&value).expect("scalar term");
-            let OldMachineTerm::MemoryLoad(retained_state, address, kind) = &read else {
-                panic!("{ty:?} must retain its read: {read:?}");
-            };
-            assert_eq!(address.as_ref(), &pointer);
+            let read = crate::kernel::spec::program_value_bitvector_input(value.numeric_value())
+                .expect("scalar term");
+            let (retained_state, address, kind) = read
+                .written_read_parts()
+                .unwrap_or_else(|| panic!("{ty:?} must retain its read"));
+            assert_eq!(address, &pointer);
+            assert_eq!(Some(kind), LoadKind::of_type(ty));
+            let expected = canonical_read_of_load(retained_state.seen_memory(), &pointer, kind);
             assert_eq!(
-                canonical_form_of_load(retained_state.seen_memory(), pointer.clone(), *kind),
-                read
+                read.written_read_parts(),
+                Some(expected.written_read_parts())
             );
             assert!(facts.is_empty());
             assert_eq!(load_variable_registry_len(), 0);
@@ -849,19 +851,27 @@ mod tests {
         let source = Address::symbolic(Variable(998_705));
         let destination = Address::symbolic(Variable(998_706));
         let memory = intern_memory(SymbolicMemory::new());
-        let held = canonical_form_of_load(memory.clone(), source, LoadKind::Int32);
+        use crate::kernel::test_terms::{canonical_load, int32_value};
+        let held = canonical_load(memory.clone(), &source, LoadKind::Int32);
         let after = intern_memory(
             memory
                 .memory()
                 .clone()
-                .store(destination.clone(), crate::kernel::int32(held.clone())),
+                .store(destination.clone(), int32_value(held.clone())),
         );
-        let read = canonical_form_of_load(after, destination.clone(), LoadKind::Int32);
+        let read = canonical_load(after, &destination, LoadKind::Int32);
+        let observed = MachineOperandView::Shared(&read);
         assert!(
-            matches!(&read, OldMachineTerm::MemoryLoad(_, pointer, LoadKind::Int32) if **pointer == destination)
+            matches!(observed.written_read_parts(), Some((_, pointer, LoadKind::Int32)) if pointer == &destination)
         );
         assert_ne!(read, held);
-        assert_eq!(read_over_write_value(&read), Some(held));
+        let value = with_read_over_write_operand(observed, |value| {
+            Some(KernelTerm::written_machine_operand_view(
+                crate::kernel::MachineIntegerType::Int32,
+                value,
+            ))
+        });
+        assert_eq!(value, Some(held));
         assert_eq!(load_variable_registry_len(), 0);
     }
 

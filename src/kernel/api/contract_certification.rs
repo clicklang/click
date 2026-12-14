@@ -3675,16 +3675,13 @@ mod shared_contract_operand_tests {
         // Each read is made at a point on a path, where the touch index names
         // the step that last changed its cell.
         let load = |memory| {
-            SharedMachineIntegerTerm::index(
-                MachineIntegerType::Int32,
-                crate::kernel::canonical_form_of_load_at(
-                    &crate::kernel::ExecutionState::new()
-                        .with_memory(memory)
-                        .program_point(),
-                    pointer.clone(),
-                    crate::kernel::LoadKind::Int32,
-                ),
-            )
+            crate::kernel::test_terms::int32_index(crate::kernel::test_terms::canonical_load_at(
+                &crate::kernel::ExecutionState::new()
+                    .with_memory(memory)
+                    .program_point(),
+                &pointer,
+                crate::kernel::LoadKind::Int32,
+            ))
         };
         let before = load(before);
         let after = load(after);

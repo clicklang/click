@@ -6649,21 +6649,9 @@ pub(crate) fn canonical_int32_offset(
     }
 }
 
-/// Legacy selected-version read policy shared by execution, resource
-/// materialization, and contract evaluation. Exact descriptor construction is
-/// `OldMachineTerm::memory_read`; this adapter still retains the comparison
-/// identity as the read term until those callers migrate to exact states.
+/// Select the read version for a fixture that starts with memory and no program point.
 #[cfg(test)]
-pub(crate) fn canonical_form_of_load(
-    memory: SharedMemory,
-    pointer: Address,
-    kind: LoadKind,
-) -> OldMachineTerm {
-    canonical_read_of_load(memory, &pointer, kind).into_word()
-}
-
-#[cfg(test)]
-fn canonical_read_of_load(
+pub(in crate::kernel) fn canonical_read_of_load(
     memory: SharedMemory,
     pointer: &Address,
     kind: LoadKind,
@@ -6677,16 +6665,6 @@ fn canonical_read_of_load(
 }
 
 /// The scalar read named by the version of this cell at `site`.
-#[cfg_attr(test, track_caller)]
-pub(crate) fn canonical_form_of_load_at(
-    site: &ProgramPoint,
-    pointer: Address,
-    kind: LoadKind,
-) -> OldMachineTerm {
-    canonical_read_at(site, &pointer, kind).into_word()
-}
-
-/// The selected word read of the cell at this site and access kind.
 pub(crate) fn canonical_read_at(
     site: &ProgramPoint,
     pointer: &Address,
@@ -6695,7 +6673,7 @@ pub(crate) fn canonical_read_at(
     canonical_written_read_at_width(site, pointer, kind, kind.byte_width())
 }
 
-/// [`canonical_form_of_load_at`] for a read known to access `bytes` bytes,
+/// [`canonical_read_at`] for a read known to access `bytes` bytes,
 /// as a read moved to a new address keeps its original access width.
 pub(in crate::kernel) fn canonical_written_read_at_width(
     site: &ProgramPoint,
@@ -7224,7 +7202,8 @@ fn select_scalar_reads_impl(
                     }
                     OldMachineTerm::MemoryLoad(memory, pointer, kind) => {
                         term_results.push(if memory.is_exact_read() {
-                            comparison_identity_of_exact_read(memory, pointer, *kind)
+                            comparison_cell_of_exact_read(memory, pointer, *kind)
+                                .written_scalar(*kind)
                         } else if retain_selected && is_selected_scalar_read(memory, pointer, *kind)
                         {
                             term.clone()
@@ -8411,15 +8390,7 @@ pub(in crate::kernel) fn latest_wide_load_read(variable: &Variable) -> Option<Wr
 /// The equality graph can use an indexed version of an exact read without
 /// changing the retained proof term. If only the selected point is certified,
 /// that point supplies the comparison identity.
-pub(crate) fn comparison_identity_of_exact_read(
-    point: &ProgramPoint,
-    pointer: &Address,
-    kind: LoadKind,
-) -> OldMachineTerm {
-    comparison_cell_of_exact_read(point, pointer, kind).written_scalar(kind)
-}
-
-fn comparison_cell_of_exact_read(
+pub(in crate::kernel) fn comparison_cell_of_exact_read(
     point: &ProgramPoint,
     pointer: &Address,
     kind: LoadKind,
@@ -9392,9 +9363,13 @@ mod tests {
         let cell = owner.offset_by_bytes(16);
         let reached = cursor.offset_by_bytes(16);
         let memory = SymbolicMemory::new();
-        let seed =
-            canonical_form_of_load(intern_memory_ref(&memory), cell.clone(), LoadKind::Int32);
-        let seeded = memory.materialize_named_cell(cell.clone(), crate::kernel::int32(seed));
+        let seed = crate::kernel::test_terms::canonical_load(
+            intern_memory_ref(&memory),
+            &cell,
+            LoadKind::Int32,
+        );
+        let seeded = memory
+            .materialize_named_cell(cell.clone(), crate::kernel::test_terms::int32_value(seed));
         let read = |context: &PureFactContext| {
             let paths = evaluate_memory_load_paths(
                 &seeded,
@@ -10345,11 +10320,11 @@ mod tests {
         let first = ProgramPoint::starting_at(&memory).for_exact_read();
         let second = ProgramPoint::starting_at(&memory).for_exact_read();
         let kind = LoadKind::UInt16;
-        let compare = |point| comparison_identity_of_exact_read(point, &address, kind);
-
+        let compare =
+            |point| comparison_cell_of_exact_read(point, &address, kind).written_read(kind);
         assert_eq!(
-            compare(&first),
-            crate::kernel::OldMachineTerm::read_named(first.clone(), address.clone(), kind),
+            compare(&first).written_read_parts(),
+            (&first, &address, kind)
         );
         assert_ne!(compare(&first), compare(&second));
     }
@@ -14074,12 +14049,15 @@ fn arithmetic_comparison_normalizes_selected_read_addresses_without_changing_ter
     };
     let memory = crate::kernel::intern_memory(SymbolicMemory::new());
     let read = |memory, value| {
-        crate::kernel::canonical_form_of_load(memory, pointer(value), LoadKind::Int32)
+        crate::kernel::test_terms::canonical_load(memory, &pointer(value), LoadKind::Int32)
     };
     let original = read(memory.clone(), written.clone());
     let simple = read(memory.clone(), index.clone());
     let equality = |left, right| {
-        Proposition::condition_is(StoredConditionTerm::int32_equal(left, right), true)
+        Proposition::condition_is(
+            crate::kernel::test_terms::conditions::int32_equal(left, right),
+            true,
+        )
     };
     let fact = equality(original.clone(), simple.clone());
     let comparison =

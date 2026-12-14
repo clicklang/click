@@ -1006,10 +1006,12 @@ fn cached_pointer_reads_retain_their_current_cell_identity() {
 
         // A later projection may name the same cell by its scalar load.
         // The checked C pointer read must still denote the cached value.
-        let name = canonical_form_of_load(retained_state, address.clone(), LoadKind::Int32);
-        let projected = memory
-            .clone()
-            .materialize_named_cell(address.clone(), crate::kernel::int32(name));
+        let name =
+            crate::kernel::test_terms::canonical_load(retained_state, &address, LoadKind::Int32);
+        let projected = memory.clone().materialize_named_cell(
+            address.clone(),
+            crate::kernel::test_terms::int32_value(name),
+        );
         let paths = evaluate_memory_load_paths(
             &projected,
             address.clone(),

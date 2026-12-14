@@ -173,9 +173,8 @@ pub(crate) use equality_graph::{
     ReadEqualityCheckpoint, ReadEqualityDelta, logical_pointer_read_cell,
 };
 pub(crate) use eval::canonical_condition_fact;
-#[cfg(test)]
-pub(crate) use eval::canonical_form_of_load;
 pub(crate) use eval::canonical_int32_offset;
+pub(crate) use eval::canonical_read_at;
 pub(crate) use eval::canonical_term;
 #[cfg(test)]
 pub(crate) use eval::count_canonical_at_creation_violations;
@@ -219,7 +218,6 @@ pub(crate) use eval::{
     UndefinedBehaviorSite, locate_undefined_behavior, locate_undefined_behavior_in_condition,
 };
 pub(crate) use eval::{arithmetic_comparison_form, comparison_form};
-pub(crate) use eval::{canonical_form_of_load_at, canonical_read_at};
 #[cfg(test)]
 pub(crate) use eval::{load_variable_registry_len, with_load_variable_registry_capacity};
 pub(crate) use eval::{registered_load_for_variable, registered_load_point_for_variable};

@@ -4097,21 +4097,53 @@ pub(super) fn graph_word_read_parts(
     .then_some((point, address, kind))
 }
 
-fn retained_comparison_read(
-    width: crate::kernel::CarrierWidth,
-    operand: MachineOperandView<'_>,
-) -> Option<crate::kernel::KernelTerm> {
-    let (point, address, kind) = graph_word_read_parts(width, operand)?;
-    if !point.is_exact_read() {
-        return None;
-    }
-    let version = crate::kernel::eval::indexed_comparison_read_point(point, address, kind)?;
-    let format = kind.written_integer_format()?;
-    crate::kernel::KernelTerm::scalar_read_descriptor(format, &version, address, kind)
+/// A bare cell read in a graph input has a scalar version even when its
+/// surface expression names an exact point. Only the remaining load kinds
+/// need general canonicalization.
+enum GraphRead {
+    Current,
+    Selected(crate::kernel::WrittenMachineRead),
+    Canonical,
 }
 
-/// Select raw read identities before locking the graph. Shared operators
-/// keep their roots, including in a mixed native/shared query.
+fn select_graph_read(point: &ProgramPoint, address: &Address, kind: LoadKind) -> GraphRead {
+    if point.is_exact_read() {
+        let cell = crate::kernel::eval::comparison_cell_of_exact_read(point, address, kind);
+        return GraphRead::Selected(cell.written_read(kind));
+    }
+    if point.read_version_id().is_some()
+        || crate::kernel::eval::is_selected_scalar_read(point, address, kind)
+    {
+        return GraphRead::Current;
+    }
+    if matches!(
+        kind,
+        LoadKind::Int8 | LoadKind::UInt8 | LoadKind::Int16 | LoadKind::UInt16 | LoadKind::Bits64
+    ) || kind.is_word32()
+    {
+        return GraphRead::Selected(crate::kernel::canonical_read_at(point, address, kind));
+    }
+    GraphRead::Canonical
+}
+
+fn retained_comparison_read(root: &KernelTerm) -> Option<KernelTerm> {
+    let (point, address, kind) = MachineOperandView::Shared(root).written_read_parts()?;
+    let format = kind.written_integer_format()?;
+    // The indexed version already identifies the cell. Query it directly
+    // without materializing another named read or registering another load.
+    if point.is_exact_read()
+        && let Some(version) =
+            crate::kernel::eval::indexed_comparison_read_point(point, address, kind)
+    {
+        return KernelTerm::scalar_read_descriptor(format, &version, address, kind);
+    }
+    Some(match select_graph_read(point, address, kind) {
+        GraphRead::Current => root.clone(),
+        GraphRead::Selected(read) => KernelTerm::from_owned_machine_read(format, read),
+        GraphRead::Canonical => crate::kernel::eval::canonical_root(root),
+    })
+}
+
 fn with_selected_graph_operands<const N: usize, R>(
     width: crate::kernel::CarrierWidth,
     operands: [MachineOperandView<'_>; N],
@@ -4128,8 +4160,8 @@ fn with_selected_graph_operands<const N: usize, R>(
             MachineOperandView::Shared(_) if named_graph_word_read(width, operand).is_some() => {
                 Prepared::Unchanged
             }
-            MachineOperandView::Shared(_) => {
-                if let Some(read) = retained_comparison_read(width, operand) {
+            MachineOperandView::Shared(root) => {
+                if let Some(read) = retained_comparison_read(root) {
                     return Prepared::Retained(read);
                 }
                 operand
@@ -4166,31 +4198,12 @@ fn prepare_machine_equality_input(
 ) -> OldMachineTerm {
     if let OldMachineTerm::MemoryLoad(memory, pointer, kind) = term {
         *may_have_pointer = true;
-        if memory.is_exact_read() {
-            return crate::kernel::eval::comparison_identity_of_exact_read(memory, pointer, *kind);
-        }
-        if memory.read_version_id().is_some()
-            || crate::kernel::eval::is_selected_scalar_read(memory, pointer, *kind)
-        {
-            return term.clone();
-        }
-        if matches!(
-            kind,
-            LoadKind::Int8 | LoadKind::UInt8 | LoadKind::Int16 | LoadKind::UInt16
-        ) || kind.is_word32()
-            || *kind == LoadKind::Bits64
-        {
-            // Select the read identity without recovering a cached value.
-            // Already-selected reads above retain their producer's identity.
-            return crate::kernel::canonical_form_of_load_at(
-                memory,
-                pointer.as_ref().clone(),
-                *kind,
-            );
-        }
-        // Unmigrated raw read kinds retain their existing preparation policy.
-        // TODO(M5-delete): X. A written raw read is canonicalized in its written form.
-        return crate::kernel::canonical_term(term);
+        // TODO(M5-delete): written graph inputs still require a word at this boundary.
+        return match select_graph_read(memory, pointer, *kind) {
+            GraphRead::Current => term.clone(),
+            GraphRead::Selected(read) => read.into_word(),
+            GraphRead::Canonical => crate::kernel::canonical_term(term),
+        };
     }
     crate::kernel::eval::select_graph_scalar_reads(term, may_have_pointer)
 }

@@ -98,17 +98,23 @@ impl MachineEquality {
                     prepare_machine_equality_input(word, &mut may_have_pointer),
                 );
             }
-            if is_scalar_read(view)
-                && let Some(word) = view.read_source()
-            {
-                return StoredMachineTerm::from_written_word(
-                    format,
-                    prepare_machine_equality_input(&word, &mut may_have_pointer),
-                );
-            }
             let MachineOperandView::Shared(root) = view else {
                 unreachable!()
             };
+            if let Some(read) = retained_comparison_read(root) {
+                may_have_pointer = true;
+                return StoredMachineTerm::new(format, read);
+            }
+            if let Some(read) = view
+                .variable()
+                .and_then(crate::kernel::eval::registered_load_read_for_variable)
+            {
+                may_have_pointer = true;
+                return StoredMachineTerm::new(
+                    format,
+                    KernelTerm::from_owned_machine_read(format, read),
+                );
+            }
             may_have_pointer = true;
             StoredMachineTerm::from_root(root.clone()).expect("machine graph operand")
         });
@@ -603,6 +609,33 @@ mod read_trace_tests {
         assert!(replay.append_inputs_from(&graph));
         assert!(replay.are_int32_equal(read.operand_view(), V::Shared(&sum)));
         assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
+    fn admitting_a_retained_read_keeps_its_descriptor_cold() {
+        use crate::kernel::{KernelMemoryRead, KernelTermExport, MachineOperandView as V};
+        let _session = crate::kernel::VerificationSession::enter();
+        let memory = SymbolicMemory::new();
+        let point = ProgramPoint::starting_at(&memory).for_indexed_cell_read();
+        let cell = pointer(305_012);
+        for (format, kind) in [
+            (MachineIntegerType::Int32, LoadKind::Int32),
+            (MachineIntegerType::Int64, LoadKind::Bits64),
+        ] {
+            let read = KernelMemoryRead::at(point.clone(), &cell).scalar_operand(format, kind);
+            let other = crate::kernel::test_terms::machine_variable(format, Variable(305_013));
+            let exports = KernelTermExport::machine_export_count();
+            let prepared = MachineEquality::prepare(format, [V::Shared(&read), V::Shared(&other)]);
+            let [selected, _] = prepared.views();
+            assert!(matches!(selected, V::Shared(_)));
+            assert_eq!(
+                selected.written_read_parts(),
+                V::Shared(&read).written_read_parts()
+            );
+            assert!(prepared.may_have_pointer);
+            assert!(!read.has_cached_machine_leaf());
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+        }
     }
 
     #[test]
