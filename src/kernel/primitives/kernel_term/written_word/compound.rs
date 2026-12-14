@@ -173,6 +173,11 @@ impl WrittenCompound {
                 },
             });
         }
+        Self::from_parts(parts)
+    }
+
+    pub(super) fn from_parts(parts: Vec<WrittenCompoundPart>) -> Self {
+        use WrittenCompoundPart as Part;
         let has_written_source = parts.iter().any(|part| match part {
             Part::Cast(..) | Part::Atom(_) => false,
             Part::Choice(_) | Part::Fold(..) | Part::Match(..) => true,
@@ -207,6 +212,94 @@ impl WrittenCompound {
     /// The keys of this compound's match parts, in part order.
     pub(in crate::kernel) fn match_keys(&self) -> &[MatchKey] {
         &self.match_keys
+    }
+
+    /// Open the prefix spelling at the width selected by its parent. Casts
+    /// supply their own source width and machine folds have int32 children.
+    /// Reading the parts in reverse then gives the children of each node
+    /// in written order, without recursive descent or a second word tree.
+    pub(super) fn opened(&self, result: MachineIntegerType) -> KernelTerm {
+        use WrittenCompoundPart as Part;
+
+        let mut pending = vec![result];
+        let formats = self
+            .parts
+            .iter()
+            .map(|part| {
+                crate::instrumentation::record_deterministic_work(1);
+                let format = pending.pop().expect("compound operand");
+                match part {
+                    Part::Cast(_, source, _) => pending.push(*source),
+                    Part::Choice(_) => pending.extend([format; 2]),
+                    Part::Fold(..) => pending.extend([MachineIntegerType::Int32; 4]),
+                    Part::Match(_, arms) => pending.extend(std::iter::repeat_n(format, arms.len())),
+                    Part::Atom(_) | Part::Leaf(_) => {}
+                }
+                format
+            })
+            .collect::<Vec<_>>();
+        debug_assert!(pending.is_empty());
+
+        let mut values = Vec::new();
+        for (part, format) in self.parts.iter().zip(formats).rev() {
+            let mut child = || values.pop().expect("compound child");
+            let value = match part {
+                Part::Cast(spelling, source, destination) => {
+                    KernelTerm::machine_cast_shared(*spelling, *source, *destination, child())
+                        .with_machine_observation_type(format)
+                }
+                Part::Choice(guard) => KernelTerm::machine_if_shared(
+                    format,
+                    [guard.kernel_operand(), child(), child()],
+                ),
+                Part::Fold(accumulator, item) => KernelFold::new(
+                    KernelFoldIndex::Int32,
+                    *accumulator,
+                    *item,
+                    std::array::from_fn(|_| child()),
+                )
+                .expect("machine fold operands")
+                .into_term()
+                .with_machine_observation_type(format),
+                Part::Match(scrutinee, declarations) => {
+                    let mut import = KernelTermImport::for_exact_field_inputs();
+                    let arms = declarations
+                        .iter()
+                        .map(|declaration| {
+                            let bindings = declaration
+                                .bindings
+                                .iter()
+                                .map(WrittenMatchBinding::written)
+                                .collect::<Vec<_>>();
+                            KernelMatchArm::import(
+                                &mut import,
+                                &declaration.variant,
+                                &bindings,
+                                child(),
+                                &declaration.binding_names,
+                            )
+                        })
+                        .collect();
+                    KernelMatch::new(
+                        KernelType::Program(format.program_type()),
+                        scrutinee.kernel_operand(),
+                        arms,
+                    )
+                    .expect("machine match operands")
+                    .into_term()
+                }
+                Part::Atom(atom) => {
+                    let (_, MachineOperandView::Shared(root)) = atom.argument() else {
+                        unreachable!("retained leaf")
+                    };
+                    root.with_machine_observation_type(format)
+                }
+                Part::Leaf(slot) => slot.opened(format),
+            };
+            values.push(value);
+        }
+        debug_assert_eq!(values.len(), 1);
+        values.pop().expect("compound root")
     }
 
     pub(super) fn exact_cast_key(&self) -> Option<&ExactCastKey> {
@@ -273,5 +366,123 @@ impl WrittenCompound {
     #[cfg(test)]
     pub(super) fn has_native_output(&self) -> bool {
         self.native.get().is_some()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::kernel::test_terms::{int32_literal, int32_variable};
+
+    #[test]
+    fn a_compound_opens_match_declarations_fold_bounds_and_cast_sources_in_order() {
+        use MachineIntegerType::{Int32, UInt64};
+        use WrittenCompoundPart as Part;
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let scrutinee = KernelMatch::test_scrutinee(vec![AlgebraicValueType::Integer]);
+        let declaration = WrittenMatchDeclaration {
+            variant: "Arm".into(),
+            bindings: vec![WrittenMatchBinding::Integer(
+                IntegerTerm::Variable(Variable(997661)).into(),
+            )],
+            binding_names: BindingNames::written(&["index".into()]),
+        };
+        let atom = |root: KernelTerm| Part::Atom(root.written_operand_leaf().unwrap());
+        let guard = StoredConditionTerm::variable(Variable(997662));
+        let accumulator = Variable(997663);
+        let item = Variable(997664);
+        let compound = WrittenCompound::from_parts(vec![
+            Part::Cast(MachineCastSpelling::Generic, Int32, UInt64),
+            Part::Match(scrutinee.into(), Box::new([declaration])),
+            Part::Fold(accumulator, item),
+            atom(int32_literal(2)),
+            atom(int32_literal(11)),
+            atom(int32_literal(5)),
+            Part::Choice(guard.clone()),
+            atom(int32_variable(accumulator.0)),
+            atom(int32_variable(item.0)),
+        ]);
+        let before = KernelTermExport::machine_export_count();
+        let matches = KernelMatch::scalar_output_count();
+        let root = compound.opened(UInt64);
+        let KernelTermNode::MachineCast {
+            source: Int32,
+            destination: UInt64,
+            operand,
+            ..
+        } = root.node()
+        else {
+            panic!("outer cast");
+        };
+        assert_eq!(operand.ty(), &KernelType::Program(ProgramType::Int32));
+        let KernelTermNode::Match(matched) = operand.node() else {
+            panic!("typed match");
+        };
+        assert_eq!(matched.arms[0].binding_names.get(0), Some("index"));
+        assert_eq!(
+            matched.arms[0].bindings,
+            [KernelTerm::variable(KernelType::Integer, Variable(997661))]
+        );
+        let KernelTermNode::Fold(fold) = matched.arguments[1].node() else {
+            panic!("machine fold");
+        };
+        assert_eq!((fold.accumulator, fold.item), (accumulator, item));
+        assert_eq!(
+            fold.arguments[..3],
+            [int32_literal(2), int32_literal(11), int32_literal(5)]
+        );
+        let KernelTermNode::If { arguments } = fold.arguments[3].node() else {
+            panic!("conditional body");
+        };
+        assert_eq!(
+            arguments,
+            &[
+                guard.kernel_operand(),
+                int32_variable(accumulator.0),
+                int32_variable(item.0)
+            ]
+        );
+        assert!(!compound.has_native_output());
+        assert_eq!(KernelMatch::scalar_output_count(), matches);
+        assert_eq!(KernelTermExport::machine_export_count(), before);
+    }
+
+    #[test]
+    fn changing_one_arm_of_a_stored_choice_keeps_the_compound_output_cold() {
+        use crate::kernel::proof::term_rewrite::TermRewrite;
+        use WrittenCompoundPart as Part;
+        let _session = crate::kernel::VerificationSession::enter();
+        let from = int32_variable(997665);
+        let to = int32_literal(19);
+        let sibling = int32_literal(23);
+        let guard = StoredConditionTerm::variable(Variable(997666));
+        let compound = WrittenCompound::from_parts(vec![
+            Part::Choice(guard.clone()),
+            Part::Atom(from.written_operand_leaf().unwrap()),
+            Part::Atom(sibling.written_operand_leaf().unwrap()),
+        ]);
+        let format = MachineIntegerType::Int32;
+        let root = KernelTerm::from_written_word_input(
+            format,
+            WrittenWordInput::Word(WrittenWordSlot::Compound(compound)),
+        );
+        let before = KernelTermExport::machine_export_count();
+        let other = int32_variable(997667);
+        let mut absent = TermRewrite::for_bits_checked(&other, &to);
+        assert_eq!(absent.shared_machine_operand(&root), Some(root.clone()));
+        assert_eq!(absent.refusal(), None);
+        let mut rewrite = TermRewrite::for_bits_checked(&from, &to);
+        let result = rewrite.shared_machine_operand(&root).unwrap();
+        assert_eq!(rewrite.refusal(), None);
+        assert_eq!(
+            result,
+            KernelTerm::machine_if_shared(format, [guard.kernel_operand(), to.clone(), sibling])
+        );
+        let Some(WrittenWordSlot::Compound(stored)) = root.node().written_word_slot() else {
+            panic!("retained choice");
+        };
+        assert!(!stored.has_native_output());
+        assert_eq!(KernelTermExport::machine_export_count(), before);
     }
 }

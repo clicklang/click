@@ -6179,6 +6179,43 @@ impl<'a> TermRewrite<'a> {
             result
         }
     }
+
+    /// Admit a changed boxed integer at its argument width. On no change
+    /// or refusal the caller keeps the original producer.
+    fn rewritten_machine_value(
+        &mut self,
+        format: MachineIntegerType,
+        root: &KernelTerm,
+    ) -> Option<ProgramValue> {
+        let rewritten = self.shared_machine_operand(root);
+        if rewritten.as_ref() == Some(root) || self.refusal_status().is_some() {
+            return None;
+        }
+        let result = rewritten.and_then(|root| match format {
+            MachineIntegerType::Int64 => RetainedInt64::from_operator_result(root)
+                .ok()
+                .map(ProgramValue::Int64),
+            MachineIntegerType::UInt64 => RetainedUInt64::from_operator_result(root)
+                .ok()
+                .map(ProgramValue::UInt64),
+            MachineIntegerType::Int8
+            | MachineIntegerType::UInt8
+            | MachineIntegerType::Int16
+            | MachineIntegerType::UInt16 => ProgramValue::from_narrow_root(&root),
+            MachineIntegerType::Int32 | MachineIntegerType::UInt32 => {
+                ProgramValue::from_word32_root(&root)
+            }
+            _ => ProgramValue::from_wide_root(&root),
+        });
+        if result.is_none() {
+            // The walker kept no root this format retains, such as a
+            // read that names no registered site. Refuse rather than
+            // keep a stale value.
+            self.unsupported_integer_scope = true;
+        }
+        result
+    }
+
     fn value(&mut self, v: &ProgramValue) -> ProgramValue {
         if self.checked_work_exhausted() {
             return exhausted_program_value(v);
@@ -6232,33 +6269,8 @@ impl<'a> TermRewrite<'a> {
                 else {
                     unreachable!("retained wide integer")
                 };
-                let rewritten = self.shared_machine_operand(root);
-                if rewritten.as_ref() == Some(root) || self.refusal_status().is_some() {
-                    v.clone()
-                } else if let Some(result) = rewritten.and_then(|root| match format {
-                    MachineIntegerType::Int64 => RetainedInt64::from_operator_result(root)
-                        .ok()
-                        .map(ProgramValue::Int64),
-                    MachineIntegerType::UInt64 => RetainedUInt64::from_operator_result(root)
-                        .ok()
-                        .map(ProgramValue::UInt64),
-                    MachineIntegerType::Int8
-                    | MachineIntegerType::UInt8
-                    | MachineIntegerType::Int16
-                    | MachineIntegerType::UInt16 => ProgramValue::from_narrow_root(&root),
-                    MachineIntegerType::Int32 | MachineIntegerType::UInt32 => {
-                        ProgramValue::from_word32_root(&root)
-                    }
-                    _ => ProgramValue::from_wide_root(&root),
-                }) {
-                    result
-                } else {
-                    // The walker kept no root this format retains, such as a
-                    // read that names no registered site. Refuse rather than
-                    // keep a stale value.
-                    self.unsupported_integer_scope = true;
-                    v.clone()
-                }
+                self.rewritten_machine_value(format, root)
+                    .unwrap_or_else(|| v.clone())
             }
             ProgramValue::Float32(v) => {
                 KernelFloatType::Float32.retain(self.float_root(v.float_view()))
