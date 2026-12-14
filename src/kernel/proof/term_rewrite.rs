@@ -2486,7 +2486,7 @@ fn folds_rewritten_comparison(format: MachineIntegerType, relation: CompareRelat
 ///
 /// *Exactness.* Only the exact pointer is looked up. No alias is decided, no
 /// pointer is compared, and no fact set is consulted.
-fn materialized_registered_load_value(variable: Variable) -> Option<OldMachineTerm> {
+fn materialized_registered_load_value(variable: Variable) -> Option<StoredMachineTerm> {
     let (memory, pointer) = crate::kernel::eval::registered_load_for_variable(&variable)?;
     let kind = crate::kernel::eval::registered_load_kind_for_variable(&variable)?;
     if !kind.is_word32() || !pointer_addresses_four_byte_elements(&pointer) {
@@ -2503,8 +2503,7 @@ fn materialized_registered_load_value(variable: Variable) -> Option<OldMachineTe
     // The cell's value as this read returns it: σ of a word stored at the
     // other 32-bit signedness (rule K5).
     let value = kind.read_cell(&memory.known_value(&pointer)?)?;
-    let (_, word) = value.written_integer_operand()?;
-    Some(word.try_written_predicate_operand().ok()?.into_owned())
+    value.into_written_integer().ok()
 }
 
 /// Whether every scaled term in a pointer's offset steps by four bytes.
@@ -6407,16 +6406,17 @@ impl<'a> TermRewrite<'a> {
                 if self.pointer_value_exact.is_some() {
                     self.resolve_registered_loads = true;
                 }
-                // A wide pointer's count is rewritten at its shared root; a
-                // count stored in its written form is imported first.
-                let count = v.shared().element_count_root().cloned();
-                let count = count.and_then(|root| match self.shared_machine_operand(&root) {
-                    Some(count) if count != root && self.refusal().is_none() => Some(count),
-                    _ => {
-                        let _ = self.refusal();
-                        None
-                    }
-                });
+                let count =
+                    v.element_count()
+                        .and_then(|root| match self.shared_machine_operand(root) {
+                            Some(count) if &count != root && self.refusal().is_none() => {
+                                Some(count)
+                            }
+                            _ => {
+                                let _ = self.refusal();
+                                None
+                            }
+                        });
                 let fields = v.map_address_fields(|address| self.pointer(address));
                 let mapped = match count {
                     Some(count) => fields.with_replaced_typed_count(count),
@@ -7770,12 +7770,7 @@ impl<'a> TermRewrite<'a> {
                         collect_machine_operand_carriers(value.operand_view(), &mut variables)
                     }
                     TypedProgramValueReplacement::Pointer(pointer) => {
-                        for address in pointer.pointers() {
-                            collect_pointer_carriers(address, &mut variables);
-                        }
-                        for count in pointer.metadata_operands() {
-                            collect_machine_operand_carriers(count, &mut variables);
-                        }
+                        collect_pointer_value_components(pointer, &mut variables);
                     }
                 }
                 if variables.exhausted() {
@@ -10531,19 +10526,56 @@ impl<'a> TermRewrite<'a> {
         Some(exact(&point, &rewritten, kind, bytes))
     }
 
-    /// The leaf steps of [`Self::bits`], shared with the shared walker's
-    /// Variable leaf: variable renaming and typed replacement, a slice
-    /// binder's count, a comparison read, the bitvector source and a
-    /// registered load. Each is one keyed lookup for the leaf. `None` leaves
-    /// the leaf to the caller; exhausted work yields a zero word, as
-    /// `bits()` does.
-    ///
-    /// Transitional, a deletion blocker for `bits()`: the result is a written
-    /// word because its producers still build words (renamed and sliced
-    /// variables, typed `Bitvector` and machine replacements, comparison read
-    /// slots, registered loads). It becomes a root when they build roots.
-    ///
-    /// The caller reserves the rewrite's source variables first.
+    /// A bound name takes precedence over a substitution. A count is a
+    /// use of its slice binder, so renaming follows the binder and an
+    /// actual slice supplies its own count producer.
+    fn bound_word(&mut self, variable: Variable) -> Option<TypedProgramValueReplacement> {
+        use TypedProgramValueReplacement as Replacement;
+        if let Some(mapped) = self.scope.program_values.get(&variable) {
+            return Some(Replacement::Variable(*mapped));
+        }
+        let values = self
+            .typed_variables
+            .as_ref()
+            .map(|values| &values.program_values);
+        if let Some(value) = values.and_then(|values| values.get(&variable))
+            && !matches!(value, Replacement::Pointer(_))
+        {
+            self.changed = true;
+            return Some(value.clone());
+        }
+        let slice = variable.counted_slice()?;
+        if let Some(mapped) = self.scope.program_values.get(&slice) {
+            return Some(Replacement::Variable(mapped.element_count()));
+        }
+        let Replacement::Pointer(pointer) = values?.get(&slice)? else {
+            return None;
+        };
+        let count = pointer.element_count()?;
+        self.changed = true;
+        Some(Replacement::Root(count.clone()))
+    }
+
+    /// Rewrite only the registered address. Substituting a binder can
+    /// expose a known cell in the load's own state. An untouched name
+    /// keeps its declaration unless comparison selected the read.
+    fn resolved_word(
+        &mut self,
+        variable: Variable,
+    ) -> Option<(Variable, Option<StoredMachineTerm>)> {
+        if !self.resolve_registered_loads || !crate::kernel::is_load_variable(&variable) {
+            return None;
+        }
+        let rewritten = self.rewrite_registered_load(variable)?;
+        let value = if rewritten != variable {
+            materialized_registered_load_value(rewritten)
+        } else {
+            None
+        };
+        Some((rewritten, value))
+    }
+
+    // TODO(M5-delete): only the remaining written walker returns a word.
     fn rewrite_leaf(&mut self, v: &OldMachineTerm) -> Option<OldMachineTerm> {
         if self.checked_work_exhausted() {
             return Some(OldMachineTerm::constant(0));
@@ -10553,38 +10585,9 @@ impl<'a> TermRewrite<'a> {
             return Some(OldMachineTerm::constant(0));
         }
         if let Some(variable) = v.written_variable()
-            && let Some(mapped) = self.scope.program_values.get(variable)
+            && let Some(value) = self.bound_word(*variable)
         {
-            return Some(OldMachineTerm::var(*mapped));
-        }
-        if let Some(variable) = v.written_variable()
-            && let Some(replacements) = &self.typed_variables
-            && let Some(replacement) = replacements
-                .program_values
-                .get(variable)
-                .and_then(TypedProgramValueReplacement::written_word)
-        {
-            self.changed = true;
-            return Some(replacement);
-        }
-        // A slice binder's count goes with its binder
-        // (`design/rust-slice-values.md`, step 2b-iii-b): a renamed binder's
-        // count is the new binder's count, and a binder replaced by a slice
-        // value has that value's count. One lookup of the counted slice.
-        if let Some(variable) = v.written_variable()
-            && let Some(slice) = variable.counted_slice()
-        {
-            if let Some(mapped) = self.scope.program_values.get(&slice) {
-                return Some(OldMachineTerm::var(mapped.element_count()));
-            }
-            if let Some(replacements) = &self.typed_variables
-                && let Some(TypedProgramValueReplacement::Pointer(replacement)) =
-                    replacements.program_values.get(&slice)
-                && let Some(count) = replacement.written_element_count()
-            {
-                self.changed = true;
-                return Some(count.clone());
-            }
+            return value.written_word();
         }
         if let Some(replacement) = self.comparison_read_replacement(MachineOperandView::Old(v)) {
             self.changed = true;
@@ -10603,34 +10606,17 @@ impl<'a> TermRewrite<'a> {
                 KernelTermExport::machine(to).expect("shared machine replacement")
             }));
         }
-        if self.resolve_registered_loads
-            && let Some(variable) = v.written_variable()
-            && crate::kernel::is_load_variable(variable)
-        {
-            // Keep the load's state exact and rewrite only its selected
-            // address.  Re-materializing the registered variable would hide
-            // a binder-dependent pointer from the fold substitution, while
-            // scanning or rewriting the memory state would change an
-            // unrelated proof-state value.
-            if let Some(rewritten) = self.rewrite_registered_load(*variable) {
-                // Substituting the binder can turn a binder-dependent address
-                // into one this very state already materializes. The load
-                // is then that cell's content, and leaving a fresh load
-                // identity in its place would hide from the proof the value
-                // the store it names just wrote.
-                if rewritten != *variable
-                    && let Some(value) = materialized_registered_load_value(rewritten)
-                {
-                    self.changed = true;
-                    return Some(value);
+        if let Some(variable) = v.written_variable() {
+            if let Some((rewritten, cell)) = self.resolved_word(*variable) {
+                if let Some(value) = cell {
+                    return Some(value.old_form().clone());
                 }
-                return Some(if self.comparison_arithmetic {
-                    crate::kernel::registered_load_read_for_variable(&rewritten)
-                        .map(WrittenMachineRead::into_word)
-                        .unwrap_or(OldMachineTerm::var(rewritten))
-                } else {
-                    OldMachineTerm::var(rewritten)
-                });
+                if self.comparison_arithmetic
+                    && let Some(read) = crate::kernel::registered_load_read_for_variable(&rewritten)
+                {
+                    return Some(read.into_word());
+                }
+                return Some(OldMachineTerm::var(rewritten));
             }
             if self.checked_work_exhausted() {
                 return Some(OldMachineTerm::constant(0));

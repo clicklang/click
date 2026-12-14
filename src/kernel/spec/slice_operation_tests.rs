@@ -4,6 +4,7 @@
 //! and a count, owing nothing.
 use super::*;
 use crate::kernel::VerificationSession;
+use crate::kernel::test_terms::{uint64_var, uint64_variable_value};
 
 fn bytes() -> ProgramType {
     ProgramType::SlicePointer(SliceElement::UInt8)
@@ -65,25 +66,18 @@ fn evaluated_value(expression: &SpecExpression) -> Result<SpecValue, RuntimeErro
 #[test]
 fn a_constructed_slice_has_its_parts_as_components() {
     let _session = VerificationSession::enter();
-    let built = from_raw_parts(
-        thin(968_000),
-        ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(count(
-            968_001,
-        ))),
-    );
+    let built = from_raw_parts(thin(968_000), uint64_variable_value(968_001));
     let Ok(ProgramValue::Pointer(slice)) = evaluated(&built) else {
         panic!("a construction is a pointer value");
     };
     assert!(slice.is_wide());
     assert_eq!(slice.program_type(), bytes());
-    assert_eq!(slice.written_element_count(), Some(&count(968_001)));
+    assert_eq!(slice.element_count(), Some(&uint64_var(Variable(968_001))));
     assert_eq!(ProgramValue::Pointer(slice.as_ptr()), thin(968_000));
 
     assert_eq!(
         evaluated(&SpecExpression::SliceLength(Box::new(built.clone()))),
-        Ok(ProgramValue::UInt64(
-            crate::kernel::RetainedUInt64::from_test_word(count(968_001))
-        ))
+        Ok(uint64_variable_value(968_001))
     );
     assert_eq!(
         evaluated(&SpecExpression::SliceData(Box::new(built))),
@@ -167,18 +161,10 @@ fn a_named_slice_rebuilds_from_its_components() {
         panic!("a slice is a pointer value");
     };
     let length = evaluated(&SpecExpression::SliceLength(value(named.clone()))).unwrap();
-    assert_eq!(
-        length,
-        ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
-            slice
-                .written_element_count()
-                .expect("a wide pointer")
-                .clone()
-        ))
-    );
     let ProgramValue::UInt64(variable) = &length else {
         panic!("a named slice's count is a variable: {length:?}");
     };
+    assert_eq!(slice.element_count(), Some(variable.operand_root()));
     assert_eq!(
         crate::kernel::MachineOperandView::Shared(variable.operand_root())
             .variable()
@@ -251,17 +237,15 @@ fn slice_operations_refuse_operands_of_the_wrong_kind() {
         Err(RuntimeError::TypeMismatch)
     );
     assert_eq!(
-        evaluated(&SpecExpression::SliceData(value(ProgramValue::UInt64(
-            crate::kernel::RetainedUInt64::from_test_word(count(968_021))
+        evaluated(&SpecExpression::SliceData(value(uint64_variable_value(
+            968_021
         )))),
         Err(RuntimeError::TypeMismatch)
     );
     assert_eq!(
         evaluated(&from_raw_parts(
             named_slice(968_022),
-            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(count(
-                968_023
-            )))
+            uint64_variable_value(968_023)
         )),
         Err(RuntimeError::ThinPointerRequired {
             operation: "`slice::from_raw_parts`",
@@ -270,9 +254,7 @@ fn slice_operations_refuse_operands_of_the_wrong_kind() {
     assert_eq!(
         evaluated(&from_raw_parts(
             crate::kernel::symbolic_call_result(ProgramType::VoidPointer, Variable(968_024)),
-            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(count(
-                968_025
-            )))
+            uint64_variable_value(968_025)
         )),
         Err(RuntimeError::TypeMismatch)
     );

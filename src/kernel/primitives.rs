@@ -2683,13 +2683,14 @@ impl Pointer {
         let ProgramType::SlicePointer(element) = slice_type else {
             panic!("internal error: a slice read at the thin type `{slice_type:?}`");
         };
-        let count = KernelMemoryRead::at(point, cell).written_scalar(LoadKind::SliceCount);
-        let OldMachineTerm::MemoryLoad(_, read, _) = &count else {
-            unreachable!("a named read is a memory load");
-        };
-        let data = Address::new(read.load().slice_data_base(), AddressOffset::constant(0));
+        let read = KernelMemoryRead::at(point, cell).written_read(LoadKind::SliceCount);
+        let data = Address::new(
+            read.borrowed_identity().0.slice_data_base(),
+            AddressOffset::constant(0),
+        );
+        let count = read.producer(MachineIntegerType::UInt64);
         Self::new(data, element.thin_pointer_type())
-            .with_element_count(crate::kernel::MachineOperandView::Old(&count))
+            .with_element_count(MachineOperandView::Shared(&count))
             .with_type(slice_type)
     }
 
@@ -2893,7 +2894,7 @@ impl Pointer {
     pub(crate) fn map_pointers(
         &self,
         map: impl FnMut(&Address) -> Address,
-        count: impl FnOnce(&OldMachineTerm) -> OldMachineTerm,
+        count: impl FnOnce(&KernelTerm) -> KernelTerm,
     ) -> Self {
         self.map_address_fields(map).map_element_count(count)
     }
@@ -2933,34 +2934,26 @@ impl Pointer {
     pub(in crate::kernel) fn try_map_pointers(
         &self,
         map: impl FnMut(&Address) -> Option<Address>,
-        count: impl FnOnce(&OldMachineTerm) -> Option<OldMachineTerm>,
+        count: impl FnOnce(&KernelTerm) -> Option<KernelTerm>,
     ) -> Option<Self> {
         let result = self.try_map_address_fields(map)?;
-        Some(match self.written_element_count() {
-            Some(source) => {
-                result.with_replaced_element_count(MachineOperandView::Old(&count(source)?))
-            }
+        Some(match self.element_count() {
+            Some(source) => result.with_replaced_typed_count(count(source)?),
             None => result,
         })
     }
 
     /// The same value with its element count mapped; a thin pointer is
     /// returned unchanged without calling `count`.
-    fn map_element_count(self, count: impl FnOnce(&OldMachineTerm) -> OldMachineTerm) -> Self {
-        let Some(source) = self.written_element_count() else {
+    fn map_element_count(self, count: impl FnOnce(&KernelTerm) -> KernelTerm) -> Self {
+        let Some(source) = self.element_count() else {
             return self;
         };
         let mapped = count(source);
-        let unchanged = match (&mapped, source) {
-            (OldMachineTerm::PureApplicationCount(a), OldMachineTerm::PureApplicationCount(b)) => {
-                a.payload_id() == b.payload_id()
-            }
-            _ => &mapped == source,
-        };
-        if unchanged {
+        if &mapped == source {
             return self;
         }
-        self.with_replaced_element_count(MachineOperandView::Old(&mapped))
+        self.with_replaced_typed_count(mapped)
     }
 
     /// Wide pointer metadata as the selected machine operand, retaining an application's arguments.
@@ -2982,7 +2975,7 @@ impl Pointer {
     pub(in crate::kernel) fn map_addresses(
         &self,
         map: impl FnMut(&Address) -> Address,
-        count: impl FnOnce(&OldMachineTerm) -> OldMachineTerm,
+        count: impl FnOnce(&KernelTerm) -> KernelTerm,
     ) -> Self {
         self.map_addresses_only(map).map_element_count(count)
     }

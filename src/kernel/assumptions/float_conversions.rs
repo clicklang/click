@@ -238,8 +238,8 @@ pub(super) fn collect_load_keys(root: &KernelTerm, keys: &mut BTreeSet<(AddressB
                 for pointer in value.pointers() {
                     collect_pointer_offset_memory_load_keys(&pointer.offset, keys);
                 }
-                if let Some(PointerMetadata::ElementCount(word)) = value.metadata() {
-                    collect_bitvector_memory_load_keys(word, keys);
+                if let Some(PointerMetadata::ElementCount(count)) = value.metadata() {
+                    collect_predicate_operand_load_keys(count, keys);
                 }
             }
             KernelTermNode::PointerTermEqual { .. }
@@ -306,7 +306,10 @@ pub(super) fn collect_load_keys(root: &KernelTerm, keys: &mut BTreeSet<(AddressB
     }
 }
 
-fn collect_predicate_operand_load_keys(root: &KernelTerm, keys: &mut BTreeSet<(AddressBase, u64)>) {
+pub(super) fn collect_predicate_operand_load_keys(
+    root: &KernelTerm,
+    keys: &mut BTreeSet<(AddressBase, u64)>,
+) {
     enum Item<'a> {
         Root(&'a KernelTerm),
         Slot(&'a WrittenWordSlot),

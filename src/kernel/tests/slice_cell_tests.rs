@@ -10,7 +10,7 @@ use crate::kernel::VerificationSession;
 use crate::kernel::test_terms::*;
 
 fn count(id: u64) -> KernelTerm {
-    int32_var(Variable(id))
+    uint64_var(Variable(id))
 }
 
 fn wide(pointer: u64, length: u64) -> Pointer {
@@ -132,7 +132,7 @@ fn a_store_into_a_slice_cell_ends_it() {
                 961_023,
             ))),
         ),
-        (4, int32_value(count(961_024))),
+        (4, int32_value(int32_var(Variable(961_024)))),
     ] {
         let memory = store(
             store(SymbolicMemory::new(), 0, ProgramValue::Pointer(s.clone())),
@@ -231,19 +231,21 @@ fn a_read_of_an_unknown_slice_cell_names_its_parts() {
         panic!("a slice read's data pointer is its own read: {read:?}");
     };
     assert_eq!(load.cell(), &cell(0));
-    assert!(matches!(
-        read.written_element_count(),
-        Some(OldMachineTerm::MemoryLoad(_, count, LoadKind::SliceCount)) if count.load() == load
-    ));
+    let count = read.element_count().expect("a slice has a count");
+    assert_eq!(
+        count.slice_count_read().map(|read| read.identity()),
+        Some((load.clone(), LoadKind::SliceCount))
+    );
     let shared = crate::kernel::intern_memory(memory);
     assert_ne!(*read.address(), Address::loaded_value(&shared, &cell(0)));
     for offset in [0, 8] {
-        let word = OldMachineTerm::read_named(
+        let word = machine_read(
+            MachineIntegerType::UInt64,
             ProgramPoint::unplaced(&shared),
             cell(offset),
             LoadKind::Bits64,
         );
-        assert_ne!(read.written_element_count(), Some(&word));
+        assert_ne!(count, &word);
     }
     // The slice type is kept; `str` and `[u8]` reads are reads of one load.
     let text = loaded_slice(&logical_load(
@@ -289,7 +291,10 @@ fn a_store_into_a_slice_cell_ends_its_read_over_write() {
             None
         );
         assert_eq!(
-            crate::kernel::eval::read_over_write_value(read.written_element_count().unwrap()),
+            crate::kernel::eval::with_read_over_write_operand(
+                crate::kernel::MachineOperandView::Shared(read.element_count().unwrap()),
+                |_| Some(()),
+            ),
             None
         );
     }
@@ -316,7 +321,10 @@ fn slice_and_thin_reads_of_one_cell_stay_apart() {
         None
     );
     assert_eq!(
-        crate::kernel::eval::read_over_write_value(read.written_element_count().unwrap()),
+        crate::kernel::eval::with_read_over_write_operand(
+            crate::kernel::MachineOperandView::Shared(read.element_count().unwrap()),
+            |_| Some(()),
+        ),
         None
     );
 }

@@ -7,7 +7,6 @@ mod written;
 pub(crate) use rewrite::{PointerRewrite, PointerRewriteError};
 use std::sync::{Mutex, OnceLock};
 pub(in crate::kernel) use written::ArrayObject;
-use written::MachineComponent;
 pub(in crate::kernel) use written::PointerMetadata;
 pub use written::{Pointer, SubobjectBounds};
 
@@ -16,22 +15,19 @@ pub use written::{Pointer, SubobjectBounds};
 #[derive(Clone, Debug)]
 pub(crate) struct KernelSubobjectBounds {
     pub(crate) start: SharedAddress,
-    width: MachineComponent,
+    width: KernelTerm,
 }
 impl KernelSubobjectBounds {
     pub(crate) fn new(start: SharedAddress, width: KernelTerm) -> Self {
-        Self {
-            start,
-            width: MachineComponent::kernel(MachineIntegerType::Int32, width),
-        }
+        Self { start, width }
     }
     /// Keep the exact supplied width available to certificate syntax matching.
     pub(crate) fn written_width(&self) -> MachineOperandView<'_> {
-        self.width.written_operand()
+        MachineOperandView::Shared(&self.width)
     }
     /// The width term. A written width is imported when first read.
     pub(crate) fn width(&self) -> &KernelTerm {
-        self.width.kernel_term()
+        &self.width
     }
 }
 #[derive(Clone, Debug, Default)]
@@ -116,7 +112,7 @@ impl KernelArrayObject {
 #[derive(Clone, Debug)]
 pub(crate) enum KernelPointerMetadata {
     /// The element count, a `UInt64` (`usize`) term.
-    ElementCount(MachineComponent),
+    ElementCount(KernelTerm),
 }
 impl KernelPointerMetadata {
     pub(crate) fn element_count(term: KernelTerm) -> Self {
@@ -125,18 +121,18 @@ impl KernelPointerMetadata {
             &KernelType::Program(ProgramType::UInt64),
             "a wide pointer's element count is a usize term"
         );
-        Self::ElementCount(MachineComponent::kernel(MachineIntegerType::UInt64, term))
+        Self::ElementCount(term)
     }
     /// The element count term. Every metadata kind today is a count.
     pub(crate) fn count(&self) -> &KernelTerm {
         match self {
-            Self::ElementCount(count) => count.kernel_term(),
+            Self::ElementCount(count) => count,
         }
     }
     /// Exact payload equality: retained children by identity.
     fn same_payload(&self, other: &Self) -> bool {
         match (self, other) {
-            (Self::ElementCount(a), Self::ElementCount(b)) => a.kernel_term() == b.kernel_term(),
+            (Self::ElementCount(a), Self::ElementCount(b)) => a == b,
         }
     }
 }
@@ -896,6 +892,13 @@ mod tests {
     fn count(id: u64) -> OldMachineTerm {
         OldMachineTerm::var(Variable(id))
     }
+    /// The root a pointer holds for the count [`count`] writes.
+    fn count_root(id: u64) -> KernelTerm {
+        KernelTerm::retained_machine_operand(
+            MachineIntegerType::UInt64,
+            MachineOperandView::Old(&count(id)),
+        )
+    }
     fn hash_of(value: &impl Hash) -> u64 {
         let mut state = std::collections::hash_map::DefaultHasher::new();
         value.hash(&mut state);
@@ -949,7 +952,12 @@ mod tests {
         assert_ne!(hash_of(&a), hash_of(&thin));
         assert_ne!(hash_of(&a), hash_of(&b));
         assert_eq!(thin.cmp(&a), std::cmp::Ordering::Less);
-        assert_eq!(a.cmp(&b), count(1000102).cmp(&count(1000103)));
+        assert_eq!(
+            a.cmp(&b),
+            count_root(1000102)
+                .scalar_storage_key()
+                .cmp(&count_root(1000103).scalar_storage_key())
+        );
         // The provenance is unchanged; only the metadata tells them apart.
         assert!(a.same_provenance_as(&b) && !a.same_metadata_as(&b));
         assert!(format!("{a:?}").contains("metadata"));
@@ -996,6 +1004,37 @@ mod tests {
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
+    #[test]
+    fn count_read_identity_keeps_the_selected_spelling_out_of_logical_keys() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let point = crate::kernel::ExecutionState::new()
+            .begin_function_entry_memory()
+            .program_point();
+        let address = Address::symbolic(Variable(1000105));
+        let thin = element_source();
+        let [exact, indexed] = [
+            point.clone().for_exact_read(),
+            point.for_indexed_cell_read(),
+        ]
+        .map(|site| {
+            let count = crate::kernel::test_terms::machine_read(
+                MachineIntegerType::UInt64,
+                site,
+                address.clone(),
+                crate::kernel::LoadKind::Bits64,
+            );
+            thin.clone()
+                .with_element_count(MachineOperandView::Shared(&count))
+        });
+        let exports = KernelTermExport::machine_export_count();
+        assert_ne!(exact.element_count(), indexed.element_count());
+        assert!(!exact.same_written_slice_components(&indexed));
+        assert_eq!(exact, indexed);
+        assert_eq!(exact.cmp(&indexed), std::cmp::Ordering::Equal);
+        assert_eq!(hash_of(&exact), hash_of(&indexed));
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
     /// `s.as_ptr()` and `s.len()` are components of the value: read from it
     /// without any fact, and the thin part is the pointer it was built from.
     #[test]
@@ -1015,7 +1054,7 @@ mod tests {
         );
         assert_eq!(
             wide.metadata(),
-            Some(PointerMetadata::ElementCount(&count(1000104)))
+            Some(PointerMetadata::ElementCount(&count_root(1000104)))
         );
         assert_eq!(wide.as_ptr(), thin);
         assert_eq!(wide.address(), thin.address());
@@ -1052,16 +1091,9 @@ mod tests {
     fn a_variable_count_is_retained_as_its_kernel_root() {
         let variable = Variable(1_000_108);
         let wide = element_source().with_element_count_variable(variable);
-        let Some(MachineOperandView::Shared(root)) = wide.shared().selected_element_count_operand()
-        else {
-            panic!("a variable count is retained as a kernel root");
-        };
         assert_eq!(
-            root,
-            &KernelTerm::retained_machine_operand(
-                MachineIntegerType::UInt64,
-                MachineOperandView::Old(&OldMachineTerm::var(variable)),
-            )
+            wide.element_count(),
+            Some(&crate::kernel::test_terms::uint64_var(variable))
         );
     }
 
@@ -1081,15 +1113,14 @@ mod tests {
         let (from, to) = (Variable(1000110), Variable(1000111));
         let wide = element_source()
             .with_element_count(crate::kernel::MachineOperandView::Old(&count(from.0)));
+        let source = count_root(from.0);
+        let replacement = count_root(to.0);
+        let mut rewrite =
+            crate::kernel::proof::term_rewrite::TermRewrite::for_bits(&source, &replacement);
         let substituted = wide.map_pointers(Address::clone, |term| {
-            crate::kernel::reasoning::substitute_bitvector_variable(
-                term,
-                from,
-                &crate::kernel::proof::term_rewrite::written_replacement_root(
-                    &OldMachineTerm::var(to),
-                ),
-            )
+            rewrite.shared_machine_operand(term).expect("a count root")
         });
+        assert_eq!(rewrite.refusal(), None);
         assert_eq!(
             substituted
                 .shared()
@@ -1115,11 +1146,8 @@ mod tests {
         // respelled by the caller's machine-term map, as the scalars beside
         // the value are (canonical reads, an address-equality rewrite), and
         // a thin pointer never calls it.
-        assert_eq!(
-            wide.map_addresses(Address::clone, OldMachineTerm::clone),
-            wide
-        );
-        let respelled = wide.map_addresses(Address::clone, |_| count(to.0));
+        assert_eq!(wide.map_addresses(Address::clone, KernelTerm::clone), wide);
+        let respelled = wide.map_addresses(Address::clone, |_| count_root(to.0));
         assert_eq!(
             respelled
                 .shared()

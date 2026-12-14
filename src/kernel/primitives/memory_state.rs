@@ -14029,8 +14029,7 @@ mod local_variable_spelling_tests {
         );
         for (a, b) in [(0, 1), (1, 0)] {
             let previous_count =
-                RetainedUInt64::from_slice_count_operand(MachineOperandView::Old(&written[a]))
-                    .expect("written application count");
+                RetainedUInt64::from_slice_count_root(&roots[a]).expect("application count");
             let prior =
                 ExecutionState::new().with_local("prior", ProgramValue::UInt64(previous_count));
             let state = prior

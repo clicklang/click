@@ -225,7 +225,7 @@ the common logical key, including under negation and addition. Keep
 `float_storage_keys_keep_the_selected_conditional_read` in both orders
 and `float_selections_visit_shared_branches_once_and_evaluate_only_the_selected_path`.
 
-`TermRewrite::float_root` walks a floating expression on a worklist.
+#6996 moved floating rewrites to the `TermRewrite::float_root` worklist.
 It rewrites the guard before scheduling the arms. Exact substitution
 preserves both arms, including equal ones. Rewriting also retains mixed
 call argument forms and reads at their selected point. Floating predicates
@@ -239,32 +239,24 @@ literal carriers and selected argument producers.
 
 ### Step 6: pointer element counts are roots
 
-Branch `claude/a-pr14` at `259e0ab6` ("Store wide pointer counts as roots"),
-on top of #6963. 2,803 targeted tests pass; the full mdtest corpus passed
-only on an earlier revision. **Merge master first**: #6967 changed the
-wide-offset and canonical paths, so expect conflicts in `memory_history.rs`
-and `kernel_term/pointers/written.rs`; keep #6967's wide-offset code.
+Wide pointers store the element count as a `KernelTerm`. The address
+and the count are separate children. `Pointer::element_count` borrows the
+root, including for a pure application. Mapping, binder substitution,
+canonicalization, framing and equality rewrite take that root directly.
+An unsupported count rewrite must refuse the step. Keep the #6967
+wide-offset spelling in the address walk.
 
-- `MachineComponent` is `{ term: KernelTerm }`; `MachineComponent::element_count(view)`
-  imports through `retained_machine_operand(UInt64, count)`, and an old
-  `PureApplicationCount` becomes `KernelTerm::application_count`.
-  `Pointer::element_count() -> Option<&KernelTerm>` replaces
-  `written_element_count`. `try_written` and `borrowed_application_count` are
-  gone from export paths.
-- The count closures of `try_map_pointers`, `map_pointers`, `map_addresses`
-  and `map_element_count` (`primitives.rs`) take and return `&KernelTerm`.
-- `PointerMetadata::ElementCount` carries `&KernelTerm` with a manual `Ord`
-  through `storage_key_order`, with a fast path for literals and variables
-  to keep the subslice-registry scaling test at work ≤ 1. Ord and Hash on
-  root-keyed metadata must match `scalar_storage_key` order, or
-  `storage_contract` and subslice scaling tests fail in confusing ways.
-- `memory_history.rs` `count_through_written` stays as an explicit
-  export/import bridge marked `TODO(M5-delete): Y`; it is replaced with
-  `canonical_root` (Fused stage) when the canonical-term callers convert
-  ([memory](#memory-history-loads-and-canonicalization)).
-- `term_rewrite.rs` ~10448 on the branch exports a count root back to a
-  word (`KernelTermExport::machine(count).ok()`, `TODO(M5-delete): A`);
-  make its consumer take the root.
+The count's storage key defines ordering and hashing. Compare atomic
+keys in place to keep unrelated subslice registry work constant. A
+Surface name must additionally select the same written count and data,
+including the selected application payload. Keep
+`count_read_identity_keeps_the_selected_spelling_out_of_logical_keys`,
+`framed_transport_carries_a_slice_application_count` and the subslice
+scaling tests.
+
+The count constructors still accept a `MachineOperandView`. Move their
+callers to supply UInt64 roots, then remove `count_root` and the separate
+typed replacement method.
 
 ### Step 7: census, consumer-arm deletion, and the engine
 

@@ -3,9 +3,9 @@
 //! `Address::symbolic(v)` and count `v.element_count()`, and closing, opening,
 //! renaming and substituting it carry `v` and its count together.
 use super::*;
-use crate::kernel::VerificationSession;
 use crate::kernel::quantifiers::{close_forall, open_quantifier, rename_quantified_variable};
 use crate::kernel::test_terms::*;
+use crate::kernel::{KernelTermExport, MachineBinaryOp, MachineOperandView, VerificationSession};
 
 fn bytes() -> ProgramType {
     ProgramType::SlicePointer(SliceElement::UInt8)
@@ -33,10 +33,7 @@ fn body_over(slice: &Pointer, other: Variable) -> Proposition {
     Proposition::And(
         Box::new(Proposition::condition_is(
             root_condition::uint64_equal(
-                old_root(
-                    MachineIntegerType::UInt64,
-                    slice.written_element_count().expect("a slice has a count"),
-                ),
+                slice.element_count().expect("a slice has a count").clone(),
                 uint64_literal(7),
             ),
             true,
@@ -121,9 +118,7 @@ fn instantiating_a_slice_binder_takes_the_value_count() {
         Address::symbolic(Variable(966_022)),
         ProgramType::UInt8Pointer,
     )
-    .with_element_count(crate::kernel::MachineOperandView::Old(&old_word(
-        &int32_var(Variable(966_023)),
-    )));
+    .with_element_count(MachineOperandView::Shared(&int32_var(Variable(966_023))));
     let instantiated =
         crate::kernel::substitute_pointer_value_in_proposition(body, *var, &value).unwrap();
     assert_eq!(instantiated, body_over(&value, other));
@@ -139,7 +134,15 @@ fn a_slice_payload_replacement_takes_the_field_count() {
     let _session = VerificationSession::enter();
     let (binder, other) = (Variable(966_030), Variable(966_031));
     let body = body_over(&named(binder), other);
-    let field = named(Variable(966_032));
+    let count = KernelTerm::machine_binary_shared(
+        MachineIntegerType::UInt64,
+        MachineBinaryOp::Add,
+        [
+            uint64_var(Variable(966_032).element_count()),
+            uint64_literal(1),
+        ],
+    );
+    let field = named(Variable(966_032)).with_replaced_typed_count(count);
     let program = std::collections::BTreeMap::from([(
         binder,
         crate::kernel::proof::term_rewrite::TypedProgramValueReplacement::Pointer(field.clone()),
@@ -148,7 +151,9 @@ fn a_slice_payload_replacement_takes_the_field_count() {
     let mut rewrite = crate::kernel::proof::term_rewrite::TermRewrite::for_typed_variables(
         &program, &integer, &algebraic,
     );
+    let exports = KernelTermExport::machine_export_count();
     let replaced = rewrite.substitute_proposition(&body);
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
     assert!(rewrite.refusal().is_none());
     assert_eq!(replaced, body_over(&field, other));
 }

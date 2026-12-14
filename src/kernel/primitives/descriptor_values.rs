@@ -1085,43 +1085,17 @@ impl RetainedUInt64 {
 
     /// The slice count is an unsigned result with its own registered load.
     /// Ordinary word admission still requires the scalar read kind.
-    pub(in crate::kernel) fn from_slice_count_operand(
-        operand: MachineOperandView<'_>,
-    ) -> Option<Self> {
-        let read = match operand {
-            MachineOperandView::Old(word) => {
-                if let Some(result) = Self::from_exact_word(word.clone()) {
-                    return Some(result);
-                }
-                WrittenMachineRead::from_word(word.clone()).ok()?
-            }
-            MachineOperandView::Shared(root) => {
-                if root.ty() != &KernelType::Program(ProgramType::UInt64) {
-                    return None;
-                }
-                if let Some(result) = Self::from_exact_root(root) {
-                    return Some(result);
-                }
-                match root.node() {
-                    KernelTermNode::ImportedScalar(input) => {
-                        let (MachineIntegerType::UInt64, read) = input.exact_machine_read()? else {
-                            return None;
-                        };
-                        read.clone()
-                    }
-                    _ => root.owned_integer_read()?.into_owned(),
-                }
-            }
-        };
-        let (point, _, kind) = read.written_read_parts();
-        if kind != LoadKind::SliceCount
-            || point.read_version_id().is_none()
-            || !read.is_registered()
-        {
+    pub(in crate::kernel) fn from_slice_count_root(root: &KernelTerm) -> Option<Self> {
+        if root.ty() != &KernelType::Program(ProgramType::UInt64) {
             return None;
         }
-        let root = KernelTerm::from_owned_machine_read(MachineIntegerType::UInt64, read.clone());
-        Some(Self(WideWordProducer::Read(root, read)))
+        if let Some(read) = root.slice_count_read() {
+            if !read.is_registered() {
+                return None;
+            }
+            return Some(Self(WideWordProducer::Read(root.clone(), read)));
+        }
+        Self::from_exact_root(root)
     }
 
     pub(crate) fn operator_binary(
@@ -1853,10 +1827,9 @@ mod tests {
             .for_exact_read();
         let address = Address::symbolic(Variable(997_581));
         let read = WrittenMachineRead::named(point, Box::new(address), LoadKind::SliceCount);
-        let count = RetainedUInt64::from_slice_count_operand(MachineOperandView::Old(
-            &read.clone().into_word(),
-        ))
-        .unwrap();
+        let root = KernelTerm::from_owned_machine_read(MachineIntegerType::UInt64, read.clone());
+        let count = RetainedUInt64::from_slice_count_root(&root).unwrap();
+        assert_eq!(count.operand_root(), &root);
         assert_eq!(count.written_read().unwrap().identity(), read.identity());
         assert!(RetainedUInt64::from_read(read).is_err());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
