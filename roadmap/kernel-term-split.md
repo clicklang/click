@@ -28,6 +28,8 @@ Metric: `git grep -c OldMachineTerm <revision> -- src`, summed.
 | 2026-12-14 after #7030 (`20dbe1d5f6`) | 8,442 | 460 |
 | 2026-12-14, #7043 (`dddba3dcde`) | 7,994 | 457 |
 | 2026-12-14, #7045 (`4be3b187e8`) | 7,887 | 457 |
+| 2026-12-14, #7049 (`e15afc645c`) | 7,567 | 454 |
+| 2026-12-14, #7050 (`78ef444989`) | 7,342 | 451 |
 
 Other counters on `3a8b47f934`: 313 `TODO(M5-delete)` markers;
 `collect_bitvector_carriers` 36 references; `TermRewrite::bits` at
@@ -359,10 +361,16 @@ replacement's own declared carrier. See
 `exact_rewrite_of_a_call_guard_matches_its_whole_word_before_arguments` and
 `a_recovered_literal_widening_reads_its_replacement_at_its_own_type`.
 
-The canonicalization of equality operands and pointer-read congruence still
-have written inputs. The `collect_stored_program_carriers` bridge from
-#6930 also has live rootless inputs. Keep it until stored program values
-always carry roots.
+#7049 moved equality operand canonicalization and pointer-read congruence
+onto the selected roots. Keep the point, access width and rewrite scope
+of each read. #7050 moved the equality rewrite fixtures onto these inputs.
+The signed and unsigned cases in
+`newly_closed_word32_arithmetic_uses_the_signedness_of_the_operator`
+pin the results of closed arithmetic. Use the word comparison builder
+for unsigned 32-bit bounds so the literal keeps its normalized spelling.
+
+The `collect_stored_program_carriers` bridge from #6930 still has live
+rootless inputs. Keep it until stored program values always carry roots.
 
 ### Machine integers and stored values
 
@@ -408,30 +416,26 @@ Files: `memory_history.rs` (180), `memory_history/**` (66),
 
 1. **Delete the written canonicalization** (`canonical_term`,
    `canonicalize_atomic_loads`, `canonicalize_atomic_loads_deep`). The root
-   equivalents are `canonicalize_root_at_stage(root, RootStage::{Structural,
-   Selection, Fused}, canonical_stage_read)` and its wrappers
-   `structural_root`, `canonical_root`, `select_stored_integer_expression`
-   (memory_history.rs ~5841) and `compatibility_root`. Where an `Old` arm
-   sits beside a `Shared` arm, import once with
-   `KernelTermImport::default().machine(format, &word)` and take the root
-   path. Production callers (`git grep -n -E "canonical_term\(|canonicalize_atomic_loads(_deep)?\(" -- src`):
-   - `memory_history.rs` 30, `eval/memory_loads.rs` 10,
-     `assumptions/memory_reasoning.rs` 1;
-   - `equality_rewrite/shared.rs` 7, `proposition_reasoning.rs` 6,
-     `condition_reasoning/overflow_intervals.rs` 6, `assumptions.rs` 5
-     (~929, ~975/978, ~1223 `equality_graph_term_key`, ~12169),
-     `checked_scalar_facts.rs` 4, `checked_order_bounds.rs` 2,
-     `condition_reasoning/bounds.rs` 2, `search/proposition_search.rs` 2,
-     `term_rewrite/common_boolean.rs` 2, `signed_arithmetic/atom_keys.rs` 2,
-     `api/contract_certification.rs` 2 (~3151, byte count),
-     `surface/proof/proof_object/step_application.rs` 2;
-   - one each in `substitution.rs`, `signed_arithmetic.rs`,
-     `fact_reasoning/computation.rs`, `equality_rewrite.rs`,
-     `kernel_term/addresses.rs`, `functions.rs`, `equality_graph.rs`,
-     `condition_reasoning/order_paths.rs`, `condition_reasoning/memory_conditions.rs`
-     (~372), and `decision.rs` `wide_loads_have_same_canonical_value`.
-   Then delete the functions and the tests that only pin them
-   (memory_history.rs tests at ~8667, ~9637, ~11114, ~11135 are marked).
+   walk now handles structural, selection and fused stages directly.
+   `compatibility_root` and the written predicate rebuild are gone.
+   Use `structural_root` for read-over-write, `select_stored_integer_expression`
+   for read selection alone and `canonical_root` for both. For an operand
+   view, `eval::canonical_machine_operand` takes the format at the boundary.
+   Keep `numeric_canonicalization_keeps_float_guard_stages_and_conversion_widths`
+   and `canonical_predicate_read_keeps_the_held_word_cold`.
+
+   Track callers with `git grep -n -E "canonical_term|canonicalize_atomic_loads|select_(graph_)?scalar_reads" -- src`.
+   Include references passed to `map`. Remaining groups after #7050 include
+
+   - offset indices, store equations, range bounds and composite witnesses,
+   - condition keys, intervals, resolved loads and difference graph queries,
+   - equality graph inputs and scalar evidence,
+   - structural comparisons in certification and search, signed arithmetic,
+     Boolean pointer rewrites and load-variable substitution.
+
+   Delete tests that only pin the retired written walks with those walks.
+   Keep fixed expectations for typed results, including the identity of
+   unresolved reads and the spelling of their declared producers.
 2. Remaining `memory_history.rs` production code: `transport_framed_atomic_bitvector`
    and `normalize_exact_memory_loads_in_bitvector` (blocked on step 6 and the
    `map_leaf` callers); `collect_bitvector_read_points` (blocked on root

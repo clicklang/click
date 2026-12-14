@@ -150,8 +150,18 @@ impl KernelTerm {
                 source,
                 destination,
                 operand,
-            } => Self::numeric_conversion_folded(*source, *destination, mapped(operand))
-                .expect("preserved conversion signature"),
+            } => {
+                let result =
+                    Self::numeric_conversion_folded(*source, *destination, mapped(operand))
+                        .expect("preserved conversion signature");
+                if let KernelType::Program(ty) = self.ty()
+                    && let Some(carrier) = MachineIntegerType::from_program_type(*ty)
+                {
+                    result.with_machine_observation_type(carrier)
+                } else {
+                    result
+                }
+            }
             KernelTermNode::FloatNegate { operand } => {
                 FloatOperandView::Shared(&mapped(operand)).evaluated_negate()
             }

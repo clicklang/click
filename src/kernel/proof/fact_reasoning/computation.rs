@@ -1393,7 +1393,6 @@ pub(super) fn canonical_affine_atom_key(
                     ScalarStorageKey::from_atom(ScalarAtom::Read(load, kind))
                 }
                 CanonicalReadValue::RetainedOperand(operand) => operand.storage_key().clone(),
-                CanonicalReadValue::Written(word) => ScalarStorageKey::native(&word),
             });
         }
     }
