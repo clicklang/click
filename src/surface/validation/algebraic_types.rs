@@ -1177,13 +1177,15 @@ pub(super) fn validate_algebraic_type_uses(
                     )
                 })
                 .collect();
-            validate_generic_proposition_types(
+            GenericValidator {
+                click_functions,
+                definitions: &definitions,
+                context: &format!("predicate `{}`", definition.name()),
+            }
+            .proposition(
                 definition.body(),
                 &mut ScopedTypes::new(click_variables),
-                click_functions,
                 &predicate_types,
-                &definitions,
-                &format!("predicate `{}`", definition.name()),
             )?;
         }
     }
@@ -1240,13 +1242,15 @@ pub(super) fn validate_algebraic_type_uses(
                 )).with_kind(ClickErrorKind::Type));
                     }
                     if definition.return_type() != &ClickType::Proposition {
-                        require_scalar_return_value(
+                        GenericValidator {
+                            click_functions,
+                            definitions: &definitions,
+                            context: &format!("function `{}`", definition.name()),
+                        }
+                        .return_value(
                             body,
                             definition.return_type(),
                             &mut ScopedTypes::new(click_variables),
-                            click_functions,
-                            &definitions,
-                            &format!("function `{}`", definition.name()),
                         )?;
                     }
                 }
@@ -1328,13 +1332,12 @@ pub(super) fn validate_algebraic_type_uses(
                             )
                         })
                         .collect();
-                    let actual = infer_generic_expression_type(
-                        body,
-                        &mut ScopedTypes::new(click_variables),
+                    let actual = GenericValidator {
                         click_functions,
-                        &definitions,
-                        &format!("function `{}`", definition.name()),
-                    )?;
+                        definitions: &definitions,
+                        context: &format!("function `{}`", definition.name()),
+                    }
+                    .expression(body, &mut ScopedTypes::new(click_variables))?;
                     if let Some(actual) = actual
                         && !generic_click_types_compatible(&actual, definition.return_type())
                     {
@@ -1402,13 +1405,15 @@ pub(super) fn validate_algebraic_type_uses(
                     }
                     .proposition(requirement, &mut variables)?;
                     if !theorem.type_parameters().is_empty() {
-                        validate_generic_proposition_types(
+                        GenericValidator {
+                            click_functions,
+                            definitions: &definitions,
+                            context: &format!("theorem `{}` requirement", theorem.name()),
+                        }
+                        .proposition(
                             requirement,
                             &mut click_variables,
-                            click_functions,
                             &predicate_types,
-                            &definitions,
-                            &format!("theorem `{}` requirement", theorem.name()),
                         )?;
                     }
                 }
@@ -1422,13 +1427,15 @@ pub(super) fn validate_algebraic_type_uses(
                         }
                         .proposition(proposition, &mut variables)?;
                         if !theorem.type_parameters().is_empty() {
-                            validate_generic_proposition_types(
+                            GenericValidator {
+                                click_functions,
+                                definitions: &definitions,
+                                context: &format!("theorem `{}` ensure", theorem.name()),
+                            }
+                            .proposition(
                                 proposition,
                                 &mut click_variables,
-                                click_functions,
                                 &predicate_types,
-                                &definitions,
-                                &format!("theorem `{}` ensure", theorem.name()),
                             )?;
                         }
                     }
@@ -2969,859 +2976,666 @@ impl ScopedTypes {
     }
 }
 
-/// Keep algebraic match bindings available to condition checking. The
-/// ordinary checker still checks C comparisons and their carrier rules.
-fn validate_scalar_return_condition(
-    condition: &SyntaxProposition,
-    types: &mut ScopedTypes,
-    click_functions: &BinderMap<ClickFunctionType>,
-    definitions: &BTreeMap<&str, &AlgebraicTypeDefinition>,
-    context: &str,
-) -> Result<(), ClickError> {
-    let mut pending = vec![condition];
-    while let Some(condition) = pending.pop() {
-        crate::instrumentation::record_deterministic_work(1);
-        match condition {
-            SyntaxProposition::And(left, right)
-            | SyntaxProposition::Or(left, right)
-            | SyntaxProposition::Implies(left, right) => {
-                pending.push(right);
-                pending.push(left);
-            }
-            SyntaxProposition::Not(body) => pending.push(body),
-            SyntaxProposition::Comparison { left, right, .. } => {
-                let mut algebraic = false;
-                for operand in [left, right] {
-                    // Arithmetic and sequence syntax cannot produce an
-                    // algebraic value. Leave those carrier checks to the
-                    // ordinary validator, including sequence comparisons.
-                    if !matches!(
-                        operand,
-                        SyntaxTerm::Binding(_)
-                            | SyntaxTerm::ProgramBinding(_)
-                            | SyntaxTerm::AlgebraicVariable { .. }
-                            | SyntaxTerm::AlgebraicConstructor { .. }
-                            | SyntaxTerm::Call { .. }
-                            | SyntaxTerm::AlgebraicMatch { .. }
-                            | SyntaxTerm::If { .. }
-                            | SyntaxTerm::Let { .. }
-                            | SyntaxTerm::Apply { .. }
-                            | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(_))
-                    ) {
-                        continue;
-                    }
-                    algebraic |= matches!(
-                        infer_generic_expression_type(
-                            operand,
-                            types,
-                            click_functions,
-                            definitions,
-                            context
-                        )?,
-                        Some(ClickType::Algebraic(_) | ClickType::Parameter(_))
-                    );
-                }
-                if algebraic {
-                    validate_generic_proposition_types(
-                        condition,
-                        types,
-                        click_functions,
-                        &BTreeMap::new(),
-                        definitions,
-                        context,
-                    )?;
-                } else {
-                    validate_theorem_proposition_expression_types(
-                        condition,
-                        &types.program_value_types,
-                        &types.integers,
-                        click_functions,
-                        context,
-                    )?;
-                }
-            }
-            _ => validate_theorem_proposition_expression_types(
-                condition,
-                &types.program_value_types,
-                &types.integers,
-                click_functions,
-                context,
-            )?,
-        }
-    }
-    Ok(())
+struct GenericValidator<'a> {
+    click_functions: &'a BinderMap<ClickFunctionType>,
+    definitions: &'a BTreeMap<&'a str, &'a AlgebraicTypeDefinition>,
+    context: &'a str,
 }
 
-/// Check every return leaf against the declared scalar result type. Expected
-/// types flow through branches so null and Integer numerals stay contextual.
-/// Bool retains its strict rule, rather than accepting an implicit truth test.
-fn require_scalar_return_value(
-    mut expression: &SyntaxTerm,
-    expected: &ClickType,
-    types: &mut ScopedTypes,
-    click_functions: &BinderMap<ClickFunctionType>,
-    definitions: &BTreeMap<&str, &AlgebraicTypeDefinition>,
-    context: &str,
-) -> Result<(), ClickError> {
-    let scope = types.scope();
-    let checked = (|| {
-        while let SyntaxTerm::Let {
-            name,
-            click_type,
-            value,
-            body,
-        } = expression
-        {
+impl GenericValidator<'_> {
+    /// Keep algebraic match bindings available to condition checking. The
+    /// ordinary checker still checks C comparisons and their carrier rules.
+    fn return_condition(
+        &self,
+        condition: &SyntaxProposition,
+        types: &mut ScopedTypes,
+    ) -> Result<(), ClickError> {
+        let context = self.context;
+        let mut pending = vec![condition];
+        while let Some(condition) = pending.pop() {
             crate::instrumentation::record_deterministic_work(1);
-            let inferred = infer_scoped_spec_value_type(
-                value,
-                &types.program_value_types,
-                &types.integers,
-                click_functions,
-                context,
-                click_type == &Some(ClickType::Integer),
-            )?;
-            if matches!(inferred, SpecValueType::Function(_)) {
-                let reduced = crate::surface::lowering::substitute_contract_expression(
-                    body,
-                    &BTreeMap::from([(name.clone(), value.as_ref().clone())]),
-                )
-                .map_err(ClickError::new)?;
-                return require_scalar_return_value(
-                    &reduced,
-                    expected,
-                    types,
-                    click_functions,
-                    definitions,
-                    context,
-                );
-            }
-            let value_type = match inferred {
-                SpecValueType::Scalar(Some(ty)) => Some(ClickType::Program(ty)),
-                SpecValueType::Integer => Some(ClickType::Integer),
-                SpecValueType::Algebraic(application) => Some(ClickType::Algebraic(application)),
-                _ => infer_generic_expression_type(
-                    value,
-                    types,
-                    click_functions,
-                    definitions,
-                    context,
-                )?,
-            };
-            if let Some(declared) = click_type {
-                let null = declared.interface_type().is_some_and(|ty| {
-                    crate::surface::lowering::argument_is_null_pointer_constant(value, ty)
-                });
-                let compatible = value_type.as_ref().is_some_and(|actual| {
-                    generic_click_types_compatible(actual, declared)
-                        && (declared != &ClickType::Program(InterfaceType::Bool)
-                            || actual == declared)
-                });
-                if !null && !compatible {
-                    return Err(ClickError::new(format!(
-                        "let binding `{name}` expects {}, got {} in {context}",
-                        describe_click_type(declared),
-                        value_type
-                            .as_ref()
-                            .map(describe_click_type)
-                            .unwrap_or_else(|| "an unknown type".to_string())
-                    )));
+            match condition {
+                SyntaxProposition::And(left, right)
+                | SyntaxProposition::Or(left, right)
+                | SyntaxProposition::Implies(left, right) => {
+                    pending.push(right);
+                    pending.push(left);
                 }
-            }
-            types.bind(name, click_type.clone().or(value_type));
-            expression = body;
-        }
-        require_scalar_return_leaf(
-            expression,
-            expected,
-            types,
-            click_functions,
-            definitions,
-            context,
-        )
-    })();
-    types.end(scope);
-    checked
-}
-
-fn require_scalar_return_leaf(
-    expression: &SyntaxTerm,
-    expected: &ClickType,
-    types: &mut ScopedTypes,
-    click_functions: &BinderMap<ClickFunctionType>,
-    definitions: &BTreeMap<&str, &AlgebraicTypeDefinition>,
-    context: &str,
-) -> Result<(), ClickError> {
-    crate::instrumentation::record_deterministic_work(1);
-    match expression {
-        SyntaxTerm::If {
-            condition,
-            then_branch,
-            else_branch,
-        } => {
-            validate_scalar_return_condition(
-                condition,
-                types,
-                click_functions,
-                definitions,
-                context,
-            )?;
-            require_scalar_return_value(
-                then_branch,
-                expected,
-                types,
-                click_functions,
-                definitions,
-                context,
-            )?;
-            require_scalar_return_value(
-                else_branch,
-                expected,
-                types,
-                click_functions,
-                definitions,
-                context,
-            )
-        }
-        SyntaxTerm::AlgebraicMatch { scrutinee, arms } => {
-            let scrutinee_type = infer_generic_expression_type(
-                scrutinee,
-                types,
-                click_functions,
-                definitions,
-                context,
-            )?;
-            for arm in arms {
-                let fields = match &scrutinee_type {
-                    Some(ClickType::Algebraic(application)) => definitions
-                        .get(application.name.as_str())
-                        .and_then(|definition| {
-                            let variant = definition
-                                .variants()
-                                .iter()
-                                .find(|variant| variant.name() == arm.variant)?;
-                            Some((*definition, application, variant.fields()))
-                        }),
-                    _ => None,
-                };
-                let scope = types.scope();
-                let mut algebraic_bindings = BTreeMap::new();
-                for (index, binding) in arm.bindings.iter().enumerate() {
-                    let value = fields
-                        .and_then(|(definition, application, fields)| {
-                            Some((definition, application, fields.get(index)?))
-                        })
-                        .map(|(definition, application, field)| {
-                            instantiate_field_type(definition, application, field)
-                        })
-                        .transpose()?;
-                    if let Some(ClickType::Algebraic(algebraic_type)) = &value {
-                        algebraic_bindings.insert(
-                            binding.clone(),
-                            SyntaxTerm::AlgebraicVariable {
-                                name: binding.clone(),
-                                algebraic_type: algebraic_type.clone(),
-                                binder_index: index,
-                            },
+                SyntaxProposition::Not(body) => pending.push(body),
+                SyntaxProposition::Comparison { left, right, .. } => {
+                    let mut algebraic = false;
+                    for operand in [left, right] {
+                        // Arithmetic and sequence syntax cannot produce an
+                        // algebraic value. Leave those carrier checks to the
+                        // ordinary validator, including sequence comparisons.
+                        if !matches!(
+                            operand,
+                            SyntaxTerm::Binding(_)
+                                | SyntaxTerm::ProgramBinding(_)
+                                | SyntaxTerm::AlgebraicVariable { .. }
+                                | SyntaxTerm::AlgebraicConstructor { .. }
+                                | SyntaxTerm::Call { .. }
+                                | SyntaxTerm::AlgebraicMatch { .. }
+                                | SyntaxTerm::If { .. }
+                                | SyntaxTerm::Let { .. }
+                                | SyntaxTerm::Apply { .. }
+                                | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(_))
+                        ) {
+                            continue;
+                        }
+                        algebraic |= matches!(
+                            self.expression(operand, types)?,
+                            Some(ClickType::Algebraic(_) | ClickType::Parameter(_))
                         );
                     }
-                    types.bind(binding, value);
+                    if algebraic {
+                        self.proposition(condition, types, &BTreeMap::new())?;
+                    } else {
+                        validate_theorem_proposition_expression_types(
+                            condition,
+                            &types.program_value_types,
+                            &types.integers,
+                            self.click_functions,
+                            context,
+                        )?;
+                    }
                 }
-                // The scalar condition checker has only C carriers. Keep
-                // constructor-bound algebraic values typed in the selected arm,
-                // as the algebraic validation pass does.
-                let arm_body = if algebraic_bindings.is_empty() {
-                    std::borrow::Cow::Borrowed(&arm.body)
-                } else {
-                    std::borrow::Cow::Owned(
-                        substitute_contract_expression(&arm.body, &algebraic_bindings)
-                            .map_err(ClickError::new)?,
-                    )
-                };
-                let checked = require_scalar_return_value(
-                    &arm_body,
-                    expected,
-                    types,
-                    click_functions,
-                    definitions,
+                _ => validate_theorem_proposition_expression_types(
+                    condition,
+                    &types.program_value_types,
+                    &types.integers,
+                    self.click_functions,
                     context,
-                );
+                )?,
+            }
+        }
+        Ok(())
+    }
+
+    /// Check every return leaf against the declared scalar result type. Expected
+    /// types flow through branches so null and Integer numerals stay contextual.
+    /// Bool retains its strict rule, rather than accepting an implicit truth test.
+    fn return_value(
+        &self,
+        mut expression: &SyntaxTerm,
+        expected: &ClickType,
+        types: &mut ScopedTypes,
+    ) -> Result<(), ClickError> {
+        let context = self.context;
+        let scope = types.scope();
+        let checked = (|| {
+            while let SyntaxTerm::Let {
+                name,
+                click_type,
+                value,
+                body,
+            } = expression
+            {
+                crate::instrumentation::record_deterministic_work(1);
+                let inferred = infer_scoped_spec_value_type(
+                    value,
+                    &types.program_value_types,
+                    &types.integers,
+                    self.click_functions,
+                    context,
+                    click_type == &Some(ClickType::Integer),
+                )?;
+                if matches!(inferred, SpecValueType::Function(_)) {
+                    let reduced = crate::surface::lowering::substitute_contract_expression(
+                        body,
+                        &BTreeMap::from([(name.clone(), value.as_ref().clone())]),
+                    )
+                    .map_err(ClickError::new)?;
+                    return self.return_value(&reduced, expected, types);
+                }
+                let value_type = match inferred {
+                    SpecValueType::Scalar(Some(ty)) => Some(ClickType::Program(ty)),
+                    SpecValueType::Integer => Some(ClickType::Integer),
+                    SpecValueType::Algebraic(application) => {
+                        Some(ClickType::Algebraic(application))
+                    }
+                    _ => self.expression(value, types)?,
+                };
+                if let Some(declared) = click_type {
+                    let null = declared.interface_type().is_some_and(|ty| {
+                        crate::surface::lowering::argument_is_null_pointer_constant(value, ty)
+                    });
+                    let compatible = value_type.as_ref().is_some_and(|actual| {
+                        generic_click_types_compatible(actual, declared)
+                            && (declared != &ClickType::Program(InterfaceType::Bool)
+                                || actual == declared)
+                    });
+                    if !null && !compatible {
+                        return Err(ClickError::new(format!(
+                            "let binding `{name}` expects {}, got {} in {context}",
+                            describe_click_type(declared),
+                            value_type
+                                .as_ref()
+                                .map(describe_click_type)
+                                .unwrap_or_else(|| "an unknown type".to_string())
+                        )));
+                    }
+                }
+                types.bind(name, click_type.clone().or(value_type));
+                expression = body;
+            }
+            self.return_leaf(expression, expected, types)
+        })();
+        types.end(scope);
+        checked
+    }
+
+    fn return_leaf(
+        &self,
+        expression: &SyntaxTerm,
+        expected: &ClickType,
+        types: &mut ScopedTypes,
+    ) -> Result<(), ClickError> {
+        let context = self.context;
+        crate::instrumentation::record_deterministic_work(1);
+        match expression {
+            SyntaxTerm::If {
+                condition,
+                then_branch,
+                else_branch,
+            } => {
+                self.return_condition(condition, types)?;
+                self.return_value(then_branch, expected, types)?;
+                self.return_value(else_branch, expected, types)
+            }
+            SyntaxTerm::AlgebraicMatch { scrutinee, arms } => {
+                let scrutinee_type = self.expression(scrutinee, types)?;
+                for arm in arms {
+                    let fields = match &scrutinee_type {
+                        Some(ClickType::Algebraic(application)) => self
+                            .definitions
+                            .get(application.name.as_str())
+                            .and_then(|definition| {
+                                let variant = definition
+                                    .variants()
+                                    .iter()
+                                    .find(|variant| variant.name() == arm.variant)?;
+                                Some((*definition, application, variant.fields()))
+                            }),
+                        _ => None,
+                    };
+                    let scope = types.scope();
+                    let mut algebraic_bindings = BTreeMap::new();
+                    for (index, binding) in arm.bindings.iter().enumerate() {
+                        let value = fields
+                            .and_then(|(definition, application, fields)| {
+                                Some((definition, application, fields.get(index)?))
+                            })
+                            .map(|(definition, application, field)| {
+                                instantiate_field_type(definition, application, field)
+                            })
+                            .transpose()?;
+                        if let Some(ClickType::Algebraic(algebraic_type)) = &value {
+                            algebraic_bindings.insert(
+                                binding.clone(),
+                                SyntaxTerm::AlgebraicVariable {
+                                    name: binding.clone(),
+                                    algebraic_type: algebraic_type.clone(),
+                                    binder_index: index,
+                                },
+                            );
+                        }
+                        types.bind(binding, value);
+                    }
+                    // The scalar condition checker has only C carriers. Keep
+                    // constructor-bound algebraic values typed in the selected arm,
+                    // as the algebraic validation pass does.
+                    let arm_body = if algebraic_bindings.is_empty() {
+                        std::borrow::Cow::Borrowed(&arm.body)
+                    } else {
+                        std::borrow::Cow::Owned(
+                            substitute_contract_expression(&arm.body, &algebraic_bindings)
+                                .map_err(ClickError::new)?,
+                        )
+                    };
+                    let checked = self.return_value(&arm_body, expected, types);
+                    types.end(scope);
+                    checked?;
+                }
+                Ok(())
+            }
+            SyntaxTerm::Add(left, right)
+            | SyntaxTerm::Subtract(left, right)
+            | SyntaxTerm::Multiply(left, right)
+                if expected == &ClickType::Integer =>
+            {
+                self.return_value(left, expected, types)?;
+                self.return_value(right, expected, types)
+            }
+            SyntaxTerm::Negate(inner) if expected == &ClickType::Integer => {
+                self.return_value(inner, expected, types)
+            }
+            SyntaxTerm::RangeFold {
+                initial,
+                accumulator,
+                item,
+                body,
+                ..
+            } => {
+                let (accumulator_type, item_type) = infer_scoped_range_fold_bindings(
+                    expression,
+                    &types.program_value_types,
+                    &types.integers,
+                    self.click_functions,
+                    context,
+                    expected == &ClickType::Integer,
+                )?;
+                self.return_value(initial, &accumulator_type, types)?;
+                let scope = types.scope();
+                types.bind(accumulator, Some(accumulator_type.clone()));
+                types.bind(item, Some(item_type));
+                let checked = self.return_value(body, &accumulator_type, types);
                 types.end(scope);
                 checked?;
+                if generic_click_types_compatible(&accumulator_type, expected)
+                    && (expected != &ClickType::Program(InterfaceType::Bool)
+                        || &accumulator_type == expected)
+                {
+                    Ok(())
+                } else {
+                    Err(ClickError::new(format!(
+                        "{context} returns {}, but its range fold has type {}",
+                        describe_click_type(expected),
+                        describe_click_type(&accumulator_type)
+                    )))
+                }
             }
-            Ok(())
-        }
-        SyntaxTerm::Add(left, right)
-        | SyntaxTerm::Subtract(left, right)
-        | SyntaxTerm::Multiply(left, right)
-            if expected == &ClickType::Integer =>
-        {
-            require_scalar_return_value(
-                left,
-                expected,
-                types,
-                click_functions,
-                definitions,
-                context,
-            )?;
-            require_scalar_return_value(
-                right,
-                expected,
-                types,
-                click_functions,
-                definitions,
-                context,
-            )
-        }
-        SyntaxTerm::Negate(inner) if expected == &ClickType::Integer => {
-            require_scalar_return_value(
-                inner,
-                expected,
-                types,
-                click_functions,
-                definitions,
-                context,
-            )
-        }
-        SyntaxTerm::RangeFold {
-            initial,
-            accumulator,
-            item,
-            body,
-            ..
-        } => {
-            let (accumulator_type, item_type) = infer_scoped_range_fold_bindings(
-                expression,
-                &types.program_value_types,
-                &types.integers,
-                click_functions,
-                context,
-                expected == &ClickType::Integer,
-            )?;
-            require_scalar_return_value(
-                initial,
-                &accumulator_type,
-                types,
-                click_functions,
-                definitions,
-                context,
-            )?;
-            let scope = types.scope();
-            types.bind(accumulator, Some(accumulator_type.clone()));
-            types.bind(item, Some(item_type));
-            let checked = require_scalar_return_value(
-                body,
-                &accumulator_type,
-                types,
-                click_functions,
-                definitions,
-                context,
-            );
-            types.end(scope);
-            checked?;
-            if generic_click_types_compatible(&accumulator_type, expected)
-                && (expected != &ClickType::Program(InterfaceType::Bool)
-                    || &accumulator_type == expected)
+            value
+                if expected.interface_type().is_some_and(|ty| {
+                    crate::surface::lowering::argument_is_null_pointer_constant(value, ty)
+                }) =>
             {
                 Ok(())
-            } else {
+            }
+            value => {
+                let actual = infer_scoped_spec_value_type(
+                    value,
+                    &types.program_value_types,
+                    &types.integers,
+                    self.click_functions,
+                    context,
+                    expected == &ClickType::Integer,
+                )?;
+                let compatible = match (&actual, expected) {
+                    (SpecValueType::Integer, ClickType::Integer) => true,
+                    (
+                        SpecValueType::Scalar(Some(actual)),
+                        ClickType::Program(InterfaceType::Bool),
+                    ) => *actual == InterfaceType::Bool,
+                    (SpecValueType::Scalar(Some(actual)), ClickType::Program(expected)) => {
+                        click_types_compatible(*actual, *expected)
+                    }
+                    _ => false,
+                };
+                if compatible {
+                    return Ok(());
+                }
+                // Arithmetic over values of a narrow result type is that type's
+                // operator (G2).
+                if narrow_arithmetic_value_type(
+                    value,
+                    expected,
+                    &format!("the body of {context}"),
+                    &mut |leaf| {
+                        infer_scoped_spec_value_type(
+                            leaf,
+                            &types.program_value_types,
+                            &types.integers,
+                            self.click_functions,
+                            context,
+                            false,
+                        )
+                    },
+                )?
+                .is_some()
+                {
+                    return Ok(());
+                }
+                // Generic applications can have a concrete instantiated result
+                // even though the C/Integer checker sees a type parameter.
+                let actual_type = if actual == SpecValueType::Scalar(None) {
+                    self.expression(value, types)?
+                } else {
+                    None
+                };
+                if let Some(actual_type) = &actual_type
+                    && generic_click_types_compatible(actual_type, expected)
+                    && (expected != &ClickType::Program(InterfaceType::Bool)
+                        || actual_type == expected)
+                {
+                    return Ok(());
+                }
+                let actual_description = actual_type
+                    .as_ref()
+                    .map(describe_click_type)
+                    .unwrap_or_else(|| describe_spec_value_type(&actual));
+                if expected == &ClickType::Program(InterfaceType::Bool) {
+                    if actual == SpecValueType::Scalar(None) {
+                        return Err(ClickError::new(format!(
+                            "{context} returns Bool, but its body can produce `{}`, whose type is not known to be Bool",
+                            crate::surface::diagnostics::describe_contract_expression(value)
+                        )));
+                    }
+                    return Err(ClickError::new(format!(
+                        "{context} returns Bool, but its body can produce `{}` of type {}; a `Bool` body's values are `true`, `false`, comparisons and other `Bool` values",
+                        crate::surface::diagnostics::describe_contract_expression(value),
+                        actual_description
+                    )));
+                }
                 Err(ClickError::new(format!(
-                    "{context} returns {}, but its range fold has type {}",
+                    "{context} returns {}, but its body can produce `{}` of type {}",
                     describe_click_type(expected),
-                    describe_click_type(&accumulator_type)
+                    crate::surface::diagnostics::describe_contract_expression(value),
+                    actual_description
                 )))
             }
         }
-        value
-            if expected.interface_type().is_some_and(|ty| {
-                crate::surface::lowering::argument_is_null_pointer_constant(value, ty)
-            }) =>
-        {
-            Ok(())
-        }
-        value => {
-            let actual = infer_scoped_spec_value_type(
-                value,
-                &types.program_value_types,
-                &types.integers,
-                click_functions,
-                context,
-                expected == &ClickType::Integer,
-            )?;
-            let compatible = match (&actual, expected) {
-                (SpecValueType::Integer, ClickType::Integer) => true,
-                (SpecValueType::Scalar(Some(actual)), ClickType::Program(InterfaceType::Bool)) => {
-                    *actual == InterfaceType::Bool
-                }
-                (SpecValueType::Scalar(Some(actual)), ClickType::Program(expected)) => {
-                    click_types_compatible(*actual, *expected)
-                }
-                _ => false,
-            };
-            if compatible {
-                return Ok(());
-            }
-            // Arithmetic over values of a narrow result type is that type's
-            // operator (G2).
-            if narrow_arithmetic_value_type(
-                value,
-                expected,
-                &format!("the body of {context}"),
-                &mut |leaf| {
-                    infer_scoped_spec_value_type(
-                        leaf,
-                        &types.program_value_types,
-                        &types.integers,
-                        click_functions,
-                        context,
-                        false,
-                    )
-                },
-            )?
-            .is_some()
-            {
-                return Ok(());
-            }
-            // Generic applications can have a concrete instantiated result
-            // even though the C/Integer checker sees a type parameter.
-            let actual_type = if actual == SpecValueType::Scalar(None) {
-                infer_generic_expression_type(value, types, click_functions, definitions, context)?
-            } else {
-                None
-            };
-            if let Some(actual_type) = &actual_type
-                && generic_click_types_compatible(actual_type, expected)
-                && (expected != &ClickType::Program(InterfaceType::Bool) || actual_type == expected)
-            {
-                return Ok(());
-            }
-            let actual_description = actual_type
-                .as_ref()
-                .map(describe_click_type)
-                .unwrap_or_else(|| describe_spec_value_type(&actual));
-            if expected == &ClickType::Program(InterfaceType::Bool) {
-                if actual == SpecValueType::Scalar(None) {
-                    return Err(ClickError::new(format!(
-                        "{context} returns Bool, but its body can produce `{}`, whose type is not known to be Bool",
-                        crate::surface::diagnostics::describe_contract_expression(value)
-                    )));
-                }
-                return Err(ClickError::new(format!(
-                    "{context} returns Bool, but its body can produce `{}` of type {}; a `Bool` body's values are `true`, `false`, comparisons and other `Bool` values",
-                    crate::surface::diagnostics::describe_contract_expression(value),
-                    actual_description
-                )));
-            }
-            Err(ClickError::new(format!(
-                "{context} returns {}, but its body can produce `{}` of type {}",
-                describe_click_type(expected),
-                crate::surface::diagnostics::describe_contract_expression(value),
-                actual_description
-            )))
-        }
-    }
-}
-
-fn infer_generic_expression_type(
-    expression: &SyntaxTerm,
-    variables: &mut ScopedTypes,
-    click_functions: &BinderMap<ClickFunctionType>,
-    definitions: &BTreeMap<&str, &AlgebraicTypeDefinition>,
-    context: &str,
-) -> Result<Option<ClickType>, ClickError> {
-    if let Some(id) = expression.generated_binder() {
-        return Ok(variables.get(&id).cloned());
     }
 
-    if let Some(reduced) = lambdas::reduce_head(expression).map_err(ClickError::new)? {
-        if let SyntaxTerm::Let { value, .. } = expression {
-            infer_generic_expression_type(value, variables, click_functions, definitions, context)?;
+    fn expression(
+        &self,
+        expression: &SyntaxTerm,
+        variables: &mut ScopedTypes,
+    ) -> Result<Option<ClickType>, ClickError> {
+        let context = self.context;
+        if let Some(id) = expression.generated_binder() {
+            return Ok(variables.get(&id).cloned());
         }
-        return infer_generic_expression_type(
-            &reduced,
-            variables,
-            click_functions,
-            definitions,
-            context,
-        );
-    }
-    if let Some(cast_type) = generics::explicit_cast_click_type(expression) {
-        return Ok(Some(cast_type));
-    }
-    match expression {
-        SyntaxTerm::IntegerContext(_) => Ok(Some(ClickType::Integer)),
 
-        SyntaxTerm::Proposition(_) => {
-            infer_scoped_spec_value_type(
-                expression,
-                &variables.program_value_types,
-                &variables.integers,
-                click_functions,
-                context,
-                false,
-            )?;
-            Ok(Some(ClickType::Proposition))
-        }
-        SyntaxTerm::Resource(_) => Ok(Some(ClickType::Resource)),
-        SyntaxTerm::RegionResult(_)
-        | SyntaxTerm::RegionAllocation(_)
-        | SyntaxTerm::RegionParameter { .. }
-        | SyntaxTerm::MethodCall { .. } => Ok(None),
-        SyntaxTerm::Lambda {
-            parameters,
-            result,
-            body,
-        } => {
-            let scope = variables.scope();
-            for (name, ty) in parameters {
-                variables.bind(name, Some(ty.clone()));
+        if let Some(reduced) = lambdas::reduce_head(expression).map_err(ClickError::new)? {
+            if let SyntaxTerm::Let { value, .. } = expression {
+                self.expression(value, variables)?;
             }
-            let checked = require_scalar_return_value(
-                body,
+            return self.expression(&reduced, variables);
+        }
+        if let Some(cast_type) = generics::explicit_cast_click_type(expression) {
+            return Ok(Some(cast_type));
+        }
+        match expression {
+            SyntaxTerm::IntegerContext(_) => Ok(Some(ClickType::Integer)),
+
+            SyntaxTerm::Proposition(_) => {
+                infer_scoped_spec_value_type(
+                    expression,
+                    &variables.program_value_types,
+                    &variables.integers,
+                    self.click_functions,
+                    context,
+                    false,
+                )?;
+                Ok(Some(ClickType::Proposition))
+            }
+            SyntaxTerm::Resource(_) => Ok(Some(ClickType::Resource)),
+            SyntaxTerm::RegionResult(_)
+            | SyntaxTerm::RegionAllocation(_)
+            | SyntaxTerm::RegionParameter { .. }
+            | SyntaxTerm::MethodCall { .. } => Ok(None),
+            SyntaxTerm::Lambda {
+                parameters,
                 result,
-                variables,
-                click_functions,
-                definitions,
-                context,
-            );
-            variables.end(scope);
-            checked?;
-            Ok(Some(lambdas::signature(parameters, result)))
-        }
-        SyntaxTerm::Apply {
-            function,
-            arguments,
-        } => {
-            let Some(ClickType::Function { parameters, result }) = infer_generic_expression_type(
-                function,
-                variables,
-                click_functions,
-                definitions,
-                context,
-            )?
-            else {
-                return Err(ClickError::new(
-                    "application expects a specification lambda value",
-                ));
-            };
-            if parameters.len() != arguments.len() {
-                return Err(ClickError::new(format!(
-                    "lambda expects {} arguments, got {}",
-                    parameters.len(),
-                    arguments.len()
-                )));
-            }
-            for (expected, argument) in parameters.iter().zip(arguments) {
-                require_scalar_return_value(
-                    argument,
-                    expected,
-                    variables,
-                    click_functions,
-                    definitions,
-                    context,
-                )?;
-            }
-            Ok(Some(*result))
-        }
-
-        SyntaxTerm::IntegerLiteral(_) => Ok(generics::default_numeral_click_type(expression)),
-        SyntaxTerm::Negate(inner) => {
-            infer_generic_expression_type(inner, variables, click_functions, definitions, context)
-        }
-        SyntaxTerm::ResourceField(access) => Ok(access.click_type.clone()),
-        SyntaxTerm::AlgebraicVariable { algebraic_type, .. } => {
-            Ok(Some(ClickType::Algebraic(algebraic_type.clone())))
-        }
-        SyntaxTerm::AlgebraicConstructor {
-            algebraic_type,
-            variant,
-            arguments,
-        } => {
-            let definition = definitions[algebraic_type.name.as_str()];
-            let variant = definition
-                .variants()
-                .iter()
-                .find(|candidate| candidate.name() == variant)
-                .expect("constructors were validated before generic inference");
-            for (index, (argument, field)) in arguments.iter().zip(variant.fields()).enumerate() {
-                let expected = instantiate_field_type(definition, algebraic_type, field)?;
-                if let Some(expected) = expected.interface_type()
-                    && crate::surface::lowering::argument_is_null_pointer_constant(
-                        argument, expected,
-                    )
-                {
-                    continue;
+                body,
+            } => {
+                let scope = variables.scope();
+                for (name, ty) in parameters {
+                    variables.bind(name, Some(ty.clone()));
                 }
-                let actual = infer_generic_expression_type(
-                    argument,
-                    variables,
-                    click_functions,
-                    definitions,
-                    context,
-                )?;
-                if let Some(actual) = actual
-                    && !generic_click_types_compatible(&actual, &expected)
-                {
+                let checked = self.return_value(body, result, variables);
+                variables.end(scope);
+                checked?;
+                Ok(Some(lambdas::signature(parameters, result)))
+            }
+            SyntaxTerm::Apply {
+                function,
+                arguments,
+            } => {
+                let Some(ClickType::Function { parameters, result }) =
+                    self.expression(function, variables)?
+                else {
+                    return Err(ClickError::new(
+                        "application expects a specification lambda value",
+                    ));
+                };
+                if parameters.len() != arguments.len() {
                     return Err(ClickError::new(format!(
-                        "constructor `{}::{}` argument {index} expects {}, got {} in {context}",
-                        definition.name(),
-                        variant.name(),
-                        describe_click_type(&expected),
-                        describe_click_type(&actual)
+                        "lambda expects {} arguments, got {}",
+                        parameters.len(),
+                        arguments.len()
                     )));
                 }
+                for (expected, argument) in parameters.iter().zip(arguments) {
+                    self.return_value(argument, expected, variables)?;
+                }
+                Ok(Some(*result))
             }
-            Ok(Some(ClickType::Algebraic(algebraic_type.clone())))
-        }
-        SyntaxTerm::Binding(name)
-        | SyntaxTerm::ProgramBinding(name)
-        | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-            crate::kernel::BindingName::Named(name),
-        )) => Ok(variables.get(name).cloned()),
-        SyntaxTerm::QualifiedC { .. }
-        | SyntaxTerm::CUnary { .. }
-        | SyntaxTerm::MemoryLoad { .. }
-        | SyntaxTerm::ProgramExpression(_) => infer_contract_expression_type(
-            expression,
-            &variables.program_value_types,
-            click_functions,
-            context,
-        )
-        .map(|interface_type| interface_type.map(ClickType::Program)),
-        SyntaxTerm::Old(inner)
-        | SyntaxTerm::Exact(inner)
-        | SyntaxTerm::At {
-            expression: inner, ..
-        } => infer_generic_expression_type(inner, variables, click_functions, definitions, context),
-        SyntaxTerm::BitwiseNot(inner) => {
-            let actual = infer_generic_expression_type(
-                inner,
-                variables,
-                click_functions,
-                definitions,
-                context,
-            )?;
-            if actual
-                .as_ref()
-                .is_some_and(|click_type| !matches!(click_type, ClickType::Program(_)))
-            {
-                return Err(ClickError::new(format!(
-                    "C operator cannot be applied to a generic or algebraic value in {context}"
-                )));
+
+            SyntaxTerm::IntegerLiteral(_) => Ok(generics::default_numeral_click_type(expression)),
+            SyntaxTerm::Negate(inner) => self.expression(inner, variables),
+            SyntaxTerm::ResourceField(access) => Ok(access.click_type.clone()),
+            SyntaxTerm::AlgebraicVariable { algebraic_type, .. } => {
+                Ok(Some(ClickType::Algebraic(algebraic_type.clone())))
             }
-            Ok(actual)
-        }
-        SyntaxTerm::AlgebraicMatch { scrutinee, arms } => {
-            let Some(ClickType::Algebraic(application)) = infer_generic_expression_type(
-                scrutinee,
-                variables,
-                click_functions,
-                definitions,
-                context,
-            )?
-            else {
-                return Ok(None);
-            };
-            let definition = definitions[application.name.as_str()];
-            let mut result_type = None;
-            for arm in arms {
+            SyntaxTerm::AlgebraicConstructor {
+                algebraic_type,
+                variant,
+                arguments,
+            } => {
+                let definition = self.definitions[algebraic_type.name.as_str()];
                 let variant = definition
                     .variants()
                     .iter()
-                    .find(|variant| variant.name() == arm.variant)
-                    .expect("match variants were validated before generic inference");
-                let scope = variables.scope();
-                for (binding, field) in arm.bindings.iter().zip(variant.fields()) {
-                    variables.bind(
-                        binding,
-                        Some(instantiate_field_type(definition, &application, field)?),
-                    );
-                }
-                let actual = infer_generic_expression_type(
-                    &arm.body,
-                    variables,
-                    click_functions,
-                    definitions,
-                    context,
-                );
-                variables.end(scope);
-                let actual = actual?;
-                // An arm of Integer and an arm of a C integer, `0`, are
-                // Integer.
-                if let (Some(expected), Some(actual)) = (&result_type, &actual)
-                    && integer_with_program_integer(expected, actual)
+                    .find(|candidate| candidate.name() == variant)
+                    .expect("constructors were validated before generic inference");
+                for (index, (argument, field)) in arguments.iter().zip(variant.fields()).enumerate()
                 {
-                    result_type = Some(ClickType::Integer);
-                    continue;
+                    let expected = instantiate_field_type(definition, algebraic_type, field)?;
+                    if let Some(expected) = expected.interface_type()
+                        && crate::surface::lowering::argument_is_null_pointer_constant(
+                            argument, expected,
+                        )
+                    {
+                        continue;
+                    }
+                    let actual = self.expression(argument, variables)?;
+                    if let Some(actual) = actual
+                        && !generic_click_types_compatible(&actual, &expected)
+                    {
+                        return Err(ClickError::new(format!(
+                            "constructor `{}::{}` argument {index} expects {}, got {} in {context}",
+                            definition.name(),
+                            variant.name(),
+                            describe_click_type(&expected),
+                            describe_click_type(&actual)
+                        )));
+                    }
                 }
-                if let (Some(expected), Some(actual)) = (&result_type, &actual)
+                Ok(Some(ClickType::Algebraic(algebraic_type.clone())))
+            }
+            SyntaxTerm::Binding(name)
+            | SyntaxTerm::ProgramBinding(name)
+            | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                crate::kernel::BindingName::Named(name),
+            )) => Ok(variables.get(name).cloned()),
+            SyntaxTerm::QualifiedC { .. }
+            | SyntaxTerm::CUnary { .. }
+            | SyntaxTerm::MemoryLoad { .. }
+            | SyntaxTerm::ProgramExpression(_) => infer_contract_expression_type(
+                expression,
+                &variables.program_value_types,
+                self.click_functions,
+                context,
+            )
+            .map(|interface_type| interface_type.map(ClickType::Program)),
+            SyntaxTerm::Old(inner)
+            | SyntaxTerm::Exact(inner)
+            | SyntaxTerm::At {
+                expression: inner, ..
+            } => self.expression(inner, variables),
+            SyntaxTerm::BitwiseNot(inner) => {
+                let actual = self.expression(inner, variables)?;
+                if actual
+                    .as_ref()
+                    .is_some_and(|click_type| !matches!(click_type, ClickType::Program(_)))
+                {
+                    return Err(ClickError::new(format!(
+                        "C operator cannot be applied to a generic or algebraic value in {context}"
+                    )));
+                }
+                Ok(actual)
+            }
+            SyntaxTerm::AlgebraicMatch { scrutinee, arms } => {
+                let Some(ClickType::Algebraic(application)) =
+                    self.expression(scrutinee, variables)?
+                else {
+                    return Ok(None);
+                };
+                let definition = self.definitions[application.name.as_str()];
+                let mut result_type = None;
+                for arm in arms {
+                    let variant = definition
+                        .variants()
+                        .iter()
+                        .find(|variant| variant.name() == arm.variant)
+                        .expect("match variants were validated before generic inference");
+                    let scope = variables.scope();
+                    for (binding, field) in arm.bindings.iter().zip(variant.fields()) {
+                        variables.bind(
+                            binding,
+                            Some(instantiate_field_type(definition, &application, field)?),
+                        );
+                    }
+                    let actual = self.expression(&arm.body, variables);
+                    variables.end(scope);
+                    let actual = actual?;
+                    // An arm of Integer and an arm of a C integer, `0`, are
+                    // Integer.
+                    if let (Some(expected), Some(actual)) = (&result_type, &actual)
+                        && integer_with_program_integer(expected, actual)
+                    {
+                        result_type = Some(ClickType::Integer);
+                        continue;
+                    }
+                    if let (Some(expected), Some(actual)) = (&result_type, &actual)
+                        && !generic_click_types_compatible(actual, expected)
+                    {
+                        return Err(ClickError::new(format!(
+                            "generic match has incompatible arm types {} and {} in {context}",
+                            describe_click_type(expected),
+                            describe_click_type(actual)
+                        )));
+                    }
+                    result_type = result_type.or(actual);
+                }
+                Ok(result_type)
+            }
+            SyntaxTerm::If {
+                condition,
+                then_branch,
+                else_branch,
+            } => {
+                self.proposition(condition, variables, &BTreeMap::new())?;
+                let then_type = self.expression(then_branch, variables)?;
+                let else_type = self.expression(else_branch, variables)?;
+                if let (Some(then_type), Some(else_type)) = (&then_type, &else_type)
+                    && !generic_click_types_compatible(then_type, else_type)
+                {
+                    return Err(ClickError::new(format!(
+                        "conditional branches have types {} and {} in {context}",
+                        describe_click_type(then_type),
+                        describe_click_type(else_type)
+                    )));
+                }
+                Ok(then_type.or(else_type))
+            }
+            SyntaxTerm::Let {
+                name,
+                click_type,
+                value,
+                body,
+            } => {
+                let value_type = self.expression(value, variables)?;
+                if let (Some(expected), Some(actual)) = (click_type, &value_type)
                     && !generic_click_types_compatible(actual, expected)
                 {
                     return Err(ClickError::new(format!(
-                        "generic match has incompatible arm types {} and {} in {context}",
+                        "let binding `{name}` expects {}, got {} in {context}",
                         describe_click_type(expected),
                         describe_click_type(actual)
                     )));
                 }
-                result_type = result_type.or(actual);
+                let scope = variables.scope();
+                if let Some(value_type) = click_type.clone().or(value_type) {
+                    variables.bind(name, Some(value_type));
+                }
+                let body_type = self.expression(body, variables);
+                variables.end(scope);
+                body_type
             }
-            Ok(result_type)
-        }
-        SyntaxTerm::If {
-            condition,
-            then_branch,
-            else_branch,
-        } => {
-            validate_generic_proposition_types(
-                condition,
-                variables,
-                click_functions,
-                &BTreeMap::new(),
-                definitions,
-                context,
-            )?;
-            let then_type = infer_generic_expression_type(
-                then_branch,
-                variables,
-                click_functions,
-                definitions,
-                context,
-            )?;
-            let else_type = infer_generic_expression_type(
-                else_branch,
-                variables,
-                click_functions,
-                definitions,
-                context,
-            )?;
-            if let (Some(then_type), Some(else_type)) = (&then_type, &else_type)
-                && !generic_click_types_compatible(then_type, else_type)
-            {
-                return Err(ClickError::new(format!(
-                    "conditional branches have types {} and {} in {context}",
-                    describe_click_type(then_type),
-                    describe_click_type(else_type)
-                )));
-            }
-            Ok(then_type.or(else_type))
-        }
-        SyntaxTerm::Let {
-            name,
-            click_type,
-            value,
-            body,
-        } => {
-            let value_type = infer_generic_expression_type(
-                value,
-                variables,
-                click_functions,
-                definitions,
-                context,
-            )?;
-            if let (Some(expected), Some(actual)) = (click_type, &value_type)
-                && !generic_click_types_compatible(actual, expected)
-            {
-                return Err(ClickError::new(format!(
-                    "let binding `{name}` expects {}, got {} in {context}",
-                    describe_click_type(expected),
-                    describe_click_type(actual)
-                )));
-            }
-            let scope = variables.scope();
-            if let Some(value_type) = click_type.clone().or(value_type) {
-                variables.bind(name, Some(value_type));
-            }
-            let body_type = infer_generic_expression_type(
-                body,
-                variables,
-                click_functions,
-                definitions,
-                context,
-            );
-            variables.end(scope);
-            body_type
-        }
-        SyntaxTerm::Call { name, arguments } => {
-            let Some(function) = click_functions.get(name) else {
-                return Ok(None);
-            };
-            let actual_types = arguments
-                .iter()
-                .map(|argument| {
-                    infer_generic_expression_type(
-                        argument,
-                        variables,
-                        click_functions,
-                        definitions,
-                        context,
+            SyntaxTerm::Call { name, arguments } => {
+                let Some(function) = self.click_functions.get(name) else {
+                    return Ok(None);
+                };
+                let actual_types = arguments
+                    .iter()
+                    .map(|argument| self.expression(argument, variables))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let substitution = if function.type_parameters.is_empty() {
+                    None
+                } else {
+                    Some(
+                        generics::infer_type_substitution(
+                            "function",
+                            name,
+                            &function.type_parameters,
+                            function
+                                .parameters
+                                .iter()
+                                .map(|parameter| parameter.click_type().clone()),
+                            actual_types,
+                        )
+                        .map_err(ClickError::new)?,
                     )
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            let substitution = if function.type_parameters.is_empty() {
-                None
-            } else {
-                Some(
-                    generics::infer_type_substitution(
-                        "function",
-                        name,
-                        &function.type_parameters,
-                        function
-                            .parameters
-                            .iter()
-                            .map(|parameter| parameter.click_type().clone()),
-                        actual_types,
-                    )
-                    .map_err(ClickError::new)?,
-                )
-            };
-            substitution
-                .as_ref()
-                .map(|substitution| {
-                    generics::instantiate_click_type(&function.return_type, substitution)
-                        .map(Some)
-                        .map_err(ClickError::new)
-                })
-                .unwrap_or_else(|| Ok(Some(function.return_type.clone())))
-        }
-        SyntaxTerm::Add(left, right)
-        | SyntaxTerm::Subtract(left, right)
-        | SyntaxTerm::Multiply(left, right)
-        | SyntaxTerm::Divide(left, right)
-        | SyntaxTerm::Remainder(left, right)
-        | SyntaxTerm::ShiftLeft(left, right)
-        | SyntaxTerm::RustShiftLeft(left, right)
-        | SyntaxTerm::ShiftRight(left, right)
-        | SyntaxTerm::RustShiftRight(left, right)
-        | SyntaxTerm::BitwiseAnd(left, right)
-        | SyntaxTerm::BitwiseOr(left, right)
-        | SyntaxTerm::BitwiseXor(left, right)
-        | SyntaxTerm::Index(left, right)
-        | SyntaxTerm::SequenceConcat(left, right) => {
-            let left_type = infer_generic_expression_type(
-                left,
-                variables,
-                click_functions,
-                definitions,
-                context,
-            )?;
-            let right_type = infer_generic_expression_type(
-                right,
-                variables,
-                click_functions,
-                definitions,
-                context,
-            )?;
-            // Integer arithmetic, `length(rest) + 1`, is Integer, a C
-            // integer operand read as an Integer.
-            let arithmetic = matches!(
-                expression,
-                SyntaxTerm::Add(..)
-                    | SyntaxTerm::Subtract(..)
-                    | SyntaxTerm::Multiply(..)
-                    | SyntaxTerm::Divide(..)
-                    | SyntaxTerm::Remainder(..)
-            );
-            if arithmetic
+                };
+                substitution
+                    .as_ref()
+                    .map(|substitution| {
+                        generics::instantiate_click_type(&function.return_type, substitution)
+                            .map(Some)
+                            .map_err(ClickError::new)
+                    })
+                    .unwrap_or_else(|| Ok(Some(function.return_type.clone())))
+            }
+            SyntaxTerm::Add(left, right)
+            | SyntaxTerm::Subtract(left, right)
+            | SyntaxTerm::Multiply(left, right)
+            | SyntaxTerm::Divide(left, right)
+            | SyntaxTerm::Remainder(left, right)
+            | SyntaxTerm::ShiftLeft(left, right)
+            | SyntaxTerm::RustShiftLeft(left, right)
+            | SyntaxTerm::ShiftRight(left, right)
+            | SyntaxTerm::RustShiftRight(left, right)
+            | SyntaxTerm::BitwiseAnd(left, right)
+            | SyntaxTerm::BitwiseOr(left, right)
+            | SyntaxTerm::BitwiseXor(left, right)
+            | SyntaxTerm::Index(left, right)
+            | SyntaxTerm::SequenceConcat(left, right) => {
+                let left_type = self.expression(left, variables)?;
+                let right_type = self.expression(right, variables)?;
+                // Integer arithmetic, `length(rest) + 1`, is Integer, a C
+                // integer operand read as an Integer.
+                let arithmetic = matches!(
+                    expression,
+                    SyntaxTerm::Add(..)
+                        | SyntaxTerm::Subtract(..)
+                        | SyntaxTerm::Multiply(..)
+                        | SyntaxTerm::Divide(..)
+                        | SyntaxTerm::Remainder(..)
+                );
+                if arithmetic
                 && left_type
                     .iter()
                     .chain(right_type.iter())
@@ -3836,231 +3650,174 @@ fn infer_generic_expression_type(
             {
                 return Ok(Some(ClickType::Integer));
             }
-            if left_type
-                .iter()
-                .chain(right_type.iter())
-                .any(|click_type| !matches!(click_type, ClickType::Program(_)))
-            {
-                return Err(ClickError::new(format!(
-                    "C operator cannot be applied to a generic or algebraic value in {context}"
-                )));
-            }
-            infer_contract_expression_type(
-                expression,
-                &variables.program_value_types,
-                click_functions,
-                context,
-            )
-            .map(|interface_type| interface_type.map(ClickType::Program))
-        }
-        SyntaxTerm::SequenceLiteral(_)
-        | SyntaxTerm::RangeFold { .. }
-        | SyntaxTerm::Field { .. }
-        | SyntaxTerm::ArrayIndex { .. }
-        | SyntaxTerm::ResourceCount(_)
-        | SyntaxTerm::ResourceWildcard => Ok(None),
-    }
-}
-
-fn validate_generic_proposition_types(
-    proposition: &SyntaxProposition,
-    variables: &mut ScopedTypes,
-    click_functions: &BinderMap<ClickFunctionType>,
-    predicates: &BTreeMap<&str, &PredicateDefinition>,
-    definitions: &BTreeMap<&str, &AlgebraicTypeDefinition>,
-    context: &str,
-) -> Result<(), ClickError> {
-    let mut pending = vec![proposition];
-    while let Some(proposition) = pending.pop() {
-        crate::instrumentation::record_deterministic_work(1);
-        match proposition {
-            SyntaxProposition::And(left, right)
-            | SyntaxProposition::Or(left, right)
-            | SyntaxProposition::Implies(left, right) => {
-                pending.push(right);
-                pending.push(left);
-            }
-            SyntaxProposition::Not(body)
-            | SyntaxProposition::At {
-                proposition: body, ..
-            } => pending.push(body),
-            proposition => validate_generic_proposition_types_one(
-                proposition,
-                variables,
-                click_functions,
-                predicates,
-                definitions,
-                context,
-            )?,
-        }
-    }
-    Ok(())
-}
-
-#[inline(never)]
-fn validate_generic_proposition_types_one(
-    proposition: &SyntaxProposition,
-    variables: &mut ScopedTypes,
-    click_functions: &BinderMap<ClickFunctionType>,
-    predicates: &BTreeMap<&str, &PredicateDefinition>,
-    definitions: &BTreeMap<&str, &AlgebraicTypeDefinition>,
-    context: &str,
-) -> Result<(), ClickError> {
-    match proposition {
-        SyntaxProposition::Value(expression) => {
-            let actual = infer_generic_expression_type(
-                expression,
-                variables,
-                click_functions,
-                definitions,
-                context,
-            )?;
-            if matches!(
-                actual,
-                Some(ClickType::Proposition) | Some(ClickType::Program(InterfaceType::Bool))
-            ) {
-                Ok(())
-            } else {
-                Err(ClickError::new(
-                    "a proposition application must produce Prop or Bool",
-                ))
-            }
-        }
-        SyntaxProposition::Comparison {
-            operator,
-            left,
-            right,
-        } => {
-            let left = infer_generic_expression_type(
-                left,
-                variables,
-                click_functions,
-                definitions,
-                context,
-            )?;
-            let right = infer_generic_expression_type(
-                right,
-                variables,
-                click_functions,
-                definitions,
-                context,
-            )?;
-            if let (Some(left), Some(right)) = (&left, &right)
-                && !generic_click_types_compatible(left, right)
-                && !integer_with_program_integer(left, right)
-            {
-                return Err(ClickError::new(format!(
-                    "comparison has types {} and {} in {context}",
-                    describe_click_type(left),
-                    describe_click_type(right)
-                )));
-            }
-            if !matches!(
-                operator,
-                ComparisonOperator::Equal | ComparisonOperator::NotEqual
-            ) && left
-                .iter()
-                .chain(right.iter())
-                .any(|click_type| !matches!(click_type, ClickType::Program(_) | ClickType::Integer))
-            {
-                return Err(ClickError::new(format!(
-                    "ordering is not defined for a generic or algebraic value in {context}"
-                )));
-            }
-            Ok(())
-        }
-        SyntaxProposition::PredicateCall { name, arguments } => {
-            let Some(predicate) = predicates.get(name.as_str()) else {
-                return Ok(());
-            };
-            let actual_types = arguments
-                .iter()
-                .map(|argument| {
-                    infer_generic_expression_type(
-                        argument,
-                        variables,
-                        click_functions,
-                        definitions,
-                        context,
-                    )
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            if !predicate.type_parameters().is_empty() {
-                generics::infer_type_substitution(
-                    "predicate",
-                    name,
-                    predicate.type_parameters(),
-                    predicate
-                        .parameters()
-                        .iter()
-                        .map(|parameter| parameter.click_type().clone()),
-                    actual_types,
+                if left_type
+                    .iter()
+                    .chain(right_type.iter())
+                    .any(|click_type| !matches!(click_type, ClickType::Program(_)))
+                {
+                    return Err(ClickError::new(format!(
+                        "C operator cannot be applied to a generic or algebraic value in {context}"
+                    )));
+                }
+                infer_contract_expression_type(
+                    expression,
+                    &variables.program_value_types,
+                    self.click_functions,
+                    context,
                 )
-                .map_err(ClickError::new)?;
+                .map(|interface_type| interface_type.map(ClickType::Program))
             }
-            Ok(())
+            SyntaxTerm::SequenceLiteral(_)
+            | SyntaxTerm::RangeFold { .. }
+            | SyntaxTerm::Field { .. }
+            | SyntaxTerm::ArrayIndex { .. }
+            | SyntaxTerm::ResourceCount(_)
+            | SyntaxTerm::ResourceWildcard => Ok(None),
         }
-        SyntaxProposition::And(..)
-        | SyntaxProposition::Or(..)
-        | SyntaxProposition::Implies(..)
-        | SyntaxProposition::Not(..)
-        | SyntaxProposition::At { .. } => {
-            unreachable!("logical propositions are handled iteratively")
+    }
+
+    fn proposition(
+        &self,
+        proposition: &SyntaxProposition,
+        variables: &mut ScopedTypes,
+        predicates: &BTreeMap<&str, &PredicateDefinition>,
+    ) -> Result<(), ClickError> {
+        let mut pending = vec![proposition];
+        while let Some(proposition) = pending.pop() {
+            crate::instrumentation::record_deterministic_work(1);
+            match proposition {
+                SyntaxProposition::And(left, right)
+                | SyntaxProposition::Or(left, right)
+                | SyntaxProposition::Implies(left, right) => {
+                    pending.push(right);
+                    pending.push(left);
+                }
+                SyntaxProposition::Not(body)
+                | SyntaxProposition::At {
+                    proposition: body, ..
+                } => pending.push(body),
+                proposition => self.proposition_one(proposition, variables, predicates)?,
+            }
         }
-        SyntaxProposition::FloatClassification { expression, .. }
-        | SyntaxProposition::Defined { expression }
-        | SyntaxProposition::IsA {
-            pointer: expression,
-            ..
-        } => {
-            let _ = infer_generic_expression_type(
-                expression,
-                variables,
-                click_functions,
-                definitions,
-                context,
-            )?;
-            Ok(())
-        }
-        SyntaxProposition::RangeAll { body, .. } | SyntaxProposition::RangeAny { body, .. } => {
-            validate_generic_proposition_types(
+        Ok(())
+    }
+
+    #[inline(never)]
+    fn proposition_one(
+        &self,
+        proposition: &SyntaxProposition,
+        variables: &mut ScopedTypes,
+        predicates: &BTreeMap<&str, &PredicateDefinition>,
+    ) -> Result<(), ClickError> {
+        let context = self.context;
+        match proposition {
+            SyntaxProposition::Value(expression) => {
+                let actual = self.expression(expression, variables)?;
+                if matches!(
+                    actual,
+                    Some(ClickType::Proposition) | Some(ClickType::Program(InterfaceType::Bool))
+                ) {
+                    Ok(())
+                } else {
+                    Err(ClickError::new(
+                        "a proposition application must produce Prop or Bool",
+                    ))
+                }
+            }
+            SyntaxProposition::Comparison {
+                operator,
+                left,
+                right,
+            } => {
+                let left = self.expression(left, variables)?;
+                let right = self.expression(right, variables)?;
+                if let (Some(left), Some(right)) = (&left, &right)
+                    && !generic_click_types_compatible(left, right)
+                    && !integer_with_program_integer(left, right)
+                {
+                    return Err(ClickError::new(format!(
+                        "comparison has types {} and {} in {context}",
+                        describe_click_type(left),
+                        describe_click_type(right)
+                    )));
+                }
+                if !matches!(
+                    operator,
+                    ComparisonOperator::Equal | ComparisonOperator::NotEqual
+                ) && left.iter().chain(right.iter()).any(|click_type| {
+                    !matches!(click_type, ClickType::Program(_) | ClickType::Integer)
+                }) {
+                    return Err(ClickError::new(format!(
+                        "ordering is not defined for a generic or algebraic value in {context}"
+                    )));
+                }
+                Ok(())
+            }
+            SyntaxProposition::PredicateCall { name, arguments } => {
+                let Some(predicate) = predicates.get(name.as_str()) else {
+                    return Ok(());
+                };
+                let actual_types = arguments
+                    .iter()
+                    .map(|argument| self.expression(argument, variables))
+                    .collect::<Result<Vec<_>, _>>()?;
+                if !predicate.type_parameters().is_empty() {
+                    generics::infer_type_substitution(
+                        "predicate",
+                        name,
+                        predicate.type_parameters(),
+                        predicate
+                            .parameters()
+                            .iter()
+                            .map(|parameter| parameter.click_type().clone()),
+                        actual_types,
+                    )
+                    .map_err(ClickError::new)?;
+                }
+                Ok(())
+            }
+            SyntaxProposition::And(..)
+            | SyntaxProposition::Or(..)
+            | SyntaxProposition::Implies(..)
+            | SyntaxProposition::Not(..)
+            | SyntaxProposition::At { .. } => {
+                unreachable!("logical propositions are handled iteratively")
+            }
+            SyntaxProposition::FloatClassification { expression, .. }
+            | SyntaxProposition::Defined { expression }
+            | SyntaxProposition::IsA {
+                pointer: expression,
+                ..
+            } => {
+                let _ = self.expression(expression, variables)?;
+                Ok(())
+            }
+            SyntaxProposition::RangeAll { body, .. } | SyntaxProposition::RangeAny { body, .. } => {
+                self.proposition(body, variables, predicates)
+            }
+            SyntaxProposition::ForAll {
+                click_type: interface_type,
+                name,
                 body,
-                variables,
-                click_functions,
-                predicates,
-                definitions,
-                context,
-            )
-        }
-        SyntaxProposition::ForAll {
-            click_type: interface_type,
-            name,
-            body,
-            ..
-        }
-        | SyntaxProposition::Exists {
-            click_type: interface_type,
-            name,
-            body,
-            ..
-        } => {
-            let scope = variables.scope();
-            variables.bind(name, Some(interface_type.clone()));
-            let result = validate_generic_proposition_types(
+                ..
+            }
+            | SyntaxProposition::Exists {
+                click_type: interface_type,
+                name,
                 body,
-                variables,
-                click_functions,
-                predicates,
-                definitions,
-                context,
-            );
-            variables.end(scope);
-            result
+                ..
+            } => {
+                let scope = variables.scope();
+                variables.bind(name, Some(interface_type.clone()));
+                let result = self.proposition(body, variables, predicates);
+                variables.end(scope);
+                result
+            }
+            SyntaxProposition::Separate { .. }
+            | SyntaxProposition::ResourceViewable { .. }
+            | SyntaxProposition::Contains { .. }
+            | SyntaxProposition::Loadable { .. } => Ok(()),
         }
-        SyntaxProposition::Separate { .. }
-        | SyntaxProposition::ResourceViewable { .. }
-        | SyntaxProposition::Contains { .. }
-        | SyntaxProposition::Loadable { .. } => Ok(()),
     }
 }
 
