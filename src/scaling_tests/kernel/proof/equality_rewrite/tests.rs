@@ -517,7 +517,7 @@ fn cited_read_rewrite_requires_unchanged_cells_and_its_named_premise() {
     let premise = equality(load(&before), OldMachineTerm::constant(42));
     let goal = equality(load(&after), OldMachineTerm::constant(42));
     let mut costs = vec![];
-    for size in [16u64, 64, 256, 1024] {
+    for size in [0u64, 16, 64, 256, 1024] {
         let mut facts = PureFactStore::from_ordered(std::slice::from_ref(&premise));
         for index in 0..size {
             facts = facts.with_fact(equality(
@@ -543,7 +543,12 @@ fn cited_read_rewrite_requires_unchanged_cells_and_its_named_premise() {
         );
         costs.push(work);
     }
-    assert!(costs.iter().all(|work| *work <= 8), "{costs:?}");
+    // Include the cold read check in the baseline. Adding unrelated
+    // equalities must not add any work to this named rewrite.
+    assert!(
+        costs[0] > 0 && costs.iter().all(|work| *work == costs[0]),
+        "{costs:?}"
+    );
     assert!(
         PureFactStore::default()
             .check_equality_rewrite(&goal, &premise)

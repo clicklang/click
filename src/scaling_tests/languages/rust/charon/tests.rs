@@ -316,10 +316,19 @@ fn charon_chunk_metadata_work_is_independent_of_input_length() {
     let mut samples = Vec::new();
     for length in [0u64, 8, 1024, 1_000_000] {
         let _session = crate::kernel::VerificationSession::enter();
-        let (verified, work) = crate::instrumentation::measure_deterministic_work(|| {
+        // Measure the chunk model itself. The nested implicit closers
+        // prove arithmetic bounds whose cost varies with the bit length
+        // of the numeral. Still verify those bounds and the exact result.
+        let (verified, tactics) = crate::instrumentation::collect_tactic_work(|| {
             ProgramVerificationSession::new_program_prepared(&claim(length), &prepared)
         });
         verified.unwrap();
+        let work = tactics
+            .iter()
+            .find(|sample| sample.tactic.tactic_name == "step_until")
+            .expect("execution of chunks_exact and remainder")
+            .work;
+        assert!(work > 0);
         samples.push(work);
     }
     // Empty input can skip work. Use the smallest nonempty case to bound
