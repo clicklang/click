@@ -7251,7 +7251,7 @@ impl BitvectorSubstitution<'_> {
         // this leaf. All observation and address work still runs here.
         let rewritten =
             substitute_structural_read(parts, substitution.from, substitution.operand(), || {
-                crate::kernel::eval::written_read_observation(&read).bytes
+                crate::kernel::eval::read_observation_at(read.written_read_parts()).bytes
             });
         let read = rewritten.map_or(read, |cell| cell.written_read(kind));
         let (point, pointer, _) = read.written_read_parts();

@@ -227,7 +227,7 @@ impl TermRewrite<'_> {
         let replacements =
             retained_match_replacements(arm, constructor, schema, &mut self.fold_integer_bridge)?;
         self.substitute_match_replacements(replacements, |rewrite| {
-            rewrite.rewrite_retained_match_child(body)
+            rewrite.rewrite_retained_argument(body)
         })
     }
 
@@ -313,7 +313,9 @@ impl TermRewrite<'_> {
         (!self.checked_work_exhausted()).then_some(())
     }
 
-    fn rewrite_retained_match_child(&mut self, child: &KernelTerm) -> Option<KernelTerm> {
+    /// A typed argument in the current scope, including match arms and
+    /// non-floating arguments of a floating call.
+    pub(super) fn rewrite_retained_argument(&mut self, child: &KernelTerm) -> Option<KernelTerm> {
         // An exact machine source can replace the whole scalar match before
         // its arms are visited. That mode still compares the written word.
         if let KernelTermNode::Match(matched) = child.node()
@@ -450,7 +452,7 @@ impl TermRewrite<'_> {
                 }
                 let mut fields = Vec::with_capacity(constructor.fields.len());
                 for field in &constructor.fields {
-                    let Some(field) = self.rewrite_retained_match_child(field) else {
+                    let Some(field) = self.rewrite_retained_argument(field) else {
                         return Some(None);
                     };
                     fields.push(field);
@@ -537,7 +539,7 @@ impl TermRewrite<'_> {
 
     fn rewrite_retained_match_scopes(&mut self, matched: &KernelMatch) -> Option<KernelMatch> {
         self.reserve_retained_match_variables(matched)?;
-        let scrutinee = self.rewrite_retained_match_child(&matched.arguments[0])?;
+        let scrutinee = self.rewrite_retained_argument(&matched.arguments[0])?;
         let mut arms = Vec::with_capacity(matched.arms.len());
         let mut import = KernelTermImport::default();
         for (arm, body) in matched.arms.iter().zip(&matched.arguments[1..]) {
@@ -575,7 +577,7 @@ impl TermRewrite<'_> {
                 let body = if rewrite.conditions.is_some() {
                     body.clone()
                 } else {
-                    rewrite.rewrite_retained_match_child(body)?
+                    rewrite.rewrite_retained_argument(body)?
                 };
                 Some((retained, body))
             })?;

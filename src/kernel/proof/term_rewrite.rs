@@ -3495,6 +3495,30 @@ impl<'a> TermRewrite<'a> {
         }
     }
 
+    fn numeric_conditional_guard(
+        &mut self,
+        original: &StoredConditionTerm,
+        preserve: bool,
+    ) -> (StoredConditionTerm, Option<bool>) {
+        let condition = self.rewrite_conditional_guard(original, preserve);
+        // A changed guard selects its arm as lowering does for the
+        // written conditional: rewriting `x` by `0` in
+        // `if (if x == 0u64 { 1 } else { y }) == 1 { 7 } else { 9 }`
+        // gives `7`, though the inner guard stays retained.
+        let truth = if preserve {
+            None
+        } else {
+            condition.producer_view().constant().or_else(|| {
+                (!condition
+                    .producer_view()
+                    .syntax_equal(original.operand_view()))
+                .then(|| crate::kernel::spec::logical_spec_if_arm(&condition))
+                .flatten()
+            })
+        };
+        (condition, truth)
+    }
+
     fn preserves_closed_value_conditional(&self, guard: BooleanOperandView<'_>) -> bool {
         (self.integer_variables.is_some() || MATCH_REDUCTION_SUSPENDED.with(std::cell::Cell::get))
             && crate::kernel::proof::fact_reasoning::literal_value_if_guard(guard).is_some()
@@ -8946,23 +8970,9 @@ impl<'a> TermRewrite<'a> {
             self.changed = true;
             return Some(to.stored_field());
         }
-        let mut import = KernelTermImport::for_exact_field_inputs();
         let root = predicate.try_rewrite(|operand| {
-            let written = operand.written_operand().expect("float operand");
-            // An explicit replacement can keep the same native value while
-            // changing the read site or declaration needed by the next proof.
-            let previously_changed = std::mem::take(&mut self.changed);
-            let mapped = self.float_word(operand);
-            let operand_changed = self.changed;
-            self.changed |= previously_changed;
-            if self.checked_work_exhausted() {
-                return None;
-            }
-            Some(if !operand_changed && &mapped == written {
-                operand.retained_operand()
-            } else {
-                import.float(operand.format(), &mapped)
-            })
+            let mapped = self.float_root(operand);
+            (!self.checked_work_exhausted()).then_some(mapped)
         });
         Some(root.map_or_else(
             || StoredConditionTerm::constant(false),
@@ -10098,8 +10108,8 @@ impl<'a> TermRewrite<'a> {
         // The read's address is rewritten and its cell reselected, as for a
         // machine read. Only a selected cell names an algebraic read.
         let (point, address, kind) = read.written_read_parts();
-        let observation = crate::kernel::eval::written_read_observation(read);
-        let rewritten = self.rewrite_read_parts(point, address, kind, Some(observation), None);
+        let observation = crate::kernel::eval::read_observation_at((point, address, kind));
+        let rewritten = self.rewrite_read_parts(point, address, kind, Some(observation), &|_| None);
         if self.refusal_status().is_some() {
             return None;
         }
@@ -10135,118 +10145,237 @@ impl<'a> TermRewrite<'a> {
         })
     }
 
-    fn float_word(&mut self, operand: FloatOperandView<'_>) -> OldMachineTerm {
-        let rewritten = self.float_root(operand);
-        FloatOperandView::Shared(&rewritten)
-            .written_operand()
-            .expect("float operand")
-            .clone()
-    }
-
-    /// Rewrite a float operand and return its root.
+    /// A conditional selects before either arm is opened. Preserve both
+    /// arms and the rewritten guard during exact float substitution.
     fn float_root(&mut self, operand: FloatOperandView<'_>) -> KernelTerm {
-        let written = operand.written_operand().expect("float operand");
-        let exact = self.float_exact;
-        let format = operand.format();
-        if exact.is_none()
-            && let FloatOperandView::Shared(root) = operand
-            && let Some(word) = self.float_shared_leaf(root, written)
-        {
-            return if &word == written {
-                root.clone()
-            } else {
-                KernelTermImport::for_exact_field_inputs().float(format, &word)
-            };
-        }
-        // Without an exact replacement, the walk finds no candidate and
-        // rewrites each leaf; compound roots no longer fall to `bits()`.
         let root = operand.retained_operand();
-        let source_disabled = self.source_disabled;
-        let rewritten = root.map_children_cached(
-            |candidate| {
-                let (from, to) = exact?;
-                (!source_disabled && FloatOperandView::Shared(candidate).syntax_equal(from))
-                    .then(|| to.retained_operand())
-            },
-            |candidate| match candidate.node() {
-                KernelTermNode::FloatNegate { operand } => Some(std::slice::from_ref(operand)),
-                KernelTermNode::FloatBinary { arguments, .. } => Some(arguments),
-                KernelTermNode::FloatConvert { operand, .. }
-                    if FloatOperandView::from_shared(operand).is_some() =>
-                {
-                    Some(std::slice::from_ref(operand))
+        if !self.source_variables_reserved {
+            let mut variables = self.new_carrier_variables();
+            collect_numeric_carriers(std::slice::from_ref(&root), &mut variables);
+            self.reserve_source_variables(variables);
+        }
+
+        enum Step<'a> {
+            Enter,
+            Arithmetic(&'a [KernelTerm]),
+            Call,
+            Select(&'a KernelTerm),
+            Conditional(KernelTerm, &'a [KernelTerm; 3], bool),
+        }
+        let mut mapped = HashMap::<u64, KernelTerm>::new();
+        let mut pending = vec![(&root, Step::Enter)];
+        while let Some((term, step)) = pending.pop() {
+            if self.checked_work_exhausted() {
+                return root;
+            }
+            if mapped.contains_key(&term.id()) {
+                continue;
+            }
+            let view = FloatOperandView::Shared(term);
+            let format = view.format();
+            if matches!(step, Step::Enter)
+                && let Some((from, to)) = self.float_exact
+                && !self.source_disabled
+                && view.syntax_equal(from)
+            {
+                mapped.insert(term.id(), to.retained_operand());
+                continue;
+            }
+            self.charge_rewrite_work(1);
+            if self.checked_work_exhausted() {
+                return root;
+            }
+            let result = match step {
+                Step::Enter => {
+                    let children = match term.node() {
+                        KernelTermNode::If { arguments } => {
+                            let original = StoredConditionTerm::from_root(arguments[0].clone())
+                                .expect("a float selection has a Boolean guard");
+                            let preserve = self.float_exact.is_some()
+                                || self.preserves_machine_conditional(&original);
+                            let (guard, truth) =
+                                self.numeric_conditional_guard(&original, preserve);
+                            if let Some(value) = truth {
+                                let selected = &arguments[if value { 1 } else { 2 }];
+                                pending.push((term, Step::Select(selected)));
+                                pending.push((selected, Step::Enter));
+                            } else {
+                                pending.push((
+                                    term,
+                                    Step::Conditional(guard.kernel_operand(), arguments, preserve),
+                                ));
+                                pending.push((&arguments[2], Step::Enter));
+                                pending.push((&arguments[1], Step::Enter));
+                            }
+                            continue;
+                        }
+                        KernelTermNode::FloatRead(_) => {
+                            use crate::kernel::eval::RewrittenScalarRead;
+                            let parts = term.float_read_parts().expect("float read");
+                            let (point, address, kind) = parts;
+                            let observation = crate::kernel::eval::read_observation_at(parts);
+                            let read = self.rewrite_read_parts(
+                                point,
+                                address,
+                                kind,
+                                Some(observation),
+                                &|stored| {
+                                    let value = stored.float()?;
+                                    (value.format() == format).then(|| {
+                                        RewrittenScalarRead::Producer(value.retained_operand())
+                                    })
+                                },
+                            );
+                            let value = match read {
+                                None => term.clone(),
+                                Some(RewrittenScalarRead::Cell(cell, _)) => {
+                                    let (at, address) = cell.parts();
+                                    KernelTerm::float_read(format, at.clone(), address.clone())
+                                }
+                                Some(RewrittenScalarRead::Producer(value)) => value,
+                                Some(RewrittenScalarRead::Value(_)) => {
+                                    unreachable!("float cell decoder returns a root")
+                                }
+                            };
+                            mapped.insert(term.id(), value);
+                            continue;
+                        }
+                        KernelTermNode::FloatCall(call) => {
+                            pending.push((term, Step::Call));
+                            for child in call.arguments.iter().rev() {
+                                if FloatOperandView::from_shared(child).is_some() {
+                                    pending.push((child, Step::Enter));
+                                }
+                            }
+                            continue;
+                        }
+                        KernelTermNode::Match(matched) => {
+                            let Some(value) = self.rewrite_retained_match_value_in(matched, false)
+                            else {
+                                self.unsupported_integer_scope = true;
+                                return root;
+                            };
+                            mapped.insert(term.id(), value);
+                            continue;
+                        }
+                        KernelTermNode::FloatNegate { operand } => std::slice::from_ref(operand),
+                        KernelTermNode::FloatBinary { arguments, .. } => arguments,
+                        KernelTermNode::FloatConvert { operand, .. }
+                            if FloatOperandView::from_shared(operand).is_some() =>
+                        {
+                            std::slice::from_ref(operand)
+                        }
+                        KernelTermNode::FloatConvert {
+                            source,
+                            destination,
+                            operand,
+                        } => {
+                            let Some(child) = self.shared_machine_operand(operand) else {
+                                // An incomplete conversion cannot stand for
+                                // a successful substitution of its operand.
+                                self.unsupported_integer_scope = true;
+                                return root;
+                            };
+                            let converted =
+                                KernelTerm::numeric_conversion_folded(*source, *destination, child)
+                                    .expect("typed numeric conversion");
+                            mapped.insert(term.id(), converted);
+                            continue;
+                        }
+                        _ => {
+                            // TODO(M5-delete): scalar leaf substitution and malformed
+                            // imported inputs still take a written atom.
+                            let source = view.written_operand().expect("float leaf");
+                            let rewritten = match self.float_shared_leaf(term, source) {
+                                Some(word) => word,
+                                None => self.bits(source),
+                            };
+                            if self.checked_work_exhausted() {
+                                return root;
+                            }
+                            let value = if &rewritten == source {
+                                term.clone()
+                            } else {
+                                KernelTermImport::for_exact_field_inputs().float(format, &rewritten)
+                            };
+                            mapped.insert(term.id(), value);
+                            continue;
+                        }
+                    };
+                    pending.push((term, Step::Arithmetic(children)));
+                    pending.extend(children.iter().rev().map(|child| (child, Step::Enter)));
+                    continue;
                 }
-                _ => None,
-            },
-            |leaf| {
-                self.visit();
-                if self.checked_work_exhausted() {
-                    return Err(());
-                }
-                let operand = FloatOperandView::Shared(leaf);
-                let source = operand.written_operand().expect("float operand");
-                let format = operand.format();
-                let shared_leaf = if exact.is_none() {
-                    self.float_shared_leaf(leaf, source)
-                } else {
-                    None
-                };
-                let mapped = if let Some(word) = shared_leaf {
-                    word
-                } else {
-                    match source {
-                        // Both branches have the result's type. Keep the guard
-                        // and the written branches through exact substitution.
-                        OldMachineTerm::If {
-                            condition,
-                            then_term,
-                            else_term,
-                        } if exact.is_some() => OldMachineTerm::If {
-                            condition: self.rewrite_conditional_guard(condition, true),
-                            then_term: Box::new(
-                                self.float_word(FloatOperandView::Native(format, then_term)),
-                            ),
-                            else_term: Box::new(
-                                self.float_word(FloatOperandView::Native(format, else_term)),
-                            ),
-                        },
-                        _ => self.bits(source),
+                Step::Call => {
+                    let KernelTermNode::FloatCall(call) = term.node() else {
+                        unreachable!("float call frame")
+                    };
+                    let mut arguments = Vec::with_capacity(call.arguments.len());
+                    for (arg, carrier) in call.arguments.iter().zip(&call.shared_machine_arguments)
+                    {
+                        self.charge_rewrite_work(1);
+                        if self.checked_work_exhausted() {
+                            return root;
+                        }
+                        // The retained descriptor distinguishes a shared
+                        // observation from a boxed argument of the same type.
+                        let argument = if let Some(machine) = carrier {
+                            let rewritten = self.index_bits(machine);
+                            let argument = PureFunctionArgument::SharedMachine(rewritten.clone());
+                            (
+                                KernelTermImport::default().argument(&argument),
+                                Some(rewritten),
+                            )
+                        } else if FloatOperandView::from_shared(arg).is_some() {
+                            (mapped[&arg.id()].clone(), None)
+                        } else {
+                            let Some(rewritten) = self.rewrite_retained_argument(arg) else {
+                                self.unsupported_integer_scope = true;
+                                return root;
+                            };
+                            (rewritten, None)
+                        };
+                        arguments.push(argument);
                     }
-                };
-                if self.checked_work_exhausted() {
-                    return Err(());
+                    KernelTerm::float_call(format, call.name.clone(), arguments)
                 }
-                Ok(if &mapped == source {
-                    leaf.clone()
-                } else {
-                    KernelTermImport::for_exact_field_inputs().float(format, &mapped)
-                })
-            },
-            |operation, children| {
-                let format = FloatOperandView::Shared(operation).format();
-                if operation.children() == children.as_slice() {
-                    return Ok(operation.clone());
-                }
-                let mut children = children.into_iter();
-                let left = children.next().expect("float arithmetic operand");
-                let result = match operation.node() {
-                    KernelTermNode::FloatNegate { .. } => KernelTerm::float_negate(format, left),
-                    KernelTermNode::FloatBinary { operator, .. } => KernelTerm::float_binary(
-                        format,
-                        *operator,
-                        [left, children.next().expect("float right operand")],
-                    ),
-                    KernelTermNode::FloatConvert { source, .. } => {
-                        KernelTerm::float_convert(format, *source, left)
+                Step::Select(child) => mapped[&child.id()].clone(),
+                Step::Conditional(guard, arguments, preserve) => {
+                    let left = &mapped[&arguments[1].id()];
+                    let right = &mapped[&arguments[2].id()];
+                    if !preserve && left == right {
+                        left.clone()
+                    } else {
+                        KernelTerm::conditional_raw(
+                            term.ty().clone(),
+                            [guard, left.clone(), right.clone()],
+                        )
                     }
-                    _ => unreachable!("float arithmetic"),
-                };
-                Ok(result.expect("operand types preserved by float rewrite"))
-            },
-        );
-        let Ok(rewritten) = rewritten else {
-            return root;
-        };
+                }
+                Step::Arithmetic(children) => {
+                    let child = |i: usize| mapped[&children[i].id()].clone();
+                    if children.iter().all(|arg| &mapped[&arg.id()] == arg) {
+                        term.clone()
+                    } else {
+                        match term.node() {
+                            KernelTermNode::FloatNegate { .. } => {
+                                KernelTerm::float_negate(format, child(0))
+                            }
+                            KernelTermNode::FloatBinary { operator, .. } => {
+                                KernelTerm::float_binary(format, *operator, [child(0), child(1)])
+                            }
+                            KernelTermNode::FloatConvert { source, .. } => {
+                                KernelTerm::float_convert(format, *source, child(0))
+                            }
+                            _ => unreachable!("float arithmetic"),
+                        }
+                        .expect("operand types preserved by float rewrite")
+                    }
+                }
+            };
+            mapped.insert(term.id(), result);
+        }
+        let rewritten = mapped.remove(&root.id()).expect("rewritten float root");
         self.changed |= rewritten != root;
         rewritten
     }
@@ -10276,19 +10405,21 @@ impl<'a> TermRewrite<'a> {
     ) -> Option<crate::kernel::eval::RewrittenScalarRead> {
         let (memory, pointer, kind) = operand.written_read_parts()?;
         let observation = crate::kernel::eval::scalar_read_observation(operand);
-        self.rewrite_read_parts(memory, pointer, kind, observation, Some(operand))
+        self.rewrite_read_parts(memory, pointer, kind, observation, &|stored| {
+            crate::kernel::eval::RewrittenScalarRead::from_stored_cell(stored, kind, operand)
+        })
     }
 
-    /// Rewrite the read of `kind` at `memory` and `pointer`. A stored value
-    /// replaces the read only for a machine `source` operand, whose decoding
-    /// it then takes.
+    /// Rewrite the read of `kind` at `memory` and `pointer`. The producer
+    /// supplies its cell decoding. A changed address can expose a value in
+    /// that state, while an algebraic read always retains the selected cell.
     fn rewrite_read_parts(
         &mut self,
         memory: &ProgramPoint,
         pointer: &Address,
         kind: LoadKind,
         observation: Option<crate::kernel::eval::ScalarReadObservation>,
-        source: Option<MachineOperandView<'_>>,
+        decode: &dyn Fn(ExecutionValue) -> Option<crate::kernel::eval::RewrittenScalarRead>,
     ) -> Option<crate::kernel::eval::RewrittenScalarRead> {
         use crate::kernel::eval::RewrittenScalarRead;
         let exact = |point: &ProgramPoint, address: &Address, kind, bytes| {
@@ -10347,7 +10478,7 @@ impl<'a> TermRewrite<'a> {
                     .seen_memory()
                     .memory()
                     .known_retained_value(&rewritten)
-                    .and_then(|stored| RewrittenScalarRead::from_stored_cell(stored, kind, source?))
+                    .and_then(decode)
             {
                 self.changed = true;
                 return Some(value);
@@ -10387,7 +10518,7 @@ impl<'a> TermRewrite<'a> {
             && let Some(value) = memory
                 .memory()
                 .known_retained_value(&rewritten)
-                .and_then(|stored| RewrittenScalarRead::from_stored_cell(stored, kind, source?))
+                .and_then(decode)
         {
             self.changed = true;
             return Some(value);
@@ -10560,23 +10691,7 @@ impl<'a> TermRewrite<'a> {
                 else_term,
             } => {
                 let preserve = self.preserves_machine_conditional(condition);
-                let original = condition;
-                let condition = self.rewrite_conditional_guard(original, preserve);
-                // A changed guard selects its arm as lowering does for the
-                // written conditional: rewriting `x` by `0` in
-                // `if (if x == 0u64 { 1 } else { y }) == 1 { 7 } else { 9 }`
-                // gives `7`, though the inner guard stays retained.
-                let truth = if preserve {
-                    None
-                } else {
-                    condition.producer_view().constant().or_else(|| {
-                        (!condition
-                            .producer_view()
-                            .syntax_equal(original.operand_view()))
-                        .then(|| crate::kernel::spec::logical_spec_if_arm(&condition))
-                        .flatten()
-                    })
-                };
+                let (condition, truth) = self.numeric_conditional_guard(condition, preserve);
                 if let Some(value) = truth {
                     return self.bits(if value { then_term } else { else_term });
                 }
@@ -14161,15 +14276,7 @@ mod tests {
             let ty = KernelType::Program(format.program_type());
             let [a, b] =
                 [1_007_590, 1_007_591].map(|id| KernelTerm::variable(ty.clone(), Variable(id)));
-            let literal = KernelTermImport::default().argument(&PureFunctionArgument::Value(
-                format.value(OldMachineTerm::constant(0x3f80_0000)),
-            ));
-            let written = |root: &KernelTerm| {
-                FloatOperandView::Shared(root)
-                    .written_operand()
-                    .unwrap()
-                    .clone()
-            };
+            let literal = format.literal_from_bits(0x3f80_0000);
             let program_values = BTreeMap::from([(
                 Variable(1_007_590),
                 TypedProgramValueReplacement::Root(b.clone()),
@@ -14177,19 +14284,13 @@ mod tests {
             let (integer, algebraic) = (BTreeMap::new(), BTreeMap::new());
             let mut rewrite =
                 TermRewrite::for_typed_variables(&program_values, &integer, &algebraic);
-            assert_eq!(
-                rewrite.float_word(FloatOperandView::Shared(&a)),
-                written(&b)
-            );
+            assert_eq!(rewrite.float_root(FloatOperandView::Shared(&a)), b);
             assert!(rewrite.replaced_anything());
             assert!(rewrite.reserved_variables.contains(&Variable(1_007_590)));
             let mut unchanged =
                 TermRewrite::for_typed_variables(&program_values, &integer, &algebraic);
             for root in [&b, &literal] {
-                assert_eq!(
-                    unchanged.float_word(FloatOperandView::Shared(root)),
-                    written(root)
-                );
+                assert_eq!(unchanged.float_root(FloatOperandView::Shared(root)), *root);
             }
             assert!(!unchanged.replaced_anything());
         }
@@ -14211,12 +14312,6 @@ mod tests {
                 )
                 .unwrap()
             };
-            let written = |root: &KernelTerm| {
-                FloatOperandView::Shared(root)
-                    .written_operand()
-                    .unwrap()
-                    .clone()
-            };
             let program_values = BTreeMap::from([(
                 Variable(1_007_595),
                 TypedProgramValueReplacement::Root(b.clone()),
@@ -14226,8 +14321,8 @@ mod tests {
                 TermRewrite::for_typed_variables(&program_values, &integer, &algebraic);
             let conversions = crate::omt_census::bits_conversion_count();
             assert_eq!(
-                rewrite.float_word(FloatOperandView::Shared(&sum(&a))),
-                written(&sum(&b))
+                rewrite.float_root(FloatOperandView::Shared(&sum(&a))),
+                sum(&b)
             );
             assert_eq!(crate::omt_census::bits_conversion_count(), conversions);
             assert!(rewrite.replaced_anything());
@@ -14235,10 +14330,55 @@ mod tests {
                 TermRewrite::for_typed_variables(&program_values, &integer, &algebraic);
             let untouched = sum(&b);
             assert_eq!(
-                unchanged.float_word(FloatOperandView::Shared(&untouched)),
-                written(&untouched)
+                unchanged.float_root(FloatOperandView::Shared(&untouched)),
+                untouched
             );
             assert!(!unchanged.replaced_anything());
+        }
+    }
+
+    #[test]
+    fn float_conditionals_select_before_descent_and_preserve_exact_replacements() {
+        let _session = VerificationSession::enter();
+        let guard = StoredConditionTerm::variable(Variable(1_007_650));
+        let inner = StoredConditionTerm::variable(Variable(1_007_651));
+        for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
+            let ty = KernelType::Program(format.program_type());
+            let [x, y] =
+                [1_007_652, 1_007_653].map(|id| KernelTerm::variable(ty.clone(), Variable(id)));
+            let choose = |guard: &StoredConditionTerm, a: &KernelTerm, b: &KernelTerm| {
+                KernelTerm::conditional_raw(
+                    ty.clone(),
+                    [guard.kernel_operand(), a.clone(), b.clone()],
+                )
+            };
+            let nested = choose(&inner, &x, &y);
+            let root = choose(&guard, &x, &nested);
+            let view = FloatOperandView::Shared(&root);
+            let exports = KernelTermExport::float_export_count();
+            for (truth, guards, expected) in [
+                (true, vec![guard.clone()], &x),
+                (false, vec![guard.clone(), inner.clone()], &y),
+            ] {
+                let decisions = HashMap::from([(guard.clone(), truth), (inner.clone(), false)]);
+                let mut rewrite = TermRewrite::for_conditions(&decisions);
+                rewrite.collected_conditions = Some(Vec::new());
+                assert_eq!(&rewrite.float_root(view), expected);
+                assert_eq!(rewrite.collected_conditions.as_ref(), Some(&guards));
+            }
+            let mut exact = TermRewrite::for_float_exact(
+                FloatOperandView::Shared(&x),
+                FloatOperandView::Shared(&y),
+            );
+            assert_eq!(
+                exact.float_root(view),
+                choose(&guard, &y, &choose(&inner, &y, &y))
+            );
+            assert!(exact.replaced_anything());
+            assert_eq!(exact.refusal(), None);
+            assert!(!root.has_cached_machine_leaf());
+            assert!(!nested.has_cached_machine_leaf());
+            assert_eq!(KernelTermExport::float_export_count(), exports);
         }
     }
 
@@ -14569,6 +14709,26 @@ mod tests {
             assert_eq!(carriers.integer, expected.integer);
             assert_eq!(carriers.algebraic, expected.algebraic);
             assert_eq!(carriers.pointer_terms, expected.pointer_terms);
+        }
+    }
+
+    #[test]
+    fn rewritten_float_reads_keep_the_selected_point_without_caching_a_word() {
+        let _session = VerificationSession::enter();
+        let [a, b] = [Variable(9914), Variable(9915)].map(Address::symbolic);
+        let at = ProgramPoint::starting_at(&SymbolicMemory::new()).for_exact_read();
+        for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
+            let read = KernelTerm::float_read(format, at.clone(), a.shared().clone());
+            let expected = KernelTerm::float_read(format, at.clone(), b.shared().clone());
+            let mut rewrite = TermRewrite::for_pointer_exact(&a, &b);
+            let exports = KernelTermExport::float_export_count();
+            let rewritten = rewrite.float_root(FloatOperandView::Shared(&read));
+            assert_eq!(rewrite.refusal(), None);
+            assert!(rewrite.replaced_anything());
+            assert_eq!(rewritten, expected);
+            assert_eq!(KernelTermExport::float_export_count(), exports);
+            assert!(!read.has_cached_machine_leaf());
+            assert!(!rewritten.has_cached_machine_leaf());
         }
     }
 

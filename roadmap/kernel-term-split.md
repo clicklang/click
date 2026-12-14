@@ -212,7 +212,7 @@ Remaining sites include:
 
 ### Step 5: float conditionals are typed roots
 
-Floating `If` producers now keep a typed guard and two typed arms.
+#6993 made floating `If` producers keep a typed guard and two typed arms.
 The import and output walks use explicit stacks. Scope collection visits
 both arms once per shared node. Constant evaluation follows just the
 selected branch of a literal guard.
@@ -225,13 +225,17 @@ the common logical key, including under negation and addition. Keep
 `float_storage_keys_keep_the_selected_conditional_read` in both orders
 and `float_selections_visit_shared_branches_once_and_evaluate_only_the_selected_path`.
 
-- Then remove the float `bits()` callers: `term_rewrite.rs` `fn float_word`
-  (~10141; the `FloatOperandView::Native` path recurses through `If` arms at
-  ~10210/10213 and falls back to `self.bits(source)` at ~10216; a
-  `FloatConvert` arm at ~10242), and `term_rewrite/shared_comparison.rs:357`
-  (`FloatConvert` does `written_operand()` → `bits()` → re-import; rewrite
-  the operand root and fold with `fold_numeric_conversion`).
-  `term_rewrite.rs` ~8958 follows once `float_word` returns a root.
+`TermRewrite::float_root` walks a floating expression on a worklist.
+It rewrites the guard before scheduling the arms. Exact substitution
+preserves both arms, including equal ones. Rewriting also retains mixed
+call argument forms and reads at their selected point. Floating predicates
+and numeric conversions use the rewritten root directly. Keep
+`float_rewrite_visits_shared_conditional_arms_once`, the mixed call
+scaling test and the conversion tests for signed zero and NaN.
+
+The remaining leaf substitution in `float_root` still needs to move
+off `rewrite_leaf` and `bits`. Include scoped variable renaming, raw
+literal carriers and selected argument producers.
 
 ### Step 6: pointer element counts are roots
 

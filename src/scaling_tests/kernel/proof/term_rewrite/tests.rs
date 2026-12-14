@@ -1926,7 +1926,7 @@ fn nested_float_call_carriers_keep_shared_arguments_in_linear_work() {
             );
         }
         let predicate =
-            KernelTerm::float_classify(format, FloatClassification::Finite, root).unwrap();
+            KernelTerm::float_classify(format, FloatClassification::Finite, root.clone()).unwrap();
         let exports = KernelTermExport::float_export_count();
         let mut collector = IntegerSubstitutionVariableCollector::checked();
         collector.collect(&Proposition::condition_is(
@@ -1941,8 +1941,83 @@ fn nested_float_call_carriers_keep_shared_arguments_in_linear_work() {
             "depth {depth}, visits {}",
             collector.carriers.nodes
         );
+
+        let from = int32_var(word);
+        let to = int32_literal(7);
+        let mut rewrite = TermRewrite::for_bits_checked(&from, &to);
+        let before = crate::omt_census::bits_conversion_count();
+        let (mut rewritten, work) = crate::instrumentation::measure_deterministic_work(|| {
+            rewrite.float_root(FloatOperandView::Shared(&root))
+        });
+        assert_eq!(rewrite.refusal(), None);
+        assert!(rewrite.replaced_anything());
+        assert!(work <= 30 * depth + 160, "depth {depth}, work {work}");
+        for _ in 0..depth {
+            let KernelTermNode::FloatCall(call) = rewritten.node() else {
+                panic!("nested float call")
+            };
+            assert_eq!(call.name, "twice");
+            assert_eq!(call.arguments[0], call.arguments[1]);
+            rewritten = call.arguments[0].clone();
+        }
+        let KernelTermNode::FloatCall(call) = rewritten.node() else {
+            panic!("mixed call")
+        };
+        assert_eq!(call.arguments[0], to);
+        assert_eq!(
+            call.shared_machine_arguments[0]
+                .as_ref()
+                .unwrap()
+                .shared_operand(),
+            Some(&to)
+        );
+        assert_eq!(
+            call.arguments[1],
+            KernelTerm::variable(KernelType::Integer, integer)
+        );
+        assert!(call.shared_machine_arguments[1].is_none());
+        assert_eq!(crate::omt_census::bits_conversion_count(), before);
+        assert!(!root.has_cached_machine_leaf());
         assert_eq!(KernelTermExport::float_export_count(), exports);
     }
+}
+
+#[test]
+fn float_rewrite_visits_shared_conditional_arms_once() {
+    let mut samples = Vec::new();
+    for depth in [8, 32, 128] {
+        let _session = VerificationSession::enter();
+        let format = KernelFloatType::Float32;
+        let ty = KernelType::Program(format.program_type());
+        let guard = StoredConditionTerm::variable(Variable(982850)).kernel_operand();
+        let input = Variable(982851);
+        let replacement = KernelTerm::variable(ty.clone(), Variable(982852));
+        let build = |mut value: KernelTerm| {
+            for _ in 0..depth {
+                let other = KernelTerm::float_negate(format, value.clone()).unwrap();
+                value = KernelTerm::conditional_raw(ty.clone(), [guard.clone(), value, other]);
+            }
+            value
+        };
+        let root = build(KernelTerm::variable(ty.clone(), input));
+        let expected = build(replacement.clone());
+        let program = BTreeMap::from([(input, TypedProgramValueReplacement::Root(replacement))]);
+        let (integer, algebraic) = (BTreeMap::new(), BTreeMap::new());
+        let mut rewrite = TermRewrite::for_typed_variables(&program, &integer, &algebraic);
+        let exports = KernelTermExport::float_export_count();
+        let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
+            rewrite.float_root(FloatOperandView::Shared(&root))
+        });
+        assert_eq!(result, expected);
+        assert_eq!(rewrite.refusal(), None);
+        assert!(!root.has_cached_machine_leaf());
+        assert_eq!(KernelTermExport::float_export_count(), exports);
+        samples.push(work);
+    }
+    assert!(
+        samples.windows(2).all(|pair| pair[1] <= 4 * pair[0] + 32),
+        "{samples:?}"
+    );
 }
 
 #[test]

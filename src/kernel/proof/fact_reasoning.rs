@@ -3634,7 +3634,7 @@ impl<'a> OriginsUnchanged<'a> {
 
     fn compute(&self, left: &WrittenMachineRead, right: &WrittenMachineRead) -> bool {
         let origin = |read: &WrittenMachineRead| {
-            let read = crate::kernel::eval::written_read_observation(read);
+            let read = crate::kernel::eval::read_observation_at(read.written_read_parts());
             let origin = read.origin?;
             let point = origin
                 .point_for_read(&read.pointer, read.kind)

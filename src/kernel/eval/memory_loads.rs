@@ -5948,11 +5948,13 @@ pub(in crate::kernel) fn named_scalar_read_observation(
     read_observations::for_variable(variable)
 }
 
-pub(in crate::kernel) fn written_read_observation(
-    read: &crate::kernel::WrittenMachineRead,
+/// Observe a selected point, address and decoding without constructing
+/// a machine word or recording a new access.
+pub(in crate::kernel) fn read_observation_at(
+    (point, pointer, kind): (&ProgramPoint, &Address, LoadKind),
 ) -> ScalarReadObservation {
-    let (point, pointer, kind) = read.written_read_parts();
-    read_observations::for_read_parts(point, pointer, kind, None).expect("written read observation")
+    read_observations::for_read_parts(point, pointer, kind, None)
+        .expect("selected read observation")
 }
 
 pub(in crate::kernel) fn scalar_read_origin_for_cell(

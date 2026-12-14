@@ -352,25 +352,13 @@ impl TermRewrite<'_> {
                     destination,
                     operand,
                 } => {
-                    let precision = KernelFloatType::from_program_type(*source)?;
-                    let original = FloatOperandView::from_shared(operand)?.written_operand()?;
-                    let rewritten = self.bits(original);
-                    if let Some(value) =
-                        crate::kernel::primitives::float_conversion::fold_numeric_conversion(
-                            *source,
-                            *destination,
-                            &rewritten,
-                        )
-                    {
-                        KernelTermImport::default().machine(format, &value)
-                    } else if &rewritten == original {
-                        term.clone()
-                    } else {
-                        let operand = KernelTermImport::default().float(precision, &rewritten);
-                        KernelTerm::numeric_float_convert(*destination, *source, operand)
-                            .ok()?
-                            .with_machine_observation_type(format)
+                    let rewritten = self.float_root(FloatOperandView::from_shared(operand)?);
+                    if self.checked_work_exhausted() {
+                        return None;
                     }
+                    KernelTerm::numeric_conversion_folded(*source, *destination, rewritten)
+                        .ok()?
+                        .with_machine_observation_type(format)
                 }
                 KernelTermNode::MachineWordCall { name, arguments } => {
                     let arguments = arguments.iter().map(get).collect::<Option<_>>()?;
@@ -1519,60 +1507,47 @@ mod tests {
     }
 
     #[test]
-    fn retained_float_to_integer_rewrite_matches_native_normalization_and_refusal() {
+    fn retained_float_to_integer_rewrite_folds_literals_and_keeps_nan_conversions() {
         let _session = crate::kernel::VerificationSession::enter();
-        let variable = OldMachineTerm::var(Variable(999976));
-        for source in [ProgramType::Float32, ProgramType::Float64] {
-            let replacements = if source == ProgramType::Float32 {
-                vec![
-                    OldMachineTerm::constant(0x3fc00000),
-                    OldMachineTerm::constant(0x80000000),
-                    OldMachineTerm::constant(0x7fc00001),
-                ]
-            } else {
-                vec![
-                    OldMachineTerm::uint64_constant(0x3ff8000000000000),
-                    OldMachineTerm::uint64_constant(0x8000000000000000),
-                    OldMachineTerm::uint64_constant(0x7ff8000000000001),
-                ]
+        let id = Variable(999976);
+        for (format, bits) in [
+            (
+                KernelFloatType::Float32,
+                [0x3fc00000, 0x80000000, 0x7fc00001],
+            ),
+            (
+                KernelFloatType::Float64,
+                [0x3ff8000000000000, 0x8000000000000000, 0x7ff8000000000001],
+            ),
+        ] {
+            let source = format.program_type();
+            let variable = KernelTerm::variable(KernelType::Program(source), id);
+            let carrier = match format {
+                KernelFloatType::Float32 => MachineIntegerType::Int32,
+                KernelFloatType::Float64 => MachineIntegerType::UInt64,
             };
+            let from = KernelTerm::variable(KernelType::Program(carrier.program_type()), id);
             for target in [
                 MachineIntegerType::Int8,
                 MachineIntegerType::UInt32,
                 MachineIntegerType::Int64,
             ] {
-                let native = OldMachineTerm::opaque_conversion(
-                    format!(
-                        "c_{}_to_{}",
-                        crate::kernel::program_type_spelling(source),
-                        crate::kernel::program_type_spelling(target.program_type())
-                    ),
-                    variable.clone(),
-                );
-                let root = KernelTermImport::default()
-                    .machine_arithmetic(target, &native)
-                    .unwrap();
-                for replacement in &replacements {
-                    let variable_root =
-                        crate::kernel::proof::term_rewrite::written_source_root(&variable);
-                    let replacement_replacement =
-                        crate::kernel::proof::term_rewrite::written_replacement_root(replacement);
-                    let expected =
-                        TermRewrite::for_bits_checked(&variable_root, &replacement_replacement)
-                            .bits(&native);
-                    let variable_root =
-                        crate::kernel::proof::term_rewrite::written_source_root(&variable);
-                    let replacement_replacement =
-                        crate::kernel::proof::term_rewrite::written_replacement_root(replacement);
-                    let actual =
-                        TermRewrite::for_bits_checked(&variable_root, &replacement_replacement)
-                            .shared_machine_operand(&root)
-                            .unwrap();
-                    assert_eq!(
-                        KernelTermExport::machine(&actual).unwrap(),
-                        expected,
-                        "{source:?} {target:?}"
-                    );
+                let convert = |operand| {
+                    KernelTerm::numeric_float_convert(target.program_type(), source, operand)
+                        .unwrap()
+                };
+                let root = convert(variable.clone());
+                for (bits, expected) in bits.into_iter().zip([Some(1), Some(0), None]) {
+                    let to = KernelTerm::written_machine_literal(carrier, u128::from(bits));
+                    let expected = match expected {
+                        Some(value) => KernelTerm::written_machine_literal(target, value),
+                        None => convert(format.literal_from_bits(bits)),
+                    };
+                    let exports = KernelTermExport::float_export_count();
+                    let mut rewrite = TermRewrite::for_bits_checked(&from, &to);
+                    assert_eq!(rewrite.shared_machine_operand(&root), Some(expected));
+                    assert_eq!(rewrite.refusal(), None);
+                    assert_eq!(KernelTermExport::float_export_count(), exports);
                 }
             }
         }
