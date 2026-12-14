@@ -622,15 +622,39 @@ fn changed_audit_selects_markdown_claims_for_relative_targets() {
 
 #[test]
 fn click_engine_changes_force_a_full_changed_audit() {
-    let repo = Path::new(env!("CARGO_MANIFEST_DIR"));
-    assert!(changed_paths_require_full_audit(
-        repo,
-        &[PathBuf::from("src/surface.rs")]
-    ));
-    assert!(!changed_paths_require_full_audit(
-        repo,
-        &[PathBuf::from("examples/owned-vector/vector.c")]
-    ));
+    let temp = tempfile::tempdir().unwrap();
+    let repo = temp.path();
+    let git = |args: &[&str]| {
+        assert!(
+            Command::new("git")
+                .current_dir(repo)
+                .args(args)
+                .status()
+                .unwrap()
+                .success()
+        )
+    };
+    git(&["init", "-q"]);
+    fs::create_dir_all(repo.join("src/kernel")).unwrap();
+    fs::write(repo.join("Cargo.toml"), r#"name = "click""#).unwrap();
+    fs::write(repo.join("src/surface.rs"), "").unwrap();
+    fs::write(repo.join("example.c"), "").unwrap();
+    git(&["add", "."]);
+    git(&[
+        "-c",
+        "user.email=test@example.org",
+        "-c",
+        "user.name=test",
+        "commit",
+        "-qm",
+        "baseline",
+    ]);
+    fs::write(repo.join("example.c"), "changed").unwrap();
+    assert!(!engine_changed(repo, "HEAD").unwrap());
+    fs::write(repo.join("src/surface.rs"), "changed").unwrap();
+    assert!(engine_changed(repo, "HEAD").unwrap());
+    git(&["add", "src/surface.rs"]);
+    assert!(engine_changed(repo, "HEAD").unwrap());
 }
 
 #[test]

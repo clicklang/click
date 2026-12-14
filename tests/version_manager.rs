@@ -322,3 +322,87 @@ fn version_remove_refuses_the_selected_version() {
         assert!(String::from_utf8_lossy(&output.stderr).contains("unknown command"));
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn project_execution_boundary_for_tool_selection() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let home = root.join("install");
+    let marker = root.join("ran");
+    let tool = root.join("tool");
+    fs::write(&tool, "#!/bin/sh\necho ran > ran\nexit 1\n").unwrap();
+    fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).unwrap();
+    symlink(&tool, root.join("curl")).unwrap();
+    let run = |args: &[&str], key: &str, value: &str| {
+        let out = Command::new(env!("CARGO_BIN_EXE_click"))
+            .current_dir(root)
+            .args(args)
+            .env("CLICK_HOME", &home)
+            .env("PATH", ".")
+            .env(key, value)
+            .output()
+            .unwrap();
+        assert!(
+            !marker.exists() && !out.status.success(),
+            "{args:?} {out:?}"
+        );
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    };
+    let error = run(&["version", "add", "1.2.3"], "CLICK_HOME", "install");
+    assert!(error.contains("absolute"), "{error}");
+    let error = run(&["version", "add", "1.2.3"], "PATH", ".");
+    assert!(error.contains("absolute PATH"), "{error}");
+
+    for (language, name, key) in [
+        ("rust", "lib.rs", "CLICK_CHARON"),
+        ("c++", "lib.cpp", "CLICK_CPP_EXPORTER"),
+    ] {
+        fs::write(root.join(name), "").unwrap();
+        let source = if language == "c++" {
+            serde_json::json!({"functions":["value"]})
+        } else {
+            serde_json::json!({})
+        };
+        fs::write(
+            root.join("click.project.json"),
+            serde_json::json!({"units":{"app":{"language":language,"sources":{(name):source}}}})
+                .to_string(),
+        )
+        .unwrap();
+        let error = run(&["capture"], key, "tool");
+        assert!(error.contains("absolute"), "{language} {error}");
+    }
+    // Validate both levels of C++ arguments before even querying tool identity.
+    for (unit_args, source_args) in [
+        (vec!["-include", "@options"], vec![]),
+        (vec![], vec!["--sysroot", "-other"]),
+    ] {
+        let project = serde_json::json!({"units":{"app":{"language":"c++","args":unit_args,"sources":{"lib.cpp":{"functions":["value"],"args":source_args}}}}});
+        fs::write(root.join("click.project.json"), project.to_string()).unwrap();
+        let error = run(&["capture"], "CLICK_CPP_EXPORTER", tool.to_str().unwrap());
+        assert!(error.contains("operand"), "{error}");
+    }
+    // Use a relocated launcher so the development-binary dispatch exemption
+    // does not hide version selection.
+    let launcher = root.join("launcher");
+    fs::copy(env!("CARGO_BIN_EXE_click"), &launcher).unwrap();
+    let bin = home.join("versions/1.2.3/bin");
+    fs::create_dir_all(&bin).unwrap();
+    symlink(&tool, bin.join("click")).unwrap();
+    fs::write(root.join(".click-version"), "1.2.3").unwrap();
+    let output = Command::new(launcher)
+        .arg("--help")
+        .current_dir(root)
+        .env("CLICK_HOME", &home)
+        .env_remove("CLICK_NO_VERSION_DISPATCH")
+        .output()
+        .unwrap();
+    assert!(
+        !marker.exists()
+            && !output.status.success()
+            && String::from_utf8_lossy(&output.stderr).contains("dispatch"),
+        "{output:?}"
+    );
+}

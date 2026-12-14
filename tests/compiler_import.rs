@@ -2934,3 +2934,110 @@ fn verify_refreshes_only_the_captures_it_uses() {
     assert!(verify(&["second.click"], true).contains("refreshing capture for `second.c`"));
     verify(&["--locked", "first.click"], true);
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn project_execution_boundary_for_capture_and_refresh() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let marker = root.join("ran");
+    let tool = root.join("project-tool");
+    fs::write(&tool, "#!/bin/sh\necho ran > ran\nexit 1\n").unwrap();
+    fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::write(root.join("value.c"), "int value(void) { return 42; }\n").unwrap();
+    fs::write(
+        root.join("value.click"),
+        r#"verifying "value.c"; int value() { ensures result == 42; }"#,
+    )
+    .unwrap();
+    let config = root.join("click.project.json");
+    let valid = json!({"units":{"app":{"language":"c","compiler":"/usr/bin/gcc","env":{"PATH":"/usr/bin:/bin","LANG":"C"},"sources":{"value.c":{}}}}});
+    let write = |project: &serde_json::Value| fs::write(&config, project.to_string()).unwrap();
+    let requested = [(
+        "value.c".to_string(),
+        Some(root.join("value.c").canonicalize().unwrap()),
+    )];
+    let load = || click::project::Project::load(&config).unwrap();
+    let lock = root.join(click::project::LOCK_NAME);
+    write(&valid);
+    load().lock().unwrap();
+    assert!(
+        load()
+            .prepared_sources_with_refresh(&requested)
+            .unwrap()
+            .is_some()
+    );
+    let bytes = fs::read(&lock).unwrap();
+    for (field, value, message) in [
+        ("compiler", json!("project-tool"), "unsupported C compiler"),
+        ("compiler", json!(tool), "unsupported C compiler"),
+        ("env", json!({"PATH":root}), "PATH"),
+        ("env", json!({"LANG":"project"}), "LANG"),
+        (
+            "env",
+            json!({"SOURCE_DATE_EPOCH":"today"}),
+            "SOURCE_DATE_EPOCH",
+        ),
+        ("args", json!(["-I", "@options"]), "operand"),
+        ("args", json!(["-include", "-other"]), "operand"),
+        (
+            "sources",
+            json!({"value.c":{"args":["-D","@options"]}}),
+            "operand",
+        ),
+    ] {
+        let mut project = valid.clone();
+        project["units"]["app"][field] = value;
+        write(&project);
+        let project = load();
+        for result in [
+            project.lock(),
+            project.capture_sources(&[root.join("value.c")]),
+            project
+                .prepared_sources_with_refresh(&requested)
+                .map(|_| ()),
+            project.prepared_sources(&requested).map(|_| ()),
+        ] {
+            let error = result.unwrap_err();
+            assert!(error.contains(message), "{error}");
+            assert!(!marker.exists());
+            assert_eq!(fs::read(&lock).unwrap(), bytes);
+        }
+    }
+    let mut project = valid.clone();
+    project["units"]["app"]["compiler"] = json!(tool);
+    write(&project);
+    #[cfg(not(feature = "fast-gate"))]
+    {
+        for args in [
+            &["expand", "value.click:1"][..],
+            &["profile", "value.click"],
+            &["audit", "value.click"],
+            &["capture", "value.click"],
+            &["verify", "value.click"],
+            &["verify", "--locked", "value.click"],
+        ] {
+            let out = std::process::Command::new(env!("CARGO_BIN_EXE_click"))
+                .current_dir(root)
+                .args(args)
+                .env("CLICK_NO_VERSION_DISPATCH", "1")
+                .output()
+                .unwrap();
+            assert!(!marker.exists(), "project tool ran during {args:?}");
+            assert!(!out.status.success(), "{args:?} {out:?}");
+            assert_eq!(fs::read(&lock).unwrap(), bytes);
+        }
+    }
+    fs::remove_file(&lock).unwrap();
+    assert!(load().prepared_sources_with_refresh(&requested).is_err());
+    assert!(!marker.exists() && !lock.exists());
+    write(&valid);
+    assert!(
+        load()
+            .prepared_sources_with_refresh(&requested)
+            .unwrap()
+            .is_some()
+    );
+    assert!(load().prepared_sources(&requested).unwrap().is_some());
+}

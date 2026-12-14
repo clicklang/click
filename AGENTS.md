@@ -82,7 +82,7 @@ files under it. The maintainer writes it.
 Every `click` command treats project inputs as data. Never introduce a flag,
 configuration option or automatic refresh that runs project-supplied code.
 Keep build-system execution behind a separate executable. See the
-[security model](docs/concepts/security.md) for current enforcement gaps.
+[security model](docs/concepts/security.md) for trusted installation requirements and CI guidance.
 
 ## Keep existing C as the verification boundary
 
