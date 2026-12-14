@@ -15,10 +15,6 @@ pub(in crate::kernel) enum ResolutionQuery {
     AddressEqual(Address, Address),
     OffsetEqual(AddressOffset, AddressOffset),
     BitvectorEqual([NumericWordKey; 2]),
-    OperandEqual(
-        crate::kernel::SharedMachineIntegerTerm,
-        crate::kernel::SharedMachineIntegerTerm,
-    ),
     StatesMatch(SharedMemory, SharedMemory, Address),
     CanonicalMemory(SharedMemory, Address),
     RangeDisjoint(Address, Address),
@@ -133,12 +129,6 @@ enum ResolutionQueryKey {
     AddressEqual(u64, bool, Address, Address),
     AddressOffsetEqual(u64, bool, AddressOffset, AddressOffset),
     BitvectorEqual(u64, bool, [NumericWordKey; 2]),
-    OperandEqual(
-        u64,
-        bool,
-        crate::kernel::SharedMachineIntegerTerm,
-        crate::kernel::SharedMachineIntegerTerm,
-    ),
 }
 
 thread_local! {
@@ -2203,6 +2193,27 @@ fn load_operand(
         .map(|(point, pointer, kind)| (point.seen_memory(), pointer, kind))
 }
 
+/// A recorded equality at either stride suffices. Fold literal indices
+/// as their signed Int32 displacement. Keep the supplied symbolic producer
+/// and the exact stride when consulting the offset table.
+fn equal_by_exact_index_offset(
+    left: MachineOperandView<'_>,
+    right: MachineOperandView<'_>,
+    assumptions: &PureFactContext,
+) -> bool {
+    assumptions.has_recorded_address_offset_equalities()
+        && [1, 4].into_iter().any(|byte_width| {
+            let offset = |v: MachineOperandView<'_>| match v.word32_constant() {
+                Some(bits) => AddressOffset::constant(i64::from(bits as i32) * byte_width),
+                None => {
+                    AddressOffset::int32_scaled(v.retain(MachineIntegerType::Int32), byte_width)
+                }
+            };
+            assumptions.exact_address_offset_equality_value(&offset(left), &offset(right))
+                == Some(true)
+        })
+}
+
 fn bitvector_operands_equal_for_memory_resolution_unmemoized(
     left: MachineOperandView<'_>,
     right: MachineOperandView<'_>,
@@ -2229,15 +2240,22 @@ fn bitvector_operands_equal_for_memory_resolution_unmemoized(
     };
     // A load variable is its load for equality reasoning, as in the
     // written routine.
-    let canonical_view = |operand: V<'_>| {
-        crate::kernel::eval::registered_load_origin_term_for_variable(operand.variable()?)
+    let origin = |operand: V<'_>| {
+        let read =
+            crate::kernel::eval::registered_load_origin_read_for_variable(operand.variable()?)?;
+        let kind = read.written_read_parts().2;
+        let format = match kind {
+            LoadKind::Float32 => MachineIntegerType::Int32,
+            LoadKind::Float64 | LoadKind::Algebraic(_) => MachineIntegerType::UInt64,
+            _ => kind.written_integer_format().expect("integer read"),
+        };
+        Some(read.producer(format))
     };
-    let left_view = canonical_view(left);
-    let right_view = canonical_view(right);
-    if (left_view.is_some() || right_view.is_some())
+    let [left_origin, right_origin] = [left, right].map(origin);
+    if (left_origin.is_some() || right_origin.is_some())
         && equal(
-            left_view.as_ref().map_or(left, V::Old),
-            right_view.as_ref().map_or(right, V::Old),
+            left_origin.as_ref().map_or(left, V::Shared),
+            right_origin.as_ref().map_or(right, V::Shared),
         )
     {
         return true;
@@ -2252,18 +2270,10 @@ fn bitvector_operands_equal_for_memory_resolution_unmemoized(
         return true;
     }
     // Address offsets are written-native: this rule exports a typed operand.
-    if assumptions.has_recorded_address_offset_equalities() {
-        let [left_word, right_word] =
-            [left, right].map(MachineOperandView::written_predicate_operand);
-        if [1, 4].into_iter().any(|byte_width| {
-            assumptions.exact_address_offset_equality_value(
-                &AddressOffset::scale_int32(left_word.clone().into_owned(), byte_width),
-                &AddressOffset::scale_int32(right_word.clone().into_owned(), byte_width),
-            ) == Some(true)
-        }) {
-            return true;
-        }
+    if equal_by_exact_index_offset(left, right, assumptions) {
+        return true;
     }
+
     for (load, other, load_left) in [(left, right, true), (right, left, false)] {
         if let Some((memory, pointer, LoadKind::Int32)) = load_operand(load)
             && let Some(ProgramValue::Int32(value)) =
@@ -2403,170 +2413,22 @@ fn operand_equality_after_additive_cancellation<'a>(
 
 /// The memory-resolution value rules over retained operands. Only selected
 /// read leaves enter the native state machinery; arithmetic stays shared.
+/// Int32 endpoints admit the recorded equality class and direct evidence
+/// for two selected reads. Recursive arithmetic, load and offset checks
+/// share the same numeric keys and cycle guard as other word queries.
 pub(in crate::kernel) fn int32_operand_values_equal_for_memory_resolution(
-    left: crate::kernel::MachineOperandView<'_>,
-    right: crate::kernel::MachineOperandView<'_>,
-    assumptions: &PureFactContext,
-) -> bool {
-    use crate::kernel::machine_integer::{
-        Relation,
-        comparison::{ComparisonOperand, NativeComparisonView},
-    };
-    use crate::kernel::{MachineIntegerType as T, MachineOperandView as V};
-    if let (V::Old(_), V::Old(_)) = (left, right) {
-        return int32_values_proven_equal_for_memory_resolution(left, right, assumptions);
-    }
-    let _scope = assumptions.enter_id_scope();
-    let operands = [left.retain(T::Int32), right.retain(T::Int32)];
-    let key = resolution_query_memo_id(assumptions).map(|(id, bridging)| {
-        ResolutionQueryKey::OperandEqual(id, bridging, operands[0].clone(), operands[1].clone())
-    });
-    memoized_resolution_query(key, || {
-        // Selected read derivations can answer without preparing either
-        // read as a graph input. Stated equalities can still match on a miss.
-        if left.written_read_parts().is_some()
-            && right.written_read_parts().is_some()
-            && crate::kernel::api::atomic_loads_equal_along_memory_derivations(left, right)
-        {
-            return true;
-        }
-        if assumptions.equality_graph.are_int32_equal(left, right) {
-            return true;
-        }
-        let origin = |operand: V<'_>| {
-            let variable = operand
-                .variable()
-                .filter(|v| crate::kernel::is_load_variable(v))?;
-            crate::kernel::eval::registered_load_origin_read_for_variable(variable)?
-                .integer_operand()
-        };
-        let origins = [origin(left), origin(right)];
-        // A shared read with a usable selected address can stay in operand form.
-        // Retain compatibility for leaves whose written address needs decoding.
-        let borrowed_read = |operand: V<'_>| {
-            matches!(operand, V::Shared(_)) && operand.written_read_parts().is_some()
-        };
-        if !borrowed_read(left) && !borrowed_read(right) && origins.iter().all(Option::is_none) {
-            // A literal, a variable or a read leaf is decided by the leaf
-            // rules directly.
-            fn leaf(v: V<'_>) -> bool {
-                v.written_literal_bits().is_some()
-                    || v.variable().is_some()
-                    || v.read_source().is_some()
-            }
-            if leaf(left) && leaf(right) {
-                return int32_values_proven_equal_for_memory_resolution(left, right, assumptions);
-            }
-        }
-        if let (Some(a), Some(b)) = (
-            crate::kernel::assumptions::exact_signed_constant_view(left, assumptions),
-            crate::kernel::assumptions::exact_signed_constant_view(right, assumptions),
-        ) {
-            return a == b;
-        }
-        if resolution_interrupted() {
-            return false;
-        }
-        let Some(_guard) = ResolutionQueryGuard::enter(ResolutionQuery::OperandEqual(
-            operands[0].clone(),
-            operands[1].clone(),
-        )) else {
-            return false;
-        };
-        let equal = |a: V<'_>, b: V<'_>| {
-            int32_operand_values_equal_for_memory_resolution(a, b, assumptions)
-        };
-        if origins.iter().any(Option::is_some)
-            && equal(
-                origins[0].as_ref().map(V::Shared).unwrap_or(left),
-                origins[1].as_ref().map(V::Shared).unwrap_or(right),
-            )
-        {
-            return true;
-        }
-        if assumptions.has_recorded_address_offset_equalities()
-            && [1, 4].into_iter().any(|byte_width| {
-                let offset = |v: V<'_>| {
-                    v.word32_constant()
-                        .map(|bits| AddressOffset::constant(i64::from(bits as i32) * byte_width))
-                        .unwrap_or_else(|| {
-                            AddressOffset::int32_scaled(v.retain(T::Int32), byte_width)
-                        })
-                };
-                assumptions.exact_address_offset_equality_value(&offset(left), &offset(right))
-                    == Some(true)
-            })
-        {
-            return true;
-        }
-        for (read, other) in [(left, right), (right, left)] {
-            if let Some((point, pointer, LoadKind::Int32)) = read.written_read_parts()
-                && let Some(ProgramValue::Int32(value)) =
-                    stored_value_at_equal_pointer(&point.seen_memory(), pointer, assumptions)
-            {
-                let stored = V::Shared(value.operand_root());
-                if !stored.same_predicate_operand(read) && equal(stored, other) {
-                    return true;
-                }
-            }
-        }
-        if selected_read_values_equal(left, right, assumptions) {
-            return true;
-        }
-        let comparison = NativeComparisonView {
-            format: T::Int32,
-            relation: Relation::Equal,
-            operands: operands.clone().map(ComparisonOperand::Observation),
-        };
-        if let Some(cancelled) = comparison.cancelled_equality() {
-            return equal(
-                cancelled.operands[0].operand_view(),
-                cancelled.operands[1].operand_view(),
-            );
-        }
-        let zero = KernelTerm::written_machine_literal(T::Int32, 0);
-        let zero = V::Shared(&zero);
-        for (sum, other) in [(left, right), (right, left)] {
-            if let Some((T::Int32, MachineBinaryOp::Add, [a, b])) = sum.binary()
-                && ((equal(a, other) && equal(b, zero)) || (equal(b, other) && equal(a, zero)))
-            {
-                return true;
-            }
-        }
-        match (left.binary(), right.binary()) {
-            (Some((lf, lo, [la, lb])), Some((rf, ro, [ra, rb])))
-                if lf == rf
-                    && lf.format().bits() == 32
-                    && lo == ro
-                    && matches!(
-                        lo,
-                        MachineBinaryOp::Add
-                            | MachineBinaryOp::Subtract
-                            | MachineBinaryOp::Multiply
-                    ) =>
-            {
-                equal(la, ra) && equal(lb, rb)
-            }
-            _ => false,
-        }
-    })
-}
-
-/// Compare int32 *values* through the trusted graph before broader memory
-/// resolution. Callers proving exact byte-offset equality must use the
-/// separate offset judgment rather than this wrapping value equality.
-pub(in crate::kernel) fn int32_values_proven_equal_for_memory_resolution(
     left: MachineOperandView<'_>,
     right: MachineOperandView<'_>,
     assumptions: &PureFactContext,
 ) -> bool {
-    assumptions.int32_values_known_equal_views(left, right)
+    let _scope = assumptions.enter_id_scope();
+    (left.written_read_parts().is_some()
+        && right.written_read_parts().is_some()
+        && crate::kernel::api::atomic_loads_equal_along_memory_derivations(left, right))
+        || assumptions.int32_values_known_equal_views(left, right)
         || bitvector_operands_proven_equal_for_memory_resolution(left, right, assumptions)
 }
 
-/// Compare execution words after exact program-value equality has been tried.
-/// Only the 64-bit carriers use the wide equality graph. A 128-bit value
-/// admits exact written equality only.
 pub(in crate::kernel) fn machine_values_equal_for_memory_resolution(
     format: crate::kernel::MachineIntegerType,
     left: crate::kernel::MachineOperandView<'_>,
@@ -2829,14 +2691,10 @@ fn with_fact_transport_read(
     if let Some(parts) = operand.written_read_parts() {
         return check(parts);
     }
-    let read = if let Some(word) = operand.read_source() {
-        crate::kernel::eval::viewed_as_written_read(&word)
-    } else {
-        operand
-            .variable()
-            .and_then(crate::kernel::eval::registered_load_origin_read_for_variable)
-    };
-    read.is_some_and(|read| check(read.written_read_parts()))
+    operand
+        .variable()
+        .and_then(crate::kernel::eval::registered_load_read_for_variable)
+        .is_some_and(|read| check(read.written_read_parts()))
 }
 
 fn memory_read_parts_equal_for_fact_transport(
@@ -2870,7 +2728,7 @@ fn fact_transport_keeps_selected_read_descriptors_cold() {
         .scalar_operand(MachineIntegerType::Int32, LoadKind::Int32);
     let wrong_kind = KernelMemoryRead::at(point.clone(), &cell)
         .scalar_operand(MachineIntegerType::UInt32, LoadKind::UInt32);
-    let unrelated = KernelMemoryRead::at(point, &other)
+    let unrelated = KernelMemoryRead::at(point.clone(), &other)
         .scalar_operand(MachineIntegerType::Int32, LoadKind::Int32);
     let assumptions = PureFactContext::new();
     let before = KernelTermExport::machine_export_count();
@@ -2885,7 +2743,53 @@ fn fact_transport_keeps_selected_read_descriptors_cold() {
         );
         assert!(!right.has_cached_machine_leaf());
     }
+    let variable = crate::kernel::eval::mint_load_variable_at(
+        &point,
+        &cell,
+        LoadKind::Int32,
+        &point,
+        LoadKind::Int32.byte_width(),
+    );
+    let named = crate::kernel::test_terms::int32_var(variable);
+    for (right, expected) in [(&signed, true), (&wrong_kind, false), (&unrelated, false)] {
+        assert_eq!(
+            memory_operand_reads_equal_for_fact_transport(
+                MachineOperandView::Shared(&named),
+                MachineOperandView::Shared(right),
+                &assumptions,
+            ),
+            expected,
+        );
+        assert!(!right.has_cached_machine_leaf());
+    }
+    assert!(!named.has_cached_machine_leaf());
     assert_eq!(KernelTermExport::machine_export_count(), before);
+}
+
+#[test]
+fn exact_displacements_prove_only_the_recorded_index_pair() {
+    use crate::kernel::{
+        KernelTermExport, StoredConditionTerm, VerificationSession, test_terms as roots,
+    };
+    let _session = VerificationSession::enter();
+    let i = roots::int32_variable(1_049_991);
+    let j = roots::int32_variable(1_049_992);
+    let sum = roots::int32_add(i, j.clone());
+    let negative = roots::int32_literal(u32::MAX);
+    let exports = KernelTermExport::machine_export_count();
+    let holds = |left: &KernelTerm, context: &PureFactContext| {
+        equal_by_exact_index_offset(roots::view(left), roots::view(&negative), context)
+    };
+    for width in [1, 4, 8] {
+        let offset = roots::scaled_int32_root(sum.clone(), width);
+        let recorded =
+            StoredConditionTerm::address_offset_equal(&offset, &AddressOffset::constant(-width));
+        let context = PureFactContext::new().assume_condition_field(recorded, true);
+        assert_eq!(holds(&sum, &context), width != 8);
+        assert!(!holds(&j, &context));
+        assert!(!holds(&sum, &PureFactContext::new()));
+    }
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
 }
 
 /// Structural state equality needs positive evidence that the selected

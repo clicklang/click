@@ -990,12 +990,12 @@ fn memory_range_lists_definitionally_equal(
                     )
                     // TODO(M5-delete): range endpoints are written words
                     // until `MemoryRange` exposes operand views.
-                    && int32_values_proven_equal_for_memory_resolution(
+                    && int32_operand_values_equal_for_memory_resolution(
                         left.start().into(),
                         right.start().into(),
                         assumptions,
                     )
-                    && int32_values_proven_equal_for_memory_resolution(
+                    && int32_operand_values_equal_for_memory_resolution(
                         left.end().into(),
                         right.end().into(),
                         assumptions,

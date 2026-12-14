@@ -9196,7 +9196,7 @@ mod retained_offset_evidence_tests {
     }
 
     #[test]
-    fn retained_offset_matching_keeps_native_value_rules() {
+    fn retained_offset_matching_uses_only_the_selected_branch_and_stride() {
         let _session = VerificationSession::enter();
         let x = int32_var(Variable(1018801));
         let y = int32_var(Variable(1018802));
@@ -9212,35 +9212,28 @@ mod retained_offset_evidence_tests {
             ),
             (int32_literal(1), int32_literal(2)),
         ];
-        let contexts = [
-            PureFactContext::new(),
-            PureFactContext::new().assume_condition_field(
-                crate::kernel::test_terms::root_condition::int32_equal(x, y),
-                true,
-            ),
-        ];
-        for context in contexts {
+        let with_equality = PureFactContext::new().assume_condition_field(
+            crate::kernel::test_terms::root_condition::int32_equal(x, y),
+            true,
+        );
+        let empty = PureFactContext::new();
+        for (context, matches) in [
+            (&empty, [false; 4]),
+            (&with_equality, [true, true, true, false]),
+            (&empty, [false; 4]),
+        ] {
             let _scope = context.enter_id_scope();
-            for (left, right) in &pairs {
-                let expected = int32_values_proven_equal_for_memory_resolution(
-                    left.into(),
-                    right.into(),
-                    &context,
-                ) || explicit_atomic_equality_from_memory_derivations_views(
-                    MachineOperandView::Shared(left),
-                    MachineOperandView::Shared(right),
-                    &context,
-                );
+            for ((left, right), expected) in pairs.iter().zip(matches) {
                 let (a, b) = (offset(left, 4), offset(right, 4));
                 let exports = KernelTermExport::machine_export_count();
                 assert_eq!(
-                    pointer_offsets_match_from_memory_derivations(&a, &b, &context),
+                    pointer_offsets_match_from_memory_derivations(&a, &b, context),
                     expected
                 );
                 assert!(!pointer_offsets_match_from_memory_derivations(
                     &a,
                     &offset(right, 8),
-                    &context
+                    context
                 ));
                 assert_eq!(KernelTermExport::machine_export_count(), exports);
             }
