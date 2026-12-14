@@ -125,7 +125,9 @@ fn float_arithmetic_machine_boundaries_reuse_the_typed_operands() {
                 crate::instrumentation::measure_deterministic_work(|| {
                     KernelTermExport::float(&root).unwrap()
                 });
-            assert_eq!(exported, format.value(native));
+            let retained = FloatOperandView::from_value(&exported).unwrap();
+            assert_eq!(retained.retained_operand().id(), root.id());
+            assert!(retained.syntax_equal(FloatOperandView::Native(format, &native)));
             assert!(import_work <= 4, "size={size}, work={import_work}");
             assert!(export_work <= 4, "size={size}, work={export_work}");
             assert!(root.0.machine_leaf.0.get().is_none());
@@ -352,21 +354,26 @@ fn float_call_import_and_export_scale_with_explicit_native_output() {
     for size in [16, 64, 256] {
         let _session = crate::kernel::VerificationSession::enter();
         let format = KernelFloatType::Float64;
-        let mut native = OldMachineTerm::var(Variable(1008202));
-        for _ in 0..size {
-            native = OldMachineTerm::ClickFunctionApplication {
-                name: "step".into(),
-                arguments: vec![PureFunctionArgument::Value(format.value(native))],
-                declared: crate::kernel::DeclaredResultType::int32(),
-            };
+        let ty = KernelType::Program(format.program_type());
+        let mut child = KernelTerm::variable(ty.clone(), Variable(1008202));
+        for _ in 1..size {
+            child = KernelTerm::float_call(format, "step".into(), vec![(child, None)]);
         }
+        let native = OldMachineTerm::ClickFunctionApplication {
+            name: "step".into(),
+            arguments: vec![PureFunctionArgument::Value(format.retain(child.clone()))],
+            declared: DeclaredResultType::declared(ty),
+        };
         let (root, import_work) = crate::instrumentation::measure_deterministic_work(|| {
             KernelTermImport::default().float(format, &native)
         });
         let (output, export_work) = crate::instrumentation::measure_deterministic_work(|| {
             KernelTermExport::float(&root).unwrap()
         });
-        assert_eq!(output, format.value(native));
+        let retained = FloatOperandView::from_value(&output).unwrap();
+        assert_eq!(retained.retained_operand().id(), root.id());
+        assert_eq!(root.children()[0].id(), child.id());
+        assert!(retained.syntax_equal(FloatOperandView::Native(format, &native)));
         assert!(
             import_work <= 8 * size + 8,
             "size={size}, work={import_work}"

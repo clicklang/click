@@ -81,15 +81,15 @@ fn numeric_call_certification_refuses_unsupported_float_syntax_without_exporting
     let mut previous = None;
     for depth in [8, 32, 128] {
         let _session = VerificationSession::enter();
-        let mut source = OldMachineTerm::var(Variable(995953));
+        let format = crate::kernel::KernelFloatType::Float32;
+        let mut source =
+            KernelTerm::variable(KernelType::Program(format.program_type()), Variable(995953));
         for _ in 0..depth {
-            source = crate::kernel::KernelFloatType::Float32.written_negate(&source);
+            source = KernelTerm::float_negate(format, source).unwrap();
         }
         let native = OldMachineTerm::ClickFunctionApplication {
             name: "numeric_boundary".into(),
-            arguments: vec![A::Value(
-                crate::kernel::KernelFloatType::Float32.value(source),
-            )],
+            arguments: vec![A::Value(crate::kernel::float32(source))],
             declared: crate::kernel::DeclaredResultType::int32(),
         };
         let root =

@@ -4157,8 +4157,12 @@ mod tests {
         use crate::kernel::{FloatOperandView, KernelFloatType, KernelTermExport, KernelTermNode};
         let _session = crate::kernel::VerificationSession::enter();
         for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
-            let variable =
-                |v| ProgramExpression::value(format.value(OldMachineTerm::var(Variable(v))));
+            let variable = |v| {
+                ProgramExpression::value(format.retain(crate::kernel::KernelTerm::variable(
+                    crate::kernel::KernelType::Program(format.program_type()),
+                    Variable(v),
+                )))
+            };
             for negate in [ProgramExpression::FloatNegate, ProgramExpression::Negate] {
                 let expression = negate(Box::new(ProgramExpression::Subtract(
                     Box::new(variable(10993901)),

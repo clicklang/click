@@ -1635,8 +1635,11 @@ impl KernelTerm {
         if let Some(value) = self.algebraic_native_value() {
             return Some(value);
         }
-        if let Some(value) = self.float_native_value() {
-            return Some(value);
+        // Retained floats own their producer. Storing one on that producer
+        // would create a cycle. Borrow a selected argument above, or let
+        // the caller keep the root.
+        if FloatOperandView::from_shared(self).is_some() {
+            return None;
         }
         // A retained UInt64 result can own this very root. Its enclosing
         // descriptor may cache the value, but a root cannot own that cache.
@@ -1665,7 +1668,7 @@ impl KernelTerm {
                 KernelTermNode::MachineObservationInput { format, .. } => {
                     machine::wrap_root(*format, self)?
                 }
-                KernelTermNode::ImportedScalar(input) => Self::imported_scalar_as_native(input)?,
+                KernelTermNode::ImportedScalar(input) => Self::imported_machine_as_native(input)?,
                 KernelTermNode::WrittenMachine(input) => machine::wrap_root(input.format(), self)?,
                 _ => crate::kernel::ExecutionValue::Shared(self.clone()).into_native(),
             };
@@ -2831,13 +2834,9 @@ impl KernelTerm {
         )
     }
 
-    fn imported_scalar_as_native(input: &KernelImportedScalar) -> Option<ProgramValue> {
-        let term = input.value().clone();
-        if let Some(format) = MachineIntegerType::from_program_type(input.carrier) {
-            machine::wrap_exact(format, term)
-        } else {
-            Some(KernelFloatType::from_program_type(input.carrier)?.value(term))
-        }
+    fn imported_machine_as_native(input: &KernelImportedScalar) -> Option<ProgramValue> {
+        let format = MachineIntegerType::from_program_type(input.carrier)?;
+        machine::wrap_exact(format, input.value().clone())
     }
 
     pub(crate) fn requires_native_argument_input(&self) -> bool {
@@ -3963,16 +3962,16 @@ impl KernelTermExport {
         if let Some(argument) = term.written_argument() {
             return Ok(argument.clone());
         }
+        if FloatOperandView::from_shared(term).is_some() {
+            return Self::float(term).map(PureFunctionArgument::Value);
+        }
         if let KernelTermNode::ImportedScalar(input) = term.node() {
-            return KernelTerm::imported_scalar_as_native(input)
+            return KernelTerm::imported_machine_as_native(input)
                 .map(PureFunctionArgument::Value)
                 .ok_or("unsupported imported scalar argument");
         }
         if let Some(word) = RetainedBool::from_match(term) {
             return Ok(PureFunctionArgument::Value(ProgramValue::Bool(word)));
-        }
-        if FloatOperandView::from_shared(term).is_some() {
-            return Self::float(term).map(PureFunctionArgument::Value);
         }
         if let Some(value) = term.boolean_value() {
             return Ok(PureFunctionArgument::Value(value));

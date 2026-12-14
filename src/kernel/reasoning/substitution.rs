@@ -12249,43 +12249,22 @@ fn float_conversion_substitution_matches_direct_constant_cast() {
     ];
     for value in sources {
         for target in [ProgramType::Float32, ProgramType::Float64] {
-            let (symbolic_value, literal) = match &value {
-                ProgramValue::Float32(term) => (
-                    crate::kernel::float32(variable),
-                    MachineOperandView::Old(term.old_form()),
-                ),
-                ProgramValue::Float64(term) => (
-                    crate::kernel::float64(variable),
-                    MachineOperandView::Old(term.old_form()),
-                ),
-                _ => {
-                    let (format, operand) = value
-                        .written_integer_operand()
-                        .expect("integer cast source");
-                    (
-                        format
-                            .value_from_term(OldMachineTerm::var(variable))
-                            .expect("written symbolic cast input"),
-                        operand,
-                    )
-                }
+            let (symbolic_value, literal) = if let Some(view) =
+                crate::kernel::FloatOperandView::from_value(&value)
+            {
+                let (carrier, bits) = view.literal().expect("literal bit pattern");
+                let symbolic = match view.format() {
+                    crate::kernel::KernelFloatType::Float32 => crate::kernel::float32(variable),
+                    crate::kernel::KernelFloatType::Float64 => crate::kernel::float64(variable),
+                };
+                (symbolic, KernelTerm::written_machine_literal(carrier, bits))
+            } else {
+                let (format, operand) = value.written_integer_root().expect("integer cast source");
+                (format.symbolic_value(variable), operand.clone())
             };
             let symbolic = evaluate_cast(symbolic_value, target);
-            let term = match &symbolic {
-                ProgramValue::Float32(term) => term.old_form(),
-                ProgramValue::Float64(term) => term.old_form(),
-                _ => unreachable!(),
-            };
-            let instantiated = substitute_bitvector_variable(
-                term,
-                variable,
-                &crate::kernel::proof::term_rewrite::machine_replacement_root(literal),
-            );
-            let actual = if target == ProgramType::Float32 {
-                crate::kernel::KernelFloatType::Float32.value(instantiated)
-            } else {
-                crate::kernel::KernelFloatType::Float64.value(instantiated)
-            };
+            let actual =
+                substitute_bitvector_variable_in_program_value(&symbolic, variable, &literal);
             assert_eq!(
                 actual,
                 evaluate_cast(value.clone(), target),
@@ -12298,15 +12277,12 @@ fn float_conversion_substitution_matches_direct_constant_cast() {
         evaluate_cast(ProgramValue::int32_variable(variable), ProgramType::Float32),
         ProgramType::Float64,
     );
-    let ProgramValue::Float64(nested) = nested else {
-        unreachable!()
-    };
     assert_eq!(
-        crate::kernel::KernelFloatType::Float64.value(substitute_bitvector_variable(
-            nested.old_form(),
+        substitute_bitvector_variable_in_program_value(
+            &nested,
             variable,
             &crate::kernel::test_terms::int32_literal(16_777_217)
-        )),
+        ),
         evaluate_cast(
             evaluate_cast(
                 crate::kernel::test_terms::int32_literal_value(16_777_217),
@@ -12692,37 +12668,48 @@ mod scalar_producer_bound_variable_tests {
                 )],
             },
         };
-        let call = |name: &str, variable| OldMachineTerm::ClickFunctionApplication {
-            name: name.into(),
-            arguments: vec![
+        let arguments = |variable| {
+            vec![
                 PureFunctionArgument::Integer(IntegerTerm::Variable(Variable(variable)).into()),
                 PureFunctionArgument::algebraic(seed(variable + 1)),
-            ],
-            declared: crate::kernel::DeclaredResultType::int32(),
+            ]
+        };
+        let float = |format: crate::kernel::KernelFloatType, name: &str, variable| {
+            let mut inputs = crate::kernel::KernelTermImport::for_exact_field_inputs();
+            let children = arguments(variable)
+                .iter()
+                .map(|argument| (inputs.argument(argument), None))
+                .collect();
+            format.retain(KernelTerm::float_call(format, name.into(), children))
         };
         let pointer = Pointer::new(
             Address::symbolic(Variable(1_012_900)),
             ProgramType::Int32Pointer,
         );
-        let numeric = ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(call(
-            "scalar_numeric",
-            1_012_910,
-        )));
-        let bound = OldMachineTerm::ClickFunctionApplication {
-            name: "scalar_bound".into(),
-            arguments: vec![PureFunctionArgument::algebraic(AlgebraicTerm {
-                algebraic_type: ty.clone(),
-                node: AlgebraicTermNode::Variable(Variable(1_012_950)),
-            })],
-            declared: crate::kernel::DeclaredResultType::int32(),
-        };
+        let numeric = ProgramValue::machine_call(
+            MachineIntegerType::UInt64,
+            "scalar_numeric".into(),
+            arguments(1_012_910),
+        )
+        .unwrap();
+        let bound = KernelTerm::variable(KernelType::Algebraic(ty.clone()), Variable(1_012_950));
         vec![
-            crate::kernel::KernelFloatType::Float32.value(bound),
-            crate::kernel::KernelFloatType::Float32.value(call("scalar_float32", 1_012_920)),
-            crate::kernel::KernelFloatType::Float64.value(call("scalar_float64", 1_012_930)),
-            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
-                OldMachineTerm::var(Variable(1_012_940)),
+            crate::kernel::float32(KernelTerm::float_call(
+                crate::kernel::KernelFloatType::Float32,
+                "scalar_bound".into(),
+                vec![(bound, None)],
             )),
+            float(
+                crate::kernel::KernelFloatType::Float32,
+                "scalar_float32",
+                1_012_920,
+            ),
+            float(
+                crate::kernel::KernelFloatType::Float64,
+                "scalar_float64",
+                1_012_930,
+            ),
+            MachineIntegerType::UInt64.symbolic_value(Variable(1_012_940)),
             ProgramValue::PointerInteger(PointerIntegerValue {
                 numeric: Box::new(numeric.clone()),
                 pointer: Box::new(pointer.clone()),

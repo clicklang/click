@@ -1427,7 +1427,7 @@ mod tests {
 
     #[test]
     fn compound_width_call_keeps_the_written_float_literal_cold() {
-        use crate::kernel::{KernelFloatType, KernelTermImport};
+        use crate::kernel::KernelFloatType;
 
         let _session = VerificationSession::enter();
         for (format, carrier, other_carrier, bits) in [
@@ -1444,10 +1444,10 @@ mod tests {
                 0x8000_0000_0000_0000,
             ),
         ] {
-            let word = OldMachineTerm::literal_word(carrier, bits);
-            let root = KernelTermImport::default().float(format, &word);
-            let native = |word| A::Value(format.value(word));
-            let written = native(word);
+            let root = format.written_literal(carrier, bits);
+            let native =
+                |carrier, bits| A::Value(format.retain(format.written_literal(carrier, bits)));
+            let written = native(carrier, bits);
             let compare = |value: &A| {
                 let retained = CallArgument::Shared(&root);
                 let old = CallArgument::Native(value);
@@ -1464,11 +1464,8 @@ mod tests {
             };
             let exports = KernelTermExport::float_export_count();
             assert!(compare(&written));
-            assert!(!compare(&native(OldMachineTerm::literal_word(
-                other_carrier,
-                bits
-            ))));
-            assert!(!compare(&native(OldMachineTerm::literal_word(carrier, 0))));
+            assert!(!compare(&native(other_carrier, bits)));
+            assert!(!compare(&native(carrier, 0)));
             assert!(!root.has_cached_native_argument());
             assert_eq!(exports, KernelTermExport::float_export_count());
         }
@@ -1756,14 +1753,22 @@ mod tests {
     #[test]
     fn retained_numeric_calls_keep_native_admission_without_argument_exports() {
         let _session = VerificationSession::enter();
-        let variable = OldMachineTerm::var(Variable(999984));
+        let variable = Variable(999984);
         for argument in [
-            A::Value(crate::kernel::KernelFloatType::Float32.value(variable.clone())),
-            A::Value(crate::kernel::KernelFloatType::Float64.value(variable.clone())),
-            A::Value(
-                crate::kernel::KernelFloatType::Float32
-                    .value(crate::kernel::KernelFloatType::Float32.written_negate(&variable)),
-            ),
+            A::Value(crate::kernel::float32(variable)),
+            A::Value(crate::kernel::float64(variable)),
+            A::Value(crate::kernel::float32(
+                crate::kernel::KernelTerm::float_negate(
+                    crate::kernel::KernelFloatType::Float32,
+                    crate::kernel::KernelTerm::variable(
+                        crate::kernel::KernelType::Program(
+                            crate::kernel::KernelFloatType::Float32.program_type(),
+                        ),
+                        variable,
+                    ),
+                )
+                .unwrap(),
+            )),
         ] {
             let native = OldMachineTerm::ClickFunctionApplication {
                 name: "numeric_boundary".into(),
@@ -2320,12 +2325,18 @@ mod float_call_tests {
             )),
             A::Value(crate::kernel::float32(Variable(1008210))),
             A::Integer(crate::kernel::IntegerTerm::Variable(Variable(1008211)).into()),
-            A::Value(
-                crate::kernel::KernelFloatType::Float32.value(
-                    crate::kernel::KernelFloatType::Float32
-                        .written_negate(&OldMachineTerm::var(Variable(1008212))),
-                ),
-            ),
+            A::Value(crate::kernel::float32(
+                crate::kernel::KernelTerm::float_negate(
+                    crate::kernel::KernelFloatType::Float32,
+                    crate::kernel::KernelTerm::variable(
+                        crate::kernel::KernelType::Program(
+                            crate::kernel::KernelFloatType::Float32.program_type(),
+                        ),
+                        Variable(1008212),
+                    ),
+                )
+                .unwrap(),
+            )),
         ] {
             let native = OldMachineTerm::opaque_conversion(
                 "c_float32_to_int32",

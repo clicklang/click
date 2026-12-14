@@ -749,28 +749,22 @@ fn float_lowering_conversions_preserve_bits_roots_and_path_context() {
             ],
         ),
     ] {
-        let literal = |bits| match format {
-            KernelFloatType::Float32 => OldMachineTerm::constant(bits as u32),
-            KernelFloatType::Float64 => OldMachineTerm::uint64_constant(bits),
-        };
+        let literal = |bits| format.literal_from_bits(bits);
         let mut values = literals.into_iter().map(literal).collect::<Vec<_>>();
-        values.push(OldMachineTerm::var(Variable(999970)));
-        values.push(format.written_negate(&literal(0)));
-        values.push(match format {
-            KernelFloatType::Float32 => crate::kernel::KernelFloatType::Float32.written_binary(
-                FloatBinaryOperator::Add,
-                [&literal(0x3f80_0000), &literal(0x3f80_0000)],
-            ),
-            KernelFloatType::Float64 => crate::kernel::KernelFloatType::Float64.written_binary(
-                FloatBinaryOperator::Add,
-                [
-                    &literal(0x3ff0_0000_0000_0000),
-                    &literal(0x3ff0_0000_0000_0000),
-                ],
-            ),
+        values.push(KernelTerm::variable(
+            KernelType::Program(format.program_type()),
+            Variable(999970),
+        ));
+        values.push(KernelTerm::float_negate(format, literal(0)).unwrap());
+        let one = literal(match format {
+            KernelFloatType::Float32 => 0x3f80_0000,
+            KernelFloatType::Float64 => 0x3ff0_0000_0000_0000,
         });
+        values.push(
+            KernelTerm::float_binary(format, FloatBinaryOperator::Add, [one.clone(), one]).unwrap(),
+        );
         for value in values {
-            let operand = SpecExpression::value(format.value(value));
+            let operand = SpecExpression::value(format.retain(value));
             let source = evaluate(&operand, false);
             let expression = SpecExpression::Cast(Box::new(operand), target);
             let exports = KernelTermExport::float_export_count();
@@ -861,17 +855,22 @@ fn mixed_call_assembly_preserves_typed_roots_without_exports() {
     );
     let arguments = vec![
         SpecPureFunctionArgument::Value(sum(MachineIntegerType::UInt32)),
-        SpecPureFunctionArgument::Value(SpecExpression::value(
-            crate::kernel::KernelFloatType::Float32.value(
-                crate::kernel::KernelFloatType::Float32.written_binary(
-                    FloatBinaryOperator::Add,
-                    [
-                        &OldMachineTerm::var(Variable(999962)),
-                        &OldMachineTerm::constant(0x3f80_0000),
-                    ],
-                ),
-            ),
-        )),
+        SpecPureFunctionArgument::Value(SpecExpression::value(crate::kernel::float32(
+            crate::kernel::KernelTerm::float_binary(
+                crate::kernel::KernelFloatType::Float32,
+                FloatBinaryOperator::Add,
+                [
+                    crate::kernel::KernelTerm::variable(
+                        crate::kernel::KernelType::Program(
+                            crate::kernel::KernelFloatType::Float32.program_type(),
+                        ),
+                        Variable(999962),
+                    ),
+                    crate::kernel::KernelFloatType::Float32.literal_from_bits(0x3f80_0000),
+                ],
+            )
+            .unwrap(),
+        ))),
         SpecPureFunctionArgument::Value(SpecExpression::value(ProgramValue::Parameter(Box::new(
             algebraic,
         )))),

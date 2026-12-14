@@ -219,11 +219,6 @@ impl ExecutionValue {
                 if let Some(value) = root
                     .old_pointer_value()
                     .or_else(|| root.old_boolean_value())
-                    .or_else(|| {
-                        matches!(root.node(), KernelTermNode::ImportedScalar(_))
-                            .then(|| root.float_native_value())
-                            .flatten()
-                    })
                 {
                     return Some(value);
                 }

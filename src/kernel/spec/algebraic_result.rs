@@ -226,15 +226,15 @@ mod storage_tests {
                     OldMachineTerm::uint32_constant(1),
                 ),
             )),
-            crate::kernel::KernelFloatType::Float64.value(
-                OldMachineTerm::ClickFunctionApplication {
-                    name: "outer_float_field".into(),
-                    arguments: vec![PureFunctionArgument::Value(ProgramValue::UInt32(
-                        crate::kernel::RetainedUInt32::from_written_word(call.clone()),
-                    ))],
-                    declared: crate::kernel::DeclaredResultType::int32(),
-                },
-            ),
+            crate::kernel::float64(crate::kernel::KernelTerm::float_call(
+                crate::kernel::KernelFloatType::Float64,
+                "outer_float_field".into(),
+                vec![(
+                    crate::kernel::KernelTermImport::for_exact_field_inputs()
+                        .machine(crate::kernel::MachineIntegerType::UInt32, &call),
+                    None,
+                )],
+            )),
             ProgramValue::of_stored_bool(
                 crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                     MachineIntegerType::UInt32,

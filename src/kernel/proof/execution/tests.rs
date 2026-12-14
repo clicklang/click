@@ -3226,13 +3226,13 @@ fn observation_names_the_declared_fields_at_the_input_point() {
     let slot = base.offset_by_bytes(24);
     assert_eq!(
         after.memory().known_value(&slot),
-        Some(
-            crate::kernel::KernelFloatType::Float32.value(OldMachineTerm::read_named(
+        Some(crate::kernel::float32(
+            crate::kernel::KernelTerm::float_read(
+                crate::kernel::KernelFloatType::Float32,
                 point.for_exact_read(),
-                Box::new(slot),
-                LoadKind::Float32
-            ))
-        )
+                slot.shared().clone()
+            )
+        ))
     );
 }
 

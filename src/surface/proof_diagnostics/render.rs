@@ -5224,13 +5224,13 @@ pub(in crate::surface) mod float_value_tests {
                 ));
             }
         }
-        shapes.push((
-            "Float32/imported".into(),
-            crate::kernel::KernelFloatType::Float32.value(OldMachineTerm::add(
-                OldMachineTerm::var(Variable(985_905)),
-                OldMachineTerm::constant(1),
-            )),
-        ));
+        let opaque = OldMachineTerm::add(
+            OldMachineTerm::var(Variable(985_905)),
+            OldMachineTerm::constant(1),
+        );
+        let imported = crate::kernel::KernelTermImport::default()
+            .float(crate::kernel::KernelFloatType::Float32, &opaque);
+        shapes.push(("Float32/imported".into(), crate::kernel::float32(imported)));
         shapes
     }
 

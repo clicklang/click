@@ -41,16 +41,14 @@ fn mixed_call_arguments_import_structurally_and_keep_exact_native_forms() {
             ))
             .unwrap(),
         )),
-        PureFunctionArgument::Value(crate::kernel::KernelFloatType::Float64.value(
-            OldMachineTerm::ClickFunctionApplication {
-                name: "mixed_float".into(),
-                arguments:
-                    vec![PureFunctionArgument::Value(crate::kernel::KernelFloatType::Float32.value(
-                    OldMachineTerm::uint32_constant(0x7fc00123),
-                ))],
-                declared: crate::kernel::DeclaredResultType::int32(),
-            },
-        )),
+        PureFunctionArgument::Value(crate::kernel::float64(KernelTerm::float_call(
+            KernelFloatType::Float64,
+            "mixed_float".into(),
+            vec![(
+                KernelFloatType::Float32.written_literal(MachineIntegerType::UInt32, 0x7fc00123),
+                None,
+            )],
+        ))),
     ];
     let mut import = KernelTermImport::default();
     let roots = arguments
@@ -115,19 +113,18 @@ fn mixed_call_arguments_import_structurally_and_keep_exact_native_forms() {
         "mixed_result".into(),
         roots.into_iter().map(|root| (root, None)).collect(),
     );
-    assert_eq!(
-        format!("{:?}", KernelTermExport::float(&float).unwrap()),
-        format!(
-            "{:?}",
-            crate::kernel::KernelFloatType::Float64.value(
-                OldMachineTerm::ClickFunctionApplication {
-                    name: "mixed_result".into(),
-                    arguments,
-                    declared: crate::kernel::DeclaredResultType::int32(),
-                }
-            )
-        )
-    );
+    let value = KernelTermExport::float(&float).unwrap();
+    let ProgramValue::Float64(retained) = value else {
+        panic!("float result")
+    };
+    assert_eq!(retained.root().id(), float.id());
+    let (name, children) = retained.float_view().call().expect("mixed call");
+    assert_eq!(name, "mixed_result");
+    let exported: Vec<_> = children
+        .iter()
+        .map(|root| KernelTermExport::default().argument(root).unwrap())
+        .collect();
+    assert_eq!(format!("{exported:?}"), format!("{arguments:?}"));
 }
 
 #[test]
@@ -555,8 +552,7 @@ fn exact_call_float_slots_use_their_selected_producers() {
     let _session = crate::kernel::VerificationSession::enter();
     let variable = Variable(1_008_581);
     let format = KernelFloatType::Float64;
-    let literal = OldMachineTerm::uint64_constant(0x8000_0000_0000_0000);
-    let concrete = format.value(literal);
+    let concrete = format.retain(format.literal_from_bits(0x8000_0000_0000_0000));
     let symbolic = format.retain(KernelTerm::variable(
         KernelType::Program(ProgramType::Float64),
         variable,

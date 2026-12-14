@@ -100,7 +100,7 @@ mod tests {
                 assert_eq!(operand, &root);
                 assert!(root.0.machine_leaf.0.get().is_none());
                 assert_eq!(KernelTermExport::float_export_count(), exports);
-                assert_eq!(value, format.value(source));
+                assert_eq!(KernelTermExport::float_machine(&root).unwrap(), source);
             }
         }
         // A malformed native carrier is preserved at its existing boundary,
@@ -112,9 +112,6 @@ mod tests {
         );
         let root = KernelTermImport::default().float(KernelFloatType::Float32, &mismatch);
         assert!(matches!(root.node(), KernelTermNode::ImportedScalar(_)));
-        assert_eq!(
-            KernelTermExport::float(&root).unwrap(),
-            crate::kernel::KernelFloatType::Float32.value(mismatch)
-        );
+        assert_eq!(KernelTermExport::float_machine(&root).unwrap(), mismatch);
     }
 }

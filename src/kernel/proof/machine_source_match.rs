@@ -596,9 +596,9 @@ mod tests {
             KernelTermImport::for_exact_field_inputs().float(KernelFloatType::Float32, &float);
         let source_application = SharedPureApplication::intern_fixture(
             "written_float_argument".into(),
-            vec![PureFunctionArgument::Value(
-                crate::kernel::KernelFloatType::Float32.value(float.clone()),
-            )],
+            vec![PureFunctionArgument::Value(crate::kernel::float32(
+                retained_float.clone(),
+            ))],
         );
         let exports = KernelTermExport::machine_export_count();
         let arms = KernelMatch::scalar_output_count();
@@ -628,9 +628,7 @@ mod tests {
                     to,
                     &StoredConditionTerm::from_written_call(&guard),
                 ))),
-                PureFunctionArgument::Value(
-                    crate::kernel::KernelFloatType::Float32.value(float.clone()),
-                ),
+                PureFunctionArgument::Value(crate::kernel::float32(retained_float.clone())),
                 PureFunctionArgument::Integer(number.clone()),
             ],
             declared: crate::kernel::DeclaredResultType::int32(),

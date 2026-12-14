@@ -187,17 +187,17 @@ fn float_lowering_conversions_keep_growing_operands_shared() {
     let mut costs = Vec::new();
     for size in [8, 32, 128] {
         let _session = crate::kernel::VerificationSession::enter();
-        let mut value = OldMachineTerm::var(Variable(999970));
+        let format = crate::kernel::KernelFloatType::Float32;
+        let mut value =
+            KernelTerm::variable(KernelType::Program(format.program_type()), Variable(999970));
+        let one = format.literal_from_bits(0x3f80_0000);
         for _ in 0..size {
-            value = crate::kernel::KernelFloatType::Float32.written_binary(
-                FloatBinaryOperator::Add,
-                [&value, &OldMachineTerm::constant(0x3f80_0000)],
-            );
+            value =
+                KernelTerm::float_binary(format, FloatBinaryOperator::Add, [value, one.clone()])
+                    .unwrap();
         }
         let expression = SpecExpression::Cast(
-            Box::new(SpecExpression::value(
-                crate::kernel::KernelFloatType::Float32.value(value),
-            )),
+            Box::new(SpecExpression::value(crate::kernel::float32(value))),
             ProgramType::Float64,
         );
         let exports = KernelTermExport::float_export_count();
@@ -230,19 +230,24 @@ fn mixed_call_assembly_keeps_growing_float_arguments_shared() {
         let mut costs = Vec::new();
         for size in [8, 32, 128] {
             let _session = crate::kernel::VerificationSession::enter();
-            let mut value = OldMachineTerm::var(Variable(999950));
+            let format = crate::kernel::KernelFloatType::Float32;
+            let mut value =
+                KernelTerm::variable(KernelType::Program(format.program_type()), Variable(999950));
+            let one = format.literal_from_bits(0x3f80_0000);
             for _ in 0..size {
-                value = crate::kernel::KernelFloatType::Float32.written_binary(
+                value = KernelTerm::float_binary(
+                    format,
                     FloatBinaryOperator::Add,
-                    [&value, &OldMachineTerm::constant(0x3f80_0000)],
-                );
+                    [value, one.clone()],
+                )
+                .unwrap();
             }
             let expression = SpecExpression::PureFunctionApplication {
                 name: "mixed_float_prefix".into(),
                 arguments: vec![
-                    SpecPureFunctionArgument::Value(SpecExpression::value(
-                        crate::kernel::KernelFloatType::Float32.value(value),
-                    )),
+                    SpecPureFunctionArgument::Value(SpecExpression::value(crate::kernel::float32(
+                        value,
+                    ))),
                     SpecPureFunctionArgument::Value(SpecExpression::value(int32(1))),
                 ],
                 result_type,

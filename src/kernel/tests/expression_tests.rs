@@ -1258,24 +1258,18 @@ fn symbolic_float_cast_bounds_retain_the_operand_and_refute_nan() {
 
     let _session = crate::kernel::VerificationSession::enter();
     let variable = Variable(994_401);
-    for (format, source, lower, upper) in [
-        (
-            KernelFloatType::Float32,
-            crate::kernel::KernelFloatType::Float32
-                .evaluated_machine_negate(old_word(&int32_var(variable))),
-            0xbf80_0000,
-            0x4f80_0000,
-        ),
+    for (format, lower, upper) in [
+        (KernelFloatType::Float32, 0xbf80_0000, 0x4f80_0000),
         (
             KernelFloatType::Float64,
-            crate::kernel::KernelFloatType::Float64
-                .evaluated_machine_negate(old_word(&int32_var(variable))),
             0xbff0_0000_0000_0000,
             0x41f0_0000_0000_0000,
         ),
     ] {
+        let operand = KernelTerm::variable(KernelType::Program(format.program_type()), variable);
+        let source = KernelTerm::float_negate(format, operand).unwrap();
         let expression = crate::kernel::program_expression::cast(
-            ProgramExpression::value(format.value(source)),
+            ProgramExpression::value(format.retain(source)),
             ProgramType::UInt32,
         );
         let facts = PureFactContext::new();
@@ -1352,9 +1346,9 @@ fn float_cast_bounds_retain_each_read_declaration() {
                 },
                 AddressOffset::constant(0),
             );
-            let read = OldMachineTerm::read_named(point.clone(), address, format.load_kind());
+            let read = KernelTerm::float_read(format, point.clone(), address.shared().clone());
             let expression = crate::kernel::program_expression::cast(
-                ProgramExpression::value(format.value(read)),
+                ProgramExpression::value(format.retain(read)),
                 ProgramType::UInt32,
             );
             evaluate_program_expression_paths(

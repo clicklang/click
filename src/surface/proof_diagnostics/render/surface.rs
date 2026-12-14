@@ -1641,12 +1641,15 @@ impl Printer<'_> {
         if let Err(elided) = self.enter(depth) {
             return elided;
         }
-        let value = if single {
-            crate::kernel::KernelFloatType::Float32.value(value.clone())
+        let format = if single {
+            crate::kernel::KernelFloatType::Float32
         } else {
-            crate::kernel::KernelFloatType::Float64.value(value.clone())
+            crate::kernel::KernelFloatType::Float64
         };
-        crate::surface::diagnostics::exact_float_literal_spelling(&value).map(atom)
+        crate::surface::diagnostics::exact_float_operand_spelling(
+            crate::kernel::FloatOperandView::Native(format, value),
+        )
+        .map(atom)
     }
 
     /// A float operand, spelled from its retained root.

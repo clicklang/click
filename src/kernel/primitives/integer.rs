@@ -4685,13 +4685,13 @@ mod tests {
                 } else {
                     point.clone().for_indexed_cell_read()
                 };
-                call(
-                    crate::kernel::KernelFloatType::Float32.value(OldMachineTerm::read_named(
+                call(crate::kernel::float32(
+                    crate::kernel::KernelTerm::float_read(
+                        crate::kernel::KernelFloatType::Float32,
                         at,
-                        address.clone(),
-                        LoadKind::Float32,
-                    )),
-                )
+                        address.shared().clone(),
+                    ),
+                ))
             });
             assert_eq!(first, second);
             let key =
@@ -4720,17 +4720,20 @@ mod tests {
                 else {
                     panic!("written float argument")
                 };
-                let OldMachineTerm::MemoryLoad(at, _, _) = read.old_form() else {
-                    panic!("written float read")
-                };
+                let (at, _, _) = read.root().float_read_parts().expect("float read");
                 assert_eq!(at.is_exact_read(), exact);
             }
-            let literal = OldMachineTerm::uint32_constant(0x7fc0_0001);
-            let a = call(crate::kernel::KernelFloatType::Float32.value(literal.clone()));
+            let a = call(crate::kernel::float32(
+                crate::kernel::KernelFloatType::Float32
+                    .written_literal(crate::kernel::MachineIntegerType::UInt32, 0x7fc0_0001),
+            ));
             for other in [
                 crate::kernel::float32(crate::kernel::FloatWord::uint32_bits(0x7fc0_0002)),
                 crate::kernel::float32(crate::kernel::FloatWord::int32_bits(0x7fc0_0001)),
-                crate::kernel::KernelFloatType::Float64.value(literal),
+                crate::kernel::float64(
+                    crate::kernel::KernelFloatType::Float64
+                        .written_literal(crate::kernel::MachineIntegerType::UInt32, 0x7fc0_0001),
+                ),
             ] {
                 assert_ne!(a, call(other));
             }
