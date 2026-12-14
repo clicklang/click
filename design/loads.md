@@ -42,7 +42,9 @@ store lookup and raising:
    not answer a load at another.
 5. Load variables (`LOAD_VARIABLE_REGISTRY`), for some integer loads and, as
    `FunctionSymbolic(var)`, for function-pointer loads. No admitted fact holds
-   one (census `report_load_variables_in_facts`, 6,024 C mdtests).
+   one in the census of 6,024 C mdtests. To repeat the
+   [census](point-named-reads.md#regression-coverage), set
+   `CLICK_REPORT_LOAD_VARIABLE_FACTS=1` when running the read-name audit.
 6. `Address::loaded_value(memory, cell)`, a pointer load named by a memory
    state's unchanged-bytes source.
 

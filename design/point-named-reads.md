@@ -7,18 +7,22 @@ integer reads ask `ProgramPoint::read_version`.
 
 ## Regression coverage
 
-The nightly test `every_mdtest_reports_its_mixed_read_names` checks integer
+The nightly test `every_mdtest_names_each_read_once` checks integer
 reads registered in the equality graph. For each memory state, address and
 read kind it fails if both point and memory names occur. It reports the
 producer of each memory-named read before failing. A verifier thread panic
-or an empty selection also fails the test.
+or an empty selection also fails the test. The same verification checks for
+distinct names that assumption-free load equality proves denote the same read.
 
 ```sh
-cargo test --locked --lib every_mdtest_reports_its_mixed_read_names -- --ignored --nocapture
+cargo test --locked --lib every_mdtest_names_each_read_once -- --ignored --nocapture
 ```
 
 Set `CLICK_MIXED_READ_NAMES_ONLY` to a fixture stem for diagnosis. Unset it
-for the full run. The unfiltered run on the `a60fb8df65` corpus found zero
+for the full run. Set `CLICK_REPORT_LOAD_VARIABLE_FACTS=1` to also print the
+load-variable fact census for the selected fixtures. Nightly skips that report.
+
+The unfiltered run on the `a60fb8df65` corpus found zero
 mixed names across 6,742 fixtures. This result does not establish that every
 read has a point. The audit cannot detect a producer that only uses memory
 names or a read kind outside the integer registrations.
