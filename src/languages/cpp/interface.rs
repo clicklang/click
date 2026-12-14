@@ -301,69 +301,48 @@ fn prepare_functions(
             let mut spelled_local_types = BTreeMap::new();
             let mut ambiguous_spellings = BTreeSet::new();
             let mut opaque_exception_constructor = None;
-            let mut pending = vec![source.body.as_slice()];
-            while let Some(body) = pending.pop() {
-                for statement in body {
-                    crate::instrumentation::record_deterministic_work(1);
-                    match statement {
-                        CppStatement::Declare { local, .. } => {
-                            // A name declared both as a reference and as
-                            // an object, in two scopes, is read as written.
-                            if matches!(local.value_type, CppType::LvalueReference { .. }) {
-                                references.insert(local.name.clone());
-                                if let Some((_, name, _)) =
-                                    super::scalar::record_referent(&local.value_type)
+            for statement in super::schema::inventory_statements(vec![&source.body]) {
+                match statement {
+                    CppStatement::Declare { local, .. } => {
+                        // A name declared both as a reference and as
+                        // an object, in two scopes, is read as written.
+                        if matches!(local.value_type, CppType::LvalueReference { .. }) {
+                            references.insert(local.name.clone());
+                            if let Some((_, name, _)) =
+                                super::scalar::record_referent(&local.value_type)
+                            {
+                                let carrier =
+                                    crate::kernel::BindingName::reference_carrier(local.name.as_str());
+                                if record_references
+                                    .get(&carrier)
+                                    .is_some_and(|known| known != name)
                                 {
-                                    let carrier =
-                                        crate::kernel::BindingName::reference_carrier(local.name.as_str());
-                                    if record_references
-                                        .get(&carrier)
-                                        .is_some_and(|known| known != name)
-                                    {
-                                        ambiguous.insert(local.name.clone());
-                                    }
-                                    record_references.insert(carrier, name.to_owned());
-                                }
-                            } else {
-                                objects.insert(local.name.clone());
-                                if let Some(ty) =
-                                    super::lowering::spelled_local_type(local, layouts)
-                                    && spelled_local_types
-                                        .insert(local.name.clone(), ty)
-                                        .is_some_and(|known| known != ty)
-                                {
-                                    ambiguous_spellings.insert(local.name.clone());
-                                }
-                            }
-                            if let CppType::Record { name, .. } = &local.value_type {
-                                if locals.get(&local.name).is_some_and(|known| known != name) {
                                     ambiguous.insert(local.name.clone());
                                 }
-                                locals.insert(local.name.clone(), name.clone());
+                                record_references.insert(carrier, name.to_owned());
+                            }
+                        } else {
+                            objects.insert(local.name.clone());
+                            if let Some(ty) =
+                                super::lowering::spelled_local_type(local, layouts)
+                                && spelled_local_types
+                                    .insert(local.name.clone(), ty)
+                                    .is_some_and(|known| known != ty)
+                            {
+                                ambiguous_spellings.insert(local.name.clone());
                             }
                         }
-                        CppStatement::ThrowIosFailure { .. } => {
-                            opaque_exception_constructor = Some(super::schema::IOS_FAILURE_CONSTRUCTOR);
+                        if let CppType::Record { name, .. } = &local.value_type {
+                            if locals.get(&local.name).is_some_and(|known| known != name) {
+                                ambiguous.insert(local.name.clone());
+                            }
+                            locals.insert(local.name.clone(), name.clone());
                         }
-                        CppStatement::Scope { body, .. } | CppStatement::While { body, .. } => {
-                            pending.push(body)
-                        }
-                        CppStatement::If {
-                            then_branch,
-                            else_branch,
-                            ..
-                        } => {
-                            pending.push(then_branch);
-                            pending.push(else_branch);
-                        }
-                        CppStatement::TryCatchInt32 {
-                            try_body, handler, ..
-                        } => {
-                            pending.push(try_body);
-                            pending.push(handler);
-                        }
-                        _ => {}
                     }
+                    CppStatement::ThrowIosFailure { .. } => {
+                        opaque_exception_constructor = Some(super::schema::IOS_FAILURE_CONSTRUCTOR);
+                    }
+                    _ => {}
                 }
             }
             for name in &ambiguous_spellings {
