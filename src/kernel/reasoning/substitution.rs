@@ -2390,19 +2390,14 @@ mod resource_frame_substitution_tests {
                     substitute_bitvector_variable_in_proposition(
                         &quantified,
                         **var,
-                        &crate::kernel::proof::term_rewrite::written_replacement_root(
-                            &OldMachineTerm::constant(5)
-                        )
+                        &crate::kernel::test_terms::int32_literal(5)
                     ),
                     quantified
                 );
 
-                let replacement = OldMachineTerm::constant(7);
-                let instance = substitute_bitvector_variable_in_proposition(
-                    &quantified,
-                    end,
-                    &crate::kernel::proof::term_rewrite::written_replacement_root(&replacement),
-                );
+                let replacement = crate::kernel::test_terms::int32_literal(7);
+                let instance =
+                    substitute_bitvector_variable_in_proposition(&quantified, end, &replacement);
                 let length = crate::kernel::test_terms::uint64_literal(11);
                 let instance =
                     substitute_bitvector_variable_in_proposition(&instance, count, &length);
@@ -2412,11 +2407,8 @@ mod resource_frame_substitution_tests {
                 let Proposition::And(p, o) = body.as_ref() else {
                     panic!("expected both predicates")
                 };
-                let written_offset = substitute_bitvector_variable_in_pointer_offset(
-                    &expected,
-                    end,
-                    &crate::kernel::proof::term_rewrite::written_replacement_root(&replacement),
-                );
+                let written_offset =
+                    substitute_bitvector_variable_in_pointer_offset(&expected, end, &replacement);
                 check_pointers(p, &written_offset, &length);
                 assert_eq!(o.literal_condition(), Some((false, true)));
             }
@@ -2509,18 +2501,14 @@ mod resource_frame_substitution_tests {
             let shadowed = substitute_bitvector_variable_in_proposition(
                 &mapped,
                 **var,
-                &crate::kernel::proof::term_rewrite::written_replacement_root(
-                    &OldMachineTerm::constant(3),
-                ),
+                &crate::kernel::test_terms::int32_literal(3),
             );
             assert_eq!(shadowed, mapped);
 
             let instance = substitute_bitvector_variable_in_proposition(
                 &mapped,
                 renamed,
-                &crate::kernel::proof::term_rewrite::written_replacement_root(
-                    &OldMachineTerm::var(free),
-                ),
+                &crate::kernel::test_terms::int32_var(free),
             );
             let Proposition::ForAll { body, .. } = &instance else {
                 panic!("expected forall")
@@ -2642,18 +2630,16 @@ mod resource_frame_substitution_tests {
             initialization: mutex,
             held: held.clone(),
         };
-        let replacement = OldMachineTerm::var(to);
-        let Term::Condition(term) = substitute_bitvector_variable_in_term(
-            &Term::Condition(held),
-            from,
-            &crate::kernel::proof::term_rewrite::written_replacement_root(&replacement),
-        ) else {
+        let replacement = word(to);
+        let Term::Condition(term) =
+            substitute_bitvector_variable_in_term(&Term::Condition(held), from, &replacement)
+        else {
             panic!("expected a condition term")
         };
         let Resource::ConditionalMutexGuard(mapped) = substitute_bitvector_variable_in_resource(
             &Resource::ConditionalMutexGuard(std::sync::Arc::new(guard.clone())),
             from,
-            &crate::kernel::proof::term_rewrite::written_replacement_root(&replacement),
+            &replacement,
         ) else {
             panic!("expected a conditional guard")
         };
@@ -2753,9 +2739,7 @@ mod resource_frame_substitution_tests {
             substitute_bitvector_variable_in_resource(
                 resource,
                 variable,
-                &crate::kernel::proof::term_rewrite::written_replacement_root(
-                    &OldMachineTerm::constant(4)
-                )
+                &crate::kernel::test_terms::int32_literal(4)
             ),
             *resource
         );
@@ -2780,9 +2764,7 @@ mod resource_frame_substitution_tests {
         let rewritten = substitute_bitvector_variable_in_memory(
             retained_state.memory(),
             Variable(2_000_000),
-            &crate::kernel::proof::term_rewrite::written_replacement_root(&OldMachineTerm::var(
-                Variable(3_200_000),
-            )),
+            &crate::kernel::test_terms::int32_var(Variable(3_200_000)),
         );
         assert_eq!(
             crate::kernel::intern_memory(rewritten).arena_id(),
@@ -2801,9 +2783,7 @@ mod resource_frame_substitution_tests {
         let bitvector_substituted = substitute_bitvector_variable_in_execution_state(
             &state,
             Variable(71_100),
-            &crate::kernel::proof::term_rewrite::written_replacement_root(
-                &OldMachineTerm::constant(4),
-            ),
+            &crate::kernel::test_terms::int32_literal(4),
         );
         let pointer_substituted = substitute_pointer_variable_in_execution_state(
             &state,
@@ -2888,9 +2868,7 @@ mod resource_frame_substitution_tests {
         let substituted = substitute_bitvector_variable_in_execution_statement(
             &statement,
             from,
-            &crate::kernel::proof::term_rewrite::written_replacement_root(
-                &OldMachineTerm::constant(4),
-            ),
+            &crate::kernel::test_terms::int32_literal(4),
         );
         let ProgramStatement::Loop { effect_checks, .. } = substituted else {
             panic!("substitution changed the statement shape");
@@ -3113,7 +3091,7 @@ pub(crate) fn substitute_algebraic_variable_in_proposition(
 #[cfg(test)]
 pub(in crate::kernel) fn substitute_bitvector_variables_in_proposition(
     proposition: &Proposition,
-    substitutions: &BTreeMap<Variable, OldMachineTerm>,
+    substitutions: &BTreeMap<Variable, KernelTerm>,
 ) -> Proposition {
     if substitutions.is_empty() {
         return proposition.clone();
@@ -3124,7 +3102,7 @@ pub(in crate::kernel) fn substitute_bitvector_variables_in_proposition(
     collect_proposition_bound_variables(proposition, &mut reserved);
     for (source, replacement) in substitutions {
         reserved.insert(*source);
-        collect_bitvector_variables(replacement, &mut reserved);
+        collect_bitvector_variables(MachineOperandView::Shared(replacement), &mut reserved);
     }
 
     let mut fresh_variables = KernelVariableGenerator::fresh_for(0, reserved);
@@ -3138,16 +3116,14 @@ pub(in crate::kernel) fn substitute_bitvector_variables_in_proposition(
         result = substitute_bitvector_variable_in_proposition(
             &result,
             *source,
-            &crate::kernel::proof::term_rewrite::written_replacement_root(&OldMachineTerm::var(
-                *temporary,
-            )),
+            &crate::kernel::test_terms::int32_var(*temporary),
         );
     }
     for (source, temporary) in staged {
         result = substitute_bitvector_variable_in_proposition(
             &result,
             temporary,
-            &crate::kernel::proof::term_rewrite::written_replacement_root(&substitutions[&source]),
+            &substitutions[&source],
         );
     }
     result
@@ -6259,9 +6235,7 @@ mod spec_carrier_substitution_binder_tests {
         let rewritten = substitute_bitvector_variable_in_spec_expression(
             &int32_fold(item, source),
             source,
-            &crate::kernel::proof::term_rewrite::written_replacement_root(&OldMachineTerm::var(
-                item,
-            )),
+            &crate::kernel::test_terms::int32_var(item),
         );
         let SpecExpression::IntegerToMachine { value, .. } = rewritten else {
             panic!("the Integer fold was dropped")
@@ -6305,9 +6279,7 @@ mod spec_carrier_substitution_binder_tests {
         let rewritten = substitute_bitvector_variable_in_spec_expression(
             &int32_fold(source, source),
             source,
-            &crate::kernel::proof::term_rewrite::written_replacement_root(
-                &OldMachineTerm::constant(5),
-            ),
+            &crate::kernel::test_terms::int32_literal(5),
         );
         let SpecExpression::IntegerToMachine { value, .. } = rewritten else {
             panic!("the Integer fold was dropped")
@@ -6361,9 +6333,7 @@ mod spec_carrier_substitution_binder_tests {
         let rewritten = substitute_bitvector_variable_in_spec_proposition(
             &proposition,
             source,
-            &crate::kernel::proof::term_rewrite::written_replacement_root(&OldMachineTerm::var(
-                binder,
-            )),
+            &crate::kernel::test_terms::int32_var(binder),
         );
         let SpecProposition::ForAllInt32 { variable, body, .. } = rewritten else {
             panic!("the quantifier was dropped")
@@ -6397,9 +6367,7 @@ mod spec_carrier_substitution_binder_tests {
         let rewritten = substitute_bitvector_variable_in_spec_proposition(
             &proposition,
             source,
-            &crate::kernel::proof::term_rewrite::written_replacement_root(
-                &OldMachineTerm::constant(5),
-            ),
+            &crate::kernel::test_terms::int32_literal(5),
         );
         assert_eq!(rewritten, proposition);
     }
@@ -6429,9 +6397,7 @@ mod spec_carrier_substitution_binder_tests {
                     substitute_bitvector_variable_in_integer(
                         &IntegerTerm::var(Variable(340)),
                         Variable(340),
-                        &crate::kernel::proof::term_rewrite::written_replacement_root(
-                            &OldMachineTerm::constant(1),
-                        ),
+                        &crate::kernel::test_terms::int32_literal(1),
                     )
                 });
                 crate::instrumentation::emit(
@@ -6492,8 +6458,7 @@ mod machine_integer_substitution_tests {
             &before,
             AddressObjectClass::new(Some(class.clone())),
         );
-        let replacement_root = KernelTermImport::for_exact_field_inputs()
-            .machine(MachineIntegerType::Int32, &replacement);
+        let replacement_root = crate::kernel::test_terms::int32_literal(7);
         for warm in [false, true] {
             if warm {
                 read_root.machine_read_leaf();
@@ -6527,18 +6492,14 @@ mod machine_integer_substitution_tests {
             assert_eq!(address_root.has_cached_machine_leaf(), warm);
         }
         assert_eq!(
-            substitute_bitvector_variable(
-                &read(before.clone()),
-                index,
-                &crate::kernel::proof::term_rewrite::written_replacement_root(&replacement)
-            ),
+            substitute_bitvector_variable(&read(before.clone()), index, &replacement_root),
             read(after.clone())
         );
         assert_eq!(
             substitute_bitvector_variable_in_proposition(
                 &equation(before),
                 index,
-                &crate::kernel::proof::term_rewrite::written_replacement_root(&replacement)
+                &replacement_root
             ),
             equation(after)
         );
@@ -6599,28 +6560,31 @@ mod machine_integer_substitution_tests {
         use crate::kernel::{FloatClassification, KernelFloatType, VerificationSession};
         let _session = VerificationSession::enter();
         let variable = Variable(999706);
-        for (format, nan, negative_zero) in [
+        use crate::kernel::test_terms::{int32_variable, machine_literal};
+        for (format, carrier, nan_bits, negative_zero_bits) in [
             (
                 KernelFloatType::Float32,
-                OldMachineTerm::uint32_constant(0xffc01234),
-                OldMachineTerm::uint32_constant(0x80000000),
+                MachineIntegerType::UInt32,
+                0xffc01234,
+                0x80000000,
             ),
             (
                 KernelFloatType::Float64,
-                OldMachineTerm::uint64_constant(0xfff8000000001234),
-                OldMachineTerm::uint64_constant(0x8000000000000000),
+                MachineIntegerType::UInt64,
+                0xfff8000000001234,
+                0x8000000000000000,
             ),
         ] {
             let x = OldMachineTerm::var(variable);
+            let nan = OldMachineTerm::literal_word(carrier, nan_bits);
+            let nan_root = machine_literal(carrier, nan_bits);
+            let negative_zero = machine_literal(carrier, negative_zero_bits);
             let compare = format.comparison(nan.clone(), x.clone(), ComparisonOperator::LessThan);
             let classify = format.classification(x, FloatClassification::Nan);
-            let other = OldMachineTerm::var(Variable(999707));
-            let replace = |condition: &StoredConditionTerm, replacement: &OldMachineTerm| {
-                BitvectorSubstitution::from_operand(
-                    variable,
-                    &crate::kernel::proof::term_rewrite::written_replacement_root(replacement),
-                )
-                .stored_condition(condition)
+            let other = int32_variable(999707);
+            let replace = |condition: &StoredConditionTerm, replacement: &KernelTerm| {
+                BitvectorSubstitution::from_operand(variable, replacement)
+                    .stored_condition(condition)
             };
             for warm in [false, true] {
                 let round_trip = |field: &StoredConditionTerm| {
@@ -6638,13 +6602,16 @@ mod machine_integer_substitution_tests {
                     symbolic.operand_view().float_comparison().unwrap();
                 assert_eq!((actual_format, op), (format, ComparisonOperator::LessThan));
                 assert_eq!(left.written_operand(), Some(&nan));
-                assert_eq!(right.written_operand(), Some(&other));
+                assert_eq!(
+                    right.written_operand(),
+                    Some(&OldMachineTerm::var(Variable(999707)))
+                );
                 assert_eq!(
                     replace(&compare, &negative_zero).operand_view().constant(),
                     Some(false)
                 );
                 assert_eq!(
-                    replace(&classify, &nan).operand_view().constant(),
+                    replace(&classify, &nan_root).operand_view().constant(),
                     Some(true)
                 );
                 assert_eq!(
@@ -6661,6 +6628,7 @@ mod machine_integer_substitution_tests {
         for format in [T::Int8, T::UInt8, T::Int16, T::UInt16] {
             let _session = crate::kernel::VerificationSession::enter();
             let variable = Variable(999705);
+            let replacement = crate::kernel::test_terms::machine_literal(format, 9);
             let word = |n: i64| {
                 crate::kernel::machine_integer::range::constant_word(format, &n.into()).unwrap()
             };
@@ -6681,11 +6649,8 @@ mod machine_integer_substitution_tests {
                         crate::kernel::MachineOperandView::Old(&word(5)),
                     ],
                 );
-                let substituted = BitvectorSubstitution::from_operand(
-                    variable,
-                    &crate::kernel::proof::term_rewrite::written_replacement_root(&word(9)),
-                )
-                .stored_condition(&condition);
+                let substituted = BitvectorSubstitution::from_operand(variable, &replacement)
+                    .stored_condition(&condition);
                 assert_eq!(
                     substituted.written_comparison_operands(),
                     expected.written_comparison_operands()
@@ -6694,7 +6659,7 @@ mod machine_integer_substitution_tests {
                 let mapped = substitute_bitvector_variable_in_common_condition(
                     &root,
                     variable,
-                    &crate::kernel::proof::term_rewrite::written_replacement_root(&word(9)),
+                    &replacement,
                 )
                 .unwrap();
                 assert_eq!(
@@ -7672,22 +7637,19 @@ fn record_memory_lacks_variable(identity: (u32, u32), from: Variable) {
 fn stored_machine_fold_substitution_freshens_both_callback_binders() {
     let _session = crate::kernel::VerificationSession::enter();
     let [source, accumulator, item, end] = [49101, 49102, 49103, 49104].map(Variable);
-    let var = OldMachineTerm::var;
-    let replacement = OldMachineTerm::add(var(accumulator), var(item));
-    let body = OldMachineTerm::add(var(source), replacement.clone());
-    let fold = KernelFold::from_machine_parts(
-        &mut KernelTermImport::for_exact_field_inputs(),
+    use crate::kernel::test_terms::{int32_add, int32_var as var};
+    let replacement = int32_add(var(accumulator), var(item));
+    let body = int32_add(var(source), replacement.clone());
+    let fold = KernelFold::new(
+        crate::kernel::KernelFoldIndex::Int32,
         accumulator,
         item,
-        [&var(source), &var(end), &var(accumulator), &body],
-    );
+        [var(source), var(end), var(accumulator), body],
+    )
+    .unwrap();
     let word = StoredMachineTerm::from_value(ExecutionValue::Shared(fold.into_term())).unwrap();
     let exports = KernelTermExport::machine_export_count();
-    let rewritten = BitvectorSubstitution::from_operand(
-        source,
-        &crate::kernel::proof::term_rewrite::written_replacement_root(&replacement),
-    )
-    .stored_word(&word);
+    let rewritten = BitvectorSubstitution::from_operand(source, &replacement).stored_word(&word);
     let Some(KernelTermNode::Fold(fold)) = rewritten.root().map(KernelTerm::node) else {
         panic!("stored machine fold");
     };
@@ -7695,16 +7657,14 @@ fn stored_machine_fold_substitution_freshens_both_callback_binders() {
     assert_ne!(fold.accumulator, accumulator);
     assert_ne!(fold.item, item);
     assert_ne!(fold.accumulator, fold.item);
-    let [start, stop, seed, body] = fold
-        .arguments
-        .each_ref()
-        .map(|root| KernelTermExport::machine(root).unwrap());
+    let [start, stop, seed, body] = &fold.arguments;
     assert_eq!(
         [start, stop, seed],
-        [replacement, var(end), var(accumulator)]
+        [&replacement, &var(end), &var(accumulator)]
     );
     let mut free = BTreeSet::new();
-    collect_bitvector_variables(&body, &mut free);
+    collect_bitvector_variables(MachineOperandView::Shared(body), &mut free);
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
     assert_eq!(
         free,
         BTreeSet::from([accumulator, item, fold.accumulator, fold.item])
@@ -7764,22 +7724,20 @@ fn count_argument_bound_variables_keep_both_nested_fold_binders() {
 fn allocation_size_substitution_keeps_the_typed_slice_application_count() {
     let _session = crate::kernel::VerificationSession::enter();
     let from = Variable(84003);
-    let argument = |term| PureFunctionArgument::Value(crate::kernel::int32(term));
+    let argument = |term: KernelTerm| {
+        PureFunctionArgument::Value(crate::kernel::test_terms::int32_value(term))
+    };
     let call = SharedPureApplication::intern_fixture(
         "bytes_of".into(),
-        vec![argument(OldMachineTerm::var(from))],
+        vec![argument(crate::kernel::test_terms::int32_var(from))],
     );
-    let size = AllocationSize::uint64(crate::kernel::StoredMachineTerm::from_written_word(
-        crate::kernel::MachineIntegerType::UInt64,
-        OldMachineTerm::PureApplicationCount(call.clone()),
+    let size = AllocationSize::uint64(crate::kernel::test_terms::stored(
+        KernelTerm::application_count(&call),
     ));
-    let replacement = OldMachineTerm::constant(7);
+    let replacement = crate::kernel::test_terms::int32_literal(7);
     let before = KernelTermExport::machine_export_count();
-    let untouched = BitvectorSubstitution::from_operand(
-        Variable(84004),
-        &crate::kernel::proof::term_rewrite::written_replacement_root(&replacement),
-    )
-    .allocation_size(&size);
+    let untouched =
+        BitvectorSubstitution::from_operand(Variable(84004), &replacement).allocation_size(&size);
     let MachineOperandView::Shared(root) = untouched.byte_operand() else {
         panic!("typed allocation count")
     };
@@ -7787,11 +7745,7 @@ fn allocation_size_substitution_keeps_the_typed_slice_application_count() {
         panic!("slice application count")
     };
     assert_eq!(count.application.payload_id(), call.payload_id());
-    let rewritten = BitvectorSubstitution::from_operand(
-        from,
-        &crate::kernel::proof::term_rewrite::written_replacement_root(&replacement),
-    )
-    .allocation_size(&size);
+    let rewritten = BitvectorSubstitution::from_operand(from, &replacement).allocation_size(&size);
     let MachineOperandView::Shared(root) = rewritten.byte_operand() else {
         panic!("typed allocation byte count")
     };
@@ -7829,9 +7783,7 @@ fn state_size_substitution_preserves_declared_types_and_write_protection() {
     let rewritten = substitute_bitvector_variable_in_memory_contents(
         &memory,
         from,
-        &crate::kernel::proof::term_rewrite::written_replacement_root(&OldMachineTerm::constant(
-            16,
-        )),
+        &crate::kernel::test_terms::int32_literal(16),
     );
     assert_eq!(
         rewritten.blocks.get(&AddressBase::from("local:word")),
@@ -9728,9 +9680,7 @@ mod pointee_const_return_tests {
             substitute_bitvector_variable_in_program_value(
                 &value,
                 Variable(919),
-                &crate::kernel::proof::term_rewrite::written_replacement_root(
-                    &OldMachineTerm::constant(0)
-                )
+                &crate::kernel::test_terms::int32_literal(0)
             ),
             value
         );
@@ -9757,9 +9707,7 @@ mod pointee_const_return_tests {
             substitute_bitvector_variable_in_program_function(
                 &function,
                 Variable(914),
-                &crate::kernel::proof::term_rewrite::written_replacement_root(
-                    &OldMachineTerm::constant(0)
-                ),
+                &crate::kernel::test_terms::int32_literal(0),
             )
             .return_pointee_is_constant()
         );
@@ -9809,19 +9757,13 @@ mod integer_to_machine_substitution_tests {
                 StoredMachineTerm::from_value(ExecutionValue::Shared(root.clone())).unwrap(),
             );
             for to in [
-                OldMachineTerm::var(Variable(710)),
-                OldMachineTerm::constant(7),
+                crate::kernel::test_terms::int32_variable(710),
+                crate::kernel::test_terms::int32_literal(7),
             ] {
-                let expected = substitute_bitvector_variable(
-                    &native,
-                    from,
-                    &crate::kernel::proof::term_rewrite::written_replacement_root(&to),
-                );
-                let Term::Bitvector32(result) = substitute_bitvector_variable_in_term(
-                    &term,
-                    from,
-                    &crate::kernel::proof::term_rewrite::written_replacement_root(&to),
-                ) else {
+                let expected = substitute_bitvector_variable(&native, from, &to);
+                let Term::Bitvector32(result) =
+                    substitute_bitvector_variable_in_term(&term, from, &to)
+                else {
                     unreachable!()
                 };
                 let shared = result.root().expect("retained result");
@@ -9850,9 +9792,7 @@ mod integer_to_machine_substitution_tests {
         let replaced = substitute_bitvector_variable(
             &term,
             Variable(701),
-            &crate::kernel::proof::term_rewrite::written_replacement_root(&OldMachineTerm::var(
-                Variable(702),
-            )),
+            &crate::kernel::test_terms::int32_var(Variable(702)),
         );
         let OldMachineTerm::IntegerToMachine { value, destination } = replaced else {
             panic!("substitution changed the carrier shape")
@@ -9873,9 +9813,7 @@ mod integer_to_machine_substitution_tests {
         let replaced = substitute_bitvector_variable(
             &term,
             Variable(704),
-            &crate::kernel::proof::term_rewrite::written_replacement_root(
-                &OldMachineTerm::constant(0),
-            ),
+            &crate::kernel::test_terms::int32_literal(0),
         );
         let OldMachineTerm::IntegerToMachine { value, .. } = replaced else {
             panic!("substitution changed the carrier shape")
@@ -9996,9 +9934,7 @@ mod integer_function_traversal_tests {
             substitute_bitvector_variable_in_integer(
                 &original,
                 from,
-                &crate::kernel::proof::term_rewrite::written_replacement_root(
-                    &OldMachineTerm::var(Variable(818))
-                )
+                &crate::kernel::test_terms::int32_var(Variable(818))
             ),
             expected
         );
@@ -10420,13 +10356,7 @@ mod integer_match_substitution_scope_tests {
             }],
         };
         let replace = |term: &OldMachineTerm| {
-            substitute_bitvector_variable(
-                term,
-                x,
-                &crate::kernel::proof::term_rewrite::written_replacement_root(
-                    &OldMachineTerm::var(y),
-                ),
-            )
+            substitute_bitvector_variable(term, x, &crate::kernel::test_terms::int32_var(y))
         };
         assert_eq!(replace(&matched(x)), matched(x));
         let OldMachineTerm::AlgebraicMatch { arms, .. } = replace(&matched(y)) else {
@@ -10463,7 +10393,7 @@ mod integer_match_substitution_scope_tests {
         let rewritten = substitute_bitvector_variable_in_integer(
             &symbolic_match(body, y),
             x,
-            &crate::kernel::proof::term_rewrite::written_replacement_root(&OldMachineTerm::var(y)),
+            &crate::kernel::test_terms::int32_var(y),
         );
         let IntegerTerm::AlgebraicMatch { arms, .. } = rewritten else {
             panic!("expected algebraic match")
@@ -10553,7 +10483,7 @@ mod integer_match_substitution_scope_tests {
         let rewritten = substitute_bitvector_variable_in_integer(
             &symbolic_match(body, y),
             y,
-            &crate::kernel::proof::term_rewrite::written_replacement_root(&OldMachineTerm::var(z)),
+            &crate::kernel::test_terms::int32_var(z),
         );
         let IntegerTerm::AlgebraicMatch { arms, .. } = rewritten else {
             panic!("expected algebraic match")
@@ -10612,9 +10542,7 @@ mod integer_match_substitution_scope_tests {
             let rewritten = substitute_bitvector_variable_in_integer(
                 &symbolic_match_with_binding(body, AlgebraicValue::Program(carrier.clone())),
                 source,
-                &crate::kernel::proof::term_rewrite::written_replacement_root(
-                    &OldMachineTerm::var(replacement),
-                ),
+                &crate::kernel::test_terms::int32_var(replacement),
             );
             let IntegerTerm::AlgebraicMatch { arms, .. } = rewritten else {
                 panic!("expected algebraic match")
@@ -11238,9 +11166,7 @@ mod integer_range_fold_substitution_tests {
         let replaced = substitute_bitvector_variable_in_integer(
             &fold,
             source,
-            &crate::kernel::proof::term_rewrite::written_replacement_root(&OldMachineTerm::var(
-                item,
-            )),
+            &crate::kernel::test_terms::int32_var(item),
         );
         let IntegerTerm::RangeFold {
             item: fresh_item,
@@ -11292,9 +11218,7 @@ mod integer_range_fold_substitution_tests {
         let replaced = substitute_bitvector_variable_in_integer(
             &fold,
             source,
-            &crate::kernel::proof::term_rewrite::written_replacement_root(
-                &OldMachineTerm::constant(9),
-            ),
+            &crate::kernel::test_terms::int32_literal(9),
         );
         let IntegerTerm::RangeFold {
             index,
@@ -11340,9 +11264,7 @@ mod integer_range_fold_substitution_tests {
         let replaced = substitute_bitvector_variable_in_integer(
             &outer,
             Variable(70_022),
-            &crate::kernel::proof::term_rewrite::written_replacement_root(
-                &OldMachineTerm::constant(9),
-            ),
+            &crate::kernel::test_terms::int32_literal(9),
         );
         let IntegerTerm::Add(left, right) = replaced else {
             panic!("substitution changed the shared outer shape")
@@ -11457,9 +11379,7 @@ mod integer_range_fold_substitution_tests {
             let substituted = substitute_bitvector_variable(
                 &original,
                 binder,
-                &crate::kernel::proof::term_rewrite::written_replacement_root(
-                    &OldMachineTerm::var(Variable(70_170 + u64::from(bytes))),
-                ),
+                &crate::kernel::test_terms::int32_var(Variable(70_170 + u64::from(bytes))),
             );
             assert!(matches!(substituted, OldMachineTerm::MemoryLoad(..)));
             let observed = crate::kernel::eval::scalar_read_observation(
@@ -11606,9 +11526,7 @@ mod integer_range_fold_substitution_tests {
                     let result = substitute_bitvector_variable_in_integer_checked(
                         &term,
                         source,
-                        &crate::kernel::proof::term_rewrite::written_replacement_root(
-                            &OldMachineTerm::constant(7),
-                        ),
+                        &crate::kernel::test_terms::int32_literal(7),
                     );
                     instrumentation::emit(VerificationEvent::TacticFailed(tactic));
                     result
@@ -11677,9 +11595,7 @@ mod resource_reference_substitution_tests {
         let replaced = substitute_bitvector_variable_in_resource(
             &source,
             Variable(100),
-            &crate::kernel::proof::term_rewrite::written_replacement_root(
-                &OldMachineTerm::constant(7),
-            ),
+            &crate::kernel::test_terms::int32_literal(7),
         );
         let pointer = Address::symbolic(Variable(103));
         let replaced = substitute_pointer_variable_in_resource(&replaced, Variable(101), &pointer);
@@ -11921,14 +11837,9 @@ mod checked_singleton_substitution_tests {
                 .condition(value, IntegerTerm::constant_i64(7)),
             true,
         );
-        let witness = OldMachineTerm::var(Variable(70_132));
+        let witness = crate::kernel::test_terms::int32_variable(70_132);
         assert!(
-            try_substitute_bitvector_variable_in_proposition(
-                &source,
-                variable,
-                &crate::kernel::proof::term_rewrite::written_replacement_root(&witness)
-            )
-            .is_some()
+            try_substitute_bitvector_variable_in_proposition(&source, variable, &witness).is_some()
         );
         for limit in [0, 4, 64] {
             let (result, _) = instrumentation::with_tactic_work_limits(
@@ -11950,9 +11861,7 @@ mod checked_singleton_substitution_tests {
                         };
                         instrumentation::emit(VerificationEvent::TacticStarted(tactic.clone()));
                         let result = try_substitute_bitvector_variable_in_proposition(
-                            &source,
-                            variable,
-                            &crate::kernel::proof::term_rewrite::written_replacement_root(&witness),
+                            &source, variable, &witness,
                         );
                         assert!(
                             instrumentation::exceeded_verification_limit_context().is_some(),
@@ -12181,9 +12090,7 @@ fn float_conversion_substitution_matches_direct_constant_cast() {
         crate::kernel::KernelFloatType::Float64.value(substitute_bitvector_variable(
             nested.old_form(),
             variable,
-            &crate::kernel::proof::term_rewrite::written_replacement_root(
-                &OldMachineTerm::constant(16_777_217)
-            )
+            &crate::kernel::test_terms::int32_literal(16_777_217)
         )),
         evaluate_cast(
             evaluate_cast(
@@ -12193,9 +12100,17 @@ fn float_conversion_substitution_matches_direct_constant_cast() {
             ProgramType::Float64
         ),
     );
-    for source in [
-        crate::kernel::float32(crate::kernel::FloatWord::int32_bits(0x3fe00000)),
-        crate::kernel::float64(crate::kernel::FloatWord::uint64_bits(0x3ffc000000000000)),
+    for (source, symbolic, literal) in [
+        (
+            crate::kernel::float32(crate::kernel::FloatWord::int32_bits(0x3fe00000)),
+            crate::kernel::float32(variable),
+            crate::kernel::test_terms::int32_literal(0x3fe00000),
+        ),
+        (
+            crate::kernel::float64(crate::kernel::FloatWord::uint64_bits(0x3ffc000000000000)),
+            crate::kernel::float64(variable),
+            crate::kernel::test_terms::uint64_literal(0x3ffc000000000000),
+        ),
     ] {
         for target in [
             MachineIntegerType::Int8,
@@ -12207,22 +12122,13 @@ fn float_conversion_substitution_matches_direct_constant_cast() {
             MachineIntegerType::Int64,
             MachineIntegerType::UInt64,
         ] {
-            let (symbolic, literal) = match &source {
-                ProgramValue::Float32(term) => (crate::kernel::float32(variable), term.old_form()),
-                ProgramValue::Float64(term) => (crate::kernel::float64(variable), term.old_form()),
-                _ => unreachable!(),
-            };
-            let symbolic = evaluate_cast_value(symbolic, target.program_type());
+            let symbolic = evaluate_cast_value(symbolic.clone(), target.program_type());
             let (_, operand) = symbolic
                 .machine()
                 .expect("written result of float-to-integer cast");
             let term = operand.written_predicate_operand();
             let actual = target
-                .value_from_term(substitute_bitvector_variable(
-                    &term,
-                    variable,
-                    &crate::kernel::proof::term_rewrite::written_replacement_root(literal),
-                ))
+                .value_from_term(substitute_bitvector_variable(&term, variable, &literal))
                 .expect("written constant cast result");
             assert_eq!(actual, evaluate_cast(source.clone(), target.program_type()));
         }
@@ -12391,31 +12297,19 @@ fn contract_offset_freshness_includes_retained_fold_binders() {
 fn variable_substitution_keeps_contract_displacements_retained() {
     let _session = crate::kernel::VerificationSession::enter();
     let from = Variable(999989);
-    let to = OldMachineTerm::constant(17);
+    let to = crate::kernel::test_terms::int32_literal(17);
     let input = AddressOffset::raw_add(
         AddressOffset::scaled_int32_node(OldMachineTerm::var(from), 4),
         AddressOffset::constant(16),
     );
     let stored = crate::kernel::StoredPointerOffset::from_written(&input.clone());
-    let output = substitute_bitvector_variable_in_stored_offset(
-        &stored,
-        from,
-        &crate::kernel::proof::term_rewrite::written_replacement_root(&to),
-    );
-    let expected = substitute_bitvector_variable_in_pointer_offset(
-        &input.clone(),
-        from,
-        &crate::kernel::proof::term_rewrite::written_replacement_root(&to),
-    );
+    let output = substitute_bitvector_variable_in_stored_offset(&stored, from, &to);
+    let expected = substitute_bitvector_variable_in_pointer_offset(&input.clone(), from, &to);
     assert_eq!(output, crate::kernel::StoredPointerOffset::from(expected));
     assert!(!stored.has_cached_native_offset());
     assert!(!output.has_cached_native_offset());
 
-    let unchanged = substitute_bitvector_variable_in_stored_offset(
-        &stored,
-        Variable(999990),
-        &crate::kernel::proof::term_rewrite::written_replacement_root(&to),
-    );
+    let unchanged = substitute_bitvector_variable_in_stored_offset(&stored, Variable(999990), &to);
     assert_eq!(unchanged.root(), stored.root());
     assert!(!unchanged.has_cached_native_offset());
 }

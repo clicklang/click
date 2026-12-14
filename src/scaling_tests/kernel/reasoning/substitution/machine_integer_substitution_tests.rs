@@ -19,9 +19,7 @@ fn machine_backed_integer_substitution_scales_with_shared_dag() {
             substitute_bitvector_variable_in_integer(
                 &term,
                 Variable(7),
-                &crate::kernel::proof::term_rewrite::written_replacement_root(
-                    &OldMachineTerm::constant(7),
-                ),
+                &crate::kernel::test_terms::int32_literal(7),
             )
         });
         assert!(
@@ -74,9 +72,7 @@ fn machine_operator_chains_cost_the_same_per_node_at_every_format() {
         );
         let substituted = BitvectorSubstitution::from_operand(
             Variable(151_000),
-            &crate::kernel::proof::term_rewrite::written_replacement_root(
-                &OldMachineTerm::constant(1),
-            ),
+            &crate::kernel::test_terms::int32_literal(1),
         )
         .stored_condition(&equality);
         assert_ne!(substituted, equality);

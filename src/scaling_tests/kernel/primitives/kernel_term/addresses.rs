@@ -129,9 +129,7 @@ fn raw_pointer_conditions_keep_shared_displacements_through_rewrites_and_transpo
                     crate::kernel::reasoning::substitute_bitvector_variable_in_common_condition(
                         &source,
                         Variable(999702),
-                        &crate::kernel::proof::term_rewrite::written_replacement_root(
-                            &OldMachineTerm::constant(1),
-                        ),
+                        &crate::kernel::test_terms::int32_literal(1),
                     )
                     .unwrap();
                 let pointers =
@@ -202,9 +200,7 @@ fn complete_pointer_conditions_keep_shared_domains_through_rewrites_and_observat
             let bits = crate::kernel::reasoning::substitute_bitvector_variable_in_common_condition(
                 &root,
                 Variable(999809),
-                &crate::kernel::proof::term_rewrite::written_replacement_root(
-                    &OldMachineTerm::constant(1),
-                ),
+                &crate::kernel::test_terms::int32_literal(1),
             )
             .unwrap();
             let pointers =
