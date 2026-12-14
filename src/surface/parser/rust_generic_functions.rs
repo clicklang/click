@@ -12,6 +12,7 @@
 //!
 //! Every other token is kept, with its position.
 
+use super::rust_generic_resources::abstract_parameters;
 use super::rust_generic_traits::INSTANCE_SCALARS;
 use super::rust_trait_objects::{Spanned, error_at, is_ident, matching};
 use super::*;
@@ -141,7 +142,9 @@ fn block_at(source: &[Spanned], start: usize) -> Result<Option<(String, Block)>,
     let Some(close) = matching(source, open) else {
         return Ok(None);
     };
-    let Some(names) = abstract_parameters(source, open, close) else {
+    let Some(names) =
+        abstract_parameters(source, open, close, |name| INSTANCE_SCALARS.contains(&name))
+    else {
         return Ok(None);
     };
     let position = &source[start].1;
@@ -210,39 +213,6 @@ fn parameter_names(source: &[Spanned], open: usize, close: usize) -> Vec<Option<
     names
 }
 
-/// The names of the type parameters between `<` at `open` and `>` at
-/// `close`, when each is abstract: a name bound by `Copy` and `Clone` only.
-fn abstract_parameters(source: &[Spanned], open: usize, close: usize) -> Option<Vec<String>> {
-    let mut names = Vec::new();
-    let mut at = open + 1;
-    while at < close {
-        let Some((Token::Ident(name), _)) = source.get(at) else {
-            return None;
-        };
-        if INSTANCE_SCALARS.contains(&name.as_str()) {
-            return None;
-        }
-        names.push(name.clone());
-        at += 1;
-        if source[at].0 == Token::Colon {
-            at += 1;
-            while at < close && source[at].0 != Token::Comma {
-                if !is_ident(source.get(at), "Copy")
-                    && !is_ident(source.get(at), "Clone")
-                    && source[at].0 != Token::Plus
-                {
-                    return None;
-                }
-                at += 1;
-            }
-        }
-        if at < close && source[at].0 == Token::Comma {
-            at += 1;
-        }
-    }
-    Some(names)
-}
-
 /// A top-level generic struct's `impl` block.
 struct ImplBlock {
     /// The index after its closing brace.
@@ -274,7 +244,9 @@ fn impl_block_at(
     let Some(close) = matching(source, open) else {
         return Ok(None);
     };
-    let Some(parameters) = abstract_parameters(source, open, close) else {
+    let Some(parameters) =
+        abstract_parameters(source, open, close, |name| INSTANCE_SCALARS.contains(&name))
+    else {
         return Ok(None);
     };
     // `impl<T> Destruct for path::Node<T>` names the glue's struct after
