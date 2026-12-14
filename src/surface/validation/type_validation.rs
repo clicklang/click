@@ -78,22 +78,13 @@ pub(super) fn validate_proposition_expression_types(
     click_functions: &BinderMap<ClickFunctionType>,
     context: &str,
 ) -> Result<(), ClickError> {
-    let mut pending = vec![proposition];
-    while let Some(proposition) = pending.pop() {
-        match proposition {
-            SyntaxProposition::And(left, right)
-            | SyntaxProposition::Or(left, right)
-            | SyntaxProposition::Implies(left, right) => {
-                pending.push(right);
-                pending.push(left);
-            }
-            proposition => validate_proposition_expression_types_one(
-                proposition,
-                variables,
-                click_functions,
-                context,
-            )?,
-        }
+    for proposition in super::proposition_leaves(proposition) {
+        validate_proposition_expression_types_one(
+            proposition,
+            variables,
+            click_functions,
+            context,
+        )?;
     }
     Ok(())
 }

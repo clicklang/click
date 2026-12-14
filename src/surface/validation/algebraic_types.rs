@@ -1539,17 +1539,8 @@ impl AlgebraicValidator<'_> {
         proposition: &SyntaxProposition,
         variables: &mut AlgebraicVariables,
     ) -> Result<(), ClickError> {
-        let mut pending = vec![proposition];
-        while let Some(proposition) = pending.pop() {
-            match proposition {
-                SyntaxProposition::And(left, right)
-                | SyntaxProposition::Or(left, right)
-                | SyntaxProposition::Implies(left, right) => {
-                    pending.push(right);
-                    pending.push(left);
-                }
-                proposition => self.proposition_one(proposition, variables)?,
-            }
+        for proposition in super::proposition_leaves(proposition) {
+            self.proposition_one(proposition, variables)?;
         }
         Ok(())
     }
