@@ -5415,40 +5415,7 @@ pub(in crate::kernel) fn program_truthiness_paths(
         }
         ProgramValue::Int8(bits) => {
             let is_zero = int32_is_zero(bits.operand_view());
-            match decide_stored_with_facts(assumptions, &facts, &is_zero) {
-                Some(true) => vec![TruthinessPath {
-                    is_true: false,
-                    facts,
-                    obligations,
-                }],
-                Some(false) => vec![TruthinessPath {
-                    is_true: true,
-                    facts,
-                    obligations,
-                }],
-                None => {
-                    let mut true_facts = facts.clone();
-                    add_condition_path_fact(&mut true_facts, assumptions, is_zero.clone(), false)
-                        .expect("unknown truthiness fact should be consistent");
-
-                    let mut false_facts = facts;
-                    add_condition_path_fact(&mut false_facts, assumptions, is_zero, true)
-                        .expect("unknown truthiness fact should be consistent");
-
-                    vec![
-                        TruthinessPath {
-                            is_true: true,
-                            facts: true_facts,
-                            obligations: obligations.clone(),
-                        },
-                        TruthinessPath {
-                            is_true: false,
-                            facts: false_facts,
-                            obligations,
-                        },
-                    ]
-                }
-            }
+            truthiness_from_zero(is_zero, facts, obligations, assumptions)
         }
         value @ (ProgramValue::Int16(_)
         | ProgramValue::Int32(_)
@@ -5457,40 +5424,7 @@ pub(in crate::kernel) fn program_truthiness_paths(
         | ProgramValue::UInt32(_)) => {
             let (_, word) = value.written_integer_operand().expect("integer truthiness");
             let is_zero = int32_is_zero(word);
-            match decide_stored_with_facts(assumptions, &facts, &is_zero) {
-                Some(true) => vec![TruthinessPath {
-                    is_true: false,
-                    facts,
-                    obligations,
-                }],
-                Some(false) => vec![TruthinessPath {
-                    is_true: true,
-                    facts,
-                    obligations,
-                }],
-                None => {
-                    let mut true_facts = facts.clone();
-                    add_condition_path_fact(&mut true_facts, assumptions, is_zero.clone(), false)
-                        .expect("unknown truthiness fact should be consistent");
-
-                    let mut false_facts = facts;
-                    add_condition_path_fact(&mut false_facts, assumptions, is_zero, true)
-                        .expect("unknown truthiness fact should be consistent");
-
-                    vec![
-                        TruthinessPath {
-                            is_true: true,
-                            facts: true_facts,
-                            obligations: obligations.clone(),
-                        },
-                        TruthinessPath {
-                            is_true: false,
-                            facts: false_facts,
-                            obligations,
-                        },
-                    ]
-                }
-            }
+            truthiness_from_zero(is_zero, facts, obligations, assumptions)
         }
         ProgramValue::Int64(bits) => {
             let format = MachineIntegerType::Int64;
@@ -5506,66 +5440,14 @@ pub(in crate::kernel) fn program_truthiness_paths(
             let is_zero = StoredConditionTerm::pointer_word_is_zero(MachineOperandView::Shared(
                 bits.operand_root(),
             ));
-            match decide_stored_with_facts(assumptions, &facts, &is_zero) {
-                Some(is_zero) => vec![TruthinessPath {
-                    is_true: !is_zero,
-                    facts,
-                    obligations,
-                }],
-                None => {
-                    let mut true_facts = facts.clone();
-                    add_condition_path_fact(&mut true_facts, assumptions, is_zero.clone(), false)
-                        .expect("unknown truthiness fact should be consistent");
-                    let mut false_facts = facts;
-                    add_condition_path_fact(&mut false_facts, assumptions, is_zero, true)
-                        .expect("unknown truthiness fact should be consistent");
-                    vec![
-                        TruthinessPath {
-                            is_true: true,
-                            facts: true_facts,
-                            obligations: obligations.clone(),
-                        },
-                        TruthinessPath {
-                            is_true: false,
-                            facts: false_facts,
-                            obligations,
-                        },
-                    ]
-                }
-            }
+            truthiness_from_zero(is_zero, facts, obligations, assumptions)
         }
         value @ (ProgramValue::Int128(_) | ProgramValue::UInt128(_)) => {
             let (ty, operand) = value.written_integer_operand().expect("wide integer");
             let integer = operand.observe(ty).expect("typed wide integer");
             let is_zero = crate::kernel::IntegerComparisonOperator::Equal
                 .condition(integer, IntegerTerm::constant(0.into()));
-            match decide_stored_with_facts(assumptions, &facts, &is_zero) {
-                Some(is_zero) => vec![TruthinessPath {
-                    is_true: !is_zero,
-                    facts,
-                    obligations,
-                }],
-                None => {
-                    let mut true_facts = facts.clone();
-                    add_condition_path_fact(&mut true_facts, assumptions, is_zero.clone(), false)
-                        .expect("unknown truthiness fact should be consistent");
-                    let mut false_facts = facts;
-                    add_condition_path_fact(&mut false_facts, assumptions, is_zero, true)
-                        .expect("unknown truthiness fact should be consistent");
-                    vec![
-                        TruthinessPath {
-                            is_true: true,
-                            facts: true_facts,
-                            obligations: obligations.clone(),
-                        },
-                        TruthinessPath {
-                            is_true: false,
-                            facts: false_facts,
-                            obligations,
-                        },
-                    ]
-                }
-            }
+            truthiness_from_zero(is_zero, facts, obligations, assumptions)
         }
         ProgramValue::Float32(bits) => truthiness_from_zero(
             StoredConditionTerm::from_root(
