@@ -6819,6 +6819,72 @@ impl BorrowLedger {
             .ok_or(BorrowRefusal::WrongArena)
     }
 
+    fn install_lend(
+        data: &mut BorrowLedgerData,
+        borrow: BorrowId,
+        root: BorrowShareId,
+        lender: BorrowParticipantId,
+        borrower: BorrowParticipantId,
+        record: BorrowRecord,
+        protects_memory: bool,
+    ) -> Result<(), BorrowRefusal> {
+        let scope = record.scope;
+        data.next_scope = data
+            .next_scope
+            .checked_add(1)
+            .ok_or(BorrowRefusal::IdentitySpaceExhausted)?;
+        data.next_borrow = data
+            .next_borrow
+            .checked_add(1)
+            .ok_or(BorrowRefusal::IdentitySpaceExhausted)?;
+        data.next_share = data
+            .next_share
+            .checked_add(1)
+            .ok_or(BorrowRefusal::IdentitySpaceExhausted)?;
+        data.scopes = data.scopes.with_inserted(
+            scope,
+            BorrowScopeRecord {
+                borrow,
+                root,
+                close_right: Some(lender),
+                active: true,
+                parent: None,
+                parent_share: None,
+                dependencies: crate::persistent::PersistentSet::default(),
+                holds: crate::persistent::PersistentSet::default(),
+            },
+        );
+        data.shares = data.shares.with_inserted(
+            root,
+            BorrowShareRecord {
+                scope,
+                parent: None,
+                children: None,
+                holder: Some(borrower),
+                pinned_by: None,
+            },
+        );
+        data.active_footprint = data
+            .active_footprint
+            .with_borrow(borrow, &record.memory_backing);
+        for range in &record.memory_backing {
+            update_indexed_memory_range(data, range, borrow, true)?;
+        }
+        data.unindexed_memory = with_unindexed_memory(
+            &data.unindexed_memory,
+            borrow,
+            &symbolic_memory_ranges(&record.memory_backing),
+        );
+        if protects_memory {
+            data.active_memory_borrows = data
+                .active_memory_borrows
+                .checked_add(1)
+                .ok_or(BorrowRefusal::IdentitySpaceExhausted)?;
+        }
+        data.borrows = data.borrows.with_inserted(borrow, record);
+        Ok(())
+    }
+
     fn apply_evidence(
         &self,
         evidence: &BorrowTransitionEvidence,
@@ -6889,77 +6955,33 @@ impl BorrowLedger {
                     }
                 };
                 let protects_memory = !memory_backing.is_empty();
-                data.next_scope = data
-                    .next_scope
-                    .checked_add(1)
-                    .ok_or(BorrowRefusal::IdentitySpaceExhausted)?;
-                data.next_borrow = data
-                    .next_borrow
-                    .checked_add(1)
-                    .ok_or(BorrowRefusal::IdentitySpaceExhausted)?;
-                data.next_share = data
-                    .next_share
-                    .checked_add(1)
-                    .ok_or(BorrowRefusal::IdentitySpaceExhausted)?;
-                data.scopes = data.scopes.with_inserted(
-                    *scope,
-                    BorrowScopeRecord {
-                        borrow: *borrow,
-                        root: *root,
-                        close_right: Some(*lender),
-                        active: true,
-                        parent: None,
-                        parent_share: None,
-                        dependencies: crate::persistent::PersistentSet::default(),
-                        holds: crate::persistent::PersistentSet::default(),
-                    },
-                );
-                data.borrows = data.borrows.with_inserted(
+                let record = BorrowRecord {
+                    scope: *scope,
+                    mutex_root: is_mutex_lifetime_owner(escrow).then_some(*borrow),
+                    assumed_mutex: None,
+                    assumed_mutex_protected: None,
+                    support: *support,
+                    escrow: Some(escrow.clone()),
+                    restoration_frontier: Arc::new(vec![escrow.clone()]),
+                    permitted: if is_mutex_lifetime_owner(escrow) {
+                        Vec::new()
+                    } else {
+                        vec![ResourceFact::View(escrow.resource().clone())]
+                    }
+                    .into(),
+                    origin: BorrowOrigin::Escrowed(*lender),
+                    recovered: false,
+                    memory_backing,
+                };
+                Self::install_lend(
+                    &mut data,
                     *borrow,
-                    BorrowRecord {
-                        scope: *scope,
-                        mutex_root: is_mutex_lifetime_owner(escrow).then_some(*borrow),
-                        assumed_mutex: None,
-                        assumed_mutex_protected: None,
-                        support: *support,
-                        escrow: Some(escrow.clone()),
-                        restoration_frontier: Arc::new(vec![escrow.clone()]),
-                        permitted: if is_mutex_lifetime_owner(escrow) {
-                            Vec::new()
-                        } else {
-                            vec![ResourceFact::View(escrow.resource().clone())]
-                        }
-                        .into(),
-                        origin: BorrowOrigin::Escrowed(*lender),
-                        recovered: false,
-                        memory_backing: memory_backing.clone(),
-                    },
-                );
-                data.shares = data.shares.with_inserted(
                     *root,
-                    BorrowShareRecord {
-                        scope: *scope,
-                        parent: None,
-                        children: None,
-                        holder: Some(*borrower),
-                        pinned_by: None,
-                    },
-                );
-                data.active_footprint = data.active_footprint.with_borrow(*borrow, &memory_backing);
-                for range in &memory_backing {
-                    update_indexed_memory_range(&mut data, range, *borrow, true)?;
-                }
-                data.unindexed_memory = with_unindexed_memory(
-                    &data.unindexed_memory,
-                    *borrow,
-                    &symbolic_memory_ranges(&memory_backing),
-                );
-                if protects_memory {
-                    data.active_memory_borrows = data
-                        .active_memory_borrows
-                        .checked_add(1)
-                        .ok_or(BorrowRefusal::IdentitySpaceExhausted)?;
-                }
+                    *lender,
+                    *borrower,
+                    record,
+                    protects_memory,
+                )?;
             }
             BorrowTransitionEvidence::LendComposite {
                 lender,
@@ -7016,79 +7038,35 @@ impl BorrowLedger {
                 // A composite head is memory whether or not its one-level
                 // frontier enumerated any of it.
                 let protects_memory = true;
-                data.next_scope = data
-                    .next_scope
-                    .checked_add(1)
-                    .ok_or(BorrowRefusal::IdentitySpaceExhausted)?;
-                data.next_borrow = data
-                    .next_borrow
-                    .checked_add(1)
-                    .ok_or(BorrowRefusal::IdentitySpaceExhausted)?;
-                data.next_share = data
-                    .next_share
-                    .checked_add(1)
-                    .ok_or(BorrowRefusal::IdentitySpaceExhausted)?;
-                data.scopes = data.scopes.with_inserted(
-                    *scope,
-                    BorrowScopeRecord {
-                        borrow: *borrow,
-                        root: *root,
-                        close_right: Some(*lender),
-                        active: true,
-                        parent: None,
-                        parent_share: None,
-                        dependencies: crate::persistent::PersistentSet::default(),
-                        holds: crate::persistent::PersistentSet::default(),
-                    },
-                );
-                data.borrows = data.borrows.with_inserted(
+                let record = BorrowRecord {
+                    scope: *scope,
+                    mutex_root: None,
+                    assumed_mutex: None,
+                    assumed_mutex_protected: None,
+                    support: *support,
+                    escrow: Some(escrow.clone()),
+                    restoration_frontier: Arc::new(backing.clone()),
+                    permitted: std::iter::once(ResourceFact::View(escrow.resource().clone()))
+                        .chain(
+                            backing
+                                .iter()
+                                .map(|fact| ResourceFact::View(fact.resource().clone())),
+                        )
+                        .chain(adapted.iter().cloned())
+                        .collect(),
+                    origin: BorrowOrigin::Escrowed(*lender),
+                    recovered: false,
+                    memory_backing,
+                };
+                Self::install_lend(
+                    &mut data,
                     *borrow,
-                    BorrowRecord {
-                        scope: *scope,
-                        mutex_root: None,
-                        assumed_mutex: None,
-                        assumed_mutex_protected: None,
-                        support: *support,
-                        escrow: Some(escrow.clone()),
-                        restoration_frontier: Arc::new(backing.clone()),
-                        permitted: std::iter::once(ResourceFact::View(escrow.resource().clone()))
-                            .chain(
-                                backing
-                                    .iter()
-                                    .map(|fact| ResourceFact::View(fact.resource().clone())),
-                            )
-                            .chain(adapted.iter().cloned())
-                            .collect(),
-                        origin: BorrowOrigin::Escrowed(*lender),
-                        recovered: false,
-                        memory_backing: memory_backing.clone(),
-                    },
-                );
-                data.shares = data.shares.with_inserted(
                     *root,
-                    BorrowShareRecord {
-                        scope: *scope,
-                        parent: None,
-                        children: None,
-                        holder: Some(*borrower),
-                        pinned_by: None,
-                    },
-                );
-                data.active_footprint = data.active_footprint.with_borrow(*borrow, &memory_backing);
-                for range in &memory_backing {
-                    update_indexed_memory_range(&mut data, range, *borrow, true)?;
-                }
-                data.unindexed_memory = with_unindexed_memory(
-                    &data.unindexed_memory,
-                    *borrow,
-                    &symbolic_memory_ranges(&memory_backing),
-                );
-                if protects_memory {
-                    data.active_memory_borrows = data
-                        .active_memory_borrows
-                        .checked_add(1)
-                        .ok_or(BorrowRefusal::IdentitySpaceExhausted)?;
-                }
+                    *lender,
+                    *borrower,
+                    record,
+                    protects_memory,
+                )?;
             }
             BorrowTransitionEvidence::BorrowedMutexUseRoot {
                 holder,
