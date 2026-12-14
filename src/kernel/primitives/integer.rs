@@ -2221,6 +2221,10 @@ impl SharedMachineIntegerTerm {
                 producer: WrittenObservation::Address(address, _),
                 ..
             } => Some(address),
+            MachineIntegerOperand::Selected {
+                producer: WrittenObservation::Root(root),
+                ..
+            } if let KernelTermNode::IntegerAddress { address, .. } = root.node() => Some(address),
             _ => None,
         }
     }
@@ -2263,16 +2267,21 @@ impl SharedMachineIntegerTerm {
         KernelTermImport::click_call_root(ty, producer)
     }
 
-    pub(super) fn written_call_slot(&self) -> Option<&WrittenWordSlot> {
+    /// The supplied operand of a written observation. Selecting a numeric
+    /// identity for it must not replace its stored producer.
+    pub(in crate::kernel) fn written_slot(&self) -> Option<&WrittenWordSlot> {
         match &self.0.operand {
             MachineIntegerOperand::Written(value)
-            | MachineIntegerOperand::ExactWritten { value, .. }
-                if matches!(value.as_ref(), WrittenWordSlot::Call(_)) =>
-            {
-                Some(value)
-            }
-            _ => None,
+            | MachineIntegerOperand::ExactWritten { value, .. } => Some(value),
+            MachineIntegerOperand::Selected { .. }
+            | MachineIntegerOperand::Shared { .. }
+            | MachineIntegerOperand::ExactShared { .. } => None,
         }
+    }
+
+    pub(super) fn written_call_slot(&self) -> Option<&WrittenWordSlot> {
+        self.written_slot()
+            .filter(|slot| matches!(slot, WrittenWordSlot::Call(_)))
     }
 
     pub(crate) fn written_call_parts(&self) -> Option<(&str, &[WrittenWordSlot])> {
@@ -2292,12 +2301,8 @@ impl SharedMachineIntegerTerm {
     /// The retained library call this observation was written as, when its
     /// arguments mix retained forms ([`WrittenWordSlot::MixedCall`]).
     pub(crate) fn written_mixed_call(&self) -> Option<&super::kernel_term::WrittenMixedCall> {
-        match &self.0.operand {
-            MachineIntegerOperand::Written(value)
-            | MachineIntegerOperand::ExactWritten { value, .. } => match value.as_ref() {
-                WrittenWordSlot::MixedCall(call) => Some(call),
-                _ => None,
-            },
+        match self.written_slot()? {
+            WrittenWordSlot::MixedCall(call) => Some(call),
             _ => None,
         }
     }
@@ -2500,22 +2505,8 @@ impl SharedMachineIntegerTerm {
         }
     }
 
-    fn has_written_address(&self) -> bool {
-        match &self.0.operand {
-            MachineIntegerOperand::Selected {
-                producer: WrittenObservation::Address(..),
-                ..
-            } => true,
-            MachineIntegerOperand::Selected {
-                producer: WrittenObservation::Root(root),
-                ..
-            } => matches!(root.node(), KernelTermNode::IntegerAddress { .. }),
-            _ => false,
-        }
-    }
-
     pub(crate) fn literal_conversion_value(&self) -> Option<MachineIntegerConstant> {
-        if self.has_written_address()
+        if self.observed_address().is_some()
             || self.captured_machine_application().is_some()
             || self.written_call_slot().is_some()
         {
@@ -2556,7 +2547,7 @@ impl SharedMachineIntegerTerm {
     }
 
     pub fn value_reading(&self) -> Option<&IntegerTerm> {
-        if self.has_written_address()
+        if self.observed_address().is_some()
             || self.captured_machine_application().is_some()
             || self.written_call_slot().is_some()
         {

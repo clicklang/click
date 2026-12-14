@@ -33,7 +33,7 @@ pub(in crate::kernel) fn substitute_pointer_boolean_value(
         if leaf.variable().is_some() || leaf.constant().is_some() {
             continue;
         }
-        if let Some((_, operands)) = leaf.machine_arguments() {
+        if let Some((_, operands)) = term.machine_predicate_roots() {
             for operand in operands {
                 collect_machine_operand_carriers(operand, &mut variables);
             }
@@ -255,7 +255,7 @@ fn collect_common_offset_node_carriers(
     variables: &mut CarrierVariables,
 ) -> bool {
     collect_offset_node_carriers(node, variables, |value, variables| {
-        collect_machine_operand_carriers(MachineOperandView::Shared(value), variables);
+        collect_machine_operand_carriers(value, variables);
     })
 }
 

@@ -300,7 +300,7 @@ impl TermRewrite<'_> {
                 )
             {
                 let mut variables = self.new_carrier_variables();
-                collect_machine_operand_carriers(MachineOperandView::Shared(&term), &mut variables);
+                collect_machine_operand_carriers(&term, &mut variables);
                 self.reserve_source_variables(variables);
                 if self.checked_work_exhausted() {
                     return None;
@@ -446,6 +446,17 @@ impl TermRewrite<'_> {
                     } else {
                         KernelTerm::application_count(&rewritten)
                             .with_machine_observation_type(format)
+                    }
+                }
+                KernelTermNode::MachineObservationInput { observation, .. }
+                    if observation.observed_address().is_some() =>
+                {
+                    let producer = observation.written_root().expect("retained address");
+                    let rewritten = self.shared_machine_operand(producer)?;
+                    if rewritten == *producer {
+                        term.clone()
+                    } else {
+                        rewritten.with_machine_observation_type(format)
                     }
                 }
                 KernelTermNode::MachineObservationInput { observation, .. }

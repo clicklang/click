@@ -40,7 +40,7 @@ pub(super) fn collect_match_carriers(matched: &KernelMatch, variables: &mut Carr
         } else if let KernelType::Program(ty) = child.ty()
             && MachineIntegerType::from_program_type(*ty).is_some()
         {
-            collect_machine_operand_carriers(MachineOperandView::Shared(child), variables);
+            collect_machine_operand_carriers(child, variables);
         } else if let (KernelType::Algebraic(_), KernelTermNode::Variable(variable)) =
             (child.ty(), child.node())
         {

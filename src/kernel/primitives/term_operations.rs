@@ -4298,9 +4298,9 @@ impl ProgramValue {
 
     /// Borrow the written operand of an ordinary machine integer.
     /// A complete pointer word requires an explicit numeric projection.
-    pub(crate) fn written_integer_operand(
+    pub(in crate::kernel) fn written_integer_root(
         &self,
-    ) -> Option<(MachineIntegerType, MachineOperandView<'_>)> {
+    ) -> Option<(MachineIntegerType, &KernelTerm)> {
         let (format, root) = match self {
             Self::UInt64(word) => (MachineIntegerType::UInt64, word.operand_root()),
             Self::Int64(word) => (MachineIntegerType::Int64, word.operand_root()),
@@ -4314,6 +4314,14 @@ impl ProgramValue {
             Self::UInt32(word) => (MachineIntegerType::UInt32, word.operand_root()),
             _ => return None,
         };
+        Some((format, root))
+    }
+
+    /// Existing view-taking consumers borrow the same typed producer.
+    pub(crate) fn written_integer_operand(
+        &self,
+    ) -> Option<(MachineIntegerType, MachineOperandView<'_>)> {
+        let (format, root) = self.written_integer_root()?;
         Some((format, MachineOperandView::Shared(root)))
     }
 
@@ -4323,21 +4331,6 @@ impl ProgramValue {
             Self::PointerInteger(record) => record.numeric.numeric_value(),
             _ => self,
         }
-    }
-
-    /// Borrow a plain integer with its outer carrier and its written operand.
-    /// A complete pointer-integer needs an explicit [`Self::numeric_value`] projection.
-    pub(in crate::kernel) fn machine_operand(
-        &self,
-    ) -> Option<(MachineIntegerType, MachineOperandView<'_>)> {
-        let (format, operand) = self.written_integer_operand()?;
-        Some((
-            format,
-            match operand {
-                MachineOperandView::Old(word) => word.into(),
-                view => view,
-            },
-        ))
     }
 
     pub(crate) fn pointer(pointer: Address) -> Self {

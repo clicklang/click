@@ -120,24 +120,25 @@ fn collect_machine_carriers(machine: &SharedMachineIntegerTerm, variables: &mut 
         }
         return;
     }
+    // Two SharedMachine arguments can denote one numeric read. Deduplicate
+    // that common observation before walking separately selected payloads.
     if let Some(root) = machine.shared_operand()
         && let Some(read) = root.integer_read_form()
     {
-        // A repeated shared root is walked once, as by the operand walk.
         if variables.shared_machine_operands.insert(root.id()) {
             collect_read_form_carriers(read, variables);
         }
         return;
     }
-    // A numeric observation of an address walks the address it retains, as
-    // the shared `IntegerAddress` arm does, without building its word.
+    if let Some(slot) = machine.written_slot() {
+        return collect_written_word_carriers(slot, variables);
+    }
     if let Some(address) = machine.observed_address() {
         collect_shared_address_carriers(address, variables);
         return;
     }
-    // Integer and Boolean conversion roots are walked as stored, like the
-    // same conversions below a shared root.
-    collect_machine_operand_carriers(machine.operand_view_preserving_casts(), variables);
+    let root = machine.written_root().expect("shared machine producer");
+    collect_machine_operand_carriers(root, variables);
 }
 
 /// An integer read carries its point, its address and its kind, as its
@@ -173,17 +174,7 @@ fn observed_machine_application(leaf: &KernelTerm) -> Option<&SharedPureApplicat
     }
 }
 
-fn collect_machine_operand_carriers(
-    operand: MachineOperandView<'_>,
-    variables: &mut CarrierVariables,
-) {
-    let root = match operand {
-        MachineOperandView::Shared(root) => root,
-        MachineOperandView::Old(term) => {
-            collect_bitvector_carriers(term, variables);
-            return;
-        }
-    };
+fn collect_machine_operand_carriers(root: &KernelTerm, variables: &mut CarrierVariables) {
     if !variables.shared_machine_operands.insert(root.id()) {
         return;
     }
@@ -206,10 +197,7 @@ fn collect_machine_operand_carriers(
                     variables.program_values.insert(fold.accumulator);
                     variables.program_values.insert(fold.item);
                     for child in &fold.arguments {
-                        collect_machine_operand_carriers(
-                            MachineOperandView::Shared(child),
-                            variables,
-                        );
+                        collect_machine_operand_carriers(child, variables);
                     }
                 }
                 KernelTermNode::ApplicationCount(count) => {
@@ -218,35 +206,19 @@ fn collect_machine_operand_carriers(
                 KernelTermNode::FloatConvert { operand, .. } => {
                     collect_numeric_carriers(std::slice::from_ref(operand), variables);
                 }
-                KernelTermNode::MachineObservationInput { observation, .. }
-                    if let Some((_, slots)) = observation.written_call_parts() =>
-                {
-                    collect_written_call_carriers(slots, variables);
+                KernelTermNode::MachineObservationInput { observation, .. } => {
+                    collect_machine_carriers(observation, variables);
                 }
-                node if let Some((_, slots)) = node.written_word_slots() => {
-                    collect_written_call_carriers(slots, variables);
-                }
-                _ if let Some(read) = leaf.integer_read_form() => {
-                    collect_read_form_carriers(read, variables);
-                }
-                _ if let Some(application) = observed_machine_application(leaf) => {
-                    if variables.visit() {
-                        collect_argument_list_carriers(application.arguments(), variables);
-                    }
+                KernelTermNode::WrittenMachine(_) => {
+                    collect_written_machine_carriers(leaf, variables);
                 }
                 _ => {
-                    if let Some(word) = leaf.retained_machine_input() {
-                        collect_bitvector_carriers(word, variables);
-                    } else {
-                        // A typed machine call: its arguments, as the exported
-                        // call's argument list would carry them.
-                        let leaf = conversion_leaf(leaf)
-                            .expect("a typed machine call is a conversion leaf");
-                        let arguments = leaf
-                            .arguments()
-                            .expect("a typed machine call's conversion leaf carries its arguments");
-                        collect_argument_list_carriers(arguments, variables);
-                    }
+                    let leaf =
+                        conversion_leaf(leaf).expect("a typed machine call is a conversion leaf");
+                    let arguments = leaf
+                        .arguments()
+                        .expect("a typed machine call carries its arguments");
+                    collect_argument_list_carriers(arguments, variables);
                 }
             }
             if variables.exhausted() {
@@ -1079,7 +1051,7 @@ fn stored_machine_call_or_match(value: &ExecutionValue) -> Option<&KernelTerm> {
 fn collect_stored_program_carriers(value: &StoredProgramValue, variables: &mut CarrierVariables) {
     if let Some(root) = stored_machine_call_or_match(value.value()) {
         if variables.visit() {
-            collect_machine_operand_carriers(MachineOperandView::Shared(root), variables);
+            collect_machine_operand_carriers(root, variables);
         }
     } else if let Some(root) = stored_numeric_root(value.value()) {
         collect_numeric_program_carriers(root, variables);
@@ -1090,7 +1062,7 @@ fn collect_stored_program_carriers(value: &StoredProgramValue, variables: &mut C
 
 fn collect_stored_machine_carriers(value: &StoredMachineTerm, variables: &mut CarrierVariables) {
     if let Some(root) = stored_machine_call_or_match(value.value()) {
-        collect_machine_operand_carriers(MachineOperandView::Shared(root), variables);
+        collect_machine_operand_carriers(root, variables);
     } else if let Some(root) = stored_numeric_root(value.value()) {
         collect_numeric_carriers(std::slice::from_ref(root), variables);
     } else {
@@ -1098,7 +1070,7 @@ fn collect_stored_machine_carriers(value: &StoredMachineTerm, variables: &mut Ca
         // walked as machine roots, so a top-level machine call keeps its
         // shared machine argument carriers.
         let root = value.root().expect("a stored machine word is root-backed");
-        collect_machine_operand_carriers(MachineOperandView::Shared(root), variables);
+        collect_machine_operand_carriers(root, variables);
     }
 }
 
@@ -1226,10 +1198,7 @@ fn collect_numeric_carriers(operands: &[KernelTerm], variables: &mut CarrierVari
                     collect_numeric_carriers(std::slice::from_ref(body), variables);
                 }
             }
-            KernelTermNode::Match(matched)
-                if FloatOperandView::from_shared(term).is_some()
-                    && variables.pointer_terms.is_none() =>
-            {
+            KernelTermNode::Match(matched) => {
                 retained_matches::collect_match_carriers(matched, variables)
             }
             KernelTermNode::FloatLiteral { .. }
@@ -1271,40 +1240,43 @@ fn collect_numeric_carriers(operands: &[KernelTerm], variables: &mut CarrierVari
             KernelTermNode::MachineWordCall { arguments, .. } => {
                 pending.push((arguments.iter(), Children::Numeric));
             }
-            KernelTermNode::Call { arguments, .. } if term.is_shared_machine_operand() => {
+            KernelTermNode::Call { arguments, .. } => {
                 if let Some(application) = term.captured_machine_application() {
                     collect_captured_machine_call_carriers(application, variables);
                 } else {
                     collect_algebraic_operand_carriers(arguments, variables);
                 }
             }
-            _ => {
-                if let KernelTermNode::ImportedScalar(input) = term.node()
-                    && FloatOperandView::from_shared(term).is_some()
-                {
-                    collect_bitvector_carriers(input.value(), variables);
-                } else if FloatOperandView::from_shared(term).is_some() {
+            KernelTermNode::MachineObservationInput { observation, .. } => {
+                collect_machine_carriers(observation, variables);
+            }
+            node if let Some((_, arguments)) = node.written_word_slots() => {
+                for argument in arguments {
+                    collect_written_word_carriers(argument, variables);
+                    if variables.exhausted() {
+                        return;
+                    }
+                }
+            }
+            node if let Some(slot) = node.written_word_slot() => {
+                collect_written_word_carriers(slot, variables);
+            }
+            KernelTermNode::CallArgument(_)
+            | KernelTermNode::ObservedArgument(_)
+            | KernelTermNode::NativeDescriptor(_)
+            | KernelTermNode::ImportedScalar(_) => {
+                if FloatOperandView::from_shared(term).is_some() {
                     let producer =
                         FloatOperandView::argument_root(term).expect("selected floating argument");
                     pending.push((std::slice::from_ref(producer).iter(), Children::Numeric));
-                } else if let Some((_, arguments)) = term.node().written_word_slots() {
-                    for argument in arguments {
-                        collect_written_word_carriers(argument, variables);
-                        if variables.exhausted() {
-                            return;
-                        }
-                    }
-                } else if let Some(slot) = term.node().written_word_slot() {
-                    collect_written_word_carriers(slot, variables);
-                } else if let Some(written) = term.retained_machine_input() {
-                    collect_bitvector_carriers(written, variables);
+                } else if let Some(producer) = term.written_scalar_slot() {
+                    collect_retained_program_carriers(producer, variables);
                 } else {
-                    collect_bitvector_carriers(
-                        &KernelTermExport::machine(term).expect("machine conversion input"),
-                        variables,
-                    );
+                    let argument = term.written_argument().expect("numeric argument producer");
+                    collect_argument_carriers(argument, variables, &mut BTreeSet::new());
                 }
             }
+            _ => unreachable!("a numeric producer"),
         }
     }
 }
@@ -1333,10 +1305,35 @@ fn collect_captured_machine_call_carriers(
     }
 }
 
+/// The retained input is either an entire unsized call or one written
+/// slot. Neither needs a compatibility word to expose its carriers.
+fn collect_written_machine_carriers(root: &KernelTerm, variables: &mut CarrierVariables) {
+    if let Some((_, slots)) = root.node().written_word_slots() {
+        collect_written_call_carriers(slots, variables);
+    } else {
+        let slot = root
+            .node()
+            .written_word_slot()
+            .expect("written machine operand");
+        collect_written_word_carriers(slot, variables);
+    }
+}
+
+fn collect_written_leaf_carriers(
+    leaf: &crate::kernel::execution_value::WrittenOperandLeaf,
+    variables: &mut CarrierVariables,
+) {
+    if variables.visit()
+        && let crate::kernel::execution_value::WrittenOperandLeaf::Variable(variable) = leaf
+    {
+        collect_machine_variable_carriers(*variable.variable(), variables);
+    }
+}
+
 fn collect_written_word_carriers(slot: &WrittenWordSlot, variables: &mut CarrierVariables) {
     match slot {
         WrittenWordSlot::Produced(producer) => {
-            collect_machine_operand_carriers(producer.operand_view(), variables);
+            collect_machine_operand_carriers(producer.operand_root(), variables);
         }
         WrittenWordSlot::Compound(compound) => {
             collect_written_compound_carriers(&mut compound.parts().iter(), variables);
@@ -1397,7 +1394,19 @@ fn collect_written_word_carriers(slot: &WrittenWordSlot, variables: &mut Carrier
                 collect_argument_list_carriers(application.arguments(), variables);
             }
         }
-        _ => collect_bitvector_carriers(slot.written(), variables),
+        WrittenWordSlot::Leaf(leaf, _) => collect_written_leaf_carriers(leaf, variables),
+        WrittenWordSlot::Binary(operation, _) => {
+            if variables.visit() {
+                for leaf in operation.parts().2 {
+                    collect_written_leaf_carriers(leaf, variables);
+                }
+            }
+        }
+        WrittenWordSlot::FloatArithmetic(operation, _) => {
+            if variables.visit() {
+                collect_numeric_carriers(operation.operands(), variables);
+            }
+        }
     }
 }
 
@@ -1692,10 +1701,7 @@ fn collect_integer_carriers(
             for index in 0..application.arity() {
                 if let Some(root) = integer_call_machine_operand(application, index) {
                     if variables.visit() && variables.visit() {
-                        collect_machine_operand_carriers(
-                            MachineOperandView::Shared(&root),
-                            variables,
-                        );
+                        collect_machine_operand_carriers(&root, variables);
                     }
                 } else {
                     collect_argument_carriers(application.argument(index), variables, seen);
@@ -1791,10 +1797,15 @@ fn collect_bool_value_carriers(
     value: &crate::kernel::RetainedBool,
     variables: &mut CarrierVariables,
 ) {
-    if let MachineOperandView::Shared(root) = value.operand_view()
-        && let Some(word) = root.retained_machine_input()
-    {
-        return collect_bitvector_carriers(word, variables);
+    let root = value.operand_root();
+    match root.node() {
+        KernelTermNode::MachineObservationInput { observation, .. } => {
+            return collect_machine_carriers(observation, variables);
+        }
+        KernelTermNode::WrittenMachine(_) => {
+            return collect_written_machine_carriers(root, variables);
+        }
+        _ => {}
     }
     if let Some((_, condition)) = value.cast_operand() {
         if variables.visit() {
@@ -1808,7 +1819,7 @@ fn collect_bool_value_carriers(
         variables.visit();
         return;
     }
-    collect_machine_operand_carriers(value.operand_view(), variables);
+    collect_machine_operand_carriers(root, variables);
 }
 
 fn collect_program_value_carriers(value: &ProgramValue, variables: &mut CarrierVariables) {
@@ -1842,10 +1853,9 @@ fn collect_program_value_carriers(value: &ProgramValue, variables: &mut CarrierV
         | ProgramValue::UInt64(_)
         | ProgramValue::Int128(_)
         | ProgramValue::UInt128(_)) => {
-            let (_, operand) = value.written_integer_operand().expect("integer operand");
+            let (_, root) = value.written_integer_root().expect("integer operand");
             if variables.pointer_terms.is_some()
                 && matches!(value, ProgramValue::Int32(_) | ProgramValue::UInt32(_))
-                && let MachineOperandView::Shared(root) = operand
                 && (matches!(root.node(), KernelTermNode::MemoryLoad { .. })
                     || matches!(
                         root.integer_read_form(),
@@ -1856,7 +1866,7 @@ fn collect_program_value_carriers(value: &ProgramValue, variables: &mut CarrierV
                 // arithmetic expression keeps the shared operand's walk.
                 collect_numeric_carriers(std::slice::from_ref(root), variables);
             } else {
-                collect_machine_operand_carriers(operand, variables);
+                collect_machine_operand_carriers(root, variables);
             }
         }
         ProgramValue::Pointer(pointer) => collect_pointer_value_components(pointer, variables),
@@ -1933,7 +1943,7 @@ fn collect_retained_program_carriers(
 ) {
     if let Some(root) = stored_machine_call_or_match(value.value()) {
         if variables.visit() {
-            collect_machine_operand_carriers(MachineOperandView::Shared(root), variables);
+            collect_machine_operand_carriers(root, variables);
         }
     } else if let Some(root) = stored_numeric_root(value.value()) {
         collect_numeric_program_carriers(root, variables);
@@ -1958,7 +1968,7 @@ fn collect_pointer_value_components(
     for component in pointer.pointers() {
         collect_pointer_carriers(component, variables);
     }
-    for count in pointer.metadata_operands() {
+    if let Some(count) = pointer.element_count() {
         collect_machine_operand_carriers(count, variables);
     }
 }
@@ -2284,7 +2294,7 @@ fn collect_written_arithmetic_carriers<'a>(
                     pending.push(operand);
                 }
             }
-            _ => collect_machine_operand_carriers(MachineOperandView::Shared(root), variables),
+            _ => collect_machine_operand_carriers(root, variables),
         }
     }
 }
@@ -2811,8 +2821,8 @@ fn collect_resource_carriers(resource: &Resource, carriers: &mut CarrierVariable
                     carriers,
                 );
                 let (start, end) = range.retained_bounds();
-                collect_machine_operand_carriers(start.operand_view(), carriers);
-                collect_machine_operand_carriers(end.operand_view(), carriers);
+                collect_machine_operand_carriers(start.operand_root(), carriers);
+                collect_machine_operand_carriers(end.operand_root(), carriers);
             }
             Resource::Composite { arguments, .. } | Resource::Token { arguments, .. } => {
                 for argument in arguments.roots() {
@@ -4837,8 +4847,8 @@ impl<'a> TermRewrite<'a> {
                         &mut variables,
                     );
                     let (start, end) = range.retained_bounds();
-                    collect_machine_operand_carriers(start.operand_view(), &mut variables);
-                    collect_machine_operand_carriers(end.operand_view(), &mut variables);
+                    collect_machine_operand_carriers(start.operand_root(), &mut variables);
+                    collect_machine_operand_carriers(end.operand_root(), &mut variables);
                 }
                 Resource::Composite { arguments, .. } | Resource::Token { arguments, .. } => {
                     for argument in arguments.roots() {
@@ -7685,7 +7695,7 @@ impl<'a> TermRewrite<'a> {
         if !variables.exhausted()
             && let Some((_, to)) = self.bitvector
         {
-            collect_machine_operand_carriers(MachineOperandView::Shared(to), &mut variables);
+            collect_machine_operand_carriers(to, &mut variables);
         }
         if !variables.exhausted()
             && let Some((_, to)) = self.algebraic
@@ -7699,7 +7709,7 @@ impl<'a> TermRewrite<'a> {
         }
         if let Some(reads) = self.comparison_reads {
             for (value, _) in reads.values() {
-                collect_machine_operand_carriers(value.operand_view(), &mut variables);
+                collect_machine_operand_carriers(value.operand_root(), &mut variables);
                 if variables.exhausted() {
                     break;
                 }
@@ -7720,7 +7730,7 @@ impl<'a> TermRewrite<'a> {
                         collect_numeric_carriers(std::slice::from_ref(root), &mut variables)
                     }
                     TypedProgramValueReplacement::Machine(value) => {
-                        collect_machine_operand_carriers(value.operand_view(), &mut variables)
+                        collect_machine_operand_carriers(value.operand_root(), &mut variables)
                     }
                     TypedProgramValueReplacement::Pointer(pointer) => {
                         collect_pointer_value_components(pointer, &mut variables);
@@ -11161,7 +11171,7 @@ mod tests {
                 panic!("expected the exact read as the second raw argument");
             };
             let mut retained = collector();
-            collect_machine_operand_carriers(MachineOperandView::Shared(&root), &mut retained);
+            collect_machine_operand_carriers(&root, &mut retained);
             assert_eq!(retained.program_values, native.program_values);
             assert_eq!(retained.read_terms, native.read_terms);
             assert!(!root.node().written_call_has_native_output());
@@ -11409,7 +11419,7 @@ mod tests {
         );
         let exports = KernelTermExport::machine_export_count();
         let mut carriers = CarrierVariables::for_rewrite(false);
-        collect_machine_operand_carriers(MachineOperandView::Shared(&root), &mut carriers);
+        collect_machine_operand_carriers(&root, &mut carriers);
         assert!(carriers.program_values.contains(&argument));
         assert!(carriers.program_values.contains(&other));
         assert!(!call.has_cached_machine_leaf());
@@ -14035,30 +14045,54 @@ mod tests {
         assert_eq!(inner.algebraic, expected.algebraic);
     }
 
-    /// A numeric observation of an address walks the address it retains:
-    /// the same carriers as its written `IntegerAddress` word, with no visit
-    /// to the written-word walker.
     #[test]
     fn an_address_observation_walks_its_retained_address() {
         use crate::kernel::AddressObjectClass;
         let _session = VerificationSession::enter();
+        let format = MachineIntegerType::UInt64;
         let offset = Variable(1_007_490);
         let address = Address::new("observed_cell".into(), AddressOffset::variable(offset));
-        let word = OldMachineTerm::IntegerAddress(Box::new(address), AddressObjectClass::NONE);
-        let machine = SharedMachineIntegerTerm::intern(MachineIntegerType::UInt64, word.clone());
+        let source = KernelTerm::numeric_address_term(format, &address, AddressObjectClass::NONE);
+        let machine = SharedMachineIntegerTerm::from_shared(format, source).unwrap();
         assert!(machine.observed_address().is_some());
         for pointer_terms in [None, Some(Vec::new())] {
             let mut carriers = CarrierVariables::for_rewrite(false);
             carriers.pointer_terms = pointer_terms.clone();
             collect_machine_carriers(&machine, &mut carriers);
-            let mut expected = CarrierVariables::for_rewrite(false);
-            expected.pointer_terms = pointer_terms;
-            collect_bitvector_carriers(&word, &mut expected);
-            assert!(carriers.program_values.contains(&offset));
-            assert_eq!(carriers.program_values, expected.program_values);
-            assert_eq!(carriers.integer, expected.integer);
-            assert_eq!(carriers.pointer_terms, expected.pointer_terms);
+            assert_eq!(carriers.program_values, BTreeSet::from([offset]));
+            assert!(carriers.integer.is_empty());
+            assert_eq!(
+                carriers.pointer_terms,
+                pointer_terms.map(|_| vec![address.clone()])
+            );
         }
+        let root = KernelTerm::machine_observation_leaf(format, machine);
+        let mut observed = CarrierVariables::for_rewrite(false);
+        observed.pointer_terms = Some(Vec::new());
+        let before = KernelTermExport::machine_export_count();
+        collect_numeric_carriers(std::slice::from_ref(&root), &mut observed);
+        assert_eq!(observed.program_values, BTreeSet::from([offset]));
+        assert_eq!(observed.pointer_terms, Some(vec![address.clone()]));
+        assert_eq!(KernelTermExport::machine_export_count(), before);
+        let other = Address::symbolic(Variable(1_007_491));
+        let null = Address::null();
+        let exports = KernelTermExport::machine_export_count();
+        let words = crate::omt_census::bits_conversion_count();
+        for (from, to, expected) in [
+            (&other, &null, root.clone()),
+            (
+                &address,
+                &other,
+                KernelTerm::numeric_address_term(format, &other, AddressObjectClass::NONE),
+            ),
+            (&address, &null, KernelTerm::machine_word(format, 0)),
+        ] {
+            let mut rewrite = TermRewrite::for_pointer_exact(from, to);
+            assert_eq!(rewrite.shared_machine_operand(&root).unwrap(), expected);
+            assert_eq!(rewrite.refusal(), None);
+        }
+        assert_eq!(crate::omt_census::bits_conversion_count(), words);
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]
@@ -14428,6 +14462,44 @@ mod tests {
             assert!(!root.has_cached_machine_leaf());
             assert!(!nested.has_cached_machine_leaf());
             assert_eq!(KernelTermExport::float_export_count(), exports);
+        }
+    }
+
+    #[test]
+    fn collecting_arithmetic_arguments_visits_each_part_without_materializing_the_slot() {
+        let _session = VerificationSession::enter();
+        let [left, right] = [1_007_511, 1_007_512].map(Variable);
+        let cases = [
+            (OldMachineTerm::var(left), BTreeSet::from([left]), 1),
+            (
+                OldMachineTerm::written_binary(
+                    MachineIntegerType::UInt32,
+                    MachineBinaryOp::Add,
+                    OldMachineTerm::var(left),
+                    OldMachineTerm::var(right),
+                ),
+                BTreeSet::from([left, right]),
+                3,
+            ),
+            (
+                KernelFloatType::Float32.written_negate(&OldMachineTerm::var(right)),
+                BTreeSet::from([right]),
+                2,
+            ),
+        ];
+        for (word, expected, visits) in cases {
+            let slot = WrittenWordSlot::from(word);
+            let mut carriers = CarrierVariables::for_rewrite(false);
+            collect_written_word_carriers(&slot, &mut carriers);
+            assert_eq!(carriers.program_values, expected);
+            assert_eq!(carriers.nodes, visits);
+            let (WrittenWordSlot::Leaf(_, output)
+            | WrittenWordSlot::Binary(_, output)
+            | WrittenWordSlot::FloatArithmetic(_, output)) = &slot
+            else {
+                panic!("expected a leaf or arithmetic argument")
+            };
+            assert!(output.get().is_none());
         }
     }
 

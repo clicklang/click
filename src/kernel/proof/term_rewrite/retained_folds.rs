@@ -33,7 +33,7 @@ impl TermRewrite<'_> {
             variables.program_values.insert(fold.accumulator);
             variables.program_values.insert(fold.item);
             for child in &fold.arguments {
-                collect_machine_operand_carriers(MachineOperandView::Shared(child), &mut variables);
+                collect_machine_operand_carriers(child, &mut variables);
                 if variables.exhausted() {
                     break;
                 }

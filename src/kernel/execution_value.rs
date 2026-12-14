@@ -760,7 +760,7 @@ impl ExecutionValue {
         &self,
     ) -> Option<(MachineIntegerType, MachineOperandView<'_>)> {
         match self {
-            Self::Native(value) => value.machine_operand(),
+            Self::Native(value) => value.written_integer_operand(),
             // A complete pointer-integer is no plain operand, retained or
             // native: its readers project its numeric word explicitly.
             Self::Shared(_) if self.is_pointer_integer() => None,
@@ -1560,7 +1560,7 @@ mod tests {
             .native_payload()
             .unwrap()
             .numeric_value()
-            .machine_operand()
+            .written_integer_operand()
             .unwrap();
         assert_eq!(format, MachineIntegerType::UInt64);
         assert_eq!(operand.written_literal_bits(), Some((format, 17)));
@@ -2766,15 +2766,11 @@ impl RetainedProgramValue {
 
     pub(in crate::kernel) fn written_operand_root(&self) -> Option<&KernelTerm> {
         match &self.0.value {
-            StoredProgramPayload::Value(ExecutionValue::Native(ProgramValue::Int64(word))) => {
-                return Some(word.operand_root());
+            StoredProgramPayload::Value(ExecutionValue::Native(value)) => {
+                value.written_integer_root().map(|(_, root)| root)
             }
-            StoredProgramPayload::Value(ExecutionValue::Native(ProgramValue::UInt64(word))) => {
-                return Some(word.operand_root());
-            }
-            _ => {}
+            _ => self.root(),
         }
-        self.root()
     }
 
     /// Recover a captured root or construct the exact descriptor the input names.
