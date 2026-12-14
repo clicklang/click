@@ -2593,8 +2593,15 @@ impl PureFactContext {
                 value,
                 from: source,
                 to: destination,
-            } => match self.narrowed_cast_carrier(term) {
-                Some(carrier) => self.simplify_bitvector_under_assumptions(&carrier),
+            } => match self.decided_narrowed_cast_carrier(MachineOperandView::Old(term)) {
+                // TODO(M5-delete): the enclosing simplifier still returns a written word.
+                Some(carrier) => self
+                    .simplify_machine_operand_under_assumptions(
+                        MachineOperandView::Shared(&carrier),
+                        MachineIntegerType::Int32,
+                    )
+                    .structural_value()
+                    .clone(),
                 None => OldMachineTerm::machine_integer_cast(
                     *source,
                     *destination,

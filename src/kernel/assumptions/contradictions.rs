@@ -34,8 +34,8 @@ use crate::kernel::equality_graph::offset_evidence_pair;
 use crate::kernel::machine_integer::{
     Relation,
     comparison::{
-        ComparisonOperand, NativeComparisonView, machine_comparison_view,
-        native_comparison_from_integer_operands, written_integer_comparison,
+        NativeComparisonView, directed_machine_comparison, native_comparison_from_integer_operands,
+        written_integer_comparison,
     },
 };
 use crate::kernel::primitives::WrittenConditionKey;
@@ -156,9 +156,15 @@ impl Contradictions {
                 native_comparison_from_integer_operands(op, operands.each_ref(), value)
             {
                 if matches!(view.relation, Relation::Less | Relation::LessEqual) {
-                    self.adjust_order(view.widened().unwrap_or(view));
+                    self.adjust_view(&view.widened().unwrap_or(view));
                 } else {
-                    self.adjust_equalities(view, true);
+                    // Admit the written equation and each cancellation
+                    // without filing additional facts.
+                    let mut current = Some(view);
+                    while let Some(view) = current {
+                        self.adjust_view(&view);
+                        current = view.cancelled_equality();
+                    }
                 }
             }
             return;
@@ -169,38 +175,25 @@ impl Contradictions {
             normalized_contradiction_condition(condition).unwrap_or_else(|| condition.clone()),
             value,
         );
-        // Index the order directly on its cited operands. Exporting a
-        // selected read here would populate its compatibility leaf.
-        if let Some((format, relation, operands)) = view.comparison()
-            && (relation != CompareRelation::Equal
-                || super::is_opaque_machine_match_comparison(format, relation, operands))
-        {
-            if let Some(view) =
-                crate::kernel::machine_integer::comparison::comparison_field_view(view, value)
+        if let Some((format, relation, operands)) = view.comparison() {
+            // Keep the order and opaque match observation rules. An
+            // equality otherwise names the two producers as written,
+            // including the spelling of a narrowing or widening cast.
+            if relation != CompareRelation::Equal
+                || super::is_opaque_machine_match_comparison(format, relation, operands)
             {
-                if matches!(view.relation, Relation::Less | Relation::LessEqual) {
-                    self.adjust_order(view);
-                } else {
-                    self.adjust_equalities(view, false);
+                if let Some(observed) =
+                    crate::kernel::machine_integer::comparison::comparison_field_view(view, value)
+                {
+                    self.adjust_view(&observed);
+                    return;
                 }
-                return;
+                if relation == CompareRelation::Equal {
+                    return;
+                }
             }
-            if relation == CompareRelation::Equal {
-                return;
-            }
-        }
-        if let Some((format, relation, operands)) = condition.written_comparison_operands() {
-            let view = machine_comparison_view(
-                format,
-                relation,
-                operands.map(ComparisonOperand::Written),
-                value,
-            );
-            if matches!(view.relation, Relation::Less | Relation::LessEqual) {
-                self.adjust_order(view);
-            } else {
-                self.adjust_equalities(view, false);
-            }
+            let (relation, pair) = directed_machine_comparison(relation, operands, value);
+            self.adjust_comparison(format, relation, pair);
             return;
         }
         if !value {
@@ -226,22 +219,27 @@ impl Contradictions {
         }
     }
 
-    fn adjust_equalities(&mut self, view: NativeComparisonView<'_>, cancel: bool) {
-        let mut comparison = Some(view);
-        while let Some(view) = comparison {
-            // The old native copy admitted both the written equation and each
-            // cancellation. Keep those endpoint classes without filing facts.
-            comparison = cancel.then(|| view.cancelled_equality()).flatten();
-            if view.format.format().bits() != 32
-                || !matches!(view.relation, Relation::Equal | Relation::NotEqual)
-            {
-                continue;
-            }
-            let [left, right] = view
-                .operands
+    fn adjust_view(&mut self, view: &NativeComparisonView<'_>) {
+        self.adjust_comparison(
+            view.format,
+            view.relation,
+            view.operands
                 .each_ref()
-                .map(|operand| operand.operand_view());
-            let equal = view.relation == Relation::Equal;
+                .map(|operand| operand.operand_view()),
+        );
+    }
+
+    fn adjust_comparison(
+        &mut self,
+        format: MachineIntegerType,
+        relation: Relation,
+        [left, right]: [V<'_>; 2],
+    ) {
+        if matches!(relation, Relation::Equal | Relation::NotEqual) {
+            if format.format().bits() != 32 {
+                return;
+            }
+            let equal = relation == Relation::Equal;
             if equal {
                 let left = self.register(left);
                 let right = self.register(right);
@@ -262,16 +260,8 @@ impl Contradictions {
                     }
                 });
             }
-        }
-    }
-
-    fn adjust_order(&mut self, view: NativeComparisonView<'_>) {
-        if view.format == MachineIntegerType::Int32 {
-            let [left, right] = view
-                .operands
-                .each_ref()
-                .map(|operand| operand.operand_view());
-            let strict = view.relation == Relation::Less;
+        } else if format == MachineIntegerType::Int32 {
+            let strict = relation == Relation::Less;
             let (left_key, right_key) = (self.register(left), self.register(right));
             let from = self.find(&left_key);
             let to = self.find(&right_key);
