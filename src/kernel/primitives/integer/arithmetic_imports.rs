@@ -96,16 +96,6 @@ pub(super) fn matches_native_root(word: &OldMachineTerm, root: &KernelTerm) -> b
         && crate::kernel::ScalarStorageKey::written_arithmetic_child(root).matches_native(word)
 }
 
-pub(super) fn read_free_depth(word: &OldMachineTerm) -> Option<usize> {
-    if !matches!(
-        word,
-        OldMachineTerm::RetainedBinary { .. } | OldMachineTerm::RetainedUnary(_)
-    ) {
-        return None;
-    }
-    arithmetic_depth(MachineOperandView::Old(word), false)
-}
-
 pub(super) fn read_free_root_depth(root: &KernelTerm) -> Option<usize> {
     if !matches!(
         root.node(),

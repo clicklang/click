@@ -744,16 +744,6 @@ impl OldMachineTerm {
         }
     }
 
-    /// The term whose 32 bits this term's are, read through one σ: σ(x)'s
-    /// operand `x`, every other term itself. A 32-bit equality compares
-    /// bits, so its fact identity and keys read each side through this
-    /// (rule K6, a lookup-level equivalence); terms keep their σ. One match
-    /// on the root.
-    pub(crate) fn sign_cast32_bits(&self) -> &Self {
-        self.sign_cast32_operand()
-            .map_or(self, |(_, operand)| operand)
-    }
-
     /// Whether the 32-bit equality `self == other` reads as `x == x` under
     /// rule K6: σ(x) and x, in either order, are the same bits. Such an
     /// equality is true of every `x` and names no rewrite: replacing x by

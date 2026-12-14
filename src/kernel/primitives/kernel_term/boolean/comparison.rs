@@ -410,29 +410,53 @@ mod tests {
     #[test]
     fn unsigned_word_orders_keep_mask_boundaries_and_equality_keeps_its_format() {
         let _session = crate::kernel::VerificationSession::enter();
-        let x = OldMachineTerm::var(Variable(971_111));
-        let masked = OldMachineTerm::bitwise_and(x.clone(), OldMachineTerm::uint32_constant(255));
-        let bound = |bits| OldMachineTerm::uint32_constant(bits);
-        let below = StoredConditionTerm::unsigned_less_than(masked.clone(), bound(256));
+        use crate::kernel::test_terms::{int32_binary, int32_variable, uint32_literal};
+        let x = int32_variable(971_111);
+        let masked = int32_binary(
+            crate::kernel::MachineBinaryOp::BitwiseAnd,
+            x.clone(),
+            uint32_literal(255),
+        );
+        let compare = |format, relation, left: &KernelTerm, bound| {
+            StoredConditionTerm::word32_compare_views(
+                format,
+                relation,
+                [left, &uint32_literal(bound)].map(MachineOperandView::Shared),
+            )
+        };
+        let order = |relation, bound| compare(MachineIntegerType::UInt32, relation, &masked, bound);
+        let below = order(CompareRelation::LessThan, 256);
         assert_eq!(below.operand_view().constant(), Some(true));
-        let above = StoredConditionTerm::unsigned_greater_than(masked.clone(), bound(255));
+        let above = order(CompareRelation::GreaterThan, 255);
         assert_eq!(above.operand_view().constant(), Some(false));
-        let boundary = StoredConditionTerm::unsigned_less_than(masked, bound(255));
-
+        let boundary = order(CompareRelation::LessThan, 255);
         let (format, relation, _) = boundary.producer_view().comparison().unwrap();
         assert_eq!(
             (format, relation),
             (MachineIntegerType::UInt32, CompareRelation::LessThan)
         );
-        let signed = StoredConditionTerm::int32_equal(x.clone(), bound(u32::MAX));
-        let unsigned = StoredConditionTerm::uint32_equal(x, bound(u32::MAX));
+        let signed = compare(
+            MachineIntegerType::Int32,
+            CompareRelation::Equal,
+            &x,
+            u32::MAX,
+        );
+        let unsigned = compare(
+            MachineIntegerType::UInt32,
+            CompareRelation::Equal,
+            &x,
+            u32::MAX,
+        );
         for (condition, expected) in [
             (&signed, MachineIntegerType::Int32),
             (&unsigned, MachineIntegerType::UInt32),
         ] {
             let (format, relation, [_, right]) = condition.producer_view().comparison().unwrap();
             assert_eq!((format, relation), (expected, CompareRelation::Equal));
-            assert_eq!(right.literal(), Some(OldMachineTerm::constant(u32::MAX)));
+            assert_eq!(
+                right.written_literal_bits(),
+                Some((MachineIntegerType::Int32, u128::from(u32::MAX)))
+            );
         }
         assert_eq!(signed, unsigned);
     }

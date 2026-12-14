@@ -1398,23 +1398,6 @@ impl OldMachineTerm {
         }
     }
 
-    pub(in crate::kernel) fn unsigned_shift_left(left: Self, right: Self) -> Self {
-        let (left, right) = (left.into_word32(), right.into_word32());
-        match (left.word_constant(), right.word_constant()) {
-            (Some(left_bits), Some(right_bits)) => match checked_shift_count_const(right_bits) {
-                Some(count) => Self::constant(left_bits.wrapping_shl(count)),
-                None => binary_node!(
-                    Int32,
-                    ShiftLeft,
-                    Self::constant(left_bits),
-                    Self::constant(right_bits),
-                ),
-            },
-            (_, Some(0)) => left,
-            _ => binary_node!(Int32, ShiftLeft, left, right),
-        }
-    }
-
     pub(in crate::kernel) fn arithmetic_shift_right(left: Self, right: Self) -> Self {
         let (left, right) = (left.into_word32(), right.into_word32());
         match (left.word_constant(), right.word_constant()) {
@@ -1450,10 +1433,6 @@ impl OldMachineTerm {
             (_, Some(0)) => left,
             _ => Self::node32(format, MachineBinaryOp::ShiftRight, left, right),
         }
-    }
-
-    pub(in crate::kernel) fn bitwise_and(left: Self, right: Self) -> Self {
-        Self::bitwise_and_at(MachineIntegerType::Int32, left, right)
     }
 
     /// `left & right` at the 32-bit `format`, folded.

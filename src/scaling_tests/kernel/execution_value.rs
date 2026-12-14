@@ -1117,26 +1117,25 @@ fn written_comparison_import_visits_shared_arithmetic_once_per_carrier() {
                 [root.clone(), root],
             );
         }
-        let written = KernelTermExport::machine(&root).unwrap();
-        let zero = OldMachineTerm::literal_word(format, 0);
+        let zero = KernelTerm::machine_word(format, 0);
         let exports = KernelTermExport::machine_export_count();
         let (condition, work) = crate::instrumentation::measure_deterministic_work(|| {
             StoredConditionTerm::from_written_machine_comparison(
                 format,
                 CompareRelation::LessThan,
                 [
-                    crate::kernel::MachineOperandView::Old(&written),
-                    crate::kernel::MachineOperandView::Old(&zero),
+                    crate::kernel::MachineOperandView::Shared(&root),
+                    crate::kernel::MachineOperandView::Shared(&zero),
                 ],
             )
         });
         assert_eq!(condition.root().unwrap().children()[0], root);
         assert!(work <= 12 * depth + 32, "depth={depth}, work={work}");
         assert_eq!(
-            crate::kernel::SharedMachineIntegerTerm::read_free_arithmetic_depth(&written),
+            crate::kernel::SharedMachineIntegerTerm::read_free_root_depth(&root),
             Some(depth + 1),
         );
-        assert!(root.matches_native_arithmetic(&written));
+        assert!(!root.has_cached_machine_leaf());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 }

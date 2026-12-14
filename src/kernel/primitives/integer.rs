@@ -1466,18 +1466,8 @@ pub(crate) fn clear_machine_observation_memo() {
 
 pub(in crate::kernel::primitives) mod observation_identity;
 
-impl KernelTerm {
-    pub(in crate::kernel) fn matches_native_arithmetic(&self, word: &OldMachineTerm) -> bool {
-        arithmetic_imports::matches_native_root(word, self)
-    }
-}
-
 impl SharedMachineIntegerTerm {
-    pub(in crate::kernel) fn read_free_arithmetic_depth(word: &OldMachineTerm) -> Option<usize> {
-        arithmetic_imports::read_free_depth(word)
-    }
-
-    /// [`Self::read_free_arithmetic_depth`] of a typed root.
+    /// Depth of a read-free arithmetic root, counting its leaves.
     pub(in crate::kernel) fn read_free_root_depth(root: &KernelTerm) -> Option<usize> {
         arithmetic_imports::read_free_root_depth(root)
     }

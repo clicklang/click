@@ -482,6 +482,30 @@ impl KernelTerm {
             }
         };
         match encoding {
+            // A symbolic word already at the source type needs just the new
+            // sign cast. Keep both casts in a round trip. Literals, narrow
+            // widenings and operands read at another type need the full folds.
+            E::Generic
+                if crate::kernel::primitives::machine_integer::is_sign_cast32(
+                    source,
+                    destination,
+                ) && let MachineOperandView::Shared(root) = operand
+                    && root.ty() == &KernelType::Program(source.program_type())
+                    && match root.node() {
+                        KernelTermNode::Variable(_)
+                        | KernelTermNode::MachineUnary { .. }
+                        | KernelTermNode::MachineBinary { .. } => true,
+                        KernelTermNode::MachineCast {
+                            encoding: E::Generic,
+                            source: from,
+                            destination: to,
+                            ..
+                        } => *from == destination && *to == source,
+                        _ => false,
+                    } =>
+            {
+                Self::machine_cast_shared(encoding, source, destination, root.clone())
+            }
             E::Generic => Self::generic_cast_folded(source, destination, operand),
             E::Int64From32 => extend(encoding, |bits| bits as i32 as i64 as u64, Ty::Int64),
             E::UInt64From32 => extend(encoding, u64::from, Ty::UInt64),

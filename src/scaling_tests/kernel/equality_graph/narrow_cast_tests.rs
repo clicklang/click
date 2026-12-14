@@ -3,6 +3,7 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
+use crate::kernel::test_terms::int32_literal;
 
 /// Interning a narrow cast adds its rule-K7' word from the operand's class:
 /// constant work per cast, so `size` distinct casts, and a chain of `size`

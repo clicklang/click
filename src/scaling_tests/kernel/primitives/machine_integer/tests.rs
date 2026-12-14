@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::kernel::binary_node;
-use crate::kernel::{MachineBinaryOp, MachineIntegerType};
+use crate::kernel::{IntegerTerm, MachineBinaryOp, MachineIntegerType};
 
 #[test]
 fn wide_cast_construction_and_validation_do_constant_work_on_large_operands() {
@@ -162,84 +162,71 @@ fn machine_integer_constant_work_is_linear_and_oversized_integer_rejection_is_co
 /// keeps σ(x) as its operand ("Every format its own nodes", step 4b).
 #[test]
 fn sign_cast_construction_and_word_reads_do_constant_work_on_deep_operands() {
-    use crate::kernel::Variable;
+    use crate::kernel::{
+        KernelTerm, KernelTermExport, MachineBinaryOp as Op, MachineCastSpelling as Spelling,
+        MachineIntegerType as Ty, MachineOperandView as V,
+        test_terms::{int32_binary, int32_variable, uint32_literal},
+    };
     let mut observe_works = Vec::new();
     for size in [16, 64, 256, 1024] {
-        let mut operand = OldMachineTerm::var(Variable(149_003));
+        let mut operand = int32_variable(149_003);
+        let other = int32_variable(149_004);
         for _ in 0..size {
-            operand = binary_node!(Int32, Add, operand, OldMachineTerm::var(Variable(149_004)),);
+            operand = int32_binary(Op::Add, operand, other.clone());
         }
+        let exports = KernelTermExport::machine_export_count();
+        let cast_to = |from, to, root: &KernelTerm| {
+            KernelTerm::machine_cast_folded(Spelling::Generic, from, to, V::Shared(root))
+        };
         let (cast, work) = crate::instrumentation::measure_deterministic_work(|| {
-            OldMachineTerm::sign_cast32(
-                MachineIntegerType::Int32,
-                MachineIntegerType::UInt32,
-                operand.clone(),
-            )
+            cast_to(Ty::Int32, Ty::UInt32, &operand)
         });
         assert_eq!(work, 1, "size {size}");
         let ((), read_work) = crate::instrumentation::measure_deterministic_work(|| {
-            assert_eq!(
-                cast.sign_cast32_operand(),
-                Some((MachineIntegerType::Int32, &operand))
-            );
+            assert!(matches!(
+                V::Shared(&cast).cast(),
+                Some((Spelling::Generic, Ty::Int32, Ty::UInt32, V::Shared(child)))
+                    if child == &operand
+            ));
         });
         assert_eq!(read_work, 0, "size {size}");
-        let root =
-            crate::kernel::KernelTerm::written_machine_operand(MachineIntegerType::Int32, &operand);
-        let index_cast = crate::kernel::KernelTerm::machine_cast_shared(
-            crate::kernel::MachineCastSpelling::Generic,
-            MachineIntegerType::Int32,
-            MachineIntegerType::UInt32,
-            root.clone(),
-        );
         let (index, index_work) =
-            crate::instrumentation::measure_deterministic_work(|| index_cast.offset_index_word());
-        assert_eq!(index, root, "size {size}");
+            crate::instrumentation::measure_deterministic_work(|| cast.offset_index_word());
+        assert_eq!(index, operand, "size {size}");
         assert_eq!(index_work, 0, "size {size}");
         let (back, work) = crate::instrumentation::measure_deterministic_work(|| {
-            OldMachineTerm::sign_cast32(
-                MachineIntegerType::UInt32,
-                MachineIntegerType::Int32,
-                cast.clone(),
-            )
+            cast_to(Ty::UInt32, Ty::Int32, &cast)
         });
         assert_eq!(work, 1, "size {size}");
         let ((), back_read_work) = crate::instrumentation::measure_deterministic_work(|| {
-            assert_eq!(
-                back.sign_cast32_operand(),
-                Some((MachineIntegerType::UInt32, &cast)),
+            assert!(
+                matches!(
+                    V::Shared(&back).cast(),
+                    Some((Spelling::Generic, Ty::UInt32, Ty::Int32, V::Shared(child)))
+                        if child == &cast
+                ),
                 "σ(σ(x)) is kept as written, size {size}"
             );
-            assert_eq!(back.sign_cast32_bits(), &cast, "size {size}");
+            assert_eq!(back.offset_index_word(), cast, "size {size}");
         });
         assert_eq!(back_read_work, 0, "size {size}");
-        // Rule W reads the observation of σ(σ(x)) through both σ nodes, as
-        // `x`'s. Building the observation imports the boxed operand, the
-        // cost of any first observation of it; reading it walks only the σ
-        // roots, the same work at every size.
-        let read = crate::kernel::IntegerTerm::from_machine(
-            MachineIntegerType::Int32,
-            crate::kernel::MachineOperandView::Old(&operand.clone()),
-        )
-        .map(|observed| observed.value_read().clone());
-        let observed = crate::kernel::IntegerTerm::from_machine(
-            MachineIntegerType::Int32,
-            crate::kernel::MachineOperandView::Old(&back.clone()),
-        )
-        .expect("σ(σ(x)) is observable");
+        let read = IntegerTerm::from_machine(Ty::Int32, V::Shared(&operand))
+            .unwrap()
+            .value_read()
+            .clone();
+        let observed =
+            IntegerTerm::from_machine(Ty::Int32, V::Shared(&back)).expect("σ(σ(x)) is observable");
         let (reading, observe_work) =
             crate::instrumentation::measure_deterministic_work(|| observed.value_read().clone());
-        assert_eq!(Some(reading), read, "σ(σ(x)) reads as x, size {size}");
+        assert_eq!(reading, read, "σ(σ(x)) reads as x, size {size}");
         observe_works.push(observe_work);
-        let sum = OldMachineTerm::add_at(
-            MachineIntegerType::UInt32,
-            cast.clone(),
-            OldMachineTerm::uint32_constant(1),
+        let sum = KernelTerm::machine_binary_folded(
+            Ty::UInt32,
+            Op::Add,
+            [V::Shared(&cast), V::Shared(&uint32_literal(1))],
         );
-        assert!(
-            matches!(&sum, OldMachineTerm::RetainedBinary { left, .. } if **left == cast),
-            "size {size}"
-        );
+        assert_eq!(sum.children()[0], cast, "size {size}");
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
     assert!(
         observe_works.windows(2).all(|pair| pair[0] == pair[1]),
