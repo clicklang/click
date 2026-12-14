@@ -145,9 +145,9 @@ impl KernelFold {
         if !root.has_machine_folds() {
             return None;
         }
-        let reduced = crate::kernel::memory_history::map_shared_machine_substitution_with_cache(
-            value,
-            |leaf| Some(leaf.clone()),
+        let reduced = crate::kernel::memory_history::map_machine_root(
+            root,
+            |node| Some(node.clone()),
             crate::kernel::proof::equality_rewrite::rebuild_normalized_machine_node,
             |node| node.has_machine_folds() && !matches!(node.node(), KernelTermNode::Fold(_)),
             |node| {
@@ -156,10 +156,10 @@ impl KernelFold {
                     _ => None,
                 })
             },
+            |guard| Some(guard.clone()),
             reads,
         )?;
-        let reduced = reduced.shared_operand()?;
-        (reduced != root).then(|| reduced.clone())
+        (reduced != *root).then_some(reduced)
     }
 
     fn literal_machine_bounds(&self) -> Option<(i32, i32)> {
@@ -613,21 +613,23 @@ mod producer_tests {
         let _session = crate::kernel::VerificationSession::enter();
         let free = Variable(991121);
         let acc = Variable(991122);
-        let native = OldMachineTerm::RangeFold {
-            start: Box::new(OldMachineTerm::constant(0)),
-            end: Box::new(OldMachineTerm::var(free)),
-            initial: Box::new(OldMachineTerm::var(acc)),
-            accumulator: acc,
-            item: Variable(991123),
-            body: Box::new(OldMachineTerm::add(
-                OldMachineTerm::var(free),
-                OldMachineTerm::var(acc),
-            )),
+        use crate::kernel::test_terms::{int32_literal, int32_range_fold, int32_sum, int32_var};
+        let item = Variable(991123);
+        let fold = |binder, outer| {
+            int32_range_fold(
+                binder,
+                item,
+                [
+                    int32_literal(0),
+                    int32_var(outer),
+                    int32_var(acc),
+                    int32_sum(int32_var(outer), int32_var(binder)),
+                ],
+            )
         };
+        let root = fold(acc, free);
+        let expected = fold(Variable(991124), acc);
         let replacement = crate::kernel::proof::term_rewrite::machine_variable_root(acc);
-        let expected =
-            crate::kernel::reasoning::substitute_bitvector_variable(&native, free, &replacement);
-        let root = KernelTermImport::default().machine(MachineIntegerType::Int32, &native);
         let offset = AddressOffset::int32_scaled(
             SharedMachineIntegerTerm::from_shared(MachineIntegerType::Int32, root).unwrap(),
             4,
@@ -642,7 +644,6 @@ mod producer_tests {
         let crate::kernel::OffsetView::Int32Scaled { index: value, .. } = result.view() else {
             panic!("fold index")
         };
-        let expected = KernelTermImport::default().machine(MachineIntegerType::Int32, &expected);
         assert_eq!(
             crate::kernel::proof::fact_keys::bitvector_folds_alpha_equivalent(
                 value.shared_operand().unwrap(),

@@ -5958,7 +5958,6 @@ pub(crate) fn scalar_read_for_exact_cell_at(
 
 pub(in crate::kernel) enum RewrittenScalarRead {
     Cell(crate::kernel::KernelMemoryRead, LoadKind),
-    Value(OldMachineTerm),
     Producer(KernelTerm),
 }
 
@@ -5966,41 +5965,21 @@ impl RewrittenScalarRead {
     pub(in crate::kernel) fn from_stored_cell(
         stored: ExecutionValue,
         kind: LoadKind,
-        source: MachineOperandView<'_>,
+        format: MachineIntegerType,
     ) -> Option<Self> {
-        if matches!(source, MachineOperandView::Shared(_))
-            && let Some(producer) = kind.read_retained_integer_cell(&stored)
-        {
+        if let Some(producer) = kind.read_retained_integer_cell(&stored) {
             return Some(Self::Producer(producer));
         }
-        // Float and Boolean words, a pointer record, or a decoding the
-        // retained reader does not support use the exact compatibility rule.
         let value = kind.read_cell(&stored.into_native())?;
-        if matches!(source, MachineOperandView::Shared(_))
-            && let Some((
-                MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                MachineOperandView::Shared(root),
-            )) = value.written_integer_operand()
-        {
-            return Some(Self::Producer(root.clone()));
-        }
-        crate::kernel::spec::program_value_bitvector_term(&value).map(Self::Value)
-    }
-
-    pub(in crate::kernel) fn written(self) -> OldMachineTerm {
-        match self {
-            Self::Cell(cell, kind) => cell.written_scalar(kind),
-            Self::Value(value) => value,
-            Self::Producer(_) => unreachable!("native read replay requests a written value"),
-        }
+        let operand = crate::kernel::spec::program_value_bitvector_input(value.numeric_value())?;
+        Some(Self::Producer(KernelTerm::retained_machine_operand(
+            format, operand,
+        )))
     }
 
     pub(in crate::kernel) fn operand(self, format: MachineIntegerType) -> KernelTerm {
         match self {
             Self::Cell(cell, kind) => cell.selected_scalar_operand(format, kind),
-            Self::Value(value) => {
-                KernelTerm::retained_machine_operand(format, MachineOperandView::Old(&value))
-            }
             Self::Producer(root) => root.with_machine_observation_type(format),
         }
     }

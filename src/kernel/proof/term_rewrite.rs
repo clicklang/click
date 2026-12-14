@@ -11,8 +11,7 @@ use crate::kernel::reasoning::variable_collection::conversion_leaf;
 use crate::kernel::IntegerReadForm;
 use crate::kernel::*;
 use crate::kernel::{
-    AlgebraicBitvectorMatchArm, AlgebraicResultMatchArm, AlgebraicTerm, AlgebraicTermNode,
-    AlgebraicValue, PureFunctionArgument,
+    AlgebraicResultMatchArm, AlgebraicTerm, AlgebraicTermNode, AlgebraicValue, PureFunctionArgument,
 };
 use crate::kernel::{MachineCastSpelling, OldMachineTerm};
 use crate::kernel::{OffsetTree, OffsetView};
@@ -276,25 +275,13 @@ impl TypedProgramValueReplacement {
     /// The truth of this replacement read as a C `Bool`: its cast's condition,
     /// a literal's value, or `w != 0` of its byte.
     fn bool_truth(&self) -> Option<StoredConditionTerm> {
-        if let Some(condition) = self.bool_cast_condition() {
-            return Some(condition);
-        }
-        let byte = MachineIntegerType::UInt8;
         let root = match self {
             Self::Variable(variable) => {
                 KernelTerm::variable(KernelType::Program(ProgramType::UInt8), *variable)
             }
             _ => self.machine_root()?.clone(),
         };
-        if let Some(value) = root
-            .machine_literal()
-            .and_then(|literal| literal.constant_at(byte))
-        {
-            return Some(StoredConditionTerm::constant(value.bits() != 0));
-        }
-        StoredConditionTerm::from_root(KernelTerm::nonzero_byte(
-            root.with_machine_observation_type(byte),
-        ))
+        StoredConditionTerm::from_root(root.bool_word_truth())
     }
 }
 
@@ -5933,6 +5920,23 @@ impl<'a> TermRewrite<'a> {
         result
     }
 
+    pub(in crate::kernel) fn substitute_float_condition(
+        from: &'a KernelTerm,
+        to: &'a KernelTerm,
+        predicate: crate::kernel::FloatCondition<FloatOperandView<'_>>,
+    ) -> Option<StoredConditionTerm> {
+        let mut rewrite = Self::for_bits(from, to);
+        rewrite.substitute_float_bits = true;
+        rewrite.enable_registered_load_resolution();
+        let result = without_match_reduction(|| {
+            predicate.map_evaluated_operands(|operand| {
+                let mapped = rewrite.float_root(operand);
+                rewrite.refusal().is_none().then_some(mapped)
+            })
+        });
+        result.filter(|_| rewrite.refusal().is_none())
+    }
+
     fn value(&mut self, v: &ProgramValue) -> ProgramValue {
         if self.checked_work_exhausted() {
             return exhausted_program_value(v);
@@ -7050,104 +7054,6 @@ impl<'a> TermRewrite<'a> {
         let result = body(self, &mut changes);
         self.restore_scope(&changes, saved_scope_id, saved_shadowed);
         result
-    }
-
-    // TODO(M5-delete): X (KernelMatch) — substitutes an Old match.
-    pub(in crate::kernel) fn substitute_written_machine_match(
-        term: &OldMachineTerm,
-        from: Variable,
-        to: &KernelTerm,
-    ) -> OldMachineTerm {
-        use crate::kernel::reasoning::substitute_bitvector_variable;
-        let OldMachineTerm::AlgebraicMatch { scrutinee, arms } = term else {
-            unreachable!("written match");
-        };
-        let source =
-            KernelTerm::variable(KernelType::Program(crate::kernel::ProgramType::Int32), from);
-        let mut rewrite = TermRewrite::for_bits(&source, to);
-        rewrite.ensure_replacement_carriers();
-        let retained;
-        let bodies = if arms
-            .iter()
-            .flat_map(|arm| &arm.bindings)
-            .filter_map(binding_variable)
-            .any(|(carrier, variable)| {
-                rewrite
-                    .replacement_carriers
-                    .as_ref()
-                    .is_some_and(|replacement| replacement.contains(carrier, variable))
-            }) {
-            // Written match results have no enclosing width. Use the same operand
-            // selection as an unsized call, including widths written inside an arm.
-            let WrittenWordSlot::Compound(compound) = WrittenWordSlot::from(term.clone()) else {
-                unreachable!("written match is a compound")
-            };
-            retained = compound.argument_root();
-            let KernelTermNode::Match(matched) = retained.node() else {
-                unreachable!("retained match")
-            };
-            rewrite
-                .reserve_retained_match_variables(matched)
-                .expect("unbudgeted substitution");
-            Some(&matched.arguments[1..])
-        } else {
-            None
-        };
-        let arms: Option<Vec<_>> = arms
-            .iter()
-            .enumerate()
-            .map(|(index, arm)| {
-                let (bindings, body) = rewrite.in_match_arm(&arm.bindings, |scope| {
-                    let body = &arm.body;
-                    // First rename declarations that would capture the incoming value.
-                    // The actual substitution below retains the ordinary state and
-                    // load-variable rules, including reads inside a captured state.
-                    let renamed;
-                    let body = if scope.scope.program_values.iter().any(|(a, b)| a != b)
-                        || scope.scope.integer.iter().any(|(a, b)| a != b)
-                        || scope.scope.algebraic.iter().any(|(a, b)| a != b)
-                    {
-                        let original = &bodies.expect("capturing arm")[index];
-                        scope.source_disabled = true;
-                        let result =
-                            without_match_reduction(|| scope.shared_machine_operand(original));
-                        scope.source_disabled = false;
-                        let root = result?;
-                        if &root == original {
-                            body
-                        } else {
-                            // Only this written output API needs the renamed word.
-                            renamed = KernelTermExport::machine(&root).expect("renamed match arm");
-                            &renamed
-                        }
-                    } else {
-                        body
-                    };
-                    Some(if scope.scope.program_values.contains_key(&from) {
-                        body.clone()
-                    } else {
-                        substitute_bitvector_variable(body, from, to)
-                    })
-                })?;
-                Some(AlgebraicBitvectorMatchArm {
-                    variant: arm.variant.clone(),
-                    binding_names: arm.binding_names.clone(),
-                    bindings,
-                    body,
-                })
-            })
-            .collect();
-        if let Some(refusal) = rewrite.refusal() {
-            panic!("machine match variable substitution refused: {refusal:?}");
-        }
-        OldMachineTerm::AlgebraicMatch {
-            scrutinee: Box::new(
-                crate::kernel::reasoning::substitute_bitvector_variable_in_algebraic_term(
-                    scrutinee, from, to,
-                ),
-            ),
-            arms: arms.expect("variable substitution in a match arm"),
-        }
     }
 
     fn rewrite_match_bindings(
@@ -9452,9 +9358,6 @@ impl<'a> TermRewrite<'a> {
                                     KernelTerm::float_read(format, at.clone(), address.clone())
                                 }
                                 Some(RewrittenScalarRead::Producer(value)) => value,
-                                Some(RewrittenScalarRead::Value(_)) => {
-                                    unreachable!("float cell decoder returns a root")
-                                }
                             };
                             mapped.insert(term.id(), value);
                             continue;
@@ -9664,11 +9567,12 @@ impl<'a> TermRewrite<'a> {
     fn rewrite_scalar_read(
         &mut self,
         operand: MachineOperandView<'_>,
+        format: MachineIntegerType,
     ) -> Option<crate::kernel::eval::RewrittenScalarRead> {
         let (memory, pointer, kind) = operand.written_read_parts()?;
         let observation = crate::kernel::eval::scalar_read_observation(operand);
         self.rewrite_read_parts(memory, pointer, kind, observation, &|stored| {
-            crate::kernel::eval::RewrittenScalarRead::from_stored_cell(stored, kind, operand)
+            crate::kernel::eval::RewrittenScalarRead::from_stored_cell(stored, kind, format)
         })
     }
 
@@ -10253,7 +10157,7 @@ mod tests {
         let format = MachineIntegerType::Int32;
         let word = OldMachineTerm::AlgebraicMatch {
             scrutinee: Box::new(KernelMatch::test_scrutinee(vec![])),
-            arms: vec![AlgebraicBitvectorMatchArm {
+            arms: vec![crate::kernel::AlgebraicBitvectorMatchArm {
                 variant: "Arm".into(),
                 bindings: vec![],
                 binding_names: Default::default(),

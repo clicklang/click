@@ -489,17 +489,23 @@ impl<'a> FloatCondition<FloatOperandView<'a>> {
         self,
         mut map: impl FnMut(&OldMachineTerm) -> OldMachineTerm,
     ) -> StoredConditionTerm {
-        let root = self
-            .try_rewrite(|operand| {
-                let written = operand.written_operand()?;
-                let mapped = map(written);
-                Some(if &mapped == written {
-                    operand.retained_operand()
-                } else {
-                    FloatOperandView::Native(operand.format(), &mapped).retained_operand()
-                })
+        self.map_evaluated_operands(|operand| {
+            let written = operand.written_operand()?;
+            let mapped = map(written);
+            Some(if &mapped == written {
+                operand.retained_operand()
+            } else {
+                FloatOperandView::Native(operand.format(), &mapped).retained_operand()
             })
-            .expect("rewriting preserves both float operand types");
+        })
+        .expect("rewriting preserves both float operand types")
+    }
+
+    pub(in crate::kernel) fn map_evaluated_operands(
+        self,
+        map: impl FnMut(FloatOperandView<'a>) -> Option<KernelTerm>,
+    ) -> Option<StoredConditionTerm> {
+        let root = self.try_rewrite(map)?;
         let predicate = BooleanOperandView::Shared(&root)
             .float_predicate()
             .expect("float predicate");
@@ -523,9 +529,9 @@ impl<'a> FloatCondition<FloatOperandView<'a>> {
                 .map(|bits| value.format().classify_bits(bits, classification)),
         };
         if let Some(value) = result {
-            return StoredConditionTerm::constant(value);
+            return Some(StoredConditionTerm::constant(value));
         }
-        StoredConditionTerm::from_root(root).expect("float predicate is Boolean")
+        StoredConditionTerm::from_root(root)
     }
 
     /// A scalar worklist visits the written operands left to right and leaves

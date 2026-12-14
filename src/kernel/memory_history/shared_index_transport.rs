@@ -133,12 +133,11 @@ pub(in crate::kernel) fn normalize_exact_index(
     if value.operand_view().written_leaf().is_some() {
         return Some(value.clone());
     }
-    map_index_with_selected_roots(
+    map_index_with_written_reads(
         value,
         |leaf| Some(normalize_exact_memory_loads_in_bitvector(leaf, assumptions)),
         crate::kernel::proof::equality_rewrite::rebuild_normalized_machine_node,
-        |root| !matches!(root.node(), KernelTermNode::Fold(_)),
-        |root| Ok(normalize_stored_index_read(root)),
+        normalize_stored_index_read,
     )
 }
 
@@ -255,54 +254,6 @@ pub(in crate::kernel) fn map_index_with_borrowed_leaves(
     })
 }
 
-pub(in crate::kernel) fn map_index_with_selected_roots(
-    value: &SharedMachineIntegerTerm,
-    map_leaf: impl Fn(&OldMachineTerm) -> Option<OldMachineTerm>,
-    rebuild: impl Fn(&KernelTerm, &[KernelTerm]) -> Option<KernelTerm>,
-    descend: impl Fn(&KernelTerm) -> bool,
-    map_root: impl Fn(&KernelTerm) -> Result<Option<KernelTerm>, ()>,
-) -> Option<SharedMachineIntegerTerm> {
-    map_index_with_selected_roots_and_cache(
-        value,
-        map_leaf,
-        rebuild,
-        descend,
-        map_root,
-        &mut HashMap::new(),
-    )
-}
-
-/// Reuse work across roots in one substitution scope. Callers own the memo;
-/// neither states nor substitutions may change while it is reused. A
-/// variable leaf reaches `map_root` first, so a substitution can retain its
-/// replacement root; `None` keeps the written-leaf path.
-pub(in crate::kernel) fn map_index_with_selected_roots_and_cache(
-    value: &SharedMachineIntegerTerm,
-    map_leaf: impl Fn(&OldMachineTerm) -> Option<OldMachineTerm>,
-    rebuild: impl Fn(&KernelTerm, &[KernelTerm]) -> Option<KernelTerm>,
-    descend: impl Fn(&KernelTerm) -> bool,
-    map_root: impl Fn(&KernelTerm) -> Result<Option<KernelTerm>, ()>,
-    results: &mut HashMap<u64, KernelTerm>,
-) -> Option<SharedMachineIntegerTerm> {
-    map_index_operand(value, &map_leaf, |root| {
-        map_root_with_guard(
-            root,
-            &map_leaf,
-            rebuild,
-            descend,
-            |node| match node.node() {
-                KernelTermNode::Fold(_)
-                | KernelTermNode::Match(_)
-                | KernelTermNode::MemoryLoad { .. }
-                | KernelTermNode::Variable(_) => map_root(node),
-                _ => Ok(None),
-            },
-            |condition| map_written_guard(condition, &map_leaf),
-            results,
-        )
-    })
-}
-
 fn map_written_guard(
     condition: &KernelTerm,
     map_leaf: &impl Fn(&OldMachineTerm) -> Option<OldMachineTerm>,
@@ -338,6 +289,43 @@ fn map_index_operand(
 fn map_root_with_guard(
     root: &KernelTerm,
     map_leaf: impl Fn(&OldMachineTerm) -> Option<OldMachineTerm>,
+    rebuild: impl Fn(&KernelTerm, &[KernelTerm]) -> Option<KernelTerm>,
+    descend: impl Fn(&KernelTerm) -> bool,
+    map_root: impl Fn(&KernelTerm) -> Result<Option<KernelTerm>, ()>,
+    map_guard: impl Fn(&KernelTerm) -> Option<KernelTerm>,
+    results: &mut HashMap<u64, KernelTerm>,
+) -> Option<KernelTerm> {
+    map_machine_root(
+        root,
+        |node| {
+            let view = MachineOperandView::Shared(node);
+            let leaf = view
+                .literal()
+                .map(std::borrow::Cow::Owned)
+                .or_else(|| view.read_source())?;
+            let next = map_leaf(&leaf)?;
+            let KernelType::Program(ty) = node.ty() else {
+                return None;
+            };
+            Some(node.rewritten_machine_leaf(
+                MachineIntegerType::from_program_type(*ty)?,
+                &leaf,
+                &next,
+            ))
+        },
+        rebuild,
+        descend,
+        map_root,
+        map_guard,
+        results,
+    )
+}
+
+/// Reuse a result only in one substitution scope. A selected root (a read,
+/// match or fold) owns its children, including any binder changes.
+pub(in crate::kernel) fn map_machine_root(
+    root: &KernelTerm,
+    map_leaf: impl Fn(&KernelTerm) -> Option<KernelTerm>,
     rebuild: impl Fn(&KernelTerm, &[KernelTerm]) -> Option<KernelTerm>,
     descend: impl Fn(&KernelTerm) -> bool,
     map_root: impl Fn(&KernelTerm) -> Result<Option<KernelTerm>, ()>,
@@ -386,16 +374,7 @@ fn map_root_with_guard(
         {
             node.clone()
         } else if children.is_empty() {
-            let view = MachineOperandView::Shared(node);
-            let leaf = view
-                .literal()
-                .map(std::borrow::Cow::Owned)
-                .or_else(|| view.read_source())?;
-            let next = map_leaf(&leaf)?;
-            let KernelType::Program(ty) = node.ty() else {
-                return None;
-            };
-            node.rewritten_machine_leaf(MachineIntegerType::from_program_type(*ty)?, &leaf, &next)
+            map_leaf(node)?
         } else {
             let children: Vec<_> = children
                 .iter()

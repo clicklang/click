@@ -1175,33 +1175,36 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let free = Variable(971_001);
         let accumulator = Variable(971_002);
-        let fold = OldMachineTerm::RangeFold {
-            start: Box::new(OldMachineTerm::constant(0)),
-            end: Box::new(OldMachineTerm::var(free)),
-            initial: Box::new(OldMachineTerm::var(accumulator)),
-            accumulator,
-            item: Variable(971_003),
-            body: Box::new(OldMachineTerm::add(
-                OldMachineTerm::var(free),
-                OldMachineTerm::var(accumulator),
-            )),
+        use crate::kernel::test_terms::{int32_literal, int32_range_fold, int32_sum, int32_var};
+        let item = Variable(971_003);
+        let fold = |binder, outer| {
+            int32_range_fold(
+                binder,
+                item,
+                [
+                    int32_literal(0),
+                    int32_var(outer),
+                    int32_var(accumulator),
+                    int32_sum(int32_var(outer), int32_var(binder)),
+                ],
+            )
         };
+        let root = fold(accumulator, free);
+        let expected = fold(Variable(971_005), accumulator);
         let source = crate::kernel::StoredConditionTerm::boolean_if_raw(
             crate::kernel::StoredConditionTerm::variable(free),
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::LessThan,
                 [
-                    crate::kernel::MachineOperandView::Old(&fold),
-                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(971_004))),
+                    crate::kernel::MachineOperandView::Shared(&root),
+                    crate::kernel::MachineOperandView::Shared(&int32_var(Variable(971_004))),
                 ],
             ),
             crate::kernel::StoredConditionTerm::constant(false),
         );
         let root = source.kernel_operand();
         let replacement = crate::kernel::proof::term_rewrite::machine_variable_root(accumulator);
-        let expected =
-            crate::kernel::reasoning::substitute_bitvector_variable(&fold, free, &replacement);
         let actual =
             substitute_bitvector_variable_in_common_condition(&root, free, &replacement).unwrap();
         let [_, then_branch, _] = BooleanOperandView::Shared(&actual).conditional().unwrap();
@@ -1209,7 +1212,6 @@ mod tests {
         let MachineOperandView::Shared(left) = operands[0] else {
             panic!("common comparison child")
         };
-        let expected = KernelTermImport::default().machine(MachineIntegerType::Int32, &expected);
         assert_eq!(
             crate::kernel::proof::fact_keys::bitvector_folds_alpha_equivalent(left, &expected),
             Some(true)

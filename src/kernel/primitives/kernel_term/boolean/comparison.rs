@@ -673,22 +673,21 @@ mod tests {
     }
 
     #[test]
-    fn retained_boolean_bit_substitution_matches_native_reductions() {
+    fn retained_boolean_bit_substitution_observes_the_declared_width() {
+        use crate::kernel::test_terms::{machine_binary, machine_literal, machine_variable};
         let _session = crate::kernel::VerificationSession::enter();
         let variable = Variable(971_101);
         for format in crate::kernel::machine_integer::FORMATS {
-            let zero = OldMachineTerm::machine_constant(
-                MachineIntegerConstant::from_signed(format.format(), 0).unwrap(),
-            );
-            let one = crate::kernel::test_terms::machine_literal(format, 1);
+            let one = machine_literal(format, 1);
+            let var = machine_variable(format, variable);
             let term = if format.format().bits() == 128 {
-                OldMachineTerm::var(variable)
+                var
             } else {
-                OldMachineTerm::written_binary(
+                machine_binary(
                     format,
                     MachineBinaryOp::Add,
-                    OldMachineTerm::var(variable),
-                    zero.clone(),
+                    var,
+                    machine_literal(format, 0),
                 )
             };
             for relation in [
@@ -696,58 +695,32 @@ mod tests {
                 CompareRelation::LessThan,
                 CompareRelation::GreaterEqual,
             ] {
-                let source = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                let root = KernelTerm::boolean_comparison_raw(
                     format,
                     relation,
-                    [
-                        crate::kernel::MachineOperandView::Old(&term),
-                        crate::kernel::MachineOperandView::Shared(&one),
-                    ],
+                    [term.clone(), one.clone()],
                 );
-                let root = KernelTermImport::default().stored_condition(&source);
-                let mapped =
-                    crate::kernel::reasoning::substitute_bitvector_variable(&term, variable, &one);
+                let operands = [MachineOperandView::Shared(&one); 2];
                 let expected = if relation == CompareRelation::Equal
                     && format == MachineIntegerType::Int64
                 {
-                    StoredConditionTerm::from_written_machine_comparison(
-                        format,
-                        relation,
-                        [
-                            crate::kernel::MachineOperandView::Old(&mapped),
-                            crate::kernel::MachineOperandView::Shared(&one),
-                        ],
-                    )
+                    KernelTerm::boolean_comparison_raw(format, relation, [one.clone(), one.clone()])
                 } else if relation != CompareRelation::Equal && format.format().bits() <= 64 {
                     crate::kernel::machine_integer::comparison::logical_condition_for_operand_views(
-                        format,
-                        relation,
-                        [
-                            crate::kernel::MachineOperandView::Old(&mapped),
-                            crate::kernel::MachineOperandView::Shared(&one),
-                        ],
+                        format, relation, operands,
                     )
+                    .kernel_operand()
                 } else {
-                    StoredConditionTerm::machine_compare(
-                        format,
-                        relation,
-                        [
-                            crate::kernel::MachineOperandView::Old(&mapped),
-                            crate::kernel::MachineOperandView::Shared(&one),
-                        ],
-                    )
+                    KernelTerm::boolean_comparison(format, relation, [one.clone(), one.clone()])
                 };
+                let exports = KernelTermExport::machine_export_count();
                 let actual =
                     crate::kernel::reasoning::substitute_bitvector_variable_in_common_condition(
                         &root, variable, &one,
                     )
                     .unwrap();
-                let actual = KernelTermExport::stored_condition(&actual).unwrap();
-                assert_eq!(
-                    format!("{actual:?}"),
-                    format!("{expected:?}"),
-                    "{format:?} {relation:?}"
-                );
+                assert_eq!(actual, expected, "{format:?} {relation:?}");
+                assert_eq!(KernelTermExport::machine_export_count(), exports);
             }
         }
     }

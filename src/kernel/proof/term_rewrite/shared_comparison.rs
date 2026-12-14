@@ -389,7 +389,7 @@ impl TermRewrite<'_> {
                         self.changed = true;
                         self.bit_replacement_operand(format, to)
                     } else if view.read_kind().is_some() {
-                        self.rewrite_scalar_read(view)
+                        self.rewrite_scalar_read(view, format)
                             .map_or_else(|| term.clone(), |read| read.operand(format))
                     } else {
                         self.rewrite_integer_address(view, format)
@@ -798,9 +798,6 @@ impl TermRewrite<'_> {
                         WrittenWordSlot::Read(cell.written_read(kind), Default::default())
                     }
                     Some(RewrittenScalarRead::Producer(root)) => WrittenWordSlot::Float(root),
-                    Some(RewrittenScalarRead::Value(_)) => {
-                        unreachable!("non-integer cell decoder returns a root")
-                    }
                 });
             }
             WrittenWordSlot::IntegerConversion(_, format, _)
