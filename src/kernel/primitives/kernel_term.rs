@@ -2571,7 +2571,7 @@ impl KernelTerm {
         Self::from_written_word_input(format, WrittenWordInput::Word(value.into()))
     }
 
-    pub(in crate::kernel::primitives) fn written_mixed_call(
+    pub(in crate::kernel) fn written_mixed_call(
         format: MachineIntegerType,
         name: String,
         arguments: Vec<PureFunctionArgument>,
