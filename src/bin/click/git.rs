@@ -6,13 +6,29 @@ use std::process::Command;
 
 use click::cli::containing_directory;
 
+/// Only read local objects and index data. Do not request checkout
+/// conversions, a pager, filesystem monitoring or on-demand network access.
+pub(crate) fn git_command() -> Result<Command, String> {
+    let mut git = crate::installed_tool("git")?;
+    git.args([
+        "--no-pager",
+        "--no-replace-objects",
+        "-c",
+        "core.fsmonitor=false",
+    ])
+    .env("GIT_ALLOW_PROTOCOL", "")
+    .env("GIT_NO_LAZY_FETCH", "1")
+    .env("GIT_TERMINAL_PROMPT", "0");
+    Ok(git)
+}
+
 pub(crate) fn git_repo_root(path: &Path) -> Result<PathBuf, String> {
     let anchor = if path.is_dir() {
         path
     } else {
         containing_directory(path)
     };
-    let output = Command::new("git")
+    let output = git_command()?
         .args([
             "-C",
             &anchor.display().to_string(),
@@ -33,12 +49,13 @@ pub(crate) fn git_repo_root(path: &Path) -> Result<PathBuf, String> {
 }
 
 pub(crate) fn git_commit_id(repo: &Path, revision: &str) -> Result<String, String> {
-    let output = Command::new("git")
+    let output = git_command()?
         .args([
             "-C",
             &repo.display().to_string(),
             "rev-parse",
             "--verify",
+            "--end-of-options",
             &format!("{revision}^{{commit}}"),
         ])
         .output()
@@ -59,8 +76,8 @@ pub(crate) fn git_show(repo: &Path, revision: &str, path: &Path) -> Result<Optio
         )
     })?;
     let spec = format!("{revision}:{}", relative.display());
-    let output = Command::new("git")
-        .args(["-C", &repo.display().to_string(), "show", &spec])
+    let output = git_command()?
+        .args(["-C", &repo.display().to_string(), "cat-file", "blob", &spec])
         .output()
         .map_err(|error| format!("failed to run git: {error}"))?;
     if output.status.success() {

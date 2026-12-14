@@ -547,31 +547,20 @@ impl PureFactContext {
         let Some((
             MachineIntegerType::Int32 | MachineIntegerType::UInt32,
             CompareRelation::Equal,
-            [left, right],
-        )) = condition.producer_view().comparison()
+            roots,
+        )) = condition.producer_view().comparison_roots()
         else {
             return false;
         };
-        let atomic = crate::kernel::api::borrowed_atomic_load_equality(left, right);
-        if atomic == Some(true) {
-            return true;
-        }
-        if atomic.unwrap_or_else(|| {
+        let [left, right] = roots.map(MachineOperandView::Shared);
+        if crate::kernel::api::borrowed_atomic_load_equality(left, right).unwrap_or_else(|| {
             crate::kernel::api::atomic_loads_equal_along_memory_derivations(left, right)
         }) {
             return true;
         }
         // Deep canonicalization can discard stores the terms no longer record,
         // so equality by that route also needs the history check.
-        // TODO(M5-delete): read-over-write canonicalization has only the written
-        // form (#70, memory lane), so this comparison alone reads written words.
-        let Some((_, [written_left, written_right])) =
-            condition.written_machine_predicate_operands()
-        else {
-            return false;
-        };
-        crate::kernel::api::canonicalize_atomic_loads(written_left)
-            == crate::kernel::api::canonicalize_atomic_loads(written_right)
+        crate::kernel::memory_history::structurally_equal_word32_operands(roots)
             && !crate::kernel::reasoning::load_equality_lacks_recorded_evidence(left, right)
     }
 
@@ -677,9 +666,8 @@ impl PureFactContext {
                                     || crate::kernel::reasoning::pointers_proven_equal_for_memory_resolution(
                                         fact_base, base, self,
                                     );
-                            let bytes_match = crate::kernel::api::canonicalize_atomic_loads(fact_bytes.old_form())
-                                == crate::kernel::api::canonicalize_atomic_loads(bytes.old_form())
-                                || crate::kernel::reasoning::bitvector_operands_proven_equal_for_memory_resolution(
+                            let bytes_match = crate::kernel::memory_history::structurally_equal_byte_counts(fact_bytes, bytes)
+                                    || crate::kernel::reasoning::bitvector_operands_proven_equal_for_memory_resolution(
                                     fact_bytes.operand_view(), bytes.operand_view(), self,
                                 );
                             base_match
@@ -4736,127 +4724,6 @@ impl PureFactContext {
 /// Flatten one additive form of the 32-bit `format` without using the Rust
 /// call stack: the addends of `format`'s `+` and the sum of its constants.
 /// A sum of the other 32-bit format is an addend of its own.
-pub(super) fn collect_order_index_add_terms(
-    format: crate::kernel::MachineIntegerType,
-    term: &OldMachineTerm,
-    terms: &mut Vec<OldMachineTerm>,
-    constant: &mut u32,
-) {
-    let mut pending = vec![term];
-    while let Some(term) = pending.pop() {
-        crate::instrumentation::record_deterministic_work(1);
-        match term {
-            binary_term!(Bits32 @ found, Add, left, right) if *found == format => {
-                pending.push(right);
-                pending.push(left);
-            }
-            literal_word if let Some(value) = &literal_word.written_word32_bits() => {
-                *constant = constant.wrapping_add(constant_u32(*value));
-            }
-            term => terms.push(term.clone()),
-        }
-    }
-}
-
-/// The contradiction index's key for one order endpoint: constants fold,
-/// addends sort, a load keeps its context-free form, and a sum that
-/// collapses to one addend becomes that addend.
-///
-/// Each rewrite is a context-free kernel equality (bitvector addition, or
-/// context-free equality for loads), so terms sharing a key are provably
-/// equal in every context. It is an index key rather than global canonical
-/// form. The explicit worklist traverses every input node without a depth
-/// cutoff.
-pub(super) fn order_endpoint_key(term: &OldMachineTerm) -> OldMachineTerm {
-    enum Task {
-        Visit(OldMachineTerm),
-        RebuildAdd {
-            format: crate::kernel::MachineIntegerType,
-            count: usize,
-            constant: u32,
-        },
-        RebuildIf(crate::kernel::StoredConditionTerm),
-    }
-
-    let mut tasks = vec![Task::Visit(term.clone())];
-    let mut results = Vec::<OldMachineTerm>::new();
-    while let Some(task) = tasks.pop() {
-        match task {
-            Task::Visit(term) => {
-                crate::instrumentation::record_deterministic_work(1);
-                match term {
-                    term @ OldMachineTerm::MemoryLoad(_, _, _) => {
-                        results.push(equality_graph_term_key(&term));
-                    }
-                    // A sum keys at its own format: an `int32` and a
-                    // `uint32` sum of the same words are different values of
-                    // different formats and never share a key.
-                    term @ binary_term!(Bits32 @ format, Add, _, _) => {
-                        let mut raw = Vec::new();
-                        let mut constant = 0u32;
-                        collect_order_index_add_terms(format, &term, &mut raw, &mut constant);
-                        tasks.push(Task::RebuildAdd {
-                            format,
-                            count: raw.len(),
-                            constant,
-                        });
-                        tasks.extend(raw.into_iter().rev().map(Task::Visit));
-                    }
-                    OldMachineTerm::If {
-                        condition,
-                        then_term,
-                        else_term,
-                    } => {
-                        tasks.push(Task::RebuildIf(condition));
-                        tasks.push(Task::Visit(*else_term));
-                        tasks.push(Task::Visit(*then_term));
-                    }
-                    term => results.push(term),
-                }
-            }
-            Task::RebuildAdd {
-                format,
-                count,
-                mut constant,
-            } => {
-                let split = results.len().checked_sub(count).expect("visited addends");
-                let normalized = results.split_off(split);
-                let mut addends = Vec::new();
-                for addend in normalized {
-                    collect_order_index_add_terms(format, &addend, &mut addends, &mut constant);
-                }
-                addends.sort();
-                let mut written = if constant == 0 && !addends.is_empty() {
-                    None
-                } else {
-                    Some(OldMachineTerm::constant_at32(format, constant))
-                };
-                for addend in addends.into_iter().rev() {
-                    written = Some(match written {
-                        Some(rest) => OldMachineTerm::add_at(format, addend, rest),
-                        None => addend,
-                    });
-                }
-                results.push(written.expect("an add form always has at least one part"));
-            }
-            Task::RebuildIf(condition) => {
-                let else_term = results.pop().expect("visited else endpoint");
-                let then_term = results.pop().expect("visited then endpoint");
-                results.push(OldMachineTerm::If {
-                    condition,
-                    then_term: Box::new(then_term),
-                    else_term: Box::new(else_term),
-                });
-            }
-        }
-    }
-    let result = results
-        .pop()
-        .expect("endpoint normalization produces one key");
-    debug_assert!(results.is_empty());
-    result
-}
-
 #[cfg(test)]
 mod constant_prefix_certificate_tests {
     use super::*;
@@ -5519,46 +5386,6 @@ mod comparison_operand_order_tests {
         include!(
             "../../scaling_tests/kernel/assumptions/proposition_reasoning/comparison_operand_order_tests.rs"
         );
-    }
-}
-
-#[cfg(test)]
-mod order_endpoint_key_format_tests {
-    use super::*;
-    use crate::kernel::{Variable, binary_node};
-
-    fn var(id: u64) -> OldMachineTerm {
-        OldMachineTerm::var(Variable(id))
-    }
-
-    /// A sum keys at its own format: two `uint32` sums that differ only in
-    /// addend order or in how their constants are split share a key, as two
-    /// `int32` sums do, and an `int32` and a `uint32` sum of the same words
-    /// never share one.
-    #[test]
-    fn a_sum_keys_by_its_addends_and_constants_at_its_own_format() {
-        let (x, y) = (|| var(187_001), || var(187_002));
-        let constant = |format: crate::kernel::MachineIntegerType, value: u32| {
-            OldMachineTerm::constant_at32(format, value)
-        };
-        let mut keys = Vec::new();
-        for format in [
-            crate::kernel::MachineIntegerType::Int32,
-            crate::kernel::MachineIntegerType::UInt32,
-        ] {
-            let sum = |left, right| binary_node!(@ format, Add, left, right);
-            let forms = [
-                sum(sum(x(), constant(format, 3)), y()),
-                sum(y(), sum(constant(format, 3), x())),
-                sum(sum(x(), constant(format, 1)), sum(y(), constant(format, 2))),
-            ];
-            let key = order_endpoint_key(&forms[0]);
-            for form in &forms[1..] {
-                assert_eq!(order_endpoint_key(form), key, "{format:?}: {form:?}");
-            }
-            keys.push(key);
-        }
-        assert_ne!(keys[0], keys[1]);
     }
 }
 

@@ -7151,7 +7151,7 @@ mod retained_value_acceptance_tests {
 /// signed 32-bit index or, when `wide`, a 64-bit one (`unsigned` or signed).
 /// A literal index folds to its constant displacement, and a widened 32-bit
 /// index, alone or times a literal stride, keeps its exact 32-bit scale.
-fn scaled_index_offset(
+pub(in crate::kernel) fn scaled_index_offset(
     elements: MachineOperandView<'_>,
     byte_width: i64,
     unsigned: bool,

@@ -444,6 +444,9 @@ pub(crate) fn root_width(term: &OldMachineTerm) -> Option<CarrierWidth> {
 /// Where a `ProgramValue`'s term disagrees with its tag or with itself.
 pub(crate) fn value_width_mismatch(value: &ProgramValue) -> Option<WidthMismatch> {
     let expected = CarrierWidth::of_value(value)?;
+    if let ProgramValue::Bool(byte) = value.numeric_value() {
+        return expect_operand(value_site(value), expected, byte.operand_view()).err();
+    }
     if let Some(FloatOperandView::Shared(root)) = FloatOperandView::from_value(value) {
         return expect_operand(
             value_site(value),

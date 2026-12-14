@@ -1,6 +1,6 @@
 //! Exact source evidence owned by the service, distinct from closure queries.
 use super::*;
-use crate::kernel::assumptions::equality_graph_term_key;
+use crate::kernel::assumptions::indexed_endpoint;
 use crate::kernel::{BitvectorEqualityDerivationStep, Proposition};
 use crate::kernel::{
     CompareRelation, MachineIntegerType, MachineOperandView, SharedMachineIntegerTerm,
@@ -17,14 +17,11 @@ pub(in crate::kernel) fn offset_evidence_pair(
 }
 
 fn evidence_key(operand: MachineOperandView<'_>) -> SharedMachineIntegerTerm {
-    match operand {
-        MachineOperandView::Old(term) => SharedMachineIntegerTerm::intern(
-            MachineIntegerType::Int32,
-            equality_graph_term_key(term),
-        ),
-        MachineOperandView::Shared(root) if let Some(key) = root.plain_word32_evidence() => key,
-        MachineOperandView::Shared(_) => operand.retain(MachineIntegerType::Int32),
+    let root = indexed_endpoint(MachineIntegerType::Int32, operand);
+    if let Some(key) = root.plain_word32_evidence() {
+        return key;
     }
+    MachineOperandView::Shared(&root).retain(MachineIntegerType::Int32)
 }
 
 impl EqualityGraph {
@@ -269,7 +266,10 @@ impl EqualityGraph {
                     view.operands
                         .iter()
                         .all(|operand| match operand.operand_view() {
-                            MachineOperandView::Old(term) => equality_graph_term_key(term) == *term,
+                            view @ MachineOperandView::Old(_) => {
+                                let root = indexed_endpoint(MachineIntegerType::Int32, view);
+                                MachineOperandView::Shared(&root).same_predicate_operand(view)
+                            }
                             MachineOperandView::Shared(_) => true,
                         })
                         .then_some(premise)

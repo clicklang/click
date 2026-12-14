@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+#[cfg(test)]
 use std::process::Command;
 use std::sync::mpsc;
 use std::thread;
@@ -2551,15 +2552,14 @@ struct ChangedScope {
 impl ChangedScope {
     fn new(first_source: &Path, revision: &str) -> Result<Self, String> {
         let repo = git_repo_root(first_source)?;
-        git_commit_id(&repo, revision)?;
-        let changed_paths = git_changed_paths(&repo, revision)?;
-        let full = changed_paths_require_full_audit(&repo, &changed_paths);
+        let revision = git_commit_id(&repo, revision)?;
+        let full = engine_changed(&repo, &revision)?;
         if full {
             println!("  full audit: Click verifier or audit implementation changed");
         }
         Ok(Self {
             repo,
-            revision: revision.to_string(),
+            revision,
             full,
         })
     }
@@ -2645,40 +2645,71 @@ fn select_function_sites(
         .collect()
 }
 
-fn git_changed_paths(repo: &Path, revision: &str) -> Result<Vec<PathBuf>, String> {
-    let output = Command::new("git")
-        .args([
-            "-C",
-            &repo.display().to_string(),
-            "diff",
-            "--name-only",
-            revision,
-            "--",
-        ])
-        .output()
-        .map_err(|error| format!("failed to run git: {error}"))?;
-    if !output.status.success() {
-        return Err(format!("git diff failed for revision `{revision}`"));
-    }
-    Ok(String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .filter(|line| !line.is_empty())
-        .map(PathBuf::from)
-        .collect())
-}
-
-fn changed_paths_require_full_audit(repo: &Path, changed_paths: &[PathBuf]) -> bool {
+fn engine_changed(repo: &Path, revision: &str) -> Result<bool, String> {
     let click_engine_checkout = repo.join("src/surface.rs").is_file()
         && repo.join("src/kernel").is_dir()
         && fs::read_to_string(repo.join("Cargo.toml"))
             .is_ok_and(|manifest| manifest.contains("name = \"click\""));
-    click_engine_checkout
-        && changed_paths.iter().any(|path| {
-            path.starts_with("src")
-                || path == Path::new("Cargo.toml")
-                || path == Path::new("Cargo.lock")
-                || path.starts_with("library")
-        })
+    if !click_engine_checkout {
+        return Ok(false);
+    }
+    // A worktree diff can run repository-configured conversion programs.
+    // Compare the index to the baseline, then hash tracked bytes directly.
+    let query = |args: &[&str]| -> Result<Vec<u8>, String> {
+        let output = crate::git::git_command()?
+            .current_dir(repo)
+            .args(args)
+            .output()
+            .map_err(|e| format!("failed to run git: {e}"))?;
+        if !output.status.success() {
+            return Err("cannot read the Git index for changed audit".into());
+        }
+        Ok(output.stdout)
+    };
+    let paths = ["src", "library", "Cargo.toml", "Cargo.lock"];
+    let mut diff = vec![
+        "diff-index",
+        "--cached",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--name-only",
+        "-z",
+        revision,
+        "--",
+    ];
+    diff.extend(paths);
+    let changed = query(&diff)?;
+    if !changed.is_empty() {
+        return Ok(true);
+    }
+    let mut list = vec!["ls-files", "--stage", "-z", "--"];
+    list.extend(paths);
+    let index = query(&list)?;
+    let mut tracked = Vec::new();
+    for record in index.split(|b| *b == 0).filter(|r| !r.is_empty()) {
+        let Ok(record) = std::str::from_utf8(record) else {
+            return Ok(true);
+        };
+        let (metadata, name) = record.split_once('\t').ok_or("invalid Git index entry")?;
+        let id = metadata
+            .split_whitespace()
+            .nth(1)
+            .ok_or("missing Git object id")?;
+        if !fs::symlink_metadata(repo.join(name)).is_ok_and(|m| m.is_file()) {
+            return Ok(true);
+        }
+        tracked.push((name, id));
+    }
+    for batch in tracked.chunks(64) {
+        let mut args = vec!["hash-object", "--no-filters", "--"];
+        args.extend(batch.iter().map(|(path, _)| *path));
+        let hashes = query(&args)?;
+        let hashes = std::str::from_utf8(&hashes).map_err(|_| "invalid Git hash")?;
+        if !hashes.lines().eq(batch.iter().map(|(_, id)| *id)) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn load_baseline_audit_source(

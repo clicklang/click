@@ -131,7 +131,7 @@ pub(in crate::kernel) use memory_loads::canonical_cell_read;
 pub(crate) use memory_loads::canonical_condition;
 pub(crate) use memory_loads::canonical_condition_fact;
 #[cfg(test)]
-pub(crate) use memory_loads::canonical_form_of_load;
+pub(in crate::kernel) use memory_loads::canonical_read_of_load;
 pub(crate) use memory_loads::canonical_root;
 pub(in crate::kernel) use memory_loads::canonical_selected_read_value;
 pub(crate) use memory_loads::canonical_term;
@@ -205,16 +205,14 @@ pub(crate) use memory_loads::{
     scalar_read_for_exact_cell_at, scalar_read_observation,
 };
 pub(crate) use memory_loads::{
-    arithmetic_comparison_form, comparison_form, comparison_identity_of_exact_read,
-    holds_by_read_over_write, literal_form,
+    arithmetic_comparison_form, comparison_form, holds_by_read_over_write, literal_form,
 };
 pub(in crate::kernel) use memory_loads::{
     cached_symbolic_storage_cell_value, canonical_written_read_at_width,
     symbolic_storage_cell_value,
 };
 pub(crate) use memory_loads::{
-    canonical_cell_value, canonical_form_of_load_at, canonical_read_at,
-    point_named_pointer_cell_read,
+    canonical_cell_value, canonical_read_at, point_named_pointer_cell_read,
 };
 pub(crate) use memory_loads::{canonical_int32_offset, canonicalized_offset_index};
 pub(in crate::kernel) use memory_loads::{canonical_machine_operand, same_canonical_int32};
@@ -225,7 +223,7 @@ pub(super) use memory_loads::{
 };
 pub(in crate::kernel) use memory_loads::{canonical_stage_read, selected_float_input};
 pub(in crate::kernel) use memory_loads::{
-    indexed_comparison_read_point, select_graph_scalar_reads,
+    comparison_cell_of_exact_read, indexed_comparison_read_point,
 };
 pub(in crate::kernel) use memory_loads::{
     latest_scalar_read_observation, latest_wide_load_read, registered_load_origin_read_for_variable,

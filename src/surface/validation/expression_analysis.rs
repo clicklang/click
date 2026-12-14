@@ -705,42 +705,56 @@ fn collect_click_function_calls_one(expression: &SyntaxTerm, calls: &mut BTreeSe
     }
 }
 
-fn collect_click_function_calls_in_resource_subject(
-    resource: &ResourceSubject,
-    calls: &mut BTreeSet<String>,
-) {
-    match resource {
-        ResourceSubject::At { resource, .. } => {
-            collect_click_function_calls_in_resource_subject(resource, calls)
-        }
-        ResourceSubject::Emp => (),
+pub(super) enum ResourceInput<'a> {
+    Expression(&'a SyntaxTerm),
+    Segment(&'a ContractSegment),
+}
+
+/// Visit the inputs of a resource subject in source order. A segment's
+/// written bounds and lowered reads are distinct, so leave it intact.
+pub(super) fn try_for_each_resource_input<E>(
+    subject: &ResourceSubject,
+    visit: &mut impl FnMut(ResourceInput<'_>) -> Result<(), E>,
+) -> Result<(), E> {
+    match subject {
+        ResourceSubject::At { resource, .. } => try_for_each_resource_input(resource, visit),
         ResourceSubject::Star(left, right) => {
-            collect_click_function_calls_in_resource_subject(left, calls);
-            collect_click_function_calls_in_resource_subject(right, calls);
+            try_for_each_resource_input(left, visit)?;
+            try_for_each_resource_input(right, visit)
         }
-        ResourceSubject::Footprint(_)
+        ResourceSubject::Emp
+        | ResourceSubject::Footprint(_)
         | ResourceSubject::ParameterObject { .. }
         | ResourceSubject::Parameter { .. }
         | ResourceSubject::Shadowed { .. }
         | ResourceSubject::Instance { .. }
-        | ResourceSubject::Captured { .. } => {}
-        ResourceSubject::Memory(_) => {}
-        ResourceSubject::SavedMemory { base, start, end } => {
-            for argument in [base, start].into_iter().chain(end.iter()) {
-                collect_click_function_calls(argument, calls);
-            }
-        }
-        ResourceSubject::Declared { arguments, .. } => {
-            for argument in arguments {
-                collect_click_function_calls(argument, calls);
-            }
-        }
+        | ResourceSubject::Captured { .. } => Ok(()),
+        ResourceSubject::Memory(segment) => visit(ResourceInput::Segment(segment)),
+        ResourceSubject::SavedMemory { base, start, end } => [base, start]
+            .into_iter()
+            .chain(end.iter())
+            .try_for_each(|arg| visit(ResourceInput::Expression(arg))),
+        ResourceSubject::Declared { arguments, .. } => arguments
+            .iter()
+            .try_for_each(|arg| visit(ResourceInput::Expression(arg))),
         ResourceSubject::Authority(protected) => {
-            for argument in crate::surface::authority_subject_arguments(protected) {
-                collect_click_function_calls(argument, calls);
-            }
+            crate::surface::authority_subject_arguments(protected)
+                .iter()
+                .try_for_each(|arg| visit(ResourceInput::Expression(arg)))
         }
     }
+}
+
+fn collect_click_function_calls_in_resource_subject(
+    resource: &ResourceSubject,
+    calls: &mut BTreeSet<String>,
+) {
+    let Ok(()) = try_for_each_resource_input(resource, &mut |input| {
+        if let ResourceInput::Expression(argument) = input {
+            collect_click_function_calls(argument, calls);
+        }
+        Ok::<_, std::convert::Infallible>(())
+    });
 }
 
 pub(in crate::surface) fn collect_click_function_calls_in_proposition(
@@ -871,17 +885,19 @@ pub(super) fn validate_well_founded_click_recursion(
     }
 
     for caller in &recursive_functions {
-        validate_recursive_calls_in_expression(
+        RecursionValidator {
             caller,
+            definitions: &definitions,
+            function_calls,
+            measures: &measures,
+            algebraic_definitions: &algebraic_definitions,
+        }
+        .expression(
             definitions[caller]
                 .body()
                 .expect("a recursive function has a body"),
             &BinderMap::new(),
             &BinderMap::new(),
-            &definitions,
-            function_calls,
-            &measures,
-            &algebraic_definitions,
         )?;
     }
     Ok(())
@@ -988,606 +1004,420 @@ fn component_internal_call(
     caller == callee || click_function_reaches(callee, caller, function_calls, &mut BTreeSet::new())
 }
 
-fn validate_recursive_call_edge(
-    caller: &str,
-    callee: &str,
-    arguments: &[SyntaxTerm],
-    lower_bounds: &BinderMap<i64>,
-    structural_subterms: &BinderMap<ClickType>,
-    definitions: &BTreeMap<&str, &ClickFunctionDefinition>,
-    function_calls: &BTreeMap<String, BTreeSet<String>>,
-    measures: &BTreeMap<String, ClickRecursionMeasure>,
-) -> Result<(), ClickError> {
-    if !component_internal_call(caller, callee, function_calls) {
-        return Ok(());
-    }
-    let caller_measure = measures
-        .get(caller)
-        .expect("recursive callers have validated measures");
-    let callee_measure = measures.get(callee).ok_or_else(|| {
-        ClickError::new(format!(
-            "recursive call `{caller}` -> `{callee}` requires `{callee}` to declare `decreases`"
-        ))
-    })?;
-    let measure_index = definitions
-        .get(callee)
-        .and_then(|definition| {
-            definition
-                .parameters()
-                .iter()
-                .position(|parameter| parameter.name() == callee_measure.parameter())
-        })
-        .ok_or_else(|| {
-            ClickError::new(format!(
-                "internal error locating decreases parameter `{}` for `{callee}`",
-                callee_measure.parameter()
-            ))
-            .with_kind(ClickErrorKind::Internal)
-        })?;
-    let next = arguments.get(measure_index).ok_or_else(|| {
-        ClickError::new(format!(
-            "recursive call `{caller}` -> `{callee}` is missing its decreases argument"
-        ))
-    })?;
-    let valid = match (caller_measure, callee_measure) {
-        (
-            ClickRecursionMeasure::Int32 {
-                parameter: caller_parameter,
-            },
-            ClickRecursionMeasure::Int32 { .. },
-        ) => {
-            let caller_lower = lower_bounds.get(caller_parameter).copied();
-            match next {
-                SyntaxTerm::Subtract(left, right)
-                    if contract_expression_variable(left)
-                        .is_some_and(|name| name == *caller_parameter) =>
-                {
-                    let step = contract_expression_int32_constant(right);
-                    step.is_some_and(|step| {
-                        step > 0 && caller_lower.is_some_and(|lower| lower >= step)
-                    })
-                }
-                _ => contract_expression_int32_constant(next).is_some_and(|next| {
-                    next >= 0 && caller_lower.is_some_and(|lower| lower > next)
-                }),
-            }
-        }
-        (
-            ClickRecursionMeasure::Algebraic { .. },
-            ClickRecursionMeasure::Algebraic {
-                algebraic_type: callee_type,
-                ..
-            },
-        ) => contract_expression_variable(next)
-            .and_then(|name| structural_subterms.get(&name))
-            .is_some_and(|subterm_type| subterm_type == &ClickType::Algebraic(callee_type.clone())),
-        _ => false,
-    };
-    if !valid {
-        let requirement = match caller_measure {
-            ClickRecursionMeasure::Int32 { parameter } => format!(
-                "a nonnegative decreases measure strictly smaller than `{parameter}` on this path"
-            ),
-            ClickRecursionMeasure::Algebraic { parameter, .. } => format!(
-                "a recursive field structurally below `{parameter}` as its decreases argument"
-            ),
-        };
-        return Err(ClickError::new(format!(
-            "recursive call `{caller}` -> `{callee}` must pass {requirement}"
-        )));
-    }
-    Ok(())
+struct RecursionValidator<'a> {
+    caller: &'a str,
+    definitions: &'a BTreeMap<&'a str, &'a ClickFunctionDefinition>,
+    function_calls: &'a BTreeMap<String, BTreeSet<String>>,
+    measures: &'a BTreeMap<String, ClickRecursionMeasure>,
+    algebraic_definitions: &'a BTreeMap<&'a str, &'a AlgebraicTypeDefinition>,
 }
 
-fn validate_recursive_calls_in_expression(
-    caller: &str,
-    expression: &SyntaxTerm,
-    lower_bounds: &BinderMap<i64>,
-    structural_subterms: &BinderMap<ClickType>,
-    definitions: &BTreeMap<&str, &ClickFunctionDefinition>,
-    function_calls: &BTreeMap<String, BTreeSet<String>>,
-    measures: &BTreeMap<String, ClickRecursionMeasure>,
-    algebraic_definitions: &BTreeMap<&str, &AlgebraicTypeDefinition>,
-) -> Result<(), ClickError> {
-    let recurse =
-        |expression: &SyntaxTerm, bounds: &BinderMap<i64>, subterms: &BinderMap<ClickType>| {
-            validate_recursive_calls_in_expression(
-                caller,
-                expression,
-                bounds,
-                subterms,
-                definitions,
-                function_calls,
-                measures,
-                algebraic_definitions,
-            )
-        };
-    match expression {
-        SyntaxTerm::IntegerContext(value) => recurse(value, lower_bounds, structural_subterms),
-
-        SyntaxTerm::Proposition(proposition) => validate_recursive_calls_in_proposition(
-            caller,
-            proposition,
-            lower_bounds,
-            structural_subterms,
-            definitions,
-            function_calls,
-            measures,
-            algebraic_definitions,
-        ),
-        SyntaxTerm::Resource(_) => Ok(()),
-        SyntaxTerm::RegionResult(_)
-        | SyntaxTerm::RegionAllocation(_)
-        | SyntaxTerm::RegionParameter { .. } => Ok(()),
-        SyntaxTerm::Lambda { body, .. } => recurse(body, lower_bounds, structural_subterms),
-        SyntaxTerm::Apply {
-            function,
-            arguments,
-        } => {
-            recurse(function, lower_bounds, structural_subterms)?;
-            for argument in arguments {
-                recurse(argument, lower_bounds, structural_subterms)?;
-            }
-            Ok(())
+impl RecursionValidator<'_> {
+    fn edge(
+        &self,
+        callee: &str,
+        arguments: &[SyntaxTerm],
+        lower_bounds: &BinderMap<i64>,
+        structural_subterms: &BinderMap<ClickType>,
+    ) -> Result<(), ClickError> {
+        let caller = self.caller;
+        if !component_internal_call(caller, callee, self.function_calls) {
+            return Ok(());
         }
-
-        SyntaxTerm::IntegerLiteral(_) => Ok(()),
-        SyntaxTerm::CUnary { operand: inner, .. }
-        | SyntaxTerm::MemoryLoad { pointer: inner, .. }
-        | SyntaxTerm::Negate(inner) => recurse(inner, lower_bounds, structural_subterms),
-        SyntaxTerm::ResourceField(_)
-        | SyntaxTerm::AlgebraicVariable { .. }
-        | SyntaxTerm::Binding(_) => Ok(()),
-        SyntaxTerm::AlgebraicConstructor { arguments, .. } => {
-            for argument in arguments {
-                recurse(argument, lower_bounds, structural_subterms)?;
-            }
-            Ok(())
-        }
-        SyntaxTerm::AlgebraicMatch { scrutinee, arms } => {
-            recurse(scrutinee, lower_bounds, structural_subterms)?;
-            // Parameter nodes retain their binder identity, whereas a match
-            // or `let` binder that shadows the same spelling is a `Binding`.
-            // Require that identity here so shadowing cannot turn a field of
-            // an unrelated value into the root termination measure.
-            let structural_scrutinee_type = match (scrutinee.as_ref(), measures.get(caller)) {
-                (
-                    SyntaxTerm::AlgebraicVariable {
-                        name,
-                        algebraic_type: actual_type,
-                        ..
-                    },
-                    Some(ClickRecursionMeasure::Algebraic {
-                        parameter,
-                        algebraic_type,
+        let caller_measure = self
+            .measures
+            .get(caller)
+            .expect("recursive callers have validated measures");
+        let callee_measure = self.measures.get(callee).ok_or_else(|| {
+            ClickError::new(format!(
+                "recursive call `{caller}` -> `{callee}` requires `{callee}` to declare `decreases`"
+            ))
+        })?;
+        let measure_index = self
+            .definitions
+            .get(callee)
+            .and_then(|definition| {
+                definition
+                    .parameters()
+                    .iter()
+                    .position(|parameter| parameter.name() == callee_measure.parameter())
+            })
+            .ok_or_else(|| {
+                ClickError::new(format!(
+                    "internal error locating decreases parameter `{}` for `{callee}`",
+                    callee_measure.parameter()
+                ))
+                .with_kind(ClickErrorKind::Internal)
+            })?;
+        let next = arguments.get(measure_index).ok_or_else(|| {
+            ClickError::new(format!(
+                "recursive call `{caller}` -> `{callee}` is missing its decreases argument"
+            ))
+        })?;
+        let valid = match (caller_measure, callee_measure) {
+            (
+                ClickRecursionMeasure::Int32 {
+                    parameter: caller_parameter,
+                },
+                ClickRecursionMeasure::Int32 { .. },
+            ) => {
+                let caller_lower = lower_bounds.get(caller_parameter).copied();
+                match next {
+                    SyntaxTerm::Subtract(left, right)
+                        if contract_expression_variable(left)
+                            .is_some_and(|name| name == *caller_parameter) =>
+                    {
+                        let step = contract_expression_int32_constant(right);
+                        step.is_some_and(|step| {
+                            step > 0 && caller_lower.is_some_and(|lower| lower >= step)
+                        })
+                    }
+                    _ => contract_expression_int32_constant(next).is_some_and(|next| {
+                        next >= 0 && caller_lower.is_some_and(|lower| lower > next)
                     }),
-                ) if name == parameter && actual_type == algebraic_type => {
-                    Some(ClickType::Algebraic(algebraic_type.clone()))
                 }
-                _ => contract_expression_variable(scrutinee)
-                    .and_then(|name| structural_subterms.get(&name).cloned()),
+            }
+            (
+                ClickRecursionMeasure::Algebraic { .. },
+                ClickRecursionMeasure::Algebraic {
+                    algebraic_type: callee_type,
+                    ..
+                },
+            ) => contract_expression_variable(next)
+                .and_then(|name| structural_subterms.get(&name))
+                .is_some_and(|subterm_type| {
+                    subterm_type == &ClickType::Algebraic(callee_type.clone())
+                }),
+            _ => false,
+        };
+        if !valid {
+            let requirement = match caller_measure {
+                ClickRecursionMeasure::Int32 { parameter } => format!(
+                    "a nonnegative decreases measure strictly smaller than `{parameter}` on this path"
+                ),
+                ClickRecursionMeasure::Algebraic { parameter, .. } => format!(
+                    "a recursive field structurally below `{parameter}` as its decreases argument"
+                ),
             };
-            for arm in arms {
-                let mut arm_subterms = structural_subterms.clone();
-                let mut arm_bounds = lower_bounds.clone();
-                for binding in &arm.bindings {
-                    arm_subterms.remove(binding);
-                    arm_bounds.remove(binding);
+            return Err(ClickError::new(format!(
+                "recursive call `{caller}` -> `{callee}` must pass {requirement}"
+            )));
+        }
+        Ok(())
+    }
+
+    fn expression(
+        &self,
+        expression: &SyntaxTerm,
+        lower_bounds: &BinderMap<i64>,
+        structural_subterms: &BinderMap<ClickType>,
+    ) -> Result<(), ClickError> {
+        match expression {
+            SyntaxTerm::IntegerContext(value) => {
+                self.expression(value, lower_bounds, structural_subterms)
+            }
+
+            SyntaxTerm::Proposition(proposition) => {
+                self.proposition(proposition, lower_bounds, structural_subterms)
+            }
+            SyntaxTerm::Resource(_) => Ok(()),
+            SyntaxTerm::RegionResult(_)
+            | SyntaxTerm::RegionAllocation(_)
+            | SyntaxTerm::RegionParameter { .. } => Ok(()),
+            SyntaxTerm::Lambda { body, .. } => {
+                self.expression(body, lower_bounds, structural_subterms)
+            }
+            SyntaxTerm::Apply {
+                function,
+                arguments,
+            } => {
+                self.expression(function, lower_bounds, structural_subterms)?;
+                for argument in arguments {
+                    self.expression(argument, lower_bounds, structural_subterms)?;
                 }
-                if let Some(ClickType::Algebraic(application)) = &structural_scrutinee_type {
-                    let datatype = algebraic_definitions
-                        .get(application.name())
-                        .expect("validated algebraic match has a declared datatype");
-                    let variant = datatype
-                        .variants()
-                        .iter()
-                        .find(|variant| variant.name() == arm.variant)
-                        .expect("validated algebraic match has a declared variant");
-                    for (binding, field) in arm.bindings.iter().zip(variant.fields()) {
-                        let field_type = instantiate_field_type(datatype, application, field)?;
-                        if matches!(field_type, ClickType::Algebraic(_)) {
-                            arm_subterms.insert(binding.clone(), field_type);
+                Ok(())
+            }
+
+            SyntaxTerm::IntegerLiteral(_) => Ok(()),
+            SyntaxTerm::CUnary { operand: inner, .. }
+            | SyntaxTerm::MemoryLoad { pointer: inner, .. }
+            | SyntaxTerm::Negate(inner) => {
+                self.expression(inner, lower_bounds, structural_subterms)
+            }
+            SyntaxTerm::ResourceField(_)
+            | SyntaxTerm::AlgebraicVariable { .. }
+            | SyntaxTerm::Binding(_) => Ok(()),
+            SyntaxTerm::AlgebraicConstructor { arguments, .. } => {
+                for argument in arguments {
+                    self.expression(argument, lower_bounds, structural_subterms)?;
+                }
+                Ok(())
+            }
+            SyntaxTerm::AlgebraicMatch { scrutinee, arms } => {
+                self.expression(scrutinee, lower_bounds, structural_subterms)?;
+                // Parameter nodes retain their binder identity, whereas a match
+                // or `let` binder that shadows the same spelling is a `Binding`.
+                // Require that identity here so shadowing cannot turn a field of
+                // an unrelated value into the root termination measure.
+                let structural_scrutinee_type =
+                    match (scrutinee.as_ref(), self.measures.get(self.caller)) {
+                        (
+                            SyntaxTerm::AlgebraicVariable {
+                                name,
+                                algebraic_type: actual_type,
+                                ..
+                            },
+                            Some(ClickRecursionMeasure::Algebraic {
+                                parameter,
+                                algebraic_type,
+                            }),
+                        ) if name == parameter && actual_type == algebraic_type => {
+                            Some(ClickType::Algebraic(algebraic_type.clone()))
+                        }
+                        _ => contract_expression_variable(scrutinee)
+                            .and_then(|name| structural_subterms.get(&name).cloned()),
+                    };
+                for arm in arms {
+                    let mut arm_subterms = structural_subterms.clone();
+                    let mut arm_bounds = lower_bounds.clone();
+                    for binding in &arm.bindings {
+                        arm_subterms.remove(binding);
+                        arm_bounds.remove(binding);
+                    }
+                    if let Some(ClickType::Algebraic(application)) = &structural_scrutinee_type {
+                        let datatype = self
+                            .algebraic_definitions
+                            .get(application.name())
+                            .expect("validated algebraic match has a declared datatype");
+                        let variant = datatype
+                            .variants()
+                            .iter()
+                            .find(|variant| variant.name() == arm.variant)
+                            .expect("validated algebraic match has a declared variant");
+                        for (binding, field) in arm.bindings.iter().zip(variant.fields()) {
+                            let field_type = instantiate_field_type(datatype, application, field)?;
+                            if matches!(field_type, ClickType::Algebraic(_)) {
+                                arm_subterms.insert(binding.clone(), field_type);
+                            }
                         }
                     }
+                    self.expression(&arm.body, &arm_bounds, &arm_subterms)?;
                 }
-                recurse(&arm.body, &arm_bounds, &arm_subterms)?;
+                Ok(())
             }
-            Ok(())
-        }
-        SyntaxTerm::SequenceLiteral(elements) => {
-            for element in elements {
-                recurse(element, lower_bounds, structural_subterms)?;
-            }
-            Ok(())
-        }
-        SyntaxTerm::SequenceConcat(left, right) => {
-            recurse(left, lower_bounds, structural_subterms)?;
-            recurse(right, lower_bounds, structural_subterms)
-        }
-        SyntaxTerm::QualifiedC { .. }
-        | SyntaxTerm::ProgramExpression(_)
-        | SyntaxTerm::ProgramBinding(_)
-        | SyntaxTerm::ResourceWildcard => Ok(()),
-        SyntaxTerm::ResourceCount(resource) => {
-            if let ResourceClause::Declared { arguments, .. } = resource.as_ref() {
-                for argument in arguments {
-                    recurse(argument, lower_bounds, structural_subterms)?;
+            SyntaxTerm::SequenceLiteral(elements) => {
+                for element in elements {
+                    self.expression(element, lower_bounds, structural_subterms)?;
                 }
+                Ok(())
             }
-            Ok(())
-        }
-        SyntaxTerm::Field { base, .. } => recurse(base, lower_bounds, structural_subterms),
-        SyntaxTerm::Old(body) | SyntaxTerm::Exact(body) | SyntaxTerm::BitwiseNot(body) => {
-            recurse(body, lower_bounds, structural_subterms)
-        }
-        SyntaxTerm::At { expression, .. } => recurse(expression, lower_bounds, structural_subterms),
-        crate::surface::binary_contract_expression!(left, right) => {
-            recurse(left, lower_bounds, structural_subterms)?;
-            recurse(right, lower_bounds, structural_subterms)
-        }
-        SyntaxTerm::If {
-            condition,
-            then_branch,
-            else_branch,
-        } => {
-            validate_recursive_calls_in_proposition(
-                caller,
+            SyntaxTerm::SequenceConcat(left, right) => {
+                self.expression(left, lower_bounds, structural_subterms)?;
+                self.expression(right, lower_bounds, structural_subterms)
+            }
+            SyntaxTerm::QualifiedC { .. }
+            | SyntaxTerm::ProgramExpression(_)
+            | SyntaxTerm::ProgramBinding(_)
+            | SyntaxTerm::ResourceWildcard => Ok(()),
+            SyntaxTerm::ResourceCount(resource) => {
+                if let ResourceClause::Declared { arguments, .. } = resource.as_ref() {
+                    for argument in arguments {
+                        self.expression(argument, lower_bounds, structural_subterms)?;
+                    }
+                }
+                Ok(())
+            }
+            SyntaxTerm::Field { base, .. } => {
+                self.expression(base, lower_bounds, structural_subterms)
+            }
+            SyntaxTerm::Old(body) | SyntaxTerm::Exact(body) | SyntaxTerm::BitwiseNot(body) => {
+                self.expression(body, lower_bounds, structural_subterms)
+            }
+            SyntaxTerm::At { expression, .. } => {
+                self.expression(expression, lower_bounds, structural_subterms)
+            }
+            crate::surface::binary_contract_expression!(left, right) => {
+                self.expression(left, lower_bounds, structural_subterms)?;
+                self.expression(right, lower_bounds, structural_subterms)
+            }
+            SyntaxTerm::If {
                 condition,
-                lower_bounds,
-                structural_subterms,
-                definitions,
-                function_calls,
-                measures,
-                algebraic_definitions,
-            )?;
-            let mut then_bounds = lower_bounds.clone();
-            add_condition_lower_bounds(condition, true, &mut then_bounds);
-            let mut else_bounds = lower_bounds.clone();
-            add_condition_lower_bounds(condition, false, &mut else_bounds);
-            recurse(then_branch, &then_bounds, structural_subterms)?;
-            recurse(else_branch, &else_bounds, structural_subterms)
-        }
-        SyntaxTerm::RangeFold {
-            start,
-            end,
-            initial,
-            accumulator,
-            item,
-            body,
-        } => {
-            recurse(start, lower_bounds, structural_subterms)?;
-            recurse(end, lower_bounds, structural_subterms)?;
-            recurse(initial, lower_bounds, structural_subterms)?;
-            // A fold binder that reuses the measure's spelling is a different
-            // variable, so the body may not descend on it: `decreases n` with
-            // a `|acc, n|` binder would otherwise accept `f(n - 1)` as a
-            // descending edge while the parameter never changes.
-            let mut body_bounds = lower_bounds.clone();
-            let mut body_subterms = structural_subterms.clone();
-            for binder in [accumulator, item] {
-                body_bounds.remove(binder);
-                body_subterms.remove(binder);
+                then_branch,
+                else_branch,
+            } => {
+                self.proposition(condition, lower_bounds, structural_subterms)?;
+                let mut then_bounds = lower_bounds.clone();
+                add_condition_lower_bounds(condition, true, &mut then_bounds);
+                let mut else_bounds = lower_bounds.clone();
+                add_condition_lower_bounds(condition, false, &mut else_bounds);
+                self.expression(then_branch, &then_bounds, structural_subterms)?;
+                self.expression(else_branch, &else_bounds, structural_subterms)
             }
-            recurse(body, &body_bounds, &body_subterms)
-        }
-        SyntaxTerm::Let {
-            name, value, body, ..
-        } => {
-            recurse(value, lower_bounds, structural_subterms)?;
-            let mut body_bounds = lower_bounds.clone();
-            if let Some(name) = name.written() {
-                body_bounds.remove(name);
+            SyntaxTerm::RangeFold {
+                start,
+                end,
+                initial,
+                accumulator,
+                item,
+                body,
+            } => {
+                self.expression(start, lower_bounds, structural_subterms)?;
+                self.expression(end, lower_bounds, structural_subterms)?;
+                self.expression(initial, lower_bounds, structural_subterms)?;
+                // A fold binder that reuses the measure's spelling is a different
+                // variable, so the body may not descend on it: `decreases n` with
+                // a `|acc, n|` binder would otherwise accept `f(n - 1)` as a
+                // descending edge while the parameter never changes.
+                let mut body_bounds = lower_bounds.clone();
+                let mut body_subterms = structural_subterms.clone();
+                for binder in [accumulator, item] {
+                    body_bounds.remove(binder);
+                    body_subterms.remove(binder);
+                }
+                self.expression(body, &body_bounds, &body_subterms)
             }
-            let mut body_subterms = structural_subterms.clone();
-            if let Some(name) = name.written() {
-                body_subterms.remove(name);
+            SyntaxTerm::Let {
+                name, value, body, ..
+            } => {
+                self.expression(value, lower_bounds, structural_subterms)?;
+                let mut body_bounds = lower_bounds.clone();
+                if let Some(name) = name.written() {
+                    body_bounds.remove(name);
+                }
+                let mut body_subterms = structural_subterms.clone();
+                if let Some(name) = name.written() {
+                    body_subterms.remove(name);
+                }
+                self.expression(body, &body_bounds, &body_subterms)
             }
-            recurse(body, &body_bounds, &body_subterms)
-        }
-        SyntaxTerm::ArrayIndex { base, .. } => recurse(base, lower_bounds, structural_subterms),
-        SyntaxTerm::MethodCall {
-            receiver,
-            arguments,
-            ..
-        } => {
-            recurse(receiver, lower_bounds, structural_subterms)?;
-            for argument in arguments {
-                recurse(argument, lower_bounds, structural_subterms)?;
+            SyntaxTerm::ArrayIndex { base, .. } => {
+                self.expression(base, lower_bounds, structural_subterms)
             }
-            Ok(())
-        }
-        SyntaxTerm::Call { name, arguments } => {
-            for argument in arguments {
-                recurse(argument, lower_bounds, structural_subterms)?;
-            }
-            validate_recursive_call_edge(
-                caller,
-                name,
+            SyntaxTerm::MethodCall {
+                receiver,
                 arguments,
-                lower_bounds,
-                structural_subterms,
-                definitions,
-                function_calls,
-                measures,
-            )
+                ..
+            } => {
+                self.expression(receiver, lower_bounds, structural_subterms)?;
+                for argument in arguments {
+                    self.expression(argument, lower_bounds, structural_subterms)?;
+                }
+                Ok(())
+            }
+            SyntaxTerm::Call { name, arguments } => {
+                for argument in arguments {
+                    self.expression(argument, lower_bounds, structural_subterms)?;
+                }
+                self.edge(name, arguments, lower_bounds, structural_subterms)
+            }
         }
     }
-}
 
-fn validate_recursive_calls_in_proposition(
-    caller: &str,
-    proposition: &SyntaxProposition,
-    lower_bounds: &BinderMap<i64>,
-    structural_subterms: &BinderMap<ClickType>,
-    definitions: &BTreeMap<&str, &ClickFunctionDefinition>,
-    function_calls: &BTreeMap<String, BTreeSet<String>>,
-    measures: &BTreeMap<String, ClickRecursionMeasure>,
-    algebraic_definitions: &BTreeMap<&str, &AlgebraicTypeDefinition>,
-) -> Result<(), ClickError> {
-    let expression = |expression: &SyntaxTerm| {
-        validate_recursive_calls_in_expression(
-            caller,
-            expression,
-            lower_bounds,
-            structural_subterms,
-            definitions,
-            function_calls,
-            measures,
-            algebraic_definitions,
-        )
-    };
-    let recurse_proposition = |proposition: &SyntaxProposition| {
-        validate_recursive_calls_in_proposition(
-            caller,
-            proposition,
-            lower_bounds,
-            structural_subterms,
-            definitions,
-            function_calls,
-            measures,
-            algebraic_definitions,
-        )
-    };
-    match proposition {
-        SyntaxProposition::Value(expression) => validate_recursive_calls_in_expression(
-            caller,
-            expression,
-            lower_bounds,
-            structural_subterms,
-            definitions,
-            function_calls,
-            measures,
-            algebraic_definitions,
-        ),
+    fn proposition(
+        &self,
+        proposition: &SyntaxProposition,
+        lower_bounds: &BinderMap<i64>,
+        structural_subterms: &BinderMap<ClickType>,
+    ) -> Result<(), ClickError> {
+        let expression = |expression: &SyntaxTerm| {
+            self.expression(expression, lower_bounds, structural_subterms)
+        };
+        let recurse_proposition = |proposition: &SyntaxProposition| {
+            self.proposition(proposition, lower_bounds, structural_subterms)
+        };
+        match proposition {
+            SyntaxProposition::Value(value) => expression(value),
 
-        SyntaxProposition::Comparison { left, right, .. } => {
-            expression(left)?;
-            expression(right)
-        }
-        SyntaxProposition::FloatClassification {
-            expression: value, ..
-        } => expression(value),
-        SyntaxProposition::And(left, right)
-        | SyntaxProposition::Or(left, right)
-        | SyntaxProposition::Implies(left, right) => {
-            recurse_proposition(left)?;
-            recurse_proposition(right)
-        }
-        SyntaxProposition::Not(body)
-        | SyntaxProposition::ForAll { body, .. }
-        | SyntaxProposition::Exists { body, .. }
-        | SyntaxProposition::At {
-            proposition: body, ..
-        } => recurse_proposition(body),
-        SyntaxProposition::RangeAll {
-            start, end, body, ..
-        }
-        | SyntaxProposition::RangeAny {
-            start, end, body, ..
-        } => {
-            expression(start)?;
-            expression(end)?;
-            recurse_proposition(body)
-        }
-        SyntaxProposition::PredicateCall { arguments, .. } => {
-            for argument in arguments {
-                expression(argument)?;
+            SyntaxProposition::Comparison { left, right, .. } => {
+                expression(left)?;
+                expression(right)
             }
-            Ok(())
-        }
-        SyntaxProposition::Defined { expression: body }
-        | SyntaxProposition::IsA { pointer: body, .. } => expression(body),
-        SyntaxProposition::ResourceViewable { resource } => {
-            validate_recursive_calls_in_resource_subject(
-                caller,
-                resource,
-                lower_bounds,
-                structural_subterms,
-                definitions,
-                function_calls,
-                measures,
-                algebraic_definitions,
-            )
-        }
-        SyntaxProposition::Separate { left, right }
-        | SyntaxProposition::Contains {
-            parent: left,
-            child: right,
-        } => {
-            validate_recursive_calls_in_resource_subject(
-                caller,
-                left,
-                lower_bounds,
-                structural_subterms,
-                definitions,
-                function_calls,
-                measures,
-                algebraic_definitions,
-            )?;
-            validate_recursive_calls_in_resource_subject(
-                caller,
-                right,
-                lower_bounds,
-                structural_subterms,
-                definitions,
-                function_calls,
-                measures,
-                algebraic_definitions,
-            )
-        }
-        SyntaxProposition::Loadable { segment } => validate_recursive_calls_in_segment(
-            caller,
-            segment,
-            lower_bounds,
-            structural_subterms,
-            definitions,
-            function_calls,
-            measures,
-            algebraic_definitions,
-        ),
-    }
-}
-
-fn validate_recursive_calls_in_resource_subject(
-    caller: &str,
-    subject: &ResourceSubject,
-    lower_bounds: &BinderMap<i64>,
-    structural_subterms: &BinderMap<ClickType>,
-    definitions: &BTreeMap<&str, &ClickFunctionDefinition>,
-    function_calls: &BTreeMap<String, BTreeSet<String>>,
-    measures: &BTreeMap<String, ClickRecursionMeasure>,
-    algebraic_definitions: &BTreeMap<&str, &AlgebraicTypeDefinition>,
-) -> Result<(), ClickError> {
-    match subject {
-        ResourceSubject::At { resource, .. } => validate_recursive_calls_in_resource_subject(
-            caller,
-            resource,
-            lower_bounds,
-            structural_subterms,
-            definitions,
-            function_calls,
-            measures,
-            algebraic_definitions,
-        ),
-        ResourceSubject::Emp => Ok(()),
-        ResourceSubject::Star(left, right) => {
-            validate_recursive_calls_in_resource_subject(
-                caller,
-                left,
-                lower_bounds,
-                structural_subterms,
-                definitions,
-                function_calls,
-                measures,
-                algebraic_definitions,
-            )?;
-            validate_recursive_calls_in_resource_subject(
-                caller,
-                right,
-                lower_bounds,
-                structural_subterms,
-                definitions,
-                function_calls,
-                measures,
-                algebraic_definitions,
-            )
-        }
-        ResourceSubject::Footprint(_)
-        | ResourceSubject::ParameterObject { .. }
-        | ResourceSubject::Parameter { .. }
-        | ResourceSubject::Shadowed { .. }
-        | ResourceSubject::Instance { .. }
-        | ResourceSubject::Captured { .. } => Ok(()),
-        ResourceSubject::Memory(segment) => validate_recursive_calls_in_segment(
-            caller,
-            segment,
-            lower_bounds,
-            structural_subterms,
-            definitions,
-            function_calls,
-            measures,
-            algebraic_definitions,
-        ),
-        ResourceSubject::SavedMemory { base, start, end } => {
-            for argument in [base, start].into_iter().chain(end.iter()) {
-                validate_recursive_calls_in_expression(
-                    caller,
-                    argument,
-                    lower_bounds,
-                    structural_subterms,
-                    definitions,
-                    function_calls,
-                    measures,
-                    algebraic_definitions,
-                )?;
+            SyntaxProposition::FloatClassification {
+                expression: value, ..
+            } => expression(value),
+            SyntaxProposition::And(left, right)
+            | SyntaxProposition::Or(left, right)
+            | SyntaxProposition::Implies(left, right) => {
+                recurse_proposition(left)?;
+                recurse_proposition(right)
             }
-            Ok(())
-        }
-        ResourceSubject::Declared { arguments, .. } => {
-            for argument in arguments {
-                validate_recursive_calls_in_expression(
-                    caller,
-                    argument,
-                    lower_bounds,
-                    structural_subterms,
-                    definitions,
-                    function_calls,
-                    measures,
-                    algebraic_definitions,
-                )?;
+            SyntaxProposition::Not(body)
+            | SyntaxProposition::ForAll { body, .. }
+            | SyntaxProposition::Exists { body, .. }
+            | SyntaxProposition::At {
+                proposition: body, ..
+            } => recurse_proposition(body),
+            SyntaxProposition::RangeAll {
+                start, end, body, ..
             }
-            Ok(())
-        }
-        ResourceSubject::Authority(protected) => {
-            for argument in crate::surface::authority_subject_arguments(protected) {
-                validate_recursive_calls_in_expression(
-                    caller,
-                    argument,
-                    lower_bounds,
-                    structural_subterms,
-                    definitions,
-                    function_calls,
-                    measures,
-                    algebraic_definitions,
-                )?;
+            | SyntaxProposition::RangeAny {
+                start, end, body, ..
+            } => {
+                expression(start)?;
+                expression(end)?;
+                recurse_proposition(body)
             }
-            Ok(())
+            SyntaxProposition::PredicateCall { arguments, .. } => {
+                for argument in arguments {
+                    expression(argument)?;
+                }
+                Ok(())
+            }
+            SyntaxProposition::Defined { expression: body }
+            | SyntaxProposition::IsA { pointer: body, .. } => expression(body),
+            SyntaxProposition::ResourceViewable { resource } => {
+                self.subject(resource, lower_bounds, structural_subterms)
+            }
+            SyntaxProposition::Separate { left, right }
+            | SyntaxProposition::Contains {
+                parent: left,
+                child: right,
+            } => {
+                self.subject(left, lower_bounds, structural_subterms)?;
+                self.subject(right, lower_bounds, structural_subterms)
+            }
+            SyntaxProposition::Loadable { segment } => {
+                self.segment(segment, lower_bounds, structural_subterms)
+            }
         }
     }
-}
 
-fn validate_recursive_calls_in_segment(
-    caller: &str,
-    segment: &ContractSegment,
-    lower_bounds: &BinderMap<i64>,
-    structural_subterms: &BinderMap<ClickType>,
-    definitions: &BTreeMap<&str, &ClickFunctionDefinition>,
-    function_calls: &BTreeMap<String, BTreeSet<String>>,
-    measures: &BTreeMap<String, ClickRecursionMeasure>,
-    algebraic_definitions: &BTreeMap<&str, &AlgebraicTypeDefinition>,
-) -> Result<(), ClickError> {
-    let expressions = match &segment.surface {
-        ContractSegmentSurface::Range { base, start, end }
-        | ContractSegmentSurface::StructRange {
-            base, start, end, ..
-        } => vec![base, start, end],
-        ContractSegmentSurface::Field { .. }
-        | ContractSegmentSurface::Object(_)
-        | ContractSegmentSurface::ObjectPlace { .. } => Vec::new(),
-    };
-    for expression in expressions {
-        validate_recursive_calls_in_expression(
-            caller,
-            expression,
-            lower_bounds,
-            structural_subterms,
-            definitions,
-            function_calls,
-            measures,
-            algebraic_definitions,
-        )?;
+    fn subject(
+        &self,
+        subject: &ResourceSubject,
+        lower_bounds: &BinderMap<i64>,
+        structural_subterms: &BinderMap<ClickType>,
+    ) -> Result<(), ClickError> {
+        try_for_each_resource_input(subject, &mut |input| match input {
+            ResourceInput::Expression(argument) => {
+                self.expression(argument, lower_bounds, structural_subterms)
+            }
+            ResourceInput::Segment(segment) => {
+                self.segment(segment, lower_bounds, structural_subterms)
+            }
+        })
     }
-    Ok(())
+
+    fn segment(
+        &self,
+        segment: &ContractSegment,
+        lower_bounds: &BinderMap<i64>,
+        structural_subterms: &BinderMap<ClickType>,
+    ) -> Result<(), ClickError> {
+        let expressions = match &segment.surface {
+            ContractSegmentSurface::Range { base, start, end }
+            | ContractSegmentSurface::StructRange {
+                base, start, end, ..
+            } => [base, start, end],
+            ContractSegmentSurface::Field { .. }
+            | ContractSegmentSurface::Object(_)
+            | ContractSegmentSurface::ObjectPlace { .. } => return Ok(()),
+        };
+        for expression in expressions {
+            self.expression(expression, lower_bounds, structural_subterms)?;
+        }
+        Ok(())
+    }
 }
 
 fn add_condition_lower_bounds(

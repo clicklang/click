@@ -401,6 +401,7 @@ pub(super) fn evaluate_witness_tactic_value(
 pub(super) fn apply_witness_tactic(
     witness_value: crate::kernel::ExecutionValue,
     goal: Proposition,
+    range: bool,
     claim_label: &str,
     path_index: usize,
     tactic_index: usize,
@@ -439,7 +440,10 @@ pub(super) fn apply_witness_tactic(
             .expect("checked machine witness");
         let closed_witness = witness.operand_view().written_literal().is_some();
         let instantiated = substitute_int32_variable_in_proposition(&body, *var, witness);
-        if closed_witness
+        // A range needs the bounds separately even if they or the body
+        // reduce to false. Its driver checks them before focusing the body.
+        if !range
+            && closed_witness
             && matches!(instantiated, Proposition::And(..))
             && has_false_closed_conjunct(&instantiated)
         {

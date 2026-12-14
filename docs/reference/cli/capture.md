@@ -96,10 +96,14 @@ requires no layout or file names in it, and never writes into it.
 - `root` is relative to the project directory and defaults to `.`. It is the
   compiler's working directory, so `-I` paths and source keys are relative to
   it. Source keys are relative paths inside the root, without `..`.
-- `compiler` is required, relative to the project directory or absolute. Plain
-  C that Click preprocesses itself needs no unit.
-- `env` holds the only variables the compiler runs with; every other
-  variable is cleared. `option_profile` names an
+- `compiler` selects a system GCC profile by exact spelling. Use
+  `/usr/bin/gcc` or `/usr/bin/x86_64-linux-gnu-gcc-13`. A project cannot
+  supply a wrapper. Replay checks the selection without needing GCC installed.
+  Plain C that Click preprocesses itself needs no unit.
+- `env` holds the only variables the compiler runs with. The optional entries
+  are `PATH` set to `/usr/bin:/bin`, `LC_ALL` and `LANG` set to `C` or `POSIX`,
+  and `SOURCE_DATE_EPOCH` as an unsigned decimal integer. All other variables
+  are cleared. `option_profile` names an
   [option profile](#option-profile-linux-68-x86_64-kbuild) that admits more
   than the preprocessor flags, and a source's `projection` selects the
   [dependency-closure projection](#dependency-closure-projection).
@@ -197,6 +201,10 @@ was packaged. Every exporter that passes the handshake therefore writes the
 same lock and artifacts for the same inputs, on any machine.
 
 ### C++ unit arguments
+
+For both C and C++, a separate option value or translation unit name must
+be nonempty, cannot begin with `-` or `@` and cannot contain NUL or line
+breaks. The same checks apply when verification refreshes a stale capture.
 
 Click sets the standard, target, exception and RTTI modes, the project's
 [optimization level](#optimization-level), and at an optimizing level

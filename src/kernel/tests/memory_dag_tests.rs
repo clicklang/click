@@ -61,11 +61,13 @@ fn origin_load_equality_retains_singleton_index_bounds() {
         .assume_condition_field(upper, true);
 
     let capture = CheckedLoadEqualityCapture::start();
-    assert!(checked_origin_load_equality(
-        &old_word(&left),
-        &old_word(&right),
-        &assumptions
-    ));
+    assert!(
+        crate::kernel::memory_history::checked_origin_load_equality_views(
+            view(&left),
+            view(&right),
+            &assumptions
+        )
+    );
     let equalities = capture.finish();
     let [equality] = equalities.as_slice() else {
         panic!("expected one retained origin equality, got {equalities:?}");
@@ -940,12 +942,12 @@ fn a_load_projection_jump_does_not_restore_a_havocked_cell() {
         "the projection must not restore the havocked cell from the source"
     );
     assert_ne!(
-        crate::kernel::eval::canonical_form_of_load(
+        canonical_load(
             crate::kernel::intern_memory_ref(&havocked),
-            loaded,
-            crate::kernel::LoadKind::Int32,
+            &loaded,
+            crate::kernel::LoadKind::Int32
         ),
-        old_word(&int32_literal(7)),
+        int32_literal(7),
         "a read of the havocked cell is not its value before the havoc"
     );
 }
@@ -965,18 +967,15 @@ fn a_materialized_pointer_cell_must_not_launder_a_havoc() {
     let pristine = SymbolicMemory::new().with_block("arg-memory", 32);
     let loaded = symbolic_descriptor(92_010);
     let sibling = symbolic_descriptor(92_011);
-    let own = crate::kernel::eval::canonical_form_of_load(
+    let own = canonical_load(
         crate::kernel::intern_memory_ref(&pristine),
-        sibling.clone(),
+        &sibling,
         crate::kernel::LoadKind::Int32,
     );
     let materialized = pristine.clone().store(
         sibling.clone(),
         ProgramValue::typed_pointer(
-            Address::new(
-                "arg-memory".into(),
-                scale_int32(old_root(MachineIntegerType::Int32, &own), 4),
-            ),
+            Address::new("arg-memory".into(), scale_int32(own, 4)),
             ProgramType::Int32Pointer,
         ),
     );
@@ -1028,14 +1027,14 @@ fn a_symbolic_store_requires_the_current_paths_separation_order() {
         base.clone()
             .store_with_context(written, int32_value(7), &PureFactContext::new());
     assert_ne!(
-        crate::kernel::eval::canonical_form_of_load(
+        canonical_load(
             crate::kernel::intern_memory_ref(&unordered),
-            kept.clone(),
+            &kept,
             crate::kernel::LoadKind::Int32
         ),
-        crate::kernel::eval::canonical_form_of_load(
+        canonical_load(
             crate::kernel::intern_memory_ref(&base),
-            kept,
+            &kept,
             crate::kernel::LoadKind::Int32
         ),
         "without a recorded order the write may alias the loaded cell"
@@ -2024,41 +2023,32 @@ fn two_edge_pointer_alias_witness_rechecks_each_named_premise() {
         .assume_condition_field(first.clone(), true)
         .assume_condition_field(second.clone(), true);
     // Typed four-byte reads, as their producer builds them.
-    let left_load = crate::kernel::canonical_form_of_load_at(
-        &ProgramPoint::at(&memory),
-        left,
-        crate::kernel::LoadKind::Int32,
-    );
-    let right_load = crate::kernel::canonical_form_of_load_at(
-        &ProgramPoint::at(&memory),
-        right,
-        crate::kernel::LoadKind::Int32,
-    );
+    let point = ProgramPoint::at(&memory);
+    let left_load = canonical_load_at(&point, &left, LoadKind::Int32);
+    let right_load = canonical_load_at(&point, &right, LoadKind::Int32);
     let capture = CheckedLoadEqualityCapture::start();
-    assert!(checked_origin_load_equality(
-        &left_load,
-        &right_load,
-        &assumptions
-    ));
+    assert!(
+        crate::kernel::memory_history::checked_origin_load_equality_views(
+            view(&left_load),
+            view(&right_load),
+            &assumptions
+        )
+    );
     let witnesses = capture.finish();
     let [witness] = witnesses.as_slice() else {
         panic!("expected one retained alias witness");
     };
     assert!(witness.checks(&assumptions));
-    let OldMachineTerm::MemoryLoad(memory, pointer, _) = &left_load else {
-        unreachable!();
-    };
-    let byte_read = OldMachineTerm::MemoryLoad(
-        memory.clone(),
-        pointer.clone(),
-        crate::kernel::LoadKind::UInt8,
-    );
+    let (point, pointer, _) = view(&left_load).written_read_parts().expect("left read");
+    let byte_read = read_word(point.clone(), pointer.clone(), LoadKind::UInt8);
     let mismatched_capture = CheckedLoadEqualityCapture::start();
-    assert!(!checked_origin_load_equality(
-        &byte_read,
-        &right_load,
-        &assumptions,
-    ));
+    assert!(
+        !crate::kernel::memory_history::checked_origin_load_equality_views(
+            view(&byte_read),
+            view(&right_load),
+            &assumptions,
+        )
+    );
     assert!(mismatched_capture.finish().is_empty());
     for remaining in [first, second] {
         let partial = PureFactContext::new().assume_condition_field(remaining, true);
@@ -2166,11 +2156,13 @@ fn initialized_array_copy_preserves_source_history_with_constant_work() {
                 9u32.into(),
             )),
         );
-        assert!(!checked_origin_load_equality(
-            &old_word(&before),
-            &old_word(&load(&changed)),
-            &assumptions
-        ));
+        assert!(
+            !crate::kernel::memory_history::checked_origin_load_equality_views(
+                view(&before),
+                view(&load(&changed)),
+                &assumptions
+            )
+        );
         let repeated = copied.clone().with_initialized_object(&target, count * 4);
         assert_eq!(
             crate::kernel::intern_memory_ref(&repeated),

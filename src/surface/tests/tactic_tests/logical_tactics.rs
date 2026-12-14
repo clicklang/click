@@ -3292,6 +3292,7 @@ fn machine_witness_substitution_keeps_the_checked_producer() {
     let result = crate::surface::checking::apply_witness_tactic(
         ExecutionValue::Shared(root.clone()),
         goal.clone(),
+        false,
         "goal",
         0,
         1,
@@ -3312,6 +3313,7 @@ fn machine_witness_substitution_keeps_the_checked_producer() {
         crate::surface::checking::apply_witness_tactic(
             ExecutionValue::Shared(wrong.clone()),
             goal,
+            false,
             "goal",
             0,
             1

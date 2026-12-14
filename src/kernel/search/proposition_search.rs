@@ -280,7 +280,7 @@ impl super::ProofSearch<PureFactContext> {
                 context.decide_boolean_operand(view) == Some(*value)
                     || *value
                         && view
-                            .comparison()
+                            .comparison_roots()
                             .is_some_and(|(format, relation, operands)| {
                                 if !matches!(
                                     format,
@@ -289,21 +289,9 @@ impl super::ProofSearch<PureFactContext> {
                                 {
                                     return false;
                                 }
-                                let [left, right] = operands;
-                                let atomic = borrowed_atomic_load_equality(left, right);
-                                if atomic == Some(true) {
-                                    return true;
-                                }
-                                let [left, right] = operands.map(
-                                    crate::kernel::MachineOperandView::written_predicate_operand,
-                                );
-                                atomic.unwrap_or_else(|| {
-                                    atomic_loads_equal_along_memory_derivations(
-                                        (&*left).into(),
-                                        (&*right).into(),
-                                    )
-                                }) || canonicalize_atomic_loads(&left)
-                                    == canonicalize_atomic_loads(&right)
+                                let [left, right] = operands.map(crate::kernel::MachineOperandView::Shared);
+                                borrowed_atomic_load_equality(left, right).unwrap_or_else(|| atomic_loads_equal_along_memory_derivations(left, right))
+                                    || crate::kernel::memory_history::structurally_equal_word32_operands(operands)
                             })
                     || context.proves_condition_from_facts(SearchPermission::new(), view, *value)
             }

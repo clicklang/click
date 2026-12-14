@@ -65,10 +65,9 @@ impl CheckedOrderBounds {
         endpoint: MachineOperandView<'_>,
         key: &MachineAtom,
     ) -> Option<MachineAtom> {
-        let MachineOperandView::Old(_) = endpoint else {
+        let Cow::Owned(root) = indexed_endpoint(format, endpoint) else {
             return None;
         };
-        let root = crate::kernel::eval::canonical_machine_operand(format, endpoint);
         let alias = MachineAtom::from_numeric_operand(format, MachineOperandView::Shared(&root));
         (&alias != key).then_some(alias)
     }
@@ -195,16 +194,7 @@ impl CheckedOrderBounds {
                 else {
                     continue;
                 };
-                let key = MachineAtom::from_numeric_operand(
-                    MachineIntegerType::UInt64,
-                    endpoint.operand_view(),
-                );
-                let alias = Self::canonical_alias(
-                    MachineIntegerType::UInt64,
-                    endpoint.operand_view(),
-                    &key,
-                );
-                for key in std::iter::once(key).chain(alias) {
+                for key in Self::signed_wide_keys(endpoint.operand_view()) {
                     self.adjust_wide_endpoint(key, number, upper, condition, value);
                 }
             }
@@ -247,15 +237,35 @@ impl CheckedOrderBounds {
         }
     }
 
+    fn signed_wide_keys(term: MachineOperandView<'_>) -> impl Iterator<Item = MachineAtom> {
+        let format = MachineIntegerType::UInt64;
+        let key = MachineAtom::from_numeric_operand(format, term);
+        let alias = Self::canonical_alias(format, term, &key);
+        std::iter::once(key).chain(alias)
+    }
+
+    pub(super) fn signed_wide_intervals(
+        &self,
+        term: MachineOperandView<'_>,
+    ) -> impl Iterator<Item = (i64, i64)> {
+        Self::signed_wide_keys(term).filter_map(|key| self.signed_wide_interval(&key))
+    }
+
     pub(super) fn signed_wide_interval_view(
         &self,
-        term: crate::kernel::MachineOperandView<'_>,
+        term: MachineOperandView<'_>,
     ) -> Option<(i64, i64)> {
+        self.signed_wide_interval(&MachineAtom::from_numeric_operand(
+            MachineIntegerType::UInt64,
+            term,
+        ))
+    }
+
+    fn signed_wide_interval(&self, key: &MachineAtom) -> Option<(i64, i64)> {
         let _checking =
             crate::instrumentation::CheckingWorkScope::new("read indexed signed wide bounds", 1);
         crate::instrumentation::record_deterministic_work(1);
-        let key = MachineAtom::from_numeric_operand(MachineIntegerType::UInt64, term);
-        let bounds = self.signed_wide.get(&key)?;
+        let bounds = self.signed_wide.get(key)?;
         Some((
             bounds
                 .lower
@@ -506,6 +516,62 @@ mod tests {
             assert!(!left.has_boxed_operand());
             assert!(!right.has_boxed_operand());
         }
+    }
+
+    #[test]
+    fn a_selected_read_uses_one_bound_bucket_and_keeps_the_cited_source() {
+        use crate::kernel::MachineOperandView::Shared;
+        use crate::kernel::test_terms::{canonical_load_at, conditions, int32_literal};
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let point = ProgramPoint::starting_at(&SymbolicMemory::new().with_block("bounded", 8));
+        let at = |offset| {
+            canonical_load_at(
+                &point,
+                &Address::new("bounded".into(), AddressOffset::constant(offset)),
+                LoadKind::Int32,
+            )
+        };
+        let read = at(0);
+        let other = at(4);
+        let exports = crate::kernel::KernelTermExport::machine_export_count();
+        let source = conditions::signed_less_than(read.clone(), int32_literal(13));
+        let empty = PureFactContext::new();
+        let branch = empty.clone().assume_condition_field(source.clone(), true);
+        assert_eq!(
+            branch
+                .signed_order_bounds
+                .search_bounds(Shared(&read))
+                .count(),
+            1
+        );
+        assert_eq!(
+            branch.indexed_constant_interval_view(Shared(&read), false),
+            Some((i64::from(i32::MIN), 12))
+        );
+        assert_eq!(
+            branch
+                .checked_order_bounds
+                .interval_sources_view(Shared(&read), false),
+            [None, Some(Proposition::condition_is(source, true))]
+        );
+        assert_eq!(
+            branch.indexed_constant_interval_view(Shared(&other), false),
+            None
+        );
+        assert_eq!(
+            branch.indexed_constant_interval_view(Shared(&read), true),
+            None
+        );
+        assert_eq!(
+            empty.indexed_constant_interval_view(Shared(&read), false),
+            None
+        );
+        assert!(!read.has_cached_machine_leaf());
+        assert_eq!(
+            crate::kernel::KernelTermExport::machine_export_count(),
+            exports
+        );
     }
 
     #[test]

@@ -18,14 +18,11 @@ impl crate::kernel::search::ProofSearch<BorrowLedger> {
         for _ in bases.iter().skip(1) {
             crate::instrumentation::record_deterministic_work(1);
         }
+        // Move both bounds unread to the selected spelling of the base.
+        let (start, end) = range.retained_bounds();
         bases
             .into_iter()
-            .map(|base| {
-                // The bounds move unread to another spelling of the base, so
-                // either kind of range is rebased the same way.
-                let (start, end) = range.bound_terms();
-                range.with_bounds(base, start.clone(), end.clone())
-            })
+            .map(|base| range.with_stored_bounds(base, start.clone(), end.clone()))
             .collect()
     }
 }

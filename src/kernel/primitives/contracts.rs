@@ -3550,46 +3550,13 @@ impl MemoryRange {
         }
     }
 
-    /// Rebuilds a range with different bounds while preserving its element
-    /// coordinate system.
-    pub(crate) fn with_bounds(
-        &self,
-        base: Address,
-        start: OldMachineTerm,
-        end: OldMachineTerm,
-    ) -> Self {
-        Self {
-            start_bound: self.stored_bound(start),
-            end_bound: self.stored_bound(end),
-            base,
-            holes: Default::default(),
-            ..self.clone()
-        }
-    }
-
-    /// A written word stored as a bound of this range, at
-    /// [`Self::bound_format`].
-    pub(crate) fn stored_bound(&self, term: OldMachineTerm) -> StoredMachineTerm {
-        let format = self.kind.machine_format();
-        // A word equality can supply an unsigned literal for a signed
-        // index. The range still reads those bits as a signed index.
-        let term = if format == MachineIntegerType::Int32
-            && let Some((MachineIntegerType::UInt32, bits)) = term.written_literal_bits()
-        {
-            OldMachineTerm::constant(bits as u32)
-        } else {
-            term
-        };
-        StoredMachineTerm::from_written_word(format, term)
-    }
-
     /// The machine format both bounds are stored at.
     pub(crate) fn bound_format(&self) -> MachineIntegerType {
         self.kind.machine_format()
     }
 
-    /// [`Self::with_bounds`] for bounds already stored at
-    /// [`Self::bound_format`].
+    /// Rebase the range with bounds at [`Self::bound_format`], keeping
+    /// the original element width and discarding holes in the old range.
     pub(crate) fn with_stored_bounds(
         &self,
         base: Address,
@@ -3598,7 +3565,7 @@ impl MemoryRange {
     ) -> Self {
         let format = self.kind.machine_format();
         let bound = |term: StoredMachineTerm| {
-            // As in `with_bounds`: a signed index reads an unsigned literal's
+            // A signed index reads an unsigned literal's
             // bits as a signed index.
             if format == MachineIntegerType::Int32
                 && let Some((MachineIntegerType::UInt32, bits)) =

@@ -172,3 +172,48 @@ fn shared_cast_registration_and_readings_reuse_growing_prefixes() {
         assert!(lw * small * 4 <= sw * large * 5, "{samples:?}");
     }
 }
+
+#[test]
+fn shared_read_registration_visits_each_distinct_prefix_once() {
+    use crate::kernel::{
+        KernelMemoryRead, KernelTermExport, LoadKind, MachineBinaryOp, ProgramPoint, SymbolicMemory,
+    };
+    for format in [MachineIntegerType::Int32, MachineIntegerType::UInt64] {
+        let samples = [16usize, 64, 256].map(|depth| {
+            let _session = crate::kernel::VerificationSession::enter();
+            let kind = LoadKind::of_type(format.program_type()).unwrap();
+            let cell = Address::symbolic(Variable(1_006_682));
+            let point = ProgramPoint::starting_at(&SymbolicMemory::new()).for_exact_read();
+            let read = KernelMemoryRead::at(point, &cell).scalar_operand(format, kind);
+            let mut root = read.clone();
+            for _ in 0..depth {
+                root = KernelTerm::machine_binary_shared(
+                    format,
+                    MachineBinaryOp::Add,
+                    [root.clone(), root],
+                );
+            }
+            let width = W::of_machine_type(format);
+            let mut classes = TermClasses::default();
+            let exports = KernelTermExport::machine_export_count();
+            let (class, cold) = crate::instrumentation::measure_deterministic_work(|| {
+                classes.intern_shared_machine(&root, width)
+            });
+            let (again, warm) = crate::instrumentation::measure_deterministic_work(|| {
+                classes.intern_shared_machine(&root, width)
+            });
+            assert_eq!(class, again);
+            assert!(!root.has_cached_machine_leaf());
+            assert!(!read.has_cached_machine_leaf());
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            (cold, warm)
+        });
+        for pair in samples.windows(2) {
+            let [(small, warm), (large, repeated)] = pair else {
+                unreachable!()
+            };
+            assert!(*small > 0 && *large <= *small * 5, "{format:?} {samples:?}");
+            assert_eq!(warm, repeated, "{format:?} {samples:?}");
+        }
+    }
+}

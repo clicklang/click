@@ -88,6 +88,21 @@ impl OrderBoundIndex {
     pub(in crate::kernel) fn get_operand(&self, term: V<'_>) -> Option<&Bounds> {
         self.endpoints.get(&Key::for_format(self.format?, term))
     }
+    /// Search the cited spelling first. A written operand may also name a
+    /// selected read indexed by `adjust`. Visit each distinct bucket once.
+    pub(super) fn search_bounds(&self, term: V<'_>) -> impl Iterator<Item = &Bounds> {
+        self.format.into_iter().flat_map(move |format| {
+            let key = Key::for_format(format, term);
+            let alias = match term {
+                V::Shared(_) => None,
+                V::Old(_) => Some(Key::canonical(format, term)).filter(|other| other != &key),
+            };
+            std::iter::once(key)
+                .chain(alias)
+                .filter_map(|key| self.endpoints.get(&key))
+        })
+    }
+
     /// The bounds filed under a key built for `format`, without rebuilding
     /// it from a view. `None` when this index holds another format.
     pub(in crate::kernel) fn get_key(
@@ -289,6 +304,10 @@ fn equal_order_bound_keys_keep_each_branch_admitted_read() {
             let bound = index
                 .get_operand(V::Old(&second))
                 .expect("equal bound endpoint");
+            assert!(std::ptr::eq(
+                index.search_bounds(V::Old(&second)).next().unwrap(),
+                bound
+            ));
             let (left, _, strict, forward, premise) =
                 bound.sourced_operands().next().expect("admitted bound");
             assert!(strict && forward);

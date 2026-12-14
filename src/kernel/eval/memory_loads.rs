@@ -6649,21 +6649,9 @@ pub(crate) fn canonical_int32_offset(
     }
 }
 
-/// Legacy selected-version read policy shared by execution, resource
-/// materialization, and contract evaluation. Exact descriptor construction is
-/// `OldMachineTerm::memory_read`; this adapter still retains the comparison
-/// identity as the read term until those callers migrate to exact states.
+/// Select the read version for a fixture that starts with memory and no program point.
 #[cfg(test)]
-pub(crate) fn canonical_form_of_load(
-    memory: SharedMemory,
-    pointer: Address,
-    kind: LoadKind,
-) -> OldMachineTerm {
-    canonical_read_of_load(memory, &pointer, kind).into_word()
-}
-
-#[cfg(test)]
-fn canonical_read_of_load(
+pub(in crate::kernel) fn canonical_read_of_load(
     memory: SharedMemory,
     pointer: &Address,
     kind: LoadKind,
@@ -6677,16 +6665,6 @@ fn canonical_read_of_load(
 }
 
 /// The scalar read named by the version of this cell at `site`.
-#[cfg_attr(test, track_caller)]
-pub(crate) fn canonical_form_of_load_at(
-    site: &ProgramPoint,
-    pointer: Address,
-    kind: LoadKind,
-) -> OldMachineTerm {
-    canonical_read_at(site, &pointer, kind).into_word()
-}
-
-/// The selected word read of the cell at this site and access kind.
 pub(crate) fn canonical_read_at(
     site: &ProgramPoint,
     pointer: &Address,
@@ -6695,7 +6673,7 @@ pub(crate) fn canonical_read_at(
     canonical_written_read_at_width(site, pointer, kind, kind.byte_width())
 }
 
-/// [`canonical_form_of_load_at`] for a read known to access `bytes` bytes,
+/// [`canonical_read_at`] for a read known to access `bytes` bytes,
 /// as a read moved to a new address keeps its original access width.
 pub(in crate::kernel) fn canonical_written_read_at_width(
     site: &ProgramPoint,
@@ -7142,23 +7120,6 @@ pub(crate) fn canonical_condition_fact(fact: &Proposition) -> Proposition {
 /// Select unresolved read descriptors with an explicit worklist. Range-fold
 /// bodies remain scoped and are not assigned a global read identity.
 pub(in crate::kernel) fn select_scalar_reads(term: &OldMachineTerm) -> OldMachineTerm {
-    select_scalar_reads_impl(term, false, &mut true)
-}
-
-/// Prepare an equality-graph expression by selecting only read identities.
-/// Preserve a producer-selected read exactly; never substitute cached values.
-pub(in crate::kernel) fn select_graph_scalar_reads(
-    term: &OldMachineTerm,
-    may_have_pointer: &mut bool,
-) -> OldMachineTerm {
-    select_scalar_reads_impl(term, true, may_have_pointer)
-}
-
-fn select_scalar_reads_impl(
-    term: &OldMachineTerm,
-    retain_selected: bool,
-    may_have_pointer: &mut bool,
-) -> OldMachineTerm {
     if SharedMachineIntegerTerm::read_free_arithmetic_depth(term).is_some() {
         return term.clone();
     }
@@ -7187,7 +7148,6 @@ fn select_scalar_reads_impl(
     use crate::kernel::memory_history::{CanonicalFormScope, CanonicalFormStage};
     // The scope holds `select_scalar_reads` forms; graph preparation keeps
     // selected reads and is not cached.
-    let scoped = !retain_selected;
 
     let mut tasks = vec![Task::VisitTerm(term)];
     let mut term_results = Vec::new();
@@ -7198,19 +7158,6 @@ fn select_scalar_reads_impl(
             Task::VisitTerm(term) => {
                 #[cfg(test)]
                 LOAD_SUBSTITUTION_TERM_VISITS.with(|visits| visits.set(visits.get() + 1));
-                // Equality admission can skip a second address-discovery walk
-                // when this entire expression consists of ordinary machine arithmetic.
-                if !*may_have_pointer {
-                    *may_have_pointer = match term {
-                        OldMachineTerm::RetainedBinary { .. }
-                        | OldMachineTerm::RetainedUnary(_)
-                        | OldMachineTerm::RetainedLiteral(_) => false,
-                        OldMachineTerm::RetainedVariable(variable) => {
-                            is_load_variable(variable.variable())
-                        }
-                        _ => true,
-                    };
-                }
                 match term {
                     OldMachineTerm::SharedLeaf(_) => term_results.push(term.clone()),
                     OldMachineTerm::RetainedLiteral(_) => term_results.push(term.clone()),
@@ -7224,10 +7171,8 @@ fn select_scalar_reads_impl(
                     }
                     OldMachineTerm::MemoryLoad(memory, pointer, kind) => {
                         term_results.push(if memory.is_exact_read() {
-                            comparison_identity_of_exact_read(memory, pointer, *kind)
-                        } else if retain_selected && is_selected_scalar_read(memory, pointer, *kind)
-                        {
-                            term.clone()
+                            comparison_cell_of_exact_read(memory, pointer, *kind)
+                                .written_scalar(*kind)
                         } else {
                             canonical_scalar_read(term)
                         });
@@ -7271,14 +7216,13 @@ fn select_scalar_reads_impl(
                     }
                     term => match (term.as_binary(), term.as_unary()) {
                         (Some((op, left, right)), _) => {
-                            if scoped
-                                && let Some(selected) =
-                                    CanonicalFormScope::lookup(CanonicalFormStage::Selected, term)
+                            if let Some(selected) =
+                                CanonicalFormScope::lookup(CanonicalFormStage::Selected, term)
                             {
                                 term_results.push(selected);
                                 continue;
                             }
-                            if scoped && CanonicalFormScope::records(term) {
+                            if CanonicalFormScope::records(term) {
                                 tasks.push(Task::Record(term));
                             }
                             tasks.push(Task::RebuildBinary(op));
@@ -8411,15 +8355,7 @@ pub(in crate::kernel) fn latest_wide_load_read(variable: &Variable) -> Option<Wr
 /// The equality graph can use an indexed version of an exact read without
 /// changing the retained proof term. If only the selected point is certified,
 /// that point supplies the comparison identity.
-pub(crate) fn comparison_identity_of_exact_read(
-    point: &ProgramPoint,
-    pointer: &Address,
-    kind: LoadKind,
-) -> OldMachineTerm {
-    comparison_cell_of_exact_read(point, pointer, kind).written_scalar(kind)
-}
-
-fn comparison_cell_of_exact_read(
+pub(in crate::kernel) fn comparison_cell_of_exact_read(
     point: &ProgramPoint,
     pointer: &Address,
     kind: LoadKind,
@@ -9392,9 +9328,13 @@ mod tests {
         let cell = owner.offset_by_bytes(16);
         let reached = cursor.offset_by_bytes(16);
         let memory = SymbolicMemory::new();
-        let seed =
-            canonical_form_of_load(intern_memory_ref(&memory), cell.clone(), LoadKind::Int32);
-        let seeded = memory.materialize_named_cell(cell.clone(), crate::kernel::int32(seed));
+        let seed = crate::kernel::test_terms::canonical_load(
+            intern_memory_ref(&memory),
+            &cell,
+            LoadKind::Int32,
+        );
+        let seeded = memory
+            .materialize_named_cell(cell.clone(), crate::kernel::test_terms::int32_value(seed));
         let read = |context: &PureFactContext| {
             let paths = evaluate_memory_load_paths(
                 &seeded,
@@ -10345,11 +10285,11 @@ mod tests {
         let first = ProgramPoint::starting_at(&memory).for_exact_read();
         let second = ProgramPoint::starting_at(&memory).for_exact_read();
         let kind = LoadKind::UInt16;
-        let compare = |point| comparison_identity_of_exact_read(point, &address, kind);
-
+        let compare =
+            |point| comparison_cell_of_exact_read(point, &address, kind).written_read(kind);
         assert_eq!(
-            compare(&first),
-            crate::kernel::OldMachineTerm::read_named(first.clone(), address.clone(), kind),
+            compare(&first).written_read_parts(),
+            (&first, &address, kind)
         );
         assert_ne!(compare(&first), compare(&second));
     }
@@ -14074,12 +14014,15 @@ fn arithmetic_comparison_normalizes_selected_read_addresses_without_changing_ter
     };
     let memory = crate::kernel::intern_memory(SymbolicMemory::new());
     let read = |memory, value| {
-        crate::kernel::canonical_form_of_load(memory, pointer(value), LoadKind::Int32)
+        crate::kernel::test_terms::canonical_load(memory, &pointer(value), LoadKind::Int32)
     };
     let original = read(memory.clone(), written.clone());
     let simple = read(memory.clone(), index.clone());
     let equality = |left, right| {
-        Proposition::condition_is(StoredConditionTerm::int32_equal(left, right), true)
+        Proposition::condition_is(
+            crate::kernel::test_terms::conditions::int32_equal(left, right),
+            true,
+        )
     };
     let fact = equality(original.clone(), simple.clone());
     let comparison =
@@ -14706,18 +14649,20 @@ mod structural_read_connective_tests {
                     mentions_load
                 );
                 let guard = StoredConditionTerm::from_root(source.clone()).unwrap();
-                let nested = OldMachineTerm::If {
-                    condition: guard.clone(),
-                    then_term: Box::new(OldMachineTerm::constant(1)),
-                    else_term: Box::new(OldMachineTerm::constant(0)),
-                };
-                let OldMachineTerm::If { condition, .. } =
-                    select_graph_scalar_reads(&nested, &mut false)
-                else {
+                let nested = KernelTerm::machine_if_shared(
+                    MachineIntegerType::Int32,
+                    [
+                        source.clone(),
+                        KernelTerm::int32_literal(1),
+                        KernelTerm::int32_literal(0),
+                    ],
+                );
+                let result =
+                    crate::kernel::memory_history::select_stored_integer_expression(&nested);
+                let crate::kernel::KernelTermNode::If { arguments } = result.node() else {
                     panic!("expected a conditional");
                 };
-                assert_eq!(condition.root(), Some(&selected));
-
+                assert_eq!(arguments[0], selected);
                 let fact = Proposition::condition_is(guard, false);
                 let Proposition::ConditionIs(result, false) = canonical_condition_fact(&fact)
                 else {

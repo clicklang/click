@@ -111,7 +111,9 @@ fn two_sided_compound_affine_evidence_scales_with_shared_depth() {
 
 #[test]
 fn scale_factor_work_charges_large_coefficients_and_key_lookups() {
-    let atom = SignedArithmeticAtom::from_term(&var(31)).unwrap();
+    let root = crate::kernel::test_terms::int32_var(Variable(31));
+    let atom = SignedArithmeticAtom::from_operand(crate::kernel::MachineOperandView::Shared(&root))
+        .unwrap();
     let source = SignedArithmeticClaim {
         carrier: SignedArithmeticCarrier::SignedInt32,
         relation: SignedArithmeticRelation::LessEqual,

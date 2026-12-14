@@ -1,30 +1,10 @@
 //! Context-local, shared keys for the contradiction index's additive readings.
 //! Repeated children contribute a coefficient; they are never expanded as trees.
-use super::checked_scalar_facts::ScalarOperandKey;
+pub(super) use super::checked_scalar_facts::ScalarOperandKey as Key;
 use super::*;
-use crate::kernel::{
-    KernelTerm, KernelTermImport, MachineBinaryOp, MachineOperandView as V,
-    equality_graph::MachineAtom,
-};
+use crate::kernel::{KernelTerm, MachineBinaryOp, MachineOperandView as V};
 use crate::persistent::PersistentMap;
 use std::sync::Arc;
-
-/// A class and its order edges need only the normalized endpoint identity.
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub(super) enum Key {
-    Shared(MachineAtom),
-    Written(NumericWordKey),
-}
-
-impl Key {
-    pub(super) fn new(view: V<'_>) -> Self {
-        ScalarOperandKey::project_key(MachineIntegerType::Int32, view, Self::Shared, Self::written)
-    }
-
-    pub(super) fn written(term: &OldMachineTerm) -> Self {
-        Self::Written(NumericWordKey::written(term))
-    }
-}
 
 #[derive(Clone, Debug, Default)]
 struct Sum {
@@ -69,10 +49,8 @@ fn update(
         let rendered = if coefficient == 1 {
             atom.clone()
         } else {
-            let value = KernelTermImport::default().machine(
-                MachineIntegerType::Int32,
-                &OldMachineTerm::constant_at32(format, coefficient),
-            );
+            let value = KernelTerm::written_machine_literal(format, coefficient.into())
+                .with_machine_observation_type(MachineIntegerType::Int32);
             KernelTerm::machine_binary_shared_as(
                 MachineIntegerType::Int32,
                 format,
@@ -123,23 +101,7 @@ pub(super) struct EndpointKeys {
     keys: PersistentMap<u64, Key>,
 }
 impl EndpointKeys {
-    pub(super) fn key(&mut self, view: V<'_>) -> Key {
-        match view {
-            V::Old(term) => {
-                let canonical = super::proposition_reasoning::order_endpoint_key(term);
-                self.normalized_legacy(&canonical)
-            }
-            V::Shared(term) => self.shared(term),
-        }
-    }
-    pub(super) fn normalized_legacy(&mut self, term: &OldMachineTerm) -> Key {
-        match KernelTermImport::default().machine_arithmetic(MachineIntegerType::Int32, term) {
-            Some(term) => self.shared(&term),
-            None => Key::written(term),
-        }
-    }
-
-    fn shared(&mut self, root: &KernelTerm) -> Key {
+    pub(super) fn key(&mut self, root: &KernelTerm) -> Key {
         if let Some(key) = self.keys.get(&root.id()) {
             return key.clone();
         }
@@ -210,8 +172,7 @@ impl EndpointKeys {
         let result = match rendered {
             Some(root) if sum.constant == 0 => root,
             rendered => {
-                let constant = KernelTermImport::default()
-                    .machine(format, &OldMachineTerm::constant_at32(format, sum.constant));
+                let constant = KernelTerm::written_machine_literal(format, sum.constant.into());
                 match rendered {
                     Some(root) => KernelTerm::machine_binary_shared_as(
                         MachineIntegerType::Int32,
@@ -226,5 +187,46 @@ impl EndpointKeys {
         let key = Key::new(V::Shared(&result));
         self.keys = self.keys.with_inserted(root.id(), key.clone());
         key
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::kernel::test_terms::{int32_variable, machine_literal};
+
+    #[test]
+    fn a_sum_keys_by_its_addends_and_constants_at_its_own_format() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let (x, y) = (|| int32_variable(187_001), || int32_variable(187_002));
+        let mut endpoints = EndpointKeys::default();
+        let mut keys = Vec::new();
+        for format in [
+            crate::kernel::MachineIntegerType::Int32,
+            crate::kernel::MachineIntegerType::UInt32,
+        ] {
+            let sum = |left, right| {
+                KernelTerm::machine_binary_shared_as(
+                    MachineIntegerType::Int32,
+                    format,
+                    MachineBinaryOp::Add,
+                    [left, right],
+                )
+            };
+            let forms = [
+                sum(sum(x(), machine_literal(format, 3)), y()),
+                sum(y(), sum(machine_literal(format, 3), x())),
+                sum(
+                    sum(x(), machine_literal(format, 1)),
+                    sum(y(), machine_literal(format, 2)),
+                ),
+            ];
+            let key = endpoints.key(&forms[0]);
+            for form in &forms[1..] {
+                assert_eq!(endpoints.key(form), key, "{format:?}: {form:?}");
+            }
+            keys.push(key);
+        }
+        assert_ne!(keys[0], keys[1]);
     }
 }

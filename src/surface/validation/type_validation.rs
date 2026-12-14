@@ -5500,9 +5500,8 @@ fn validate_proposition_calls(
                 validate_resource_subject_calls(parent, click_functions, context)?;
                 validate_resource_subject_calls(child, click_functions, context)
             }
-            SyntaxProposition::Loadable { segment } => {
-                validate_contract_segment_calls(segment, click_functions, context)
-            }
+            // Lowered program expressions cannot contain Click calls.
+            SyntaxProposition::Loadable { .. } => Ok(()),
             SyntaxProposition::Defined { expression }
             | SyntaxProposition::IsA {
                 pointer: expression,
@@ -5661,28 +5660,6 @@ pub(super) fn validate_click_function_expression(
         )));
     }
     validate_contract_expression_calls(expression, click_functions, context)
-}
-
-fn validate_contract_segment_calls(
-    segment: &ContractSegment,
-    click_functions: &BTreeMap<String, usize>,
-    context: &str,
-) -> Result<(), ClickError> {
-    validate_contract_expression_calls(
-        &SyntaxTerm::ProgramExpression(segment.base.clone()),
-        click_functions,
-        context,
-    )?;
-    validate_contract_expression_calls(
-        &SyntaxTerm::ProgramExpression(segment.start.clone()),
-        click_functions,
-        context,
-    )?;
-    validate_contract_expression_calls(
-        &SyntaxTerm::ProgramExpression(segment.end.clone()),
-        click_functions,
-        context,
-    )
 }
 
 fn validate_contract_expression_calls(
@@ -5861,43 +5838,12 @@ fn validate_resource_subject_calls(
     click_functions: &BTreeMap<String, usize>,
     context: &str,
 ) -> Result<(), ClickError> {
-    match resource {
-        ResourceSubject::At { resource, .. } => {
-            validate_resource_subject_calls(resource, click_functions, context)
+    try_for_each_resource_input(resource, &mut |input| match input {
+        ResourceInput::Expression(argument) => {
+            validate_contract_expression_calls(argument, click_functions, context)
         }
-        ResourceSubject::Emp => Ok(()),
-        ResourceSubject::Star(left, right) => {
-            validate_resource_subject_calls(left, click_functions, context)?;
-            validate_resource_subject_calls(right, click_functions, context)
-        }
-        ResourceSubject::Footprint(_)
-        | ResourceSubject::ParameterObject { .. }
-        | ResourceSubject::Parameter { .. }
-        | ResourceSubject::Shadowed { .. }
-        | ResourceSubject::Instance { .. }
-        | ResourceSubject::Captured { .. } => Ok(()),
-        ResourceSubject::Memory(segment) => {
-            validate_contract_segment_calls(segment, click_functions, context)
-        }
-        ResourceSubject::SavedMemory { base, start, end } => {
-            for argument in [base, start].into_iter().chain(end.iter()) {
-                validate_contract_expression_calls(argument, click_functions, context)?;
-            }
-            Ok(())
-        }
-        ResourceSubject::Declared { arguments, .. } => {
-            for argument in arguments {
-                validate_contract_expression_calls(argument, click_functions, context)?;
-            }
-            Ok(())
-        }
-        ResourceSubject::Authority(protected) => {
-            for argument in crate::surface::authority_subject_arguments(protected) {
-                validate_contract_expression_calls(argument, click_functions, context)?;
-            }
-            Ok(())
-        }
-    }
+        ResourceInput::Segment(_) => Ok(()),
+    })
 }
 
 fn validate_if_condition_proposition(

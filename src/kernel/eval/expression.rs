@@ -5449,45 +5449,13 @@ pub(in crate::kernel) fn program_truthiness_paths(
                 "internal error: a truth test of a slice is refused before it is tested"
             );
             let is_null = pointer_is_null_condition(pointer.address().clone());
-            match decide_stored_with_facts(assumptions, &facts, &is_null) {
-                Some(true) => vec![TruthinessPath {
-                    is_true: false,
-                    facts,
-                    obligations,
-                }],
-                Some(false) => vec![TruthinessPath {
-                    is_true: true,
-                    facts,
-                    obligations,
-                }],
-                None => {
-                    let mut nonnull_facts = facts.clone();
-                    add_condition_path_fact(
-                        &mut nonnull_facts,
-                        assumptions,
-                        is_null.clone(),
-                        false,
-                    )
-                    .expect("unknown pointer truthiness fact should be consistent");
-
-                    let mut null_facts = facts;
-                    add_condition_path_fact(&mut null_facts, assumptions, is_null, true)
-                        .expect("unknown pointer truthiness fact should be consistent");
-
-                    vec![
-                        TruthinessPath {
-                            is_true: true,
-                            facts: nonnull_facts,
-                            obligations: obligations.clone(),
-                        },
-                        TruthinessPath {
-                            is_true: false,
-                            facts: null_facts,
-                            obligations,
-                        },
-                    ]
-                }
-            }
+            truthiness_from_zero_test(
+                is_null,
+                facts,
+                obligations,
+                assumptions,
+                "unknown pointer truthiness fact should be consistent",
+            )
         }
     }
 }
@@ -5542,6 +5510,22 @@ fn truthiness_from_zero(
     obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
 ) -> Vec<TruthinessPath> {
+    truthiness_from_zero_test(
+        is_zero,
+        facts,
+        obligations,
+        assumptions,
+        "unknown truthiness fact should be consistent",
+    )
+}
+
+fn truthiness_from_zero_test(
+    is_zero: StoredConditionTerm,
+    facts: ExecutionFacts,
+    obligations: Vec<ProofObligation>,
+    assumptions: &PureFactContext,
+    inconsistent_fact: &str,
+) -> Vec<TruthinessPath> {
     match decide_stored_with_facts(assumptions, &facts, &is_zero) {
         Some(is_zero) => vec![TruthinessPath {
             is_true: !is_zero,
@@ -5551,10 +5535,10 @@ fn truthiness_from_zero(
         None => {
             let mut true_facts = facts.clone();
             add_condition_path_fact(&mut true_facts, assumptions, is_zero.clone(), false)
-                .expect("unknown truthiness fact should be consistent");
+                .expect(inconsistent_fact);
             let mut false_facts = facts;
             add_condition_path_fact(&mut false_facts, assumptions, is_zero, true)
-                .expect("unknown truthiness fact should be consistent");
+                .expect(inconsistent_fact);
             vec![
                 TruthinessPath {
                     is_true: true,

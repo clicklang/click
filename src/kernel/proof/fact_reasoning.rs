@@ -114,12 +114,9 @@ fn normalizes_context_free_reduced(goal: &Proposition) -> bool {
             condition.producer_view(),
         )
         .or_else(|| {
-            computation::machine_affine_equality(
-                format,
-                relation,
-                operands,
-                computation::canonical_affine_atom_key,
-            )
+            computation::machine_affine_equality(format, relation, operands, |operand| {
+                computation::canonical_affine_atom_key(format, operand)
+            })
         })
     {
         return value == *expected;

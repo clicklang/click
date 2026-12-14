@@ -3129,7 +3129,7 @@ pub(crate) fn propositions_alpha_equivalent(left: &Proposition, right: &Proposit
             },
         ) => {
             canonicalize_pointer_loads(left_base) == canonicalize_pointer_loads(right_base)
-                && structurally_equal_byte_counts(left_bytes, right_bytes)
+                && crate::kernel::memory_history::structurally_equal_byte_counts(left_bytes, right_bytes)
                 // Loadability depends on the state's blocks, not its
                 // cached cell values. Retired automatic blocks are part of
                 // the state marker too.
@@ -3137,23 +3137,6 @@ pub(crate) fn propositions_alpha_equivalent(left: &Proposition, right: &Proposit
                 && left_memory.forgotten.ended_local_blocks == right_memory.forgotten.ended_local_blocks
         }
         _ => false,
-    }
-}
-
-/// Whether two loadable byte counts agree after the structural read pass,
-/// each read by its input form.
-fn structurally_equal_byte_counts(left: &StoredMachineTerm, right: &StoredMachineTerm) -> bool {
-    match (left.operand_view(), right.operand_view()) {
-        (MachineOperandView::Shared(left), MachineOperandView::Shared(right)) => {
-            crate::kernel::memory_history::structural_root(left)
-                == crate::kernel::memory_history::structural_root(right)
-        }
-        // TODO(M5-delete): X — a byte count still held as a written word
-        // compares in its written form.
-        _ => {
-            canonicalize_atomic_loads(left.old_form())
-                == canonicalize_atomic_loads(right.old_form())
-        }
     }
 }
 
@@ -3675,16 +3658,13 @@ mod shared_contract_operand_tests {
         // Each read is made at a point on a path, where the touch index names
         // the step that last changed its cell.
         let load = |memory| {
-            SharedMachineIntegerTerm::index(
-                MachineIntegerType::Int32,
-                crate::kernel::canonical_form_of_load_at(
-                    &crate::kernel::ExecutionState::new()
-                        .with_memory(memory)
-                        .program_point(),
-                    pointer.clone(),
-                    crate::kernel::LoadKind::Int32,
-                ),
-            )
+            crate::kernel::test_terms::int32_index(crate::kernel::test_terms::canonical_load_at(
+                &crate::kernel::ExecutionState::new()
+                    .with_memory(memory)
+                    .program_point(),
+                &pointer,
+                crate::kernel::LoadKind::Int32,
+            ))
         };
         let before = load(before);
         let after = load(after);
