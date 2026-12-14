@@ -681,7 +681,7 @@ fn pointer_read_premises_register_definitions_before_transitive_queries() {
     let parent = Address::symbolic(Variable(95_601));
     let successor = Address::symbolic(Variable(95_602));
     let address = base.offset_by_bytes(16);
-    let load = canonical_form_of_load(retained_state, address.clone(), LoadKind::Int32);
+    let load = canonical_read_of_load(retained_state, &address, LoadKind::Int32);
     let ProgramValue::Pointer(stored) =
         crate::kernel::cell_run_value(ProgramType::Int64Pointer, load)
     else {
@@ -773,7 +773,7 @@ fn seeded_pointer_cells_retain_their_typed_load_definition() {
     let alias = Address::symbolic(Variable(95_401));
     let address = base.offset_by_bytes(16);
     let alias_address = alias.offset_by_bytes(16);
-    let load = canonical_form_of_load(retained_state, address.clone(), LoadKind::Int32);
+    let load = canonical_read_of_load(retained_state, &address, LoadKind::Int32);
     let ProgramValue::Pointer(seeded) =
         crate::kernel::cell_run_value(ProgramType::Int64Pointer, load)
     else {
@@ -786,11 +786,8 @@ fn seeded_pointer_cells_retain_their_typed_load_definition() {
     for size in [8u64, 32, 128, 512] {
         for i in 0..size {
             let unrelated = Address::symbolic(Variable(96_400 + i)).offset_by_bytes(16);
-            let load = canonical_form_of_load(
-                intern_memory_ref(&memory),
-                unrelated.clone(),
-                LoadKind::Int32,
-            );
+            let load =
+                canonical_read_of_load(intern_memory_ref(&memory), &unrelated, LoadKind::Int32);
             crate::kernel::cell_run_value(ProgramType::Int64Pointer, load);
         }
         let context = bare.clone().assume_condition_field(

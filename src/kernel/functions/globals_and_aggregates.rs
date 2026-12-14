@@ -1568,9 +1568,9 @@ fn aggregate_field_load(
     naming: Option<&ProgramPoint>,
     field: &Address,
     element_type: ProgramType,
-) -> Option<OldMachineTerm> {
+) -> Option<crate::kernel::WrittenMachineRead> {
     if let Some(read) = naming
-        .and_then(|point| crate::kernel::eval::point_named_cell_load(point, field, element_type))
+        .and_then(|point| crate::kernel::eval::point_named_cell_read(point, field, element_type))
     {
         return Some(read);
     }
@@ -1579,7 +1579,11 @@ fn aggregate_field_load(
         .point_for_read(field, kind)
         .unwrap_or_else(|| source.clone().for_exact_read());
     crate::kernel::eval::record_read_access_width(&version, field, kind, element_type.byte_width());
-    Some(OldMachineTerm::read_named(version, field.clone(), kind))
+    Some(crate::kernel::WrittenMachineRead::named(
+        version,
+        Box::new(field.clone()),
+        kind,
+    ))
 }
 
 fn copy_retained_aggregate_union_member(

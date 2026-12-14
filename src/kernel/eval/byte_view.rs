@@ -166,17 +166,18 @@ pub(in crate::kernel) fn declared_uint32_read_representation(
     {
         return None;
     }
-    let value = super::memory_loads::canonical_cell_load(point, pointer, ProgramType::UInt32);
+    let value = super::memory_loads::canonical_cell_read(point, pointer, ProgramType::UInt32);
+    let value = KernelTerm::from_owned_machine_read(MachineIntegerType::UInt32, value);
     let mut assembled = literal(MachineIntegerType::Int32, 0);
     for byte in 0..4 {
         crate::instrumentation::record_deterministic_work(1);
-        let read = super::memory_loads::canonical_cell_load(
+        let read = super::memory_loads::canonical_cell_read(
             point,
             &pointer.offset_by_bytes(byte),
             ProgramType::UInt8,
         );
         let bits = byte_word(&ProgramValue::UInt8(
-            crate::kernel::RetainedUInt8::from_written_word(read),
+            crate::kernel::RetainedUInt8::from_unselected_read(read),
         ))?;
         assembled = place_byte(&assembled, &bits, byte);
     }
@@ -185,7 +186,7 @@ pub(in crate::kernel) fn declared_uint32_read_representation(
             MachineIntegerType::UInt32,
             CompareRelation::Equal,
             [
-                MachineOperandView::Old(&value),
+                MachineOperandView::Shared(&value),
                 MachineOperandView::Shared(&assembled),
             ],
         ),

@@ -49,6 +49,7 @@ pub use addresses::{Address, AddressParts};
 pub(crate) use addresses::{AddressBlock, SharedAddress, SharedAddressBase};
 pub use machine::KernelMachineLiteral;
 pub(in crate::kernel) use machine::wrap_exact as wrap_exact_machine_value;
+pub(super) use machine::wrap_read;
 use num_bigint::BigInt;
 pub use offsets::AddressOffset;
 pub(crate) use offsets::{KernelAddressOffset, OffsetTree, OffsetView, SharedAddressOffset};

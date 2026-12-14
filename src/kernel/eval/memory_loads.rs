@@ -1052,7 +1052,7 @@ fn point_named_symbolic_float_read(
 ) -> Option<ProgramValue> {
     let origin = origin?;
     let read = point_named_float_read(origin, pointer, value_type)?;
-    ProgramValue::from_bitvector_term(value_type, read.into_word())
+    Some(crate::kernel::cell_run_value(value_type, read))
 }
 
 fn point_named_symbolic_read(
@@ -1075,7 +1075,7 @@ fn point_named_symbolic_read(
         }
         return Some(crate::kernel::cell_run_value(
             value_type,
-            cell.written_scalar(kind),
+            cell.written_read(kind),
         ));
     }
     point_named_symbolic_float_read(Some(point), pointer, value_type)
@@ -3967,7 +3967,7 @@ fn symbolic_index_run_load(
             };
             copied_address = source_base.with_offset(offset);
             let source = run.reading_source();
-            if let Some(read) = point_named_cell_load(source, &copied_address, value_type) {
+            if let Some(read) = point_named_cell_read(source, &copied_address, value_type) {
                 return Some(crate::kernel::cell_run_value(value_type, read));
             }
             &copied_address
@@ -6713,12 +6713,21 @@ pub(crate) fn canonical_form_of_load(
     pointer: Address,
     kind: LoadKind,
 ) -> OldMachineTerm {
+    canonical_read_of_load(memory, &pointer, kind).into_word()
+}
+
+#[cfg(test)]
+fn canonical_read_of_load(
+    memory: SharedMemory,
+    pointer: &Address,
+    kind: LoadKind,
+) -> WrittenMachineRead {
     canonical_scalar_cell(ScalarReadDescriptor::new(
         &ProgramPoint::unplaced(&memory),
-        &pointer,
+        pointer,
         kind,
     ))
-    .written_scalar(kind)
+    .written_read(kind)
 }
 
 /// The scalar read named by the version of this cell at `site`.
@@ -6770,30 +6779,14 @@ pub(in crate::kernel) fn canonical_cell_read(
     pointer: &Address,
     ty: ProgramType,
 ) -> WrittenMachineRead {
-    point_named_written_cell_read(source, pointer, ty).unwrap_or_else(|| {
+    point_named_cell_read(source, pointer, ty).unwrap_or_else(|| {
         let kind = LoadKind::of_type(ty).expect("scalar cell read kind");
         canonical_written_read_at_width(source, pointer, kind, kind.byte_width())
     })
 }
 
-pub(crate) fn canonical_cell_load(
-    source: &ProgramPoint,
-    pointer: &Address,
-    ty: ProgramType,
-) -> OldMachineTerm {
-    canonical_cell_read(source, pointer, ty).into_word()
-}
-
 /// Construct a cell read when its recorded point can supply a name.
-pub(in crate::kernel) fn point_named_cell_load(
-    source: &ProgramPoint,
-    pointer: &Address,
-    ty: ProgramType,
-) -> Option<OldMachineTerm> {
-    point_named_written_cell_read(source, pointer, ty).map(WrittenMachineRead::into_word)
-}
-
-fn point_named_written_cell_read(
+pub(in crate::kernel) fn point_named_cell_read(
     source: &ProgramPoint,
     pointer: &Address,
     ty: ProgramType,
@@ -6822,7 +6815,7 @@ pub(crate) fn canonical_cell_value(
     if let Some(read) = point_named_pointer_cell_read(source, pointer, value_type) {
         return ProgramValue::Pointer(read);
     }
-    crate::kernel::cell_run_value(value_type, canonical_cell_load(source, pointer, value_type))
+    crate::kernel::cell_run_value(value_type, canonical_cell_read(source, pointer, value_type))
 }
 
 /// Name the whole pointer at its typed store or entry, or at the last
