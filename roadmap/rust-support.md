@@ -84,7 +84,8 @@ for constraints on unsafe Rust.
      dependency types, trait implementations and generics. Decide how to
      associate distributed interfaces with resolved package versions.
    - **Generated code.** Capture currently rejects procedural macros and
-     build scripts. Define the execution and trust policy before enabling them.
+     build scripts. Keep both behind the separate `cargo click capture` build command.
+     Distribute `cargo-click` with the optional Rust frontend.
    - **Refusal diagnostics.** A dependency function or type without an
      interface is refused with a diagnostic naming the crate and the item,
      only when the selected roots reach it. An unsupported construct in

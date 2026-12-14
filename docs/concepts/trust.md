@@ -18,6 +18,9 @@ such projects, both measured in practice on real code rather than in theory. Bot
 are longer-term work, after those priorities (maintainer, 2026-10-14 and
 2026-10-17).
 
+For the separate question of executing project code, see
+[Running Click on untrusted projects](security.md).
+
 ## Summary
 
 | Component | Trusted | Approximate size | Where |

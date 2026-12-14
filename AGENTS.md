@@ -77,6 +77,13 @@ and maintained by agents. Keep it accurate, dense, and backed by checked
 examples. `guide/` holds the human-written guide; agents do not create or edit
 files under it. The maintainer writes it.
 
+## Never execute project code from Click
+
+Every `click` command treats project inputs as data. Never introduce a flag,
+configuration option or automatic refresh that runs project-supplied code.
+Keep build-system execution behind a separate executable. See the
+[security model](docs/concepts/security.md) for current enforcement gaps.
+
 ## Keep existing C as the verification boundary
 
 Prove the existing program. Do not weaken claims or rewrite otherwise-correct C
