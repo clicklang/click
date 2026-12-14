@@ -5295,6 +5295,7 @@ impl IntegerScopeSummary {
 enum ScopeNode {
     Integer(u64),
     MachineMatch(u64),
+    Float(u64),
 }
 
 type ScopeSummaries = HashMap<ScopeNode, IntegerScopeSummary>;
@@ -8847,7 +8848,11 @@ fn collect_float_scope_summary(
     if let Some(argument) = root.written_argument() {
         return collect_scope_summary_in_argument(argument, summaries);
     }
-    match root.node() {
+    let key = ScopeNode::Float(root.id());
+    if let Some(summary) = summaries.get(&key) {
+        return summary.clone();
+    }
+    let summary = match root.node() {
         KernelTermNode::FloatLiteral { .. } => IntegerScopeSummary::default(),
         KernelTermNode::Variable(variable) => machine_variable_scope_summary(variable, summaries),
         KernelTermNode::FloatRead(read) => collect_pointer_scope_summary(
@@ -8887,8 +8892,25 @@ fn collect_float_scope_summary(
         KernelTermNode::ImportedScalar(input) => {
             collect_bitvector_scope_summary(input.value(), summaries)
         }
+        KernelTermNode::If { arguments } => {
+            let condition = StoredConditionTerm::from_root(arguments[0].clone())
+                .expect("float selection guard");
+            let mut summary =
+                collect_condition_scope_summary(condition.variable_collection_view(), summaries);
+            for branch in &arguments[1..] {
+                if crate::instrumentation::checked_collection_exhausted() {
+                    return IntegerScopeSummary::default();
+                }
+                summary.merge(collect_float_scope_summary(branch, summaries));
+            }
+            summary
+        }
         node => unreachable!("float value root {node:?}"),
+    };
+    if !crate::instrumentation::checked_collection_exhausted() {
+        summaries.insert(key, summary.clone());
     }
+    summary
 }
 
 /// A float or machine integer operand of a float producer.
@@ -8984,6 +9006,46 @@ mod float_scope_summary_tests {
                 read.clone(),
                 997_303,
                 [vec![], vec![997_302, 997_303], vec![997_302, 997_303]],
+            ),
+            (
+                // A Boolean declaration is a capture, but expression
+                // variables include it only in connection mode.
+                "Boolean guard",
+                KernelTerm::conditional_raw(
+                    ty.clone(),
+                    [
+                        KernelTerm::variable(KernelType::Bool, Variable(997_329)),
+                        float(997_327),
+                        float(997_328),
+                    ],
+                ),
+                997_329,
+                [
+                    vec![],
+                    vec![997_327, 997_328],
+                    vec![997_327, 997_328, 997_329],
+                ],
+            ),
+            (
+                "comparison guard",
+                KernelTerm::conditional_raw(
+                    ty.clone(),
+                    [
+                        KernelTerm::boolean_comparison_raw(
+                            MachineIntegerType::Int32,
+                            crate::kernel::CompareRelation::Equal,
+                            [terms::int32_var(Variable(997_329)), terms::int32_literal(7)],
+                        ),
+                        float(997_327),
+                        float(997_328),
+                    ],
+                ),
+                997_329,
+                [
+                    vec![],
+                    vec![997_327, 997_328, 997_329],
+                    vec![997_327, 997_328, 997_329],
+                ],
             ),
             (
                 "negate",

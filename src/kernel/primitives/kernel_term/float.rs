@@ -366,7 +366,7 @@ mod tests {
     }
 
     #[test]
-    fn unmigrated_float_selections_keep_the_exact_native_payload() {
+    fn float_selections_are_typed_conditional_roots() {
         let _session = crate::kernel::VerificationSession::enter();
         for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
             let native = OldMachineTerm::If {
@@ -375,7 +375,8 @@ mod tests {
                 else_term: Box::new(OldMachineTerm::var(Variable(999938))),
             };
             let root = KernelTermImport::default().float(format, &native);
-            assert!(matches!(root.node(), KernelTermNode::ImportedScalar(_)));
+            assert!(matches!(root.node(), KernelTermNode::If { .. }));
+            assert_eq!(root.ty(), &KernelType::Program(format.program_type()));
             assert_eq!(
                 KernelTermExport::float(&root).unwrap(),
                 format.value(native)
