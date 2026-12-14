@@ -1254,12 +1254,6 @@ fn shared_remainder_rewrite(value: &KernelTerm) -> Option<(Vec<StoredConditionTe
     ))
 }
 
-#[cfg(test)]
-fn imported(format: MachineIntegerType, value: OldMachineTerm) -> KernelTerm {
-    KernelTermImport::default()
-        .machine_arithmetic(format, &value)
-        .expect("machine arithmetic result")
-}
 fn constant(format: MachineIntegerType, value: u32) -> KernelTerm {
     KernelTerm::machine_word(format, value.into())
 }
@@ -1585,6 +1579,90 @@ fn comparison_read_fixture(value: KernelTerm) -> (Variable, Variable) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::kernel::test_terms as terms;
+
+    // Compute the reference result with Rust integer operations. A literal of
+    // another width can participate in an identity but cannot supply a word32.
+    fn expected_word32(
+        format: MachineIntegerType,
+        op: MachineBinaryOp,
+        (lt, x): (MachineIntegerType, u128),
+        (rt, y): (MachineIntegerType, u128),
+    ) -> KernelTerm {
+        use MachineBinaryOp::*;
+        let signed = format == MachineIntegerType::Int32;
+        let literal = |v: u32| KernelTerm::machine_word(format, v.into());
+        let operand = |ty: MachineIntegerType, bits| {
+            if ty.format().bits() == 32 {
+                KernelTerm::machine_word(format, bits)
+            } else {
+                KernelTerm::machine_word(ty, bits)
+            }
+        };
+        let mut left = operand(lt, x);
+        let mut right = operand(rt, y);
+        let a = (lt.format().bits() == 32).then_some(x as u32);
+        let b = (rt.format().bits() == 32).then_some(y as u32);
+        if let (Some(x), Some(y)) = (a, b) {
+            let bits = match op {
+                Add => Some(x.wrapping_add(y)),
+                Subtract => Some(x.wrapping_sub(y)),
+                Multiply => Some(x.wrapping_mul(y)),
+                Divide if signed => (x as i32).checked_div(y as i32).map(|v| v as u32),
+                Remainder if signed => (x as i32).checked_rem(y as i32).map(|v| v as u32),
+                Divide => x.checked_div(y),
+                Remainder => x.checked_rem(y),
+                ShiftLeft if signed => (y < 32 && x <= (i32::MAX as u32 >> y)).then(|| x << y),
+                ShiftLeft => x.checked_shl(y),
+                ShiftRight if signed => (x as i32).checked_shr(y).map(|v| v as u32),
+                ShiftRight => x.checked_shr(y),
+                BitwiseAnd => Some(x & y),
+                BitwiseOr => Some(x | y),
+                BitwiseXor => Some(x ^ y),
+            };
+            if let Some(bits) = bits {
+                return literal(bits);
+            }
+        } else {
+            match (a, op, b) {
+                (Some(0), Multiply | BitwiseAnd, _) | (_, Multiply | BitwiseAnd, Some(0)) => {
+                    return literal(0);
+                }
+                (Some(u32::MAX), BitwiseOr, _) | (_, BitwiseOr, Some(u32::MAX)) => {
+                    return literal(u32::MAX);
+                }
+                (Some(0), Add | BitwiseOr | BitwiseXor, _)
+                | (Some(1), Multiply, _)
+                | (Some(u32::MAX), BitwiseAnd, _) => {
+                    return right.with_machine_observation_type(format);
+                }
+                (_, Add | Subtract | BitwiseOr | BitwiseXor | ShiftRight, Some(0))
+                | (_, Multiply | Divide, Some(1))
+                | (_, BitwiseAnd, Some(u32::MAX)) => {
+                    return left.with_machine_observation_type(format);
+                }
+                (_, ShiftLeft, Some(0)) if !signed => {
+                    return left.with_machine_observation_type(format);
+                }
+
+                (None, Subtract | BitwiseXor, None) if (lt, x) == (rt, y) => return literal(0),
+                (None, BitwiseOr | BitwiseAnd, None) if (lt, x) == (rt, y) => {
+                    return left.with_machine_observation_type(format);
+                }
+                (_, BitwiseXor, _)
+                    if crate::kernel::machine_operand_syntax_cmp(
+                        (&left).into(),
+                        (&right).into(),
+                    )
+                    .is_gt() =>
+                {
+                    std::mem::swap(&mut left, &mut right)
+                }
+                _ => {}
+            }
+        }
+        terms::machine_binary(format, op, left, right)
+    }
 
     #[test]
     fn comparison_shifts_preserve_the_count_root_and_signed_result() {
@@ -1596,12 +1674,14 @@ mod tests {
             for (count_format, bits) in [(T::UInt32, 2), (T::UInt16, 64), (T::UInt128, 1 << 90)] {
                 let count = KernelTerm::machine_word(count_format, bits);
                 for op in [ShiftLeft, ShiftRight] {
-                    let expected = OldMachineTerm::machine_binary(
-                        format,
-                        op,
-                        left.machine_literal().unwrap().old_term(),
-                        count.machine_literal().unwrap().old_term(),
-                    );
+                    let expected = match (format, op, bits) {
+                        (T::Int64, ShiftRight, 2) => {
+                            KernelTerm::machine_word(format, 0xe000_0000_0000_0000)
+                        }
+                        (T::UInt64, ShiftRight, 2) => KernelTerm::machine_word(format, 1 << 61),
+                        (T::UInt64, ShiftLeft, 2) => KernelTerm::machine_word(format, 0),
+                        _ => terms::machine_binary(format, op, left.clone(), count.clone()),
+                    };
                     let before = KernelTermExport::machine_export_count();
                     let results = [
                         comparison_binary(format, op, left.clone(), count.clone()),
@@ -1612,7 +1692,7 @@ mod tests {
                         if let KernelTermNode::MachineBinary { arguments, .. } = rewritten.node() {
                             assert_eq!(arguments[1], count);
                         }
-                        assert_eq!(KernelTermExport::machine(&rewritten).unwrap(), expected);
+                        assert_eq!(rewritten, expected);
                     }
                 }
             }
@@ -1634,19 +1714,23 @@ mod tests {
                 (ShiftLeft, T::UInt64, 1),
             ] {
                 let right = KernelTerm::machine_word(right_format, bits);
-                let expected = OldMachineTerm::machine_binary(
-                    format,
-                    op,
-                    left.machine_literal().unwrap().old_term(),
-                    right.machine_literal().unwrap().old_term(),
-                );
+                let mask = format.format().mask();
+                let expected = match op {
+                    Multiply => KernelTerm::machine_word(format, mask - 1),
+                    BitwiseAnd => KernelTerm::machine_word(format, 7),
+                    ShiftLeft if right_format == T::Int32 => {
+                        KernelTerm::machine_word(format, mask - 7)
+                    }
+                    ShiftLeft => terms::machine_binary(format, op, left.clone(), right.clone()),
+                    _ => unreachable!(),
+                };
                 let before = KernelTermExport::machine_export_count();
                 let folded = selected_literal_binary(format, op, &left, &right).unwrap();
                 assert_eq!(KernelTermExport::machine_export_count(), before);
                 if let KernelTermNode::MachineBinary { arguments, .. } = folded.node() {
                     assert_eq!(arguments[1], right);
                 }
-                assert_eq!(KernelTermExport::machine(&folded).unwrap(), expected);
+                assert_eq!(folded, expected);
             }
         }
     }
@@ -1690,12 +1774,8 @@ mod tests {
                         Op::BitwiseOr,
                         Op::BitwiseXor,
                     ] {
-                        let expected = OldMachineTerm::machine_binary(
-                            format,
-                            op,
-                            left.machine_literal().unwrap().old_term(),
-                            right.machine_literal().unwrap().old_term(),
-                        );
+                        let expected =
+                            expected_word32(format, op, (left_type, bits), (right_type, count));
                         let before = KernelTermExport::machine_export_count();
                         let result = selected_literal_binary(format, op, &left, &right).unwrap();
                         assert_eq!(KernelTermExport::machine_export_count(), before);
@@ -1706,8 +1786,7 @@ mod tests {
                             assert_eq!(arguments[1], right);
                         }
                         assert_eq!(
-                            KernelTermExport::machine(&result).unwrap(),
-                            expected,
+                            result, expected,
                             "{format:?} {left_type:?} {op:?} {right_type:?} {count}"
                         );
                     }
@@ -1717,12 +1796,10 @@ mod tests {
     }
 
     fn check_conditional_rewrite(
-        format: MachineIntegerType,
-        native: OldMachineTerm,
+        root: KernelTerm,
         guards: Vec<StoredConditionTerm>,
         proven: KernelTerm,
     ) {
-        let root = imported(format, native.clone());
         for omitted in 0..=guards.len() {
             for refuted in [false, true] {
                 let mut selected = PureFactContext::new();
@@ -1757,7 +1834,7 @@ mod tests {
                 assert_eq!(
                     actual,
                     *expected,
-                    "{native:?}, omitted={omitted}, refuted={refuted}; actual={:?}; expected={:?}",
+                    "{root:?}, omitted={omitted}, refuted={refuted}; actual={:?}; expected={:?}",
                     actual.node(),
                     expected.node()
                 );
@@ -1830,34 +1907,23 @@ mod tests {
     fn shared_conditional_remainders_preserve_selected_guards() {
         let _session = crate::kernel::VerificationSession::enter();
         for format in [MachineIntegerType::Int32, MachineIntegerType::UInt64] {
-            let n = OldMachineTerm::written_binary(
+            let n = terms::machine_binary(
                 format,
                 MachineBinaryOp::Add,
-                OldMachineTerm::var(Variable(985001)),
-                OldMachineTerm::var(Variable(985002)),
+                terms::machine_variable(format, Variable(985001)),
+                terms::machine_variable(format, Variable(985002)),
             );
-            let constant = |number| {
-                crate::kernel::machine_integer::range::constant_word(
-                    format,
-                    &num_bigint::BigInt::from(number),
-                )
-                .unwrap()
-            };
+            let constant = |number| KernelTerm::machine_word(format, number);
             for divisor in [0, 1, 5] {
                 let d = constant(divisor);
                 let inputs = [
                     n.clone(),
-                    OldMachineTerm::written_binary(
+                    terms::machine_binary(format, MachineBinaryOp::Subtract, n.clone(), d.clone()),
+                    terms::machine_binary(
                         format,
                         MachineBinaryOp::Subtract,
                         n.clone(),
-                        d.clone(),
-                    ),
-                    OldMachineTerm::written_binary(
-                        format,
-                        MachineBinaryOp::Subtract,
-                        n.clone(),
-                        OldMachineTerm::written_binary(
+                        terms::machine_binary(
                             format,
                             MachineBinaryOp::Remainder,
                             n.clone(),
@@ -1866,28 +1932,36 @@ mod tests {
                     ),
                 ];
                 for (case, input) in inputs.into_iter().enumerate() {
-                    let native = OldMachineTerm::written_binary(
+                    let root = terms::machine_binary(
                         format,
                         MachineBinaryOp::Remainder,
                         input.clone(),
                         d.clone(),
                     );
-                    let guards = native
-                        .guarded_remainder_rewrite()
-                        .map(|(guards, _)| guards)
-                        .unwrap_or_default();
+                    use MachineIntegerType::{Int32, UInt64};
+                    use terms::root_condition as guards;
+                    let guards = match (format, divisor, case) {
+                        (_, 1, _) | (Int32, 0, _) | (UInt64, 5, 2) => vec![],
+                        (Int32, 5, 1) => vec![guards::signed_less_equal(d.clone(), n.clone())],
+                        (UInt64, 5, 1) => vec![guards::uint64_less_equal(d.clone(), n.clone())],
+                        (Int32, _, _) => vec![
+                            guards::signed_less_equal(constant(0), input.clone()),
+                            guards::signed_less_than(input.clone(), d.clone()),
+                        ],
+                        _ => vec![guards::uint64_less_than(input.clone(), d.clone())],
+                    };
                     let expected = match (format, divisor, case) {
                         (_, 1, _) | (MachineIntegerType::UInt64, 5, 2) => constant(0),
-                        (MachineIntegerType::Int32, 0, _) => native.clone(),
+                        (MachineIntegerType::Int32, 0, _) => root.clone(),
                         // The selected unsigned bound also decides the inner
                         // remainder. Keep the resulting subtraction unfolded.
-                        (MachineIntegerType::UInt64, 0, 2) => OldMachineTerm::written_binary(
+                        (MachineIntegerType::UInt64, 0, 2) => terms::machine_binary(
                             format,
                             MachineBinaryOp::Subtract,
                             n.clone(),
                             n.clone(),
                         ),
-                        (_, 5, 1) => OldMachineTerm::written_binary(
+                        (_, 5, 1) => terms::machine_binary(
                             format,
                             MachineBinaryOp::Remainder,
                             n.clone(),
@@ -1895,7 +1969,7 @@ mod tests {
                         ),
                         _ => input,
                     };
-                    check_conditional_rewrite(format, native, guards, imported(format, expected));
+                    check_conditional_rewrite(root, guards, expected);
                 }
             }
         }
@@ -1905,31 +1979,39 @@ mod tests {
     fn shared_conditional_low_word_multiple_requires_the_full_width_bound() {
         let _session = crate::kernel::VerificationSession::enter();
         use MachineIntegerType as T;
-        let n = OldMachineTerm::uint64_add(
-            OldMachineTerm::var(Variable(985021)),
-            OldMachineTerm::var(Variable(985022)),
+        let wide = |op, a, b| terms::machine_binary(T::UInt64, op, a, b);
+        let n = wide(
+            MachineBinaryOp::Add,
+            terms::uint64_var(Variable(985021)),
+            terms::uint64_var(Variable(985022)),
         );
-        let d = OldMachineTerm::uint64_constant(5);
-        let multiple =
-            OldMachineTerm::uint64_subtract(n.clone(), OldMachineTerm::uint64_remainder(n, d));
-        let low = OldMachineTerm::uint32_from_64(multiple);
-        for low in [
-            low.clone(),
-            OldMachineTerm::sign_cast32(T::UInt32, T::Int32, low),
-        ] {
-            let input = OldMachineTerm::written_binary(
+        let multiple = wide(
+            MachineBinaryOp::Subtract,
+            n.clone(),
+            wide(
+                MachineBinaryOp::Remainder,
+                n.clone(),
+                terms::uint64_literal(5),
+            ),
+        );
+        let low = terms::machine_cast_spelled(
+            MachineCastSpelling::UInt32From64,
+            T::UInt64,
+            T::UInt32,
+            multiple,
+        );
+        for low in [low.clone(), terms::machine_cast(T::UInt32, T::Int32, low)] {
+            let input = terms::machine_binary(
                 T::Int32,
                 MachineBinaryOp::Remainder,
                 low,
-                OldMachineTerm::constant(5),
+                terms::int32_literal(5),
             );
-            let guards = input.guarded_remainder_rewrite().unwrap().0;
-            check_conditional_rewrite(
-                T::Int32,
-                input,
-                guards,
-                crate::kernel::test_terms::int32_literal(0),
-            );
+            let guards = vec![terms::root_condition::uint64_less_equal(
+                n.clone(),
+                terms::uint64_literal(i32::MAX as u64),
+            )];
+            check_conditional_rewrite(input, guards, crate::kernel::test_terms::int32_literal(0));
         }
     }
 
@@ -1949,41 +2031,33 @@ mod tests {
         ] {
             for destination in [T::Int8, T::UInt8, T::Int16, T::UInt16] {
                 let value = if source.format().bits() >= 32 {
-                    OldMachineTerm::written_binary(
+                    terms::machine_binary(
                         source,
                         MachineBinaryOp::Add,
-                        OldMachineTerm::var(Variable(985011)),
-                        OldMachineTerm::var(Variable(985012)),
+                        terms::machine_variable(source, Variable(985011)),
+                        terms::machine_variable(source, Variable(985012)),
                     )
                 } else {
-                    OldMachineTerm::var(Variable(985011))
+                    terms::machine_variable(source, Variable(985011))
                 };
                 let Some((bounds, carrier)) = crate::kernel::assumptions::narrowed_cast_identity(
-                    MachineOperandView::Old(&value),
+                    MachineOperandView::Shared(&value),
                     source,
                     destination,
                 ) else {
                     continue;
                 };
-                let native = OldMachineTerm::Cast {
-                    spelling: MachineCastSpelling::Generic,
-                    from: destination,
-                    to: T::Int32,
-                    value: OldMachineTerm::Cast {
-                        spelling: MachineCastSpelling::Generic,
-                        from: source,
-                        to: destination,
-                        value: value.into(),
-                    }
-                    .into(),
-                };
+                let root = terms::machine_cast(
+                    destination,
+                    T::Int32,
+                    terms::machine_cast(source, destination, value),
+                );
                 let guards = bounds
                     .into_iter()
                     .map(|bound| bound.conditions[0].clone())
                     .collect();
                 check_conditional_rewrite(
-                    T::Int32,
-                    native,
+                    root,
                     guards,
                     carrier.with_machine_observation_type(T::Int32),
                 );
@@ -2363,26 +2437,15 @@ mod tests {
         let b = Variable(992212);
         let c = Variable(992213);
         let expression = |integer| {
-            imported(
-                format,
-                OldMachineTerm::written_binary(
-                    format,
-                    MachineBinaryOp::Add,
-                    OldMachineTerm::IntegerToMachine {
-                        destination: format,
-                        value: IntegerTerm::Add(
-                            IntegerTerm::Variable(integer).into(),
-                            IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
-                                format,
-                                OldMachineTerm::var(a),
-                            ))
-                            .into(),
-                        )
-                        .into(),
-                    },
-                    OldMachineTerm::var(c),
-                ),
-            )
+            let sum = IntegerTerm::Add(
+                IntegerTerm::Variable(integer).into(),
+                IntegerTerm::Machine(
+                    SharedMachineIntegerTerm::from_shared(format, terms::int32_var(a)).unwrap(),
+                )
+                .into(),
+            );
+            let conversion = terms::integer_to_machine(format, sum);
+            terms::int32_add(conversion, terms::int32_var(c))
         };
         let (left, right) = (expression(a), expression(b));
         let exports = KernelTermExport::machine_export_count();
@@ -2418,13 +2481,18 @@ mod tests {
         // Explicit output still reconstructs the exact source and imports to
         // the same identity after the original boxed source has been dropped.
         let native = KernelTermExport::machine(&left).unwrap();
-        assert_eq!(imported(format, native), left);
+        assert_eq!(
+            KernelTermImport::default()
+                .machine_arithmetic(format, &native)
+                .unwrap(),
+            left
+        );
     }
     #[test]
     fn index_rewrite_refuses_an_opaque_integer_replacement() {
         use crate::kernel::{
-            Address, LoadKind, ProgramPoint, ProgramValue, PureFunctionArgument,
-            SharedPureApplication, SymbolicMemory,
+            Address, LoadKind, ProgramPoint, PureFunctionArgument, SharedPureApplication,
+            SymbolicMemory,
         };
         let _session = crate::kernel::VerificationSession::enter();
         let format = MachineIntegerType::UInt64;
@@ -2432,12 +2500,13 @@ mod tests {
         let to: SharedIntegerTerm =
             IntegerTerm::PureFunctionApplication(SharedPureApplication::intern_fixture(
                 "opaque_argument".into(),
-                vec![PureFunctionArgument::Value(ProgramValue::UInt64(
-                    crate::kernel::RetainedUInt64::from_test_word(OldMachineTerm::read_named(
-                        ProgramPoint::at(&(crate::kernel::intern_memory(SymbolicMemory::new()))),
-                        Box::new(Address::symbolic(Variable(87654402))),
+                vec![PureFunctionArgument::Value(terms::uint64_value(
+                    terms::machine_read(
+                        format,
+                        ProgramPoint::at(&crate::kernel::intern_memory(SymbolicMemory::new())),
+                        Address::symbolic(Variable(87654402)),
                         LoadKind::Bits64,
-                    )),
+                    ),
                 ))],
             ))
             .into();
@@ -2521,22 +2590,24 @@ mod call_tests {
 
     #[test]
     fn unsized_pure_call_replay_keeps_nested_producers_cold() {
+        use crate::kernel::test_terms as terms;
         let _session = VerificationSession::enter();
         let format = MachineIntegerType::Int64;
-        let from = OldMachineTerm::var(Variable(996830));
-        let to = OldMachineTerm::var(Variable(996831));
-        let sibling = OldMachineTerm::var(Variable(996832));
-        let written = |first: OldMachineTerm| OldMachineTerm::PureFunctionApplication {
-            name: "outer".into(),
-            arguments: vec![OldMachineTerm::PureFunctionApplication {
-                name: "inner".into(),
-                arguments: vec![first, sibling.clone()],
-            }],
+        let from_root = terms::int32_variable(996830);
+        let to_replacement = terms::int32_variable(996831);
+        let sibling = terms::int32_variable(996832);
+        let written = |first| {
+            KernelTerm::written_word_call(
+                format,
+                "outer".into(),
+                [WrittenWordSlot::untyped_call(
+                    "inner".into(),
+                    [first, sibling.clone()]
+                        .map(|child| WrittenWordSlot::rewritten_argument(child).unwrap()),
+                )],
+            )
         };
-        let observation = SharedMachineIntegerTerm::intern(format, written(from.clone()));
-        let root = KernelTerm::machine_observation_leaf(format, observation);
-        let from_root = crate::kernel::test_terms::int32_variable(996830);
-        let to_replacement = crate::kernel::test_terms::int32_variable(996831);
+        let root = written(from_root.clone());
         let exports = KernelTermExport::machine_export_count();
         let mut rewrite = TermRewrite::for_bits_checked(&from_root, &to_replacement);
         let result = rewrite.shared_machine_operand(&root).unwrap();
@@ -2568,12 +2639,9 @@ mod call_tests {
         assert_eq!(name, "inner");
         let (format, selected) = children.argument(0).unwrap();
         assert_eq!(format, None);
-        assert_eq!(selected.variable(), to.written_variable());
-        assert_eq!(
-            children.get(1).unwrap().variable(),
-            sibling.written_variable()
-        );
-        assert_eq!(KernelTermExport::machine(&result).unwrap(), written(to));
+        assert_eq!(selected.variable(), Some(&Variable(996831)));
+        assert_eq!(children.get(1).unwrap().variable(), Some(&Variable(996832)));
+        assert_eq!(result, written(to_replacement));
     }
 
     #[test]

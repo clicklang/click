@@ -595,7 +595,37 @@ impl TermRewrite<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::kernel::test_terms::machine_variable;
 
+    fn constructor(datatype: &AlgebraicTerm, fields: Vec<KernelTerm>) -> KernelTerm {
+        KernelConstructor {
+            algebraic_type: datatype.algebraic_type.clone(),
+            variant: "Arm".into(),
+            fields,
+        }
+        .into_term()
+    }
+
+    fn single_arm(
+        scrutinee: KernelTerm,
+        bindings: Vec<KernelTerm>,
+        binding_names: BindingNames,
+        body: KernelTerm,
+    ) -> KernelMatch {
+        KernelMatch::new(
+            body.ty().clone(),
+            scrutinee,
+            vec![(
+                KernelMatchArm {
+                    variant: "Arm".into(),
+                    bindings,
+                    binding_names,
+                },
+                body,
+            )],
+        )
+        .unwrap()
+    }
     #[test]
     fn known_machine_match_substitutes_the_exact_retained_wide_field() {
         for format in [MachineIntegerType::Int128, MachineIntegerType::UInt128] {
@@ -680,19 +710,12 @@ mod tests {
             } else {
                 KernelTerm::variable(ty.clone(), Variable(996_028))
             };
-            let mut known = symbolic.clone();
-            known.node = AlgebraicTermNode::Constructor {
-                variant: "Arm".into(),
-                fields: vec![AlgebraicValue::Program(
-                    format
-                        .value_from_term(OldMachineTerm::var(payload_id))
-                        .expect("test value admits its written operand"),
-                )],
-            };
+            let known = constructor(&symbolic, vec![payload.clone()]);
+            let symbolic = KernelTermImport::default().algebraic(&symbolic);
             for (scrutinee, expected) in [(&known, &payload), (&symbolic, &binding)] {
                 let matched = KernelMatch::new(
                     ty.clone(),
-                    KernelTermImport::default().algebraic(scrutinee),
+                    scrutinee.clone(),
                     vec![(
                         KernelMatchArm {
                             variant: "Arm".into(),
@@ -757,44 +780,31 @@ mod tests {
             formats
                 .into_iter()
                 .zip(values)
-                .map(|(format, variable)| {
-                    AlgebraicValue::Program(
-                        format
-                            .value_from_term(OldMachineTerm::var(variable))
-                            .expect("test value admits its written operand"),
-                    )
-                })
+                .map(|(format, id)| machine_variable(format, id))
                 .collect()
         };
         let symbolic =
             KernelMatch::test_scrutinee(carriers.map(AlgebraicValueType::Program).to_vec());
-        let known = AlgebraicTerm {
-            algebraic_type: symbolic.algebraic_type.clone(),
-            node: AlgebraicTermNode::Constructor {
-                variant: "Arm".into(),
-                fields: fields(payloads),
-            },
-        };
+        let known = constructor(&symbolic, fields(payloads));
+        let symbolic = KernelTermImport::default().algebraic(&symbolic);
         for (index, format) in formats.into_iter().enumerate() {
             let ty = KernelType::Program(format.program_type());
             let other = KernelTerm::variable(ty.clone(), Variable(996_045));
             for (scrutinee, expected) in [(&known, payloads[index]), (&symbolic, bindings[index])] {
-                let word = OldMachineTerm::AlgebraicMatch {
-                    scrutinee: Box::new(scrutinee.clone()),
-                    arms: vec![AlgebraicBitvectorMatchArm {
-                        variant: "Arm".into(),
-                        bindings: fields(bindings),
-                        body: OldMachineTerm::var(bindings[index]),
-                        binding_names: BindingNames::written(&["signed".into(), "unsigned".into()]),
-                    }],
-                };
+                let word = single_arm(
+                    scrutinee.clone(),
+                    fields(bindings),
+                    BindingNames::written(&["signed".into(), "unsigned".into()]),
+                    machine_variable(format, bindings[index]),
+                )
+                .into_term();
                 let exports = KernelTermExport::machine_export_count();
                 let arm_outputs = KernelMatch::scalar_output_count();
                 let fact = StoredConditionTerm::written_machine_comparison_with_raw_reads(
                     format,
                     CompareRelation::LessThan,
                     [
-                        MachineOperandView::Old(&word),
+                        MachineOperandView::Shared(&word),
                         MachineOperandView::Shared(&other),
                     ],
                 );
@@ -830,11 +840,8 @@ mod tests {
                 );
                 assert_eq!(KernelTermExport::machine_export_count(), exports);
                 assert_eq!(KernelMatch::scalar_output_count(), arm_outputs);
-                let (_, [actual, _]) = fact.written_machine_predicate_operands().unwrap();
-                assert_eq!(actual, &word);
-                let OldMachineTerm::AlgebraicMatch { arms, .. } = actual else {
-                    panic!("written arms");
-                };
+                assert_eq!(original, &word);
+                let arms = &matched.arms;
                 assert_eq!(arms[0].binding_names.get(0), Some("signed"));
                 assert_eq!(arms[0].binding_names.get(1), Some("unsigned"));
             }
@@ -1149,40 +1156,20 @@ mod tests {
             MachineIntegerType::UInt128,
         ] {
             let ty = format.program_type();
-            let binding = AlgebraicValue::Program(
-                format
-                    .value_from_term(OldMachineTerm::var(Variable(7)))
-                    .expect("test value admits its written operand"),
+            let binding = machine_variable(format, Variable(7));
+            let payload = machine_variable(format, Variable(8));
+            let datatype = KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(ty)]);
+            let common = single_arm(
+                constructor(&datatype, vec![payload.clone()]),
+                vec![binding.clone()],
+                Default::default(),
+                binding,
             );
-            let mut scrutinee = KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(ty)]);
-            scrutinee.node = AlgebraicTermNode::Constructor {
-                variant: "Arm".into(),
-                fields: vec![AlgebraicValue::Program(
-                    format
-                        .value_from_term(OldMachineTerm::var(Variable(8)))
-                        .expect("test value admits its written operand"),
-                )],
-            };
-            let native = OldMachineTerm::AlgebraicMatch {
-                scrutinee: Box::new(scrutinee.clone()),
-                arms: vec![AlgebraicBitvectorMatchArm {
-                    variant: "Arm".into(),
-                    bindings: vec![binding],
-                    binding_names: Default::default(),
-                    body: OldMachineTerm::var(Variable(7)),
-                }],
-            };
-            let common =
-                KernelMatch::import_machine(&mut KernelTermImport::default(), format, &native)
-                    .unwrap();
             let result = TermRewrite::empty()
                 .reduce_retained_match(&common)
                 .unwrap()
                 .unwrap();
-            assert_eq!(
-                KernelTermExport::machine(&result).unwrap(),
-                OldMachineTerm::var(Variable(8))
-            );
+            assert_eq!(result, payload);
         }
         let mut scrutinee = KernelMatch::test_scrutinee(vec![AlgebraicValueType::Integer]);
         scrutinee.node = AlgebraicTermNode::Constructor {
@@ -1464,37 +1451,26 @@ mod tests {
     #[test]
     fn written_match_key_checks_retained_payload_and_binders() {
         let _session = crate::kernel::VerificationSession::enter();
-        let format = MachineIntegerType::Int32;
+
         let binder = Variable(996_026);
         let payload = Variable(996_027);
         for carrier in [MachineIntegerType::Int128, MachineIntegerType::UInt128] {
-            let field = |id| {
-                AlgebraicValue::Program(
-                    carrier
-                        .value_from_term(OldMachineTerm::var(id))
-                        .expect("test value admits its written operand"),
-                )
-            };
+            let datatype = KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(
+                carrier.program_type(),
+            )]);
             let build = |binder, payload| {
-                let mut scrutinee = KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(
-                    carrier.program_type(),
-                )]);
-                scrutinee.node = AlgebraicTermNode::Constructor {
-                    variant: "Arm".into(),
-                    fields: vec![field(payload)],
-                };
-                OldMachineTerm::AlgebraicMatch {
-                    scrutinee: Box::new(scrutinee),
-                    arms: vec![AlgebraicBitvectorMatchArm {
-                        variant: "Arm".into(),
-                        bindings: vec![field(binder)],
-                        binding_names: Default::default(),
-                        body: OldMachineTerm::constant(6),
-                    }],
-                }
+                single_arm(
+                    constructor(&datatype, vec![machine_variable(carrier, payload)]),
+                    vec![machine_variable(carrier, binder)],
+                    Default::default(),
+                    crate::kernel::test_terms::int32_literal(6),
+                )
+                .into_term()
             };
-            let native = build(binder, payload);
-            let retained = KernelTermImport::default().machine(format, &native);
+            let retained = build(binder, payload);
+            let same = build(binder, payload);
+            let changed_binding = build(Variable(996_028), payload);
+            let changed_payload = build(binder, Variable(996_029));
             let outputs = || {
                 (
                     KernelTermExport::algebraic_export_count(),
@@ -1504,9 +1480,9 @@ mod tests {
             };
             let before = outputs();
             let key = retained.scalar_storage_key();
-            assert!(key.matches_native(&native));
-            assert!(!key.matches_native(&build(Variable(996_028), payload)));
-            assert!(!key.matches_native(&build(binder, Variable(996_029))));
+            assert!(key == same.scalar_storage_key());
+            assert!(key != changed_binding.scalar_storage_key());
+            assert!(key != changed_payload.scalar_storage_key());
             assert_eq!(outputs(), before);
         }
     }
