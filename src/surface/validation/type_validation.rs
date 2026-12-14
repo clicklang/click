@@ -3103,6 +3103,22 @@ fn validate_resource_subject_expression_types(
     click_functions: &BinderMap<ClickFunctionType>,
     context: &str,
 ) -> Result<(), ClickError> {
+    let check_arguments =
+        |name: &str, arguments: &[SyntaxTerm], parameter_types: &[InterfaceType]| {
+            for (index, argument) in arguments.iter().enumerate() {
+                if matches!(resource, ResourceSubject::Authority(_))
+                    && matches!(argument, SyntaxTerm::ResourceWildcard)
+                {
+                    continue;
+                }
+                let actual =
+                    infer_contract_expression_type(argument, variables, click_functions, context)?;
+                if let (Some(actual), Some(&expected)) = (actual, parameter_types.get(index)) {
+                    check_resource_argument_type(name, index, argument, expected, actual, context)?;
+                }
+            }
+            Ok(())
+        };
     match resource {
         ResourceSubject::At { resource, .. } => validate_resource_subject_expression_types(
             resource,
@@ -3135,54 +3151,16 @@ fn validate_resource_subject_expression_types(
             arguments,
             parameter_types,
             ..
-        } => {
-            for (index, argument) in arguments.iter().enumerate() {
-                let actual =
-                    infer_contract_expression_type(argument, variables, click_functions, context)?;
-                if let (Some(actual), Some(expected)) = (actual, parameter_types.get(index))
-                    && !resource_types_compatible(name, index, actual, *expected)
-                    && !crate::surface::lowering::argument_is_null_pointer_constant(
-                        argument, *expected,
-                    )
-                {
-                    return Err(ClickError::new(resource_argument_type_message(
-                        name, index, *expected, actual, context,
-                    )));
-                }
-            }
-            Ok(())
-        }
-        ResourceSubject::Authority(protected) => {
-            let ResourceClause::Declared {
+        } => check_arguments(name, arguments, parameter_types),
+        ResourceSubject::Authority(protected) => match protected.as_ref() {
+            ResourceClause::Declared {
                 name,
+                arguments,
                 parameter_types,
                 ..
-            } = protected.as_ref()
-            else {
-                return Ok(());
-            };
-            for (index, argument) in crate::surface::authority_subject_arguments(protected)
-                .iter()
-                .enumerate()
-            {
-                if matches!(argument, SyntaxTerm::ResourceWildcard) {
-                    continue;
-                }
-                let actual =
-                    infer_contract_expression_type(argument, variables, click_functions, context)?;
-                if let (Some(actual), Some(expected)) = (actual, parameter_types.get(index))
-                    && !resource_types_compatible(name, index, actual, *expected)
-                    && !crate::surface::lowering::argument_is_null_pointer_constant(
-                        argument, *expected,
-                    )
-                {
-                    return Err(ClickError::new(resource_argument_type_message(
-                        name, index, *expected, actual, context,
-                    )));
-                }
-            }
-            Ok(())
-        }
+            } => check_arguments(name, arguments, parameter_types),
+            _ => Ok(()),
+        },
     }
 }
 
@@ -3770,29 +3748,35 @@ pub(in crate::surface) fn click_types_compatible(
 /// A resource argument follows the predicate rule,
 /// [`click_argument_types_compatible`]: a character pointer is passed as
 /// `uint8` bytes, so `cstr_at(s, n)` takes a C `char *s`.
-/// A resource argument of the wrong type. The heap `allocation` size
-/// names the two byte-count formats it takes.
-fn resource_argument_type_message(
+fn check_resource_argument_type(
     name: &str,
     index: usize,
+    argument: &SyntaxTerm,
     expected: InterfaceType,
     actual: InterfaceType,
     context: &str,
-) -> String {
-    if name == ResourceFact::ALLOCATION_RESOURCE_NAME && index == 1 {
-        return format!(
+) -> Result<(), ClickError> {
+    if resource_types_compatible(name, index, actual, expected)
+        || crate::surface::lowering::argument_is_null_pointer_constant(argument, expected)
+    {
+        return Ok(());
+    }
+    let message = if name == ResourceFact::ALLOCATION_RESOURCE_NAME && index == 1 {
+        format!(
             "resource `{name}` argument {index} expects int32 or uint64, got {} in {context}: \
              the byte count is a heap block's size, a 32-bit `int32` or a 64-bit `uint64` \
              (`size_t`) one; a signed 64-bit size is stated through its `size_t` conversion, \
              such as `allocation(result, bytes as uint64)`",
             describe_interface_type(actual)
-        );
-    }
-    format!(
-        "resource `{name}` argument {index} expects {}, got {} in {context}",
-        describe_interface_type(expected),
-        describe_interface_type(actual)
-    )
+        )
+    } else {
+        format!(
+            "resource `{name}` argument {index} expects {}, got {} in {context}",
+            describe_interface_type(expected),
+            describe_interface_type(actual)
+        )
+    };
+    Err(ClickError::new(message))
 }
 
 /// Argument 1 of `allocation` is the heap block's size: declared `int32`,
@@ -5231,16 +5215,14 @@ pub(super) fn validate_resource_clause(
                     click_function_types,
                     context,
                 )? {
-                    let expected = parameter_types[index];
-                    if !resource_types_compatible(name, index, actual, expected)
-                        && !crate::surface::lowering::argument_is_null_pointer_constant(
-                            argument, expected,
-                        )
-                    {
-                        return Err(ClickError::new(resource_argument_type_message(
-                            name, index, expected, actual, context,
-                        )));
-                    }
+                    check_resource_argument_type(
+                        name,
+                        index,
+                        argument,
+                        parameter_types[index],
+                        actual,
+                        context,
+                    )?;
                 }
             }
             Ok(())
