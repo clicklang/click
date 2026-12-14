@@ -1771,7 +1771,7 @@ mod word_call_tests {
         ];
         let native = OldMachineTerm::PureFunctionApplication {
             name: "sample".into(),
-            arguments: words.clone(),
+            arguments: words,
         };
         let mut import = KernelTermImport::default();
         let root = import.machine(format, &native);
@@ -1793,22 +1793,47 @@ mod word_call_tests {
             )
             .is_eq()
         );
-        let source_root = crate::kernel::proof::term_rewrite::written_source_root(&source);
-        let replacement = crate::kernel::proof::term_rewrite::written_replacement_root(&words[0]);
+        use crate::kernel::test_terms::{int32_literal, int32_value, int32_variable};
+        let source_root = int32_variable(1_006_321);
+        let replacement = literal.clone();
         let mut rewrite = crate::kernel::proof::term_rewrite::TermRewrite::for_bits_checked(
             &source_root,
             &replacement,
         );
+        let exports = KernelTermExport::machine_export_count();
         let result = rewrite.shared_machine_operand(&root).unwrap();
         assert_eq!(rewrite.refusal(), None);
-        assert!(matches!(
-            result.node(),
-            KernelTermNode::MachineWordCall { .. }
-        ));
+        let KernelTermNode::MachineWordCall { arguments, .. } = result.node() else {
+            panic!("rewritten word call");
+        };
+        let KernelTermNode::ApplicationCount(count) = arguments[3].node() else {
+            panic!("rewritten slice count");
+        };
+        // A count retains the selected application payload. A fresh call
+        // with the same arguments would have its own payload identity.
+        let application = &count.application;
+        assert_eq!(application.name(), slice.name());
+        assert_eq!(application.declared().get(), slice.declared().get());
         assert_eq!(
-            KernelTermExport::machine(&result).unwrap(),
-            rewrite.bits(&native)
+            application.arguments(),
+            &[PureFunctionArgument::Value(int32_value(
+                literal.with_machine_observation_type(MachineIntegerType::Int32),
+            ))]
         );
+        assert_eq!(
+            result,
+            KernelTerm::machine_word_call(
+                format,
+                "sample".into(),
+                vec![
+                    literal,
+                    int32_literal(6),
+                    handle,
+                    KernelTerm::application_count(application)
+                ]
+            )
+        );
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
         let ambiguous = OldMachineTerm::PureFunctionApplication {
             name: "sample".into(),
             arguments: vec![source.clone()],

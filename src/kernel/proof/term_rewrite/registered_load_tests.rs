@@ -4,11 +4,14 @@
 //! not inspect the collector's private summaries directly.
 
 use super::*;
-use crate::kernel::binary_node;
+use crate::kernel::test_terms::{
+    int32_add, int32_literal, int32_literal_value, int32_read, int32_value, int32_var,
+    scaled_int32_root,
+};
 use crate::kernel::{
     Address, AddressBase, AddressOffset, IntegerRangeFoldIndex, IntegerTerm, MachineIntegerType,
-    SharedIntegerRangeEndpoint, SharedIntegerTerm, SharedMachineIntegerTerm, SharedMemory,
-    SymbolicMemory, Term, Variable,
+    SharedIntegerRangeEndpoint, SharedMachineIntegerTerm, SharedMemory, SymbolicMemory, Term,
+    Variable,
 };
 use std::collections::BTreeMap;
 
@@ -28,8 +31,8 @@ fn exact_load(memory: &SharedMemory, pointer: &Address) -> Variable {
 fn int32_fold(accumulator: Variable, item: Variable, body: IntegerTerm) -> IntegerTerm {
     IntegerTerm::range_fold(
         IntegerRangeFoldIndex::Int32 {
-            start: SharedIntegerRangeEndpoint::intern(OldMachineTerm::constant(0)),
-            end: SharedIntegerRangeEndpoint::intern(OldMachineTerm::constant(1)),
+            start: SharedIntegerRangeEndpoint::from_shared(int32_literal(0)).unwrap(),
+            end: SharedIntegerRangeEndpoint::from_shared(int32_literal(1)).unwrap(),
         },
         IntegerTerm::constant_i64(0),
         accumulator,
@@ -52,10 +55,18 @@ fn integer_fold(accumulator: Variable, item: Variable, body: IntegerTerm) -> Int
 }
 
 fn machine_variable(variable: Variable) -> IntegerTerm {
-    IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
+    IntegerTerm::Machine(
+        SharedMachineIntegerTerm::from_shared(MachineIntegerType::Int32, int32_var(variable))
+            .unwrap(),
+    )
+}
+
+fn converted_index(variable: Variable) -> KernelTerm {
+    KernelTerm::integer_to_machine(
         MachineIntegerType::Int32,
-        OldMachineTerm::var(variable),
-    ))
+        KernelTerm::variable(KernelType::Integer, variable),
+    )
+    .unwrap()
 }
 
 #[test]
@@ -68,13 +79,7 @@ fn checked_program_substitution_reserves_free_integer_in_registered_load_pointer
         &memory,
         &Address::new(
             AddressBase::Concrete("registered-load-capture".into()),
-            AddressOffset::scaled_int32_node(
-                OldMachineTerm::IntegerToMachine {
-                    value: SharedIntegerTerm::from(IntegerTerm::Variable(free_integer)),
-                    destination: MachineIntegerType::Int32,
-                },
-                4,
-            ),
+            scaled_int32_root(converted_index(free_integer), 4),
         ),
     );
     let load = exact_load(
@@ -85,18 +90,9 @@ fn checked_program_substitution_reserves_free_integer_in_registered_load_pointer
         ),
     );
     let fold = integer_fold(accumulator, free_integer, machine_variable(source));
-    let source_term = OldMachineTerm::var(source);
-    let replacement_term = binary_node!(
-        Int32,
-        Add,
-        OldMachineTerm::var(load),
-        OldMachineTerm::constant(1),
-    );
-    let source_term_root = crate::kernel::proof::term_rewrite::written_source_root(&source_term);
-    let replacement_term_replacement =
-        crate::kernel::proof::term_rewrite::written_replacement_root(&replacement_term);
-    let mut rewrite =
-        TermRewrite::for_bits_checked(&source_term_root, &replacement_term_replacement);
+    let source_term = int32_var(source);
+    let replacement_term = int32_add(int32_var(load), int32_literal(1));
+    let mut rewrite = TermRewrite::for_bits_checked(&source_term, &replacement_term);
     rewrite.enable_registered_load_resolution();
     let output = rewrite.term(&Term::Integer(fold.into()));
     assert!(!rewrite.integer_work_exhausted);
@@ -115,18 +111,19 @@ fn checked_program_substitution_reserves_free_integer_in_registered_load_pointer
     );
     assert_eq!(
         body.as_ref(),
-        &IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
-            MachineIntegerType::Int32,
-            replacement_term.clone(),
-        ))
+        &IntegerTerm::Machine(
+            SharedMachineIntegerTerm::from_shared(
+                MachineIntegerType::Int32,
+                replacement_term.clone()
+            )
+            .unwrap()
+        )
     );
     let (_, pointer) = crate::kernel::eval::registered_load_for_variable(&inner_load)
         .expect("replacement load must retain its defining pointer");
     assert!(matches!(pointer.offset.clone().view(),
         crate::kernel::OffsetView::Int32Scaled { index: value, .. }
-            if matches!(value.structural_value(), OldMachineTerm::IntegerToMachine { value, .. }
-                if matches!(value.as_ref(), IntegerTerm::Variable(variable)
-                    if *variable == free_integer))));
+            if value.written_root() == Some(&converted_index(free_integer))));
 }
 
 #[test]
@@ -139,17 +136,13 @@ fn checked_program_substitution_reserves_free_program_in_registered_load_pointer
         &memory,
         &Address::new(
             AddressBase::Concrete("registered-load-capture".into()),
-            AddressOffset::scaled_int32_node(OldMachineTerm::var(free_c), 4),
+            scaled_int32_root(int32_var(free_c), 4),
         ),
     );
     let fold = int32_fold(accumulator, free_c, machine_variable(source));
-    let source_term = OldMachineTerm::var(source);
-    let replacement_term = OldMachineTerm::var(load);
-    let source_term_root = crate::kernel::proof::term_rewrite::written_source_root(&source_term);
-    let replacement_term_replacement =
-        crate::kernel::proof::term_rewrite::written_replacement_root(&replacement_term);
-    let mut rewrite =
-        TermRewrite::for_bits_checked(&source_term_root, &replacement_term_replacement);
+    let source_term = int32_var(source);
+    let replacement_term = int32_var(load);
+    let mut rewrite = TermRewrite::for_bits_checked(&source_term, &replacement_term);
     rewrite.enable_registered_load_resolution();
     let output = rewrite.term(&Term::Integer(fold.into()));
     assert!(!rewrite.integer_work_exhausted);
@@ -168,8 +161,7 @@ fn checked_program_substitution_reserves_free_program_in_registered_load_pointer
         .expect("replacement load must retain its defining pointer");
     assert!(matches!(pointer.offset.clone().view(),
         crate::kernel::OffsetView::Int32Scaled { index: value, .. }
-            if matches!(value.structural_value(), word
-                if word.written_variable() == Some(&free_c))));
+            if value.written_root() == Some(&int32_var(free_c))));
 }
 
 #[test]
@@ -178,7 +170,7 @@ fn checked_registered_load_rewrite_remints_nested_direct_offset() {
     let source = Variable(3_230_000);
     let inner_pointer = Address::new(
         AddressBase::Concrete("registered-load-capture".into()),
-        AddressOffset::scaled_int32_node(OldMachineTerm::var(source), 4),
+        scaled_int32_root(int32_var(source), 4),
     );
     let inner = exact_load(&memory, &inner_pointer);
     let outer = exact_load(
@@ -189,13 +181,9 @@ fn checked_registered_load_rewrite_remints_nested_direct_offset() {
         ),
     );
     let input = Term::Integer(machine_variable(outer).into());
-    let source_term = OldMachineTerm::var(source);
-    let replacement_term = OldMachineTerm::constant(9);
-    let source_term_root = crate::kernel::proof::term_rewrite::written_source_root(&source_term);
-    let replacement_term_replacement =
-        crate::kernel::proof::term_rewrite::written_replacement_root(&replacement_term);
-    let mut rewrite =
-        TermRewrite::for_bits_checked(&source_term_root, &replacement_term_replacement);
+    let source_term = int32_var(source);
+    let replacement_term = int32_literal(9);
+    let mut rewrite = TermRewrite::for_bits_checked(&source_term, &replacement_term);
     rewrite.enable_registered_load_resolution();
     let output = rewrite.term(&input);
     assert!(!rewrite.integer_work_exhausted);
@@ -240,13 +228,7 @@ fn checked_integer_binding_rewrites_registered_load_at_exact_state() {
     let source = Variable(3_240_000);
     let pointer = Address::new(
         AddressBase::Concrete("registered-load-capture".into()),
-        AddressOffset::scaled_int32_node(
-            OldMachineTerm::IntegerToMachine {
-                value: SharedIntegerTerm::from(IntegerTerm::var(source)),
-                destination: MachineIntegerType::Int32,
-            },
-            4,
-        ),
+        scaled_int32_root(converted_index(source), 4),
     );
     let load = exact_load(&memory, &pointer);
     let input = Term::Integer(machine_variable(load).into());
@@ -373,19 +355,16 @@ fn named_read_replacement_reaches_a_shared_integer_observation() {
 fn resource_comparison_forms_reach_structural_scalar_read_arguments() {
     let _session = crate::kernel::VerificationSession::enter();
     let address = Address::symbolic(Variable(3_219_020));
-    let memory = crate::kernel::intern_memory(SymbolicMemory::new().store(
-        address.clone(),
-        ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(
-            37u32.into(),
-        )),
-    ));
-    let relation = |term: OldMachineTerm| {
+    let memory = crate::kernel::intern_memory(
+        SymbolicMemory::new().store(address.clone(), int32_literal_value(37)),
+    );
+    let relation = |term: KernelTerm| {
         let parent = Resource::Composite {
             name: "storage".into(),
             arguments: vec![AlgebraicValue::Integer(
                 IntegerTerm::from_machine(
                     MachineIntegerType::Int32,
-                    crate::kernel::MachineOperandView::Old(&term.clone()),
+                    MachineOperandView::Shared(&term),
                 )
                 .unwrap(),
             )]
@@ -393,35 +372,33 @@ fn resource_comparison_forms_reach_structural_scalar_read_arguments() {
         };
         let child = Resource::Composite {
             name: "allocation".into(),
-            arguments: vec![AlgebraicValue::Program(crate::kernel::int32(term))].into(),
+            arguments: vec![AlgebraicValue::Program(int32_value(term))].into(),
         };
         Proposition::ResourceContains {
             parent: Box::new(parent),
             child: Box::new(child),
         }
     };
-    let read =
-        |memory, pointer| OldMachineTerm::read_named(memory, Box::new(pointer), LoadKind::Int32);
-    let goal = relation(read(ProgramPoint::at(&memory), address.clone()));
-    let expected = relation(OldMachineTerm::constant(37));
+    let goal = relation(int32_read(ProgramPoint::at(&memory), address.clone()));
+    let expected = relation(int32_literal(37));
     assert_eq!(
         crate::kernel::eval::comparison_form(&goal),
         Some(expected.clone())
     );
     assert!(crate::kernel::eval::proposition_mentions_scalar_read(&goal));
-    let other_address = relation(read(ProgramPoint::at(&memory), address.offset_by_bytes(4)));
+    let other_address = relation(int32_read(
+        ProgramPoint::at(&memory),
+        address.offset_by_bytes(4),
+    ));
     assert_ne!(
         crate::kernel::eval::comparison_form(&other_address),
         Some(expected.clone())
     );
-    let other_memory = crate::kernel::intern_memory(SymbolicMemory::new().store(
-        address.clone(),
-        ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(
-            38u32.into(),
-        )),
-    ));
+    let other_memory = crate::kernel::intern_memory(
+        SymbolicMemory::new().store(address.clone(), int32_literal_value(38)),
+    );
     assert_ne!(
-        crate::kernel::eval::comparison_form(&relation(read(
+        crate::kernel::eval::comparison_form(&relation(int32_read(
             ProgramPoint::at(&other_memory),
             address
         ))),
