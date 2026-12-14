@@ -1374,13 +1374,20 @@ pub(super) fn with_function_parameter_types<T>(
     result
 }
 
+fn callback_binding<'a>(
+    name: &(impl binders::BinderKey + ?Sized),
+    functions: &'a BinderMap<ClickFunctionType>,
+) -> Option<&'a ClickFunctionType> {
+    functions
+        .get(name)
+        .filter(|function| function.value_parameter)
+}
+
 pub(super) fn callback_binding_type(
     name: &(impl binders::BinderKey + ?Sized),
     functions: &BinderMap<ClickFunctionType>,
 ) -> Option<ClickType> {
-    let function = functions
-        .get(name)
-        .filter(|function| function.value_parameter)?;
+    let function = callback_binding(name, functions)?;
     Some(ClickType::Function {
         parameters: function
             .parameters
@@ -1471,6 +1478,13 @@ impl ScopedSpecTypes<'_> {
             return Ok(SpecValueType::Scalar(variables.get(&id).copied()));
         }
 
+        if let SyntaxTerm::Binding(name) = expression
+            && !variables.contains_key(name)
+            && !integer_bindings.contains(name)
+            && let Some(ty) = callback_binding_type(name, click_functions)
+        {
+            return Ok(SpecValueType::Function(ty));
+        }
         match expression {
             SyntaxTerm::IntegerContext(value) => {
                 let actual = self.infer(value, true)?;
@@ -1482,15 +1496,6 @@ impl ScopedSpecTypes<'_> {
                 Ok(SpecValueType::Integer)
             }
 
-            SyntaxTerm::Binding(name)
-                if !variables.contains_key(name)
-                    && !integer_bindings.contains(name)
-                    && callback_binding_type(name, click_functions).is_some() =>
-            {
-                Ok(SpecValueType::Function(
-                    callback_binding_type(name, click_functions).unwrap(),
-                ))
-            }
             SyntaxTerm::Proposition(proposition) => {
                 validate_scoped_proposition_expression_types(
                     proposition,
@@ -1942,25 +1947,7 @@ impl ScopedSpecTypes<'_> {
                 {
                     return infer_spec_value_type(expression, variables, click_functions, context);
                 }
-                Ok(match &function.return_type {
-                    ClickType::Proposition => SpecValueType::Proposition,
-                    ClickType::Resource => {
-                        return Err(ClickError::new(
-                            "Resource function results are not supported",
-                        ));
-                    }
-                    ClickType::Integer => SpecValueType::Integer,
-                    ClickType::Program(interface_type)
-                    | ClickType::CObjectPointer { interface_type, .. } => {
-                        SpecValueType::Scalar(Some(*interface_type))
-                    }
-                    ClickType::Algebraic(application) => {
-                        SpecValueType::Algebraic(application.clone())
-                    }
-                    ClickType::Function { .. } | ClickType::Parameter(_) => {
-                        SpecValueType::Scalar(None)
-                    }
-                })
+                function_result_type(&function.return_type)
             }
             SyntaxTerm::Old(inner)
             | SyntaxTerm::Exact(inner)
@@ -2713,12 +2700,35 @@ fn return_type_needs_instantiation(click_type: &ClickType) -> bool {
     }
 }
 
+fn function_result_type(ty: &ClickType) -> Result<SpecValueType, ClickError> {
+    Ok(match ty {
+        ClickType::Proposition => SpecValueType::Proposition,
+        ClickType::Resource => {
+            return Err(ClickError::new(
+                "Resource function results are not supported",
+            ));
+        }
+        ClickType::Integer => SpecValueType::Integer,
+        ClickType::Program(interface_type) | ClickType::CObjectPointer { interface_type, .. } => {
+            SpecValueType::Scalar(Some(*interface_type))
+        }
+        ClickType::Algebraic(application) => SpecValueType::Algebraic(application.clone()),
+        ClickType::Function { .. } | ClickType::Parameter(_) => SpecValueType::Scalar(None),
+    })
+}
+
 fn infer_spec_value_type(
     expression: &SyntaxTerm,
     variables: &BinderMap<InterfaceType>,
     click_functions: &BinderMap<ClickFunctionType>,
     context: &str,
 ) -> Result<SpecValueType, ClickError> {
+    if let SyntaxTerm::Binding(name) = expression
+        && !variables.contains_key(name)
+        && let Some(ty) = callback_binding_type(name, click_functions)
+    {
+        return Ok(SpecValueType::Function(ty));
+    }
     match expression {
         SyntaxTerm::IntegerContext(value) => infer_scoped_spec_value_type(
             value,
@@ -2729,15 +2739,6 @@ fn infer_spec_value_type(
             true,
         ),
 
-        SyntaxTerm::Binding(name)
-            if !variables.contains_key(name)
-                && callback_binding_type(name, click_functions).is_some() =>
-        {
-            Ok(SpecValueType::Function(
-                callback_binding_type(name, click_functions).unwrap(),
-            ))
-        }
-
         SyntaxTerm::Proposition(_) => Ok(SpecValueType::Proposition),
         SyntaxTerm::Lambda {
             parameters, result, ..
@@ -2745,18 +2746,12 @@ fn infer_spec_value_type(
             parameters, result,
         ))),
         SyntaxTerm::Apply { function, .. } => Ok(
-            match match function.as_ref() {
-                SyntaxTerm::Binding(name)
-                    if callback_binding_type(name, click_functions).is_some() =>
-                {
-                    let ClickType::Function { result, .. } =
-                        callback_binding_type(name, click_functions).unwrap()
-                    else {
-                        unreachable!()
-                    };
-                    *result
-                }
-                _ => lambdas::application_result_type(function).map_err(ClickError::new)?,
+            match if let SyntaxTerm::Binding(name) = function.as_ref()
+                && let Some(callback) = callback_binding(name, click_functions)
+            {
+                callback.return_type.clone()
+            } else {
+                lambdas::application_result_type(function).map_err(ClickError::new)?
             } {
                 ClickType::Proposition => SpecValueType::Proposition,
                 ClickType::Integer => SpecValueType::Integer,
@@ -3055,23 +3050,8 @@ fn infer_spec_value_type(
                     generics::instantiate_click_type(&function.return_type, substitution)
                         .map_err(ClickError::new)
                 })
-                .transpose()?
-                .unwrap_or_else(|| function.return_type.clone());
-            Ok(match return_type {
-                ClickType::Proposition => SpecValueType::Proposition,
-                ClickType::Resource => {
-                    return Err(ClickError::new(
-                        "Resource function results are not supported",
-                    ));
-                }
-                ClickType::Algebraic(application) => SpecValueType::Algebraic(application),
-                ClickType::Program(interface_type)
-                | ClickType::CObjectPointer { interface_type, .. } => {
-                    SpecValueType::Scalar(Some(interface_type))
-                }
-                ClickType::Integer => SpecValueType::Integer,
-                ClickType::Function { .. } | ClickType::Parameter(_) => SpecValueType::Scalar(None),
-            })
+                .transpose()?;
+            function_result_type(return_type.as_ref().unwrap_or(&function.return_type))
         }
         _ => Ok(SpecValueType::Scalar(infer_contract_expression_type(
             expression,
