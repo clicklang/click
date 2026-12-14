@@ -7799,15 +7799,8 @@ impl<'a> TermRewrite<'a> {
         }
         // A stored old-tree index enters the shared walker through its
         // written import, which keeps a registered load variable as written.
-        let imported;
-        let root = match value.shared_operand() {
-            Some(root) => root,
-            None => {
-                imported = KernelTerm::written_machine_operand(value.ty(), value.value());
-                &imported
-            }
-        };
-        match self.shared_machine_operand(root) {
+        let root = KernelTerm::written_machine_operand_view(value.ty(), operand);
+        match self.shared_machine_operand(&root) {
             Some(rewritten) => SharedMachineIntegerTerm::from_shared(value.ty(), rewritten)
                 .expect("rewritten index retains its machine carrier"),
             None => {
@@ -7881,46 +7874,39 @@ impl<'a> TermRewrite<'a> {
         byte_width: i64,
         wide: Option<bool>,
     ) -> AddressOffset {
+        let scaled = |index| match wide {
+            None => AddressOffset::int32_scaled(index, byte_width),
+            Some(unsigned) => AddressOffset::int64_scaled(index, byte_width, unsigned),
+        };
         if renaming() {
-            return match wide {
-                None => AddressOffset::int32_scaled(value, byte_width),
-                Some(unsigned) => AddressOffset::int64_scaled(value, byte_width, unsigned),
-            };
+            return scaled(value);
         }
         let view = value.operand_view();
+        let converted = self
+            .resolve_registered_loads
+            .then(|| integer_index_literal(view))
+            .flatten();
+        let view = converted.as_ref().map_or(view, MachineOperandView::Shared);
         if self.resolve_registered_loads
             && let Some(offset) = AddressOffset::fold_retained_literal_index(view, byte_width, wide)
         {
             return offset;
         }
-        // Native input and fixed-size leaves use the existing constant policy.
-        let native = view
-            .literal()
-            .map(std::borrow::Cow::Owned)
-            .or_else(|| match view {
-                MachineOperandView::Shared(root)
-                    if matches!(root.node(), KernelTermNode::MemoryLoad { .. }) =>
-                {
-                    None
-                }
-                _ => view.read_source(),
-            });
-        if let Some(native) = native {
-            let native = if self.resolve_registered_loads {
-                canonicalize_integer_to_machine_constant(native.into_owned())
+        // An unfolded literal retains its written bits. The index itself
+        // always uses the signed observation carrier, even for a wide
+        // unsigned scale whose displacement did not fit in i64.
+        if view.written_literal_bits().is_some() {
+            let carrier = if wide.is_some() {
+                MachineIntegerType::Int64
             } else {
-                native.into_owned()
+                MachineIntegerType::Int32
             };
-            return match (wide, self.resolve_registered_loads) {
-                (None, true) => AddressOffset::scale_int32(native, byte_width),
-                (None, false) => AddressOffset::scaled_int32_node(native, byte_width),
-                (Some(unsigned), true) => AddressOffset::scale_int64(native, byte_width, unsigned),
-                (Some(unsigned), false) => {
-                    AddressOffset::scaled_int64_node(native, byte_width, unsigned)
-                }
-            };
+            return scaled(view.retain(carrier));
         }
-        if wide == Some(false) && self.resolve_registered_loads {
+        if !self.resolve_registered_loads {
+            return scaled(value);
+        }
+        if wide == Some(false) {
             let widened = |v: MachineOperandView<'_>| match v.cast() {
                 Some((MachineCastSpelling::Int64From32, _, _, child)) => {
                     Some(child.retain(MachineIntegerType::Int32))
@@ -7946,10 +7932,7 @@ impl<'a> TermRewrite<'a> {
                 }
             }
         }
-        match wide {
-            None => AddressOffset::int32_scaled(value, byte_width),
-            Some(unsigned) => AddressOffset::int64_scaled(value, byte_width, unsigned),
-        }
+        scaled(value)
     }
 
     fn rewrite_offset_index(
@@ -7976,19 +7959,12 @@ impl<'a> TermRewrite<'a> {
                 .contains(&BoundedIndexKey::of(&value));
         if bounded {
             self.changed = true;
-            let narrowed = if let Some(root) = value.shared_operand() {
-                SharedMachineIntegerTerm::from_shared(
-                    MachineIntegerType::Int32,
-                    root.checking_low_word(),
-                )
-                .expect("low-word index")
-            } else {
-                SharedMachineIntegerTerm::index(
-                    MachineIntegerType::Int32,
-                    OldMachineTerm::uint32_from_64(value.value().clone()),
-                )
-            };
-            // The checked narrowing keeps a written scaled node.
+            let root = KernelTerm::written_machine_operand_view(value.ty(), value.operand_view());
+            let narrowed = SharedMachineIntegerTerm::from_shared(
+                MachineIntegerType::Int32,
+                root.checking_low_word(),
+            )
+            .expect("low-word index");
             AddressOffset::int32_scaled(narrowed, byte_width)
         } else {
             self.rebuilt_index(value, byte_width, wide)
@@ -9882,16 +9858,13 @@ impl<'a> TermRewrite<'a> {
 /// after witness substitution. Pointer offsets use the canonical constant
 /// form, while ordinary Integer-to-machine observations remain symbolic so
 /// their surrounding range obligations are still visible to proof checking.
-fn canonicalize_integer_to_machine_constant(value: OldMachineTerm) -> OldMachineTerm {
-    let OldMachineTerm::IntegerToMachine { value, destination } = value else {
-        return value;
+fn integer_index_literal(value: MachineOperandView<'_>) -> Option<KernelTerm> {
+    let (destination, operand) = value.integer_conversion()?;
+    let KernelTermNode::IntegerLiteral(literal) = operand.node() else {
+        return None;
     };
-    let Some(constant) = value.as_ref().as_const() else {
-        return OldMachineTerm::IntegerToMachine { value, destination };
-    };
-    let converted = MachineIntegerConstant::from_integer(destination.format(), constant)
-        .and_then(|value| destination.constant_term(value));
-    converted.unwrap_or(OldMachineTerm::IntegerToMachine { value, destination })
+    MachineIntegerConstant::from_integer(destination.format(), literal)
+        .map(KernelMachineLiteral::constant_term)
 }
 
 #[cfg(test)]
@@ -10703,16 +10676,19 @@ mod tests {
     #[test]
     fn signed_byte_offset_constants_fold_only_inside_their_range() {
         for value in [-129, -128, -1, 0, 127, 128] {
-            let input = OldMachineTerm::IntegerToMachine {
-                value: IntegerTerm::constant_i64(value).into(),
-                destination: MachineIntegerType::Int8,
-            };
-            let expected = if (-128..=127).contains(&value) {
-                OldMachineTerm::narrow_constant(MachineIntegerType::Int8, value as i8 as u8 as u128)
-            } else {
-                input.clone()
-            };
-            assert_eq!(canonicalize_integer_to_machine_constant(input), expected);
+            let input = KernelTerm::integer_to_machine(
+                MachineIntegerType::Int8,
+                KernelTerm::integer_literal(value.into()),
+            )
+            .unwrap();
+            let expected = (-128..=127).contains(&value).then(|| {
+                KernelTerm::machine_word(MachineIntegerType::Int8, value as i8 as u8 as u128)
+            });
+            assert_eq!(
+                integer_index_literal(MachineOperandView::Shared(&input)),
+                expected
+            );
+            assert!(!input.has_cached_machine_leaf());
         }
     }
 
