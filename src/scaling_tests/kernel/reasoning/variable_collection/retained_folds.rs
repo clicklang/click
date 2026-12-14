@@ -290,38 +290,35 @@ fn cached_integer_condition_variable_readers_reuse_the_produced_operands() {
 }
 
 #[test]
-fn minted_scalar_comparison_readers_reuse_selected_native_read_work() {
-    use crate::kernel::{BooleanOperandView, CompareRelation, OldMachineTerm, StoredConditionTerm};
+fn minted_scalar_comparison_readers_reuse_selected_read_work() {
+    use crate::kernel::{
+        BooleanOperandView, CompareRelation, StoredConditionTerm, test_terms as terms,
+    };
+
     for size in [16, 64, 256] {
         let _session = VerificationSession::enter();
-        let mut offset = OldMachineTerm::var(Variable(979200));
+        let mut offset = terms::int32_var(Variable(979200));
         for n in 1..size {
-            offset = OldMachineTerm::written_binary(
+            offset = terms::binary(
                 MachineIntegerType::Int32,
                 MachineBinaryOp::Add,
                 offset,
-                OldMachineTerm::var(Variable(979200 + n)),
+                terms::int32_var(Variable(979200 + n)),
             );
         }
-        let memory = crate::kernel::intern_memory(crate::kernel::SymbolicMemory::new());
+        let memory = intern_memory(SymbolicMemory::new());
         let pointer = Address::new(
             AddressBase::Symbolic(Variable(979199)),
-            AddressOffset::scaled_int32_node(offset, 4),
+            terms::scaled_int32_root(offset, 4),
         );
-        let read = OldMachineTerm::read_named(
-            crate::kernel::ProgramPoint::at(&memory),
-            Box::new(pointer),
-            LoadKind::Int32,
-        );
-        let zero = OldMachineTerm::constant(0);
+        let read = terms::read_word(ProgramPoint::at(&memory), pointer.clone(), LoadKind::Int32);
+        let zero = terms::int32_literal(0);
         let stored = StoredConditionTerm::from_written_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
-            [
-                crate::kernel::MachineOperandView::Old(&read),
-                crate::kernel::MachineOperandView::Old(&zero),
-            ],
+            [&read, &zero].map(MachineOperandView::Shared),
         );
+        let (point, _, kind) = MachineOperandView::Shared(&read).read_point().unwrap();
         let root = stored.root().expect("minted scalar comparison");
         let exports = KernelTermExport::machine_export_count();
         let repeats = 8;
@@ -333,17 +330,28 @@ fn minted_scalar_comparison_readers_reuse_selected_native_read_work() {
             FoldVariableRead::MachineBinders,
         ] {
             let mut expected = BTreeSet::new();
-            let (_, native_work) = crate::instrumentation::measure_deterministic_work(|| {
+            let (_, read_work) = crate::instrumentation::measure_deterministic_work(|| {
                 for _ in 0..repeats {
                     expected.clear();
-                    if mode != FoldVariableRead::IntegerFree {
-                        let mut seen = SeenTerms::default();
-                        for operand in [&read, &zero] {
-                            collect_machine_leaf(operand, mode, &mut expected, &mut seen);
+                    match mode {
+                        FoldVariableRead::ExpressionFree => {
+                            collect_machine_read_variables(point, &pointer, kind, &mut expected)
                         }
+                        FoldVariableRead::MachineCapture => collect_pointer_capture_variables(
+                            &pointer,
+                            &mut expected,
+                            &mut SeenTerms::default(),
+                        ),
+                        _ => {}
                     }
                 }
             });
+            // The removed word walk charged one checkpoint per operand for
+            // capture and binder queries. Preserve that exact baseline.
+            let leaf_work = match mode {
+                FoldVariableRead::IntegerFree | FoldVariableRead::ExpressionFree => 0,
+                _ => 2 * repeats,
+            };
             let mut actual = BTreeSet::new();
             let (_, shared_work) = crate::instrumentation::measure_deterministic_work(|| {
                 for _ in 0..repeats {
@@ -353,8 +361,8 @@ fn minted_scalar_comparison_readers_reuse_selected_native_read_work() {
             });
             assert_eq!(actual, expected, "mode={mode:?}, size={size}");
             assert!(
-                shared_work <= native_work + 2 * repeats,
-                "mode={mode:?}, size={size}, native={native_work}, shared={shared_work}"
+                shared_work <= read_work + leaf_work + 2 * repeats,
+                "mode={mode:?}, size={size}, read={read_work}, leaves={leaf_work}, shared={shared_work}"
             );
         }
         assert_eq!(KernelTermExport::machine_export_count(), exports);

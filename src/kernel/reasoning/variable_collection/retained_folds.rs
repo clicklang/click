@@ -251,14 +251,6 @@ pub(super) fn common_variables(
                     &mut leaf_variables,
                 );
             }
-            KernelTermNode::ImportedScalar(input) => {
-                collect_machine_leaf(
-                    input.value(),
-                    mode,
-                    &mut leaf_variables,
-                    &mut SeenTerms::default(),
-                );
-            }
             KernelTermNode::ApplicationCount(count) => {
                 let arguments = count.application.arguments();
                 let seen = &mut SeenTerms::default();
@@ -286,13 +278,10 @@ pub(super) fn common_variables(
                     ),
                 }
             }
-            KernelTermNode::MachineObservationInput { .. } | KernelTermNode::WrittenMachine(_) => {
-                collect_machine_leaf(
-                    term.retained_machine_input().unwrap(),
-                    mode,
-                    &mut leaf_variables,
-                    &mut SeenTerms::default(),
-                );
+            KernelTermNode::ImportedScalar(_)
+            | KernelTermNode::MachineObservationInput { .. }
+            | KernelTermNode::WrittenMachine(_) => {
+                collect_word_input(term, mode, &mut leaf_variables, &mut SeenTerms::default());
             }
             KernelTermNode::NativeDescriptor(_)
             | KernelTermNode::ObservedArgument(_)
@@ -552,8 +541,7 @@ pub(super) fn common_variables(
     summaries[&root.id()].clone()
 }
 
-/// The root-path counterpart of [`collect_machine_leaf`] for one retained
-/// machine operand, in each fold variable reading.
+/// Collect one retained machine operand under the requested fold scope.
 fn collect_machine_operand_leaf(
     root: &KernelTerm,
     mode: FoldVariableRead,
@@ -579,24 +567,20 @@ fn collect_machine_operand_leaf(
     }
 }
 
-pub(super) fn collect_machine_leaf(
-    term: &OldMachineTerm,
+fn collect_word_input(
+    term: &KernelTerm,
     mode: FoldVariableRead,
     variables: &mut BTreeSet<Variable>,
     seen: &mut SeenTerms,
 ) {
     match mode {
-        FoldVariableRead::IntegerFree => {
-            collect_bitvector_integer_variables_seen(term, variables, seen)
-        }
-        FoldVariableRead::ExpressionFree => collect_bitvector_variables(term, variables),
-        FoldVariableRead::MachineCapture => {
-            collect_bitvector_capture_variables_seen(term, variables, seen)
-        }
+        FoldVariableRead::IntegerFree => WordVariables::Integer(variables, seen).input(term),
+        FoldVariableRead::ExpressionFree => WordVariables::Expression(variables).input(term),
+        FoldVariableRead::MachineCapture => WordVariables::Capture(variables, seen).input(term),
         FoldVariableRead::IntegerBinders | FoldVariableRead::MachineBinders => {
             let mut integers = BTreeSet::new();
             let mut machines = BTreeSet::new();
-            collect_bitvector_binder_variables_seen(term, &mut integers, &mut machines, seen);
+            WordVariables::Binders(&mut integers, &mut machines, seen).input(term);
             variables.extend(if mode == FoldVariableRead::IntegerBinders {
                 integers
             } else {
@@ -1446,17 +1430,21 @@ mod tests {
             collect_boolean_variables(overflow.producer_view(), mode, &mut actual);
             assert_eq!(actual, expected, "{mode:?}");
             let (_, _, operands) = read_atom.producer_view().comparison().unwrap();
+            let (point, address, kind) = operands
+                .into_iter()
+                .find_map(MachineOperandView::read_point)
+                .expect("Boolean cell read");
             let mut expected = BTreeSet::new();
-            if mode != FoldVariableRead::IntegerFree {
-                let mut seen = SeenTerms::default();
-                for word in operands {
-                    collect_machine_leaf(
-                        &word.written_predicate_operand(),
-                        mode,
-                        &mut expected,
-                        &mut seen,
-                    );
+            match mode {
+                FoldVariableRead::ExpressionFree => {
+                    collect_machine_read_variables(point, address, kind, &mut expected)
                 }
+                FoldVariableRead::MachineCapture => collect_pointer_capture_variables(
+                    address,
+                    &mut expected,
+                    &mut SeenTerms::default(),
+                ),
+                _ => {}
             }
             let mut actual = BTreeSet::new();
             collect_boolean_variables(read_atom.producer_view(), mode, &mut actual);
