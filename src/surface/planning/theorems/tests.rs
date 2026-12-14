@@ -317,10 +317,13 @@ fn discovery_failures_explain_missing_listed_prerequisites() {
 
 #[test]
 fn discovery_binds_a_missing_argument_from_a_listed_premise() {
-    let proof = "by { deduce(shifted(bad) == value, shifted(k) == value, 0 <= k, 0 <= value); }";
+    let proof = "by {
+        have h: shifted(bad) == value and shifted(k) == value;
+        deduce(h, 0 <= k, 0 <= value);
+    }";
     let source = format!(
         "{SHIFT} theorem hidden(x: Integer, witness: Integer) {{ requires x == shifted(witness); requires 0 <= witness; requires 0 <= x; ensures 7 <= shifted(x) by {{ reveal(shifted(x)); close(); }} }}
-         theorem test(value: Integer, bad: Integer, k: Integer) {{ requires shifted(bad) == value; requires shifted(k) == value; requires 0 <= k; requires 0 <= value; ensures 7 <= shifted(value) {proof} }}"
+         theorem test(value: Integer, bad: Integer, k: Integer) {{ requires shifted(bad) == value and shifted(k) == value; requires 0 <= k; requires 0 <= value; ensures 7 <= shifted(value) {proof} }}"
     );
     let verified = verify_click_theorems(&source).unwrap_or_else(|e| panic!("{}", e.report()));
     let expanded = verified.last().unwrap().expanded_proof_source().unwrap();

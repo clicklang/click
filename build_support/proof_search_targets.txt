@@ -248,6 +248,7 @@ apply_signed_interval_composition
 apply_specialized_composition
 prepare_integer_read_domain
 try_single_theorem_using
+apply_discovered_theorem
 try_product_bound_using
 try_multiply_order_using
 try_division_bound_using

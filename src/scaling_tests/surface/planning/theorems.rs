@@ -137,7 +137,7 @@ fn premise_matching_stops_at_the_search_budget() {
         panic!()
     };
     for count in [64, 256, 1024] {
-        let premises = vec![goal.clone(); count];
+        let premises = vec![goal; count];
         crate::instrumentation::with_run_work_limit(32, || {
             let mut matches = theorem_conclusion_matches(theorem, goal, goal, &premises);
             assert!(matches!(

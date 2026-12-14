@@ -22,6 +22,60 @@ impl Drop for PredicateSearchGuard {
     }
 }
 
+/// The goal determines both the exact member and the sole population
+/// premise. Leave historical counts, wildcards and other equalities alone.
+fn exact_zero_count_member(goal: &SyntaxProposition) -> Option<&ResourceClause> {
+    let SyntaxProposition::Comparison {
+        left,
+        operator: ComparisonOperator::Equal,
+        right,
+    } = goal
+    else {
+        return None;
+    };
+    // The comparison elaborator observes a native count with to_integer.
+    // The kernel theorem takes the count itself as its argument.
+    fn operand(term: &SyntaxTerm) -> &SyntaxTerm {
+        match term {
+            SyntaxTerm::Call { name, arguments }
+                if name == "to_integer" && arguments.len() == 1 =>
+            {
+                &arguments[0]
+            }
+            SyntaxTerm::IntegerContext(inner) => inner,
+            _ => term,
+        }
+    }
+    let (member, zero) = match (operand(left), operand(right)) {
+        (SyntaxTerm::ResourceCount(member), zero) | (zero, SyntaxTerm::ResourceCount(member)) => {
+            (member, zero)
+        }
+        _ => return None,
+    };
+    let is_zero = match zero {
+        SyntaxTerm::IntegerLiteral(value) => value == "0",
+        SyntaxTerm::ProgramExpression(ProgramExpression::Value(value)) => value == &int32(0),
+        _ => false,
+    };
+    if is_zero
+        && let ResourceClause::Declared { arguments, .. } = member.as_ref()
+        && arguments.len() >= 2
+        && !arguments
+            .iter()
+            .any(|arg| matches!(arg, SyntaxTerm::ResourceWildcard))
+    {
+        return Some(member);
+    }
+    None
+}
+
+fn population_zero_application(member: &ResourceClause) -> TheoremApplication {
+    TheoremApplication {
+        name: "population_member_count_zero".into(),
+        arguments: vec![SyntaxTerm::ResourceCount(Box::new(member.clone()))],
+    }
+}
+
 /// The region that last wrote the memory the goal comparison's one memory
 /// read is named in. The read's own point selects the newest recorded point
 /// with that memory by one index lookup (`RecordedStates::point_naming_read`);
@@ -5557,6 +5611,20 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             && search_input.facts().refutes_equality_goal(goal)
         {
             return Ok(None);
+        }
+        if let Some(member) = search_input
+            .surface_goal()
+            .and_then(exact_zero_count_member)
+        {
+            let premise =
+                crate::surface::proof::theorem_application::empty_population_premise(member);
+            if let Some(closed) = Self::apply_discovered_theorem(
+                search_input,
+                population_zero_application(member),
+                SelectedTheoremPremises::Written(&[premise]),
+            )? {
+                return Ok(Some(closed));
+            }
         }
         if let Some(proof) = Self::try_recorded_allocation_alignment(search_input)? {
             return Ok(Some(proof));
@@ -13551,6 +13619,40 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             .or_else(|| Self::try_single_theorem_using(search_input, surfaces, Some(&cited)))
     }
 
+    /// Replay one candidate with its selected evidence. A reversed equality
+    /// can still close by the indexed fact check after ordinary application.
+    fn apply_discovered_theorem(
+        search_input: &Proof<'a>,
+        application: TheoremApplication,
+        premises: SelectedTheoremPremises<'_>,
+    ) -> Result<Option<Proof<'a>>, ClickError> {
+        #[cfg(test)]
+        crate::kernel::search::record_discovery("apply_discovered_theorem");
+        let applied = match premises {
+            SelectedTheoremPremises::Cited(cited) => search_input
+                .driver()
+                .apply_cited_planned_theorem(application, cited),
+            SelectedTheoremPremises::Written(surfaces) => {
+                search_input
+                    .driver()
+                    .apply_step(ProofStep::ApplyPlannedTheorem {
+                        application,
+                        premises: surfaces.to_vec(),
+                    })
+            }
+        };
+        let Some(proof) = attempt::candidate_outcome(applied)? else {
+            return Ok(None);
+        };
+        if proof.is_complete() || proof.focused_discharged() {
+            return Ok(Some(proof));
+        }
+        Ok(
+            attempt::candidate_outcome(proof.driver().apply_step(ProofStep::CloseByFact))?
+                .filter(|closed| closed.is_complete() || closed.focused_discharged()),
+        )
+    }
+
     /// Discover one application, never its premises or a chain of lemmas.
     /// The plan checks only the selected list, including argument guards,
     /// and records a replayable bare application.
@@ -13574,11 +13676,36 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             );
             return None;
         };
+        // Kernel laws have no declaration in the conclusion index. Use the
+        // same checked application path and only the premises deduce listed.
+        let selected = || match cited {
+            Some(cited) => SelectedTheoremPremises::Cited(cited),
+            None => SelectedTheoremPremises::Written(surfaces),
+        };
+        if let Some(member) = exact_zero_count_member(goal) {
+            matched = true;
+            if let Some(closed) = Self::apply_discovered_theorem(
+                search_input,
+                population_zero_application(member),
+                selected(),
+            )
+            .ok()?
+            {
+                scope.succeed();
+                return Some(closed);
+            }
+        }
         let environment = match search_input.context.as_ref() {
             ProofContext::Pure(context) => context.theorem_environment,
             ProofContext::FixedState(context) => context.theorem_environment,
             ProofContext::Execution(context) => context.theorem_environment,
         };
+        // Match the proposition a name denotes. Keep the original citations
+        // for application, including facts captured at earlier program points.
+        let premises = surfaces
+            .iter()
+            .map(|p| search_input.fact_spelling(p))
+            .collect::<Vec<_>>();
         for candidate in environment.conclusion_candidates(goal) {
             if crate::instrumentation::deadline_exceeded_with_work(1) {
                 attempt::record_theorem_discovery_note(
@@ -13595,7 +13722,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 definition,
                 candidate.conclusion(definition),
                 goal,
-                surfaces,
+                &premises,
             ) {
                 matched = true;
                 let application = match outcome {
@@ -13618,34 +13745,11 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         return None;
                     }
                 };
-                let applied = match cited {
-                    Some(cited) => search_input
-                        .driver()
-                        .apply_cited_planned_theorem(application, cited),
-                    None => search_input
-                        .driver()
-                        .apply_step(ProofStep::ApplyPlannedTheorem {
-                            application,
-                            premises: surfaces.to_vec(),
-                        }),
-                };
-                if let Some(proof) = attempt::candidate_outcome(applied).ok()? {
-                    if proof.is_complete() || proof.focused_discharged() {
-                        scope.succeed();
-                        return Some(proof);
-                    }
-                    // The matched conclusion may use the opposite comparison
-                    // spelling. Close its equivalent goal with the existing
-                    // indexed rule and retain that explicit step in expansion.
-                    if let Some(closed) = attempt::candidate_outcome(
-                        proof.driver().apply_step(ProofStep::CloseByFact),
-                    )
-                    .ok()?
-                        && (closed.is_complete() || closed.focused_discharged())
-                    {
-                        scope.succeed();
-                        return Some(closed);
-                    }
+                if let Some(closed) =
+                    Self::apply_discovered_theorem(search_input, application, selected()).ok()?
+                {
+                    scope.succeed();
+                    return Some(closed);
                 }
             }
         }

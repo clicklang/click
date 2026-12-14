@@ -38,6 +38,37 @@ theorem use_hidden_limit(a: int32, b: int32) {
     requires bounded_by(a, b);
     ensures small(a) by { deduce(bounded_by(a, b)); }
 }
+
+theorem use_named_limit(a: int32, b: int32) {
+    requires bounded_by(a, b);
+    ensures small(a) by {
+        have h: bounded_by(a, b);
+        deduce(h);
+    }
+}
+
+theorem use_grouped_evidence(a: int32, b: int32) {
+    requires 0 <= a and bounded_by(a, b);
+    ensures small(a) by { deduce(0 <= a and bounded_by(a, b)); }
+}
+
+predicate in_range(x: int32) { 0 <= x and x <= 10 }
+
+theorem range_from_bound(x: int32, limit: int32) {
+    requires 0 <= x and bounded_by(x, limit);
+    ensures in_range(x) by {
+        reveal(bounded_by(x, limit));
+        reveal(in_range(x));
+        have x <= 10 by { deduce(x <= limit, limit <= 10); }
+        close();
+    }
+}
+
+theorem use_separate_evidence(a: int32, b: int32) {
+    requires bounded_by(a, b);
+    requires 0 <= a;
+    ensures in_range(a) by { deduce(bounded_by(a, b), 0 <= a); }
+}
 ```
 
 ```expect

@@ -905,14 +905,15 @@ void release(int32* pool, int32* p) {
 The helper's exact entry count is arbitrary unless its contract constrains it.
 Consuming the member subtracts one from that exact count as well as the total.
 
-An exact member's count is its own term, even where the facts prove the
-population empty. The kernel law `population_member_count_zero` relates the
-two: `apply(population_member_count_zero(count(slot(pool, p))))` needs the
-available fact `count(slot(pool, _)) == 0` and adds
-`count(slot(pool, p)) == 0`. Both counts are the ones `count(...)` lowers to
-at the current state
-(`mdtests/an_empty_population_counts_no_member.md`,
-`mdtests/an_empty_population_law_needs_the_population_count.md`).
+An exact member's count is its own term even when the population is
+empty. To prove `count(slot(pool, p)) == 0`, use `close()` with
+`count(slot(pool, _)) == 0` in scope or cite that premise with
+`deduce(count(slot(pool, _)) == 0)`. Both can discover the kernel law
+`apply(population_member_count_zero(count(slot(pool, p))))`. The law
+reads both counts at the current state and requires the population's
+count to be zero. See the [discovery example](https://github.com/clicklang/click/blob/master/mdtests/discover_empty_population.md)
+and [explicit application](https://github.com/clicklang/click/blob/master/mdtests/an_empty_population_counts_no_member.md).
+
 Creation similarly adds one; a helper promising an exact result of one can
 require an exact entry count of zero. Other concrete members keep their counts.
 Neither observation gives permission to open their private bodies.

@@ -1645,6 +1645,13 @@ facts. A preceding `have` is available on each outcome where it was proved;
 grouped proposition and ownership claims retain their checked resource
 transition.
 
+For an exact member goal such as `count(item(pool, p)) == 0`,
+`deduce(count(item(pool, _)) == 0)` can apply the empty-population law.
+`close()` can find that same premise in scope. Expansion records
+`apply(population_member_count_zero(count(item(pool, p))))`.
+See the [checked example](https://github.com/clicklang/click/blob/master/mdtests/discover_empty_population.md)
+and [omitted premise](https://github.com/clicklang/click/blob/master/mdtests/deduce_requires_listed_population.md).
+
 A listed guarded equality whose definedness guard is not listed has the guard
 proved first, from the other listed facts when they suffice, and is then used as
 its consequent. An `int32` or `int64` definedness goal uses the listed operand
@@ -1666,6 +1673,8 @@ whole theorem and closes the selected goal. See the
 The goal supplies arguments
 that appear in the conclusion. For a remaining
 argument, the matcher can match a theorem requirement against a listed premise.
+A fact name matches as the proposition it names. The matcher can also use
+individual conjuncts of a requirement or listed premise to infer arguments.
 For example, given a theorem from `P(x, k)` to `Q(x)`, the goal `Q(a)` and
 `deduce(P(a, b))` supply `x = a` and `k = b`. Ordinary application checking
 infers generic type arguments. The solver checks the instantiated requirements
