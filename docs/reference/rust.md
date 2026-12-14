@@ -1428,8 +1428,25 @@ byte read through the result is the string's byte, so
 `ensures result == click::rust::str::as_bytes(s)[0];` is proved. A
 contract spells the byte view of a `fn`'s `&str` parameter that way: the
 parameter's methods there are `s.len()` and `s.as_ptr()`. `&mut str`,
-`String`, string literals, `==` and the other `str` methods are refused with
+`String`, `==` and the other `str` methods are refused with
 their names. The UTF-8 validity of a `&str`'s bytes is not modeled.
+
+### String literals
+
+A Rust string literal gives a shared `&str` backed by exactly its UTF-8
+bytes in read-only storage. The compiler decodes escapes and raw strings.
+An embedded NUL is an ordinary byte. There is no extra terminator, and
+the empty string has length zero and no readable byte. Occurrences can
+share storage. Counts are bytes, so `"hé\0!"` has length five.
+
+<!-- verified-example: tests/fixtures/rust-verification/str-literals/literals.click -->
+```click
+fn literals::text() -> &str {
+    ensures result.len() == 5u64;
+    ensures click::rust::str::as_bytes(result)[3] == 0u8;
+    ensures click::rust::str::as_bytes(result)[4] == 33u8;
+}
+```
 
 ## Shared slice splitting
 

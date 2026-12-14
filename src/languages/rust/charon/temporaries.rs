@@ -4415,6 +4415,7 @@ fn pure(value: &E) -> bool {
         | E::SignedInteger { .. }
         | E::UsizeInteger { .. }
         | E::Boolean { .. }
+        | E::StringLiteral { .. }
         | E::NoneBox
         | E::Local { .. }
         | E::FunctionAddress { .. }
@@ -4806,6 +4807,7 @@ fn children(expression: &E) -> Vec<&E> {
         | E::SignedInteger { .. }
         | E::UsizeInteger { .. }
         | E::Boolean { .. }
+        | E::StringLiteral { .. }
         | E::NoneBox
         | E::Local { .. }
         | E::FunctionAddress { .. }

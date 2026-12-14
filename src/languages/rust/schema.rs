@@ -389,6 +389,11 @@ fn is_zero(count: &usize) -> bool {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Expression {
+    /// One constant occurrence, retained across MIR operand substitutions.
+    StringLiteral {
+        ordinal: u32,
+        text: String,
+    },
     IntegerFrom {
         value: Box<Self>,
         source_type: Type,

@@ -1812,6 +1812,7 @@ fn boundary_tuple(ty: &Type) -> Result<(), String> {
 }
 
 struct BodyAdapter<'a, 'b> {
+    next_literal: std::cell::Cell<u32>,
     adapter: &'a Adapter<'b>,
     body: &'a u::ExprBody,
     plumbing: closures::ClosurePlumbing,
@@ -2175,6 +2176,16 @@ impl BodyAdapter<'_, '_> {
         Ok(match c.kind() {
             a::ConstantExprKind::Global(reference) => {
                 return self.adapter.constant_read(reference, c.ty());
+            }
+            a::ConstantExprKind::Str(text) if matches!(c.ty().kind(), a::TyKind::Ref(_, pointee, a::RefKind::Shared) if str_type(pointee)) =>
+            {
+                let ordinal = self.next_literal.get();
+                self.next_literal
+                    .set(ordinal.checked_add(1).ok_or("too many string literals")?);
+                E::StringLiteral {
+                    ordinal,
+                    text: text.clone(),
+                }
             }
             a::ConstantExprKind::Bool(value) => E::Boolean { value: *value },
             a::ConstantExprKind::Integer(a::IntegerValue::Signed(a::IntTy::I32, value)) => {
@@ -4308,6 +4319,7 @@ pub(super) fn decode_with_interfaces(
             }
         }
         let b = BodyAdapter {
+            next_literal: Default::default(),
             adapter: &adapter,
             body,
             plumbing,

@@ -429,6 +429,7 @@ impl<'a> AccessCollector<'a, '_> {
             | E::UnsignedInteger { .. }
             | E::SignedInteger { .. }
             | E::UsizeInteger { .. }
+            | E::StringLiteral { .. }
             | E::Boolean { .. }
             // A call step's result is a scalar or enum value, which holds
             // no reference.
@@ -523,6 +524,7 @@ fn alias_effect(
         | E::UnsignedInteger { .. }
         | E::SignedInteger { .. }
         | E::UsizeInteger { .. }
+        | E::StringLiteral { .. }
         | E::Boolean { .. }
         | E::NoneBox
         // A call step's result is a scalar or enum value, which holds no

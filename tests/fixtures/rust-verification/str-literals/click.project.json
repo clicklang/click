@@ -1,0 +1,24 @@
+{
+  "units": {
+    "literals": {
+      "language": "rust",
+      "sources": {
+        "literals.rs": {}
+      },
+      "crate": {
+        "name": "literals",
+        "edition": "2021",
+        "features": [],
+        "roots": [
+          "literals::text",
+          "literals::empty",
+          "literals::size",
+          "literals::byte"
+        ],
+        "files": [
+          "literals.rs"
+        ]
+      }
+    }
+  }
+}
