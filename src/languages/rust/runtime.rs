@@ -58,6 +58,9 @@ pub(super) fn resolve(legacy: Option<&Path>) -> Result<Runtime, String> {
     }
     if let Some(path) = std::env::var_os("CLICK_CHARON").filter(|s| !s.is_empty()) {
         let path = PathBuf::from(path);
+        if !path.is_absolute() {
+            return Err("CLICK_CHARON must be an absolute installation path".into());
+        }
         let runtime = if path.is_dir() {
             Runtime::bundle(&path)
         } else {
@@ -87,6 +90,9 @@ pub(super) fn resolve(legacy: Option<&Path>) -> Result<Runtime, String> {
                 .map(|p| PathBuf::from(p).join(".click"))
         })
         .ok_or("cannot locate the Rust frontend; set CLICK_HOME")?;
+    if !home.is_absolute() {
+        return Err("Rust frontend requires an absolute Click home".into());
+    }
     let bundle = home.join("versions").join(VERSION).join("frontends/rust");
     if !bundle.exists() {
         return Err(format!(
@@ -152,6 +158,20 @@ impl Runtime {
         .into_iter()
         .filter_map(|key| std::env::var(key).ok().map(|v| (key.to_string(), v)))
         .collect();
+        for key in ["HOME", "RUSTUP_HOME", "CARGO_HOME"] {
+            if environment
+                .get(key)
+                .is_some_and(|v| !Path::new(v).is_absolute())
+            {
+                return Err(format!("development Charon requires an absolute {key}"));
+            }
+        }
+        if environment
+            .get("PATH")
+            .is_some_and(|v| std::env::split_paths(v).any(|dir| !dir.is_absolute()))
+        {
+            return Err("development Charon requires absolute PATH entries".into());
+        }
         let compiler = std::env::split_paths(
             environment.get("PATH").ok_or("development Charon runtime needs PATH")?,
         )

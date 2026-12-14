@@ -9,7 +9,6 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{BufReader, Read, Write},
     path::{Path, PathBuf},
-    process::Command,
     time::{SystemTime, UNIX_EPOCH},
 };
 use tar::Archive;
@@ -688,7 +687,8 @@ fn host_target() -> Result<String, String> {
 }
 
 fn curl_output(url: &str) -> Result<Vec<u8>, String> {
-    let output = Command::new("curl")
+    let output = crate::installed_tool("curl")?
+        .arg("--disable")
         .args([
             "--fail",
             "--location",
@@ -719,7 +719,8 @@ fn curl_output(url: &str) -> Result<Vec<u8>, String> {
 }
 
 fn download(url: &str, destination: &Path) -> Result<(), String> {
-    let output = Command::new("curl")
+    let output = crate::installed_tool("curl")?
+        .arg("--disable")
         .args([
             "--fail",
             "--location",

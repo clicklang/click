@@ -1397,12 +1397,19 @@ fn validate_config(config: &Config, use_for: ConfigUse) -> Result<(), String> {
             return Err("compiler path is not a regular file".into());
         }
     }
-    for key in config.environment.allow.keys() {
-        if !matches!(
-            key.as_str(),
-            "PATH" | "LC_ALL" | "LANG" | "SOURCE_DATE_EPOCH"
-        ) {
-            return Err(format!("environment variable `{key}` is not allowlisted"));
+    for (key, value) in &config.environment.allow {
+        let allowed = match key.as_str() {
+            "PATH" => value == "/usr/bin:/bin",
+            "LC_ALL" | "LANG" => matches!(value.as_str(), "C" | "POSIX"),
+            "SOURCE_DATE_EPOCH" => {
+                value.bytes().all(|b| b.is_ascii_digit()) && value.parse::<u64>().is_ok()
+            }
+            _ => false,
+        };
+        if !allowed {
+            return Err(format!(
+                "environment variable `{key}` or its value is not allowlisted for C capture"
+            ));
         }
     }
     if let Some(name) = &config.option_profile {
@@ -1479,6 +1486,7 @@ fn validate_config(config: &Config, use_for: ConfigUse) -> Result<(), String> {
 }
 
 fn validate_source_args(source: &SourceConfig, config: &Config) -> Result<(), String> {
+    crate::languages::compiler_process::check_operand(&source.path)?;
     if has_switch(&source.args, "-fvisibility=hidden")
         && !source.functions.iter().any(|name| !name.contains(':'))
     {
@@ -1586,6 +1594,7 @@ fn validate_args(
             if i == args.len() || args[i].is_empty() || args[i].contains('\0') {
                 return Err(format!("missing value after `{arg}`"));
             }
+            crate::languages::compiler_process::check_operand(&args[i])?;
             if matches!(arg.as_str(), "-D" | "-U") {
                 reject_profile_define(&args[i], target, c89)?;
             }
@@ -1631,7 +1640,20 @@ fn reject_profile_define(value: &str, target: CTarget, c89: bool) -> Result<(), 
 }
 
 fn normalize_config(config: &mut Config, use_for: ConfigUse) -> Result<(), String> {
-    config.compiler = absolute_path(&config.compiler, &config.config_directory)?;
+    // Select a system driver by exact spelling before any project-relative
+    // resolution. Replay validates the profile without needing GCC installed.
+    config.compiler = match config.compiler.to_str() {
+        Some("/usr/bin/gcc") => PathBuf::from("/usr/bin/gcc"),
+        Some("/usr/bin/x86_64-linux-gnu-gcc-13") => {
+            PathBuf::from("/usr/bin/x86_64-linux-gnu-gcc-13")
+        }
+        _ => {
+            return Err(
+                "unsupported C compiler. Use /usr/bin/gcc or /usr/bin/x86_64-linux-gnu-gcc-13"
+                    .into(),
+            );
+        }
+    };
     if matches!(use_for, ConfigUse::Prepare) {
         config.compiler =
             fs::canonicalize(&config.compiler).map_err(|e| format!("resolve compiler: {e}"))?;

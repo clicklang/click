@@ -6,14 +6,31 @@ A command may use trusted tools selected by the installation. A project must
 never get to choose executable code through a setting, extension, compiler
 argument or automatic refresh. No command-line flag can waive this rule.
 
-## Current limits
+## Trust boundary
 
-This is a design requirement. Enforcement is incomplete. In particular,
-compiler-backed C capture accepts a project compiler setting. Ordinary
-verification can refresh missing or stale non-Cargo inputs. Click refuses
-to start Cargo for manifest units, even during automatic refresh. Do not assume an arbitrary checkout is safe to run through
-these paths. Parsing untrusted inputs also carries implementation and
-resource risks. Click provides no general filesystem or network sandbox.
+The reviewer controls the Click installation, system tools, environment,
+tool search directories and CI job. Keep all of them outside the submitted
+checkout. An absolute path is only as trustworthy as its contents. Use
+`CLICK_NO_VERSION_DISPATCH=1` to keep a CI job on the chosen binary. Otherwise
+a project pin can select a version already installed beneath Click home.
+Install only versions you trust.
+
+- Explicit capture and automatic refresh use the same checks. C selects
+  one of two system GCC profiles and a restricted environment. C and C++
+  accept only the documented [compiler arguments](../reference/cli/capture.md).
+  A separate option value or translation unit name cannot be an option or
+  response file. C++ and Rust use installed frontends or absolute development
+  overrides set by the reviewer.
+- A Rust manifest unit requires a separate Cargo build. A missing or stale
+  capture cannot cause Click to launch Cargo. Proof tactics operate on the
+  proof state and have no command execution facility.
+- Incremental commands read Git blobs and index data without asking Git to
+  perform worktree conversions. Git and curl are selected only from absolute
+  search directories. The installer ignores curl configuration files.
+
+Click still parses untrusted data and can invoke trusted native tools.
+Compiler defects, resource exhaustion and filesystem access remain concerns.
+Click provides no general filesystem or network sandbox.
 
 ## Reviewing a contribution in CI
 

@@ -8,6 +8,7 @@ use std::fs;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::Read;
 use std::path::{Path, PathBuf};
+#[cfg(test)]
 use std::process::Command;
 use std::sync::OnceLock;
 
@@ -1249,7 +1250,7 @@ fn verification_marker_path(repo: &Path, commit: &str, sidecar: &Path) -> Result
     })?;
     let mut hasher = DefaultHasher::new();
     relative.hash(&mut hasher);
-    let output = Command::new("git")
+    let output = crate::git::git_command()?
         .args([
             "-C",
             &repo.display().to_string(),

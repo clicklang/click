@@ -5,7 +5,7 @@ versions and select which one the `click` launcher runs. `click add`,
 `click remove` and `click languages` manage the language front ends of the
 version that runs. Click looks for
 a project's `.click-version` file first, then the global default, and
-otherwise runs the launcher's own version.
+otherwise runs the launcher's own version. Dispatch runs only an installed binary at its expected path beneath the resolved Click home. Symlinks redirecting that path are refused.
 
 ## Synopsis
 

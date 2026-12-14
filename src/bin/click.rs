@@ -37,6 +37,24 @@ commands:\n  \
   remove   remove a language front end\n  \
   version  add, use, list, or remove installed Click versions";
 
+/// Resolve installation utilities without an implicit or relative lookup in
+/// the checkout (including the platform's default executable search).
+fn installed_tool(name: &str) -> Result<std::process::Command, String> {
+    let file = format!("{name}{}", env::consts::EXE_SUFFIX);
+    let path = env::var_os("PATH").unwrap_or_default();
+    let dirs = env::split_paths(&path)
+        .filter(|dir| dir.is_absolute())
+        .collect::<Vec<_>>();
+    let executable = dirs
+        .iter()
+        .map(|dir| dir.join(&file))
+        .find(|p| p.is_file())
+        .ok_or_else(|| format!("could not find {name} in an absolute PATH directory"))?;
+    let mut command = std::process::Command::new(executable);
+    command.env("PATH", env::join_paths(dirs).map_err(|e| e.to_string())?);
+    Ok(command)
+}
+
 fn main() {
     click::cli::enable_process_crash_containment();
     let arguments = env::args().skip(1).collect::<Vec<_>>();

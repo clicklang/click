@@ -22,7 +22,15 @@ pub fn maybe_dispatch(binary: &str, arguments: &[String]) -> Result<Option<i32>,
         return Ok(None);
     }
 
-    let executable = version_binary(&click_home()?, &version, binary);
+    let home = click_home()?;
+    let root = fs::canonicalize(&home).map_err(|e| format!("resolve Click home: {e}"))?;
+    let executable = fs::canonicalize(version_binary(&home, &version, binary))
+        .map_err(|e| format!("resolve Click {version}: {e}"))?;
+    if executable != version_binary(&root, &version, binary) {
+        return Err(
+            "Click version dispatch requires a regular installed binary beneath Click home".into(),
+        );
+    }
     let status = Command::new(&executable)
         .args(arguments)
         .env("CLICK_NO_VERSION_DISPATCH", "1")
@@ -32,6 +40,14 @@ pub fn maybe_dispatch(binary: &str, arguments: &[String]) -> Result<Option<i32>,
 }
 
 pub fn click_home() -> Result<PathBuf, String> {
+    let home = configured_home()?;
+    if !home.is_absolute() {
+        return Err("Click home must be an absolute installation path".into());
+    }
+    Ok(home)
+}
+
+fn configured_home() -> Result<PathBuf, String> {
     if let Some(home) = env::var_os("CLICK_HOME").filter(|value| !value.is_empty()) {
         return Ok(PathBuf::from(home));
     }

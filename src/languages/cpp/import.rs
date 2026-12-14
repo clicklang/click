@@ -1376,6 +1376,7 @@ impl UnitConfig {
     }
 
     fn config(&self, source: &UnitSource) -> Result<Config, String> {
+        crate::languages::compiler_process::check_operand(&source.translation_unit)?;
         validate_unit_args(&self.args, self.optimization)
             .map_err(|error| format!("unit `{}`: {error}", self.unit_name))?;
         validate_unit_args(&source.args, self.optimization).map_err(|error| {
@@ -1555,6 +1556,7 @@ fn validate_unit_args(args: &[String], optimization: COptimization) -> Result<()
                     "missing value after argument {position} `{argument}`"
                 ));
             }
+            crate::languages::compiler_process::check_operand(&args[index])?;
             index += 1;
             continue;
         }
@@ -1575,6 +1577,7 @@ fn validate_unit_args(args: &[String], optimization: COptimization) -> Result<()
                     "missing value after argument {position} `{argument}`"
                 ));
             }
+            crate::languages::compiler_process::check_operand(&args[index])?;
             index += 1;
             &args[index - 1]
         } else {
@@ -1612,6 +1615,13 @@ pub(crate) fn prepare_unit(
     sources: &[UnitSource],
     exporter: &Path,
 ) -> Result<(serde_json::Value, Vec<(PathBuf, Vec<u8>)>), String> {
+    if !exporter.is_absolute() {
+        return Err("C++ exporter must be an absolute installation path".into());
+    }
+    let configs = sources
+        .iter()
+        .map(|s| unit.config(s))
+        .collect::<Result<Vec<_>, _>>()?;
     let exporter = fs::canonicalize(exporter)
         .map_err(|error| format!("C++ exporter `{}`: {error}", exporter.display()))?;
     let working_directory = unit.working_directory()?;
@@ -1634,8 +1644,7 @@ pub(crate) fn prepare_unit(
         let mut locks = BTreeMap::new();
         let mut artifact_paths = BTreeMap::new();
         let mut artifacts = Vec::new();
-        for (index, source) in sources.iter().enumerate() {
-            let config = unit.config(source)?;
+        for (index, (source, config)) in sources.iter().zip(configs).enumerate() {
             let database = scratch.join(format!("{index}/compile_commands.json"));
             let database_bytes = unit.compilation_database(source, &working_directory)?;
             write_file_atomically(&database, &database_bytes)?;

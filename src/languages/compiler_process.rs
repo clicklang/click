@@ -10,6 +10,15 @@ use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
+/// A standalone option operand or source name must stay data even for a
+/// driver that expands response files before parsing its options.
+pub(crate) fn check_operand(value: &str) -> Result<(), String> {
+    if value.is_empty() || value.starts_with(['-', '@']) || value.contains(['\0', '\r', '\n']) {
+        return Err("expected a data operand, not an option or response file".into());
+    }
+    Ok(())
+}
+
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct CompilerLimits {
     pub timeout: Duration,
