@@ -997,9 +997,9 @@ fn cached_pointer_reads_retain_their_current_cell_identity() {
             .expect("an explicit complete-pointer frame across this fresh heap store");
             context = context.assume_proposition(equality);
             context = context.assume_condition_field(
-                StoredConditionTerm::int32_equal(
-                    OldMachineTerm::var(Variable(97_000 + index)),
-                    OldMachineTerm::constant(7),
+                crate::kernel::test_terms::root_condition::int32_equal(
+                    crate::kernel::test_terms::int32_var(Variable(97_000 + index)),
+                    crate::kernel::test_terms::int32_literal(7),
                 ),
                 true,
             );
@@ -1654,9 +1654,9 @@ fn scalar_projection_congruence_scales_with_selected_versions() {
         );
         for i in 0..unrelated {
             facts = facts.assume_condition_field(
-                StoredConditionTerm::int32_equal(
-                    OldMachineTerm::var(Variable(947_000 + i)),
-                    (i as u32).into(),
+                crate::kernel::test_terms::root_condition::int32_equal(
+                    crate::kernel::test_terms::int32_var(Variable(947_000 + i)),
+                    crate::kernel::test_terms::int32_literal(i as u32),
                 ),
                 true,
             );
@@ -1741,9 +1741,9 @@ fn symbolic_logical_wide_reads_do_not_scan_ambient_cells_or_facts() {
         for i in 0..size {
             memory = memory.store(Address::symbolic(Variable(990_000 + i)), int32(7));
             context = context.assume_condition_field(
-                StoredConditionTerm::int32_equal(
-                    OldMachineTerm::var(Variable(992_000 + i)),
-                    7u32.into(),
+                crate::kernel::test_terms::root_condition::int32_equal(
+                    crate::kernel::test_terms::int32_var(Variable(992_000 + i)),
+                    crate::kernel::test_terms::int32_literal(7),
                 ),
                 true,
             );
@@ -2239,9 +2239,9 @@ fn a_program_read_refuses_its_fact_free_cases_in_linear_work() {
         }
         let placed = cells - 1;
         let facts = PureFactContext::new().assume_proposition(Proposition::condition_is(
-            StoredConditionTerm::int32_equal(
-                OldMachineTerm::var(index),
-                OldMachineTerm::constant(placed),
+            crate::kernel::test_terms::root_condition::int32_equal(
+                crate::kernel::test_terms::int32_var(index),
+                crate::kernel::test_terms::int32_literal(placed),
             ),
             true,
         ));

@@ -489,7 +489,10 @@ fn a_registered_zero_index_permits_null_pointer_formation() {
         4,
     );
     let facts = PureFactContext::new().assume_condition_field(
-        StoredConditionTerm::int32_equal(OldMachineTerm::var(load), 0u32.into()),
+        crate::kernel::test_terms::root_condition::int32_equal(
+            crate::kernel::test_terms::int32_var(load),
+            crate::kernel::test_terms::int32_literal(0),
+        ),
         true,
     );
     let result = pointer_offset_by_elements_paths(

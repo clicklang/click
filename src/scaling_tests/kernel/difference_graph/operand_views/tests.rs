@@ -80,9 +80,9 @@ fn check_changing_context_prefixes(bounded: bool) {
                     [root.clone(), zero.clone()],
                 );
                 graph.assume_stored_condition(
-                    &StoredConditionTerm::int32_equal(
-                        OldMachineTerm::var(Variable(998400 + i as u64)),
-                        (i as u32).into(),
+                    &crate::kernel::test_terms::root_condition::int32_equal(
+                        crate::kernel::test_terms::int32_var(Variable(998400 + i as u64)),
+                        crate::kernel::test_terms::int32_literal(i as u32),
                     ),
                     true,
                 );

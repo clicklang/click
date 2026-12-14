@@ -151,7 +151,7 @@ impl MutexLedger {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kernel::{AddressOffset, OldMachineTerm, Variable};
+    use crate::kernel::{AddressOffset, Variable};
 
     fn mutex(index: usize) -> Address {
         Address::new(
@@ -230,8 +230,10 @@ mod tests {
     fn unresolved_heldness_and_stale_receipts_are_rejected() {
         let address = mutex(0);
         let concrete = initialized(&address);
-        let condition =
-            StoredConditionTerm::signed_less_than(OldMachineTerm::var(Variable(999)), 0u32.into());
+        let condition = crate::kernel::test_terms::root_condition::signed_less_than(
+            crate::kernel::test_terms::int32_var(Variable(999)),
+            crate::kernel::test_terms::int32_literal(0),
+        );
         let head =
             MutexContext::new(abstract_loop_mutex(concrete.state(), &address, condition).unwrap());
         let assumptions = PureFactContext::new();

@@ -36,9 +36,9 @@ fn balanced_unit_sum_domain_uses_only_indexed_related_bounds() {
             );
         for i in 0..n {
             facts = facts.assume_condition_field(
-                StoredConditionTerm::signed_less_equal(
-                    OldMachineTerm::var(Variable(1000 + i)),
-                    OldMachineTerm::constant(100),
+                crate::kernel::test_terms::root_condition::signed_less_equal(
+                    crate::kernel::test_terms::int32_var(Variable(1000 + i)),
+                    crate::kernel::test_terms::int32_literal(100),
                 ),
                 true,
             );
@@ -329,9 +329,9 @@ fn return_proposition_context_validation_scales_with_introductions() {
         let premises: Vec<_> = (0..size)
             .map(|i| {
                 Proposition::condition_is(
-                    crate::kernel::StoredConditionTerm::int32_equal(
-                        OldMachineTerm::var(Variable(i)),
-                        OldMachineTerm::constant(i as u32),
+                    crate::kernel::test_terms::root_condition::int32_equal(
+                        crate::kernel::test_terms::int32_var(Variable(i)),
+                        crate::kernel::test_terms::int32_literal(i as u32),
                     ),
                     true,
                 )
@@ -530,9 +530,9 @@ fn return_instance_folds_are_indexed_and_do_not_copy_sibling_traces() {
             .collect_return_resource_rewrites(&core, size / 2)
             .unwrap();
         let extra = Proposition::condition_is(
-            crate::kernel::StoredConditionTerm::int32_equal(
-                OldMachineTerm::var(Variable(1000)),
-                OldMachineTerm::constant(9),
+            crate::kernel::test_terms::root_condition::int32_equal(
+                crate::kernel::test_terms::int32_var(Variable(1000)),
+                crate::kernel::test_terms::int32_literal(9),
             ),
             true,
         );
@@ -834,9 +834,9 @@ fn branch_fact_availability_is_exact_and_independent_of_ambient_history() {
         let mut facts = PureFactStore::default().with_fact(strong.clone());
         for index in 0..size {
             facts = facts.with_fact(Proposition::condition_is(
-                StoredConditionTerm::signed_less_than(
-                    OldMachineTerm::var(Variable(920_000 + index)),
-                    OldMachineTerm::constant(100),
+                crate::kernel::test_terms::root_condition::signed_less_than(
+                    crate::kernel::test_terms::int32_var(Variable(920_000 + index)),
+                    crate::kernel::test_terms::int32_literal(100),
                 ),
                 true,
             ));
@@ -898,9 +898,9 @@ fn interface_aliased_wide_read_preserves_scope_history_and_scales() {
         for index in 0..count {
             memory = memory.store(owner.offset_by_bytes((index + 1) * 8), int32(index));
             parent = parent.with_fact(Proposition::condition_is(
-                StoredConditionTerm::int32_equal(
-                    OldMachineTerm::var(Variable(952_000 + u64::from(index))),
-                    OldMachineTerm::constant(index),
+                crate::kernel::test_terms::root_condition::int32_equal(
+                    crate::kernel::test_terms::int32_var(Variable(952_000 + u64::from(index))),
+                    crate::kernel::test_terms::int32_literal(index),
                 ),
                 true,
             ));

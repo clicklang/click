@@ -455,9 +455,9 @@ fn assert_unresolved_switch_match_at_format(
         vec![returning_case(Some(label), 1), returning_case(None, 0)],
     );
     let assumptions = PureFactContext::new().assume_condition_field(
-        StoredConditionTerm::int32_equal(
-            OldMachineTerm::var(Variable(996_029)),
-            OldMachineTerm::constant(17),
+        crate::kernel::test_terms::root_condition::int32_equal(
+            crate::kernel::test_terms::int32_var(Variable(996_029)),
+            crate::kernel::test_terms::int32_literal(17),
         ),
         true,
     );

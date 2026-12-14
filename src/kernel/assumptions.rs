@@ -1923,13 +1923,13 @@ impl Drop for SelectedFactReasoningGuard {
 #[cfg(test)]
 #[test]
 fn solve_fact_reasoning_guard_refuses_reentry_and_keeps_the_outer_proof() {
-    let first = StoredConditionTerm::int32_equal(
-        OldMachineTerm::var(Variable(7_400_000)),
-        OldMachineTerm::constant(1),
+    let first = crate::kernel::test_terms::root_condition::int32_equal(
+        crate::kernel::test_terms::int32_var(Variable(7_400_000)),
+        crate::kernel::test_terms::int32_literal(1),
     );
-    let second = StoredConditionTerm::int32_equal(
-        OldMachineTerm::var(Variable(7_400_001)),
-        OldMachineTerm::constant(2),
+    let second = crate::kernel::test_terms::root_condition::int32_equal(
+        crate::kernel::test_terms::int32_var(Variable(7_400_001)),
+        crate::kernel::test_terms::int32_literal(2),
     );
     let epoch_before = incomplete_reasoning_epoch();
     let outer = SelectedFactReasoningGuard::enter(first.producer_view(), true)
@@ -13086,9 +13086,9 @@ mod integer_observation_tests {
                     true,
                 )),
                 Box::new(Proposition::condition_is(
-                    StoredConditionTerm::int32_equal(
-                        OldMachineTerm::var(Variable(851)),
-                        OldMachineTerm::constant(u32::MAX),
+                    crate::kernel::test_terms::root_condition::int32_equal(
+                        crate::kernel::test_terms::int32_var(Variable(851)),
+                        crate::kernel::test_terms::int32_literal(u32::MAX),
                     ),
                     false,
                 )),
@@ -13098,16 +13098,16 @@ mod integer_observation_tests {
         let second = make(1);
         let view = Proposition::Or(
             Box::new(Proposition::condition_is(
-                StoredConditionTerm::int32_equal(
-                    OldMachineTerm::var(Variable(850)),
-                    OldMachineTerm::constant(i32::MIN as u32),
+                crate::kernel::test_terms::root_condition::int32_equal(
+                    crate::kernel::test_terms::int32_var(Variable(850)),
+                    crate::kernel::test_terms::int32_literal(i32::MIN as u32),
                 ),
                 false,
             )),
             Box::new(Proposition::condition_is(
-                StoredConditionTerm::int32_equal(
-                    OldMachineTerm::var(Variable(851)),
-                    OldMachineTerm::constant(u32::MAX),
+                crate::kernel::test_terms::root_condition::int32_equal(
+                    crate::kernel::test_terms::int32_var(Variable(851)),
+                    crate::kernel::test_terms::int32_literal(u32::MAX),
                 ),
                 false,
             )),
@@ -15109,9 +15109,9 @@ mod diagnostic_sample_tests {
             let mut context = PureFactContext::new();
             for index in 0..conditions {
                 context = context.assume_condition_field(
-                    StoredConditionTerm::signed_less_than(
-                        OldMachineTerm::var(Variable(660_000 + index)),
-                        OldMachineTerm::constant(1000),
+                    crate::kernel::test_terms::root_condition::signed_less_than(
+                        crate::kernel::test_terms::int32_var(Variable(660_000 + index)),
+                        crate::kernel::test_terms::int32_literal(1000),
                     ),
                     true,
                 );
@@ -15866,9 +15866,9 @@ mod shared_load_atom_comparison_tests {
         assert!(!facts.has_matching_stored_condition_fact_for_memory_resolution(&reversed, false));
 
         let with_alias = facts.assume_condition_field(
-            StoredConditionTerm::int32_equal(
-                OldMachineTerm::var(Variable(990944)),
-                OldMachineTerm::var(Variable(990946)),
+            crate::kernel::test_terms::root_condition::int32_equal(
+                crate::kernel::test_terms::int32_var(Variable(990944)),
+                crate::kernel::test_terms::int32_var(Variable(990946)),
             ),
             true,
         );

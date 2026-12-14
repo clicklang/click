@@ -1111,9 +1111,9 @@ mod tests {
         let (mut preservation, _) = resource_fixture(8);
         let result = &mut preservation.result;
         *result = Proposition::condition_is(
-            StoredConditionTerm::int32_equal(
-                OldMachineTerm::var(Variable(8_390_902)),
-                99u32.into(),
+            crate::kernel::test_terms::root_condition::int32_equal(
+                crate::kernel::test_terms::int32_var(Variable(8_390_902)),
+                crate::kernel::test_terms::int32_literal(99),
             ),
             true,
         );

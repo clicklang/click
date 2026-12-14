@@ -3002,28 +3002,6 @@ impl StoredConditionTerm {
         }
     }
 
-    /// Compare the exact written operands with the folding rules of their machine format.
-    pub(super) fn shared_machine_comparison(
-        format: MachineIntegerType,
-        relation: CompareRelation,
-        left: OldMachineTerm,
-        right: OldMachineTerm,
-    ) -> Self {
-        if let [Some(a), Some(b)] =
-            [&left, &right].map(|word| MachineOperandView::from(word).written_literal())
-            && let Some(value) = a.compare_at(format, relation, &b)
-        {
-            return Self::constant(value);
-        }
-        let operands = if format == MachineIntegerType::Int32 {
-            Self::machine_predicate_operands(format, [&left, &right].map(MachineOperandView::Old))
-        } else {
-            let mut import = KernelTermImport::for_exact_field_inputs();
-            [&left, &right].map(|word| import.machine(format, word))
-        };
-        Self(KernelTerm::boolean_comparison(format, relation, operands))
-    }
-
     pub(crate) fn machine_overflows(
         format: MachineIntegerType,
         op: OverflowOperation,

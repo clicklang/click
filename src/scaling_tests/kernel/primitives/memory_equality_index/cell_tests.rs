@@ -21,9 +21,9 @@ fn checked_attachment_is_flat_beside_unrelated_equality_history() {
             let mut facts = initial.clone();
             for i in 0..size {
                 facts = facts.assume_condition_field(
-                    StoredConditionTerm::int32_equal(
-                        OldMachineTerm::var(Variable(868_000 + i)),
-                        OldMachineTerm::var(Variable(868_001 + i)),
+                    crate::kernel::test_terms::root_condition::int32_equal(
+                        crate::kernel::test_terms::int32_var(Variable(868_000 + i)),
+                        crate::kernel::test_terms::int32_var(Variable(868_001 + i)),
                     ),
                     true,
                 );
@@ -336,9 +336,9 @@ fn first_memory_occurrence_on_a_sibling_uses_closed_equality_state() {
         for i in 0..size {
             for (context, prefix) in [(&mut parent, 865_000), (&mut sibling, 866_000)] {
                 *context = context.clone().assume_condition_field(
-                    StoredConditionTerm::int32_equal(
-                        OldMachineTerm::var(Variable(prefix + i)),
-                        OldMachineTerm::var(Variable(prefix + i + 1)),
+                    crate::kernel::test_terms::root_condition::int32_equal(
+                        crate::kernel::test_terms::int32_var(Variable(prefix + i)),
+                        crate::kernel::test_terms::int32_var(Variable(prefix + i + 1)),
                     ),
                     true,
                 );
@@ -668,9 +668,9 @@ fn interval_selection_is_indexed_beside_same_class_non_suppliers() {
     let alias = Address::symbolic(Variable(895_031));
     let facts = PureFactContext::new()
         .assume_condition_field(
-            StoredConditionTerm::int32_equal(
-                OldMachineTerm::var(Variable(895_032)),
-                OldMachineTerm::var(Variable(895_033)),
+            crate::kernel::test_terms::root_condition::int32_equal(
+                crate::kernel::test_terms::int32_var(Variable(895_032)),
+                crate::kernel::test_terms::int32_var(Variable(895_033)),
             ),
             true,
         )
@@ -1291,9 +1291,9 @@ fn constant_memory_miss_ignores_unrelated_zero_bound_neighbors() {
         let mut facts = PureFactContext::new();
         for k in 0..size {
             facts = facts.assume_condition_field(
-                StoredConditionTerm::signed_greater_equal(
-                    OldMachineTerm::var(Variable(980_001 + u64::from(k))),
-                    0u32.into(),
+                crate::kernel::test_terms::root_condition::signed_greater_equal(
+                    crate::kernel::test_terms::int32_var(Variable(980_001 + u64::from(k))),
+                    crate::kernel::test_terms::int32_literal(0),
                 ),
                 true,
             );

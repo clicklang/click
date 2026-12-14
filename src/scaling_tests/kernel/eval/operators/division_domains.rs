@@ -13,9 +13,9 @@ fn division_domain_checks_do_not_scan_unrelated_assumptions() {
             let mut facts = PureFactContext::new();
             for index in 0..size {
                 facts = facts.assume_condition_field(
-                    StoredConditionTerm::int32_equal(
-                        OldMachineTerm::var(Variable(971_000 + index)),
-                        OldMachineTerm::constant(index as u32),
+                    crate::kernel::test_terms::root_condition::int32_equal(
+                        crate::kernel::test_terms::int32_var(Variable(971_000 + index)),
+                        crate::kernel::test_terms::int32_literal(index as u32),
                     ),
                     true,
                 );

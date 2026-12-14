@@ -126,9 +126,9 @@ fn empty_machine_fold_check_skips_growing_callback() {
         let mut facts = PureFactContext::new();
         for index in 0..unrelated {
             facts = facts.assume_condition_field(
-                StoredConditionTerm::int32_equal(
-                    OldMachineTerm::var(Variable(990_000 + index)),
-                    OldMachineTerm::constant(13),
+                crate::kernel::test_terms::root_condition::int32_equal(
+                    crate::kernel::test_terms::int32_var(Variable(990_000 + index)),
+                    crate::kernel::test_terms::int32_literal(13),
                 ),
                 true,
             );
@@ -186,9 +186,9 @@ fn literal_range_projection_check_ignores_trip_count() {
         let mut facts = PureFactContext::new();
         for index in 0..unrelated {
             facts = facts.assume_condition_field(
-                StoredConditionTerm::int32_equal(
-                    OldMachineTerm::var(Variable(981_300 + index)),
-                    OldMachineTerm::constant(7),
+                crate::kernel::test_terms::root_condition::int32_equal(
+                    crate::kernel::test_terms::int32_var(Variable(981_300 + index)),
+                    crate::kernel::test_terms::int32_literal(7),
                 ),
                 true,
             );

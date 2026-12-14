@@ -134,9 +134,9 @@ fn reassociated_signed_add_domain_requires_each_guard_and_scales() {
         let mut facts = PureFactContext::new();
         for index in 0..size {
             facts = facts.assume_condition_field(
-                StoredConditionTerm::int32_equal(
-                    OldMachineTerm::var(Variable(961_000 + index)),
-                    OldMachineTerm::constant(index as u32),
+                crate::kernel::test_terms::root_condition::int32_equal(
+                    crate::kernel::test_terms::int32_var(Variable(961_000 + index)),
+                    crate::kernel::test_terms::int32_literal(index as u32),
                 ),
                 true,
             );
@@ -203,9 +203,9 @@ fn shared_reassociated_add_domains_keep_operands_and_required_guards() {
         let mut base = PureFactContext::new();
         for index in 0..size {
             base = base.assume_condition_field(
-                StoredConditionTerm::int32_equal(
-                    OldMachineTerm::var(Variable(973_000 + index)),
-                    OldMachineTerm::constant(index as u32),
+                crate::kernel::test_terms::root_condition::int32_equal(
+                    crate::kernel::test_terms::int32_var(Variable(973_000 + index)),
+                    crate::kernel::test_terms::int32_literal(index as u32),
                 ),
                 true,
             );

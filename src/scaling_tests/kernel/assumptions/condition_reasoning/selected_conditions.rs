@@ -504,9 +504,9 @@ fn retained_transport_reuses_growing_prefixes_across_context_changes() {
                     [root.clone(), b.clone()],
                 );
                 context = context.assume_condition_field(
-                    StoredConditionTerm::int32_equal(
-                        OldMachineTerm::var(Variable(994000 + step)),
-                        OldMachineTerm::constant(7),
+                    crate::kernel::test_terms::root_condition::int32_equal(
+                        crate::kernel::test_terms::int32_var(Variable(994000 + step)),
+                        crate::kernel::test_terms::int32_literal(7),
                     ),
                     true,
                 );
@@ -541,7 +541,10 @@ fn conditional_transport_reuses_shared_arms_and_requires_selected_equality() {
         }
         let empty = PureFactContext::new();
         let facts = empty.clone().assume_condition_field(
-            StoredConditionTerm::int32_equal(OldMachineTerm::var(a), OldMachineTerm::var(b)),
+            crate::kernel::test_terms::root_condition::int32_equal(
+                crate::kernel::test_terms::int32_var(a),
+                crate::kernel::test_terms::int32_var(b),
+            ),
             true,
         );
         let exports = KernelTermExport::machine_export_count();
