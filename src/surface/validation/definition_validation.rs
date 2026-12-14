@@ -959,25 +959,14 @@ fn validate_contract_applications_in_proposition(
     click_functions: &BinderMap<ClickFunctionType>,
     context: &str,
 ) -> Result<(), ClickError> {
-    let mut pending = vec![(proposition, variables)];
-    while let Some((proposition, variables)) = pending.pop() {
-        match proposition {
-            SyntaxProposition::And(left, right)
-            | SyntaxProposition::Or(left, right)
-            | SyntaxProposition::Implies(left, right) => {
-                pending.push((right, variables));
-                pending.push((left, variables));
-            }
-            proposition => {
-                validate_contract_applications_in_proposition_one(
-                    proposition,
-                    contracts,
-                    variables,
-                    click_functions,
-                    context,
-                )?;
-            }
-        }
+    for leaf in super::proposition_leaves(proposition) {
+        validate_contract_applications_in_proposition_one(
+            leaf,
+            contracts,
+            variables,
+            click_functions,
+            context,
+        )?;
     }
     Ok(())
 }
