@@ -1,18 +1,17 @@
 # A Rust language baseline that ordinary small crates meet
 
-Soundness: incomplete. Click refuses ordinary safe Rust that it should
-accept: any function that takes or returns `&str` or `String`, generic code
-bounded by a trait other than `Copy`, and most standard-library calls. These
-are refusals with diagnostics; no false acceptance is known.
+Soundness: incomplete. Click refuses owned strings, string literals,
+string equality and calls through standard comparison and cloning bounds.
+No false acceptance is known.
 
 ## Ruling and scope
 
 Maintainer direction, 2026-11-24: launch needs a minimum Rust language and
-standard-library baseline, not only installation and dependencies
-([rust-support.md](rust-support.md)). A Rust user's first function usually
-takes a `&str`, and a dependency's API usually involves strings, generics or
-traits. Without this baseline the installed front end and Cargo dependencies
-reach code Click refuses within minutes.
+standard-library baseline alongside
+[frontend installation](../design/supporting-more-languages.md#frontend-release-checks)
+and [dependency interfaces](../design/rust-charon-assessment.md#dependency-interfaces).
+A Rust user's first function often takes a `&str`. A dependency's API
+often involves strings, generics or traits.
 
 The target is a small, ordinary crate: safe Rust, `panic=abort`, no
 concurrency, no floats. The [pointer model](../design/pointer-model.md#rust-raw-pointers)
@@ -27,14 +26,14 @@ The [coverage matrix](../docs/reference/coverage.md) and the
 current subset: integer scalars except 128-bit, `bool`, structs, enums and
 `match`, `Option`, `Result`, `Box`, slices, fixed arrays, `Vec`, loops over
 ranges, slices and a few iterators, closures and trait objects of scalars,
-crate traits, and generics whose type parameters are bound by nothing but
-`Copy`. The standard library has interfaces in `library/rust/` for the
-integers, `Option`, `Result`, slices and `Vec`, and for `str::len` and
-`str::is_empty`. A `&str` parameter is read as a shared byte slice
-([string slices](../docs/reference/rust.md#string-slices)); `String`, string
-literals, `as_bytes` and `==` are not supported yet. `as_bytes` needs a
-function that returns a slice, which no Rust function can yet, and `==` a
-call of the core `PartialEq` trait on a non-scalar type.
+crate traits and a subset of generic functions and types. Generic code
+can already use `Copy`, supported `Fn` bounds and crate trait contracts.
+The standard comparison and cloning operations in requirement 2 remain open.
+
+[String slices](../docs/reference/rust.md#string-slices) work as parameters
+and return values. The contracts in `library/rust/str.interface.click`
+cover `len`, `is_empty` and `as_bytes`. The remaining string work includes
+UTF-8 validity, character boundaries, literals, equality and owned `String`.
 
 ## Requirements
 
@@ -53,10 +52,9 @@ call of the core `PartialEq` trait on a non-scalar type.
    `Clone` verifies once for every type, as `Copy`-bound generics do today,
    with each bound's methods reached through its core trait's interface. An
    instance at a supported type checks its call sites against that interface.
-3. **Standard-library calls a small crate makes.** Interfaces for the
-   methods the regression crate below and the dependency demonstration in
-   [rust-support.md](rust-support.md#requirements) call, chosen by those two
-   programs rather than by a list made in advance. Each is added through the
+3. **Standard-library calls a small crate makes.** Use the regression
+   crate below and the [registry example](../tests/fixtures/rust-registry)
+   to choose which methods need interfaces. Add each through the
    [`library-interface` skill](../.agents/skills/library-interface/SKILL.md).
 
 ## Intended regression
@@ -79,8 +77,8 @@ Click interfaces.
 ## Acceptance criteria
 
 - `library/rust/` has `str` and `String` interfaces with the operations in
-  requirement 1, and the coverage matrix's "Strings" row is no longer "Not
-  supported".
+  requirement 1. The coverage matrix's "Strings" row lists the supported
+  operations and remaining limits.
 - Generic code bounded by `PartialEq`, `Eq`, `PartialOrd`, `Ord` or `Clone`
   verifies for every type, with a refusal test for a bound outside the list.
 - The regression crate and its refusals pass in the gate.
