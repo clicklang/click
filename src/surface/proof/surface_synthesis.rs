@@ -6782,6 +6782,11 @@ fn raise_constructor_field(
         return Some(expression);
     }
     if term.ty() == &KernelType::Integer {
+        // A field declared Integer types its argument; only a generic
+        // field needs the ascription.
+        if field_type == Some(&crate::kernel::AlgebraicValueType::Integer) {
+            return inputs.term(term);
+        }
         return inputs.term(term).map(integer_typed_expression);
     }
     // A machine integer field of any format raises as its own term: a byte
@@ -8056,6 +8061,13 @@ fn raise_kernel_term_dispatch(
                     // at it; the cast would only restate its declaration.
                     _ if spelled_declared_type(&expression, parameter_binding, state)
                         == Some(format.program_type()) =>
+                    {
+                        expression
+                    }
+                    // So does a call declared to return the observed type.
+                    _ if matches!(operand.node(), Node::Call { .. })
+                        && matches!(expression, SyntaxTerm::Call { .. })
+                        && operand.ty() == &KernelType::Program(format.program_type()) =>
                     {
                         expression
                     }
@@ -11180,25 +11192,46 @@ fn synthesize_cell_place(
     // address.
     if value_type == ProgramType::UInt8
         && let Some(kind) = crate::kernel::LoadKind::of_type(value_type)
-        && let Some(indexed) = synthesize_parameter_indexed_load(
-            pointer,
-            value_type,
-            parameter_binding,
-            state,
-            bound_variables,
-        )
-        .or_else(|| {
-            synthesize_local_indexed_load(
+    {
+        let indexed = |pointer: &Address| {
+            synthesize_parameter_indexed_load(
                 pointer,
-                kind,
-                Some(value_type),
+                value_type,
                 parameter_binding,
                 state,
                 bound_variables,
             )
-        })
-    {
-        return Some((indexed, value_type));
+            .or_else(|| {
+                synthesize_local_indexed_load(
+                    pointer,
+                    kind,
+                    Some(value_type),
+                    parameter_binding,
+                    state,
+                    bound_variables,
+                )
+            })
+        };
+        if let Some(indexed) = indexed(pointer) {
+            return Some((indexed, value_type));
+        }
+        // `(p + i)[k]` lowers to the element address of `p[i]` plus a
+        // constant displacement kept as its own addition. Spell it as the
+        // source writes it: the displaced pointer, indexed by `k`.
+        if let OffsetView::Add(inner, tail) = pointer.offset.view()
+            && let OffsetView::Constant(bytes) = tail.view()
+            && bytes > 0
+            && let Some(SyntaxTerm::Index(origin, index)) =
+                indexed(&pointer.with_offset(inner.clone()))
+        {
+            return Some((
+                SyntaxTerm::Index(
+                    Box::new(SyntaxTerm::Add(origin, index)),
+                    Box::new(SyntaxTerm::IntegerLiteral(bytes.to_string().into())),
+                ),
+                value_type,
+            ));
+        }
     }
     if let Some(element) = synthesize_local_array_element(
         pointer,

@@ -2844,31 +2844,19 @@ impl<'a> Proof<'a> {
                 };
                 accepted.then_some(candidate)
             };
-        let surface_goal = self
-            .surface_goal()
-            .and_then(|surface_goal| {
-                rewrite_click_proposition_by_surface_equality(surface_goal, surface_equality)
-                    .and_then(|candidate| checked_candidate(&mut rewritten, candidate))
-                    .or_else(|| {
-                        crate::surface::lowering::rewrite_surface_equality_preserving_states(
-                            surface_goal,
-                            surface_equality,
-                        )
-                        .and_then(|candidate| checked_candidate(&mut rewritten, candidate))
-                    })
-            })
-            .or_else(|| {
-                // An explicit fact can already name the precise observation.
-                // Select one source by the whole result, without enumerating
-                // equivalent facts or trying alternate read identities.
-                let goal = rewritten.proposition();
-                let candidate = self
-                    .local_surface_facts()
-                    .recorded_surface(goal)
-                    .or_else(|| self.context_surface_propositions()?.recorded_surface(goal))?
-                    .clone();
-                checked_candidate(&mut rewritten, candidate)
-            })
+        // The rewritten goal is spelled from its kernel form; the carried
+        // Surface goal is not edited (`docs/internals/raise-lower-principle.md`).
+        // An explicit fact can already name the precise observation. Select
+        // one source by the whole result, without enumerating equivalent
+        // facts or trying alternate read identities; else raise the goal.
+        let goal = rewritten.proposition();
+        let recorded = self
+            .local_surface_facts()
+            .recorded_surface(goal)
+            .or_else(|| self.context_surface_propositions()?.recorded_surface(goal))
+            .cloned();
+        let surface_goal = recorded
+            .and_then(|candidate| checked_candidate(&mut rewritten, candidate))
             .or_else(|| {
                 let candidate = self.structural_proposition_candidate(rewritten.proposition())?;
                 checked_candidate(&mut rewritten, candidate)

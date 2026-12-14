@@ -5071,7 +5071,7 @@ int32 keep(int32* p) {
     }
 
     /// A constant count of elements added to a pointer that already has an
-    /// index raises as written, `(bytes + prefix) + 3`.
+    /// index raises as written, `(bytes + prefix)[3]`.
     #[test]
     fn a_constant_count_after_an_index_raises_as_written() {
         let lines = raised_round_trips(
@@ -5087,10 +5087,9 @@ int32 keep(int32* p) {
              ```\n",
         );
         assert!(
-            lines
-                .iter()
-                .any(|(outcome, raised)| outcome == "same"
-                    && raised.contains("((bytes + prefix) + 3)")),
+            lines.iter().any(
+                |(outcome, raised)| outcome == "same" && raised.contains("(bytes + prefix)[3]")
+            ),
             "{lines:#?}"
         );
         assert!(
