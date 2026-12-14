@@ -4319,10 +4319,11 @@ fn execute_verified_function_applications_with_suspension(
         // allocation effects then reach its exit.
         let mut post_state = entry_state.clone();
         post_state.stage_memory(memory);
+        // The interface alone describes a fallible allocation. A callback
+        // has no callee storage, but its result gets the same null check.
         let pending_allocation = if applications.len() == 1
             && suspended.is_none()
             && evidence.is_none()
-            && storage.is_some()
             && !application.statement_free
             && application.pointer_result.is_none()
             && application.representation_copy.is_none()

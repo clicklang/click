@@ -173,6 +173,8 @@ and the raise-lower audit reports it. No new spelling is invented for it.
 
 ## Plan
 
+Use the [pointer cleanup cases](pointer-cleanup.md) to check the model against cJSON and Linux rbtree.
+
 Each step is one PR, measured with the gate and the raise-lower audit.
 
 1. **This design.**

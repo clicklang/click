@@ -48,6 +48,9 @@ It also verifies the static `parse_hex4`:
 It also verifies the static `utf16_literal_to_utf8`, which converts a `\uXXXX`
 escape, or a surrogate pair of them, to UTF-8:
 
+- [Truncated escape](cjson-utf16-short.click) proves that zero to five
+  remaining bytes in the same allocation give a zero return and leave
+  the output pointer unchanged. The caller needs no writable output bytes.
 - [UTF-16 escape](cjson-utf16-literal-to-utf8.click): the input
   `input_pointer[0..input_end - input_pointer]` is readable and at least six
   bytes long, and `*output_pointer` has four writable bytes. Let `v` be the

@@ -455,6 +455,9 @@ Files: `memory_history.rs` (180), `memory_history/**` (66),
 
 ### Evaluation, specs, pointers and ranges
 
+See the [pointer regression checks](../design/pointer-cleanup.md#regression-checks-to-keep-together)
+when changing offset reconstruction. The broader pointer cleanup is deferred.
+
 - `exact_pointer_offset_i64_with_guards` (`eval/operators.rs`): callers use
   `.structural_value()`, an `OldMachineTerm`. Produce a root directly.
   Unblocked now that #6967 is in.
