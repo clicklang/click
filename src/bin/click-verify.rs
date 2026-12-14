@@ -1716,6 +1716,7 @@ fn verify_file_within_limits(
         })?;
         println!("{trace}\n");
     }
+    print_build_trust(&inputs);
     print_assumptions(&summary, &verified);
     // The count comes from the summary's resolution of the sources, so
     // reporting it does not parse every source again after verification.
@@ -1833,9 +1834,30 @@ fn verify_location_within_limits(
     } else {
         verify()?
     };
+    print_build_trust(&inputs);
     print_assumptions(&summary, &verified);
     println!("1 selected proof verified");
     Ok(())
+}
+
+fn print_build_trust(inputs: &VerificationInput) {
+    if let VerificationInput::PreparedProgram(click::languages::PreparedProgram::Rust(import)) =
+        inputs
+    {
+        let (scripts, macros) = import.build_trust_counts();
+        let mut parts = Vec::new();
+        for (n, name) in [
+            (scripts, "build script"),
+            (macros, "procedural macro crate"),
+        ] {
+            if n > 0 {
+                parts.push(format!("{n} {name}{}", if n == 1 { "" } else { "s" }));
+            }
+        }
+        if !parts.is_empty() {
+            println!("trusts {} from Cargo capture", parts.join(", "));
+        }
+    }
 }
 
 /// Reports the loaded theorem exports, the thread runtime, and the library

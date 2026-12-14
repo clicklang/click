@@ -104,6 +104,9 @@ global default, then the launcher's own version.
   `click-cpp-frontend-TARGET.tar.gz` into `versions/VERSION/frontends/cpp`,
   where `click capture` finds it. Its manifest must name the exporter
   version, Clang version and artifact schema this Click pins.
+- `click add rust` also links `cargo-click` into `CLICK_HOME/bin` on the
+  supported hosts. The most recently added Rust frontend supplies this
+  separate [build command](../rust.md#cargo-registry-dependencies).
 - `click add rust` installs that release's pinned Rust front end and compiler
   runtime from `click-rust-frontend-TARGET.tar.gz` into
   `versions/VERSION/frontends/rust`; its manifest must name the version and

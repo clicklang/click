@@ -37,6 +37,7 @@ struct Manifest {
     sysroot: String,
 }
 
+#[derive(Clone)]
 pub(super) struct Runtime {
     pub executable: PathBuf,
     pub driver: PathBuf,

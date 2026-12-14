@@ -101,7 +101,7 @@ pub(super) fn extract_crate(
     build: Option<&super::registry::Build>,
 ) -> Result<Vec<u8>, String> {
     let executable = &runtime.executable;
-    let environment = &runtime.environment;
+
     let limits = CompilerLimits {
         timeout: Duration::from_secs(30),
         max_stdout_bytes: 64 << 10,
@@ -112,12 +112,22 @@ pub(super) fn extract_crate(
     // Compile a private immutable source copy, so even include_bytes! inputs cannot
     // change between dep-info, translation, and the final source recheck.
     let source_copy = temp.path().join("sources");
+    let mut runtime = runtime.clone();
+    let out_dir = build
+        .filter(|b| b.has_out_dir)
+        .map(|_| source_copy.join(".click-out"));
+    if let Some(out) = &out_dir {
+        runtime
+            .environment
+            .insert("OUT_DIR".into(), out.display().to_string());
+    }
+    let environment = &runtime.environment;
     let mut copied_source = None;
     let mut cargo = super::cargo::Plan::default();
     let mut externs = build.map_or_else(Vec::new, |build| build.flags.clone());
     if let Some(c) = crate_config {
         let files = sources.ok_or("missing crate source copy")?;
-        for name in &c.files {
+        for name in files.keys() {
             let target = source_copy.join(name);
             std::fs::create_dir_all(target.parent().unwrap()).map_err(|e| e.to_string())?;
             std::fs::write(&target, files.get(name).ok_or("missing crate source file")?)
@@ -184,10 +194,21 @@ pub(super) fn extract_crate(
         runtime.run_rustc(&rustc_args, root, limits).map_err(|error| {
             format!("Rust crate input check failed; the compiler sees only configured files. Check `crate.files` for missing module/include inputs.\n{}", error.replace(&format!("{}/", root.display()), ""))
         })?;
-        observed.extend(super::crate_inputs::dep_files(
+        let mut generated = std::collections::BTreeMap::new();
+        observed.extend(super::crate_inputs::cargo_files(
             &std::fs::read(&dep).map_err(|e| e.to_string())?,
             root,
+            out_dir.as_deref(),
+            &mut generated,
         )?);
+        let files = sources.ok_or("missing crate source copy")?;
+        if files.len() != observed.len() + generated.len()
+            || generated
+                .iter()
+                .any(|(name, text)| files.get(name).map(Vec::as_slice) != Some(text.as_bytes()))
+        {
+            return Err("generated input closure changed".into());
+        }
         super::crate_inputs::check_closure(&c.files, &observed)?;
     }
     // Historical metadata labels remain stable so naming cleanup does not
@@ -259,7 +280,7 @@ pub(super) fn extract_crate(
     // Temporary output paths are extraction metadata, not Rust semantics.
     // Keep artifacts reproducible, including configs that share one output.
     data.translated.options.dest_file = Some("trial.ullbc".into());
-    if let Some(c) = crate_config {
+    if let Some(files) = sources {
         for file in &mut data.translated.files {
             if let a::FileName::Local(path) = &mut file.name {
                 let absolute = if path.is_absolute() {
@@ -272,7 +293,7 @@ pub(super) fn extract_crate(
                 };
                 let relative = super::crate_inputs::resolve_parents(root, relative)?;
                 let name = relative.to_str().ok_or("Charon source path is not UTF-8")?;
-                if !c.files.iter().any(|f| f == name) {
+                if !files.contains_key(name) {
                     return Err("Charon source is outside the compiler source closure".into());
                 }
                 *path = relative;

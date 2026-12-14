@@ -52,8 +52,8 @@ for constraints on unsafe Rust.
   `tests/fixtures/rust-path-dependency/` replays offline with the locked
   manifests and sources present.
 - **Registry packages.** [Manifest units](../docs/reference/rust.md#cargo-registry-dependencies)
-  use the user's Cargo at capture to resolve the locked graph. Click builds
-  checksum-checked ordinary libraries with its pinned rustc and records
+  use the separate `cargo click capture` build command to resolve the locked graph. Cargo builds
+  libraries and host plugins with the pinned rustc. The capture records
   resolved versions and features. Verification replays without dependency
   sources, Cargo or the frontend. A project imports its own contracts
   explicitly and reviews their applicability on upgrades.
@@ -83,16 +83,10 @@ for constraints on unsafe Rust.
    - **Dependency interfaces.** Extend explicit free-function contracts to
      dependency types, trait implementations and generics. Decide how to
      associate distributed interfaces with resolved package versions.
-   - **Generated code.** Capture currently rejects procedural macros and
-     build scripts. Keep both behind the separate `cargo click capture` build command.
-     Distribute `cargo-click` with the optional Rust frontend.
    - **Refusal diagnostics.** A dependency function or type without an
      interface is refused with a diagnostic naming the crate and the item,
      only when the selected roots reach it. An unsupported construct in
      derive-generated code is refused naming the derive and the construct.
-   - **Trust.** Build scripts and procedural macros that run at capture are
-     recorded as a trust assumption beside the compiler's
-     ([What Click trusts](../docs/concepts/trust.md)).
 
 ## Intended regression
 
@@ -109,6 +103,9 @@ for constraints on unsafe Rust.
   verifies a call to `memchr::memchr` using a local interface. The tests in
   `tests/rust_import/frontend.rs` replay it without Cargo or dependency
   sources and exercise missing contracts, stale inputs and build scripts.
+  `tests/fixtures/rust-serde` uses Serde derives and checks that the
+  lock records trusted build scripts and procedural macro crates. The
+  root script regression includes generated source from `OUT_DIR`.
   The local path fixture also exercises changed dependency source and a
   dependency input removed from the lock.
 

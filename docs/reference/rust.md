@@ -266,15 +266,19 @@ files. Keep the usual `verifying "src/lib.rs";` in the sidecar and import
 `pub use crate::module::item` exports at the crate root. Otherwise use the
 compiler's qualified declaration path. A missing contract names the item.
 
-1. Generate and commit `Cargo.lock`. Run `click capture search.click` with
-   Cargo on `PATH` and the Click Rust frontend installed. Capture runs
+1. Generate and commit `Cargo.lock`. In a trusted checkout run
+   `cargo click capture search.click` with
+   Cargo on `PATH` and the Click Rust frontend installed. The separate `cargo-click` tool ships
+   with `click add rust`. Treat it as a build command. It runs
    `cargo metadata --locked` for the verification target. Cargo may fetch
    registry packages. Set `CARGO_NET_OFFLINE=true` to require cached packages.
 2. Commit the sidecar, interfaces and `.click/captures` alongside the
-   project's sources and manifests. Click checks package archive checksums
-   against `Cargo.lock` and uses its pinned compiler to build dependencies
-   privately. The capture records the resolved packages, features and
-   checksums. It excludes dependency binaries and source trees.
+   project's sources and manifests. Cargo builds the locked library with
+   the frontend's pinned compiler in a fresh target directory. This can
+   execute arbitrary host code, including build scripts and procedural macros.
+   The capture records package identities, features, checksums and the
+   build scripts and macro crates reported by Cargo. It excludes dependency
+   binaries and source trees.
 3. Run `click verify --locked search.click` on a fresh checkout with Click
    alone. Changing the manifest, lockfile or a captured local input requires
    a new capture. Review trusted contracts after dependency updates. A
@@ -283,10 +287,23 @@ compiler's qualified declaration path. A missing contract names the item.
 The caller needs contracts for the dependency functions it reaches.
 Dependencies used only inside a trusted library require no additional
 contracts. The same signature limits as for local path dependencies apply.
-This mode supports ordinary crates.io libraries, including transitive
-dependencies, with unique library names. It excludes build scripts,
-procedural macros, renamed dependencies, workspace selection and custom
-registries. For local dependencies use the explicit path configuration above.
+This mode supports crates.io libraries with unique library names, including
+transitive dependencies and procedural macros. It excludes renamed
+dependencies, workspace selection and custom registries. For local
+dependencies use the explicit path configuration above.
+
+The [Serde fixture](https://github.com/clicklang/click/tree/master/tests/fixtures/rust-serde)
+uses `Serialize` and `Deserialize` derives. Its proof covers the selected
+field accessor. It makes no claim about serialization. A selected root that
+reaches generated code still has to meet Click's Rust restrictions.
+
+For a root build script, capture tracks the script source, passes its
+`rustc-cfg` settings to extraction and snapshots UTF-8 files included from
+`OUT_DIR`. Other environment-dependent source is unsupported. Build scripts
+and macros can read additional files, environment variables or network data
+that Click cannot track. Recapture when these change. Review the
+`build_trust` package list in the capture manifest and the
+[build provenance](../concepts/security.md) before relying on the proof.
 
 ## Signatures in Rust syntax
 

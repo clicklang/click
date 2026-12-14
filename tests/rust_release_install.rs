@@ -98,6 +98,17 @@ fn rust_release_archive_installs_and_verifies() {
     )));
     success(cli(&binary, &relocated, t.path(), &["add", "rust"]));
 
+    let helper = Command::new(relocated.join("bin/cargo-click"))
+        .arg("--version")
+        .env("PATH", "")
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&helper.stdout).trim(),
+        format!("cargo-click {version}")
+    );
+    success(helper);
+
     let basic = t.path().join("basic");
     examples::committed_project(&basic, "examples/basic-rust");
     success(cli(&binary, &relocated, &basic, &["capture"]));

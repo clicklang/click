@@ -90,8 +90,18 @@ pub(super) fn file(root: &Path, name: &str) -> Result<PathBuf, String> {
 }
 
 pub(super) fn dep_files(bytes: &[u8], root: &Path) -> Result<BTreeSet<String>, String> {
+    cargo_files(bytes, root, None, &mut BTreeMap::new())
+}
+pub(super) fn cargo_files(
+    bytes: &[u8],
+    root: &Path,
+    out_dir: Option<&Path>,
+    generated: &mut BTreeMap<String, String>,
+) -> Result<BTreeSet<String>, String> {
     let text = std::str::from_utf8(bytes).map_err(|_| "Rust dep-info is not UTF-8")?;
-    if text.lines().any(|l| l.starts_with("# env-dep:")) {
+    if text.lines().any(|l| {
+        l.starts_with("# env-dep:") && !(out_dir.is_some() && l.starts_with("# env-dep:OUT_DIR="))
+    }) {
         return Err("Rust crate environment-dependent source is unsupported".into());
     }
     let first = text.lines().next().ok_or("missing Rust dep-info")?;
@@ -127,6 +137,26 @@ pub(super) fn dep_files(bytes: &[u8], root: &Path) -> Result<BTreeSet<String>, S
         } else {
             root.join(path)
         };
+        if let Some(out) = out_dir
+            && let Ok(rel) = path.strip_prefix(out)
+        {
+            let name = rel.to_str().ok_or("invalid generated file name")?;
+            let bytes = crate::languages::inputs::read_regular(
+                &file(out, name)?,
+                1 << 20,
+                "generated source",
+                crate::languages::inputs::Leaf::Refuse,
+            )?;
+            generated.insert(
+                format!(".click-out/{name}"),
+                String::from_utf8(bytes).map_err(|_| "generated source must be UTF-8")?,
+            );
+            if generated.len() > 64 || generated.values().map(String::len).sum::<usize>() > 4 << 20
+            {
+                return Err("generated inputs exceed source bounds".into());
+            }
+            continue;
+        }
         let relative = path
             .strip_prefix(root)
             .map_err(|_| "Rust compiler read a file outside the locked crate")?;
