@@ -1,30 +1,42 @@
 use super::*;
 
-fn deep_literal_add_type(expression: &SyntaxTerm) -> Option<InterfaceType> {
-    let mut operands = Vec::new();
-    let mut current = expression;
-    while let SyntaxTerm::Add(left, right) = current {
-        operands.push(right.as_ref());
-        current = left;
-    }
-    if operands.len() <= 128 || !matches!(current, SyntaxTerm::IntegerLiteral(_)) {
+/// Visit right operands from the outside in, then the leftmost operand.
+/// Check the depth before parsing literals on the ordinary shallow path.
+pub(super) fn deep_add_operands(
+    expression: &SyntaxTerm,
+) -> Option<impl Iterator<Item = &SyntaxTerm>> {
+    let spine = std::iter::successors(Some(expression), |term| match term {
+        SyntaxTerm::Add(left, _) => Some(left.as_ref()),
+        _ => None,
+    });
+    // The fast path starts at the 129th addition.
+    if !matches!(spine.clone().nth(128)?, SyntaxTerm::Add(..)) {
         return None;
     }
-    operands.push(current);
+    Some(spine.map(|term| match term {
+        SyntaxTerm::Add(_, right) => right.as_ref(),
+        leaf => leaf,
+    }))
+}
+
+fn literal_interface_type(value: u64) -> InterfaceType {
+    if value <= i32::MAX as u64 {
+        InterfaceType::Int32
+    } else if value <= i64::MAX as u64 {
+        InterfaceType::Int64(LongRank::Long)
+    } else {
+        InterfaceType::UInt64(LongRank::Long)
+    }
+}
+
+fn deep_literal_add_type(expression: &SyntaxTerm) -> Option<InterfaceType> {
     let mut result = None;
-    for operand in operands {
+    for operand in deep_add_operands(expression)? {
         let SyntaxTerm::IntegerLiteral(value) = operand else {
             return None;
         };
-        let value = value.parse::<u64>().ok()?;
-        let value_type = if value <= i32::MAX as u64 {
-            InterfaceType::Int32
-        } else if value <= i64::MAX as u64 {
-            InterfaceType::Int64(LongRank::Long)
-        } else {
-            InterfaceType::UInt64(LongRank::Long)
-        };
-        result = arithmetic_result_type(result, Some(value_type)).or(Some(value_type));
+        let ty = literal_interface_type(value.parse().ok()?);
+        result = arithmetic_result_type(result, Some(ty)).or(Some(ty));
     }
     result
 }
@@ -3910,13 +3922,7 @@ pub(super) fn infer_contract_expression_type(
                     "arbitrary Integer literal `{value}` needs Integer context"
                 ))
             })?;
-            Ok(Some(if value <= i32::MAX as u64 {
-                InterfaceType::Int32
-            } else if value <= i64::MAX as u64 {
-                InterfaceType::Int64(LongRank::Long)
-            } else {
-                InterfaceType::UInt64(LongRank::Long)
-            }))
+            Ok(Some(literal_interface_type(value)))
         }
         SyntaxTerm::Negate(inner) => {
             if let SyntaxTerm::IntegerLiteral(value) = inner.as_ref()
@@ -5764,6 +5770,31 @@ fn validate_lambda_value(
         )));
     }
     Ok(())
+}
+
+#[test]
+fn deep_add_requires_more_than_128_additions_and_preserves_literal_widths() {
+    let add = |left, value: &str| {
+        SyntaxTerm::Add(
+            Box::new(left),
+            Box::new(SyntaxTerm::IntegerLiteral(value.into())),
+        )
+    };
+    let shallow = (0..128).fold(SyntaxTerm::IntegerLiteral("1".into()), |sum, _| {
+        add(sum, "1")
+    });
+    assert_eq!(deep_literal_add_type(&shallow), None);
+    assert_eq!(
+        deep_literal_add_type(&add(shallow.clone(), "2147483648")),
+        Some(InterfaceType::Int64(LongRank::Long))
+    );
+    let oversized = add(shallow, "18446744073709551616");
+    assert!(
+        deep_add_operands(&oversized)
+            .unwrap()
+            .all(|term| matches!(term, SyntaxTerm::IntegerLiteral(_)))
+    );
+    assert_eq!(deep_literal_add_type(&oversized), None);
 }
 
 #[cfg(test)]

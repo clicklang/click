@@ -205,19 +205,6 @@ fn is_integer_literal(expression: &SyntaxTerm) -> bool {
     }
 }
 
-fn is_deep_literal_add(expression: &SyntaxTerm) -> bool {
-    let mut operands = 0;
-    let mut current = expression;
-    while let SyntaxTerm::Add(left, right) = current {
-        if !matches!(right.as_ref(), SyntaxTerm::IntegerLiteral(_)) {
-            return false;
-        }
-        operands += 1;
-        current = left;
-    }
-    operands > 128 && matches!(current, SyntaxTerm::IntegerLiteral(_))
-}
-
 pub(in crate::surface) fn resource_match_arm_scopes<'a, 'b>(
     definition: &'b ResourceDefinition,
     lookup: impl Fn(&str) -> Option<&'a AlgebraicTypeDefinition>,
@@ -1982,7 +1969,9 @@ impl AlgebraicValidator<'_> {
         variables: &mut AlgebraicVariables,
     ) -> Result<Option<AlgebraicTypeApplication>, ClickError> {
         let context = self.context;
-        if is_deep_literal_add(expression) {
+        if deep_add_operands(expression).is_some_and(|mut operands| {
+            operands.all(|term| matches!(term, SyntaxTerm::IntegerLiteral(_)))
+        }) {
             return Ok(None);
         }
         // Integer aliases do not introduce an algebraic scope, so their bodies
