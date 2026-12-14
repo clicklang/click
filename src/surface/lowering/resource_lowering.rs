@@ -1895,15 +1895,15 @@ pub(in crate::surface) fn resource_context_from_requirements(
             // the kernel section evaluator once all pure requirements and
             // clause supplies are available.
             context = context.unchecked_with_facts(
-                lower_resource_clause_facts_with_values_mode_at_entry(
-                    resource,
-                    &clause_parameters,
-                    &lowering_state,
-                    &lowering_state,
-                    None,
-                    true,
+                ClauseLowering {
+                    parameters: &clause_parameters,
+                    entry_state: &lowering_state,
+                    state: &lowering_state,
+                    result: None,
+                    allow_symbolic_resource_arguments: true,
                     base_assumptions,
-                )?,
+                }
+                .facts(resource)?,
             );
             lowering_state = lowering_state.with_resource_context(context.clone());
         }
@@ -2068,16 +2068,16 @@ fn lower_single_proof_clause(
     result: Option<FixedStateResult<'_>>,
     assumptions: &PureFactContext,
 ) -> Result<ResourceFact, ClickError> {
+    let lowering = ClauseLowering {
+        parameters,
+        entry_state,
+        state,
+        result,
+        allow_symbolic_resource_arguments: false,
+        base_assumptions: assumptions,
+    };
     if matches!(resource, ResourceClause::MemoryAggregate { .. }) {
-        let mut facts = lower_resource_clause_facts_with_values_mode_at_entry(
-            resource,
-            parameters,
-            entry_state,
-            state,
-            result,
-            false,
-            assumptions,
-        )?;
+        let mut facts = lowering.facts(resource)?;
         if facts.len() != 1 {
             return Err(ClickError::new(format!(
                 "resource clause expands to {} typed memory facts where one fact is required",
@@ -2086,15 +2086,7 @@ fn lower_single_proof_clause(
         }
         return Ok(facts.pop().expect("resource clause fact count was checked"));
     }
-    lower_resource_clause_with_values_mode_at_entry(
-        resource,
-        parameters,
-        entry_state,
-        state,
-        result,
-        false,
-        assumptions,
-    )
+    lowering.single(resource)
 }
 
 pub(in crate::surface) fn lower_resource_clause_facts_at_state_with_result_and_entry(
@@ -2107,17 +2099,17 @@ pub(in crate::surface) fn lower_resource_clause_facts_at_state_with_result_and_e
     definitions: Option<SpecDefinitions<'_>>,
 ) -> Result<Vec<ResourceFact>, ClickError> {
     let values = resource_clause_parameter_values(resource, parameter_binding)?;
-    lower_resource_clause_facts_with_values_mode_at_entry(
-        resource,
-        &ClauseParameters::new(parameter_binding.parameters, &values, state)
+    ClauseLowering {
+        parameters: &ClauseParameters::new(parameter_binding.parameters, &values, state)
             .with_index(parameter_binding.index)
             .with_definitions(definitions),
         entry_state,
         state,
-        Some(FixedStateResult::Retained(result)),
-        false,
+        result: Some(FixedStateResult::Retained(result)),
+        allow_symbolic_resource_arguments: false,
         base_assumptions,
-    )
+    }
+    .facts(resource)
 }
 
 /// The parameters and argument values every resource clause lowered over one
@@ -2177,525 +2169,517 @@ impl<'a> ClauseParameters<'a> {
     }
 }
 
-fn lower_resource_clause_with_values_mode_at_entry(
-    resource: &ResourceClause,
-    clause_parameters: &ClauseParameters<'_>,
-    entry_state: &ExecutionState,
-    state: &ExecutionState,
-    result: Option<FixedStateResult<'_>>,
+struct ClauseLowering<'a> {
+    parameters: &'a ClauseParameters<'a>,
+    entry_state: &'a ExecutionState,
+    state: &'a ExecutionState,
+    result: Option<FixedStateResult<'a>>,
     allow_symbolic_resource_arguments: bool,
-    base_assumptions: &PureFactContext,
-) -> Result<ResourceFact, ClickError> {
-    let (parameters, values) = (clause_parameters.parameters, clause_parameters.values);
-    match resource {
-        ResourceClause::Conditional { .. } => Err(ClickError::new(
-            "a verified function cannot yet consume a resource under a condition; a library or extern contract can, `if sizeof(T) != 0 { consumes allocation(b, sizeof(T)); }`",
-        )),
-        ResourceClause::Named { binding, resource } if binding.from_call => {
-            // The produced instance records the arguments its call took; the
-            // clause names it by binder only.
-            let held = match binding.identity {
-                crate::kernel::ResourceBinder::Instance(identity) => state
-                    .owned_resource_instance(identity)
-                    .map(|instance| ResourceFact::own(Resource::Instance(instance.clone()))),
-                crate::kernel::ResourceBinder::MutexAuthority(identity) => {
-                    state.resolve_named_mutex_authority(identity).cloned()
-                }
-            };
-            held.ok_or_else(|| {
-                ClickError::new(format!(
-                    "no `{}` instance is held under the name `{}`; its arguments came \
+    base_assumptions: &'a PureFactContext,
+}
+
+impl ClauseLowering<'_> {
+    fn argument_assumptions(&self) -> PureFactContext {
+        if self.allow_symbolic_resource_arguments {
+            self.base_assumptions
+                .clone()
+                .allow_symbolic_contract_loads()
+                .prefer_symbolic_external_loads()
+        } else {
+            self.base_assumptions.clone()
+        }
+    }
+
+    fn quantity(
+        &self,
+        original: &SyntaxTerm,
+    ) -> Result<crate::kernel::StoredMachineTerm, ClickError> {
+        let (quantity, quantity_state_source) =
+            resource_argument_to_typed_program_expression_with_state(
+                original,
+                crate::languages::interface::InterfaceType::Int32,
+            )?;
+        let assumptions = self.argument_assumptions();
+        let array_refs = self.parameters.array_refs();
+        let quantity = evaluate_resource_argument_with_state(
+            original,
+            &quantity,
+            quantity_state_source,
+            &assumptions,
+            ContractEnvironment::new(self.parameters.values, array_refs),
+            self.entry_state,
+            self.state,
+            self.result,
+        )
+        .map_err(|error| error.with_context("could not lower declared resource quantity"))?;
+        stored_resource_quantity(quantity)
+    }
+
+    fn memory_fact(
+        &self,
+        access: ResourceAccessMode,
+        segment: &ContractSegment,
+    ) -> Result<ResourceFact, ClickError> {
+        let name = match access {
+            ResourceAccessMode::Own => "write",
+            ResourceAccessMode::View => "read",
+        };
+        let range = lower_resource_segment_with_values(
+            name,
+            segment,
+            ContractEnvironment::new(self.parameters.values, self.parameters.array_refs()),
+            self.state,
+            self.result,
+            segment_cell_width(segment)?,
+            self.base_assumptions,
+        )?;
+        Ok(match access {
+            ResourceAccessMode::Own => ResourceFact::own_memory(range),
+            ResourceAccessMode::View => ResourceFact::view_memory(range),
+        })
+    }
+
+    fn facts(&self, resource: &ResourceClause) -> Result<Vec<ResourceFact>, ClickError> {
+        match resource {
+            ResourceClause::MemoryAggregate { access, segments } => segments
+                .iter()
+                .map(|segment| self.memory_fact(*access, segment))
+                .collect(),
+            ResourceClause::Quantified { quantity, resource } => {
+                let quantity = self.quantity(quantity)?;
+                self.facts(resource)?
+                    .into_iter()
+                    .map(|lowered| {
+                        let ResourceFact::Own(resource, _) = lowered else {
+                            return Err(ClickError::new(
+                                "declared resource quantity requires owned authority",
+                            ));
+                        };
+                        Ok(ResourceFact::own_quantity(resource, quantity.clone()))
+                    })
+                    .collect()
+            }
+            _ => Ok(vec![self.single(resource)?]),
+        }
+    }
+
+    fn single(&self, resource: &ResourceClause) -> Result<ResourceFact, ClickError> {
+        let clause_parameters = self.parameters;
+        let (entry_state, state, result) = (self.entry_state, self.state, self.result);
+        let (parameters, values) = (clause_parameters.parameters, clause_parameters.values);
+        match resource {
+            ResourceClause::Conditional { .. } => Err(ClickError::new(
+                "a verified function cannot yet consume a resource under a condition; a library or extern contract can, `if sizeof(T) != 0 { consumes allocation(b, sizeof(T)); }`",
+            )),
+            ResourceClause::Named { binding, resource } if binding.from_call => {
+                // The produced instance records the arguments its call took; the
+                // clause names it by binder only.
+                let held = match binding.identity {
+                    crate::kernel::ResourceBinder::Instance(identity) => state
+                        .owned_resource_instance(identity)
+                        .map(|instance| ResourceFact::own(Resource::Instance(instance.clone()))),
+                    crate::kernel::ResourceBinder::MutexAuthority(identity) => {
+                        state.resolve_named_mutex_authority(identity).cloned()
+                    }
+                };
+                held.ok_or_else(|| {
+                    ClickError::new(format!(
+                        "no `{}` instance is held under the name `{}`; its arguments came \
                          from the call that produced it, so only that held instance can \
                          stand for it",
-                    match resource.as_ref() {
-                        ResourceClause::Declared { name, .. } => name.as_str(),
-                        _ => "resource",
-                    },
-                    binding.name
-                ))
-            })
-        }
-        ResourceClause::Named { binding, resource } => {
-            let lowered = lower_resource_clause_with_values_mode_at_entry(
-                resource,
-                clause_parameters,
-                entry_state,
-                state,
-                result,
-                allow_symbolic_resource_arguments,
-                base_assumptions,
-            )?;
-            if matches!(
-                lowered.resource(),
-                Resource::MutexGuard(_) | Resource::MutexLive(_) | Resource::MutexUse(_)
-            ) {
-                // This lowering constructs the independent precondition. The
-                // kernel subsequently binds its name to the rooted occurrence.
-                return Ok(lowered);
+                        match resource.as_ref() {
+                            ResourceClause::Declared { name, .. } => name.as_str(),
+                            _ => "resource",
+                        },
+                        binding.name
+                    ))
+                })
             }
-            let ResourceFact::Own(Resource::Composite { name, arguments }, _) = lowered else {
-                return Err(ClickError::new(
-                    "named instance requires an owned resource definition",
-                ));
-            };
-            let schema = binding
-                .schema
-                .clone()
-                .ok_or_else(|| ClickError::new("resource instance has no checked schema"))?;
-            // Ownership names select current fields, but the clause still
-            // determines the required resource family, arguments, and schema.
-            // Fields the binding minted introduce the contract's entry
-            // model here, which its instance records.
-            let held = state
-                .owned_resource_instance(binding.instance()?)
-                .map(|instance| instance.fields().clone());
-            let introduces = held.is_none() && binding.fields.is_some();
-            let introduction = if introduces {
-                crate::kernel::InstanceIntroduction::at(
-                    state.program_point().id(),
-                    &crate::kernel::model_fields::ModelMint::ContractEntry {
-                        owner: std::sync::Arc::from(binding.name.as_str()),
-                    },
-                    None,
-                )
-            } else {
-                crate::kernel::InstanceIntroduction::default()
-            };
-            let fields = held.or_else(|| binding.fields.clone()).ok_or_else(|| {
-                ClickError::new(format!(
-                    "no `{}` instance is held under the name `{}`; name the instance a call \
+            ResourceClause::Named { binding, resource } => {
+                let lowered = self.single(resource)?;
+                if matches!(
+                    lowered.resource(),
+                    Resource::MutexGuard(_) | Resource::MutexLive(_) | Resource::MutexUse(_)
+                ) {
+                    // This lowering constructs the independent precondition. The
+                    // kernel subsequently binds its name to the rooted occurrence.
+                    return Ok(lowered);
+                }
+                let ResourceFact::Own(Resource::Composite { name, arguments }, _) = lowered else {
+                    return Err(ClickError::new(
+                        "named instance requires an owned resource definition",
+                    ));
+                };
+                let schema = binding
+                    .schema
+                    .clone()
+                    .ok_or_else(|| ClickError::new("resource instance has no checked schema"))?;
+                // Ownership names select current fields, but the clause still
+                // determines the required resource family, arguments, and schema.
+                // Fields the binding minted introduce the contract's entry
+                // model here, which its instance records.
+                let held = state
+                    .owned_resource_instance(binding.instance()?)
+                    .map(|instance| instance.fields().clone());
+                let introduces = held.is_none() && binding.fields.is_some();
+                let introduction = if introduces {
+                    crate::kernel::InstanceIntroduction::at(
+                        state.program_point().id(),
+                        &crate::kernel::model_fields::ModelMint::ContractEntry {
+                            owner: std::sync::Arc::from(binding.name.as_str()),
+                        },
+                        None,
+                    )
+                } else {
+                    crate::kernel::InstanceIntroduction::default()
+                };
+                let fields = held.or_else(|| binding.fields.clone()).ok_or_else(|| {
+                    ClickError::new(format!(
+                        "no `{}` instance is held under the name `{}`; name the instance a call \
                          produces with `let {{ binder: {} }} = step(callee, {{ ... }})`, or fold \
                          one under that name",
-                    name, binding.name, binding.name
-                ))
-            })?;
-            let instance = crate::kernel::ResourceInstance::new_with_resource_arguments(
-                binding.instance()?,
-                name,
-                arguments,
-                schema,
-                fields,
-                lower_resource_reference_arguments(resource, state)?,
-            )
-            .ok_or_else(|| {
-                ClickError::new("resource instance fields do not match the declared schema")
-            })?
-            .introduced(introduction);
-            // The contract's binder names the instance it introduces; an
-            // unnamed clause is spelled as its resource call.
-            let instance = if !introduces {
-                instance
-            } else if binding.unnamed {
-                match resource.as_ref() {
-                    ResourceClause::Declared {
-                        name, arguments, ..
-                    } => instance.with_source_name(
-                        &crate::surface::diagnostics::describe_contract_expression(
-                            &SyntaxTerm::Call {
-                                name: name.clone(),
-                                arguments: arguments.clone(),
-                            },
-                        ),
-                    ),
-                    _ => instance,
-                }
-            } else {
-                instance.with_source_name(&binding.name)
-            };
-            Ok(ResourceFact::own(Resource::Instance(instance)))
-        }
-        ResourceClause::MemoryAggregate { .. } => Err(ClickError::new(
-            "aggregate resource clauses require batch lowering",
-        )),
-        ResourceClause::Iterated(clause) => {
-            let assumptions = if allow_symbolic_resource_arguments {
-                base_assumptions
-                    .clone()
-                    .allow_symbolic_contract_loads()
-                    .prefer_symbolic_external_loads()
-            } else {
-                base_assumptions.clone()
-            };
-            lower_iterated_clause_with_values(
-                clause,
-                parameters,
-                values,
-                state,
-                result,
-                &assumptions,
-            )
-        }
-        ResourceClause::Quantified { quantity, resource } => {
-            let original_quantity = quantity.clone();
-            let (quantity, quantity_state_source) =
-                resource_argument_to_typed_program_expression_with_state(
-                    quantity,
-                    crate::languages::interface::InterfaceType::Int32,
-                )?;
-            let assumptions = if allow_symbolic_resource_arguments {
-                base_assumptions
-                    .clone()
-                    .allow_symbolic_contract_loads()
-                    .prefer_symbolic_external_loads()
-            } else {
-                base_assumptions.clone()
-            };
-            let array_refs = clause_parameters.array_refs();
-            let quantity = evaluate_resource_argument_with_state(
-                &original_quantity,
-                &quantity,
-                quantity_state_source,
-                &assumptions,
-                ContractEnvironment::new(values, array_refs),
-                entry_state,
-                state,
-                result,
-            )
-            .map_err(|error| error.with_context("could not lower declared resource quantity"))?;
-            let quantity = stored_resource_quantity(quantity)?;
-            let lowered = lower_resource_clause_with_values_mode_at_entry(
-                resource,
-                clause_parameters,
-                entry_state,
-                state,
-                result,
-                allow_symbolic_resource_arguments,
-                base_assumptions,
-            )?;
-            let ResourceFact::Own(resource, _) = lowered else {
-                return Err(ClickError::new(
-                    "declared resource quantity requires owned authority",
-                ));
-            };
-            Ok(ResourceFact::own_quantity(resource, quantity))
-        }
-        ResourceClause::ViewMemory(segment) => {
-            let range = lower_resource_segment_with_values(
-                "read",
-                segment,
-                ContractEnvironment::new(values, clause_parameters.array_refs()),
-                state,
-                result,
-                segment_cell_width(segment)?,
-                base_assumptions,
-            )?;
-            Ok(ResourceFact::view_memory(range))
-        }
-        ResourceClause::OwnMemory(segment) => {
-            let range = lower_resource_segment_with_values(
-                "write",
-                segment,
-                ContractEnvironment::new(values, clause_parameters.array_refs()),
-                state,
-                result,
-                segment_cell_width(segment)?,
-                base_assumptions,
-            )?;
-            Ok(ResourceFact::own_memory(range))
-        }
-        ResourceClause::Declared {
-            type_schema: _,
-            resource_type_arguments,
-            resource_arguments: _,
-            access,
-            kind,
-            name,
-            arguments: resource_arguments,
-            parameter_types,
-        } => {
-            if !resource_type_arguments.is_empty()
-                && (!matches!(
-                    name.as_str(),
-                    "mutex_use" | "authority" | "publisher" | "subscriber"
-                ) || resource_type_arguments.len() != 1)
-            {
-                return Err(ClickError::new("unsupported resource type arguments"));
-            }
-            let assumptions = if allow_symbolic_resource_arguments {
-                base_assumptions
-                    .clone()
-                    .allow_symbolic_contract_loads()
-                    .prefer_symbolic_external_loads()
-            } else {
-                base_assumptions.clone()
-            };
-            let array_refs = clause_parameters.array_refs();
-            let mut resource_values = Vec::new();
-            if resource_arguments.len() != parameter_types.len() {
-                return Err(ClickError::new(format!(
-                    "resource `{name}` has malformed argument type metadata"
-                )));
-            }
-            for (index, (argument, parameter_type)) in
-                resource_arguments.iter().zip(parameter_types).enumerate()
-            {
-                let (inner, source) = resource_argument_source(argument);
-                let value = if matches!(inner, SyntaxTerm::Call { .. }) {
-                    let selected = match source {
-                        crate::kernel::ResourceStateSource::Entry => entry_state,
-                        crate::kernel::ResourceStateSource::Current
-                        | crate::kernel::ResourceStateSource::Post => state,
-                    };
-                    crate::surface::proof::evaluate_expression_with_binding_policy(
-                        inner,
-                        &assumptions,
-                        ContractEnvironment::new(values, array_refs),
-                        selected,
-                        result,
-                        true,
-                        clause_parameters.definitions,
-                    )
-                } else {
-                    let lowered =
-                        resource_argument_to_typed_program_expression(inner, *parameter_type)?;
-                    evaluate_resource_argument_with_state(
-                        argument,
-                        &lowered,
-                        source,
-                        &assumptions,
-                        ContractEnvironment::new(values, array_refs),
-                        entry_state,
-                        state,
-                        result,
-                    )
-                }
-                .map_err(|error| {
-                    error.with_context(format!(
-                        "could not lower resource `{name}` argument {index}"
+                        name, binding.name, binding.name
                     ))
                 })?;
-                let matches_type = if name == ResourceFact::ALLOCATION_RESOURCE_NAME && index == 0 {
-                    resource_value_matches_allocation_pointer(&value)
-                } else if name == ResourceFact::ALLOCATION_RESOURCE_NAME && index == 1 {
-                    resource_value_matches_allocation_size(&value)
-                } else {
-                    retained_value_matches_click_type(&value, *parameter_type)
-                };
-                if !matches_type {
-                    let (naming_parameters, naming_arguments) =
-                        crate::surface::diagnostics::value_naming_tables(values);
-                    return Err(ClickError::new(format!(
-                        "resource `{name}` argument {index} `{}` evaluated to `{}` of type `{}`, which does not match the parameter type `{}`",
-                        crate::surface::diagnostics::describe_contract_expression(argument),
-                        crate::surface::diagnostics::describe_execution_value(
-                            &value,
-                            ParameterBinding::new(&naming_parameters, &naming_arguments)
+                let instance = crate::kernel::ResourceInstance::new_with_resource_arguments(
+                    binding.instance()?,
+                    name,
+                    arguments,
+                    schema,
+                    fields,
+                    lower_resource_reference_arguments(resource, state)?,
+                )
+                .ok_or_else(|| {
+                    ClickError::new("resource instance fields do not match the declared schema")
+                })?
+                .introduced(introduction);
+                // The contract's binder names the instance it introduces; an
+                // unnamed clause is spelled as its resource call.
+                let instance = if !introduces {
+                    instance
+                } else if binding.unnamed {
+                    match resource.as_ref() {
+                        ResourceClause::Declared {
+                            name, arguments, ..
+                        } => instance.with_source_name(
+                            &crate::surface::diagnostics::describe_contract_expression(
+                                &SyntaxTerm::Call {
+                                    name: name.clone(),
+                                    arguments: arguments.clone(),
+                                },
+                            ),
                         ),
-                        crate::kernel::program_type_spelling(value.program_type()),
-                        crate::surface::validation::describe_interface_type(*parameter_type)
+                        _ => instance,
+                    }
+                } else {
+                    instance.with_source_name(&binding.name)
+                };
+                Ok(ResourceFact::own(Resource::Instance(instance)))
+            }
+            ResourceClause::MemoryAggregate { .. } => Err(ClickError::new(
+                "aggregate resource clauses require batch lowering",
+            )),
+            ResourceClause::Iterated(clause) => {
+                let assumptions = self.argument_assumptions();
+                lower_iterated_clause_with_values(
+                    clause,
+                    parameters,
+                    values,
+                    state,
+                    result,
+                    &assumptions,
+                )
+            }
+            ResourceClause::Quantified { quantity, resource } => {
+                let quantity = self.quantity(quantity)?;
+                let lowered = self.single(resource)?;
+                let ResourceFact::Own(resource, _) = lowered else {
+                    return Err(ClickError::new(
+                        "declared resource quantity requires owned authority",
+                    ));
+                };
+                Ok(ResourceFact::own_quantity(resource, quantity))
+            }
+            ResourceClause::ViewMemory(segment) => {
+                self.memory_fact(ResourceAccessMode::View, segment)
+            }
+            ResourceClause::OwnMemory(segment) => {
+                self.memory_fact(ResourceAccessMode::Own, segment)
+            }
+            ResourceClause::Declared {
+                type_schema: _,
+                resource_type_arguments,
+                resource_arguments: _,
+                access,
+                kind,
+                name,
+                arguments: resource_arguments,
+                parameter_types,
+            } => {
+                if !resource_type_arguments.is_empty()
+                    && (!matches!(
+                        name.as_str(),
+                        "mutex_use" | "authority" | "publisher" | "subscriber"
+                    ) || resource_type_arguments.len() != 1)
+                {
+                    return Err(ClickError::new("unsupported resource type arguments"));
+                }
+                let assumptions = self.argument_assumptions();
+                let array_refs = clause_parameters.array_refs();
+                let mut resource_values = Vec::new();
+                if resource_arguments.len() != parameter_types.len() {
+                    return Err(ClickError::new(format!(
+                        "resource `{name}` has malformed argument type metadata"
                     )));
                 }
-                resource_values
-                    .push(value.resource_argument_at_type(parameter_type.to_kernel_type()));
-            }
-            let only_pointer = || match resource_values.as_slice() {
-                [value] => value.pointer(),
-                _ => None,
-            };
-            if name == "mutex_guard" {
-                let Some(mutex) = only_pointer() else {
-                    return Err(ClickError::new("mutex_guard expects one mutex pointer"));
-                };
-                let guard = crate::kernel::program_mutex_guard_resource(
-                    state,
-                    mutex.address(),
-                    allow_symbolic_resource_arguments,
-                )
-                .ok_or_else(|| ClickError::new("mutex_guard requires a live acquisition"))?;
-                return Ok(match access {
-                    ResourceAccessMode::Own => guard,
-                    ResourceAccessMode::View => ResourceFact::View(guard.resource().clone()),
-                });
-            }
-            if name == "authority" {
-                let [protected] = resource_type_arguments.as_slice() else {
-                    return Err(ClickError::new(
-                        "authority expects one checked resource type",
-                    ));
-                };
-                let ResourceClause::Declared {
-                    type_schema: Some(schema),
-                    ..
-                } = protected
-                else {
-                    return Err(ClickError::new(
-                        "authority requires a checked resource type",
-                    ));
-                };
-                let mut anchor_clause = protected.clone();
-                let population_arity = if let ResourceClause::Declared {
-                    arguments,
-                    parameter_types,
-                    ..
-                } = &mut anchor_clause
+                for (index, (argument, parameter_type)) in
+                    resource_arguments.iter().zip(parameter_types).enumerate()
                 {
-                    if arguments.len() > 1 {
-                        let arity = arguments.len();
-                        arguments.truncate(1);
-                        parameter_types.truncate(1);
-                        Some(arity)
+                    let (inner, source) = resource_argument_source(argument);
+                    let value = if matches!(inner, SyntaxTerm::Call { .. }) {
+                        let selected = match source {
+                            crate::kernel::ResourceStateSource::Entry => entry_state,
+                            crate::kernel::ResourceStateSource::Current
+                            | crate::kernel::ResourceStateSource::Post => state,
+                        };
+                        crate::surface::proof::evaluate_expression_with_binding_policy(
+                            inner,
+                            &assumptions,
+                            ContractEnvironment::new(values, array_refs),
+                            selected,
+                            result,
+                            true,
+                            clause_parameters.definitions,
+                        )
                     } else {
-                        None
+                        let lowered =
+                            resource_argument_to_typed_program_expression(inner, *parameter_type)?;
+                        evaluate_resource_argument_with_state(
+                            argument,
+                            &lowered,
+                            source,
+                            &assumptions,
+                            ContractEnvironment::new(values, array_refs),
+                            entry_state,
+                            state,
+                            result,
+                        )
                     }
-                } else {
-                    None
-                };
-                let protected_fact = lower_resource_clause_with_values_mode_at_entry(
-                    &anchor_clause,
-                    clause_parameters,
-                    entry_state,
-                    state,
-                    result,
-                    allow_symbolic_resource_arguments,
-                    base_assumptions,
-                )?;
-                let (family, arguments) = match protected_fact.resource() {
-                    Resource::Composite { name, arguments }
-                    | Resource::Token { name, arguments } => (name, arguments),
-                    _ => {
-                        return Err(ClickError::new(
-                            "authority requires a declared resource type",
-                        ));
+                    .map_err(|error| {
+                        error.with_context(format!(
+                            "could not lower resource `{name}` argument {index}"
+                        ))
+                    })?;
+                    let matches_type =
+                        if name == ResourceFact::ALLOCATION_RESOURCE_NAME && index == 0 {
+                            resource_value_matches_allocation_pointer(&value)
+                        } else if name == ResourceFact::ALLOCATION_RESOURCE_NAME && index == 1 {
+                            resource_value_matches_allocation_size(&value)
+                        } else {
+                            retained_value_matches_click_type(&value, *parameter_type)
+                        };
+                    if !matches_type {
+                        let (naming_parameters, naming_arguments) =
+                            crate::surface::diagnostics::value_naming_tables(values);
+                        return Err(ClickError::new(format!(
+                            "resource `{name}` argument {index} `{}` evaluated to `{}` of type `{}`, which does not match the parameter type `{}`",
+                            crate::surface::diagnostics::describe_contract_expression(argument),
+                            crate::surface::diagnostics::describe_execution_value(
+                                &value,
+                                ParameterBinding::new(&naming_parameters, &naming_arguments)
+                            ),
+                            crate::kernel::program_type_spelling(value.program_type()),
+                            crate::surface::validation::describe_interface_type(*parameter_type)
+                        )));
                     }
+                    resource_values
+                        .push(value.resource_argument_at_type(parameter_type.to_kernel_type()));
+                }
+                let only_pointer = || match resource_values.as_slice() {
+                    [value] => value.pointer(),
+                    _ => None,
                 };
-                return Ok(ResourceFact::own(
-                    crate::kernel::ResourceDescription::population_authority(
-                        family.clone(),
-                        arguments.clone(),
-                        schema.clone(),
-                        population_arity,
+                if name == "mutex_guard" {
+                    let Some(mutex) = only_pointer() else {
+                        return Err(ClickError::new("mutex_guard expects one mutex pointer"));
+                    };
+                    let guard = crate::kernel::program_mutex_guard_resource(
+                        state,
+                        mutex.address(),
+                        self.allow_symbolic_resource_arguments,
                     )
-                    .map_err(ClickError::new)?,
-                ));
-            }
-            if name == "mutex_live" {
-                let Some(mutex) = only_pointer() else {
-                    return Err(ClickError::new("mutex_live expects one mutex pointer"));
-                };
-                let guard = crate::kernel::program_mutex_live_resource(
-                    state,
-                    mutex.address(),
-                    allow_symbolic_resource_arguments,
-                )
-                .ok_or_else(|| ClickError::new("mutex_live requires a live initialization"))?;
-                return Ok(match access {
-                    ResourceAccessMode::Own => guard,
-                    ResourceAccessMode::View => ResourceFact::View(guard.resource().clone()),
-                });
-            }
-            if let Some(side) = crate::kernel::PublicationSide::for_keyword(name) {
-                let Some(flag) = only_pointer() else {
-                    return Err(ClickError::new(format!(
-                        "{name} expects one atomic flag pointer"
-                    )));
-                };
-                let Some(
-                    payload @ ResourceClause::Declared {
-                        type_schema: Some(schema),
-                        ..
-                    },
-                ) = resource_type_arguments.first()
-                else {
-                    return Err(ClickError::new(format!(
-                        "{name} requires the published resource type"
-                    )));
-                };
-                let fact = lower_resource_clause_with_values_mode_at_entry(
-                    payload,
-                    clause_parameters,
-                    entry_state,
-                    state,
-                    result,
-                    allow_symbolic_resource_arguments,
-                    base_assumptions,
-                )?;
-                let Resource::Composite {
-                    name: payload_name,
-                    arguments,
-                } = fact.resource()
-                else {
-                    return Err(ClickError::new(
-                        "the published resource type must be a composite resource",
-                    ));
-                };
-                let right = Resource::Publication(crate::kernel::PublicationRight::new(
-                    side,
-                    flag.address().clone(),
-                    crate::kernel::ResourceDescription::new(
-                        payload_name.clone(),
-                        arguments.clone(),
-                        schema.clone(),
-                    ),
-                ));
-                return Ok(match access {
-                    ResourceAccessMode::Own => ResourceFact::own(right),
-                    ResourceAccessMode::View => ResourceFact::View(right),
-                });
-            }
-            if name == "mutex_use" {
-                let Some(mutex) = only_pointer() else {
-                    return Err(ClickError::new("mutex_use expects one mutex pointer"));
-                };
-                let guard = if let Some(protected) = resource_type_arguments.first() {
+                    .ok_or_else(|| ClickError::new("mutex_guard requires a live acquisition"))?;
+                    return Ok(match access {
+                        ResourceAccessMode::Own => guard,
+                        ResourceAccessMode::View => ResourceFact::View(guard.resource().clone()),
+                    });
+                }
+                if name == "authority" {
+                    let [protected] = resource_type_arguments.as_slice() else {
+                        return Err(ClickError::new(
+                            "authority expects one checked resource type",
+                        ));
+                    };
                     let ResourceClause::Declared {
                         type_schema: Some(schema),
                         ..
                     } = protected
                     else {
                         return Err(ClickError::new(
-                            "protected resource type has no checked schema",
+                            "authority requires a checked resource type",
                         ));
                     };
-                    let fact = lower_resource_clause_with_values_mode_at_entry(
-                        protected,
-                        clause_parameters,
-                        entry_state,
-                        state,
-                        result,
-                        allow_symbolic_resource_arguments,
-                        base_assumptions,
-                    )?;
-                    let Resource::Composite { name, arguments } = fact.resource() else {
-                        return Err(ClickError::new(
-                            "protected resource type must be a composite resource",
-                        ));
+                    let mut anchor_clause = protected.clone();
+                    let population_arity = if let ResourceClause::Declared {
+                        arguments,
+                        parameter_types,
+                        ..
+                    } = &mut anchor_clause
+                    {
+                        if arguments.len() > 1 {
+                            let arity = arguments.len();
+                            arguments.truncate(1);
+                            parameter_types.truncate(1);
+                            Some(arity)
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
                     };
-                    crate::kernel::program_mutex_use_resource_with_type(
+                    let protected_fact = self.single(&anchor_clause)?;
+                    let (family, arguments) = match protected_fact.resource() {
+                        Resource::Composite { name, arguments }
+                        | Resource::Token { name, arguments } => (name, arguments),
+                        _ => {
+                            return Err(ClickError::new(
+                                "authority requires a declared resource type",
+                            ));
+                        }
+                    };
+                    return Ok(ResourceFact::own(
+                        crate::kernel::ResourceDescription::population_authority(
+                            family.clone(),
+                            arguments.clone(),
+                            schema.clone(),
+                            population_arity,
+                        )
+                        .map_err(ClickError::new)?,
+                    ));
+                }
+                if name == "mutex_live" {
+                    let Some(mutex) = only_pointer() else {
+                        return Err(ClickError::new("mutex_live expects one mutex pointer"));
+                    };
+                    let guard = crate::kernel::program_mutex_live_resource(
                         state,
                         mutex.address(),
+                        self.allow_symbolic_resource_arguments,
+                    )
+                    .ok_or_else(|| ClickError::new("mutex_live requires a live initialization"))?;
+                    return Ok(match access {
+                        ResourceAccessMode::Own => guard,
+                        ResourceAccessMode::View => ResourceFact::View(guard.resource().clone()),
+                    });
+                }
+                if let Some(side) = crate::kernel::PublicationSide::for_keyword(name) {
+                    let Some(flag) = only_pointer() else {
+                        return Err(ClickError::new(format!(
+                            "{name} expects one atomic flag pointer"
+                        )));
+                    };
+                    let Some(
+                        payload @ ResourceClause::Declared {
+                            type_schema: Some(schema),
+                            ..
+                        },
+                    ) = resource_type_arguments.first()
+                    else {
+                        return Err(ClickError::new(format!(
+                            "{name} requires the published resource type"
+                        )));
+                    };
+                    let fact = self.single(payload)?;
+                    let Resource::Composite {
+                        name: payload_name,
+                        arguments,
+                    } = fact.resource()
+                    else {
+                        return Err(ClickError::new(
+                            "the published resource type must be a composite resource",
+                        ));
+                    };
+                    let right = Resource::Publication(crate::kernel::PublicationRight::new(
+                        side,
+                        flag.address().clone(),
                         crate::kernel::ResourceDescription::new(
-                            name.clone(),
+                            payload_name.clone(),
                             arguments.clone(),
                             schema.clone(),
                         ),
-                    )
-                } else {
-                    crate::kernel::program_mutex_use_resource(state, mutex.address())
+                    ));
+                    return Ok(match access {
+                        ResourceAccessMode::Own => ResourceFact::own(right),
+                        ResourceAccessMode::View => ResourceFact::View(right),
+                    });
+                }
+                if name == "mutex_use" {
+                    let Some(mutex) = only_pointer() else {
+                        return Err(ClickError::new("mutex_use expects one mutex pointer"));
+                    };
+                    let guard = if let Some(protected) = resource_type_arguments.first() {
+                        let ResourceClause::Declared {
+                            type_schema: Some(schema),
+                            ..
+                        } = protected
+                        else {
+                            return Err(ClickError::new(
+                                "protected resource type has no checked schema",
+                            ));
+                        };
+                        let fact = self.single(protected)?;
+                        let Resource::Composite { name, arguments } = fact.resource() else {
+                            return Err(ClickError::new(
+                                "protected resource type must be a composite resource",
+                            ));
+                        };
+                        crate::kernel::program_mutex_use_resource_with_type(
+                            state,
+                            mutex.address(),
+                            crate::kernel::ResourceDescription::new(
+                                name.clone(),
+                                arguments.clone(),
+                                schema.clone(),
+                            ),
+                        )
+                    } else {
+                        crate::kernel::program_mutex_use_resource(state, mutex.address())
+                    };
+                    return Ok(match access {
+                        ResourceAccessMode::Own => guard,
+                        ResourceAccessMode::View => ResourceFact::View(guard.resource().clone()),
+                    });
+                }
+                let arguments = crate::kernel::ResourceArguments::from_stored(
+                    resource_values
+                        .into_iter()
+                        .map(crate::kernel::StoredResourceField::from_program),
+                );
+                let resource = match kind {
+                    ResourceKind::Composite => Resource::Composite {
+                        name: name.clone(),
+                        arguments,
+                    },
+                    ResourceKind::Token => Resource::Token {
+                        name: name.clone(),
+                        arguments,
+                    },
                 };
-                return Ok(match access {
-                    ResourceAccessMode::Own => guard,
-                    ResourceAccessMode::View => ResourceFact::View(guard.resource().clone()),
-                });
+                Ok(match access {
+                    ResourceAccessMode::Own => ResourceFact::own(resource),
+                    ResourceAccessMode::View => ResourceFact::View(resource),
+                })
             }
-            let arguments = crate::kernel::ResourceArguments::from_stored(
-                resource_values
-                    .into_iter()
-                    .map(crate::kernel::StoredResourceField::from_program),
-            );
-            let resource = match kind {
-                ResourceKind::Composite => Resource::Composite {
-                    name: name.clone(),
-                    arguments,
-                },
-                ResourceKind::Token => Resource::Token {
-                    name: name.clone(),
-                    arguments,
-                },
-            };
-            Ok(match access {
-                ResourceAccessMode::Own => ResourceFact::own(resource),
-                ResourceAccessMode::View => ResourceFact::View(resource),
-            })
         }
     }
 }
@@ -2764,105 +2748,16 @@ fn lower_resource_clause_facts_with_values(
     state: &ExecutionState,
 ) -> Result<Vec<ResourceFact>, ClickError> {
     let base_assumptions = PureFactContext::new();
-    lower_resource_clause_facts_with_values_mode_at_entry(
-        resource,
-        &ClauseParameters::new(parameter_binding.parameters, values, state)
+    ClauseLowering {
+        parameters: &ClauseParameters::new(parameter_binding.parameters, values, state)
             .with_index(parameter_binding.index),
+        entry_state: state,
         state,
-        state,
-        None,
-        false,
-        &base_assumptions,
-    )
-}
-
-fn lower_resource_clause_facts_with_values_mode_at_entry(
-    resource: &ResourceClause,
-    clause_parameters: &ClauseParameters<'_>,
-    entry_state: &ExecutionState,
-    state: &ExecutionState,
-    result: Option<FixedStateResult<'_>>,
-    allow_symbolic_resource_arguments: bool,
-    base_assumptions: &PureFactContext,
-) -> Result<Vec<ResourceFact>, ClickError> {
-    let values = clause_parameters.values;
-    match resource {
-        ResourceClause::MemoryAggregate { access, segments } => segments
-            .iter()
-            .map(|segment| {
-                let leaf = match access {
-                    ResourceAccessMode::Own => ResourceClause::OwnMemory(segment.clone()),
-                    ResourceAccessMode::View => ResourceClause::ViewMemory(segment.clone()),
-                };
-                lower_resource_clause_with_values_mode_at_entry(
-                    &leaf,
-                    clause_parameters,
-                    entry_state,
-                    state,
-                    result,
-                    allow_symbolic_resource_arguments,
-                    base_assumptions,
-                )
-            })
-            .collect(),
-        ResourceClause::Quantified { quantity, resource } => {
-            let original_quantity = quantity.clone();
-            let (quantity, quantity_state_source) =
-                resource_argument_to_typed_program_expression_with_state(
-                    quantity,
-                    crate::languages::interface::InterfaceType::Int32,
-                )?;
-            let assumptions = if allow_symbolic_resource_arguments {
-                base_assumptions
-                    .clone()
-                    .allow_symbolic_contract_loads()
-                    .prefer_symbolic_external_loads()
-            } else {
-                base_assumptions.clone()
-            };
-            let array_refs = clause_parameters.array_refs();
-            let quantity = evaluate_resource_argument_with_state(
-                &original_quantity,
-                &quantity,
-                quantity_state_source,
-                &assumptions,
-                ContractEnvironment::new(values, array_refs),
-                entry_state,
-                state,
-                result,
-            )
-            .map_err(|error| error.with_context("could not lower declared resource quantity"))?;
-            let quantity = stored_resource_quantity(quantity)?;
-            lower_resource_clause_facts_with_values_mode_at_entry(
-                resource,
-                clause_parameters,
-                entry_state,
-                state,
-                result,
-                allow_symbolic_resource_arguments,
-                base_assumptions,
-            )?
-            .into_iter()
-            .map(|lowered| {
-                let ResourceFact::Own(resource, _) = lowered else {
-                    return Err(ClickError::new(
-                        "declared resource quantity requires owned authority",
-                    ));
-                };
-                Ok(ResourceFact::own_quantity(resource, quantity.clone()))
-            })
-            .collect()
-        }
-        _ => Ok(vec![lower_resource_clause_with_values_mode_at_entry(
-            resource,
-            clause_parameters,
-            entry_state,
-            state,
-            result,
-            allow_symbolic_resource_arguments,
-            base_assumptions,
-        )?]),
+        result: None,
+        allow_symbolic_resource_arguments: false,
+        base_assumptions: &base_assumptions,
     }
+    .facts(resource)
 }
 
 /// Whether this argument is the C null pointer constant standing at a
