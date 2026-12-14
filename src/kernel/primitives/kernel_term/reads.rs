@@ -860,12 +860,14 @@ mod tests {
             let (name, descriptor) = crate::kernel::eval::load_variable_for_term(&read).unwrap();
             let written = SharedMachineIntegerTerm::intern(format, OldMachineTerm::var(name));
             assert_eq!(written.value().written_variable(), Some(&name));
-            let index = crate::kernel::canonicalized_offset_index_term(OldMachineTerm::var(name));
-            assert_eq!(index, descriptor);
+            let name = KernelTerm::variable(KernelType::Program(format.program_type()), name);
+            let index = crate::kernel::eval::canonicalized_offset_index(&name).unwrap();
+            assert_eq!(index.ty(), format);
+            assert_eq!(index.structural_value(), &descriptor);
             let offset = if wide {
-                AddressOffset::scaled_int64_node(index, 4, true)
+                AddressOffset::int64_scaled(index, 4, true)
             } else {
-                AddressOffset::scaled_int32_node(index, 4)
+                AddressOffset::int32_scaled(index, 4)
             };
             let (crate::kernel::OffsetView::Int32Scaled { index: value, .. }
             | crate::kernel::OffsetView::Int64Scaled { index: value, .. }) = offset.clone().view()

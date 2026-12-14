@@ -5924,14 +5924,12 @@ fn lower_spec_memory_loadable_at_state_in(
         let base = if start.operand_view().written_input_view().written_word32() == Some(0) {
             base
         } else {
-            let start_offset =
-                crate::kernel::eval::canonicalized_offset_index(start.operand_view())
-                    .expect("a range bound is an int32 index")
-                    .structural_value()
-                    .clone();
             base.with_offset(canonical_offset_sum(
                 base.offset.clone(),
-                canonical_scaled_offset(start_offset, i64::from(element_width)),
+                crate::kernel::eval::canonical_int32_offset(
+                    start.operand_view(),
+                    i64::from(element_width),
+                ),
             ))
         };
         if enforce_range_guards {
@@ -6094,16 +6092,6 @@ fn evaluate_spec_integer_pure_function_application_paths_in(
 }
 
 /// An element index scaled to bytes, folded when the index is a constant.
-fn canonical_scaled_offset(value: OldMachineTerm, byte_width: i64) -> AddressOffset {
-    match value {
-        literal_word if let Some(value) = literal_word.written_word32_bits() => {
-            AddressOffset::constant((constant_u32(value) as i32 as i64) * byte_width)
-        }
-        value => AddressOffset::scaled_int32_node(value, byte_width),
-    }
-}
-
-/// `left + right` on offsets with constants folded and zero addends dropped.
 fn canonical_offset_sum(left: AddressOffset, right: AddressOffset) -> AddressOffset {
     if let (OffsetView::Constant(left), OffsetView::Constant(right)) = (left.view(), right.view()) {
         return AddressOffset::constant(left + right);

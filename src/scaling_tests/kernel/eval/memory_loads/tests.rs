@@ -1815,17 +1815,20 @@ fn structural_index_read_chains_have_near_linear_producer_work() {
             }
             let memory = intern_memory(memory);
             let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
-                let mut index = OldMachineTerm::constant(0);
+                let mut index = KernelTerm::int32_literal(0);
                 for _ in 0..size {
                     if cold {
                         crate::kernel::memory_history::clear_canonical_form_caches();
                     }
-                    index = canonicalized_offset_index_term(index);
+                    let selected = canonicalized_offset_index(&index).unwrap();
                     let address = Address::new(
                         AddressBase::Concrete("array".into()),
-                        AddressOffset::scaled_int32_node(index, 4),
+                        AddressOffset::int32_scaled(selected, 4),
                     );
-                    index = canonical_form_of_load(memory.clone(), address, LoadKind::Int32);
+                    index = KernelTerm::from_owned_machine_read(
+                        MachineIntegerType::Int32,
+                        canonical_read_of_load(memory.clone(), &address, LoadKind::Int32),
+                    );
                 }
             });
             eprintln!("chain size={size} unrelated={unrelated} cold={cold} work={work}");

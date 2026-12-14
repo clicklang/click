@@ -219,13 +219,13 @@ pub(crate) use memory_loads::{
     canonical_cell_value, canonical_form_of_load_at, canonical_read_at,
     point_named_pointer_cell_read,
 };
+pub(crate) use memory_loads::{canonical_int32_offset, canonicalized_offset_index};
 pub(super) use memory_loads::{
     canonical_offset_term, evaluate_exact_logical_memory_load, evaluate_indexed_read,
     evaluate_logical_memory_load_paths_at, evaluate_retained_indexed_read,
     evaluate_retained_memory_load_paths, evaluate_spec_memory_load_paths, symbolic_load_value,
 };
 pub(in crate::kernel) use memory_loads::{canonical_stage_read, selected_float_input};
-pub(crate) use memory_loads::{canonicalized_offset_index, canonicalized_offset_index_term};
 pub(in crate::kernel) use memory_loads::{
     indexed_comparison_read_point, select_graph_scalar_reads,
 };

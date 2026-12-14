@@ -250,10 +250,7 @@ fn input_arguments(
             arguments.push(initial_pointer_argument(
                 Address::new(
                     AddressBase::ExternalArgument,
-                    scale_int32_offset(
-                        OldMachineTerm::var(input_pointer_variable(scope, index)?),
-                        1,
-                    ),
+                    scale_int32_variable(input_pointer_variable(scope, index)?, 1),
                 ),
                 parameter,
                 index,
@@ -284,7 +281,7 @@ fn input_arguments(
                 let ProgramValue::Pointer(data) = ProgramValue::typed_pointer(
                     Address::new(
                         AddressBase::ExternalArgument,
-                        scale_int32_offset(OldMachineTerm::var(variable), i64::from(width)),
+                        scale_int32_variable(variable, i64::from(width)),
                     ),
                     thin,
                 )
@@ -322,10 +319,7 @@ fn input_arguments(
                 arguments.push(initial_pointer_argument(
                     Address::new(
                         AddressBase::ExternalArgument,
-                        scale_int32_offset(
-                            OldMachineTerm::var(input_pointer_variable(scope, index)?),
-                            1,
-                        ),
+                        scale_int32_variable(input_pointer_variable(scope, index)?, 1),
                     ),
                     parameter,
                     index,
@@ -360,8 +354,8 @@ fn input_arguments(
                 arguments.push(initial_pointer_argument(
                     Address::new(
                         AddressBase::ExternalArgument,
-                        scale_int32_offset(
-                            OldMachineTerm::var(input_pointer_variable(scope, index)?),
+                        scale_int32_variable(
+                            input_pointer_variable(scope, index)?,
                             i64::from(element_width),
                         ),
                     ),
@@ -413,8 +407,8 @@ fn input_arguments(
                 );
                 let pointer = Address::new(
                     AddressBase::ExternalArgument,
-                    scale_int32_offset(
-                        OldMachineTerm::var(input_pointer_variable(scope, index)?),
+                    scale_int32_variable(
+                        input_pointer_variable(scope, index)?,
                         i64::from(element_width),
                     ),
                 );
@@ -867,9 +861,9 @@ pub(in crate::surface) fn memory_with_symbolic_loadable_cells(
                 .checked_add(range.element_width)
                 .is_some_and(|end| end <= range.bytes)
             {
-                let element_pointer = offset_pointer_by_elements(
+                let element_pointer = offset_pointer_by_constant_elements(
                     range.base.clone(),
-                    OldMachineTerm::constant(offset / range.element_width),
+                    offset / range.element_width,
                     range.element_width,
                 );
                 memory = visit_struct_object_cells(
@@ -1476,9 +1470,9 @@ fn materialize_access_segment_cells(
             .filter(|layout| layout.size().bytes().is_some())
     {
         for index in start..end {
-            let element_pointer = offset_pointer_by_elements(
+            let element_pointer = offset_pointer_by_constant_elements(
                 segment.range.base().clone(),
-                OldMachineTerm::constant(index),
+                index,
                 layout.size_bytes(),
             );
             memory = visit_struct_object_cells(

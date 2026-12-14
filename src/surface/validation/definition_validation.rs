@@ -3388,11 +3388,7 @@ fn evaluated_segment_covers_resource_fact_read(
     let Some((crate::kernel::MachineIntegerType::Int32, word)) = index.written_machine() else {
         return false;
     };
-    let read_pointer = offset_pointer_by_elements(
-        read_base.address().clone(),
-        word.written_predicate_operand().into_owned(),
-        4,
-    );
+    let read_pointer = offset_pointer_by_elements(read_base.address().clone(), word, 4);
     segment_contains_pointer(&segment, &read_pointer, assumptions)
 }
 

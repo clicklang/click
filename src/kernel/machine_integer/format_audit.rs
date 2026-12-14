@@ -203,7 +203,18 @@ mod tests {
             Some(OldMachineTerm::RetainedBinary { left, .. }) if *left == sigma
         ));
         let lines = capture(|| {
-            let _ = sigma.clone().into_index_word32();
+            use crate::kernel::{KernelTerm, MachineCastSpelling};
+            let operand = crate::kernel::test_terms::machine_variable(
+                MachineIntegerType::UInt32,
+                Variable(1),
+            );
+            let index = KernelTerm::machine_cast_shared(
+                MachineCastSpelling::Generic,
+                MachineIntegerType::UInt32,
+                MachineIntegerType::Int32,
+                operand.clone(),
+            );
+            assert_eq!(index.offset_index_word(), operand);
         });
         assert_eq!(kinds(&lines), vec!["sign-cast-peeled"], "{lines:?}");
         // The site is the caller that peeled, not the audit itself.
