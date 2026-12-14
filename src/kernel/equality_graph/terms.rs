@@ -235,28 +235,28 @@ pub(super) fn uint64_binary(
 
 /// The same registered four-byte read accepted by `enqueue_int32_load`.
 /// A scalar variable without this typed producer metadata stays opaque.
-pub(super) fn int32_read(term: &crate::kernel::OldMachineTerm) -> Option<(ProgramPoint, Address)> {
-    let read =
-        crate::kernel::eval::scalar_read_observation(crate::kernel::MachineOperandView::Old(term))?;
+pub(super) fn int32_read(
+    term: crate::kernel::MachineOperandView<'_>,
+) -> Option<(ProgramPoint, Address)> {
+    let read = crate::kernel::eval::scalar_read_observation(term)?;
     (read.kind.is_word32() && read.bytes == 4).then_some((read.point, read.pointer))
 }
 
-pub(super) fn uint64_read(term: &crate::kernel::OldMachineTerm) -> Option<(ProgramPoint, Address)> {
-    use crate::kernel::{LoadKind, OldMachineTerm as T};
-    match term {
-        T::MemoryLoad(memory, pointer, LoadKind::Bits64) => {
-            Some((memory.point().clone(), pointer.address().clone()))
-        }
-        T::RetainedVariable(variable)
-            if crate::kernel::registered_load_kind_for_variable(variable.variable())
-                == Some(LoadKind::Bits64)
-                && crate::kernel::registered_load_bytes_for_variable(variable.variable())
-                    == Some(8) =>
+pub(super) fn uint64_read(
+    term: crate::kernel::MachineOperandView<'_>,
+) -> Option<(ProgramPoint, Address)> {
+    use crate::kernel::{LoadKind, ProgramType};
+    let kind = LoadKind::of_type(ProgramType::UInt64).expect("wide integer load");
+    if let Some(name) = term.variable() {
+        if crate::kernel::registered_load_kind_for_variable(name) != Some(kind)
+            || crate::kernel::registered_load_bytes_for_variable(name) != Some(8)
         {
-            crate::kernel::eval::registered_load_point_for_variable(variable.variable())
+            return None;
         }
-        _ => None,
+        return crate::kernel::eval::registered_load_point_for_variable(name);
     }
+    let (point, address, actual) = term.written_read_parts()?;
+    (actual == kind).then(|| (point.clone(), address.clone()))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]

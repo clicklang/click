@@ -628,6 +628,13 @@ impl SharedMachineIntegerTerm {
                 identity: Some(identity),
                 ..
             } => identity.operand_view(),
+            // The identity of a call with unsized arguments can itself be a
+            // retained call. Reading that key must leave all its slots intact.
+            MachineIntegerOperand::Selected {
+                identity: None,
+                producer: WrittenObservation::Root(root),
+                ..
+            } => MachineOperandView::Shared(root),
             MachineIntegerOperand::Selected { identity: None, .. } => {
                 self.structural_value().into()
             }
@@ -1954,6 +1961,12 @@ impl<'a> MachineOperandView<'a> {
                     term.with_machine_observation_type(ty),
                 )?,
             ));
+        }
+        if let Self::Shared(term) = self
+            && term.node().written_word_slots().is_some()
+            && let Some(call) = SharedMachineIntegerTerm::from_selected_word_call(ty, term)
+        {
+            return Some(IntegerTerm::Machine(call));
         }
         if let Self::Shared(term) = self
             && let Some(value) = term.machine_conversion_leaf()

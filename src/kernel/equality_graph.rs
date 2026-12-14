@@ -2211,25 +2211,22 @@ impl EqualityGraph {
                         N::MachineUnary { operand, .. } | N::MachineCast { operand, .. } => {
                             pending.push(Work::SharedMachine(operand))
                         }
-                        N::Variable(variable) => {
-                            let leaf = OldMachineTerm::var(*variable);
+                        N::Variable(_) => {
+                            let leaf = MachineOperandView::Shared(term);
                             if let Some((_, pointer)) =
-                                terms::uint64_read(&leaf).or_else(|| terms::int32_read(&leaf))
+                                terms::uint64_read(leaf).or_else(|| terms::int32_read(leaf))
                             {
                                 pointers.push(pointer);
                             }
                         }
                         N::MemoryLoad { .. } => {
-                            if let Some((_, address, _)) = term.borrowed_read_descriptor() {
-                                pointers.push(address.clone());
-                            } else {
-                                let OldMachineTerm::MemoryLoad(_, address, _) =
-                                    term.machine_read_leaf().expect("read descriptor")
-                                else {
-                                    unreachable!("read descriptor")
-                                };
-                                pointers.push(address.as_ref().clone());
-                            }
+                            let (_, address, _) = MachineOperandView::Shared(term)
+                                .written_read_parts()
+                                .expect("integer read");
+                            pointers.push(address.clone());
+                        }
+                        N::IntegerAddress { address, .. } => {
+                            pointers.push(address.written().expect("integer address").clone());
                         }
                         N::MachineLiteral(_) | N::ThreadHandle(_) => {}
                         // Native pointer discovery treats conditionals, Boolean
@@ -2260,10 +2257,13 @@ impl EqualityGraph {
                         }
                         // TODO(M5-delete): X. Written wrappers and calls without an
                         // application still walk their conversion leaf.
+                        // An untyped word call is an opaque scalar, just
+                        // like a MachineWordCall. Its slots do not supply
+                        // independent pointer premises.
+                        node if node.written_word_slots().is_some() => {}
                         N::MachineObservationInput { .. }
                         | N::WrittenMachine(_)
-                        | N::Call { .. }
-                        | N::IntegerAddress { .. } => pending.push(Work::Machine(
+                        | N::Call { .. } => pending.push(Work::Machine(
                             term.machine_conversion_leaf().expect("conversion leaf"),
                         )),
                         _ => unreachable!("shared machine operand fragment"),
@@ -2286,7 +2286,8 @@ impl EqualityGraph {
                     } else if let OldMachineTerm::IntegerToMachine { value, .. } = term {
                         pending.push(Work::Integer(value));
                     } else if let Some((_, pointer)) =
-                        terms::uint64_read(term).or_else(|| terms::int32_read(term))
+                        terms::uint64_read(MachineOperandView::Old(term))
+                            .or_else(|| terms::int32_read(MachineOperandView::Old(term)))
                     {
                         pointers.push(pointer);
                     } else if let Some(pointer) = term.address_pointer() {
