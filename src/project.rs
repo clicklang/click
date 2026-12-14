@@ -75,7 +75,10 @@ struct UnitJson {
     exceptions: Option<bool>,
     /// Whether a C++ unit is compiled with RTTI.
     rtti: Option<bool>,
+    #[serde(default)]
     sources: BTreeMap<String, SourceJson>,
+    manifest: Option<String>,
+    roots: Option<Vec<String>>,
 }
 
 /// The prepared inputs a sidecar selects from a project's units.
@@ -91,7 +94,7 @@ fn project_directory() -> String {
     ".".to_string()
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SourceJson {
     #[serde(default)]
@@ -220,8 +223,31 @@ impl Project {
             }
             for (name, description) in described {
                 validate_unit_name(name)?;
-                let spec = UnitJson::deserialize(description)
+                let mut spec = UnitJson::deserialize(description)
                     .map_err(|error| format!("unit `{name}` in `{}`: {error}", file.display()))?;
+                if let Some(manifest) = &spec.manifest {
+                    if spec.language != "rust"
+                        || spec.crate_config.is_some()
+                        || spec.roots.is_none()
+                        || !spec.sources.is_empty()
+                    {
+                        return Err(format!(
+                            "unit `{name}`: Rust manifest units require `roots` and infer `sources` and `crate`"
+                        ));
+                    }
+                    let root = file.parent().unwrap().join(&spec.root);
+                    let source = rust_import::manifest_source(&root, manifest)?;
+                    spec.sources.insert(source, SourceJson::default());
+                } else if spec.roots.is_some()
+                    || spec
+                        .crate_config
+                        .as_ref()
+                        .is_some_and(|c| c.registry.is_some())
+                {
+                    return Err(format!(
+                        "unit `{name}`: use a Rust `manifest` for Cargo resolution"
+                    ));
+                }
                 validate_unit(name, &spec)?;
                 units.insert(
                     name.clone(),
@@ -371,6 +397,7 @@ impl Project {
                 .join(format!("{ARTIFACT_DIRECTORY}/{name}/{source}.ullbc")),
             source,
             crate_config: unit.spec.crate_config.clone(),
+            manifest: unit.spec.manifest.clone().zip(unit.spec.roots.clone()),
             lock_path: self.lock_path(),
         })
     }

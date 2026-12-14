@@ -363,3 +363,82 @@ fn cargo_path_dependency_recaptures_in_a_different_directory() {
         assert!(!out.status.success() && error.contains(expected), "{error}");
     }
 }
+
+const REGISTRY_PROJECT: &str = "tests/fixtures/rust-registry";
+
+#[test]
+#[ignore = "nightly: several compiler-free CLI runs"]
+fn cargo_registry_replays_without_cargo_or_registry_sources() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("project");
+    examples::committed_project(&root, REGISTRY_PROJECT);
+    let verify = || {
+        cli(
+            Path::new(env!("CARGO_BIN_EXE_click")),
+            &temp.path().join("home"),
+            &root,
+            &["verify", "--locked", "search.click"],
+        )
+    };
+    let output = verify();
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("trusts 1 interface file"),
+        "{output:?}"
+    );
+    success(output);
+    for (file, expected) in [
+        ("Cargo.toml", "Cargo.toml"),
+        ("Cargo.lock", "Cargo.lock"),
+        ("src/lib.rs", "src/lib.rs"),
+        ("search.click", "memchr::memchr"),
+    ] {
+        let path = root.join(file);
+        let original = fs::read_to_string(&path).unwrap();
+        let edit = if file == "search.click" {
+            original.lines().skip(1).collect::<Vec<_>>().join("\n")
+        } else {
+            format!("{original}\n")
+        };
+        fs::write(&path, edit).unwrap();
+        let output = verify();
+        fs::write(path, original).unwrap();
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            !output.status.success() && error.contains(expected),
+            "{file}: {error}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires Cargo, cached memchr and the pinned Rust frontend"]
+fn cargo_registry_capture_is_relocatable_and_refuses_build_scripts() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("project");
+    examples::committed_project(&root, REGISTRY_PROJECT);
+    let lock = root.join(".click/captures/manifest.json");
+    let original = fs::read_to_string(&lock).unwrap();
+    let capture = || {
+        Command::new(env!("CARGO_BIN_EXE_click"))
+            .current_dir(&root)
+            .env("CARGO_NET_OFFLINE", "true")
+            .args(["capture", "search.click"])
+            .output()
+            .unwrap()
+    };
+    success(capture());
+    assert_eq!(original, fs::read_to_string(&lock).unwrap());
+    fs::write(
+        root.join("build.rs"),
+        r#"fn main() { std::fs::write("ran", "").unwrap(); }"#,
+    )
+    .unwrap();
+    let output = capture();
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !output.status.success() && error.contains("build script"),
+        "{error}"
+    );
+    assert!(!root.join("ran").exists());
+    assert_eq!(original, fs::read_to_string(lock).unwrap());
+}

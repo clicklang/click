@@ -98,6 +98,7 @@ pub(super) fn extract_crate(
     crate_config: Option<&super::crate_inputs::CrateConfig>,
     sources: Option<&super::crate_inputs::SourceFiles>,
     interfaces: &BTreeSet<String>,
+    build: Option<&super::registry::Build>,
 ) -> Result<Vec<u8>, String> {
     let executable = &runtime.executable;
     let environment = &runtime.environment;
@@ -113,7 +114,7 @@ pub(super) fn extract_crate(
     let source_copy = temp.path().join("sources");
     let mut copied_source = None;
     let mut cargo = super::cargo::Plan::default();
-    let mut externs = Vec::new();
+    let mut externs = build.map_or_else(Vec::new, |build| build.flags.clone());
     if let Some(c) = crate_config {
         let files = sources.ok_or("missing crate source copy")?;
         for name in &c.files {
@@ -216,6 +217,9 @@ pub(super) fn extract_crate(
     args.push(artifact.to_string_lossy().into_owned());
     for lib in &cargo.libraries {
         args.extend(["--opaque".into(), lib.name.clone()]);
+    }
+    for name in &cargo.registry {
+        args.extend(["--opaque".into(), name.clone()]);
     }
     for name in opaque_paths(crate_config, interfaces) {
         args.extend(["--opaque".into(), name]);
@@ -368,6 +372,7 @@ fn qualified_item_name(name: &a::Name, krate: &str) -> Result<String, String> {
 /// A dependency never contributes an executable body. Match Charon's
 /// declaration identity first, then require the sidecar's explicit import.
 fn dependency_function(
+    krate: &a::TranslatedCrate,
     f: &a::FunDecl,
     cargo: &super::cargo::Plan,
     interfaces: &BTreeSet<String>,
@@ -378,7 +383,34 @@ fn dependency_function(
     if !cargo.has_library(root) {
         return Ok(None);
     }
-    let name = qualified_item_name(&f.item_meta.name, root)?;
+    // A registry crate may share its name with a sysroot dependency.
+    // Charon then disambiguates the crate segment. Require the compiler
+    // source to belong to the locked package before dropping that index.
+    let name = if cargo.registry.contains(root) {
+        let file = krate
+            .files
+            .get(f.item_meta.span.data().file_id)
+            .ok_or("missing registry declaration source")?;
+        if &file.crate_name != root
+            || !matches!(&file.name, a::FileName::Virtual(p) if p.starts_with(Path::new("/click-registry").join(root)))
+        {
+            return Err(format!(
+                "dependency declaration outside the locked package `{root}`"
+            ));
+        }
+        let mut path = f.item_meta.name.clone();
+        path.name[0] = a::PathElem::Ident(root.clone(), a::Disambiguator::ZERO);
+        qualified_item_name(&path, root)?
+    } else {
+        qualified_item_name(&f.item_meta.name, root)?
+    };
+    let canonical = crate::languages::display_source_names(&name);
+    let name = match cargo.exports.get(canonical.as_ref()) {
+        Some(alias) if !interfaces.contains(canonical.as_ref()) => {
+            super::names::qualified_name(alias.split("::"))
+        }
+        _ => name,
+    };
     let path = crate::languages::display_source_names(&name);
     if !interfaces.contains(path.as_ref()) {
         return Err(format!(
@@ -3358,6 +3390,7 @@ pub(super) fn decode_with_interfaces(
     expected
         .opaque
         .extend(cargo.libraries.iter().map(|lib| lib.name.clone()));
+    expected.opaque.extend(cargo.registry.iter().cloned());
     // A full capture can also serve a caller that assumes some bodies.
     if opts.opaque != expected.opaque {
         expected
@@ -3546,7 +3579,7 @@ pub(super) fn decode_with_interfaces(
     (|| -> Result<(), String> {
         for (id, f) in krate.fun_decls.iter_indexed() {
             if !f.item_meta.is_local {
-                if let Some(name) = dependency_function(f, &cargo, interfaces)? {
+                if let Some(name) = dependency_function(&krate, f, &cargo, interfaces)? {
                     adapter.functions.insert(id, name);
                 }
                 continue;

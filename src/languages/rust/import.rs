@@ -344,6 +344,7 @@ struct Inputs<'a> {
     source: &'a Path,
     /// The artifact and lock outputs, which no input may be.
     outputs: [PathBuf; 2],
+    build: Option<&'a super::registry::Build>,
 }
 
 /// Runs the pinned exporter on `inputs` and returns the lock and artifact,
@@ -358,6 +359,10 @@ fn extract(
     let root = inputs.root;
     let exporter = &runtime.executable;
     let source_files = sources(c, root)?;
+    if let Some(build) = inputs.build {
+        let manifest = c.crate_config.as_ref().unwrap().registry.as_ref().unwrap();
+        build.check(manifest, &source_files)?;
+    }
     let driver = &runtime.driver;
     let crate_files = source_files
         .keys()
@@ -389,6 +394,7 @@ fn extract(
         c.crate_config.as_ref(),
         c.crate_config.as_ref().map(|_| &source_files),
         &c.interfaces,
+        inputs.build,
     )?;
     if driver_bytes != read(driver, 128 << 20)? {
         return Err("Charon driver changed during extraction".into());
@@ -466,6 +472,7 @@ fn load_locked(
 #[derive(Clone, Debug)]
 pub(crate) struct UnitConfig {
     pub interfaces: std::collections::BTreeSet<String>,
+    pub manifest: Option<(String, Vec<String>)>,
     pub unit_name: String,
     /// The project file, re-read to detect a change during extraction.
     pub project_file: PathBuf,
@@ -528,10 +535,19 @@ impl UnitConfig {
 pub(crate) fn prepare_unit(
     unit: &UnitConfig,
 ) -> Result<(serde_json::Value, Vec<(PathBuf, Vec<u8>)>), String> {
-    let (config, root, source) = unit.config()?;
     let runtime = super::runtime::resolve(None)?;
+    let mut resolved = unit.clone();
+    let mut build = None;
+    if let Some((manifest, roots)) = &unit.manifest {
+        let (config, libraries) =
+            super::registry::capture(&runtime, &unit.root, manifest, &unit.source, roots)?;
+        resolved.crate_config = Some(config);
+        build = Some(libraries);
+    }
+    let (config, root, source) = resolved.config()?;
     let inputs = Inputs {
         config: &config,
+        build: build.as_ref(),
         config_digest: unit.unit_digest.clone(),
         root: &root,
         source: &source,
@@ -556,7 +572,15 @@ pub(crate) fn load_unit(
     unit: &UnitConfig,
     lock: &serde_json::Value,
 ) -> Result<PreparedRustImport, String> {
-    let (config, root, _) = unit.config()?;
+    let mut resolved = unit.clone();
+    if let Some((manifest, roots)) = &unit.manifest {
+        resolved.crate_config = Some(super::registry::locked(
+            &read(&unit.artifact, 4 << 20)?,
+            manifest,
+            roots,
+        )?);
+    }
+    let (config, root, _) = resolved.config()?;
     let entry = Entry::parse(LANGUAGE, &unit.unit_name, lock)?;
     let (lock, semantic_profile) = entry_lock(unit, &entry)?;
     if lock.config != unit.unit_digest {
