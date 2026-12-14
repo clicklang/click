@@ -41,6 +41,7 @@ int32 drain(int32 box[4]) {
             have 0 <= head(box) by { reveal(head(box)); close(); }
             have head(box) < old(head(box)) by {
                 reveal(head(box));
+                reveal(old(head(box)));
                 close();
             }
             step();

@@ -52,6 +52,7 @@ void copy_u(uint8* dst, const uint8* src) {
                     memory(dst[0..4]), memory(src[k]),
                     statement(0).footprint, memory(src[k])
                 ));
+                have at(statement(1).entry, src[k]) == at(statement(0).entry, src[k]) by { close(); }
                 have at(statement(1).entry, src[k]) == old(src[k]) by {
                     close();
                 }
@@ -103,6 +104,7 @@ void copy_u_smart(uint8* dst, const uint8* src) {
                     memory(dst[0..4]), memory(src[k]),
                     statement(0).footprint, memory(src[k])
                 ));
+                have at(statement(1).entry, src[k]) == at(statement(0).entry, src[k]) by { close(); }
                 have at(statement(1).entry, src[k]) == old(src[k]) by {
                     close();
                 }
