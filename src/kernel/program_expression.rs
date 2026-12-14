@@ -15,13 +15,29 @@ pub(crate) fn for_each_child(
 }
 
 /// Search direct children in source order, stopping at the first match.
-pub(super) fn any_child(
+pub(crate) fn any_child(
     expression: &ProgramExpression,
-    mut inner: impl FnMut(&ProgramExpression) -> bool,
+    mut matches: impl FnMut(&ProgramExpression) -> bool,
 ) -> bool {
+    try_for_each_child(
+        expression,
+        |child| {
+            if matches(child) { Err(()) } else { Ok(()) }
+        },
+    )
+    .is_err()
+}
+
+/// Visit direct children in source order up to and including the first error.
+pub(crate) fn try_for_each_child<E>(
+    expression: &ProgramExpression,
+    mut inner: impl FnMut(&ProgramExpression) -> Result<(), E>,
+) -> Result<(), E> {
     use ProgramExpression::*;
     match expression {
-        StringLiteral(_) | Value(_) | Variable(_) | FunctionAddress(_) | StepResult { .. } => false,
+        StringLiteral(_) | Value(_) | Variable(_) | FunctionAddress(_) | StepResult { .. } => {
+            Ok(())
+        }
         Cast { expression, .. } => inner(expression),
         Negate(expression)
         | FloatNegate(expression)
@@ -34,12 +50,16 @@ pub(super) fn any_child(
         }
         | SliceLength(expression)
         | SliceData(expression) => inner(expression),
-        EnumConstruct { fields, .. } => fields.iter().any(inner),
+        EnumConstruct { fields, .. } => fields.iter().try_for_each(inner),
         Ternary {
             condition,
             then_branch,
             else_branch,
-        } => inner(condition) || inner(then_branch) || inner(else_branch),
+        } => {
+            inner(condition)?;
+            inner(then_branch)?;
+            inner(else_branch)
+        }
         AddressOf(body) | CheckedObjectAddress(body) => inner(body),
         PointerOffsetBytes { pointer, .. }
         | Subobject { pointer, .. }
@@ -49,7 +69,10 @@ pub(super) fn any_child(
         | SliceFromRawParts {
             data: left,
             count: right,
-        } => inner(left) || inner(right),
+        } => {
+            inner(left)?;
+            inner(right)
+        }
     }
 }
 
@@ -466,4 +489,24 @@ pub(crate) fn qualified_volatile_typed_load(
 
 pub fn index(base: ProgramExpression, index: ProgramExpression) -> ProgramExpression {
     ProgramExpression::Index(Box::new(base), Box::new(index))
+}
+
+#[test]
+fn fallible_child_walk_stops_at_the_first_error_in_source_order() {
+    let expression = ProgramExpression::Ternary {
+        condition: Box::new(variable("condition")),
+        then_branch: Box::new(variable("then")),
+        else_branch: Box::new(variable("else")),
+    };
+    let mut seen = Vec::new();
+    let result = try_for_each_child(&expression, |child| {
+        seen.push(child.clone());
+        if child == &variable("condition") {
+            Ok(())
+        } else {
+            Err(child.clone())
+        }
+    });
+    assert_eq!(result, Err(variable("then")));
+    assert_eq!(seen, [variable("condition"), variable("then")]);
 }

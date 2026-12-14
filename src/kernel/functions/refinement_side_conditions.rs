@@ -653,60 +653,14 @@ pub(in crate::kernel) fn program_expression_is_state_independent(
     expression: &ProgramExpression,
 ) -> bool {
     match expression {
-        ProgramExpression::StringLiteral(_)
-        | ProgramExpression::Value(_)
-        | ProgramExpression::Variable(_)
-        | ProgramExpression::FunctionAddress(_)
-        | ProgramExpression::StepResult { .. } => true,
-        ProgramExpression::Cast { expression, .. }
-        | ProgramExpression::Negate(expression)
-        | ProgramExpression::FloatNegate(expression)
-        | ProgramExpression::FloatClassification { expression, .. }
-        | ProgramExpression::EnumField {
-            value: expression, ..
-        }
-        | ProgramExpression::EnumIs {
-            value: expression, ..
-        }
-        | ProgramExpression::SliceLength(expression)
-        | ProgramExpression::SliceData(expression)
-        | ProgramExpression::PointerOffsetBytes {
-            pointer: expression,
-            ..
-        }
-        | ProgramExpression::Subobject {
-            pointer: expression,
-            ..
-        }
-        | ProgramExpression::Not(expression)
-        | ProgramExpression::BitwiseNot(expression) => {
-            program_expression_is_state_independent(expression)
-        }
-        ProgramExpression::EnumConstruct { fields, .. } => {
-            fields.iter().all(program_expression_is_state_independent)
-        }
-        ProgramExpression::Ternary {
-            condition,
-            then_branch,
-            else_branch,
-        } => {
-            program_expression_is_state_independent(condition)
-                && program_expression_is_state_independent(then_branch)
-                && program_expression_is_state_independent(else_branch)
-        }
-        crate::kernel::binary_c_operation!(left, right)
-        | ProgramExpression::SliceFromRawParts {
-            data: left,
-            count: right,
-        } => {
-            program_expression_is_state_independent(left)
-                && program_expression_is_state_independent(right)
-        }
         ProgramExpression::AddressOf(_)
         | ProgramExpression::CheckedObjectAddress(_)
         | ProgramExpression::Load(_)
         | ProgramExpression::TypedLoad { .. }
         | ProgramExpression::Index(_, _) => false,
+        _ => !crate::kernel::program_expression::any_child(expression, |child| {
+            !program_expression_is_state_independent(child)
+        }),
     }
 }
 

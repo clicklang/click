@@ -447,69 +447,11 @@ fn collect_spec_program_expression_carriers(
     }
     match expression {
         ProgramExpression::Value(value) => collect_stored_program_carriers(value, variables),
-        ProgramExpression::Variable(_)
-        | ProgramExpression::StringLiteral(_)
-        | ProgramExpression::FunctionAddress(_)
-        | ProgramExpression::StepResult { .. } => {}
-        ProgramExpression::Cast { expression, .. }
-        | ProgramExpression::Negate(expression)
-        | ProgramExpression::FloatNegate(expression)
-        | ProgramExpression::FloatClassification { expression, .. }
-        | ProgramExpression::EnumField {
-            value: expression, ..
-        }
-        | ProgramExpression::EnumIs {
-            value: expression, ..
-        }
-        | ProgramExpression::SliceLength(expression)
-        | ProgramExpression::SliceData(expression)
-        | ProgramExpression::AddressOf(expression)
-        | ProgramExpression::CheckedObjectAddress(expression)
-        | ProgramExpression::Not(expression)
-        | ProgramExpression::Load(expression)
-        | ProgramExpression::BitwiseNot(expression) => {
-            collect_spec_program_expression_carriers(expression, variables)
-        }
-        ProgramExpression::EnumConstruct { fields, .. } => {
-            for field in fields {
-                collect_spec_program_expression_carriers(field, variables);
-                if variables.exhausted() {
-                    return;
-                }
-            }
-        }
-        ProgramExpression::PointerOffsetBytes { pointer, .. }
-        | ProgramExpression::Subobject { pointer, .. } => {
-            collect_spec_program_expression_carriers(pointer, variables)
-        }
-        ProgramExpression::Ternary {
-            condition,
-            then_branch,
-            else_branch,
-        } => {
-            collect_spec_program_expression_carriers(condition, variables);
-            if variables.exhausted() {
-                return;
-            }
-            collect_spec_program_expression_carriers(then_branch, variables);
-            if variables.exhausted() {
-                return;
-            }
-            collect_spec_program_expression_carriers(else_branch, variables);
-        }
-        crate::kernel::binary_c_expression!(left, right)
-        | ProgramExpression::SliceFromRawParts {
-            data: left,
-            count: right,
-        } => {
-            collect_spec_program_expression_carriers(left, variables);
-            if variables.exhausted() {
-                return;
-            }
-            collect_spec_program_expression_carriers(right, variables);
-        }
-        ProgramExpression::TypedLoad { pointer, .. } => {
-            collect_spec_program_expression_carriers(pointer, variables)
+        _ => {
+            crate::kernel::program_expression::any_child(expression, |child| {
+                collect_spec_program_expression_carriers(child, variables);
+                variables.exhausted()
+            });
         }
     }
 }

@@ -3123,94 +3123,40 @@ fn collect_resource_fact_reads_from_program_expression(
     expression: &ProgramExpression,
     reads: &mut Vec<ResourceFactRead>,
 ) {
-    match expression {
-        ProgramExpression::StringLiteral(_)
-        | ProgramExpression::Value(_)
-        | ProgramExpression::Variable(_)
-        | ProgramExpression::FunctionAddress(_)
-        | ProgramExpression::StepResult { .. } => {}
-        ProgramExpression::Cast { expression, .. } => {
-            collect_resource_fact_reads_from_program_expression(expression, reads);
-        }
-        ProgramExpression::Negate(expression)
-        | ProgramExpression::FloatNegate(expression)
-        | ProgramExpression::FloatClassification { expression, .. }
-        | ProgramExpression::EnumField {
-            value: expression, ..
-        }
-        | ProgramExpression::EnumIs {
-            value: expression, ..
-        }
-        | ProgramExpression::SliceLength(expression)
-        | ProgramExpression::SliceData(expression) => {
-            collect_resource_fact_reads_from_program_expression(expression, reads);
-        }
-        ProgramExpression::EnumConstruct { fields, .. } => {
-            for field in fields {
-                collect_resource_fact_reads_from_program_expression(field, reads);
-            }
-        }
-        ProgramExpression::Ternary {
-            condition,
-            then_branch,
-            else_branch,
-        } => {
-            collect_resource_fact_reads_from_program_expression(condition, reads);
-            collect_resource_fact_reads_from_program_expression(then_branch, reads);
-            collect_resource_fact_reads_from_program_expression(else_branch, reads);
-        }
-        ProgramExpression::AddressOf(_) | ProgramExpression::CheckedObjectAddress(_) => {}
-        ProgramExpression::PointerOffsetBytes { pointer, .. }
-        | ProgramExpression::Subobject { pointer, .. } => {
-            collect_resource_fact_reads_from_program_expression(pointer, reads);
-        }
-        ProgramExpression::Load(pointer) => {
-            collect_resource_fact_reads_from_program_expression(pointer, reads);
-            reads.push(ResourceFactRead {
-                base: pointer.as_ref().clone(),
-                index: ProgramExpression::value(crate::kernel::int32(0)),
-                expression: describe_program_expression(expression),
-                enclosing_range: None,
-                extent: None,
-            });
-        }
+    // Taking an address reads no values. For actual reads, record the
+    // operands before the enclosing access.
+    if matches!(
+        expression,
+        ProgramExpression::AddressOf(_) | ProgramExpression::CheckedObjectAddress(_)
+    ) {
+        return;
+    }
+    crate::kernel::program_expression::for_each_child(expression, |child| {
+        collect_resource_fact_reads_from_program_expression(child, reads)
+    });
+    let (base, index, extent) = match expression {
+        ProgramExpression::Load(pointer) => (pointer, None, None),
         ProgramExpression::TypedLoad {
             pointer,
             value_type,
             ..
-        } => {
-            collect_resource_fact_reads_from_program_expression(pointer, reads);
-            reads.push(ResourceFactRead {
-                base: pointer.as_ref().clone(),
-                index: ProgramExpression::value(crate::kernel::int32(0)),
-                expression: describe_program_expression(expression),
-                enclosing_range: None,
-                extent: Some(crate::kernel::AccessExtent::of_type(*value_type)),
-            });
-        }
-        ProgramExpression::Index(base, index) => {
-            collect_resource_fact_reads_from_program_expression(base, reads);
-            collect_resource_fact_reads_from_program_expression(index, reads);
-            reads.push(ResourceFactRead {
-                base: base.as_ref().clone(),
-                index: index.as_ref().clone(),
-                expression: describe_program_expression(expression),
-                enclosing_range: None,
-                extent: None,
-            });
-        }
-        crate::kernel::binary_c_operation!(left, right)
-        | ProgramExpression::SliceFromRawParts {
-            data: left,
-            count: right,
-        } => {
-            collect_resource_fact_reads_from_program_expression(left, reads);
-            collect_resource_fact_reads_from_program_expression(right, reads);
-        }
-        ProgramExpression::Not(expression) | ProgramExpression::BitwiseNot(expression) => {
-            collect_resource_fact_reads_from_program_expression(expression, reads);
-        }
-    }
+        } => (
+            pointer,
+            None,
+            Some(crate::kernel::AccessExtent::of_type(*value_type)),
+        ),
+        ProgramExpression::Index(base, index) => (base, Some(index.as_ref()), None),
+        _ => return,
+    };
+    reads.push(ResourceFactRead {
+        base: base.as_ref().clone(),
+        index: index
+            .cloned()
+            .unwrap_or_else(|| ProgramExpression::value(crate::kernel::int32(0))),
+        expression: describe_program_expression(expression),
+        enclosing_range: None,
+        extent,
+    });
 }
 
 /// Whether `segment` is the whole object a typed read at its base reaches,
