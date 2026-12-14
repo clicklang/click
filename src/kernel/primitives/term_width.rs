@@ -14,7 +14,7 @@
 
 use super::*;
 use crate::kernel::{CompareRelation, MachineBinaryOp, MachineOperandView, OverflowOperation};
-use crate::kernel::{MachineCastSpelling, cast_term};
+use crate::kernel::{FloatOperandView, KernelFloatType, MachineCastSpelling, cast_term};
 
 /// The width of the carrier a term's value occupies.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
@@ -329,7 +329,7 @@ fn unify(
 pub(crate) fn term_width(term: &OldMachineTerm) -> WidthResult {
     use OldMachineTerm as T;
     note_width_read();
-    use CarrierWidth::{Bits32, Bits64};
+    use CarrierWidth::Bits64;
     match term {
         // A slice application's count is a `usize`.
         T::SharedLeaf(_) | T::PureApplicationCount(_) => Ok(Some(Bits64)),
@@ -386,14 +386,7 @@ pub(crate) fn term_width(term: &OldMachineTerm) -> WidthResult {
             to,
         } => cast_width(*spelling, *from, *to, MachineOperandView::Old(value)),
         T::FloatArithmetic(operation) => {
-            let (site, width) = match operation.format() {
-                crate::kernel::KernelFloatType::Float32 => ("float32 operator", Bits32),
-                crate::kernel::KernelFloatType::Float64 => ("float64 operator", Bits64),
-            };
-            for operand in operation.written_operands() {
-                expect(site, width, operand)?;
-            }
-            Ok(Some(width))
+            float_operation_width(operation.format(), operation.operands())
         }
     }
 }
@@ -451,6 +444,14 @@ pub(crate) fn root_width(term: &OldMachineTerm) -> Option<CarrierWidth> {
 /// Where a `ProgramValue`'s term disagrees with its tag or with itself.
 pub(crate) fn value_width_mismatch(value: &ProgramValue) -> Option<WidthMismatch> {
     let expected = CarrierWidth::of_value(value)?;
+    if let Some(FloatOperandView::Shared(root)) = FloatOperandView::from_value(value) {
+        return expect_operand(
+            value_site(value),
+            expected,
+            MachineOperandView::Shared(root),
+        )
+        .err();
+    }
     // A successful retained check is sufficient for ordinary validation.
     // The written walk still owns diagnostics and variable-width collection.
     if !COLLECTED.with(|collected| collected.borrow().is_some())
@@ -705,6 +706,17 @@ fn condition_width_mismatch(condition: BooleanOperandView<'_>) -> Option<WidthMi
 
 /// A child of an operator retains its carrier independently of the
 /// operator's result type. Read it without materializing the operator.
+fn float_operation_width(format: KernelFloatType, operands: &[KernelTerm]) -> WidthResult {
+    let (site, width) = match format {
+        KernelFloatType::Float32 => ("float32 operator", CarrierWidth::Bits32),
+        KernelFloatType::Float64 => ("float64 operator", CarrierWidth::Bits64),
+    };
+    for operand in operands {
+        expect_operand(site, width, MachineOperandView::Shared(operand))?;
+    }
+    Ok(Some(width))
+}
+
 fn operand_width(operand: MachineOperandView<'_>) -> WidthResult {
     let root = match operand {
         MachineOperandView::Old(term) => return term_width(term),
@@ -762,7 +774,33 @@ fn operand_width(operand: MachineOperandView<'_>) -> WidthResult {
         KernelTermNode::MachineLiteral(_) => Ok(Some(CarrierWidth::of_machine_type(
             operand.written_literal_bits().expect("machine literal").0,
         ))),
-        // TODO(M5-delete): floating conversions and opaque inputs still supply written operands.
+        KernelTermNode::FloatLiteral { carrier, .. } => {
+            Ok(Some(CarrierWidth::of_machine_type(*carrier)))
+        }
+        KernelTermNode::FloatRead(_) => {
+            let format = FloatOperandView::Shared(root).format();
+            Ok(Some(CarrierWidth::of_load(format.load_kind())))
+        }
+        KernelTermNode::FloatBinary { .. } | KernelTermNode::FloatNegate { .. } => {
+            float_operation_width(FloatOperandView::Shared(root).format(), root.children())
+        }
+        // A numeric conversion has the width contract of a one-argument
+        // application. Check its input internally without assigning its
+        // carrier to the result.
+        KernelTermNode::FloatConvert { operand, .. } => {
+            operand_width(MachineOperandView::Shared(operand))?;
+            Ok(None)
+        }
+        KernelTermNode::FloatCall(_) => Ok(None),
+        KernelTermNode::ObservedArgument(_)
+        | KernelTermNode::CallArgument(_)
+        | KernelTermNode::NativeDescriptor(_)
+            if let Some(source) = FloatOperandView::argument_root(root) =>
+        {
+            operand_width(MachineOperandView::Shared(source))
+        }
+        KernelTermNode::ImportedScalar(input) => term_width(input.value()),
+        // TODO(M5-delete): opaque machine inputs still supply written operands.
         _ => term_width(&operand.written_predicate_operand()),
     }
 }

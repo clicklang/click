@@ -648,7 +648,7 @@ enum GuardPlan {
     Compatibility(&'static str),
 }
 
-fn root_guard_plan(guard: &KernelTerm) -> GuardPlan {
+fn root_guard_plan(guard: &KernelTerm, stage: RootStage) -> GuardPlan {
     let view = BooleanOperandView::Shared(guard);
     match guard.node() {
         KernelTermNode::BoolCompare { .. } | KernelTermNode::BoolOverflow { .. } => {
@@ -662,7 +662,14 @@ fn root_guard_plan(guard: &KernelTerm) -> GuardPlan {
             Some(_) => GuardPlan::Walked,
             None => GuardPlan::Kept,
         },
-        // TODO(M5-delete): X root node for float arithmetic (a float predicate guard)
+        KernelTermNode::FloatIdentity { .. }
+        | KernelTermNode::FloatCompare { .. }
+        | KernelTermNode::FloatClassify { .. }
+            if stage == RootStage::Structural =>
+        {
+            GuardPlan::Walked
+        }
+        // TODO(M5-delete): selection of floating predicate reads.
         _ if view.float_predicate().is_some() => {
             GuardPlan::Compatibility("float arithmetic (a float predicate guard)")
         }
@@ -674,6 +681,34 @@ fn root_guard_plan(guard: &KernelTerm) -> GuardPlan {
 
 fn root_plan(term: &KernelTerm, stage: RootStage) -> RootPlan<'_> {
     use KernelTermNode as Node;
+    if stage == RootStage::Structural {
+        match term.node() {
+            Node::FloatBinary { .. }
+            | Node::FloatNegate { .. }
+            | Node::FloatConvert { .. }
+            | Node::FloatIdentity { .. }
+            | Node::FloatCompare { .. }
+            | Node::FloatClassify { .. } => {
+                return RootPlan::Children(term.children(), stage);
+            }
+            Node::ObservedArgument(_) | Node::CallArgument(_) | Node::NativeDescriptor(_)
+                if FloatOperandView::from_shared(term).is_some()
+                    && let Some(operand) = FloatOperandView::argument_root(term) =>
+            {
+                return RootPlan::Children(std::slice::from_ref(operand), stage);
+            }
+            Node::ImportedScalar(_) if FloatOperandView::from_shared(term).is_some() => {
+                // A raw floating input can own untyped word slots. Its slot
+                // walk supplies the width of each read independently.
+                return RootPlan::Children(&[], stage);
+            }
+            Node::If { .. } => {}
+            // Structural read resolution only produces machine integers.
+            // Float cells, calls and match arms keep their selected producer.
+            _ if FloatOperandView::from_shared(term).is_some() => return RootPlan::Keep,
+            _ => {}
+        }
+    }
     if term.plain_word_depth() == Some(1) {
         return RootPlan::Keep;
     }
@@ -708,7 +743,7 @@ fn root_plan(term: &KernelTerm, stage: RootStage) -> RootPlan<'_> {
         }
         // TODO(M5-delete): X root node for a generic cast of a written payload
         Node::MachineCast { .. } => RootPlan::Compatibility("a generic cast of a written payload"),
-        Node::If { arguments } => match root_guard_plan(&arguments[0]) {
+        Node::If { arguments } => match root_guard_plan(&arguments[0], stage) {
             GuardPlan::Kept => RootPlan::Children(&arguments[1..], stage),
             GuardPlan::Walked => RootPlan::Children(arguments, stage),
             GuardPlan::Compatibility(kind) => RootPlan::Compatibility(kind),
@@ -723,7 +758,7 @@ fn root_plan(term: &KernelTerm, stage: RootStage) -> RootPlan<'_> {
         }
         // The structural pass left the predicate as built: only selection
         // rewrites it.
-        Node::BoolCast { operand, .. } => match root_guard_plan(operand) {
+        Node::BoolCast { operand, .. } => match root_guard_plan(operand, stage) {
             GuardPlan::Kept => RootPlan::Keep,
             GuardPlan::Walked => {
                 RootPlan::Children(std::slice::from_ref(operand), RootStage::Selection)
@@ -1030,6 +1065,58 @@ fn canonicalize_retained_tree(
             };
             results.insert((term.id(), stage), guard);
             continue;
+        }
+        if stage == RootStage::Structural {
+            let rebuilt = match term.node() {
+                KernelTermNode::FloatBinary { .. }
+                | KernelTermNode::FloatNegate { .. }
+                | KernelTermNode::FloatConvert { .. } => {
+                    Some(term.rebuild_float_operation(|child| result(child).clone()))
+                }
+                KernelTermNode::FloatIdentity { .. }
+                | KernelTermNode::FloatCompare { .. }
+                | KernelTermNode::FloatClassify { .. } => {
+                    let predicate = BooleanOperandView::Shared(term).float_predicate()?;
+                    Some(predicate.try_rewrite(|operand| {
+                        let FloatOperandView::Shared(child) = operand else {
+                            return None;
+                        };
+                        Some(result(child).clone())
+                    })?)
+                }
+                KernelTermNode::If {
+                    arguments: [guard, yes, no],
+                } if FloatOperandView::from_shared(term).is_some() => {
+                    let guard = results.get(&(guard.id(), stage)).unwrap_or(guard);
+                    Some(KernelTerm::conditional_raw(
+                        term.ty().clone(),
+                        [guard.clone(), result(yes).clone(), result(no).clone()],
+                    ))
+                }
+                KernelTermNode::ImportedScalar(_)
+                    if FloatOperandView::from_shared(term).is_some() =>
+                {
+                    Some(term.map_word_slot_roots(|input| Some(structural_root(input)))?)
+                }
+                KernelTermNode::ObservedArgument(_)
+                | KernelTermNode::CallArgument(_)
+                | KernelTermNode::NativeDescriptor(_)
+                    if FloatOperandView::from_shared(term).is_some()
+                        && let Some(input) = FloatOperandView::argument_root(term) =>
+                {
+                    let mapped = result(input);
+                    Some(if mapped == input {
+                        term.clone()
+                    } else {
+                        mapped.clone()
+                    })
+                }
+                _ => None,
+            };
+            if let Some(rebuilt) = rebuilt {
+                results.insert((term.id(), stage), rebuilt);
+                continue;
+            }
         }
         let KernelType::Program(ty) = term.ty() else {
             return None;
@@ -1388,14 +1475,6 @@ fn canonical_memory_deep_uncached(memory: &SymbolicMemory) -> SymbolicMemory {
     let mut canonical = memory.clone();
     // A stored read is an immutable value, just as its former reserved name
     // was. Resolving it here would force every slot of a compact run to expand.
-    // TODO(M5-delete): float cell canonicalization still takes a written word.
-    let scalar = |term: &OldMachineTerm| {
-        if matches!(term, OldMachineTerm::MemoryLoad(..)) {
-            term.clone()
-        } else {
-            canonicalize_atomic_loads(term)
-        }
-    };
     let map_value = |value: &ProgramValue| match value {
         ProgramValue::PointerInteger(record) => ProgramValue::PointerInteger(PointerIntegerValue {
             kind: record.kind.clone(),
@@ -1438,10 +1517,10 @@ fn canonical_memory_deep_uncached(memory: &SymbolicMemory) -> SymbolicMemory {
             ProgramValue::UInt128(canonicalize_retained_integer(term, true))
         }
         ProgramValue::Float32(term) => {
-            crate::kernel::KernelFloatType::Float32.value(scalar(term.old_form()))
+            KernelFloatType::Float32.retain(structural_root(term.root()))
         }
         ProgramValue::Float64(term) => {
-            crate::kernel::KernelFloatType::Float64.value(scalar(term.old_form()))
+            KernelFloatType::Float64.retain(structural_root(term.root()))
         }
         ProgramValue::Pointer(pointer) => ProgramValue::Pointer(
             pointer.map_addresses(canonicalize_pointer_loads, canonicalize_stored_count),
@@ -1556,10 +1635,12 @@ fn canonical_memory_deep_uncached(memory: &SymbolicMemory) -> SymbolicMemory {
             ProgramValue::UInt128(term) => {
                 ProgramValue::UInt128(canonicalize_retained_integer(term, false))
             }
-            ProgramValue::Float32(term) => crate::kernel::KernelFloatType::Float32
-                .value(canonicalize_atomic_loads(term.old_form())),
-            ProgramValue::Float64(term) => crate::kernel::KernelFloatType::Float64
-                .value(canonicalize_atomic_loads(term.old_form())),
+            ProgramValue::Float32(term) => {
+                KernelFloatType::Float32.retain(structural_root(term.root()))
+            }
+            ProgramValue::Float64(term) => {
+                KernelFloatType::Float64.retain(structural_root(term.root()))
+            }
             ProgramValue::Pointer(pointer) => ProgramValue::Pointer(
                 pointer.map_addresses(canonicalize_pointer_loads, structural_root),
             ),
@@ -9847,6 +9928,86 @@ mod canonical_numeric_run_tests {
                 assert_eq!(canonical.cells.get(&pointer), Some(run.value(index)));
             }
         }
+    }
+
+    #[test]
+    fn canonical_float_cells_keep_selected_reads_and_fold_known_inputs() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let cell = Address::new("canonical-float".into(), AddressOffset::constant(0));
+        let source = intern_memory(
+            SymbolicMemory::new()
+                .with_block("canonical-float", 8)
+                .store(
+                    cell.clone(),
+                    crate::kernel::test_terms::int32_literal_value(8),
+                ),
+        );
+        let input = crate::kernel::test_terms::read_word(
+            ProgramPoint::at(&source),
+            cell.clone(),
+            LoadKind::Int32,
+        );
+        let machine_exports = KernelTermExport::machine_export_count();
+        let float_exports = KernelTermExport::float_export_count();
+        for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
+            let selected =
+                KernelTerm::float_read(format, ProgramPoint::at(&source), cell.shared().clone());
+            let converted =
+                KernelTerm::float_convert(format, ProgramType::Int32, input.clone()).unwrap();
+            let branch = |value: &KernelTerm| {
+                let guard =
+                    KernelTerm::float_classify(format, FloatClassification::Finite, value.clone())
+                        .unwrap();
+                KernelTerm::conditional_raw(
+                    KernelType::Program(format.program_type()),
+                    [guard, value.clone(), selected.clone()],
+                )
+            };
+            let root = branch(&converted);
+            let memory = SymbolicMemory::new()
+                .with_block("canonical-float", 8)
+                .store(cell.clone(), format.retain(root.clone()));
+            let canonical = canonical_memory_deep(&memory);
+            let stored = canonical.cells.get(&cell).unwrap();
+            let literal = format.literal_from_bits(match format {
+                KernelFloatType::Float32 => u64::from(8f32.to_bits()),
+                KernelFloatType::Float64 => 8f64.to_bits(),
+            });
+            assert_eq!(
+                FloatOperandView::from_value(&stored)
+                    .unwrap()
+                    .retained_operand(),
+                branch(&literal)
+            );
+            let opaque = |arg| {
+                KernelTerm::opaque_float_call(
+                    format,
+                    "opaque".into(),
+                    vec![WrittenWordSlot::rewritten_argument(arg).unwrap()],
+                )
+            };
+            let call = opaque(input.clone());
+            // A newly built opaque call owns a distinct set of exact slots.
+            // Check the selected argument, then require a second pass to keep it.
+            let folded = structural_root(&call);
+            let (name, [argument]) = folded.node().written_word_slots().unwrap() else {
+                panic!("one retained call argument")
+            };
+            assert_eq!(name, "opaque");
+            assert!(matches!(
+                argument.written_leaf(),
+                Some(crate::kernel::WrittenMachineLeaf::Literal(
+                    MachineIntegerType::Int32,
+                    8
+                ))
+            ));
+            assert_eq!(structural_root(&folded), folded);
+            for term in [&input, &converted, &selected, &root, &call, &folded] {
+                assert!(!term.has_cached_machine_leaf(), "{term:?}");
+            }
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), machine_exports);
+        assert_eq!(KernelTermExport::float_export_count(), float_exports);
     }
 
     #[test]

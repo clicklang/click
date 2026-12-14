@@ -27,6 +27,7 @@ Metric: `git grep -c OldMachineTerm <revision> -- src`, summed.
 | 2026-12-13 16:26 UTC (`3a8b47f934`) | 8,722 | 478 |
 | 2026-12-14 after #7030 (`20dbe1d5f6`) | 8,442 | 460 |
 | 2026-12-14, #7043 (`dddba3dcde`) | 7,994 | 457 |
+| 2026-12-14, #7045 (`4be3b187e8`) | 7,887 | 457 |
 
 Other counters on `3a8b47f934`: 313 `TODO(M5-delete)` markers;
 `collect_bitvector_carriers` 36 references; `TermRewrite::bits` at
@@ -139,11 +140,14 @@ was planned against them.
   `rootless_integer_conversions_rewrite_from_their_producer_roots` tends to
   reappear in merges; keep it deleted.
 
-## Milestone 2: delete the `TermRewrite` old engine
+## Milestone 2: delete the `TermRewrite` old engine (done)
 
 #7043 deleted `TermRewrite::bits(&OldMachineTerm) -> OldMachineTerm` and
-`collect_bitvector_carriers`. The remaining written match input and scalar
-constructors are listed in step 7.
+`collect_bitvector_carriers`. The required gate and deterministic
+scaling tests passed. A local fact-stability run after the deletion
+checked 920,077 lowerings and reads in 7,057 proof containers with zero
+failures. This run covered the walker deletion. The final audit below
+still requires all checks on one merged deletion commit.
 
 ### Step 1: shared IntegerToMachine operands (done)
 
@@ -252,8 +256,10 @@ now stay on the typed walk. A bound variable is renamed before a free
 substitution, and a replacement must match the use's sort and width.
 Keep `typed_float_replacement_requires_a_matching_use` and
 `rewritten_float_literals_keep_the_supplied_carrier_and_bits`.
-The raw `ImportedScalar` case for unrecognized floating signatures
-still calls `bits`. Preserve exact refusal of those inputs when removing it.
+An opaque `ImportedScalar` retains its argument slots. Rebuild a changed
+slot in its original position. A new exact input has its own identity even
+if the call and arguments have the same syntax. A second structural pass
+over unchanged slots must keep the selected input.
 
 ### Step 6: pointer element counts are roots
 
@@ -310,25 +316,27 @@ calls to the old walker. #7043 removed the walker, carrier collector,
 written test adapters and differential sweeps. The fixed cases check
 capture, stride, arithmetic, exact keys and call locality.
 
-Two boundaries remain.
+#7044 moved scalar results and Boolean arguments to their producers.
+#7045 removed `ProgramValue::from_written_bool` and
+`KernelTermImport::boolean_word_match`. A raw Boolean byte such as 2
+keeps its bits through substitution. A logical cast observes truth.
+Only raw program substitution may replace a whole floating-point operand
+with a compound bit pattern.
 
-1. An exported scalar match can still produce
-   `OldMachineTerm::AlgebraicMatch`. On capture,
-   `substitute_written_machine_match` opens its selected operand as an
-   unsized argument. It reserves guard and arm names, renames the capturing
-   declarations and then substitutes the read or variable. Keep the
-   separate Integer reservation policy. Delete this entry, the old match
-   variant, `AlgebraicBitvectorMatchArm` and the arm import together once
-   the last exporter is gone.
-2. Boolean arguments now keep byte variables, casts and selected call
-   producers separately. Remove `ProgramValue::from_written_bool` and
-   `KernelTermImport::boolean_word_match` after moving substitution and
-   pointer rewrites onto these operands. Remove `KernelFloatType::value`
-   once its callers construct typed reads, calls and operations directly.
+Floating reads, calls, structural memory canonicalization and pointer
+rewrites now use the selected roots. `KernelFloatType::value` and
+`RetainedFloat::from_written_word` are gone. Keep
+`canonical_float_cells_keep_selected_reads_and_fold_known_inputs` and
+`float_pointer_rewrites_keep_the_selected_point_and_scope`.
 
-M2 acceptance: `git grep -n 'fn bits(' -- src/kernel/proof/term_rewrite.rs`
-and `git grep -c collect_bitvector_carriers -- src` are empty, and the gate,
-scaling tests and fact-stability audit pass.
+One exporter boundary remains. An exported scalar match can still produce
+`OldMachineTerm::AlgebraicMatch`. On capture,
+`substitute_written_machine_match` opens its selected operand as an
+unsized argument. It reserves guard and arm names, renames the capturing
+declarations and then substitutes the read or variable. Keep the separate
+Integer reservation policy. Delete this entry, the old match variant,
+`AlgebraicBitvectorMatchArm` and the arm import together once the last
+exporter is gone.
 
 ## Remaining work by area
 

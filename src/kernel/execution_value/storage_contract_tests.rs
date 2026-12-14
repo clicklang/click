@@ -216,6 +216,7 @@ fn float_storage_keys_keep_the_selected_conditional_read() {
                 let KernelTermNode::FloatRead(read) = arguments[1].node() else {
                     panic!("the branch's selected read");
                 };
+                assert!(!arguments[1].has_cached_machine_leaf());
                 let (read_point, address) = read.parts();
                 assert_eq!(
                     arguments[1].float_read_parts().unwrap().2,
