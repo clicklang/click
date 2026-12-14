@@ -169,12 +169,6 @@ impl WrittenMachineRead {
         ))
     }
 
-    pub(in crate::kernel) fn matches_word(&self, word: &OldMachineTerm) -> bool {
-        let (load, kind) = self.borrowed_identity();
-        matches!(word, OldMachineTerm::MemoryLoad(_, cell, actual)
-            if cell.load() == load && *actual == kind)
-    }
-
     pub(crate) fn into_word(self) -> OldMachineTerm {
         OldMachineTerm::MemoryLoad(self.point, self.cell, self.kind)
     }

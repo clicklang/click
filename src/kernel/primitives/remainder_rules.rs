@@ -3,8 +3,10 @@
 //! checked at their full width.
 use super::{OldMachineTerm as B, StoredConditionTerm};
 use crate::kernel::MachineBinaryOp;
+#[cfg(test)]
 use crate::kernel::binary_term;
 use crate::kernel::{CompareRelation, MachineIntegerType};
+#[cfg(test)]
 use crate::kernel::{MachineCastSpelling, cast_term};
 
 impl crate::kernel::BooleanOperandView<'_> {
@@ -141,6 +143,8 @@ fn signed_division_guard_operand(
     }
 }
 
+// TODO(M5-delete): replace the last two written guard expectations.
+#[cfg(test)]
 impl B {
     pub(crate) fn guarded_remainder_rewrite(
         &self,
