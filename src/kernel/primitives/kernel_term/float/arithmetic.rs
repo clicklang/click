@@ -316,22 +316,49 @@ impl<'a> FloatOperandView<'a> {
         self.leaf_constant_bits()
     }
 
-    fn leaf_constant_bits(self) -> Option<u64> {
-        crate::instrumentation::record_deterministic_work(1);
-        let format = self.format();
-        if let Some((carrier, bits)) = self.literal() {
-            return format.carrier_bits(carrier, bits);
-        }
-        if matches!(self, Self::Shared(root) if matches!(root.node(),
-            KernelTermNode::Variable(_) | KernelTermNode::FloatRead(_)
-            | KernelTermNode::FloatCall(_) | KernelTermNode::FloatConvert { .. }))
-        {
-            return None;
-        }
-        let native = self.old_form()?;
-        match format {
-            KernelFloatType::Float32 => native.float32_as_const().map(u64::from),
-            KernelFloatType::Float64 => native.float64_as_const(),
+    fn leaf_constant_bits(mut self) -> Option<u64> {
+        // Follow only the selected producer. In particular, a call argument
+        // can contain a shared If or arithmetic DAG without a written word.
+        loop {
+            crate::instrumentation::record_deterministic_work(1);
+            match self {
+                Self::Shared(root) => match root.node() {
+                    KernelTermNode::FloatLiteral { .. } => return self.literal_bits(),
+                    KernelTermNode::ImportedScalar(input) => {
+                        self = Self::Native(self.format(), input.value())
+                    }
+                    KernelTermNode::CallArgument(_) | KernelTermNode::ObservedArgument(_) => {
+                        self = Self::Shared(Self::argument_root(root)?);
+                    }
+                    KernelTermNode::FloatNegate { .. }
+                    | KernelTermNode::FloatBinary { .. }
+                    | KernelTermNode::If { .. } => return Self::selected_bits(root),
+                    _ => return None,
+                },
+                Self::Native(
+                    format,
+                    OldMachineTerm::If {
+                        condition,
+                        then_term,
+                        else_term,
+                    },
+                ) => {
+                    self = Self::Native(
+                        format,
+                        if condition.producer_view().constant()? {
+                            then_term
+                        } else {
+                            else_term
+                        },
+                    );
+                }
+                Self::Native(format, OldMachineTerm::FloatArithmetic(op))
+                    if op.format() == format =>
+                {
+                    return Self::selected_bits(&op.root());
+                }
+                Self::Native(..) => return self.literal_bits(),
+            }
         }
     }
 
@@ -344,15 +371,10 @@ impl<'a> FloatOperandView<'a> {
         if self.negate().is_none() && self.binary().is_none() {
             return None;
         }
-        let imported;
-        let root = match self {
-            Self::Shared(root) => root,
-            Self::Native(format, term) => {
-                imported = KernelTermImport::default().float(format, term);
-                &imported
-            }
-        };
-        Self::selected_bits(root)
+        match self {
+            Self::Shared(root) => Self::selected_bits(root),
+            Self::Native(..) => self.leaf_constant_bits(),
+        }
     }
 
     /// Evaluate only the selected arm, on the same worklist as arithmetic.
@@ -709,32 +731,33 @@ mod tests {
     fn float_arithmetic_preserves_width_order_bits_and_raw_structure() {
         let _session = crate::kernel::VerificationSession::enter();
         for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
-            let variable = OldMachineTerm::var(Variable(999930));
-            let literal = match format {
-                KernelFloatType::Float32 => OldMachineTerm::constant(0xffc01234),
-                KernelFloatType::Float64 => OldMachineTerm::uint64_constant(0xfff8000000001234),
+            let variable =
+                KernelTerm::variable(KernelType::Program(format.program_type()), Variable(999930));
+            let bits = match format {
+                KernelFloatType::Float32 => 0xffc01234,
+                KernelFloatType::Float64 => 0xfff8000000001234,
             };
+            let literal = format.literal_from_bits(bits);
             for operator in [
                 FloatBinaryOperator::Add,
                 FloatBinaryOperator::Subtract,
                 FloatBinaryOperator::Multiply,
                 FloatBinaryOperator::Divide,
             ] {
-                let raw = format.written_binary(operator, [&variable, &literal]);
-                let source = format.written_negate(&raw);
-                let root = KernelTermImport::default().float(format, &source);
+                let raw =
+                    KernelTerm::float_binary(format, operator, [variable.clone(), literal.clone()])
+                        .unwrap();
+                let root = KernelTerm::float_negate(format, raw).unwrap();
                 let view = FloatOperandView::from_shared(&root).unwrap();
                 let binary = view.negate().unwrap();
                 let (actual, arguments) = binary.binary().unwrap();
                 assert_eq!(actual, operator);
                 assert_eq!(arguments[0].variable(), Some(Variable(999930)));
-                assert_eq!(
-                    arguments[1].literal(),
-                    FloatOperandView::Native(format, &literal).literal()
-                );
-                assert!(view.old_form().is_none());
+                assert_eq!(arguments[1].literal_bits(), Some(bits));
+                assert_eq!(arguments[1].retained_operand(), literal);
                 assert!(root.0.machine_leaf.0.get().is_none());
-                assert_eq!(KernelTermExport::float_machine(&root).unwrap(), source);
+                let source = KernelTermExport::float_machine(&root).unwrap();
+                assert_eq!(KernelTermImport::default().float(format, &source), root);
                 assert!(
                     root.0.machine_leaf.0.get().is_none(),
                     "explicit output must not cache every boxed prefix"

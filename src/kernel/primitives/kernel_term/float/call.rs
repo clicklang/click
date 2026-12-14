@@ -96,16 +96,16 @@ mod tests {
     fn float_calls_preserve_exact_argument_carriers_and_nested_structure() {
         let _session = crate::kernel::VerificationSession::enter();
         for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
-            let integer = OldMachineTerm::add(
-                OldMachineTerm::var(Variable(1008200)),
-                OldMachineTerm::constant(1),
-            );
+            use crate::kernel::test_terms::{
+                int32_add, int32_literal, int32_value, int32_variable,
+            };
+            let integer = int32_add(int32_variable(1008200), int32_literal(1));
             let arguments = [
-                PureFunctionArgument::Value(crate::kernel::int32(integer.clone())),
-                PureFunctionArgument::SharedMachine(SharedMachineIntegerTerm::intern(
-                    MachineIntegerType::Int32,
-                    integer,
-                )),
+                PureFunctionArgument::Value(int32_value(integer.clone())),
+                PureFunctionArgument::SharedMachine(
+                    SharedMachineIntegerTerm::from_shared(MachineIntegerType::Int32, integer)
+                        .unwrap(),
+                ),
             ];
             let roots = arguments.map(|argument| {
                 let seed = KernelTerm::float_call(
