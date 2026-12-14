@@ -2239,42 +2239,13 @@ impl<'a> ResourceReadCollector<'a> {
         resource: &ResourceSubject,
         reads: &mut Vec<ResourceFactRead>,
     ) -> Result<(), ClickError> {
-        match resource {
-            ResourceSubject::At { resource, .. } => self.subject(resource, reads),
-            ResourceSubject::Emp => Ok(()),
-            ResourceSubject::Star(left, right) => {
-                self.subject(left, reads)?;
-                self.subject(right, reads)
-            }
-            ResourceSubject::Footprint(_)
-            | ResourceSubject::ParameterObject { .. }
-            | ResourceSubject::Parameter { .. }
-            | ResourceSubject::Shadowed { .. }
-            | ResourceSubject::Instance { .. }
-            | ResourceSubject::Captured { .. } => Ok(()),
-            ResourceSubject::Memory(segment) => {
+        try_for_each_resource_input(resource, &mut |input| match input {
+            ResourceInput::Expression(argument) => self.expression(argument, reads),
+            ResourceInput::Segment(segment) => {
                 collect_resource_fact_reads_from_contract_segment(segment, reads);
                 Ok(())
             }
-            ResourceSubject::SavedMemory { base, start, end } => {
-                for argument in [base, start].into_iter().chain(end.iter()) {
-                    self.expression(argument, reads)?;
-                }
-                Ok(())
-            }
-            ResourceSubject::Declared { arguments, .. } => {
-                for argument in arguments {
-                    self.expression(argument, reads)?;
-                }
-                Ok(())
-            }
-            ResourceSubject::Authority(protected) => {
-                for argument in crate::surface::authority_subject_arguments(protected) {
-                    self.expression(argument, reads)?;
-                }
-                Ok(())
-            }
-        }
+        })
     }
 
     fn expression(
