@@ -56,9 +56,8 @@ trait VariableSubstitution {
     }
     fn program_value(&self, value: &ProgramValue) -> ProgramValue;
     fn expression_value(&self, value: &ExecutionValue) -> ExecutionValue;
-    /// Native program-value storage applies its existing typed literal
-    /// constructor after substitution. Keep that carrier without exporting a
-    /// common expression; only an atomic literal crosses this boundary.
+    /// Reinterpret a substituted 32-bit literal at its stored carrier when
+    /// it fits. A literal contains no other substitution sites.
     fn stored_program_value(&self, value: &ExecutionValue) -> ExecutionValue {
         let rewritten = self.expression_value(value);
         if let Some(root) = rewritten.shared()
@@ -96,15 +95,6 @@ trait VariableSubstitution {
                     }
                     _ => {}
                 }
-            }
-            let Some(raw) = literal.value_at(format) else {
-                return rewritten;
-            };
-            let normalized = self.program_value(&raw);
-            if normalized != raw {
-                return KernelTermImport::default()
-                    .argument(&PureFunctionArgument::Value(normalized))
-                    .into();
             }
         }
         rewritten

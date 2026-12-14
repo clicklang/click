@@ -619,25 +619,22 @@ impl MachineIntegerType {
     }
 
     pub(crate) fn constant_value(self, value: MachineIntegerConstant) -> Option<ProgramValue> {
-        if self == Self::UInt64 && self.format() == value.format() {
-            return Some(ProgramValue::uint64_literal(value.bits() as u64));
+        if self.format() != value.format() {
+            return None;
         }
-        if self.format() == value.format() {
-            match self {
-                Self::Int128 => {
-                    return Some(ProgramValue::Int128(
-                        crate::kernel::RetainedInt128::literal(value.bits()),
-                    ));
-                }
-                Self::UInt128 => {
-                    return Some(ProgramValue::UInt128(
-                        crate::kernel::RetainedUInt128::literal(value.bits()),
-                    ));
-                }
-                _ => {}
-            }
-        }
-        self.value_from_term(self.constant_term(value)?)
+        let bits = value.bits();
+        Some(match self {
+            Self::Int8 => ProgramValue::Int8(crate::kernel::RetainedInt8::literal(bits)),
+            Self::UInt8 => ProgramValue::UInt8(crate::kernel::RetainedUInt8::literal(bits)),
+            Self::Int16 => ProgramValue::Int16(crate::kernel::RetainedInt16::literal(bits)),
+            Self::UInt16 => ProgramValue::UInt16(crate::kernel::RetainedUInt16::literal(bits)),
+            Self::Int32 => ProgramValue::int32_literal(bits as u32),
+            Self::UInt32 => ProgramValue::UInt32(crate::kernel::RetainedUInt32::literal(bits)),
+            Self::Int64 => ProgramValue::int64_literal(bits as i64),
+            Self::UInt64 => ProgramValue::uint64_literal(bits as u64),
+            Self::Int128 => ProgramValue::Int128(crate::kernel::RetainedInt128::literal(bits)),
+            Self::UInt128 => ProgramValue::UInt128(crate::kernel::RetainedUInt128::literal(bits)),
+        })
     }
 
     /// Apply the scalar root-format conventions before admitting the word.

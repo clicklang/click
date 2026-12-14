@@ -960,11 +960,6 @@ impl KernelMachineLiteral {
         }
     }
 
-    /// An atomic literal output, preserving its written carrier exactly.
-    pub(crate) fn value_at(&self, format: MachineIntegerType) -> Option<ProgramValue> {
-        wrap_exact(format, self.old_term())
-    }
-
     pub(crate) fn old_term(&self) -> OldMachineTerm {
         let (format, bits) = self.written_bits();
         OldMachineTerm::literal_word(format, bits)
@@ -1403,20 +1398,7 @@ impl KernelTermImport {
             Old::PureFunctionApplication { name, arguments } => {
                 return self.machine_word_call(result, name, arguments);
             }
-            Old::ClickFunctionApplication {
-                name,
-                arguments,
-                declared,
-            } => {
-                return Some(Self::click_call_root(
-                    result,
-                    &SharedPureApplication::intern_carried(
-                        name.clone(),
-                        arguments.clone(),
-                        declared.clone(),
-                    ),
-                ));
-            }
+            Old::ClickFunctionApplication { .. } => return Some(self.retained_word(result, term)),
             Old::AlgebraicMatch { .. } => {
                 return Some(KernelMatch::import_machine(self, result, term)?.into_term());
             }
@@ -1507,6 +1489,30 @@ impl KernelTermImport {
             KernelType::Program(result.program_type()),
             node,
         ))
+    }
+
+    /// Retained observations keep the original argument envelope, including
+    /// boxed machine inputs. A general import may instead use shared children
+    /// for those arguments, which cannot reproduce their selected payload.
+    pub(super) fn retained_word(
+        &mut self,
+        format: MachineIntegerType,
+        term: &OldMachineTerm,
+    ) -> KernelTerm {
+        if let OldMachineTerm::ClickFunctionApplication {
+            name,
+            arguments,
+            declared,
+        } = term
+        {
+            let application = SharedPureApplication::intern_carried(
+                name.clone(),
+                arguments.clone(),
+                declared.clone(),
+            );
+            return Self::click_call_root(format, &application);
+        }
+        self.machine(format, term)
     }
 
     /// Construct a common machine call root. Numeric children retain their

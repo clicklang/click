@@ -326,6 +326,34 @@ mod tests {
     }
 
     #[test]
+    fn a_written_operator_keeps_the_selected_read_beside_its_declaration() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let pointer = Address::symbolic(Variable(1_024_929));
+        let point = ProgramPoint::starting_at(&SymbolicMemory::new()).for_exact_read();
+        let name =
+            crate::kernel::eval::load_variable_for_exact_cell(&point, &pointer, LoadKind::Int32, 4);
+        let read =
+            KernelTerm::scalar_read_descriptor(format, &point, &pointer, LoadKind::Int32).unwrap();
+        let exports = KernelTermExport::machine_export_count();
+        let word = OldMachineTerm::written_binary(
+            format,
+            MachineBinaryOp::Subtract,
+            OldMachineTerm::read_named(point, Box::new(pointer), LoadKind::Int32),
+            OldMachineTerm::var(name),
+        );
+        let exact = KernelTermImport::for_exact_field_inputs().machine(format, &word);
+        assert_eq!(exact.children()[0], read);
+        assert!(matches!(exact.children()[1].node(), KernelTermNode::Variable(id) if *id == name));
+        let numeric = KernelTermImport::default().machine(format, &word);
+        assert_eq!(numeric.children()[0], read);
+        let selected = crate::kernel::eval::registered_scalar_read_term(&name, format).unwrap();
+        assert_eq!(numeric.children()[1], selected);
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(!read.has_cached_machine_leaf());
+    }
+
+    #[test]
     fn written_shift_projects_only_the_selected_operand_at_its_original_width() {
         let _session = crate::kernel::VerificationSession::enter();
         for (format, count_format) in [

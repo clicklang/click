@@ -3105,9 +3105,12 @@ mod owned_integer_tests {
     }
 }
 
-/// The root of a stored machine word, chosen by the word's kind alone. Each
-/// kind has one importer; none is tried before another.
-fn machine_word_root(carrier: MachineIntegerType, word: OldMachineTerm) -> KernelTerm {
+/// A stored word or a written operator input keeps its producer. A
+/// declaration stays a name even when it also names a registered load.
+pub(in crate::kernel) fn machine_word_root(
+    carrier: MachineIntegerType,
+    word: OldMachineTerm,
+) -> KernelTerm {
     let root = match word {
         OldMachineTerm::RetainedLiteral(leaf) | OldMachineTerm::SharedLeaf(leaf) => {
             leaf.root().clone()
@@ -3184,11 +3187,17 @@ fn machine_word_root(carrier: MachineIntegerType, word: OldMachineTerm) -> Kerne
         OldMachineTerm::BoolCast { to, value } => {
             KernelTerm::bool_cast(to, value.kernel_operand()).expect("Bool operand")
         }
-        ref call @ OldMachineTerm::PureFunctionApplication { ref name, .. }
-            if crate::kernel::primitives::float_conversion::numeric_float_conversion_types(
+        ref call @ OldMachineTerm::PureFunctionApplication {
+            ref name,
+            ref arguments,
+        } if arguments.len() == 1
+            && crate::kernel::primitives::float_conversion::numeric_float_conversion_types(
                 name,
             )
-            .is_some() =>
+            .is_some_and(|(source, destination)| {
+                KernelFloatType::from_program_type(source).is_some()
+                    && MachineIntegerType::from_program_type(destination).is_some()
+            }) =>
         {
             KernelTermImport::default()
                 .float_to_machine(carrier, call)

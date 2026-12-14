@@ -2474,11 +2474,6 @@ impl KernelTerm {
         format: MachineIntegerType,
         operand: MachineOperandView<'_>,
     ) -> Self {
-        if let MachineOperandView::Old(value) = operand
-            && let Some(root) = import.float_to_machine(format, value)
-        {
-            return root;
-        }
         match operand {
             MachineOperandView::Shared(root) => root.with_machine_observation_type(format),
             MachineOperandView::Old(OldMachineTerm::RetainedBinary {
@@ -2534,22 +2529,17 @@ impl KernelTerm {
                     ),
                 ],
             ),
-            MachineOperandView::Old(value) => import
-                .machine_arithmetic(format, value)
-                .unwrap_or_else(|| Self::written_machine_operand(format, value)),
+            MachineOperandView::Old(value) => import.retained_word(format, value),
         }
     }
 
-    /// Import one explicit native operand without splitting an opaque
-    /// composite. Its native observation identity must survive when a checker
-    /// puts it beside a shared operand in a new operation.
+    /// Import a complete operand for a numeric observation. Partial
+    /// arithmetic admission is a checker predicate, not a choice of syntax.
     pub(crate) fn retained_native_machine_operand(
         format: MachineIntegerType,
         value: &OldMachineTerm,
     ) -> Self {
-        KernelTermImport::default()
-            .machine_arithmetic(format, value)
-            .unwrap_or_else(|| Self::written_machine_operand(format, value))
+        KernelTermImport::default().retained_word(format, value)
     }
 
     /// Preserve the exact native operand for an output that must reproduce

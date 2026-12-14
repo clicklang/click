@@ -238,24 +238,73 @@ impl KernelTermImport {
                 {
                     node.with_machine_observation_type(result)
                 }
-                // An exact field already owns the typed producer. Exporting
-                // and importing it can replace a selected read's declaration.
-                // Numeric import still resolves names nested inside these nodes.
-                KernelTermNode::MachineCast { .. }
+                // A held read, a Click call's argument envelope and a guard
+                // keep their own selection. Only names inside the machine
+                // arithmetic itself can resolve to loads during this import.
+                KernelTermNode::MemoryLoad { .. }
                 | KernelTermNode::BoolCast { .. }
-                | KernelTermNode::IntegerToMachine { .. }
+                | KernelTermNode::ApplicationCount(_)
+                | KernelTermNode::Call { .. } => node.with_machine_observation_type(result),
+                KernelTermNode::IntegerToMachine { operand, .. } => {
+                    if mode == WrittenOperatorImport::Arithmetic
+                        && operand.has_opaque_observation_boundary()
+                    {
+                        return None;
+                    }
+                    node.with_machine_observation_type(result)
+                }
+                KernelTermNode::MachineCast { .. }
                 | KernelTermNode::FloatConvert { .. }
                 | KernelTermNode::If { .. }
                 | KernelTermNode::Match(_)
                 | KernelTermNode::Fold(_)
-                | KernelTermNode::Call { .. }
                 | KernelTermNode::MachineWordCall { .. }
-                | KernelTermNode::ApplicationCount(_)
                 | KernelTermNode::IntegerAddress { .. }
-                | KernelTermNode::MemoryLoad { .. }
                     if mode == WrittenOperatorImport::Machine && self.exact_field_inputs =>
                 {
                     node.with_machine_observation_type(result)
+                }
+                KernelTermNode::MachineCast {
+                    encoding,
+                    source,
+                    destination,
+                    operand,
+                } => {
+                    if !ready {
+                        stack.push((node, result, true));
+                        stack.push((operand, *source, false));
+                        continue;
+                    }
+                    let child = &memo[&(operand.id(), *source)];
+                    if child == operand {
+                        node.with_machine_observation_type(result)
+                    } else {
+                        KernelTerm::machine_cast_shared(
+                            *encoding,
+                            *source,
+                            *destination,
+                            child.clone(),
+                        )
+                        .with_machine_observation_type(result)
+                    }
+                }
+                KernelTermNode::If {
+                    arguments: [guard, yes, no],
+                } => {
+                    if !ready {
+                        stack.push((node, result, true));
+                        stack.push((no, result, false));
+                        stack.push((yes, result, false));
+                        continue;
+                    }
+                    KernelTerm::machine_if_shared(
+                        result,
+                        [
+                            guard.clone(),
+                            memo[&(yes.id(), result)].clone(),
+                            memo[&(no.id(), result)].clone(),
+                        ],
+                    )
                 }
                 // Arithmetic import refuses an address observation; refuse
                 // it here without exporting the node to find that out.

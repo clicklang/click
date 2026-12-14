@@ -2351,6 +2351,11 @@ pub(super) fn written_binder_name_is_free(
         && !folds::written_name_in_scope(name)
 }
 
+fn raise_literal_at(root: &KernelTerm, format: MachineIntegerType) -> SyntaxTerm {
+    let value = crate::kernel::ExecutionValue::Shared(root.with_machine_observation_type(format));
+    SyntaxTerm::ProgramExpression(ProgramExpression::value(value))
+}
+
 fn raise_written_word(
     operand: MachineOperandView<'_>,
     parameter_binding: ParameterBinding<'_>,
@@ -2365,9 +2370,7 @@ fn raise_written_word(
                 && let (format, _) = literal.written_bits()
                 && root.ty() != &crate::kernel::KernelType::Program(format.program_type())
             {
-                return Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
-                    literal.value_at(format)?,
-                )));
+                return Some(raise_literal_at(root, format));
             }
             raise_kernel_term(root, parameter_binding, state, bound_variables)
         }
@@ -7565,9 +7568,13 @@ fn raise_conditional(
             && let Some(format) = sibling_format
             && term.ty() != &KernelType::Program(format.program_type())
         {
-            return Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
-                literal.value_at(format)?,
-            )));
+            // Exact 64-bit storage refuses a wider literal, even if the
+            // low bits would fit the sibling's format.
+            let (written, _) = literal.written_bits();
+            if format.format().bits() == 64 && written.format().bits() > 64 {
+                return None;
+            }
+            return Some(raise_literal_at(term, format));
         }
         // An arm of a sign-agnostic 64-bit equality operand is spelled
         // at its own type, as the conditional was written; so is a
@@ -8394,10 +8401,9 @@ fn raise_kernel_term_dispatch(
                 | MachineIntegerType::Int64
                 | MachineIntegerType::UInt64),
                 _,
-            ) = literal.written_bits()
-                && let Some(value) = literal.value_at(written) =>
+            ) = literal.written_bits() =>
         {
-            SyntaxTerm::ProgramExpression(ProgramExpression::value(value))
+            raise_literal_at(term, written)
         }
         Node::FloatLiteral { .. } | Node::MachineLiteral(_) => SyntaxTerm::ProgramExpression(
             ProgramExpression::value(crate::kernel::ExecutionValue::Shared(term.clone())),

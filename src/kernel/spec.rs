@@ -11840,29 +11840,13 @@ pub(super) fn program_value_comparison_proposition(
         // 128-bit value takes that value's format, by C's conversion, as it
         // does against a 64-bit value: `0 < v` is `0i128 < v`.
         let wide_literal = |value: &ProgramValue, other: &ProgramValue| -> Option<ProgramValue> {
-            let ProgramValue::Int32(word) = value else {
-                return None;
+            let target = match other {
+                ProgramValue::Int128(_) => MachineIntegerType::Int128,
+                ProgramValue::UInt128(_) => MachineIntegerType::UInt128,
+                _ => return None,
             };
-            let word = word.export_written_word()?;
-            word.as_const()?;
-            let convert = |ty| {
-                crate::kernel::machine_integer::conversion::convert_term(
-                    MachineIntegerType::Int32,
-                    ty,
-                    word.clone(),
-                )
-            };
-            match other {
-                ProgramValue::Int128(_) => crate::kernel::wrap_exact_machine_value(
-                    MachineIntegerType::Int128,
-                    convert(MachineIntegerType::Int128),
-                ),
-                ProgramValue::UInt128(_) => crate::kernel::wrap_exact_machine_value(
-                    MachineIntegerType::UInt128,
-                    convert(MachineIntegerType::UInt128),
-                ),
-                _ => None,
-            }
+            let literal = MachineIntegerType::Int32.constant_from_value(value)?;
+            target.constant_value(literal.convert_modulo(target.format()))
         };
         let (left, right) = match (wide_literal(left, right), wide_literal(right, left)) {
             (Some(literal), _) => (literal, right.clone()),

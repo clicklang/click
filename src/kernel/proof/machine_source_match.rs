@@ -92,6 +92,13 @@ impl<'a> MachineSourceMatcher<'a> {
         }
     }
 
+    /// Operator children already have both observation types. Match
+    /// those roots directly, without reinterpreting either child.
+    pub(super) fn same_roots(source: &'a KernelTerm, other: &KernelTerm) -> Option<bool> {
+        let mut matcher = Self::new(MachineOperandView::Shared(source));
+        Some(matcher.key(source)? == matcher.key(other)?)
+    }
+
     pub(in crate::kernel) fn matches(
         &mut self,
         format: MachineIntegerType,

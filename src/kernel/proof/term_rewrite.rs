@@ -764,13 +764,7 @@ fn replace_program_declaration_variable(value: &mut ProgramValue, variable: Vari
             operand.written_leaf(),
             Some(WrittenMachineLeaf::Variable(_))
         ) {
-            *value = match operand {
-                MachineOperandView::Old(_) => {
-                    crate::kernel::wrap_exact_machine_value(format, OldMachineTerm::var(variable))
-                        .expect("written declaration")
-                }
-                MachineOperandView::Shared(_) => format.symbolic_value(variable),
-            };
+            *value = format.symbolic_value(variable);
         }
         return;
     }
@@ -9709,6 +9703,22 @@ impl<'a> TermRewrite<'a> {
         true
     }
 
+    /// Both children of a retained operator are already typed. Compare
+    /// their exact source shapes, including the application identity of
+    /// boxed and shared arguments, without requesting either written word.
+    fn matches_operator_child(&mut self, child: &KernelTerm, source: &KernelTerm) -> bool {
+        if child == source {
+            return true;
+        }
+        let Some(matches) =
+            super::machine_source_match::MachineSourceMatcher::same_roots(source, child)
+        else {
+            self.integer_work_exhausted = true;
+            return false;
+        };
+        matches
+    }
+
     /// Match a retained source against an explicit native output carrier.
     /// Visit only the selected syntax; no source is exported for inspection.
     fn matches_machine_source(&mut self, native: &OldMachineTerm, root: &KernelTerm) -> bool {
@@ -9955,8 +9965,11 @@ impl<'a> TermRewrite<'a> {
                     if format != ty || operator != op {
                         return false;
                     }
-                    pending.push((right.written(), &arguments[1]));
-                    pending.push((left.written(), &arguments[0]));
+                    if !self.matches_operator_child(left.root(), &arguments[0])
+                        || !self.matches_operator_child(right.root(), &arguments[1])
+                    {
+                        return false;
+                    }
                 }
                 KernelTermNode::MachineUnary {
                     format,
@@ -9966,11 +9979,13 @@ impl<'a> TermRewrite<'a> {
                     let OldMachineTerm::RetainedUnary(unary) = native else {
                         return false;
                     };
-                    let (ty, op, _) = unary.parts();
-                    if *format != ty || *operator != op {
+                    let (ty, op, child) = unary.parts();
+                    if *format != ty
+                        || *operator != op
+                        || !self.matches_operator_child(child, operand)
+                    {
                         return false;
                     }
-                    pending.push((unary.written_child(), operand));
                 }
                 KernelTermNode::MachineCast {
                     encoding,
