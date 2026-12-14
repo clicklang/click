@@ -1205,14 +1205,7 @@ pub(in crate::kernel) fn wrap_root(
             MachineIntegerType::Int64 | MachineIntegerType::UInt64
         );
         if wide || root.selected_read_load().is_none() {
-            let read = match root.held_machine_read() {
-                Some(read) => read,
-                None => {
-                    let (point, address, kind) = root.written_read_descriptor()?;
-                    WrittenMachineRead::exported(point.clone(), Box::new(address), kind)
-                }
-            };
-            return wrap_read(format, read);
+            return wrap_read(format, root.read_for_output()?);
         }
     }
     Some(match format {

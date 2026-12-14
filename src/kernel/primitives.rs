@@ -2690,7 +2690,7 @@ impl Pointer {
         );
         let count = read.producer(MachineIntegerType::UInt64);
         Self::new(data, element.thin_pointer_type())
-            .with_element_count(MachineOperandView::Shared(&count))
+            .with_element_count(count)
             .with_type(slice_type)
     }
 
@@ -2938,7 +2938,7 @@ impl Pointer {
     ) -> Option<Self> {
         let result = self.try_map_address_fields(map)?;
         Some(match self.element_count() {
-            Some(source) => result.with_replaced_typed_count(count(source)?),
+            Some(source) => result.with_replaced_element_count(count(source)?),
             None => result,
         })
     }
@@ -2953,7 +2953,7 @@ impl Pointer {
         if &mapped == source {
             return self;
         }
-        self.with_replaced_typed_count(mapped)
+        self.with_replaced_element_count(mapped)
     }
 
     /// Wide pointer metadata as the selected machine operand, retaining an application's arguments.

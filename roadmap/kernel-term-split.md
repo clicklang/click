@@ -239,7 +239,7 @@ literal carriers and selected argument producers.
 
 ### Step 6: pointer element counts are roots
 
-Wide pointers store the element count as a `KernelTerm`. The address
+#6998 stores the count on a wide pointer as a `KernelTerm`. The address
 and the count are separate children. `Pointer::element_count` borrows the
 root, including for a pure application. Mapping, binder substitution,
 canonicalization, framing and equality rewrite take that root directly.
@@ -254,9 +254,11 @@ including the selected application payload. Keep
 `framed_transport_carries_a_slice_application_count` and the subslice
 scaling tests.
 
-The count constructors still accept a `MachineOperandView`. Move their
-callers to supply UInt64 roots, then remove `count_root` and the separate
-typed replacement method.
+`Pointer::with_element_count` and `with_replaced_element_count` take
+UInt64 roots. Resolving the data of a stored slice must keep a count
+selected at a different address or state. Only a matching whole-slice
+read selects both components together. Keep
+`slice_comparison_keeps_the_selected_count_when_resolving_data`.
 
 ### Step 7: census, consumer-arm deletion, and the engine
 
@@ -288,8 +290,7 @@ typed replacement method.
    are deleted.
 6. Then delete the remaining old-taking APIs: `ProgramValue::from_written_bool`,
    `KernelTermImport::boolean_word_match`, `KernelFloatType::value`. Keep
-   `addresses.rs` ~986 and `Pointer::map_addresses`' count callback until
-   step 6 lands.
+   the count as a separate root in `Pointer::map_addresses`.
 
 M2 acceptance: `git grep -n 'fn bits(' -- src/kernel/proof/term_rewrite.rs`
 and `git grep -c collect_bitvector_carriers -- src` are empty, and the gate,

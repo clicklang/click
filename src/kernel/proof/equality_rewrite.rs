@@ -1531,7 +1531,7 @@ fn rewrite_pointer_count(
     Ok(if &mapped == count {
         pointer
     } else {
-        pointer.with_replaced_typed_count(mapped)
+        pointer.with_replaced_element_count(mapped)
     })
 }
 
@@ -4699,12 +4699,14 @@ mod tests {
         let to = Address::symbolic(Variable(982892));
         let point = ProgramPoint::at(&crate::kernel::intern_memory(SymbolicMemory::new()));
         let count =
-            crate::kernel::eval::scalar_read_for_exact_cell_at(&point, &from, LoadKind::Bits64, 8);
+            crate::kernel::eval::select_exact_scalar_cell(&point, &from, LoadKind::Bits64, 8)
+                .written_read(LoadKind::Bits64)
+                .producer(MachineIntegerType::UInt64);
         let wide = Pointer::new(from.clone(), ProgramType::Int32Pointer)
             .with_provenance(from.clone())
             .with_bounds(Some(SubobjectBounds::constant(from.clone(), 32)))
             .with_bounds_owner(Some(from.clone()))
-            .with_element_count(crate::kernel::MachineOperandView::Old(&count));
+            .with_element_count(count);
         let other = Pointer::new(
             Address::symbolic(Variable(982893)),
             ProgramType::Int32Pointer,
@@ -4796,9 +4798,7 @@ mod tests {
         let wide = |id, count| {
             Pointer::new(Address::symbolic(Variable(id)), ProgramType::Int32Pointer)
                 .with_provenance(Address::symbolic(Variable(id + 1)))
-                .with_element_count(crate::kernel::MachineOperandView::Old(
-                    &OldMachineTerm::uint64_constant(count),
-                ))
+                .with_element_count(crate::kernel::test_terms::uint64_literal(count))
         };
         let left = wide(982881, 3);
         let right = wide(982883, 7);

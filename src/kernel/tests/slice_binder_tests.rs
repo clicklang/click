@@ -5,7 +5,7 @@
 use super::*;
 use crate::kernel::quantifiers::{close_forall, open_quantifier, rename_quantified_variable};
 use crate::kernel::test_terms::*;
-use crate::kernel::{KernelTermExport, MachineBinaryOp, MachineOperandView, VerificationSession};
+use crate::kernel::{KernelTermExport, MachineBinaryOp, VerificationSession};
 
 fn bytes() -> ProgramType {
     ProgramType::SlicePointer(SliceElement::UInt8)
@@ -118,7 +118,7 @@ fn instantiating_a_slice_binder_takes_the_value_count() {
         Address::symbolic(Variable(966_022)),
         ProgramType::UInt8Pointer,
     )
-    .with_element_count(MachineOperandView::Shared(&int32_var(Variable(966_023))));
+    .with_element_count(uint64_var(Variable(966_023)));
     let instantiated =
         crate::kernel::substitute_pointer_value_in_proposition(body, *var, &value).unwrap();
     assert_eq!(instantiated, body_over(&value, other));
@@ -142,7 +142,7 @@ fn a_slice_payload_replacement_takes_the_field_count() {
             uint64_literal(1),
         ],
     );
-    let field = named(Variable(966_032)).with_replaced_typed_count(count);
+    let field = named(Variable(966_032)).with_replaced_element_count(count);
     let program = std::collections::BTreeMap::from([(
         binder,
         crate::kernel::proof::term_rewrite::TypedProgramValueReplacement::Pointer(field.clone()),

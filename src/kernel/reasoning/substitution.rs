@@ -266,7 +266,7 @@ impl<'a> BitvectorSubstitution<'a> {
         if count.payload_id() == source.payload_id() {
             mapped
         } else {
-            mapped.with_replaced_typed_count(KernelTerm::application_count(&count))
+            mapped.with_replaced_element_count(KernelTerm::application_count(&count))
         }
     }
 
@@ -2346,9 +2346,7 @@ mod resource_frame_substitution_tests {
                             Address::symbolic(provenance),
                             crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(end)),
                         )))
-                        .with_element_count(crate::kernel::MachineOperandView::Old(
-                            &OldMachineTerm::var(count),
-                        ))
+                        .with_element_count(crate::kernel::test_terms::uint64_var(count))
                 });
                 assert_eq!(pointers[0].address(), pointers[1].address());
                 let [a, b] = &pointers;
@@ -12361,22 +12359,24 @@ fn stored_machine_freshness_collects_binders_in_guards_and_arms() {
 #[test]
 fn pointer_condition_freshness_reads_offsets_and_slice_counts() {
     let _session = crate::kernel::VerificationSession::enter();
-    let fold = |id| OldMachineTerm::RangeFold {
-        start: Box::new(OldMachineTerm::constant(0)),
-        end: Box::new(OldMachineTerm::var(Variable(50))),
-        initial: Box::new(OldMachineTerm::constant(0)),
-        accumulator: Variable(id),
-        item: Variable(id + 1),
-        body: Box::new(OldMachineTerm::var(Variable(id))),
+    use crate::kernel::test_terms::{int32_fold_node, int32_literal, int32_var, scaled_int32_node};
+    let fold = |id| {
+        int32_fold_node(
+            int32_literal(0),
+            int32_var(Variable(50)),
+            int32_literal(0),
+            Variable(id),
+            Variable(id + 1),
+            int32_var(Variable(id)),
+        )
     };
-    let offset = AddressOffset::scaled_int32_node(fold(51), 4);
+    let offset = scaled_int32_node(fold(51), 4);
     let address = Address::symbolic(Variable(56)).with_offset(offset.clone());
     let pointer = Pointer::new(address.clone(), ProgramType::Int32Pointer)
-        .with_element_count(crate::kernel::MachineOperandView::Old(&fold(53)));
+        .with_element_count(fold(53).with_machine_observation_type(MachineIntegerType::UInt64));
     let null = Address::null();
-    let empty = Pointer::new(null.clone(), ProgramType::Int32Pointer).with_element_count(
-        crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
-    );
+    let empty = Pointer::new(null.clone(), ProgramType::Int32Pointer)
+        .with_element_count(crate::kernel::test_terms::uint64_literal(0));
     for (condition, expected) in [
         (
             StoredConditionTerm::written_pointer_equal(&pointer, &empty),
@@ -12712,9 +12712,7 @@ mod scalar_producer_bound_variable_tests {
                 AddressBase::Symbolic(Variable(1_099_502)),
                 AddressOffset::constant(8),
             )),
-            plain.with_element_count(crate::kernel::MachineOperandView::Old(
-                &OldMachineTerm::var(Variable(1_099_503)),
-            )),
+            plain.with_element_count(crate::kernel::test_terms::uint64_var(Variable(1_099_503))),
         ];
         let fields = crate::kernel::ResourceFieldValues::from_minted(
             pointers

@@ -17,17 +17,6 @@ use super::*;
 use crate::kernel::execution_value::storage_keys::ScalarAtom;
 use std::cmp::Ordering;
 
-/// Preserve a pure application's count root when a written count enters
-/// a wide pointer. Every other input uses the ordinary UInt64 observation.
-fn count_root(count: MachineOperandView<'_>) -> KernelTerm {
-    match count {
-        MachineOperandView::Old(OldMachineTerm::PureApplicationCount(application)) => {
-            KernelTerm::application_count(application)
-        }
-        _ => KernelTerm::retained_machine_operand(MachineIntegerType::UInt64, count),
-    }
-}
-
 // SAFETY (for every cast below): `Address`, `ArrayObject`, `SubobjectBounds`
 // and `Pointer` are `repr(transparent)` wrappers of `SharedAddress`,
 // `KernelArrayObject`, `KernelSubobjectBounds` and `SharedPointer`, and the
@@ -674,21 +663,21 @@ impl Pointer {
     /// term (`design/rust-slice-values.md`, "Construction"). Its type is the
     /// slice pointer type whose thin part has this pointer's type
     /// ([`widened_type`]): a `T *` becomes a pointer to `[T]`.
-    pub(crate) fn with_element_count(self, count: MachineOperandView<'_>) -> Self {
-        self.with_count_root(count_root(count))
+    pub(crate) fn with_element_count(self, count: KernelTerm) -> Self {
+        self.with_count_metadata(Arc::new(KernelPointerMetadata::element_count(count)))
     }
 
     /// A wide pointer whose count is the `uint64` variable `count`, retained
     /// as that variable's kernel root.
     pub(crate) fn with_element_count_variable(self, count: Variable) -> Self {
-        self.with_count_root(KernelTerm::variable(
+        self.with_element_count(KernelTerm::variable(
             KernelType::Program(ProgramType::UInt64),
             count,
         ))
     }
 
     pub(in crate::kernel) fn with_retained_element_count(self, count: RetainedUInt64) -> Self {
-        self.with_count_root(count.into_operator_root())
+        self.with_element_count(count.into_operator_root())
     }
 
     /// Use the selected count's own word or registered read.
@@ -698,11 +687,7 @@ impl Pointer {
 
     /// The written pointer and its typed metadata refer to this same producer.
     pub(crate) fn with_application_count(self, application: &SharedPureApplication) -> Self {
-        self.with_count_root(KernelTerm::application_count(application))
-    }
-
-    fn with_count_root(self, count: KernelTerm) -> Self {
-        self.with_count_metadata(Arc::new(KernelPointerMetadata::element_count(count)))
+        self.with_element_count(KernelTerm::application_count(application))
     }
 
     fn with_count_metadata(mut self, metadata: Arc<KernelPointerMetadata>) -> Self {
@@ -720,23 +705,7 @@ impl Pointer {
 
     /// The same wide pointer with another element count, as a substitution
     /// maps it: the type, `[T]` or `str`, is kept.
-    pub(crate) fn with_replaced_element_count(self, count: MachineOperandView<'_>) -> Self {
-        self.replace_count_root(count_root(count))
-    }
-
-    pub(crate) fn with_replaced_typed_count(self, count: KernelTerm) -> Self {
-        debug_assert_eq!(count.ty(), &KernelType::Program(ProgramType::UInt64));
-        self.replace_count_root(count)
-    }
-
-    /// Widen this thin pointer with the other slice's type and selected count.
-    pub(crate) fn with_element_count_of(self, other: &Self) -> Self {
-        let metadata = other.node().metadata.clone().expect("a slice has a count");
-        self.with_count_metadata(metadata)
-            .with_type(other.program_type())
-    }
-
-    fn replace_count_root(mut self, count: KernelTerm) -> Self {
+    pub(crate) fn with_replaced_element_count(mut self, count: KernelTerm) -> Self {
         assert!(
             self.is_wide(),
             "only a wide pointer has an element count to replace"
@@ -745,6 +714,13 @@ impl Pointer {
             value.metadata = Some(Arc::new(KernelPointerMetadata::element_count(count)))
         });
         self
+    }
+
+    /// Widen this thin pointer with the other slice's type and selected count.
+    pub(crate) fn with_element_count_of(self, other: &Self) -> Self {
+        let metadata = other.node().metadata.clone().expect("a slice has a count");
+        self.with_count_metadata(metadata)
+            .with_type(other.program_type())
     }
 
     /// The thin part (`s.as_ptr()`): the same address, provenance and array

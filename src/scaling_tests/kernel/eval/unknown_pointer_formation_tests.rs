@@ -132,9 +132,8 @@ fn slice_entry_facts_grow_linearly_with_slice_parameters() {
         let _session = crate::kernel::VerificationSession::enter();
         let slices = (0..size)
             .map(|index| {
-                pointer(933_000 + index).with_element_count(crate::kernel::MachineOperandView::Old(
-                    &OldMachineTerm::uint64_constant(2),
-                ))
+                pointer(933_000 + index)
+                    .with_element_count(crate::kernel::test_terms::uint64_literal(2))
             })
             .collect::<Vec<_>>();
         let function = program_function(

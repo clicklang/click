@@ -2755,7 +2755,7 @@ fn pointer_count_rewrite_reads_written_application_slots_directly() {
             ProgramType::UInt8Pointer,
         )
         .with_application_count(&application)
-        .with_replaced_typed_count(count.clone());
+        .with_replaced_element_count(count.clone());
         let from_root = (from).clone();
         let to_replacement = (to).clone();
         let mut rewrite = TermRewrite::for_bits(&from_root, &to_replacement);
