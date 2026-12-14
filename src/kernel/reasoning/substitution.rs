@@ -148,6 +148,41 @@ impl<'a> BitvectorSubstitution<'a> {
     fn written(&self) -> &OldMachineTerm {
         self.stored.old_form()
     }
+
+    fn boolean_word(&self, word: &crate::kernel::RetainedBool) -> crate::kernel::RetainedBool {
+        use crate::kernel::RetainedBool;
+        use crate::kernel::proof::term_rewrite::{TermRewrite, without_match_reduction};
+        let root = word.operand_root();
+        if let KernelTermNode::Match(matched) = root.node() {
+            let source = rewrite_source(self.from);
+            let mut rewrite = TermRewrite::for_bits(&source, self.operand());
+            rewrite.enable_registered_load_resolution();
+            let next = without_match_reduction(|| rewrite.retained_match(matched))
+                .expect("Boolean match substitution");
+            return RetainedBool::from_match(&next.into_term()).expect("program Boolean match");
+        }
+        let rewritten = if let Some((destination, guard)) = word.cast_operand() {
+            let guard = StoredConditionTerm::from_root(guard.clone()).expect("Boolean guard");
+            let condition = self.stored_condition(&guard);
+            if condition.operand_view().constant().is_none() {
+                return RetainedBool::cast(destination, &condition);
+            }
+            KernelTerm::boolean_cast(destination, condition.kernel_operand())
+                .with_machine_observation_type(MachineIntegerType::UInt8)
+        } else {
+            // A raw byte is not a truth test. Substituting the byte 2 must
+            // leave 2, including inside a Boolean argument.
+            let stored = StoredMachineTerm::from_root(root.clone()).expect("Boolean byte");
+            self.stored_word(&stored)
+                .producer_root()
+                .expect("substituted byte")
+        };
+        if &rewritten == root {
+            return word.clone();
+        }
+        RetainedBool::from_exact_root(&rewritten).expect("retained Boolean byte")
+    }
+
     fn fold_child(&self, root: &KernelTerm) -> KernelTerm {
         use crate::kernel::proof::term_rewrite::TermRewrite;
         let from = rewrite_source(self.from);
@@ -8012,9 +8047,7 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_program_value(
             substitute_bitvector_variable_in_algebraic_term(term, from, substitution.operand()),
         )),
         ProgramValue::Void => ProgramValue::Void,
-        ProgramValue::Bool(bits) => {
-            ProgramValue::from_written_bool(substitution.bitvector(bits.old_form()))
-        }
+        ProgramValue::Bool(bits) => ProgramValue::Bool(substitution.boolean_word(bits)),
         value @ (ProgramValue::Int8(_)
         | ProgramValue::UInt8(_)
         | ProgramValue::Int16(_)
@@ -8082,11 +8115,12 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_program_value(
                 })
                 .unwrap_or_else(|| value.clone())
         }
-        ProgramValue::Float32(bits) => {
-            crate::kernel::KernelFloatType::Float32.value(substitution.bitvector(bits.old_form()))
-        }
-        ProgramValue::Float64(bits) => {
-            crate::kernel::KernelFloatType::Float64.value(substitution.bitvector(bits.old_form()))
+        ProgramValue::Float32(_) | ProgramValue::Float64(_) => {
+            crate::kernel::proof::term_rewrite::TermRewrite::substitute_float_bits(
+                &rewrite_source(from),
+                to,
+                value,
+            )
         }
         ProgramValue::Pointer(pointer) => {
             ProgramValue::Pointer(substitution.pointer_value(pointer))
@@ -12026,6 +12060,141 @@ mod checked_singleton_substitution_tests {
     mod scaling_tests {
         include!(
             "../../scaling_tests/kernel/reasoning/substitution/checked_singleton_substitution_tests.rs"
+        );
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn substitution_keeps_a_raw_boolean_byte_in_a_match_and_folds_logical_casts() {
+    use crate::kernel::{KernelMatch, KernelTermExport, RetainedBool, VerificationSession};
+    let _session = VerificationSession::enter();
+    let name = Variable(999_951);
+    let byte = MachineIntegerType::UInt8;
+    let two = KernelTerm::written_machine_literal(byte, 2);
+    let variable = ProgramValue::Bool(RetainedBool::byte_variable(name));
+    let (_, matched) = KernelMatch::test_boolean(variable.clone());
+    let (_, nested) = KernelMatch::test_boolean(matched.clone());
+    let exports = KernelTermExport::machine_export_count();
+    let outputs = KernelMatch::scalar_output_count();
+    let substitute = |value| substitute_bitvector_variable_in_program_value(value, name, &two);
+    let byte_value = substitute(&variable);
+    let ProgramValue::Bool(ref raw) = byte_value else {
+        unreachable!()
+    };
+    assert_eq!(raw.written_literal_bits(), Some((byte, 2)));
+    let mut expected = byte_value;
+    for input in [&matched, &nested] {
+        let ProgramValue::Bool(result) = substitute(input) else {
+            unreachable!()
+        };
+        let KernelTermNode::Match(matched) = result.operand_root().node() else {
+            panic!("a substitution must preserve the program match")
+        };
+        let [_, body] = matched.arguments.as_slice() else {
+            panic!("one arm")
+        };
+        let PureFunctionArgument::Value(value) =
+            KernelTermExport::default().argument(body).unwrap()
+        else {
+            panic!("Boolean arm")
+        };
+        assert_eq!(value, expected);
+        assert!(!result.has_compatibility_word());
+        expected = ProgramValue::Bool(result);
+    }
+    let condition = StoredConditionTerm::from_root(KernelTerm::boolean_comparison_raw(
+        byte,
+        CompareRelation::Equal,
+        [
+            KernelTerm::variable(KernelType::Program(ProgramType::UInt8), name),
+            two.clone(),
+        ],
+    ))
+    .unwrap();
+    let cast = ProgramValue::Bool(RetainedBool::cast(byte, &condition));
+    assert_eq!(substitute(&cast), ProgramValue::bool_constant(true));
+    assert_eq!(KernelMatch::scalar_output_count(), outputs);
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+}
+
+#[cfg(test)]
+#[test]
+fn float_argument_substitution_keeps_bit_patterns_and_unchanged_producers() {
+    use crate::kernel::{KernelTermExport, MachineBinaryOp, VerificationSession, WrittenWordSlot};
+    let _session = VerificationSession::enter();
+    let name = Variable(999_952);
+    for (format, carrier, bits) in [
+        (
+            KernelFloatType::Float32,
+            MachineIntegerType::UInt32,
+            0x7fc0_0123,
+        ),
+        (
+            KernelFloatType::Float64,
+            MachineIntegerType::UInt64,
+            0x8000_0000_0000_0000,
+        ),
+    ] {
+        let ty = KernelType::Program(format.program_type());
+        let sibling = KernelTerm::variable(ty.clone(), Variable(999_953));
+        let argument = KernelTerm::variable(ty, name);
+        let call = KernelTerm::float_call(
+            format,
+            "float_payload".into(),
+            vec![(argument, None), (sibling.clone(), None)],
+        );
+        let operand = format.retain(call);
+        let replacement = KernelTerm::written_machine_literal(carrier, bits);
+        let other = KernelTerm::variable(
+            KernelType::Program(carrier.program_type()),
+            Variable(999_954),
+        );
+        let sum = KernelTerm::machine_binary_shared(
+            carrier,
+            MachineBinaryOp::Add,
+            [replacement.clone(), other],
+        );
+        for replacement in [&replacement, &sum] {
+            let exports = (
+                KernelTermExport::machine_export_count(),
+                KernelTermExport::float_export_count(),
+            );
+            let value = substitute_bitvector_variable_in_program_value(&operand, name, replacement);
+            let root = match &value {
+                ProgramValue::Float32(bits) => bits.root(),
+                ProgramValue::Float64(bits) => bits.root(),
+                _ => panic!("float call"),
+            };
+            let KernelTermNode::FloatCall(call) = root.node() else {
+                panic!("call retained")
+            };
+            if replacement == &sum {
+                let Some(WrittenWordSlot::Produced(producer)) =
+                    call.arguments[0].node().written_word_slot()
+                else {
+                    panic!("compound replacement");
+                };
+                assert_eq!(producer.operand_root(), &sum);
+                assert!(!producer.has_written_output());
+            } else {
+                assert_eq!(call.arguments[0], format.written_literal(carrier, bits));
+            }
+            assert_eq!(call.arguments[1], sibling);
+            assert_eq!(
+                (
+                    KernelTermExport::machine_export_count(),
+                    KernelTermExport::float_export_count()
+                ),
+                exports
+            );
+        }
+        let source = rewrite_source(name);
+        let mut proof = crate::kernel::proof::term_rewrite::TermRewrite::for_bits(&source, &sum);
+        let _ = proof.term(&Term::ProgramValue(operand.into()));
+        assert!(
+            proof.refusal().is_some(),
+            "proof rewriting still refuses non-atomic float bits"
         );
     }
 }

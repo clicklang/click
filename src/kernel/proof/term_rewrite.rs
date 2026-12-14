@@ -3055,6 +3055,7 @@ pub(crate) struct TermRewrite<'a> {
     comparison_arithmetic: bool,
     algebraic: Option<(&'a AlgebraicTerm, &'a AlgebraicTerm)>,
     bitvector: Option<(&'a KernelTerm, &'a KernelTerm)>,
+    substitute_float_bits: bool,
     written_bit_replacement: Option<&'a (MachineIntegerType, KernelTerm)>,
     integer_exact: Option<(&'a SharedIntegerTerm, &'a SharedIntegerTerm)>,
     float_exact: Option<(FloatOperandView<'a>, FloatOperandView<'a>)>,
@@ -3474,6 +3475,7 @@ impl<'a> TermRewrite<'a> {
             collected_conditions: None,
             algebraic: None,
             bitvector: None,
+            substitute_float_bits: false,
             integer_exact: None,
             float_exact: None,
             exact_source_carriers: None,
@@ -3555,6 +3557,7 @@ impl<'a> TermRewrite<'a> {
             collected_conditions: None,
             algebraic: None,
             bitvector: Some((from, to)),
+            substitute_float_bits: false,
             integer_exact: None,
             float_exact: None,
             exact_source_carriers: None,
@@ -3734,6 +3737,7 @@ impl<'a> TermRewrite<'a> {
             shared_machine_cache: None,
             algebraic: None,
             bitvector: None,
+            substitute_float_bits: false,
             integer_exact: None,
             float_exact: None,
             exact_source_carriers: None,
@@ -3900,6 +3904,7 @@ impl<'a> TermRewrite<'a> {
             shared_machine_cache: None,
             algebraic: None,
             bitvector: None,
+            substitute_float_bits: false,
             integer_exact: None,
             float_exact: None,
             exact_source_carriers: None,
@@ -4003,6 +4008,7 @@ impl<'a> TermRewrite<'a> {
             shared_machine_cache: None,
             algebraic: None,
             bitvector: None,
+            substitute_float_bits: false,
             integer_exact: None,
             float_exact: None,
             exact_source_carriers: None,
@@ -4242,6 +4248,7 @@ impl<'a> TermRewrite<'a> {
             shared_machine_cache: None,
             algebraic: None,
             bitvector: None,
+            substitute_float_bits: false,
             integer_exact: None,
             float_exact: None,
             exact_source_carriers: None,
@@ -5909,6 +5916,23 @@ impl<'a> TermRewrite<'a> {
         result
     }
 
+    // A variable substitution can bind a floating variable to an arbitrary
+    // written bit pattern. Equality rewrites still require a supported atom.
+    pub(in crate::kernel) fn substitute_float_bits(
+        from: &'a KernelTerm,
+        to: &'a KernelTerm,
+        value: &ProgramValue,
+    ) -> ProgramValue {
+        let mut rewrite = Self::for_bits(from, to);
+        rewrite.substitute_float_bits = true;
+        rewrite.enable_registered_load_resolution();
+        let result = without_match_reduction(|| rewrite.value(value));
+        if let Some(refusal) = rewrite.refusal() {
+            panic!("float variable substitution refused: {refusal:?}");
+        }
+        result
+    }
+
     fn value(&mut self, v: &ProgramValue) -> ProgramValue {
         if self.checked_work_exhausted() {
             return exhausted_program_value(v);
@@ -5936,9 +5960,7 @@ impl<'a> TermRewrite<'a> {
                 };
                 match self.shared_machine_operand(root) {
                     Some(rewritten) if rewritten != *root && self.refusal().is_none() => {
-                        ProgramValue::Bool(crate::kernel::RetainedBool::from_rewritten_root(
-                            rewritten,
-                        ))
+                        ProgramValue::Bool(word.rewritten(rewritten))
                     }
                     _ => {
                         let _ = self.refusal();
@@ -9351,6 +9373,9 @@ impl<'a> TermRewrite<'a> {
                     };
                 }
                 if let Some(to) = self.variable_source_replacement(*name) {
+                    if self.substitute_float_bits {
+                        return KernelTerm::opaque_float_replacement(format, to);
+                    }
                     return from_word(MachineOperandView::Shared(to));
                 }
                 if let Some((rewritten, cell)) = self.resolved_word(*name) {

@@ -6734,7 +6734,7 @@ pub(crate) fn canonical_form_of_load_at_width(
     canonical_written_read_at_width(site, &pointer, kind, bytes).into_word()
 }
 
-fn canonical_written_read_at_width(
+pub(in crate::kernel) fn canonical_written_read_at_width(
     site: &ProgramPoint,
     pointer: &Address,
     kind: LoadKind,

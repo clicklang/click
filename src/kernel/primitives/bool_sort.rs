@@ -251,10 +251,6 @@ impl super::StoredConditionTerm {
 }
 
 impl crate::kernel::ProgramValue {
-    pub(crate) fn from_written_bool(word: super::OldMachineTerm) -> Self {
-        Self::Bool(super::RetainedBool::from_written_word(word))
-    }
-
     /// A Boolean program binder is the byte-sized cast of its logical variable.
     pub(crate) fn bool_variable(variable: super::Variable) -> Self {
         Self::Bool(super::RetainedBool::from_truth(
