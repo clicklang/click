@@ -8103,7 +8103,20 @@ fn prepare_verified_function_call<'a>(
         }
     }
     transfer.memory_effects = mutable_ranges.clone();
-    transfer.written_write_bounds = written_write_bounds;
+    // A consumed owner can carry the very view protected by the ledger.
+    // Asking for separation of the whole owner from that view would
+    // include the read-only child itself. Check each projected write
+    // against the ledger instead when the entire write set is named.
+    transfer.written_write_bounds = if transfer
+        .stable_view_plan
+        .as_ref()
+        .is_some_and(|plan| !plan.transferred_holds.is_empty())
+        && !mutable_ranges.iter().any(MemoryRange::is_unnamed_footprint)
+    {
+        None
+    } else {
+        written_write_bounds
+    };
     // A resource-derived call is authorized by exactly these checked inputs,
     // borrowed and consumed alike: its write set is projected from them
     // above and from nothing else, so they bound its footprint. A produced

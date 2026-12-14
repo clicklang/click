@@ -169,7 +169,9 @@ impl ShiftOperands {
             left,
             checked_count: count,
             word_count,
-            exact_word_count_format: wide.then_some(count_format),
+            // The native operator imports both narrow operands at the
+            // result width. The checked count retains its own domain.
+            exact_word_count_format: Some(if wide { count_format } else { format }),
             program_count_before_widening,
         })
     }

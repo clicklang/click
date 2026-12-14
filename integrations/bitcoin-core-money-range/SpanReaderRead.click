@@ -13,7 +13,7 @@ void SpanReader::read(std::span<std::byte> dst) throws std::ios_base::failure {
     exceptional ensures std_span_data(this->m_data) == old(std_span_data(this->m_data));
     exceptional ensures std_span_size(this->m_data) == old(std_span_size(this->m_data));
 } by {
-    let inputs = region(0).entry;
+    have separate(memory(old(std_span_data(dst))[0u64..old(std_span_size(dst))]), memory(old(std_span_data(this->m_data))[0u64..old(std_span_size(this->m_data))])) by { close(); }
     // The pinned span descriptor has two adjacent eight-byte fields.
     have separate(memory((this as (uint8 *))[0..8]), memory(old(std_span_data(this->m_data))[0u64..old(std_span_size(this->m_data))])) by { close(); }
     have separate(memory((this as (uint8 *))[8..16]), memory(old(std_span_data(this->m_data))[0u64..old(std_span_size(this->m_data))])) by { close(); }
@@ -70,11 +70,10 @@ void SpanReader::read(std::span<std::byte> dst) throws std::ios_base::failure {
             }
         }
         requires separate(memory(((output_pointer as (void *)) as (uint8 *))[0u64..copy_size]), memory(old(std_span_data(this->m_data))[0u64..old(std_span_size(this->m_data))])) by {
-            have separate(memory(at(inputs, std_span_data(dst))[0u64..at(inputs, std_span_size(dst))]), memory(old(std_span_data(this->m_data))[0u64..old(std_span_size(this->m_data))])) by { close(); }
-            have output_pointer == at(inputs, std_span_data(dst)) by { close(); }
-            have copy_size == at(inputs, std_span_size(dst)) by { close(); }
-            rewrite(output_pointer, at(inputs, std_span_data(dst)));
-            rewrite(copy_size, at(inputs, std_span_size(dst)));
+            have output_pointer == old(std_span_data(dst)) by { close(); }
+            have copy_size == old(std_span_size(dst)) by { close(); }
+            rewrite(output_pointer, old(std_span_data(dst)));
+            rewrite(copy_size, old(std_span_size(dst)));
             close();
         }
     }
