@@ -916,7 +916,7 @@ pub fn read_verification_inputs_for_project(
 ) -> Result<VerificationInput, String> {
     let target =
         crate::surface::selected_project_c_target(project).map_err(|error| error.report())?;
-    read_verification_inputs_with_c_target(sidecar, click_source, target, false)
+    read_verification_inputs_with_c_target(sidecar, click_source, target, false, project)
 }
 
 fn read_verification_inputs_with_c_target(
@@ -924,10 +924,12 @@ fn read_verification_inputs_with_c_target(
     click_source: &str,
     target: crate::languages::c::target::CTarget,
     refresh: bool,
+    sidecar_project: &ClickProject,
 ) -> Result<VerificationInput, String> {
     refuse_per_sidecar_config(sidecar)?;
     let unit_selection = project_unit_selection(sidecar, click_source)?;
-    if let Some((project, requested)) = unit_selection {
+    if let Some((mut project, requested)) = unit_selection {
+        project.set_interfaces(sidecar_project.interface_candidates());
         let inputs = if refresh {
             project.prepared_sources_with_refresh(&requested)
         } else {
@@ -992,6 +994,8 @@ pub fn capture_sidecar(sidecar: &Path) -> Result<(), String> {
             })
         })
         .collect::<Result<Vec<_>, _>>()?;
+    let mut project = project;
+    project.set_interfaces(read_click_project(sidecar, &source)?.interface_candidates());
     project.capture_sources(&paths)
 }
 
@@ -1512,8 +1516,13 @@ pub fn load_sidecar_inputs_for_verify(
     };
     let target =
         crate::surface::selected_project_c_target(&project).map_err(|error| error.report())?;
-    let inputs =
-        read_verification_inputs_with_c_target(click_path, &click_source, target, !locked)?;
+    let inputs = read_verification_inputs_with_c_target(
+        click_path,
+        &click_source,
+        target,
+        !locked,
+        &project,
+    )?;
     Ok((click_source, project, inputs))
 }
 

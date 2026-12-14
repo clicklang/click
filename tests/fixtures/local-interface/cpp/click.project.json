@@ -1,0 +1,20 @@
+{
+    "units": {
+        "probe": {
+            "language": "c++",
+            "args": [
+                "-ffreestanding",
+                "-nostdinc",
+                "-nostdinc++"
+            ],
+            "sources": {
+                "main.cpp": {
+                    "functions": [
+                        "f",
+                        "g"
+                    ]
+                }
+            }
+        }
+    }
+}

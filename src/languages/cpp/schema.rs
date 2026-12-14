@@ -1632,9 +1632,6 @@ impl CppExport {
             if function.axiom.is_some() {
                 return Err("the selected C++ function cannot be a standard-library axiom".into());
             }
-            if function.external {
-                return Err("the selected C++ function must be defined in its source".into());
-            }
             function.span.validate(logical_source)?;
         }
         let mut functions = BTreeMap::new();

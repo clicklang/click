@@ -15,7 +15,8 @@ pub fn resolve_click_project(
     let entry_source = project
         .entry_source()
         .ok_or_else(|| ClickError::new(format!("missing entry module `{}`", project.entry())))?;
-    let source_context = verification::ProgramSourceContext::bundle(c_sources);
+    let source_context =
+        verification::ProgramSourceContext::bundle(c_sources).with_click_project(project);
     let layouts = verification::parse_c_layouts_for_target(
         entry_source,
         &source_context,

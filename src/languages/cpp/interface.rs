@@ -416,6 +416,7 @@ fn prepare_functions(
                         .and_then(super::standard_library::library_generic)
                 });
             let mut imported = function_interface(source, kernel, layouts)?;
+            imported.interface_only = source.external && import.assumes(&source.path);
             if imported.prelowered_kernel_function().is_some() {
                 imported.opaque_exception_constructor = opaque_exception_constructor;
             }

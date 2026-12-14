@@ -105,6 +105,94 @@ pub(in crate::surface) fn source_tokens_in_container(
         .collect())
 }
 
+// Compiler layouts aren't available yet. Read just the top-level item
+// headers as hints. Verification requires a resolved interface for every
+// skipped body, even if the prepared import came from another sidecar.
+impl ClickProject {
+    pub(crate) fn interface_candidates(&self) -> BTreeSet<String> {
+        fn headers(source: &str, mut visit: impl FnMut(&[Token])) {
+            let Ok((tokens, _)) = tokenizer::tokenize(source, None) else {
+                return;
+            };
+            let mut depth = 0usize;
+            let mut start = 0;
+            for (i, token) in tokens.iter().enumerate() {
+                match token {
+                    Token::LBrace => {
+                        if depth == 0 {
+                            visit(&tokens[start..i]);
+                        }
+                        depth += 1;
+                    }
+                    Token::RBrace => {
+                        depth = depth.saturating_sub(1);
+                        if depth == 0 {
+                            start = i + 1;
+                        }
+                    }
+                    Token::Semicolon if depth == 0 => {
+                        visit(&tokens[start..i]);
+                        start = i + 1;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        fn path(tokens: &[Token]) -> Option<String> {
+            let [Token::Ident(first), rest @ ..] = tokens else {
+                return None;
+            };
+            let mut name = first.clone();
+            let mut rest = rest;
+            while let [Token::ColonColon, Token::Ident(part), tail @ ..] = rest {
+                name.push_str("::");
+                name.push_str(part);
+                rest = tail;
+            }
+            rest.is_empty().then_some(name)
+        }
+        let mut names = BTreeSet::new();
+        for module in self
+            .modules()
+            .iter()
+            .filter(|m| m.identity().ends_with(".interface.click"))
+        {
+            headers(module.source(), |head| {
+                let Some(end) = head.iter().position(|t| *t == Token::LParen) else {
+                    return;
+                };
+                if matches!(head.first(), Some(Token::Ident(word)) if matches!(word.as_str(),
+                    "function" | "predicate" | "theorem" | "contract" | "resource" | "tactic" | "abstract" | "spec"))
+                {
+                    return;
+                }
+                let mut start = end.saturating_sub(1);
+                while start >= 2 && head[start - 1] == Token::ColonColon {
+                    start -= 2;
+                }
+                if start > 0
+                    && let Some(name) = path(&head[start..end])
+                {
+                    names.insert(name);
+                }
+            });
+        }
+        if !names.is_empty()
+            && let Some(source) = self.entry_source()
+        {
+            headers(source, |head| {
+                if let [Token::Ident(word), rest @ ..] = head
+                    && word == "verify"
+                    && let Some(name) = path(rest)
+                {
+                    names.remove(&name);
+                }
+            });
+        }
+        names
+    }
+}
+
 /// Smart search may synthesize kernel values that diagnostics can print but
 /// source cannot name. Check the rendered candidate without resolving names
 /// or scanning any ambient declarations. Quoted text remains ordinary syntax.

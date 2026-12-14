@@ -1,0 +1,208 @@
+{
+  "constants": [],
+  "dependencies": [],
+  "exception_behavior": "normal_only",
+  "functions": [
+    {
+      "body": [
+        {
+          "arguments": [
+            {
+              "kind": "value",
+              "value": {
+                "kind": "load",
+                "place": {
+                  "declaration_id": "c:main.cpp@67@F@f#I#@x",
+                  "name": "x",
+                  "span": {
+                    "end_column": 35,
+                    "end_line": 6,
+                    "file": "main.cpp",
+                    "start_column": 34,
+                    "start_line": 6
+                  }
+                },
+                "span": {
+                  "end_column": 35,
+                  "end_line": 6,
+                  "file": "main.cpp",
+                  "start_column": 34,
+                  "start_line": 6
+                },
+                "value_type": {
+                  "bits": 32,
+                  "is_const": false,
+                  "kind": "integer",
+                  "signed": true,
+                  "source_aliases": []
+                }
+              }
+            }
+          ],
+          "callee": {
+            "declaration_id": "c:@F@g#I#",
+            "name": "g",
+            "span": {
+              "end_column": 33,
+              "end_line": 6,
+              "file": "main.cpp",
+              "start_column": 32,
+              "start_line": 6
+            }
+          },
+          "cleanups": [],
+          "kind": "return_call",
+          "span": {
+            "end_column": 36,
+            "end_line": 6,
+            "file": "main.cpp",
+            "start_column": 25,
+            "start_line": 6
+          },
+          "value_type": {
+            "bits": 32,
+            "is_const": false,
+            "kind": "integer",
+            "signed": true,
+            "source_aliases": []
+          }
+        }
+      ],
+      "declaration_id": "c:@F@f#I#",
+      "declared_noexcept": true,
+      "function_kind": {
+        "kind": "free"
+      },
+      "name": "f",
+      "parameter_type_spellings": [
+        "int"
+      ],
+      "parameters": [
+        {
+          "declaration_id": "c:main.cpp@67@F@f#I#@x",
+          "name": "x",
+          "span": {
+            "end_column": 12,
+            "end_line": 6,
+            "file": "main.cpp",
+            "start_column": 7,
+            "start_line": 6
+          },
+          "value_type": {
+            "bits": 32,
+            "is_const": false,
+            "kind": "integer",
+            "signed": true,
+            "source_aliases": []
+          }
+        }
+      ],
+      "path": [
+        "f"
+      ],
+      "return_type": {
+        "bits": 32,
+        "is_const": false,
+        "kind": "integer",
+        "signed": true,
+        "source_aliases": []
+      },
+      "span": {
+        "end_column": 39,
+        "end_line": 6,
+        "file": "main.cpp",
+        "start_column": 1,
+        "start_line": 6
+      }
+    },
+    {
+      "body": [],
+      "declaration_id": "c:@F@g#I#",
+      "declared_noexcept": true,
+      "external": true,
+      "function_kind": {
+        "kind": "free"
+      },
+      "name": "g",
+      "parameter_type_spellings": [
+        "int"
+      ],
+      "parameters": [
+        {
+          "declaration_id": "c:main.cpp@6@F@g#I#@x",
+          "name": "x",
+          "span": {
+            "end_column": 12,
+            "end_line": 1,
+            "file": "main.cpp",
+            "start_column": 7,
+            "start_line": 1
+          },
+          "value_type": {
+            "bits": 32,
+            "is_const": false,
+            "kind": "integer",
+            "signed": true,
+            "source_aliases": []
+          }
+        }
+      ],
+      "path": [
+        "g"
+      ],
+      "return_type": {
+        "bits": 32,
+        "is_const": false,
+        "kind": "integer",
+        "signed": true,
+        "source_aliases": []
+      },
+      "span": {
+        "end_column": 2,
+        "end_line": 5,
+        "file": "main.cpp",
+        "start_column": 1,
+        "start_line": 1
+      }
+    }
+  ],
+  "language": "c++",
+  "logical_source": "main.cpp",
+  "preprocessor_files": [
+    {
+      "accessed_path": "$unit/main.cpp",
+      "canonical_path": "$unit/main.cpp"
+    }
+  ],
+  "profile": {
+    "compilation_command": [
+      "clang++",
+      "-x",
+      "c++",
+      "-std=c++20",
+      "--target=x86_64-unknown-linux-gnu",
+      "-fno-exceptions",
+      "-fno-rtti",
+      "-O2",
+      "-fno-strict-aliasing",
+      "-ffreestanding",
+      "-nostdinc",
+      "-nostdinc++",
+      "-c",
+      "main.cpp",
+      "-o",
+      "main.cpp.o"
+    ],
+    "compilation_directory": "$unit",
+    "compilation_file": "main.cpp",
+    "exceptions": false,
+    "frontend": "clang",
+    "frontend_version": "clang version 19.1.7",
+    "rtti": false,
+    "standard": "c++20",
+    "target": "x86_64-unknown-linux-gnu"
+  },
+  "reachable_functions": [],
+  "records": [],
+  "schema": 61
+}

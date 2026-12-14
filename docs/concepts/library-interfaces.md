@@ -58,10 +58,16 @@ a qualified function, for example `verify call_slice_methods::whole;`.
 The interface filename carries no program namespace. Conflicting imports
 and unknown selections are errors.
 
-The compiler or C parser must still accept the source. The boundary
-applies to proof and call traversal after import. Until selected, the
-implementation contributes no proof obligations and callers must establish
-the interface preconditions. The verification summary counts each reached
+Click checks the helper's signature and uses its contract without translating
+the body. For example, a caller can use a C helper with a computed goto
+(`mdtests/local_interface_unsupported_body.md`), a C++
+`noexcept` helper with a goto, or a Rust helper that uses `u128` internally.
+The signature and caller still have to fit Click's supported subset. C
+preprocessing and tokenization must succeed and the braces must balance.
+Clang and rustc still check the source, including the helper. A contract
+cannot supply a missing header or crate.
+
+Callers must establish the interface preconditions. The verification summary counts each reached
 project interface file once. Selecting one function leaves other contracts
 from the same file available as assumptions. See
 `local_interface_contracts_can_be_assumed_then_checked` in

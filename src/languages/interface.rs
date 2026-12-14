@@ -45,6 +45,8 @@ pub struct ImportedFunction {
     /// functions use a translation-unit-qualified kernel name in `name`.
     pub(super) source_name: String,
     pub(super) name: String,
+    /// The frontend deliberately omitted a local definition at capture or import.
+    pub(crate) interface_only: bool,
     pub(super) inline_body: bool,
     /// Calls used as expression observers must have contracts with views only.
     pub(super) requires_read_only_contract: bool,
@@ -1041,6 +1043,7 @@ impl ImportedFunction {
             return_pointer_struct_name: None,
             source_name: name.clone(),
             name,
+            interface_only: false,
             inline_body: false,
             requires_read_only_contract: false,
             requires_nonthrowing_contract: false,

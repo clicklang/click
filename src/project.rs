@@ -141,6 +141,7 @@ pub struct Project {
     target: CTarget,
     optimization: COptimization,
     units: BTreeMap<String, Unit>,
+    interfaces: BTreeSet<String>,
 }
 
 struct SelectedSource<'a> {
@@ -241,7 +242,12 @@ impl Project {
             target,
             optimization,
             units,
+            interfaces: BTreeSet::new(),
         })
+    }
+
+    pub(crate) fn set_interfaces(&mut self, interfaces: BTreeSet<String>) {
+        self.interfaces = interfaces;
     }
 
     /// The project root: the directory of the project file.
@@ -355,6 +361,7 @@ impl Project {
             .expect("a validated Rust unit lists its crate root")
             .clone();
         Ok(rust_import::UnitConfig {
+            interfaces: self.interfaces.clone(),
             unit_name: name.to_string(),
             project_file: self.file.clone(),
             unit_digest: self.unit_digest(name)?,
@@ -374,6 +381,7 @@ impl Project {
     ) -> Result<(cpp_import::UnitConfig, Vec<cpp_import::UnitSource>), String> {
         let unit = &self.units[name];
         let config = cpp_import::UnitConfig {
+            interfaces: self.interfaces.clone(),
             unit_name: name.to_string(),
             project_root: self.root.clone(),
             unit_digest: self.unit_digest(name)?,
