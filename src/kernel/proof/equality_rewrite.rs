@@ -3677,40 +3677,55 @@ mod tests {
 
     #[test]
     fn address_rewrite_preserves_the_registered_read_width_without_prior_target_reads() {
+        use crate::kernel::{MachineOperandView, test_terms};
+        let format = MachineIntegerType::Int32;
         for bytes in [4, 8] {
             let _session = VerificationSession::enter();
             let memory = intern_memory(SymbolicMemory::new());
-            let index = OldMachineTerm::var(Variable(73_001));
+            let index = test_terms::int32_variable(73_001);
             let base = Address::new(
                 AddressBase::ExternalArgument,
-                AddressOffset::scale_int32(OldMachineTerm::var(Variable(73_002)), 4),
+                test_terms::scale_int32(test_terms::int32_variable(73_002), 4),
             );
-            let address =
-                base.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(&index));
+            let address = base.offset_by_int32_elements(MachineOperandView::Shared(&index));
             // The read's producer records that it accesses `bytes` bytes.
-            let read = crate::kernel::eval::canonical_form_of_load_at_width(
+            let read = crate::kernel::eval::canonical_written_read_at_width(
                 &ProgramPoint::at(&memory),
-                address,
+                &address,
                 LoadKind::Int32,
                 bytes,
             );
-            let goal = Proposition::condition_is(
-                StoredConditionTerm::signed_less_equal(read, 7u32.into()),
-                true,
-            );
-            let equality = Proposition::condition_is(
-                StoredConditionTerm::int32_equal(index, 0u32.into()),
-                true,
-            );
-            let rewritten = rewrite_with_admitted_equality(&goal, &equality).unwrap();
-            let Some((_, _, [left, _], true)) = rewritten.written_machine_comparison() else {
-                panic!("rewritten scalar comparison");
+            let proposition = |relation, left: &KernelTerm, right| {
+                Proposition::condition_is(
+                    StoredConditionTerm::word32_compare_views(
+                        format,
+                        relation,
+                        [left, &KernelTerm::machine_word(format, right)]
+                            .map(MachineOperandView::Shared),
+                    ),
+                    true,
+                )
             };
-            assert!(matches!(left, OldMachineTerm::MemoryLoad(..)));
-            let observed = crate::kernel::eval::scalar_read_observation(
-                crate::kernel::MachineOperandView::Old(left),
-            )
-            .unwrap();
+            let goal = proposition(
+                CompareRelation::LessEqual,
+                &KernelTerm::from_owned_machine_read(format, read),
+                7,
+            );
+            let equality = proposition(CompareRelation::Equal, &index, 0);
+            let exports = KernelTermExport::machine_export_count();
+            let rewritten = rewrite_with_admitted_equality(&goal, &equality).unwrap();
+            let Proposition::ConditionIs(condition, true) = &rewritten else {
+                panic!("rewritten true condition");
+            };
+            let Some((MachineIntegerType::Int32, CompareRelation::LessEqual, [left, _])) =
+                condition.producer_view().comparison_roots()
+            else {
+                panic!("rewritten signed comparison");
+            };
+            let observed =
+                crate::kernel::eval::scalar_read_observation(MachineOperandView::Shared(left))
+                    .unwrap();
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
             assert_eq!(observed.bytes, bytes);
             assert_eq!(observed.pointer, base);
         }

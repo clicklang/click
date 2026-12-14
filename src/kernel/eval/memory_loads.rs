@@ -6697,16 +6697,6 @@ pub(crate) fn canonical_read_at(
 
 /// [`canonical_form_of_load_at`] for a read known to access `bytes` bytes,
 /// as a read moved to a new address keeps its original access width.
-#[cfg(test)]
-pub(crate) fn canonical_form_of_load_at_width(
-    site: &ProgramPoint,
-    pointer: Address,
-    kind: LoadKind,
-    bytes: u32,
-) -> OldMachineTerm {
-    canonical_written_read_at_width(site, &pointer, kind, bytes).into_word()
-}
-
 pub(in crate::kernel) fn canonical_written_read_at_width(
     site: &ProgramPoint,
     pointer: &Address,
@@ -7449,33 +7439,37 @@ fn select_scalar_reads_impl(
     term_results.pop().unwrap()
 }
 
-/// Whether two terms have the same canonical form. Two forms of one value
-/// compare equal exactly when their [`canonical_term`] forms are
-/// identical. Load-free terms are fixed points of the canonical form, so
-/// they compare by identity without a canonicalization walk. Both
-/// canonicalization stages are bounded by explicit term size.
-pub(crate) fn terms_have_same_canonical_form(
-    left: &OldMachineTerm,
-    right: &OldMachineTerm,
+pub(in crate::kernel) fn canonical_int32_operand(view: MachineOperandView<'_>) -> KernelTerm {
+    canonical_root(&KernelTerm::written_machine_operand_view(
+        MachineIntegerType::Int32,
+        view,
+    ))
+}
+
+/// Compare the signed addends of a successor claim. A registered variable
+/// and its read have the same identity even before resolving the cell.
+/// Distinct load-free operands need no canonicalization walk.
+pub(in crate::kernel) fn same_canonical_int32(
+    left: MachineOperandView<'_>,
+    right: MachineOperandView<'_>,
 ) -> bool {
-    if left == right {
+    if left.same_predicate_operand(right) {
         return true;
     }
-    // A registered name and its exact descriptor are one occurrence even
-    // when canonicalizing the descriptor would resolve a stored value.
-    if let (Some(left), Some(right)) = (viewed_as_written_read(left), viewed_as_written_read(right))
+    if let (Some(left), Some(right)) = (written_read_operand(left), written_read_operand(right))
         && left == right
     {
         return true;
     }
-    if !term_mentions_a_memory_load(left) && !term_mentions_a_memory_load(right) {
+    if !operand_mentions_a_memory_load(left) && !operand_mentions_a_memory_load(right) {
         return false;
     }
-    canonical_term(left) == canonical_term(right)
+    let [left, right] = [left, right].map(canonical_int32_operand);
+    MachineOperandView::Shared(&left).same_predicate_operand(MachineOperandView::Shared(&right))
 }
 
 /// Whether two pointer offsets have the same canonical form; the offset
-/// analogue of [`terms_have_same_canonical_form`].
+/// analogue of [`same_canonical_int32`].
 pub(crate) fn offsets_have_same_canonical_form(
     left: &AddressOffset,
     right: &AddressOffset,
@@ -8721,13 +8715,11 @@ fn record_load_variable_defining_fact_with_source_and_pointer(
     // Cite the same read as logical lowering. Keep the selected producer
     // through equation construction; only the unselected route canonicalizes.
     let read = if has_selected_read_point(memory) {
-        crate::kernel::KernelTerm::from_owned_machine_read(format, load.clone())
+        load.clone()
     } else {
-        crate::kernel::KernelTerm::owned_written_machine_operand(
-            format,
-            canonical_form_of_load_at(memory, pointer.clone(), kind),
-        )
+        canonical_read_at(memory, pointer, kind)
     };
+    let read = crate::kernel::KernelTerm::from_owned_machine_read(format, read);
     let name = crate::kernel::KernelTerm::variable(
         crate::kernel::KernelType::Program(format.program_type()),
         variable,
@@ -14750,25 +14742,38 @@ mod structural_read_connective_tests {
             &address,
             LoadKind::Int32,
         );
-        let read = registered_load_term_for_variable(&name).unwrap();
-        let named = OldMachineTerm::var(name);
-        let comparison = crate::kernel::StoredConditionTerm::signed_int32_at_least(
-            &named,
-            &OldMachineTerm::constant(3),
+        let format = MachineIntegerType::Int32;
+        let read = KernelTerm::from_owned_machine_read(
+            format,
+            registered_load_read_for_variable(&name).unwrap(),
+        );
+        let named = crate::kernel::test_terms::int32_var(name);
+        let comparison = StoredConditionTerm::word32_compare_views(
+            format,
+            CompareRelation::GreaterEqual,
+            [&named, &KernelTerm::int32_literal(3)].map(MachineOperandView::Shared),
         );
         let canonical = canonical_condition_fact(&Proposition::condition_is(comparison, false));
-        let Some((_, _, [left, _], false)) = canonical.written_machine_comparison() else {
+        let Proposition::ConditionIs(condition, false) = &canonical else {
             panic!("expected a negative comparison");
         };
-        assert_eq!(left, &read);
-        assert!(terms_have_same_canonical_form(&read, &named));
-        assert!(terms_have_same_canonical_form(&named, &read));
-        let other = crate::kernel::OldMachineTerm::read_named(
-            ProgramPoint::at(&memory),
-            address.offset_by_bytes(4),
-            LoadKind::Int32,
+        let (_, _, [left, _]) = condition.producer_view().comparison().unwrap();
+        let [read, named] = [&read, &named].map(MachineOperandView::Shared);
+        assert!(left.same_predicate_operand(read));
+        assert!(same_canonical_int32(read, named));
+        assert!(same_canonical_int32(named, read));
+        let other = KernelTerm::from_owned_machine_read(
+            format,
+            canonical_read_at(
+                &ProgramPoint::at(&memory),
+                &address.offset_by_bytes(4),
+                LoadKind::Int32,
+            ),
         );
-        assert!(!terms_have_same_canonical_form(&other, &named));
+        assert!(!same_canonical_int32(
+            MachineOperandView::Shared(&other),
+            named
+        ));
     }
 
     #[test]

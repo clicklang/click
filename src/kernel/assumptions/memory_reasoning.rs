@@ -14,21 +14,6 @@ fn uint64_literal_root(value: u64) -> KernelTerm {
     KernelTerm::written_machine_literal(MachineIntegerType::UInt64, value.into())
 }
 
-// TODO(M5-delete): read-over-write canonicalization (`canonical_term`)
-// has only the old form.
-fn written_order_operand(
-    view: MachineOperandView<'_>,
-) -> Option<std::borrow::Cow<'_, OldMachineTerm>> {
-    view.read_source().or_else(|| {
-        let MachineOperandView::Shared(root) = view else {
-            return None;
-        };
-        crate::kernel::KernelTermExport::condition_machine_operand(root)
-            .ok()
-            .map(std::borrow::Cow::Owned)
-    })
-}
-
 #[cfg(test)]
 thread_local! {
     static PROOF_AWARE_POINTER_INDEX_QUERIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -3542,14 +3527,8 @@ impl PureFactContext {
         else {
             return false;
         };
-        let [Some(left), Some(right)] = operands.map(written_order_operand) else {
-            return false;
-        };
-        let key = super::word_comparison_match_key_views(
-            MachineIntegerType::Int32,
-            relation,
-            [&*left, &*right].map(MachineOperandView::Old),
-        );
+        let key =
+            super::word_comparison_match_key_views(MachineIntegerType::Int32, relation, operands);
         // The index also files the mirrored order under this key. Only a
         // true written machine comparison in that bucket supplies evidence.
         self.condition_facts_by_sides
@@ -3583,38 +3562,38 @@ impl PureFactContext {
         if low.written_word32() != Some(0) || one.written_word32() != Some(1) {
             return false;
         }
-        // The canonical load index is keyed by the written word. Only the
-        // selected addend is needed from the outer comparison.
-        // TODO(M5-delete): `canonical_term`, `canonical_form_of_load_at` and
-        // `terms_have_same_canonical_form` have only the old form.
-        let Some(term) = written_order_operand(term) else {
-            return false;
-        };
-        let named = match term.as_ref() {
-            OldMachineTerm::MemoryLoad(memory, pointer, kind) => Some(
-                crate::kernel::canonical_form_of_load_at(memory, pointer.as_ref().clone(), *kind),
-            ),
-            _ => None,
-        };
-        let mut forms = std::iter::once(term.as_ref())
-            .chain(named.as_ref().filter(|word| *word != term.as_ref()));
-        forms.any(|form| {
-            let nonnegative =
-                StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), form.clone());
+        // A raw read and its selected point can name the same lower bound.
+        // Probe only those two keys, even for a compound addend.
+        let format = MachineIntegerType::Int32;
+        let selected = term.read_point().map(|(point, pointer, kind)| {
+            KernelTerm::from_owned_machine_read(
+                format,
+                crate::kernel::eval::canonical_read_at(point, pointer, kind),
+            )
+        });
+        let named = selected
+            .as_ref()
+            .map(MachineOperandView::Shared)
+            .filter(|view| !term.same_predicate_operand(*view));
+        std::iter::once(term).chain(named).any(|form| {
+            let nonnegative = StoredConditionTerm::word32_compare_views(
+                format, CompareRelation::LessEqual,
+                [MachineOperandView::Shared(&KernelTerm::int32_literal(0)), form],
+            );
             (self.selected_stored_comparison_value(&nonnegative) == Some(true)
                 || self.exact_ordering_modulo_canonical_atoms(nonnegative.producer_view()))
                 // A true `left < _` fact is an order fact filed under the
                 // canonical form of `left` (`OrderFactsByLower`).
                 && self
                     .order_facts_by_lower
-                    .canonical_from(&crate::kernel::eval::canonical_term(form))
+                    .canonical_from(form)
                     .any(|fact| {
                         self.condition_facts.stored_value(fact) == Some(true)
                             && fact.producer_view().comparison().is_some_and(|comparison| {
                                 let (MachineIntegerType::Int32, CompareRelation::LessThan, [left, _]) = comparison else {
                                     return false;
                                 };
-                                written_order_operand(left).is_some_and(|left| crate::kernel::eval::terms_have_same_canonical_form(&left, form))
+                                crate::kernel::eval::same_canonical_int32(left, form)
                             })
                     })
         })
