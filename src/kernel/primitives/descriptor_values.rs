@@ -4375,12 +4375,12 @@ mod protocol_value_tests {
                 OldMachineTerm::int64_constant(1),
             ),
         ] {
-            let read = OldMachineTerm::read_named(
+            let read = crate::kernel::test_terms::read_word(
                 ProgramPoint::at(&intern_memory(SymbolicMemory::new())),
                 Address::symbolic(Variable(10994000)),
                 kind,
             );
-            let (name, _) = crate::kernel::eval::load_variable_for_term(&read).unwrap();
+            let (name, _) = crate::kernel::test_terms::name_integer_read(&read);
             let operand = OldMachineTerm::written_binary(
                 format,
                 MachineBinaryOp::Add,

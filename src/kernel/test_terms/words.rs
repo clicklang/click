@@ -122,6 +122,22 @@ pub(crate) fn read_word(
     read_root(format, point, address, kind)
 }
 
+/// Name an integer read and keep the defining read at the observed format.
+pub(crate) fn name_integer_read(root: &KernelTerm) -> (Variable, KernelTerm) {
+    let crate::kernel::KernelType::Program(ty) = root.ty() else {
+        panic!("expected a machine read")
+    };
+    let format = MachineIntegerType::from_program_type(*ty).expect("an integer read");
+    let read = root
+        .held_written_machine_read()
+        .expect("selected integer read");
+    let (name, definition) = crate::kernel::eval::name_written_load(&read);
+    (
+        name,
+        KernelTerm::from_owned_machine_read(format, definition),
+    )
+}
+
 /// Select an integer read from a memory state with no enclosing program point.
 pub(crate) fn canonical_load(
     memory: crate::kernel::SharedMemory,

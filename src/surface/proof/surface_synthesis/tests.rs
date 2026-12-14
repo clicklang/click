@@ -3227,7 +3227,7 @@ fn load_defining_equation_uses_entry_state() {
     );
     let (variable, defining_load) =
         // TODO(M5-delete): bridge for a callee that still takes the old word
-        crate::kernel::load_variable_for_term(&old_word(&load)).unwrap();
+        crate::kernel::test_terms::name_integer_read(&load);
     let entry = entry.with_local("result", int32_value(int32_var(variable)));
     let requirement = Proposition::condition_is(
         root_comparison(
@@ -3235,7 +3235,7 @@ fn load_defining_equation_uses_entry_state() {
             CompareRelation::Equal,
             &int32_var(variable),
             // TODO(M5-delete): bridge for a callee that still takes the old word
-            &old_root(MachineIntegerType::Int32, &defining_load),
+            &defining_load,
         ),
         true,
     );
@@ -3285,7 +3285,7 @@ fn load_defining_equation_uses_saved_state() {
     );
     let (variable, defining_load) =
         // TODO(M5-delete): bridge for a callee that still takes the old word
-        crate::kernel::load_variable_for_term(&old_word(&load)).unwrap();
+        crate::kernel::test_terms::name_integer_read(&load);
     let retained_state = base.with_local("result", int32_value(int32_var(variable)));
     let entry = retained_state.clone().with_memory(
         SymbolicMemory::new()
@@ -3303,7 +3303,7 @@ fn load_defining_equation_uses_saved_state() {
             CompareRelation::Equal,
             &int32_var(variable),
             // TODO(M5-delete): bridge for a callee that still takes the old word
-            &old_root(MachineIntegerType::Int32, &defining_load),
+            &defining_load,
         ),
         true,
     );
@@ -3376,7 +3376,7 @@ fn example_load_defining_requirement(
     );
     let (variable, defining_load) =
         // TODO(M5-delete): bridge for a callee that still takes the old word
-        crate::kernel::load_variable_for_term(&old_word(&load)).unwrap();
+        crate::kernel::test_terms::name_integer_read(&load);
     (
         state,
         Proposition::condition_is(
@@ -3385,7 +3385,7 @@ fn example_load_defining_requirement(
                 CompareRelation::Equal,
                 &int32_var(variable),
                 // TODO(M5-delete): bridge for a callee that still takes the old word
-                &old_root(MachineIntegerType::Int32, &defining_load),
+                &defining_load,
             ),
             true,
         ),
@@ -3602,14 +3602,14 @@ fn actual_struct_field_load_equation(
     );
     let (variable, defining_load) =
         // TODO(M5-delete): bridge for a callee that still takes the old word
-        crate::kernel::load_variable_for_term(&old_word(&load)).unwrap();
+        crate::kernel::test_terms::name_integer_read(&load);
     let requirement = Proposition::condition_is(
         root_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
             &int32_var(variable),
             // TODO(M5-delete): bridge for a callee that still takes the old word
-            &old_root(MachineIntegerType::Int32, &defining_load),
+            &defining_load,
         ),
         true,
     );
@@ -6301,9 +6301,7 @@ fn shared_scalar_load_raises_and_relowers_to_the_same_read_node() {
         crate::kernel::LoadKind::Int32,
     );
     // TODO(M5-delete): bridge for a callee that still takes the old word
-    let (_, descriptor) = crate::kernel::load_variable_for_term(&old_word(&raw)).unwrap();
-    let root =
-        crate::kernel::KernelTermImport::default().machine(MachineIntegerType::Int32, &descriptor);
+    let (_, root) = crate::kernel::test_terms::name_integer_read(&raw);
     assert!(matches!(
         root.node(),
         crate::kernel::KernelTermNode::MemoryLoad { .. }

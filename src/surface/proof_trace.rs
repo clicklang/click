@@ -1823,27 +1823,11 @@ mod tests {
     fn trace_omits_generated_load_binding_beside_surface_branch_fact() {
         let memory = crate::kernel::intern_memory(SymbolicMemory::new());
         let pointer = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
-        let variable =
-            crate::kernel::load_variable_for_term(&crate::kernel::OldMachineTerm::read_named(
-                crate::kernel::ProgramPoint::at(&memory),
-                pointer.clone(),
-                crate::kernel::LoadKind::Int32,
-            ))
-            .unwrap()
-            .0;
-        let defining = Proposition::condition_is(
-            raw_machine_comparison(
-                MachineIntegerType::Int32,
-                CompareRelation::Equal,
-                &OldMachineTerm::var(variable),
-                &crate::kernel::OldMachineTerm::read_named(
-                    crate::kernel::ProgramPoint::at(&memory),
-                    pointer,
-                    crate::kernel::LoadKind::Int32,
-                ),
-            ),
-            true,
-        );
+        use crate::kernel::test_terms::{int32_read, int32_var, name_integer_read, root_condition};
+        let read = int32_read(crate::kernel::ProgramPoint::at(&memory), pointer);
+        let (variable, _) = name_integer_read(&read);
+        let defining =
+            Proposition::condition_is(root_condition::int32_equal(int32_var(variable), read), true);
         let mut output = String::new();
         append_added_facts(
             &mut output,

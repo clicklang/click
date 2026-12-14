@@ -1534,36 +1534,35 @@ fn indexed_rewrite_does_not_spell_registered_read_definitions() {
             crate::kernel::SymbolicMemory::new().with_block("rewrite_reads", 4096),
         );
         let mut facts = Vec::new();
+        use crate::kernel::test_terms::{
+            int32_add, int32_literal, int32_read, int32_value, int32_var, name_integer_read,
+            root_condition,
+        };
         let mut reads = Vec::new();
         for index in 0..size {
-            let load = OldMachineTerm::read_named(
+            let read = int32_read(
                 crate::kernel::ProgramPoint::at(&memory),
-                Box::new(Address::new(
+                Address::new(
                     "rewrite_reads".into(),
                     AddressOffset::constant(index as i64 * 4),
-                )),
-                crate::kernel::LoadKind::Int32,
-            );
-            let (variable, registered) = crate::kernel::load_variable_for_term(&load).unwrap();
-            let fact = Proposition::condition_is(
-                raw_machine_comparison(
-                    MachineIntegerType::Int32,
-                    CompareRelation::Equal,
-                    &OldMachineTerm::var(variable),
-                    &registered,
                 ),
+            );
+            let (variable, registered) = name_integer_read(&read);
+            let name = int32_var(variable);
+            let fact = Proposition::condition_is(
+                root_condition::int32_equal(name.clone(), registered),
                 true,
             );
             assert!(crate::kernel::is_verified_load_variable_defining_fact(
                 &fact
             ));
             facts.push(fact);
-            reads.push(OldMachineTerm::var(variable));
+            reads.push(name);
         }
         let state = ExecutionState::new()
             .with_memory(memory.memory().clone())
-            .with_local("first", crate::kernel::int32(reads[0].clone()))
-            .with_local("second", crate::kernel::int32(reads[1].clone()));
+            .with_local("first", int32_value(reads[0].clone()))
+            .with_local("second", int32_value(reads[1].clone()));
         let mut retained_states = RecordedStates::new();
         for index in 0..8 {
             retained_states.insert(
@@ -1579,21 +1578,9 @@ fn indexed_rewrite_does_not_spell_registered_read_definitions() {
             kind: ProgramPointKind::Entry,
         };
         let surfaces = SurfacePropositionMap::default();
-        let sum = reads
-            .iter()
-            .cloned()
-            .fold(OldMachineTerm::constant(0), |sum, read| {
-                binary_node!(Int32, Add, sum, read)
-            });
-        let goal = Proposition::condition_is(
-            raw_machine_comparison(
-                MachineIntegerType::Int32,
-                CompareRelation::Equal,
-                &sum,
-                &OldMachineTerm::constant(7),
-            ),
-            true,
-        );
+        let sum = reads.iter().cloned().fold(int32_literal(0), int32_add);
+        let goal =
+            Proposition::condition_is(root_condition::int32_equal(sum, int32_literal(7)), true);
         let root = Proof::for_fixed_state_goal_with_requirements(
             crate::surface::ClaimId::test("registered read rewrite candidates"),
             0,
@@ -1631,7 +1618,7 @@ fn indexed_rewrite_does_not_spell_registered_read_definitions() {
         );
         assert!(facts.iter().all(|fact| root.facts().contains(fact)));
         let alias = Proposition::condition_is(
-            raw_machine_comparison(
+            crate::surface::tests::raw_root_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
                 &reads[0],

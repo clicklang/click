@@ -350,22 +350,20 @@ fn compound_load_condition_hits_and_misses_ignore_other_facts() {
             let mut samples = Vec::new();
             for size in [8u64, 32, 128] {
                 let _session = crate::kernel::VerificationSession::enter();
-                let var = |id| OldMachineTerm::var(Variable(id));
-                let raw = OldMachineTerm::read_named(
-                    ProgramPoint::at(&(crate::kernel::intern_memory(SymbolicMemory::new()))),
-                    Box::new(Address::symbolic(Variable(997_000))),
-                    crate::kernel::LoadKind::Int32,
+                use crate::kernel::test_terms::{
+                    int32_add, int32_literal, int32_read, int32_var, int32_variable as var,
+                    name_integer_read, root_condition,
+                };
+                let raw = int32_read(
+                    ProgramPoint::at(&crate::kernel::intern_memory(SymbolicMemory::new())),
+                    Address::symbolic(Variable(997_000)),
                 );
-                let named = OldMachineTerm::var(
-                    crate::kernel::eval::load_variable_for_term(&raw).unwrap().0,
-                );
-                let compound = |term| OldMachineTerm::add(term, 1u32.into());
-                let condition = |left, right| {
-                    if unsigned {
-                        StoredConditionTerm::unsigned_less_than(left, right)
-                    } else {
-                        StoredConditionTerm::signed_less_than(left, right)
-                    }
+                let named = int32_var(name_integer_read(&raw).0);
+                let compound = |term| int32_add(term, int32_literal(1));
+                let condition = if unsigned {
+                    root_condition::unsigned_less_than
+                } else {
+                    root_condition::signed_less_than
                 };
                 let mut facts = PureFactContext::new();
                 for id in 0..size {

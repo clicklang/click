@@ -599,29 +599,19 @@ mod tests {
         let _session = VerificationSession::enter();
         let memory = intern_memory(SymbolicMemory::new());
         let pointer = Address::symbolic(Variable(998_707));
-        let read = crate::kernel::OldMachineTerm::read_named(
-            ProgramPoint::at(&memory),
-            pointer.clone(),
-            LoadKind::Int32,
-        );
-        assert_eq!(
-            for_operand(MachineOperandView::Old(&read)).unwrap().bytes,
-            8
-        );
-        assert!(
-            existing_at(
-                MachineOperandView::Old(&read).read_point().unwrap().0,
-                &pointer,
-                LoadKind::Int32
-            )
-            .is_none()
-        );
+        let point = ProgramPoint::at(&memory);
+        let read = crate::kernel::KernelMemoryRead::at(point.clone(), &pointer)
+            .scalar_operand(MachineIntegerType::Int32, LoadKind::Int32);
+        let operand = MachineOperandView::Shared(&read);
+        assert_eq!(for_operand(operand).unwrap().bytes, 8);
+        assert!(existing_at(&point, &pointer, LoadKind::Int32).is_none());
         let live = intern_memory(memory.memory().clone().store(
             pointer.offset_by_bytes(16),
-            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(1u32.into())),
+            crate::kernel::test_terms::int32_literal_value(1),
         ));
         record(&memory, &pointer, LoadKind::Int32, &live, 4);
-        let observed = for_operand(MachineOperandView::Old(&read)).unwrap();
+        let observed = for_operand(operand).unwrap();
+        assert!(!read.has_cached_machine_leaf());
         assert_eq!(observed.bytes, 4);
         assert_eq!(observed.origin, Some(ProgramPoint::at(&live)));
     }
@@ -632,20 +622,17 @@ mod tests {
             AddressOffset::constant(0),
         );
         let memory = intern_memory(SymbolicMemory::new().with_block(pointer.base.clone(), 4));
-        let read = crate::kernel::OldMachineTerm::read_named(
-            ProgramPoint::at(&memory),
-            pointer.clone(),
-            LoadKind::Int32,
-        );
+        use crate::kernel::test_terms::{
+            int32_add, int32_literal, int32_read, int32_var, root_condition, view,
+        };
+        let read = int32_read(ProgramPoint::at(&memory), pointer.clone());
         let bound = Variable(998_800 + index);
+        let zero = int32_literal(0);
+        let end = int32_add(read.clone(), int32_var(bound));
         let range = MemoryRange::new_with_element_width(
             Address::new("frame-target".into(), AddressOffset::constant(0)),
-            crate::kernel::MachineOperandView::Old(&0u32.into()),
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::add_at(
-                MachineIntegerType::Int32,
-                read.clone(),
-                OldMachineTerm::var(bound),
-            )),
+            view(&zero),
+            view(&end),
             4,
         );
         let origin = intern_memory(memory.memory().clone().with_call_memory_havoc(
@@ -658,7 +645,7 @@ mod tests {
         // contains a range bound that refers to the same structural version.
         record(&memory, &pointer, LoadKind::Int32, &origin, 4);
         (
-            Proposition::condition_is(StoredConditionTerm::int32_equal(read, 0u32.into()), true),
+            Proposition::condition_is(root_condition::int32_equal(read, zero), true),
             bound,
         )
     }
@@ -705,7 +692,7 @@ mod tests {
         assert!(observe(&other_format).origin.is_none());
         let later = intern_memory(memory.memory().clone().store(
             pointer.offset_by_bytes(16),
-            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(1u32.into())),
+            crate::kernel::test_terms::int32_literal_value(1),
         ));
         record(&memory, &pointer, LoadKind::Int32, &later, 8);
         assert_eq!(observe(&read).bytes, 8);
@@ -734,18 +721,23 @@ mod tests {
         let first_id = record_at(&first, &pointer, kind, &first, 4);
         let second_id = record_at(&second, &pointer, kind, &second, 8);
         assert_ne!(first_id, second_id);
-        let first_read =
-            crate::kernel::OldMachineTerm::read_named(first.clone(), pointer.clone(), kind);
-        let second_read = crate::kernel::OldMachineTerm::read_named(second, pointer.clone(), kind);
-        let observe = |read| for_operand(MachineOperandView::Old(read)).unwrap().bytes;
-        assert_eq!(observe(&first_read), 4);
-        assert_eq!(observe(&second_read), 8);
+        use crate::kernel::KernelMemoryRead;
+        let first_site = KernelMemoryRead::at(first.clone(), &pointer);
+        let second_site = KernelMemoryRead::at(second.clone(), &pointer);
+        let observe = |site: &KernelMemoryRead| {
+            let root = site.scalar_operand(MachineIntegerType::UInt64, kind);
+            let observed = for_operand(MachineOperandView::Shared(&root)).unwrap();
+            assert!(!root.has_cached_machine_leaf());
+            observed.bytes
+        };
+        assert_eq!(observe(&first_site), 4);
+        assert_eq!(observe(&second_site), 8);
         produced(
             &ScalarReadComparisonIdentity::new(first, &pointer, kind),
-            ScalarReadDescriptor::from_term(&second_read).unwrap(),
+            ScalarReadDescriptor::new(&second, &pointer, kind),
         );
-        let first_read = WrittenMachineRead::from_word(first_read).unwrap();
-        let second_read = WrittenMachineRead::from_word(second_read).unwrap();
+        let first_read = first_site.written_read(kind);
+        let second_read = second_site.written_read(kind);
         let latest_read = latest(&first_read).unwrap();
         assert_eq!(
             latest_read.written_read_parts(),
@@ -762,7 +754,7 @@ mod tests {
         let before = intern_memory(SymbolicMemory::new());
         let after = intern_memory(SymbolicMemory::new().store(
             pointer.clone(),
-            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(1u32.into())),
+            crate::kernel::test_terms::int32_literal_value(1),
         ));
         let first = record(&before, &pointer, LoadKind::Int32, &before, 4);
         let other_kind = record(&before, &pointer, LoadKind::Int16, &before, 2);
