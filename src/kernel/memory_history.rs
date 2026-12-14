@@ -10841,7 +10841,7 @@ mod common_boolean_transport_tests {
             crate::kernel::MachineBinaryOp::Add,
             [count.clone(), other.element_count().unwrap().clone()],
         );
-        let measured = other.with_replaced_typed_count(combined.clone());
+        let measured = other.with_replaced_element_count(combined.clone());
         let framed = transport_framed_atomic_pointer_value(&measured, &after, None).unwrap();
         assert_eq!(framed.element_count(), Some(&combined));
         assert!(!count.has_cached_machine_leaf());

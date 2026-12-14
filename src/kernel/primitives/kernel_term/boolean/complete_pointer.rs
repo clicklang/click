@@ -376,9 +376,7 @@ mod tests {
         let wide = |count| {
             pointer
                 .clone()
-                .with_element_count(crate::kernel::MachineOperandView::Old(
-                    &OldMachineTerm::uint64_constant(count),
-                ))
+                .with_element_count(crate::kernel::test_terms::uint64_literal(count))
         };
         for (pointer, other) in [
             (pointer.clone(), pointer.clone().with_address(addr)),

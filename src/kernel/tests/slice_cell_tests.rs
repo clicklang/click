@@ -18,7 +18,7 @@ fn wide(pointer: u64, length: u64) -> Pointer {
         Address::symbolic(Variable(pointer)),
         ProgramType::UInt8Pointer,
     )
-    .with_element_count(crate::kernel::MachineOperandView::Shared(&count(length)))
+    .with_element_count(count(length))
 }
 
 fn bytes() -> ProgramType {
@@ -337,9 +337,7 @@ fn only_a_whole_slice_read_resolves() {
     let s = wide(961_047, 961_048);
     let memory = SymbolicMemory::new().store(cell(0), ProgramValue::Pointer(s));
     let read = loaded_slice(&logical_load(&memory, 0, bytes()));
-    let rebuilt = read
-        .clone()
-        .with_replaced_element_count(crate::kernel::MachineOperandView::Shared(&count(961_049)));
+    let rebuilt = read.clone().with_replaced_element_count(count(961_049));
     assert_eq!(
         crate::kernel::eval::slice_read_over_write_value(&rebuilt),
         None

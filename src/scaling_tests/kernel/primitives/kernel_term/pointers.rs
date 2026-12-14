@@ -140,8 +140,8 @@ fn wide_pointer_component_reads_stay_flat() {
     let costs = [8u64, 32, 128].map(|size| {
         let unrelated = (0..size)
             .map(|index| {
-                element_source().with_element_count(crate::kernel::MachineOperandView::Old(
-                    &OldMachineTerm::var(Variable(1000200 + index)),
+                element_source().with_element_count(crate::kernel::test_terms::uint64_var(
+                    Variable(1000200 + index),
                 ))
             })
             .collect::<Vec<_>>();

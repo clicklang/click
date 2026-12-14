@@ -199,9 +199,7 @@ fn slice_data_resolution_does_not_read_the_selected_counts_application_slots() {
         );
         let stored = data
             .clone()
-            .with_element_count(crate::kernel::MachineOperandView::Old(
-                &OldMachineTerm::uint64_constant(7),
-            ));
+            .with_element_count(crate::kernel::test_terms::uint64_literal(7));
         let memory = SymbolicMemory::new()
             .with_block(
                 "slice_data_read_cell",
@@ -218,7 +216,7 @@ fn slice_data_resolution_does_not_read_the_selected_counts_application_slots() {
             MachineIntegerType::UInt64,
             OldMachineTerm::PureApplicationCount(application.clone()),
         );
-        let side = read.clone().with_replaced_typed_count(count.clone());
+        let side = read.clone().with_replaced_element_count(count.clone());
         let exports = KernelTermExport::machine_export_count();
         let (resolved, work) = crate::instrumentation::measure_deterministic_work(|| {
             slice_read_side_over_write_value(&side).expect("selected slice data")

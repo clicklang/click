@@ -13884,9 +13884,7 @@ fn an_unnamed_slice_raises_as_its_construction() {
     else {
         unreachable!("a typed pointer is a pointer")
     };
-    let slice = data.with_element_count(crate::kernel::MachineOperandView::Shared(
-        &uint64_literal(4),
-    ));
+    let slice = data.with_element_count(uint64_literal(4));
     let raised = slices::raise_slice(
         &slice,
         ParameterBinding::default(),
@@ -13965,11 +13963,7 @@ fn a_string_slice_raises_with_its_own_operations() {
     else {
         unreachable!("a typed pointer is a pointer")
     };
-    let unnamed = data
-        .with_element_count(crate::kernel::MachineOperandView::Shared(&uint64_literal(
-            4,
-        )))
-        .with_type(string);
+    let unnamed = data.with_element_count(uint64_literal(4)).with_type(string);
     let Some(SyntaxTerm::Call { name, arguments }) = raise(&unnamed) else {
         panic!("an unnamed string slice raises as a call");
     };
@@ -14064,9 +14058,7 @@ fn a_pointer_into_a_slice_parameter_steps_by_its_element() {
         let ProgramValue::Pointer(pointer) = ProgramValue::typed_pointer(data.clone(), thin) else {
             unreachable!("a typed pointer is a pointer")
         };
-        let slice = ProgramValue::Pointer(pointer.with_element_count(
-            crate::kernel::MachineOperandView::Shared(&uint64_literal(3)),
-        ));
+        let slice = ProgramValue::Pointer(pointer.with_element_count(uint64_literal(3)));
         let parameters = [crate::languages::interface::ImportedParameter::new(
             InterfaceType::Slice(element),
             "xs".into(),

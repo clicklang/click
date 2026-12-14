@@ -157,10 +157,8 @@ fn slice_entry_span_keeps_the_selected_count_producer() {
         "contract_slice_count".into(),
         vec![],
     );
-    let data = pointer(930_451).with_element_count(crate::kernel::MachineOperandView::Old(
-        &OldMachineTerm::uint64_constant(0),
-    ));
-    let slice = data.with_replaced_typed_count(count.clone());
+    let data = pointer(930_451).with_element_count(crate::kernel::test_terms::uint64_literal(0));
+    let slice = data.with_replaced_element_count(count.clone());
     let exports = KernelTermExport::machine_export_count();
     let (span, coverage) = crate::kernel::api::contract_certification::slice_parameter_entry_facts(
         slice.shared(),
@@ -203,9 +201,7 @@ fn slice_entry_bounds_allow_formation_without_read_authority() {
     // A slice parameter is one wide pointer whose count is 2.
     let slice = p
         .clone()
-        .with_element_count(crate::kernel::MachineOperandView::Old(
-            &OldMachineTerm::uint64_constant(2),
-        ));
+        .with_element_count(crate::kernel::test_terms::uint64_literal(2));
     let state = ExecutionState::new().with_local("data", ProgramValue::Pointer(slice.clone()));
     let function = program_function(
         ProgramType::Void,

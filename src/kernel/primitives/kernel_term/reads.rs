@@ -377,6 +377,21 @@ impl KernelTerm {
         WrittenMachineRead::from_word(word.clone()).ok()
     }
 
+    /// An output read keeps its selected producer. A cold descriptor
+    /// supplies the load at its own point without acquiring read-site
+    /// ownership or populating the compatibility leaf.
+    pub(in crate::kernel) fn read_for_output(&self) -> Option<WrittenMachineRead> {
+        if let Some(read) = self.held_machine_read() {
+            return Some(read);
+        }
+        let (point, address, kind) = self.written_read_descriptor()?;
+        Some(WrittenMachineRead::exported(
+            point.clone(),
+            Box::new(address),
+            kind,
+        ))
+    }
+
     /// Selected native read leaf for consumers still using the native atom
     /// interface. Never expands a surrounding shared arithmetic expression.
     pub(crate) fn machine_read_leaf(&self) -> Option<&OldMachineTerm> {

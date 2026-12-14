@@ -108,9 +108,7 @@ fn slice_returning_calls_name_their_counts() {
                 Address::symbolic(Variable(964_020)),
                 ProgramType::UInt8Pointer,
             )
-            .with_element_count(crate::kernel::MachineOperandView::Old(&old_word(
-                &int32_var(Variable(964_021)),
-            ))),
+            .with_element_count(uint64_var(Variable(964_021))),
         ))),
     )
     .with_contract(Vec::new(), Vec::new(), Vec::new(), Vec::new(), true);
@@ -128,9 +126,7 @@ fn slice_returning_calls_name_their_counts() {
     let initial = |id: u64| {
         ProgramValue::Pointer(
             Pointer::new(Address::symbolic(Variable(id)), ProgramType::UInt8Pointer)
-                .with_element_count(crate::kernel::MachineOperandView::Old(&old_word(
-                    &int32_var(Variable(id + 1)),
-                ))),
+                .with_element_count(uint64_var(Variable(id + 1))),
         )
     };
     let statement = program_seq(

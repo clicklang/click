@@ -889,15 +889,8 @@ mod tests {
         );
     }
 
-    fn count(id: u64) -> OldMachineTerm {
-        OldMachineTerm::var(Variable(id))
-    }
-    /// The root a pointer holds for the count [`count`] writes.
     fn count_root(id: u64) -> KernelTerm {
-        KernelTerm::retained_machine_operand(
-            MachineIntegerType::UInt64,
-            MachineOperandView::Old(&count(id)),
-        )
+        crate::kernel::test_terms::uint64_var(Variable(id))
     }
     fn hash_of(value: &impl Hash) -> u64 {
         let mut state = std::collections::hash_map::DefaultHasher::new();
@@ -940,10 +933,7 @@ mod tests {
     #[test]
     fn wide_pointer_identity_adds_the_element_count() {
         let thin = element_source();
-        let wide = |id| {
-            thin.clone()
-                .with_element_count(crate::kernel::MachineOperandView::Old(&count(id)))
-        };
+        let wide = |id| thin.clone().with_element_count(count_root(id));
         let (a, same, b) = (wide(1000102), wide(1000102), wide(1000103));
         assert_eq!(a, same);
         assert_eq!(hash_of(&a), hash_of(&same));
@@ -970,7 +960,9 @@ mod tests {
         let application = |id| {
             SharedPureApplication::intern(
                 "bytes_of".into(),
-                vec![PureFunctionArgument::Value(crate::kernel::int32(count(id)))],
+                vec![PureFunctionArgument::Value(
+                    crate::kernel::test_terms::int32_variable_value(id),
+                )],
             )
         };
         let calls = [
@@ -982,20 +974,23 @@ mod tests {
         let slices = calls
             .each_ref()
             .map(|call| thin.clone().with_application_count(call));
-        let words = calls.map(OldMachineTerm::PureApplicationCount);
-        let variable = count(1000104);
-        let scalar = thin
-            .clone()
-            .with_element_count(crate::kernel::MachineOperandView::Old(&variable));
+        use crate::kernel::execution_value::storage_keys::ScalarAtom;
+        let scalar = thin.clone().with_element_count(count_root(1000104));
         let exports = KernelTermExport::machine_export_count();
-        for (slice, word) in slices.iter().zip(&words) {
+        for (slice, call) in slices.iter().zip(&calls) {
             let metadata = slice.metadata().unwrap();
-            assert_eq!(hash_of(&metadata), hash_of(word));
-            assert_eq!(format!("{metadata:?}"), format!("ElementCount({word:?})"));
-            assert_eq!(scalar.cmp(slice), variable.cmp(word));
-            for (other, written) in slices.iter().zip(&words) {
-                assert_eq!(slice.cmp(other), word.cmp(written));
-                assert_eq!(slice == other, word == written);
+            assert_eq!(
+                hash_of(&metadata),
+                hash_of(&ScalarAtom::ApplicationCount(call.identity()))
+            );
+            assert_eq!(
+                format!("{metadata:?}"),
+                format!("ElementCount(PureApplicationCount({call:?}))")
+            );
+            assert_eq!(scalar.cmp(slice), std::cmp::Ordering::Less);
+            for (other, other_call) in slices.iter().zip(&calls) {
+                assert_eq!(slice.cmp(other), call.cmp(other_call));
+                assert_eq!(slice == other, call == other_call);
                 if slice == other {
                     assert_eq!(hash_of(slice), hash_of(other));
                 }
@@ -1023,8 +1018,7 @@ mod tests {
                 address.clone(),
                 crate::kernel::LoadKind::Bits64,
             );
-            thin.clone()
-                .with_element_count(MachineOperandView::Shared(&count))
+            thin.clone().with_element_count(count)
         });
         let exports = KernelTermExport::machine_export_count();
         assert_ne!(exact.element_count(), indexed.element_count());
@@ -1041,9 +1035,7 @@ mod tests {
     fn wide_pointer_components_read_in_place() {
         let _session = crate::kernel::VerificationSession::enter();
         let thin = element_source();
-        let wide = thin
-            .clone()
-            .with_element_count(crate::kernel::MachineOperandView::Old(&count(1000104)));
+        let wide = thin.clone().with_element_count(count_root(1000104));
         assert_eq!(
             wide.shared()
                 .element_count_root()
@@ -1062,10 +1054,7 @@ mod tests {
         assert_eq!(wide.array_object(), thin.array_object());
         assert!(wide.qualifiers().is_some());
         // Kernel construction from the thin handle and a usize term.
-        let n = KernelTerm::retained_machine_operand(
-            MachineIntegerType::UInt64,
-            MachineOperandView::Old(&count(1000104)),
-        );
+        let n = count_root(1000104);
         let built = thin.shared().with_element_count(n.clone());
         assert_eq!(built.len(), Some(&n));
         assert_eq!(wide.shared().len(), Some(&n));
@@ -1074,19 +1063,13 @@ mod tests {
         let exported = built.export().unwrap();
         assert_eq!(exported, wide);
         assert!(built.same_source_payload(wide.shared()));
-        let other = thin
-            .shared()
-            .with_element_count(KernelTerm::retained_machine_operand(
-                MachineIntegerType::UInt64,
-                MachineOperandView::Old(&count(1000105)),
-            ));
+        let other = thin.shared().with_element_count(count_root(1000105));
         assert!(!built.same_source_payload(&other));
         assert!(!built.same_source_payload(thin.shared()));
     }
 
     /// A count named by a variable is stored as that variable's kernel root:
-    /// the walkers see a shared operand, and the term is the one importing
-    /// the written variable gives.
+    /// both walkers see the same selected operand.
     #[test]
     fn a_variable_count_is_retained_as_its_kernel_root() {
         let variable = Variable(1_000_108);
@@ -1100,9 +1083,8 @@ mod tests {
     #[test]
     #[should_panic(expected = "a wide pointer is built from a thin pointer")]
     fn a_wide_pointer_is_not_widened_again() {
-        let wide = element_source()
-            .with_element_count(crate::kernel::MachineOperandView::Old(&count(1000106)));
-        let _ = wide.with_element_count(crate::kernel::MachineOperandView::Old(&count(1000107)));
+        let wide = element_source().with_element_count(count_root(1000106));
+        let _ = wide.with_element_count(count_root(1000107));
     }
 
     /// Substitution and variable collection reach the count term, through
@@ -1111,8 +1093,7 @@ mod tests {
     fn substitution_and_collection_reach_the_element_count() {
         let _session = crate::kernel::VerificationSession::enter();
         let (from, to) = (Variable(1000110), Variable(1000111));
-        let wide = element_source()
-            .with_element_count(crate::kernel::MachineOperandView::Old(&count(from.0)));
+        let wide = element_source().with_element_count(count_root(from.0));
         let source = count_root(from.0);
         let replacement = count_root(to.0);
         let mut rewrite =
@@ -1182,12 +1163,7 @@ mod tests {
                 })
             }
         }
-        let kernel = |id: u64| {
-            KernelTerm::retained_machine_operand(
-                MachineIntegerType::UInt64,
-                MachineOperandView::Old(&count(id)),
-            )
-        };
+        let kernel = count_root;
         let rewritten = wide
             .shared()
             .try_rewrite(&mut Numeric(kernel(from.0), kernel(to.0)))
