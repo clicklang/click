@@ -1834,6 +1834,57 @@ impl<'a> Proof<'a> {
         ))
     }
 
+    fn evaluate_theorem_program_value<'n>(
+        &self,
+        context: &PureProofContext<'_>,
+        expression: &SyntaxTerm,
+        names: impl Iterator<Item = &'n String> + Clone,
+    ) -> Result<crate::kernel::ExecutionValue, String> {
+        let values = names
+            .clone()
+            .filter_map(|name| {
+                context
+                    .theorem_context
+                    .values
+                    .get_retained(name)
+                    .map(|value| (name.clone(), value.clone()))
+            })
+            .collect();
+        let arrays = names
+            .clone()
+            .filter_map(|name| {
+                context
+                    .theorem_context
+                    .array_refs
+                    .get(name)
+                    .map(|value| (name.clone(), value.clone()))
+            })
+            .collect();
+        let algebraic_values = names
+            .filter_map(|name| {
+                self.known_algebraic_value(name)
+                    .cloned()
+                    .or_else(|| {
+                        self.structural_induction_setup()?
+                            .algebraic_values
+                            .get(name)
+                            .cloned()
+                    })
+                    .map(|value| (name.clone(), value))
+            })
+            .collect();
+        let state = ExecutionState::at_point(&context.theorem_context.point);
+        evaluate_fixed_state_program_value(
+            expression,
+            self.facts().assumptions(),
+            ContractEnvironment::new(&values, &arrays),
+            algebraic_values,
+            FixedStateFrame::new(&state, &state, None, &RecordedStates::new()),
+            context.spec_definitions,
+            &BTreeSet::new(),
+        )
+    }
+
     fn apply_pure_machine_witness(
         &self,
         witness: &ProofWitness,
@@ -1898,53 +1949,11 @@ impl<'a> Proof<'a> {
         // and lexical bindings, then use the same typed instantiation as a
         // fixed-state witness. No assumption or proof of the body is added.
         let names = contract_expression_referenced_names(checked_witness.value());
-        let values = names
-            .iter()
-            .filter_map(|name| {
-                context
-                    .theorem_context
-                    .values
-                    .get_retained(name)
-                    .map(|value| (name.clone(), value.clone()))
-            })
-            .collect();
-        let arrays = names
-            .iter()
-            .filter_map(|name| {
-                context
-                    .theorem_context
-                    .array_refs
-                    .get(name)
-                    .map(|value| (name.clone(), value.clone()))
-            })
-            .collect();
-        let algebraic_values = names
-            .iter()
-            .filter_map(|name| {
-                self.known_algebraic_value(name)
-                    .cloned()
-                    .or_else(|| {
-                        self.structural_induction_setup()?
-                            .algebraic_values
-                            .get(name)
-                            .cloned()
-                    })
-                    .map(|value| (name.clone(), value))
-            })
-            .collect();
-        let state = ExecutionState::at_point(&context.theorem_context.point);
-        let value = evaluate_fixed_state_program_value(
-            checked_witness.value(),
-            self.facts().assumptions(),
-            ContractEnvironment::new(&values, &arrays),
-            algebraic_values,
-            FixedStateFrame::new(&state, &state, None, &RecordedStates::new()),
-            context.spec_definitions,
-            &BTreeSet::new(),
-        )
-        .map_err(|message| {
-            self.step_error(format!("could not evaluate witness value: {message}"))
-        })?;
+        let value = self
+            .evaluate_theorem_program_value(context, checked_witness.value(), names.iter())
+            .map_err(|message| {
+                self.step_error(format!("could not evaluate witness value: {message}"))
+            })?;
         let proposition = apply_witness_tactic(
             value,
             goal,
@@ -2326,50 +2335,7 @@ impl<'a> Proof<'a> {
                     names.push(name);
                 }
             }
-            let values = names
-                .iter()
-                .filter_map(|name| {
-                    context
-                        .theorem_context
-                        .values
-                        .get_retained(name)
-                        .map(|value| (name.clone(), value.clone()))
-                })
-                .collect();
-            let arrays = names
-                .iter()
-                .filter_map(|name| {
-                    context
-                        .theorem_context
-                        .array_refs
-                        .get(name)
-                        .map(|value| (name.clone(), value.clone()))
-                })
-                .collect();
-            let algebraic_values = names
-                .iter()
-                .filter_map(|name| {
-                    self.known_algebraic_value(name)
-                        .cloned()
-                        .or_else(|| {
-                            self.structural_induction_setup()?
-                                .algebraic_values
-                                .get(name)
-                                .cloned()
-                        })
-                        .map(|value| (name.clone(), value))
-                })
-                .collect();
-            let state = ExecutionState::at_point(&context.theorem_context.point);
-            evaluate_fixed_state_program_value(
-                &argument,
-                self.facts().assumptions(),
-                ContractEnvironment::new(&values, &arrays),
-                algebraic_values,
-                FixedStateFrame::new(&state, &state, None, &RecordedStates::new()),
-                context.spec_definitions,
-                &BTreeSet::new(),
-            )
+            self.evaluate_theorem_program_value(context, &argument, names.iter())
         } else {
             let view = self.instantiate_operation_view()?;
             let parameter_values = parameter_values(view.parameter_binding)
