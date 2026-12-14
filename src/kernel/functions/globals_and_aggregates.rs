@@ -2,6 +2,33 @@
 
 use super::*;
 
+fn bind_array_object(
+    state: &mut ExecutionState,
+    kernel_name: &BindingName,
+    source_name: &str,
+    element_type: ProgramType,
+    length: u32,
+    slot: Address,
+    constant: bool,
+) {
+    state.locals.set_array_object_at_with_constant(
+        kernel_name.clone(),
+        element_type,
+        length,
+        slot.clone(),
+        constant,
+    );
+    if kernel_name.named() != Some(source_name) && !state.locals.contains_name(source_name) {
+        state.locals.set_array_object_at_with_constant(
+            source_name.to_string(),
+            element_type,
+            length,
+            slot,
+            constant,
+        );
+    }
+}
+
 /// The static storage `function` reads, materialized as one region: every
 /// block and initializer it installs reaches one new point together, and a
 /// state that already holds all of it stays where it is.
@@ -214,24 +241,15 @@ fn initialize_program_function_globals_with(
         if !bind {
             continue;
         }
-        state.locals.set_array_object_at_with_constant(
-            global_array.kernel_name().clone(),
+        bind_array_object(
+            &mut state,
+            global_array.kernel_name(),
+            global_array.name(),
             global_array.element_type(),
             global_array.length(),
-            slot.clone(),
+            slot,
             global_array.is_constant(),
         );
-        if global_array.kernel_name().named() != Some(global_array.name())
-            && !state.locals.contains_name(global_array.name())
-        {
-            state.locals.set_array_object_at_with_constant(
-                global_array.name().to_string(),
-                global_array.element_type(),
-                global_array.length(),
-                slot,
-                global_array.is_constant(),
-            );
-        }
     }
     for global_aggregate in function.global_aggregates() {
         let slot = SymbolicMemory::global_pointer(global_aggregate.kernel_name());
@@ -332,27 +350,15 @@ fn initialize_program_function_globals_with(
         if !bind {
             continue;
         }
-        state.locals.set_array_object_at_with_constant(
-            global_aggregate_array.kernel_name().clone(),
+        bind_array_object(
+            &mut state,
+            global_aggregate_array.kernel_name(),
+            global_aggregate_array.source_name(),
             ProgramType::UInt8,
             bytes,
-            slot.clone(),
+            slot,
             global_aggregate_array.is_constant(),
         );
-        if global_aggregate_array.kernel_name().named()
-            != Some(global_aggregate_array.source_name())
-            && !state
-                .locals
-                .contains_name(global_aggregate_array.source_name())
-        {
-            state.locals.set_array_object_at_with_constant(
-                global_aggregate_array.source_name().to_string(),
-                ProgramType::UInt8,
-                bytes,
-                slot,
-                global_aggregate_array.is_constant(),
-            );
-        }
     }
     for static_local in function.static_variables() {
         let slot = SymbolicMemory::static_pointer(function.name(), static_local.kernel_name());
@@ -450,24 +456,15 @@ fn initialize_program_function_globals_with(
         if !bind {
             continue;
         }
-        state.locals.set_array_object_at_with_constant(
-            static_array.kernel_name().clone(),
+        bind_array_object(
+            &mut state,
+            static_array.kernel_name(),
+            static_array.source_name(),
             static_array.element_type(),
             static_array.length(),
-            slot.clone(),
+            slot,
             static_array.is_constant(),
         );
-        if static_array.kernel_name().named() != Some(static_array.source_name())
-            && !state.locals.contains_name(static_array.source_name())
-        {
-            state.locals.set_array_object_at_with_constant(
-                static_array.source_name().to_string(),
-                static_array.element_type(),
-                static_array.length(),
-                slot,
-                static_array.is_constant(),
-            );
-        }
     }
     for static_aggregate in function.static_aggregates() {
         let slot = SymbolicMemory::static_pointer(function.name(), static_aggregate.kernel_name());
@@ -567,27 +564,15 @@ fn initialize_program_function_globals_with(
         if !bind {
             continue;
         }
-        state.locals.set_array_object_at_with_constant(
-            static_aggregate_array.kernel_name().clone(),
+        bind_array_object(
+            &mut state,
+            static_aggregate_array.kernel_name(),
+            static_aggregate_array.source_name(),
             ProgramType::UInt8,
             bytes,
-            slot.clone(),
+            slot,
             static_aggregate_array.is_constant(),
         );
-        if static_aggregate_array.kernel_name().named()
-            != Some(static_aggregate_array.source_name())
-            && !state
-                .locals
-                .contains_name(static_aggregate_array.source_name())
-        {
-            state.locals.set_array_object_at_with_constant(
-                static_aggregate_array.source_name().to_string(),
-                ProgramType::UInt8,
-                bytes,
-                slot,
-                static_aggregate_array.is_constant(),
-            );
-        }
     }
     (state, staged)
 }
