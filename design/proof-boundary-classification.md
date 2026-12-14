@@ -199,7 +199,7 @@ The operation records group by caller:
 | --- | ---: | --- |
 | Theorem application on `ProofDriver` | 1 | Pure, fixed-state, live and returned-outcome named applications retain arguments and conclusions while the driver solves their obligations. Population-member-count-zero and Integer range-fold built-ins use that same obligation route. The selector edge remains for unsupported outcome dispatch. Migrated primitives have test-build discovery guards; generic applications instantiate checked statements without re-running declaration proofs. The guard does not certify unregistered helper loops as fast. ArithmeticUsing remains smart and dispatches through search. |
 | Internal transport checking | 2 | `certified_fact_transport_reaches` and `check_fixed_state_fact_transport_inner` call atomic derivation. |
-| Definition validation | 2 | `symbolic_segment_covers_index` and `symbolic_segment_covers_range` join the mixed `segment_contains_pointer` record in one declaration-validation concern. There is no ordinary user obligation/expansion boundary established for these checks. |
+| Definition validation | 1 | `symbolic_segment_covers` checks both ranges and indices and joins the mixed `segment_contains_pointer` record in one declaration-validation concern. There is no ordinary user obligation/expansion boundary established for these checks. |
 
 At this audit baseline, four kernel bridges mapped to three groups: loan
 aliases and access (L1), ownership candidates (R2), and call framing (C1). The

@@ -275,8 +275,7 @@ pub fn inventory(path: &str, file: &syn::File) -> BTreeMap<String, usize> {
                     | "certified_transitions_from_execution"
                     | "capture_resource_field_initializer"
                     | "surface_branch_path_for_outcome"
-                    | "symbolic_segment_covers_index"
-                    | "symbolic_segment_covers_range"
+                    | "symbolic_segment_covers"
             ) {
                 "operation"
             } else if matches!(
