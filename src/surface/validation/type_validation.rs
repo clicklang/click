@@ -3262,7 +3262,7 @@ fn infer_spec_value_type(
     }
 }
 
-fn is_untyped_integer_literal_expression(expression: &SyntaxTerm) -> bool {
+pub(super) fn is_untyped_integer_literal_expression(expression: &SyntaxTerm) -> bool {
     match expression {
         SyntaxTerm::IntegerLiteral(_) => true,
         SyntaxTerm::Negate(inner) => is_untyped_integer_literal_expression(inner),

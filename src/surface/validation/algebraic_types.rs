@@ -1979,20 +1979,6 @@ fn expression_is_integer_binding(expression: &SyntaxTerm, bindings: &BinderSet) 
     }
 }
 
-fn expression_is_untyped_integer_literal(expression: &SyntaxTerm) -> bool {
-    match expression {
-        SyntaxTerm::IntegerLiteral(_) => true,
-        SyntaxTerm::Negate(inner) => expression_is_untyped_integer_literal(inner),
-        SyntaxTerm::Add(left, right)
-        | SyntaxTerm::Subtract(left, right)
-        | SyntaxTerm::Multiply(left, right) => {
-            expression_is_untyped_integer_literal(left)
-                && expression_is_untyped_integer_literal(right)
-        }
-        _ => false,
-    }
-}
-
 /// Preserve an Integer result carrier when an algebraic match is nested inside
 /// another algebraic match.  `validate_algebraic_expression` deliberately
 /// returns only algebraic result types, so a successful Integer match would
@@ -2108,7 +2094,7 @@ fn expression_is_integer_match_result(
                     )?;
                 if integer_arm {
                     has_integer_arm = true;
-                } else if !expression_is_untyped_integer_literal(&arm_body) {
+                } else if !is_untyped_integer_literal_expression(&arm_body) {
                     return Ok(false);
                 }
             }
@@ -2598,7 +2584,7 @@ fn validate_algebraic_expression_node(
                             )?
                         {
                             Some(ClickType::Integer)
-                        } else if expression_is_untyped_integer_literal(&arm_body) {
+                        } else if is_untyped_integer_literal_expression(&arm_body) {
                             // Numeric syntax remains untyped until the
                             // surrounding match supplies its result carrier.
                             // Integer-returning functions perform that

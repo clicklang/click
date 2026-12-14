@@ -93,25 +93,21 @@ enum ExpressionSearch<'a> {
     At(&'a dyn Fn(&ProgramPointSelector) -> bool),
 }
 
+impl ExpressionSearch<'_> {
+    fn matches_selector(self, selector: &ProgramPointSelector) -> bool {
+        matches!(self, Self::At(later) if later(selector))
+    }
+}
+
 fn search_expression(expression: &SyntaxTerm, search: ExpressionSearch<'_>) -> bool {
     let has = |term: &SyntaxTerm| search_expression(term, search);
-    let in_proposition = |prop: &SyntaxProposition| match search {
-        ExpressionSearch::Old => proposition_contains_old_expression(prop),
-        ExpressionSearch::Count => proposition_contains_resource_count(prop),
-        ExpressionSearch::At(later) => proposition_contains_at_expression_where(later, prop),
-    };
+    let in_proposition = |prop: &SyntaxProposition| search_proposition(prop, search);
 
     match expression {
         SyntaxTerm::IntegerContext(value) => has(value),
 
         SyntaxTerm::Proposition(proposition) => in_proposition(proposition),
-        SyntaxTerm::Resource(subject) => match search {
-            ExpressionSearch::Old => resource_subject_contains_old_expression(subject),
-            ExpressionSearch::At(later) => {
-                resource_subject_contains_at_expression_where(later, subject)
-            }
-            ExpressionSearch::Count => false,
-        },
+        SyntaxTerm::Resource(subject) => search_resource_subject(subject, search),
         SyntaxTerm::RegionResult(_)
         | SyntaxTerm::RegionAllocation(_)
         | SyntaxTerm::RegionParameter { .. } => matches!(search, ExpressionSearch::At(_)),
@@ -152,7 +148,7 @@ fn search_expression(expression: &SyntaxTerm, search: ExpressionSearch<'_>) -> b
         SyntaxTerm::At {
             selector,
             expression,
-        } => matches!(search, ExpressionSearch::At(later) if later(selector)) || has(expression),
+        } => search.matches_selector(selector) || has(expression),
         crate::surface::binary_contract_expression!(left, right) => has(left) || has(right),
         SyntaxTerm::BitwiseNot(expression) => has(expression),
         SyntaxTerm::If {
@@ -180,50 +176,7 @@ fn search_expression(expression: &SyntaxTerm, search: ExpressionSearch<'_>) -> b
 pub(in crate::surface) fn proposition_contains_resource_count(
     proposition: &SyntaxProposition,
 ) -> bool {
-    match proposition {
-        SyntaxProposition::Value(expression) => contains_resource_count(expression),
-        SyntaxProposition::Comparison { left, right, .. } => {
-            contains_resource_count(left) || contains_resource_count(right)
-        }
-        SyntaxProposition::FloatClassification { expression, .. } => {
-            contains_resource_count(expression)
-        }
-        SyntaxProposition::Defined { expression }
-        | SyntaxProposition::IsA {
-            pointer: expression,
-            ..
-        } => contains_resource_count(expression),
-        SyntaxProposition::At { proposition, .. }
-        | SyntaxProposition::Not(proposition)
-        | SyntaxProposition::ForAll {
-            body: proposition, ..
-        }
-        | SyntaxProposition::Exists {
-            body: proposition, ..
-        } => proposition_contains_resource_count(proposition),
-        SyntaxProposition::And(left, right)
-        | SyntaxProposition::Or(left, right)
-        | SyntaxProposition::Implies(left, right) => {
-            proposition_contains_resource_count(left) || proposition_contains_resource_count(right)
-        }
-        SyntaxProposition::RangeAll {
-            start, end, body, ..
-        }
-        | SyntaxProposition::RangeAny {
-            start, end, body, ..
-        } => {
-            contains_resource_count(start)
-                || contains_resource_count(end)
-                || proposition_contains_resource_count(body)
-        }
-        SyntaxProposition::PredicateCall { arguments, .. } => {
-            arguments.iter().any(contains_resource_count)
-        }
-        SyntaxProposition::Separate { .. }
-        | SyntaxProposition::ResourceViewable { .. }
-        | SyntaxProposition::Contains { .. }
-        | SyntaxProposition::Loadable { .. } => false,
-    }
+    search_proposition(proposition, ExpressionSearch::Count)
 }
 
 /// Whether a proposition claims allocation liveness (`loadable(...)`),
@@ -537,90 +490,10 @@ pub(in crate::surface) fn collect_called_predicates(
     }
 }
 
-fn resource_subject_contains_old_expression(resource: &ResourceSubject) -> bool {
-    match resource {
-        ResourceSubject::At { resource, .. } => resource_subject_contains_old_expression(resource),
-        ResourceSubject::Emp => false,
-        ResourceSubject::Star(left, right) => {
-            resource_subject_contains_old_expression(left)
-                || resource_subject_contains_old_expression(right)
-        }
-        ResourceSubject::Footprint(_)
-        | ResourceSubject::ParameterObject { .. }
-        | ResourceSubject::Parameter { .. }
-        | ResourceSubject::Shadowed { .. }
-        | ResourceSubject::Instance { .. }
-        | ResourceSubject::Captured { .. } => false,
-        ResourceSubject::Memory(_) => false,
-        ResourceSubject::SavedMemory { base, start, end } => [base, start]
-            .into_iter()
-            .chain(end.iter())
-            .any(contains_old_expression),
-        ResourceSubject::Declared { arguments, .. } => {
-            arguments.iter().any(contains_old_expression)
-        }
-        ResourceSubject::Authority(protected) => {
-            crate::surface::authority_subject_arguments(protected)
-                .iter()
-                .any(contains_old_expression)
-        }
-    }
-}
-
 pub(in crate::surface) fn proposition_contains_old_expression(
     proposition: &SyntaxProposition,
 ) -> bool {
-    match proposition {
-        SyntaxProposition::Value(expression) => contains_old_expression(expression),
-
-        SyntaxProposition::Comparison { left, right, .. } => {
-            contains_old_expression(left) || contains_old_expression(right)
-        }
-        SyntaxProposition::FloatClassification { expression, .. } => {
-            contains_old_expression(expression)
-        }
-        SyntaxProposition::Separate { left, right } => {
-            resource_subject_contains_old_expression(left)
-                || resource_subject_contains_old_expression(right)
-        }
-        SyntaxProposition::ResourceViewable { resource } => {
-            resource_subject_contains_old_expression(resource)
-        }
-        SyntaxProposition::Contains { parent, child } => {
-            resource_subject_contains_old_expression(parent)
-                || resource_subject_contains_old_expression(child)
-        }
-        SyntaxProposition::Loadable { .. } => false,
-        SyntaxProposition::Defined { expression }
-        | SyntaxProposition::IsA {
-            pointer: expression,
-            ..
-        } => contains_old_expression(expression),
-        SyntaxProposition::At { proposition, .. } => {
-            proposition_contains_old_expression(proposition)
-        }
-        SyntaxProposition::And(left, right)
-        | SyntaxProposition::Or(left, right)
-        | SyntaxProposition::Implies(left, right) => {
-            proposition_contains_old_expression(left) || proposition_contains_old_expression(right)
-        }
-        SyntaxProposition::Not(body)
-        | SyntaxProposition::ForAll { body, .. }
-        | SyntaxProposition::Exists { body, .. } => proposition_contains_old_expression(body),
-        SyntaxProposition::RangeAll {
-            start, end, body, ..
-        }
-        | SyntaxProposition::RangeAny {
-            start, end, body, ..
-        } => {
-            contains_old_expression(start)
-                || contains_old_expression(end)
-                || proposition_contains_old_expression(body)
-        }
-        SyntaxProposition::PredicateCall { arguments, .. } => {
-            arguments.iter().any(contains_old_expression)
-        }
-    }
+    search_proposition(proposition, ExpressionSearch::Old)
 }
 
 /// Whether the expression names a point of the body: an `at(...)` or a
@@ -661,36 +534,35 @@ fn contains_at_expression_where(
     search_expression(expression, ExpressionSearch::At(later))
 }
 
-fn resource_subject_contains_at_expression_where(
-    later: &dyn Fn(&ProgramPointSelector) -> bool,
-    resource: &ResourceSubject,
-) -> bool {
+fn search_resource_subject(resource: &ResourceSubject, search: ExpressionSearch<'_>) -> bool {
+    // Count queries only inspect terms outside resource subjects.
+    if matches!(search, ExpressionSearch::Count) {
+        return false;
+    }
+    let recur = |subject: &ResourceSubject| search_resource_subject(subject, search);
+    let has = |term: &SyntaxTerm| search_expression(term, search);
     match resource {
         ResourceSubject::At { selector, resource } => {
-            later(selector) || resource_subject_contains_at_expression_where(later, resource)
+            search.matches_selector(selector) || recur(resource)
         }
         ResourceSubject::Emp => false,
-        ResourceSubject::Star(left, right) => {
-            resource_subject_contains_at_expression_where(later, left)
-                || resource_subject_contains_at_expression_where(later, right)
+        ResourceSubject::Star(left, right) => recur(left) || recur(right),
+        ResourceSubject::Footprint(_) | ResourceSubject::ParameterObject { .. } => {
+            matches!(search, ExpressionSearch::At(_))
         }
-        ResourceSubject::Footprint(_) | ResourceSubject::ParameterObject { .. } => true,
         ResourceSubject::Parameter { .. }
         | ResourceSubject::Shadowed { .. }
         | ResourceSubject::Instance { .. }
         | ResourceSubject::Captured { .. } => false,
         ResourceSubject::Memory(_) => false,
-        ResourceSubject::SavedMemory { base, start, end } => [base, start]
-            .into_iter()
-            .chain(end.iter())
-            .any(|item| contains_at_expression_where(later, item)),
-        ResourceSubject::Declared { arguments, .. } => arguments
-            .iter()
-            .any(|item| contains_at_expression_where(later, item)),
+        ResourceSubject::SavedMemory { base, start, end } => {
+            [base, start].into_iter().chain(end.iter()).any(has)
+        }
+        ResourceSubject::Declared { arguments, .. } => arguments.iter().any(has),
         ResourceSubject::Authority(protected) => {
             crate::surface::authority_subject_arguments(protected)
                 .iter()
-                .any(|item| contains_at_expression_where(later, item))
+                .any(has)
         }
     }
 }
@@ -700,60 +572,46 @@ fn proposition_contains_at_expression_where(
 
     proposition: &SyntaxProposition,
 ) -> bool {
-    match proposition {
-        SyntaxProposition::Value(expression) => contains_at_expression_where(later, expression),
+    search_proposition(proposition, ExpressionSearch::At(later))
+}
 
-        SyntaxProposition::Comparison { left, right, .. } => {
-            contains_at_expression_where(later, left) || contains_at_expression_where(later, right)
-        }
-        SyntaxProposition::FloatClassification { expression, .. } => {
-            contains_at_expression_where(later, expression)
-        }
-        SyntaxProposition::Separate { left, right } => {
-            resource_subject_contains_at_expression_where(later, left)
-                || resource_subject_contains_at_expression_where(later, right)
-        }
-        SyntaxProposition::ResourceViewable { resource } => {
-            resource_subject_contains_at_expression_where(later, resource)
-        }
+fn search_proposition(proposition: &SyntaxProposition, search: ExpressionSearch<'_>) -> bool {
+    let recur = |prop: &SyntaxProposition| search_proposition(prop, search);
+    let resource_has = |subject: &ResourceSubject| search_resource_subject(subject, search);
+    let has = |term: &SyntaxTerm| search_expression(term, search);
+    match proposition {
+        SyntaxProposition::Value(expression) => has(expression),
+
+        SyntaxProposition::Comparison { left, right, .. } => has(left) || has(right),
+        SyntaxProposition::FloatClassification { expression, .. } => has(expression),
+        SyntaxProposition::Separate { left, right } => resource_has(left) || resource_has(right),
+        SyntaxProposition::ResourceViewable { resource } => resource_has(resource),
         SyntaxProposition::Contains { parent, child } => {
-            resource_subject_contains_at_expression_where(later, parent)
-                || resource_subject_contains_at_expression_where(later, child)
+            resource_has(parent) || resource_has(child)
         }
         SyntaxProposition::Loadable { .. } => false,
         SyntaxProposition::Defined { expression }
         | SyntaxProposition::IsA {
             pointer: expression,
             ..
-        } => contains_at_expression_where(later, expression),
+        } => has(expression),
         SyntaxProposition::At {
             selector,
             proposition,
-        } => later(selector) || proposition_contains_at_expression_where(later, proposition),
+        } => search.matches_selector(selector) || recur(proposition),
         SyntaxProposition::And(left, right)
         | SyntaxProposition::Or(left, right)
-        | SyntaxProposition::Implies(left, right) => {
-            proposition_contains_at_expression_where(later, left)
-                || proposition_contains_at_expression_where(later, right)
-        }
+        | SyntaxProposition::Implies(left, right) => recur(left) || recur(right),
         SyntaxProposition::Not(body)
         | SyntaxProposition::ForAll { body, .. }
-        | SyntaxProposition::Exists { body, .. } => {
-            proposition_contains_at_expression_where(later, body)
-        }
+        | SyntaxProposition::Exists { body, .. } => recur(body),
         SyntaxProposition::RangeAll {
             start, end, body, ..
         }
         | SyntaxProposition::RangeAny {
             start, end, body, ..
-        } => {
-            contains_at_expression_where(later, start)
-                || contains_at_expression_where(later, end)
-                || proposition_contains_at_expression_where(later, body)
-        }
-        SyntaxProposition::PredicateCall { arguments, .. } => arguments
-            .iter()
-            .any(|item| contains_at_expression_where(later, item)),
+        } => has(start) || has(end) || recur(body),
+        SyntaxProposition::PredicateCall { arguments, .. } => arguments.iter().any(has),
     }
 }
 
