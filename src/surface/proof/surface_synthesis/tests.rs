@@ -9007,7 +9007,10 @@ fn shared_pointer_call_arguments_keep_exact_native_name_policy() {
                 &state,
                 &bound,
             );
-            let shared = raise_call_argument(&root, ParameterBinding::default(), &state, &bound);
+            let shared = raise_call_argument(
+                &root,
+                SynthesisInputs::new(ParameterBinding::default(), &state, &bound),
+            );
             assert_eq!(shared, native);
             let call = synthesize_surface_call(
                 "pointer_probe",
