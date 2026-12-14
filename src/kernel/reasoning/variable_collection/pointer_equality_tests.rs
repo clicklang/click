@@ -16,12 +16,12 @@ fn collect(view: BooleanOperandView<'_>) -> Variables {
     let mut capture = BTreeSet::new();
     collect_condition_capture_variables(view, &mut capture, &mut SeenTerms::default());
     let (mut integers, mut machines) = Default::default();
-    collect_condition_binder_variables(
-        view,
-        &mut integers,
-        &mut machines,
-        &mut SeenTerms::default(),
-    );
+    BinderVariables {
+        integers: &mut integers,
+        machines: &mut machines,
+        seen: &mut SeenTerms::default(),
+    }
+    .condition(view);
     Variables {
         free,
         capture,

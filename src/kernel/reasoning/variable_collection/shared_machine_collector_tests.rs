@@ -121,12 +121,12 @@ fn shared_machine_collectors_preserve_carriers_binders_and_loads() {
             );
             assert_eq!(actual, expected.capture);
             let (mut actual_i, mut actual_c) = Default::default();
-            collect_integer_binder_variables_seen(
-                &observed,
-                &mut actual_i,
-                &mut actual_c,
-                &mut SeenTerms::default(),
-            );
+            BinderVariables {
+                integers: &mut actual_i,
+                machines: &mut actual_c,
+                seen: &mut SeenTerms::default(),
+            }
+            .integer(&observed);
             assert_eq!((actual_i, actual_c), expected.binders);
             assert_eq!(
                 collect_integer_scope_summary(&observed, &mut Default::default()).max,
@@ -291,12 +291,12 @@ fn shared_fold_endpoint_collectors_keep_outer_variables_and_inner_binders() {
     collect_integer_bitvector_capture_variables(&fold, &mut variables, &mut SeenTerms::default());
     assert_eq!(variables, BTreeSet::from([outer, item]));
     let (mut integers, mut machines) = Default::default();
-    collect_integer_binder_variables_seen(
-        &fold,
-        &mut integers,
-        &mut machines,
-        &mut SeenTerms::default(),
-    );
+    BinderVariables {
+        integers: &mut integers,
+        machines: &mut machines,
+        seen: &mut SeenTerms::default(),
+    }
+    .integer(&fold);
     assert_eq!(integers, BTreeSet::from([accumulator]));
     assert_eq!(machines, BTreeSet::from([item]));
     assert_eq!(
@@ -408,12 +408,12 @@ fn check_pointer_index_collectors(machine: &SharedMachineIntegerTerm, expected: 
     collect_pointer_offset_bitvector_variables(&offset, &mut actual);
     assert_eq!(actual, expected.expression);
     let (mut actual_i, mut actual_c) = Default::default();
-    collect_pointer_offset_binder_variables(
-        &offset,
-        &mut actual_i,
-        &mut actual_c,
-        &mut SeenTerms::default(),
-    );
+    BinderVariables {
+        integers: &mut actual_i,
+        machines: &mut actual_c,
+        seen: &mut SeenTerms::default(),
+    }
+    .pointer_offset(&offset);
     assert_eq!((actual_i, actual_c), expected.binders);
     assert_eq!(
         collect_pointer_offset_scope_summary(&offset, &mut Default::default()).max,
@@ -504,12 +504,12 @@ fn address_carrier_leaves_are_collected_from_the_retained_address() {
             &mut actual_integers,
             &mut SeenTerms::default(),
         );
-        collect_operand_binder_variables_seen(
-            leaf,
-            &mut actual_integer_binders,
-            &mut actual_machine_binders,
-            &mut SeenTerms::default(),
-        );
+        BinderVariables {
+            integers: &mut actual_integer_binders,
+            machines: &mut actual_machine_binders,
+            seen: &mut SeenTerms::default(),
+        }
+        .operand(leaf);
     });
     assert_eq!(visited, 1);
     assert_eq!(actual_bits, bits);
