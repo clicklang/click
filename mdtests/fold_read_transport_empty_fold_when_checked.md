@@ -24,13 +24,9 @@ void mark_any(int32 *v, int32 lo, int32 hi, int32 j, int32 n) {
     owns v[0..n];
     ensures zeros(v, lo, hi) == old(zeros(v, lo, hi));
 } by {
-    have zeros(at(statement(0).entry, v), lo, hi) == zeros(at(statement(0).entry, v), lo, hi) by close();
+    have zeros(v, lo, hi) == 0;
     step();
-    have zeros(v, lo, hi) == zeros(at(statement(0).entry, v), lo, hi) by {
-        reveal(zeros(v, lo, hi));
-        reveal(zeros(at(statement(0).entry, v), lo, hi));
-        close();
-    }
+    have zeros(v, lo, hi) == 0;
 }
 ```
 
