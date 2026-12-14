@@ -705,42 +705,56 @@ fn collect_click_function_calls_one(expression: &SyntaxTerm, calls: &mut BTreeSe
     }
 }
 
-fn collect_click_function_calls_in_resource_subject(
-    resource: &ResourceSubject,
-    calls: &mut BTreeSet<String>,
-) {
-    match resource {
-        ResourceSubject::At { resource, .. } => {
-            collect_click_function_calls_in_resource_subject(resource, calls)
-        }
-        ResourceSubject::Emp => (),
+pub(super) enum ResourceInput<'a> {
+    Expression(&'a SyntaxTerm),
+    Segment(&'a ContractSegment),
+}
+
+/// Visit the inputs of a resource subject in source order. A segment's
+/// written bounds and lowered reads are distinct, so leave it intact.
+pub(super) fn try_for_each_resource_input<E>(
+    subject: &ResourceSubject,
+    visit: &mut impl FnMut(ResourceInput<'_>) -> Result<(), E>,
+) -> Result<(), E> {
+    match subject {
+        ResourceSubject::At { resource, .. } => try_for_each_resource_input(resource, visit),
         ResourceSubject::Star(left, right) => {
-            collect_click_function_calls_in_resource_subject(left, calls);
-            collect_click_function_calls_in_resource_subject(right, calls);
+            try_for_each_resource_input(left, visit)?;
+            try_for_each_resource_input(right, visit)
         }
-        ResourceSubject::Footprint(_)
+        ResourceSubject::Emp
+        | ResourceSubject::Footprint(_)
         | ResourceSubject::ParameterObject { .. }
         | ResourceSubject::Parameter { .. }
         | ResourceSubject::Shadowed { .. }
         | ResourceSubject::Instance { .. }
-        | ResourceSubject::Captured { .. } => {}
-        ResourceSubject::Memory(_) => {}
-        ResourceSubject::SavedMemory { base, start, end } => {
-            for argument in [base, start].into_iter().chain(end.iter()) {
-                collect_click_function_calls(argument, calls);
-            }
-        }
-        ResourceSubject::Declared { arguments, .. } => {
-            for argument in arguments {
-                collect_click_function_calls(argument, calls);
-            }
-        }
+        | ResourceSubject::Captured { .. } => Ok(()),
+        ResourceSubject::Memory(segment) => visit(ResourceInput::Segment(segment)),
+        ResourceSubject::SavedMemory { base, start, end } => [base, start]
+            .into_iter()
+            .chain(end.iter())
+            .try_for_each(|arg| visit(ResourceInput::Expression(arg))),
+        ResourceSubject::Declared { arguments, .. } => arguments
+            .iter()
+            .try_for_each(|arg| visit(ResourceInput::Expression(arg))),
         ResourceSubject::Authority(protected) => {
-            for argument in crate::surface::authority_subject_arguments(protected) {
-                collect_click_function_calls(argument, calls);
-            }
+            crate::surface::authority_subject_arguments(protected)
+                .iter()
+                .try_for_each(|arg| visit(ResourceInput::Expression(arg)))
         }
     }
+}
+
+fn collect_click_function_calls_in_resource_subject(
+    resource: &ResourceSubject,
+    calls: &mut BTreeSet<String>,
+) {
+    let Ok(()) = try_for_each_resource_input(resource, &mut |input| {
+        if let ResourceInput::Expression(argument) = input {
+            collect_click_function_calls(argument, calls);
+        }
+        Ok::<_, std::convert::Infallible>(())
+    });
 }
 
 pub(in crate::surface) fn collect_click_function_calls_in_proposition(
@@ -1458,10 +1472,10 @@ fn validate_recursive_calls_in_resource_subject(
     measures: &BTreeMap<String, ClickRecursionMeasure>,
     algebraic_definitions: &BTreeMap<&str, &AlgebraicTypeDefinition>,
 ) -> Result<(), ClickError> {
-    match subject {
-        ResourceSubject::At { resource, .. } => validate_recursive_calls_in_resource_subject(
+    try_for_each_resource_input(subject, &mut |input| match input {
+        ResourceInput::Expression(argument) => validate_recursive_calls_in_expression(
             caller,
-            resource,
+            argument,
             lower_bounds,
             structural_subterms,
             definitions,
@@ -1469,36 +1483,7 @@ fn validate_recursive_calls_in_resource_subject(
             measures,
             algebraic_definitions,
         ),
-        ResourceSubject::Emp => Ok(()),
-        ResourceSubject::Star(left, right) => {
-            validate_recursive_calls_in_resource_subject(
-                caller,
-                left,
-                lower_bounds,
-                structural_subterms,
-                definitions,
-                function_calls,
-                measures,
-                algebraic_definitions,
-            )?;
-            validate_recursive_calls_in_resource_subject(
-                caller,
-                right,
-                lower_bounds,
-                structural_subterms,
-                definitions,
-                function_calls,
-                measures,
-                algebraic_definitions,
-            )
-        }
-        ResourceSubject::Footprint(_)
-        | ResourceSubject::ParameterObject { .. }
-        | ResourceSubject::Parameter { .. }
-        | ResourceSubject::Shadowed { .. }
-        | ResourceSubject::Instance { .. }
-        | ResourceSubject::Captured { .. } => Ok(()),
-        ResourceSubject::Memory(segment) => validate_recursive_calls_in_segment(
+        ResourceInput::Segment(segment) => validate_recursive_calls_in_segment(
             caller,
             segment,
             lower_bounds,
@@ -1508,52 +1493,7 @@ fn validate_recursive_calls_in_resource_subject(
             measures,
             algebraic_definitions,
         ),
-        ResourceSubject::SavedMemory { base, start, end } => {
-            for argument in [base, start].into_iter().chain(end.iter()) {
-                validate_recursive_calls_in_expression(
-                    caller,
-                    argument,
-                    lower_bounds,
-                    structural_subterms,
-                    definitions,
-                    function_calls,
-                    measures,
-                    algebraic_definitions,
-                )?;
-            }
-            Ok(())
-        }
-        ResourceSubject::Declared { arguments, .. } => {
-            for argument in arguments {
-                validate_recursive_calls_in_expression(
-                    caller,
-                    argument,
-                    lower_bounds,
-                    structural_subterms,
-                    definitions,
-                    function_calls,
-                    measures,
-                    algebraic_definitions,
-                )?;
-            }
-            Ok(())
-        }
-        ResourceSubject::Authority(protected) => {
-            for argument in crate::surface::authority_subject_arguments(protected) {
-                validate_recursive_calls_in_expression(
-                    caller,
-                    argument,
-                    lower_bounds,
-                    structural_subterms,
-                    definitions,
-                    function_calls,
-                    measures,
-                    algebraic_definitions,
-                )?;
-            }
-            Ok(())
-        }
-    }
+    })
 }
 
 fn validate_recursive_calls_in_segment(
