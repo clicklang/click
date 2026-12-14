@@ -1175,28 +1175,21 @@ pub(in crate::surface::proof) struct AutomaticLoopBody {
     pub(in crate::surface::proof) certificate: ProofCertificate,
 }
 
-pub(in crate::surface::proof) fn plan_automatic_loop_preservation_body(
+fn loop_preservation_frontier(
     loop_index: usize,
+    loop_body_statement_index: usize,
     preservation: &crate::kernel::LoopPreservationContext,
-    pure_facts: &PureFactList,
-    enclosing_states: &RecordedStates,
     body: &ProgramStatement,
-    update: Option<&Arc<ProgramStatement>>,
+    update: Option<&ProgramStatement>,
     test: Option<&crate::kernel::LoopTestRegion>,
-    environment: &ExecutionProofEnvironment<'_>,
-) -> Result<AutomaticLoopBody, ClickError> {
-    let claim_label = environment.frontier_loop_source.claim_label.clone();
-    let source_layout = environment.source_layout.clone();
-    let loop_body_statement_index = source_layout.loop_body_entry(loop_index).ok_or_else(|| {
-        ClickError::new(format!("`{claim_label}` has no source loop({loop_index})"))
-    })?;
-    let continuation =
-        crate::kernel::program_loop_continuation(update.map(|update| update.as_ref()), test);
-    let frontier = ExecutionFrontier {
+    source_layout: &SourceExecutionLayout,
+) -> ExecutionFrontier {
+    let continuation = crate::kernel::program_loop_continuation(update, test);
+    ExecutionFrontier {
         position: FrontierPosition::StatementEntry {
             remaining: Arc::new(crate::kernel::program_loop_preservation_pass(
                 body,
-                update.map(|update| update.as_ref()),
+                update,
                 test.expect("loop preservation owns its test"),
             )),
         },
@@ -1216,7 +1209,33 @@ pub(in crate::surface::proof) fn plan_automatic_loop_preservation_body(
         execution_start_state: Some(preservation.state().clone()),
         next_statement_index: loop_body_statement_index,
         ..ExecutionFrontier::default()
-    };
+    }
+}
+
+pub(in crate::surface::proof) fn plan_automatic_loop_preservation_body(
+    loop_index: usize,
+    preservation: &crate::kernel::LoopPreservationContext,
+    pure_facts: &PureFactList,
+    enclosing_states: &RecordedStates,
+    body: &ProgramStatement,
+    update: Option<&Arc<ProgramStatement>>,
+    test: Option<&crate::kernel::LoopTestRegion>,
+    environment: &ExecutionProofEnvironment<'_>,
+) -> Result<AutomaticLoopBody, ClickError> {
+    let claim_label = environment.frontier_loop_source.claim_label.clone();
+    let source_layout = environment.source_layout.clone();
+    let loop_body_statement_index = source_layout.loop_body_entry(loop_index).ok_or_else(|| {
+        ClickError::new(format!("`{claim_label}` has no source loop({loop_index})"))
+    })?;
+    let frontier = loop_preservation_frontier(
+        loop_index,
+        loop_body_statement_index,
+        preservation,
+        body,
+        update.map(Arc::as_ref),
+        test,
+        &source_layout,
+    );
     // A preservation proof is nested in the enclosing execution proof.
     // Its points still name fixed states; share their persistent map prefix.
     let mut recorded_states = enclosing_states.clone();
@@ -1507,33 +1526,15 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
     })?;
     let invariant_surfaces =
         loop_invariant_surfaces(environment, loop_index, claim_label.printed())?;
-    let continuation =
-        crate::kernel::program_loop_continuation(update.map(|update| update.as_ref()), test);
-    let frontier = ExecutionFrontier {
-        position: FrontierPosition::StatementEntry {
-            remaining: Arc::new(crate::kernel::program_loop_preservation_pass(
-                body,
-                update.map(|update| update.as_ref()),
-                test.expect("loop preservation owns its test"),
-            )),
-        },
-        region: ExecutionRegionKind::LoopBody,
-        in_loop_body: true,
-        loop_phase_source: test.map(|test| crate::kernel::proof::LoopPhaseSource {
-            header_index: loop_body_statement_index - 1,
-            test_position: test.position,
-        }),
-        loop_update: continuation.as_ref().and_then(|update| {
-            source_layout
-                .loop_continuation_entry(loop_index)
-                .map(|index| (update.clone(), index))
-        }),
-        natural_backedge_target: source_layout.natural_loop_target(loop_index),
-        natural_exit_target: source_layout.natural_exit_target(loop_index),
-        execution_start_state: Some(preservation.state().clone()),
-        next_statement_index: loop_body_statement_index,
-        ..ExecutionFrontier::default()
-    };
+    let frontier = loop_preservation_frontier(
+        loop_index,
+        loop_body_statement_index,
+        preservation,
+        body,
+        update.map(Arc::as_ref),
+        test,
+        &source_layout,
+    );
     // Inner points remain local to this proof's persistent-map version.
     let mut recorded_states = enclosing_states.clone();
     let nested_tactic_capture = expansion_capture
