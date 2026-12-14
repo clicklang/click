@@ -1,6 +1,6 @@
 # Rust support on the launch hosts and for crates with dependencies
 
-Soundness: incomplete. Click refuses crates that use third-party dependencies.
+Soundness: incomplete. Click supports direct local library dependencies. Registry and transitive dependencies remain open.
 No false acceptance is known.
 
 ## Ruling and scope
@@ -45,14 +45,13 @@ for constraints on unsafe Rust.
   Linux x86-64 GNU and macOS arm64. Both use the Linux x86-64 verification
   target and compare captures to the same committed lock. A tagged release
   with both assets and clean installs is still required.
-- **Dependencies.** A Rust project unit names one file, or one crate by its
-  own module files
-  ([locked crates](../docs/reference/rust.md#locked-crates-and-qualified-declarations)).
-  Click invokes rustc directly. It does not read Cargo manifests, run build
-  scripts, resolve third-party dependencies, or enable features implicitly. A
-  crate whose code names another crate fails in rustc. The adler2 proof
-  (`design/adler32/`) verifies adler2's own source as the user's crate, not
-  as a dependency.
+- **Dependencies.** The [direct path subset](../docs/reference/rust.md#cargo-path-dependencies)
+  reads explicitly listed manifests and builds local libraries with rustc.
+  A sidecar imports a project-local `.interface.click` contract for each
+  dependency function it reaches. The two-crate regression in
+  `tests/fixtures/rust-path-dependency/` replays offline with the locked
+  manifests and sources present. Cargo resolution and registry packages
+  remain open.
 - **Release.** No tagged Click release exists yet. A first tagged release
   whose assets carry both front ends, installed clean-room on each launch
   host, is part of launch for this item and for
@@ -78,21 +77,9 @@ for constraints on unsafe Rust.
      dependencies, and the Click lock pins and hashes every dependency input
      the compiler reads, so offline verification on a fresh clone needs
      neither the network nor a registry.
-   - **Where a dependency's interface comes from.** Core and std interfaces
-     ship with Click in `library/rust/`; a third-party crate's do not.
-     Design, before implementing, how a project supplies one: where the
-     interface file lives in the project, its syntax for a crate's
-     functions, types, trait impls and generic items (the existing
-     [trait method interfaces](../docs/reference/rust.md#trait-method-interfaces)
-     are the starting point), how the project unit selects it, and how it is
-     recorded in the lock. Today a user-written Rust interface exists only
-     for `extern "C"` block functions.
-   - **Interface lookup for dependency items.** A call to, or a value of, a
-     dependency item resolves by its crate-qualified path to the Click
-     interface the project supplies, through the same lookup that maps core
-     and std items to their `library/rust/` contracts. The interface's
-     contracts are reported as assumptions like any other library interface
-     ([trust](../docs/concepts/trust.md#library-interfaces)).
+   - **Dependency interfaces.** Extend explicit free-function contracts to
+     dependency types, trait implementations and generics. Decide how to
+     associate distributed interfaces with resolved package versions.
    - **Cargo itself.** Decide whether the front-end bundle carries `cargo`
      at the pinned toolchain or capture uses the user's, and how crate
      features are selected and recorded.

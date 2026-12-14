@@ -126,8 +126,8 @@ configuration:
 }
 ```
 
-This invokes rustc directly; it does not execute Cargo manifests or build
-scripts, resolve third-party dependencies, or enable features implicitly.
+Click invokes rustc directly. For a local library, see
+[direct Cargo path dependencies](#cargo-path-dependencies).
 Editions 2021 and 2024 are supported. Roots are explicit qualified paths.
 All compiler-read inputs, including unused modules and included data, must
 appear exactly once in `files`. rustc dep-info checks that closure. A mismatch lists missing entries in
@@ -198,6 +198,45 @@ proves bounds, termination, and both final checksum fields against the common
 specification for canonical seeds and every slice length, including full
 batches and both remainders. General trait dispatch and arbitrary Rust
 crates remain outside the supported subset.
+
+### Cargo path dependencies
+
+A project can verify its own library against a local dependency's
+[interface](../concepts/library-interfaces.md). The
+[two-crate example](https://github.com/clicklang/click/tree/master/tests/fixtures/rust-path-dependency)
+has sibling directories `app` and `math`. In `app/Cargo.toml`, the caller declares
+
+```toml
+[dependencies]
+math = { path = "../math" }
+```
+
+Set the Rust unit root to the common directory. Select `app/src/lib.rs` as
+the source and `app::answer` as the proof root. Include the caller's
+`Cargo.toml` in `crate.files` to enable path resolution. List both manifests
+and all compiler inputs relative to the unit root. For this example the list
+is `["app/Cargo.toml", "app/src/lib.rs", "math/Cargo.toml", "math/src/lib.rs"]`.
+
+The sidecar imports `"math.interface.click"` explicitly. Its contract names
+`math::shrink` using the dependency's library name. Click checks the
+signature against the compiler declaration, proves the precondition at
+the call and trusts the postcondition. A missing contract names the
+function. To verify the implementation, treat the dependency as its own
+verification project.
+
+Run `click capture app.click` and then `click verify --locked app.click`.
+Capture builds the dependency with the pinned rustc and extracts only
+its declarations. Both manifests and the sources of both crates must
+remain available and unchanged for locked verification. Replay needs
+neither Cargo nor rustc.
+
+This supports direct path entries and safe, non-generic free functions
+with supported signatures. Each dependency key must match its library
+name after converting hyphens to underscores. Use ordinary 2021 or 2024
+libraries without features or build scripts. Registry and transitive
+dependencies, workspace inheritance, procedural macros and target-specific
+dependencies are outside this subset. Click reads the listed manifests
+directly and does not use Cargo's resolver or `Cargo.lock`.
 
 ## Signatures in Rust syntax
 
@@ -1442,7 +1481,7 @@ methods.
 
 Single-file units exclude modules and imports; crate units support
 the locked module closure described above. Macros, semantic attributes,
-dependencies, unsafe code, heap allocation beyond
+dependencies beyond the direct path subset, unsafe code, heap allocation beyond
 [boxes](#boxes), nested aggregate parameters,
 reference returns other than slices, and other integer widths are outside this slice. Trait
 dispatch and type parameters are limited to the forms described under

@@ -332,6 +332,7 @@ dependencies = [
  "syn 2.0.119",
  "tar",
  "tempfile",
+ "toml",
 ]
 
 [[package]]

@@ -1,0 +1,15 @@
+{
+  "units": {
+    "app": {
+      "language": "rust",
+      "sources": {"app/src/lib.rs": {}},
+      "crate": {
+        "name": "app",
+        "edition": "2024",
+        "features": [],
+        "roots": ["app::answer"],
+        "files": ["app/Cargo.toml", "app/src/lib.rs", "math/Cargo.toml", "math/src/lib.rs"]
+      }
+    }
+  }
+}
