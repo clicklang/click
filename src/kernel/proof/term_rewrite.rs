@@ -737,10 +737,10 @@ fn replace_program_declaration_variable(value: &mut ProgramValue, variable: Vari
             *word = crate::kernel::RetainedBool::byte_variable(variable);
         }
         ProgramValue::Float32(word) if word.float_view().variable().is_some() => {
-            *word = crate::kernel::RetainedFloat::from_written_word(OldMachineTerm::var(variable));
+            *word = crate::kernel::RetainedFloat::variable(variable);
         }
         ProgramValue::Float64(word) if word.float_view().variable().is_some() => {
-            *word = crate::kernel::RetainedFloat::from_written_word(OldMachineTerm::var(variable));
+            *word = crate::kernel::RetainedFloat::variable(variable);
         }
         ProgramValue::Pointer(pointer)
             if matches!(
@@ -9650,9 +9650,15 @@ impl<'a> TermRewrite<'a> {
                             KernelTermNode::FloatBinary { operator, .. } => {
                                 KernelTerm::float_binary(format, *operator, [child(0), child(1)])
                             }
-                            KernelTermNode::FloatConvert { source, .. } => {
-                                KernelTerm::float_convert(format, *source, child(0))
-                            }
+                            KernelTermNode::FloatConvert {
+                                source,
+                                destination,
+                                ..
+                            } => KernelTerm::numeric_conversion_folded(
+                                *source,
+                                *destination,
+                                child(0),
+                            ),
                             _ => unreachable!("float arithmetic"),
                         }
                         .expect("operand types preserved by float rewrite")

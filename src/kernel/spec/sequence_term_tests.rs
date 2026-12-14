@@ -536,14 +536,16 @@ fn float_sequence_membership_preserves_read_points_and_exact_identity() {
     for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
         let ty = format.program_type();
         let word = |n| match format {
-            KernelFloatType::Float32 => OldMachineTerm::uint32_constant(n as u32),
-            KernelFloatType::Float64 => OldMachineTerm::uint64_constant(n),
+            KernelFloatType::Float32 => {
+                format.written_literal(MachineIntegerType::UInt32, u128::from(n))
+            }
+            KernelFloatType::Float64 => format.literal_from_bits(n),
         };
         let (sign, nan) = match format {
             KernelFloatType::Float32 => (1 << 31, u64::from(f32::NAN.to_bits())),
             KernelFloatType::Float64 => (1 << 63, f64::NAN.to_bits()),
         };
-        let value = |n| format.value(word(n));
+        let value = |n| format.retain(word(n));
         let zero = value(0);
         let memory = SymbolicMemory::new();
         let selected = std::array::from_fn::<_, 2, _>(|_| {

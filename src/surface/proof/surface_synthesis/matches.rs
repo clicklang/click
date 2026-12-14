@@ -122,6 +122,11 @@ fn shared_declaration_variable(term: &KernelTerm) -> Option<(BindingCarrier, Var
             };
             *variable
         }
+        N::ImportedScalar(_)
+            if let Some(view) = crate::kernel::FloatOperandView::from_shared(term) =>
+        {
+            view.variable()?
+        }
         N::ImportedScalar(_) | N::NativeDescriptor(_) | N::ObservedArgument(_) => {
             let value = term.program_value_native_compat()?;
             crate::kernel::proof::term_rewrite::program_declaration_variable(value)?
@@ -224,7 +229,7 @@ mod tests {
         let mut values = vec![
             crate::kernel::int32(word.clone()),
             crate::kernel::MachineIntegerType::Int128.symbolic_value(variable),
-            crate::kernel::KernelFloatType::Float32.value(word.clone()),
+            crate::kernel::float32(variable),
             ProgramValue::Bool(crate::kernel::RetainedBool::byte_variable(variable)),
             ProgramValue::typed_pointer(Address::symbolic(variable), ProgramType::Int32Pointer),
             crate::kernel::test_terms::int32_literal_value(0),

@@ -2917,7 +2917,10 @@ pub(super) fn evaluate_program_enum_field_paths(
                     && let Some((carrier, read)) = input.exact_machine_read()
                 {
                     ExpressionOutcome::Value(read.producer(carrier).into())
-                } else if field.requires_native_argument_input() {
+                } else if field.requires_native_argument_input()
+                    && !matches!(field.node(), KernelTermNode::ImportedScalar(input)
+                        if crate::kernel::KernelFloatType::from_program_type(input.carrier()).is_some())
+                {
                     let value = field
                         .program_value_native_compat()
                         .expect("program enum field");

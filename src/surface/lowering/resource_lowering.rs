@@ -452,16 +452,14 @@ fn input_arguments(
                 ));
             }
             InterfaceType::Float32 => {
-                arguments.push(ProgramExpression::value(
-                    crate::kernel::KernelFloatType::Float32
-                        .value(OldMachineTerm::var(Variable(arguments.len() as u64))),
-                ));
+                arguments.push(ProgramExpression::value(crate::kernel::float32(Variable(
+                    arguments.len() as u64,
+                ))));
             }
             InterfaceType::Float64 => {
-                arguments.push(ProgramExpression::value(
-                    crate::kernel::KernelFloatType::Float64
-                        .value(OldMachineTerm::var(Variable(arguments.len() as u64))),
-                ));
+                arguments.push(ProgramExpression::value(crate::kernel::float64(Variable(
+                    arguments.len() as u64,
+                ))));
             }
             InterfaceType::Int8Array(_) => {
                 return Err(ClickError::new(format!(

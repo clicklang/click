@@ -568,7 +568,6 @@ impl KernelTermExport {
             Enter(&'a KernelTerm),
             Convert(KernelFloatType, ProgramType),
             Argument(&'a KernelTerm, &'a Option<SharedMachineIntegerTerm>),
-            FloatArgument(KernelFloatType),
             Match(&'a KernelMatch),
             Call(&'a KernelFloatCall),
             If(&'a KernelTerm),
@@ -627,17 +626,9 @@ impl KernelTermExport {
                 Task::Argument(root, carrier) => {
                     if let Some(carrier) = carrier {
                         arguments.push(PureFunctionArgument::SharedMachine(carrier.clone()));
-                    } else if let Some(view) = FloatOperandView::from_shared(root) {
-                        pending.push(Task::FloatArgument(view.format()));
-                        pending.push(Task::Enter(root));
                     } else {
                         arguments.push(Self::default().argument(root)?);
                     }
-                }
-                Task::FloatArgument(format) => {
-                    arguments.push(PureFunctionArgument::Value(
-                        format.value(values.pop().expect("float argument")),
-                    ));
                 }
                 Task::Call(call) => {
                     let arguments = arguments.split_off(arguments.len() - call.arguments.len());
@@ -707,10 +698,7 @@ mod tests {
                 );
                 assert!(view.old_form().is_none());
                 assert!(root.0.machine_leaf.0.get().is_none());
-                assert_eq!(
-                    KernelTermExport::float(&root).unwrap(),
-                    format.value(source)
-                );
+                assert_eq!(KernelTermExport::float_machine(&root).unwrap(), source);
                 assert!(
                     root.0.machine_leaf.0.get().is_none(),
                     "explicit output must not cache every boxed prefix"

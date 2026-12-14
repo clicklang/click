@@ -9924,20 +9924,26 @@ impl ProgramPoint {
     /// A `kind` read of `pointer` made at this point: named at the version
     /// the touch index selects, else exactly at this point.
     #[cfg_attr(test, track_caller)]
+    fn scalar_read_point(&self, pointer: &Address, kind: LoadKind) -> Self {
+        let point = self
+            .point_for_read(pointer, kind)
+            .unwrap_or_else(|| self.clone().for_exact_read());
+        crate::kernel::eval::record_read_access_width(&point, pointer, kind, kind.byte_width());
+        point
+    }
+
+    #[cfg_attr(test, track_caller)]
     pub(in crate::kernel) fn symbolic_scalar_read_descriptor(
         &self,
         pointer: &Address,
         kind: LoadKind,
     ) -> WrittenMachineRead {
-        let point = self
-            .point_for_read(pointer, kind)
-            .unwrap_or_else(|| self.clone().for_exact_read());
-        crate::kernel::eval::record_read_access_width(&point, pointer, kind, kind.byte_width());
+        let point = self.scalar_read_point(pointer, kind);
         crate::kernel::KernelMemoryRead::at(point, pointer).written_read(kind)
     }
 
     #[cfg_attr(test, track_caller)]
-    // TODO(M5-delete): loops and the wide and float loads still take words.
+    // TODO(M5-delete): loops and the wide loads still take words.
     pub(in crate::kernel) fn symbolic_scalar_read(
         &self,
         pointer: &Address,
@@ -10040,18 +10046,27 @@ impl ProgramPoint {
         crate::kernel::wrap_exact_machine_value(ty, load)
     }
 
+    fn symbolic_float_load(
+        &self,
+        pointer: &Address,
+        format: crate::kernel::KernelFloatType,
+    ) -> ProgramValue {
+        let point = self.scalar_read_point(pointer, format.load_kind());
+        format.retain(crate::kernel::KernelTerm::float_read(
+            format,
+            point,
+            pointer.shared().clone(),
+        ))
+    }
+
     pub(in crate::kernel) fn symbolic_float32_load(&self, pointer: &Address) -> ProgramValue {
-        crate::kernel::KernelFloatType::Float32
-            .value(self.symbolic_scalar_read(pointer, LoadKind::Float32))
+        self.symbolic_float_load(pointer, crate::kernel::KernelFloatType::Float32)
     }
 
     pub(in crate::kernel) fn symbolic_float64_load(&self, pointer: &Address) -> ProgramValue {
-        crate::kernel::KernelFloatType::Float64
-            .value(self.symbolic_scalar_read(pointer, LoadKind::Float64))
+        self.symbolic_float_load(pointer, crate::kernel::KernelFloatType::Float64)
     }
 
-    /// A logical pointer read retains the whole value when its own read
-    /// was materialized in the cell, including its provenance and bounds.
     pub(in crate::kernel) fn symbolic_pointer_version_load(
         &self,
         pointer: &Address,

@@ -14960,10 +14960,10 @@ mod float_memory_handoff_tests {
         for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
             for state in [&first, &second] {
                 let origin = state.program_point();
-                let expected = format.value(crate::kernel::OldMachineTerm::read_named(
+                let expected = format.retain(crate::kernel::KernelTerm::float_read(
+                    format,
                     origin.clone().for_exact_read(),
-                    address.clone(),
-                    format.load_kind(),
+                    address.shared().clone(),
                 ));
                 let value_type = format.program_type();
                 let ordinary = PureFactContext::new().prefer_symbolic_external_loads();
@@ -15023,10 +15023,10 @@ mod float_memory_handoff_tests {
                 StoredConditionTerm::int32_equal(index, OldMachineTerm::constant(0)),
                 true,
             );
-            let expected = format.value(crate::kernel::OldMachineTerm::read_named(
+            let expected = format.retain(crate::kernel::KernelTerm::float_read(
+                format,
                 point.clone().for_exact_read(),
-                pointer.clone(),
-                format.load_kind(),
+                pointer.shared().clone(),
             ));
             let work = [1, 8, 64, 256].map(|count| {
                 let memory = source

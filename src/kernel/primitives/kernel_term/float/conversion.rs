@@ -309,10 +309,7 @@ mod tests {
                 assert_eq!(root.children().len(), 1);
                 assert_eq!(root.children()[0].ty(), &KernelType::Program(source));
                 assert_eq!(KernelTermExport::machine_export_count(), count);
-                assert_eq!(
-                    KernelTermExport::float(&root).unwrap(),
-                    target.value(native)
-                );
+                assert_eq!(KernelTermExport::float_machine(&root).unwrap(), native);
             }
         }
         // Structural import/export never calls the evaluating native constructor.
@@ -339,10 +336,7 @@ mod tests {
             };
             let root = KernelTermImport::default().float(target, &native);
             assert!(matches!(root.node(), KernelTermNode::FloatConvert { .. }));
-            assert_eq!(
-                KernelTermExport::float(&root).unwrap(),
-                target.value(native)
-            );
+            assert_eq!(KernelTermExport::float_machine(&root).unwrap(), native);
         }
     }
 
@@ -364,10 +358,7 @@ mod tests {
             };
             let root = KernelTermImport::default().float(KernelFloatType::Float32, &native);
             assert!(matches!(root.node(), KernelTermNode::ImportedScalar(_)));
-            assert_eq!(
-                KernelTermExport::float(&root).unwrap(),
-                crate::kernel::KernelFloatType::Float32.value(native)
-            );
+            assert_eq!(KernelTermExport::float_machine(&root).unwrap(), native);
         }
         let operand =
             KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(999961));

@@ -34,6 +34,13 @@ impl<const WIDE: bool> RetainedFloat<WIDE> {
         Self::from_root(root)
     }
 
+    pub(in crate::kernel) fn variable(variable: Variable) -> Self {
+        Self::from_root(KernelTerm::variable(
+            KernelType::Program(Self::FORMAT.program_type()),
+            variable,
+        ))
+    }
+
     fn from_root(root: KernelTerm) -> Self {
         debug_assert_eq!(root.ty(), &KernelType::Program(Self::FORMAT.program_type()));
         Self {
@@ -337,7 +344,7 @@ mod tests {
             for carrier in carriers {
                 for bits in patterns {
                     let native = OldMachineTerm::literal_word(*carrier, *bits);
-                    let value = format.value(native.clone());
+                    let value = format.retain(format.written_literal(*carrier, *bits));
                     let argument = PureFunctionArgument::Value(value.clone());
                     let root = KernelTermImport::default().argument(&argument);
                     assert!(identities.insert(root.id()));
@@ -370,7 +377,10 @@ mod tests {
             assert_eq!(view.literal(), None);
             assert_eq!(
                 KernelTermExport::float(&root).unwrap(),
-                format.value(native.clone())
+                format.retain(KernelTerm::variable(
+                    KernelType::Program(format.program_type()),
+                    Variable(999801)
+                ))
             );
             root
         });
@@ -394,10 +404,7 @@ mod tests {
             let root = KernelTermImport::default().float(format, &native);
             assert!(matches!(root.node(), KernelTermNode::If { .. }));
             assert_eq!(root.ty(), &KernelType::Program(format.program_type()));
-            assert_eq!(
-                KernelTermExport::float(&root).unwrap(),
-                format.value(native)
-            );
+            assert_eq!(KernelTermExport::float_machine(&root).unwrap(), native);
         }
     }
 
@@ -427,10 +434,7 @@ mod tests {
             assert_eq!(view.literal(), None);
             assert_eq!(view.variable(), None);
             assert!(view.old_form().is_none());
-            assert_eq!(
-                KernelTermExport::float(&root).unwrap(),
-                format.value(native)
-            );
+            assert_eq!(KernelTermExport::float_machine(&root).unwrap(), native);
         }
     }
 }
@@ -480,14 +484,5 @@ impl KernelTerm {
                 }),
             )
         })
-    }
-
-    /// Borrow an already boxed value. A newly boxed result owns this root and
-    /// must be cached by its caller.
-    pub(crate) fn float_native_value(&self) -> Option<&ProgramValue> {
-        let Some(PureFunctionArgument::Value(value)) = self.written_argument() else {
-            return None;
-        };
-        FloatOperandView::from_value(value).map(|_| value)
     }
 }

@@ -7686,7 +7686,7 @@ fn evaluate_float_cell_read(
     pointer: &Address,
     format: crate::kernel::KernelFloatType,
     exact: bool,
-) -> OldMachineTerm {
+) -> crate::kernel::KernelTerm {
     use crate::kernel::{SpecExpression, SpecPoint};
     let ty = format.program_type();
     let expression = SpecExpression::MemoryLoad {
@@ -7705,17 +7705,13 @@ fn evaluate_float_cell_read(
         &PureFactContext::new(),
     )
     .unwrap();
-    let value = value.into_native();
-    assert_eq!(value.program_type(), ty);
-    let operand = crate::kernel::FloatOperandView::from_value(&value).unwrap();
-    let read = operand.written_operand().unwrap();
-    let OldMachineTerm::MemoryLoad(point, address, kind) = read else {
-        panic!("expected a float load");
-    };
+    let root = value.shared().expect("retained float read");
+    assert_eq!(root.ty(), &crate::kernel::KernelType::Program(ty));
+    let (point, address, kind) = root.float_read_parts().expect("float load");
     assert_eq!(point.read_version_id(), state.observation_point_id());
-    assert_eq!(address.as_ref(), pointer);
-    assert_eq!(*kind, format.load_kind());
-    read.clone()
+    assert_eq!(address, pointer);
+    assert_eq!(kind, format.load_kind());
+    root.clone()
 }
 
 #[test]
@@ -7735,8 +7731,7 @@ fn common_float_reads_round_trip_existing_cast_dereference_syntax() {
                 "p",
                 ProgramValue::typed_pointer(pointer.clone(), ProgramType::UInt8Pointer),
             );
-        let read = evaluate_float_cell_read(&state, &pointer, format, false);
-        let root = crate::kernel::KernelTermImport::default().float(format, &read);
+        let root = evaluate_float_cell_read(&state, &pointer, format, false);
         assert!(matches!(
             root.node(),
             crate::kernel::KernelTermNode::FloatRead(_)
@@ -7776,7 +7771,11 @@ fn common_float_reads_round_trip_existing_cast_dereference_syntax() {
         )
         .unwrap();
         let value = value.into_native();
-        assert_eq!(value, format.value(read), "{text}");
+        assert_eq!(
+            value,
+            crate::kernel::KernelTermExport::float(&root).unwrap(),
+            "{text}"
+        );
     }
 }
 
@@ -7801,7 +7800,7 @@ fn check_float_reads_at_old_and_recorded_states(exact: bool) {
                 "p",
                 ProgramValue::typed_pointer(pointer.clone(), ProgramType::UInt8Pointer),
             );
-        let (now, read) = if exact {
+        let (now, root) = if exact {
             let now = selected.clone().begin_function_entry_memory();
             assert_eq!(selected.memory(), now.memory());
             assert_ne!(selected.program_point_id(), now.program_point_id());
@@ -7812,14 +7811,13 @@ fn check_float_reads_at_old_and_recorded_states(exact: bool) {
             let now = selected
                 .clone()
                 .with_memory(selected.memory().clone().with_block("later-block", 8));
-            let read = OldMachineTerm::read_named(
+            let read = crate::kernel::KernelTerm::float_read(
+                format,
                 crate::kernel::ProgramPoint::of_memory(selected.memory()),
-                Box::new(pointer),
-                format.load_kind(),
+                pointer.shared().clone(),
             );
             (now, read)
         };
-        let root = crate::kernel::KernelTermImport::default().float(format, &read);
         let current = raise_kernel_term(
             &root,
             ParameterBinding::default(),
@@ -7830,12 +7828,9 @@ fn check_float_reads_at_old_and_recorded_states(exact: bool) {
         let comparison = |left| SyntaxProposition::Comparison {
             left,
             operator: ComparisonOperator::Equal,
-            right: SyntaxTerm::ProgramExpression(ProgramExpression::value(format.value(
-                match format {
-                    crate::kernel::KernelFloatType::Float32 => OldMachineTerm::constant(0),
-                    crate::kernel::KernelFloatType::Float64 => OldMachineTerm::uint64_constant(0),
-                },
-            ))),
+            right: SyntaxTerm::ProgramExpression(ProgramExpression::value(
+                crate::kernel::KernelTermExport::float(&format.literal_from_bits(0)).unwrap(),
+            )),
         };
         let expected = relower_written_proposition(&comparison(current), &selected).unwrap();
         for old in [true, false] {
@@ -7932,6 +7927,7 @@ fn click_float_unary_negation_preserves_positive_zero_sign() {
 
 #[test]
 fn click_float_unary_negation_preserves_bits_and_symbolic_operands() {
+    use crate::kernel::{KernelFloatType, KernelTerm, KernelTermExport, KernelType};
     let _session = crate::kernel::VerificationSession::enter();
     for wide in [false, true] {
         let ty = if wide { "double" } else { "float" };
@@ -7954,32 +7950,26 @@ fn click_float_unary_negation_preserves_bits_and_symbolic_operands() {
                 0, 0x80000000, 0x3f800000, 0x7f800000, 0x7fc00123, 0xff800123, 1,
             ]
         };
-        for term in patterns
+        let (format, sign) = if wide {
+            (KernelFloatType::Float64, 1u64 << 63)
+        } else {
+            (KernelFloatType::Float32, 1u64 << 31)
+        };
+        let variable =
+            KernelTerm::variable(KernelType::Program(format.program_type()), Variable(981001));
+        let negated = KernelTerm::float_negate(format, variable.clone()).unwrap();
+        for (source, expected) in patterns
             .iter()
             .map(|&bits| {
-                if wide {
-                    OldMachineTerm::uint64_constant(bits)
-                } else {
-                    OldMachineTerm::constant(bits as u32)
-                }
+                (
+                    format.literal_from_bits(bits),
+                    format.literal_from_bits(bits ^ sign),
+                )
             })
-            .chain(std::iter::once(OldMachineTerm::var(Variable(981001))))
+            .chain(std::iter::once((variable, negated)))
         {
-            let (value, expected) = if wide {
-                (
-                    crate::kernel::KernelFloatType::Float64.value(term.clone()),
-                    crate::kernel::KernelFloatType::Float64.value(
-                        crate::kernel::KernelFloatType::Float64.evaluated_machine_negate(term),
-                    ),
-                )
-            } else {
-                (
-                    crate::kernel::KernelFloatType::Float32.value(term.clone()),
-                    crate::kernel::KernelFloatType::Float32.value(
-                        crate::kernel::KernelFloatType::Float32.evaluated_machine_negate(term),
-                    ),
-                )
-            };
+            let value = KernelTermExport::float(&source).unwrap();
+            let expected = KernelTermExport::float(&expected).unwrap();
             let state = ExecutionState::new().with_local("x", value);
             let spec = crate::surface::lowering::elaborate_fixed_state_expression(
                 body,
@@ -8062,32 +8052,29 @@ fn click_integer_unary_negation_keeps_subtraction_semantics() {
 #[test]
 fn common_float_arithmetic_round_trips_existing_operators() {
     use crate::kernel::{FloatBinaryOperator, KernelFloatType};
+    use crate::kernel::{KernelTerm, KernelTermExport, KernelType};
     let _session = crate::kernel::VerificationSession::enter();
     for (format, spelling) in [
         (KernelFloatType::Float32, "float"),
         (KernelFloatType::Float64, "double"),
     ] {
-        let variable = int32_var(Variable(999936));
+        let variable =
+            KernelTerm::variable(KernelType::Program(format.program_type()), Variable(999936));
         let state =
-            // TODO(M5-delete): bridge for a callee that still takes the old word
-            ExecutionState::new().with_local("x", format.value(old_word(&variable.clone())));
+            ExecutionState::new().with_local("x", KernelTermExport::float(&variable).unwrap());
         let names = (BTreeMap::<_, String>::from([(Variable(999936), "x".to_string())]))
             .into_iter()
             .map(|(var, name)| (var, SurfaceBinder::from(name)))
             .collect::<BTreeMap<_, _>>();
-        let literal = match format {
-            KernelFloatType::Float32 => int32_literal(0x80000000),
-            KernelFloatType::Float64 => uint64_literal(0x8000000000000000),
-        };
-        let literal_root =
-            // TODO(M5-delete): bridge for a callee that still takes the old word
-            crate::kernel::KernelTermImport::default().float(format, &old_word(&literal));
+        let literal_root = format.literal_from_bits(match format {
+            KernelFloatType::Float32 => 0x80000000,
+            KernelFloatType::Float64 => 0x8000000000000000,
+        });
         let literal_surface =
             raise_kernel_term(&literal_root, ParameterBinding::default(), &state, &names).unwrap();
         let bits = diagnostics::describe_contract_expression(&literal_surface);
         let mut sources = vec![(
-            // TODO(M5-delete): bridge for a callee that still takes the old word
-            format.written_negate(&old_word(&variable)),
+            KernelTerm::float_negate(format, variable.clone()).unwrap(),
             "-x".to_string(),
         )];
         for (operator, symbol) in [
@@ -8097,13 +8084,16 @@ fn common_float_arithmetic_round_trips_existing_operators() {
             (FloatBinaryOperator::Divide, "/"),
         ] {
             sources.push((
-                // TODO(M5-delete): bridge for a callee that still takes the old word
-                format.written_binary(operator, [&old_word(&variable), &old_word(&literal)]),
+                KernelTerm::float_binary(
+                    format,
+                    operator,
+                    [variable.clone(), literal_root.clone()],
+                )
+                .unwrap(),
                 format!("(x {symbol} {bits})"),
             ));
         }
-        for (source, expected) in sources {
-            let root = crate::kernel::KernelTermImport::default().float(format, &source);
+        for (root, expected) in sources {
             let surface =
                 raise_kernel_term(&root, ParameterBinding::default(), &state, &names).unwrap();
             let text = diagnostics::describe_contract_expression(&surface);
@@ -8137,7 +8127,11 @@ fn common_float_arithmetic_round_trips_existing_operators() {
             )
             .unwrap();
             let value = value.into_native();
-            assert_eq!(value, format.value(source), "{text}");
+            assert_eq!(
+                value,
+                crate::kernel::KernelTermExport::float(&root).unwrap(),
+                "{text}"
+            );
         }
     }
 }
@@ -8611,8 +8605,9 @@ fn numeric_float_cast_syntax_keeps_pointer_targets_and_c_style_refusals() {
 #[ignore = "nightly: 0.5s in the parallel gate"]
 fn common_float_conversions_round_trip_existing_casts() {
     use crate::kernel::KernelFloatType;
+    use crate::kernel::{KernelTerm, KernelTermExport, KernelType};
     let _session = crate::kernel::VerificationSession::enter();
-    let variable = int32_var(Variable(999963));
+    let variable = Variable(999963);
     let names = (BTreeMap::<_, String>::from([(Variable(999963), "x".to_string())]))
         .into_iter()
         .map(|(var, name)| (var, SurfaceBinder::from(name)))
@@ -8629,14 +8624,13 @@ fn common_float_conversions_round_trip_existing_casts() {
         ("float", ProgramType::Float32),
         ("double", ProgramType::Float64),
     ] {
+        let operand = KernelTerm::variable(KernelType::Program(source_type), variable);
         let source_value = match source_type {
-            ProgramType::Float32 => float32_value(variable.clone()),
-            ProgramType::Float64 => float64_value(variable.clone()),
+            ProgramType::Float32 => crate::kernel::float32(variable),
+            ProgramType::Float64 => crate::kernel::float64(variable),
             _ => MachineIntegerType::from_program_type(source_type)
                 .unwrap()
-                // TODO(M5-delete): bridge for a callee that still takes the old word
-                .value_from_term(old_word(&variable.clone()))
-                .expect("test value admits its written operand"),
+                .symbolic_value(variable),
         };
         let state = ExecutionState::new().with_local("x", source_value);
         for (format, target_spelling) in [
@@ -8646,27 +8640,17 @@ fn common_float_conversions_round_trip_existing_casts() {
             if source_type == format.program_type() {
                 continue;
             }
-            let source = OldMachineTerm::opaque_conversion(
-                format!(
-                    "c_{}_to_{}",
-                    crate::kernel::program_type_spelling(source_type),
-                    crate::kernel::program_type_spelling(format.program_type())
-                ),
-                // TODO(M5-delete): bridge for a callee that still takes the old word
-                old_word(&variable.clone()),
-            );
-            let (widen, narrow) = if format == KernelFloatType::Float32 {
-                ("c_float32_to_float64", "c_float64_to_float32")
-            } else {
-                ("c_float64_to_float32", "c_float32_to_float64")
+            let source = KernelTerm::float_convert(format, source_type, operand.clone()).unwrap();
+            let other = match format {
+                KernelFloatType::Float32 => KernelFloatType::Float64,
+                KernelFloatType::Float64 => KernelFloatType::Float32,
             };
-            let nested = OldMachineTerm::opaque_conversion(
-                narrow,
-                OldMachineTerm::opaque_conversion(widen, source.clone()),
-            );
-            for source in [source, nested] {
-                let expected = format.value(source.clone());
-                let root = crate::kernel::KernelTermImport::default().float(format, &source);
+            let intermediate =
+                KernelTerm::float_convert(other, format.program_type(), source.clone()).unwrap();
+            let nested =
+                KernelTerm::float_convert(format, other.program_type(), intermediate).unwrap();
+            for root in [source, nested] {
+                let expected = KernelTermExport::float(&root).unwrap();
                 let surface =
                     raise_kernel_term(&root, ParameterBinding::default(), &state, &names).unwrap();
                 let text = diagnostics::describe_contract_expression(&surface);
@@ -8798,23 +8782,20 @@ fn common_float_to_integer_conversions_round_trip_with_definedness() {
 
 #[test]
 fn common_float_predicates_round_trip_existing_spelling() {
+    use crate::kernel::{KernelFloatType, KernelTerm, KernelTermExport, KernelType};
     let _session = crate::kernel::VerificationSession::enter();
-    let variable = OldMachineTerm::var(Variable(999977));
+    let name = Variable(999977);
     let names = (BTreeMap::<_, String>::from([(Variable(999977), "x".to_string())]))
         .into_iter()
         .map(|(var, name)| (var, SurfaceBinder::from(name)))
         .collect::<BTreeMap<_, _>>();
-    for (spelling, value) in [
-        (
-            "float",
-            crate::kernel::KernelFloatType::Float32.value(variable.clone()),
-        ),
-        (
-            "double",
-            crate::kernel::KernelFloatType::Float64.value(variable.clone()),
-        ),
+    for (spelling, format) in [
+        ("float", KernelFloatType::Float32),
+        ("double", KernelFloatType::Float64),
     ] {
-        let state = ExecutionState::new().with_local("x", value);
+        let variable = KernelTerm::variable(KernelType::Program(format.program_type()), name);
+        let state =
+            ExecutionState::new().with_local("x", KernelTermExport::float(&variable).unwrap());
         let mut conditions = vec![];
         for operator in [
             crate::kernel::ComparisonOperator::Equal,
@@ -8824,11 +8805,10 @@ fn common_float_predicates_round_trip_existing_spelling() {
             crate::kernel::ComparisonOperator::GreaterThan,
             crate::kernel::ComparisonOperator::GreaterEqual,
         ] {
-            conditions.push(crate::kernel::FloatCondition::Comparison {
-                operator,
-                left: Box::new(variable.clone()),
-                right: Box::new(variable.clone()),
-            });
+            conditions.push(
+                KernelTerm::float_compare(format, operator, [variable.clone(), variable.clone()])
+                    .unwrap(),
+            );
         }
         for classification in [
             crate::kernel::FloatClassification::Finite,
@@ -8837,19 +8817,12 @@ fn common_float_predicates_round_trip_existing_spelling() {
             crate::kernel::FloatClassification::Subnormal,
             crate::kernel::FloatClassification::Nan,
         ] {
-            conditions.push(crate::kernel::FloatCondition::Classification {
-                classification,
-                value: Box::new(variable.clone()),
-            });
+            conditions.push(
+                KernelTerm::float_classify(format, classification, variable.clone()).unwrap(),
+            );
         }
-        for condition in conditions {
-            let condition = if spelling == "float" {
-                crate::kernel::KernelFloatType::Float32.written_predicate(&condition)
-            } else {
-                crate::kernel::KernelFloatType::Float64.written_predicate(&condition)
-            };
-            let root = condition.kernel_operand();
-
+        for root in conditions {
+            let condition = StoredConditionTerm::from_root(root.clone()).unwrap();
             let surface =
                 raise_kernel_term(&root, ParameterBinding::default(), &state, &names).unwrap();
             let text = diagnostics::describe_contract_expression(&surface);
@@ -8898,34 +8871,24 @@ fn common_float_predicates_round_trip_existing_spelling() {
 
 #[test]
 fn common_float_calls_round_trip_existing_function_syntax() {
+    use crate::kernel::{KernelTerm, KernelTermExport, KernelType};
     let _session = crate::kernel::VerificationSession::enter();
     for (format, spelling) in [
         (crate::kernel::KernelFloatType::Float32, "float"),
         (crate::kernel::KernelFloatType::Float64, "double"),
     ] {
-        let variable = int32_var(Variable(1008204));
+        let variable = KernelTerm::variable(
+            KernelType::Program(format.program_type()),
+            Variable(1008204),
+        );
         let names = (BTreeMap::<_, String>::from([(Variable(1008204), "x".to_string())]))
             .into_iter()
             .map(|(var, name)| (var, SurfaceBinder::from(name)))
             .collect::<BTreeMap<_, _>>();
         let state =
-            // TODO(M5-delete): bridge for a callee that still takes the old word
-            ExecutionState::new().with_local("x", format.value(old_word(&variable.clone())));
-        let source = OldMachineTerm::ClickFunctionApplication {
-            name: "step".into(),
-            arguments: vec![crate::kernel::PureFunctionArgument::Value(format.value(
-                OldMachineTerm::ClickFunctionApplication {
-                    name: "step".into(),
-                    arguments: vec![crate::kernel::PureFunctionArgument::Value(
-                        // TODO(M5-delete): bridge for a callee that still takes the old word
-                        format.value(old_word(&variable)),
-                    )],
-                    declared: crate::kernel::DeclaredResultType::int32(),
-                },
-            ))],
-            declared: crate::kernel::DeclaredResultType::int32(),
-        };
-        let root = crate::kernel::KernelTermImport::default().float(format, &source);
+            ExecutionState::new().with_local("x", KernelTermExport::float(&variable).unwrap());
+        let step = |argument| KernelTerm::float_call(format, "step".into(), vec![(argument, None)]);
+        let root = step(step(variable));
         let surface =
             raise_kernel_term(&root, ParameterBinding::default(), &state, &names).unwrap();
         let text = diagnostics::describe_contract_expression(&surface);
@@ -8960,50 +8923,41 @@ fn common_float_calls_round_trip_existing_function_syntax() {
         )
         .unwrap();
         let value = value.into_native();
-        assert_eq!(value, format.value(source), "{text}");
+        assert_eq!(
+            value,
+            crate::kernel::KernelTermExport::float(&root).unwrap(),
+            "{text}"
+        );
         assert!(obligations.is_empty());
     }
 }
 
 #[test]
 fn mixed_float_boolean_calls_round_trip_existing_surface_syntax() {
+    use crate::kernel::{KernelFloatType, KernelTerm, KernelType};
     let _session = crate::kernel::VerificationSession::enter();
-    let variable = OldMachineTerm::var(Variable(1008516));
+    let format = KernelFloatType::Float32;
+    let variable = KernelTerm::variable(
+        KernelType::Program(format.program_type()),
+        Variable(1008516),
+    );
     let names = (BTreeMap::<_, String>::from([(Variable(1008516), "x".to_string())]))
         .into_iter()
         .map(|(var, name)| (var, SurfaceBinder::from(name)))
         .collect::<BTreeMap<_, _>>();
-    let state = ExecutionState::new().with_local(
-        "x",
-        crate::kernel::KernelFloatType::Float32.value(variable.clone()),
+    let state = ExecutionState::new().with_local("x", crate::kernel::float32(variable.clone()));
+    let condition = KernelTerm::float_compare(
+        format,
+        crate::kernel::ComparisonOperator::LessThan,
+        [variable.clone(), format.literal_from_bits(0)],
+    )
+    .unwrap();
+    let seed = KernelTerm::float_call(format, "mixed_seed".into(), vec![(variable, None)]);
+    let root = KernelTerm::float_call(
+        KernelFloatType::Float64,
+        "mixed_sink".into(),
+        vec![(condition, None), (seed, None)],
     );
-    let condition = crate::kernel::KernelFloatType::Float32.written_predicate(
-        &crate::kernel::FloatCondition::Comparison {
-            operator: crate::kernel::ComparisonOperator::LessThan,
-            left: Box::new(variable.clone()),
-            right: Box::new(OldMachineTerm::constant(0)),
-        },
-    );
-    let source = OldMachineTerm::ClickFunctionApplication {
-        name: "mixed_sink".into(),
-        arguments: vec![
-            crate::kernel::PureFunctionArgument::Value(ProgramValue::of_stored_bool(condition)),
-            crate::kernel::PureFunctionArgument::Value(
-                crate::kernel::KernelFloatType::Float32.value(
-                    OldMachineTerm::ClickFunctionApplication {
-                        name: "mixed_seed".into(),
-                        arguments: vec![crate::kernel::PureFunctionArgument::Value(
-                            crate::kernel::KernelFloatType::Float32.value(variable),
-                        )],
-                        declared: crate::kernel::DeclaredResultType::int32(),
-                    },
-                ),
-            ),
-        ],
-        declared: crate::kernel::DeclaredResultType::int32(),
-    };
-    let root = crate::kernel::KernelTermImport::default()
-        .float(crate::kernel::KernelFloatType::Float64, &source);
     assert!(
         root.children()
             .iter()
@@ -9043,11 +8997,7 @@ fn mixed_float_boolean_calls_round_trip_existing_surface_syntax() {
     )
     .unwrap();
     let value = value.into_native();
-    assert_eq!(
-        value,
-        crate::kernel::KernelFloatType::Float64.value(source),
-        "{text}"
-    );
+    assert_eq!(value, crate::kernel::float64(root), "{text}");
     assert!(obligations.is_empty());
 }
 
@@ -12188,11 +12138,10 @@ fn floating_call_capture_names_only_the_selected_read() {
             KernelFloatType::Float32 => crate::kernel::LoadKind::Float64,
             KernelFloatType::Float64 => crate::kernel::LoadKind::Float32,
         };
-        let wrong_kind = StoredExecutionValue::from(format.value(OldMachineTerm::read_named(
-            point.clone(),
-            cell.clone(),
-            wrong_kind,
-        )));
+        // Only a written input can carry a read kind inconsistent with its declared width.
+        let mismatched_read = OldMachineTerm::read_named(point.clone(), cell.clone(), wrong_kind);
+        let wrong_kind =
+            stored(crate::kernel::KernelTermImport::default().float(format, &mismatched_read));
         let expected = SyntaxTerm::RegionResult(CodeRegionRef::Path(vec![SourcePathStep::Call(
             "get".into(),
             0,
@@ -12200,11 +12149,7 @@ fn floating_call_capture_names_only_the_selected_read() {
 
         for recorded in [
             RetainedProgramValue::from(ExecutionValue::Shared(selected.clone())),
-            RetainedProgramValue::from(format.value(OldMachineTerm::read_named(
-                point.clone(),
-                cell,
-                format.load_kind(),
-            ))),
+            RetainedProgramValue::from(crate::kernel::KernelTermExport::float(&selected).unwrap()),
         ] {
             points.record_retained_call_result(0, Some(recorded));
             assert_eq!(

@@ -58,6 +58,41 @@ impl<'a> FloatOperandView<'a> {
 mod tests {
     use super::*;
     #[test]
+    fn exporting_a_float_call_retains_each_selected_argument() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let narrow = KernelFloatType::Float32;
+        let wide = KernelFloatType::Float64;
+        let opaque = KernelTerm::opaque_float_call(narrow, "opaque".into(), vec![]);
+        let nested = KernelTerm::float_call(wide, "child".into(), vec![(opaque.clone(), None)]);
+        let outer = KernelTerm::float_call(
+            wide,
+            "parent".into(),
+            vec![(opaque.clone(), None), (nested.clone(), None)],
+        );
+        let exports = KernelTermExport::float_export_count();
+        let OldMachineTerm::ClickFunctionApplication { arguments, .. } =
+            KernelTermExport::float_machine(&outer).unwrap()
+        else {
+            panic!("floating result");
+        };
+        let [
+            PureFunctionArgument::Value(ProgramValue::Float32(first)),
+            PureFunctionArgument::Value(ProgramValue::Float64(second)),
+        ] = arguments.as_slice()
+        else {
+            panic!("mixed-width floating arguments");
+        };
+        assert_eq!(first.root().id(), opaque.id());
+        assert_eq!(second.root().id(), nested.id());
+        for argument in [&opaque, &nested] {
+            assert!(argument.program_value_native_compat().is_none());
+            assert!(!argument.has_cached_native_argument());
+            assert!(!argument.has_cached_machine_leaf());
+        }
+        assert_eq!(KernelTermExport::float_export_count(), exports + 1);
+    }
+
+    #[test]
     fn float_calls_preserve_exact_argument_carriers_and_nested_structure() {
         let _session = crate::kernel::VerificationSession::enter();
         for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
@@ -73,29 +108,30 @@ mod tests {
                 )),
             ];
             let roots = arguments.map(|argument| {
+                let seed = KernelTerm::float_call(
+                    format,
+                    "float_seed".into(),
+                    vec![
+                        (
+                            KernelFloatType::Float32
+                                .written_literal(MachineIntegerType::UInt32, 0x7fc00123),
+                            None,
+                        ),
+                        (
+                            KernelFloatType::Float64.literal_from_bits(0x8000000000000000),
+                            None,
+                        ),
+                    ],
+                );
                 let source = OldMachineTerm::ClickFunctionApplication {
                     name: "float_result".into(),
                     arguments: vec![
                         argument,
-                        PureFunctionArgument::Value(format.value(
-                            OldMachineTerm::ClickFunctionApplication {
-                                name: "float_seed".into(),
-                                arguments: vec![
-                                    PureFunctionArgument::Value(
-                                        crate::kernel::KernelFloatType::Float32
-                                            .value(OldMachineTerm::uint32_constant(0x7fc00123)),
-                                    ),
-                                    PureFunctionArgument::Value(
-                                        crate::kernel::KernelFloatType::Float64.value(
-                                            OldMachineTerm::uint64_constant(0x8000000000000000),
-                                        ),
-                                    ),
-                                ],
-                                declared: crate::kernel::DeclaredResultType::int32(),
-                            },
-                        )),
+                        PureFunctionArgument::Value(format.retain(seed.clone())),
                     ],
-                    declared: crate::kernel::DeclaredResultType::int32(),
+                    declared: DeclaredResultType::declared(KernelType::Program(
+                        format.program_type(),
+                    )),
                 };
                 let root = KernelTermImport::default().float(format, &source);
                 assert!(matches!(root.node(), KernelTermNode::FloatCall(_)));
@@ -103,14 +139,10 @@ mod tests {
                     root.children()[1].node(),
                     KernelTermNode::FloatCall(_)
                 ));
-                assert_eq!(
-                    KernelTermExport::float(&root).unwrap(),
-                    format.value(source.clone())
-                );
-                assert_eq!(
-                    format!("{:?}", KernelTermExport::float(&root).unwrap()),
-                    format!("{:?}", format.value(source.clone()))
-                );
+                assert_eq!(root.children()[1].id(), seed.id());
+                let exported = KernelTermExport::float_machine(&root).unwrap();
+                assert_eq!(exported, source);
+                assert_eq!(format!("{exported:?}"), format!("{source:?}"));
                 assert!(
                     FloatOperandView::Shared(&root)
                         .syntax_equal(FloatOperandView::Native(format, &source))

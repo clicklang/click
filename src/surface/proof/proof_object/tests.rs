@@ -113,11 +113,7 @@ fn recorded_float_names_keep_the_captured_cell_kind_and_declaration() {
             assert_eq!(actual.parts().0.read_version_id(), point.read_version_id());
             assert_eq!(actual.parts().1, address.shared());
             assert_eq!(kind, format.load_kind());
-            let written = format.value(OldMachineTerm::read_named(
-                point.clone(),
-                Box::new(address.clone()),
-                kind,
-            ));
+            let written = KernelTermExport::float(&root).unwrap();
             assert_eq!(
                 crate::surface::diagnostics::describe_execution_value(
                     &value,
@@ -142,10 +138,10 @@ fn recorded_float_names_keep_the_captured_cell_kind_and_declaration() {
         assert!(!root.has_cached_native_argument());
     }
     // A supplied word can carry a different load kind than its program envelope.
-    let supplied = ExecutionValue::Native(
-        crate::kernel::KernelFloatType::Float64
-            .value(old_word(&int32_read(points[0].clone(), address))),
-    );
+    let unexpected = OldMachineTerm::read_named(points[0].clone(), address, LoadKind::Int32);
+    let input = crate::kernel::KernelTermImport::default()
+        .float(crate::kernel::KernelFloatType::Float64, &unexpected);
+    let supplied = ExecutionValue::Native(crate::kernel::float64(input));
     assert!(matches!(
         DiagnosticSourceValue::of(&supplied),
         Some(DiagnosticSourceValue::Read((_, LoadKind::Int32)))

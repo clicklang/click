@@ -405,9 +405,13 @@ mod tests {
         let mixed_name = "opaque_transport_argument";
         let mixed_arguments = vec![
             PureFunctionArgument::Integer(IntegerTerm::constant_i64(7).into()),
-            PureFunctionArgument::Value(
-                crate::kernel::KernelFloatType::Float64.value(read(opaque, LoadKind::Float64)),
-            ),
+            PureFunctionArgument::Value(crate::kernel::float64(
+                crate::kernel::KernelTerm::float_read(
+                    crate::kernel::KernelFloatType::Float64,
+                    point.clone(),
+                    opaque.shared().clone(),
+                ),
+            )),
         ];
         let application =
             SharedPureApplication::intern_fixture(mixed_name.into(), mixed_arguments.clone());
@@ -741,10 +745,9 @@ mod float_call_tests {
             "c_float32_to_int32",
             OldMachineTerm::ClickFunctionApplication {
                 name: "float_index".into(),
-                arguments: vec![PureFunctionArgument::Value(
-                    crate::kernel::KernelFloatType::Float32
-                        .value(OldMachineTerm::var(Variable(1008209))),
-                )],
+                arguments: vec![PureFunctionArgument::Value(crate::kernel::float32(
+                    Variable(1008209),
+                ))],
                 declared: crate::kernel::DeclaredResultType::int32(),
             },
         );
@@ -778,17 +781,27 @@ mod float_call_identity_tests {
                 "c_float32_to_int32",
                 OldMachineTerm::ClickFunctionApplication {
                     name: "float_identity".into(),
-                    arguments: vec![PureFunctionArgument::Value(
-                        crate::kernel::KernelFloatType::Float32.value(
-                            crate::kernel::KernelFloatType::Float32.written_binary(
-                                operator,
-                                [
-                                    &OldMachineTerm::var(Variable(1008213)),
-                                    &OldMachineTerm::var(Variable(1008214)),
-                                ],
-                            ),
-                        ),
-                    )],
+                    arguments: vec![PureFunctionArgument::Value(crate::kernel::float32(
+                        crate::kernel::KernelTerm::float_binary(
+                            crate::kernel::KernelFloatType::Float32,
+                            operator,
+                            [
+                                crate::kernel::KernelTerm::variable(
+                                    crate::kernel::KernelType::Program(
+                                        crate::kernel::KernelFloatType::Float32.program_type(),
+                                    ),
+                                    Variable(1008213),
+                                ),
+                                crate::kernel::KernelTerm::variable(
+                                    crate::kernel::KernelType::Program(
+                                        crate::kernel::KernelFloatType::Float32.program_type(),
+                                    ),
+                                    Variable(1008214),
+                                ),
+                            ],
+                        )
+                        .unwrap(),
+                    ))],
                     declared: crate::kernel::DeclaredResultType::int32(),
                 },
             )

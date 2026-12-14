@@ -65,10 +65,9 @@ fn captured_machine_call_keys_leave_each_complete_written_output_cold() {
                 point.clone().for_indexed_cell_read()
             };
             let arguments = vec![
-                PureFunctionArgument::Value(
-                    crate::kernel::KernelFloatType::Float64
-                        .value(old_word(&uint64_literal(0x7ff8_0000_0000_0021))),
-                ),
+                PureFunctionArgument::Value(crate::kernel::float64(
+                    crate::kernel::FloatWord::uint64_bits(0x7ff8_0000_0000_0021),
+                )),
                 PureFunctionArgument::ArrayRef {
                     point: Some(point.clone()),
                     pointer: pointer.clone(),
@@ -131,22 +130,15 @@ fn stored_float_words_keep_exact_literal_bits_and_the_selected_operation() {
             0x7ff8_0000_0000_0001,
         ),
     ] {
-        let literal = OldMachineTerm::literal_word(carrier, bits);
-        let operation = format.written_negate(&literal);
-        let OldMachineTerm::FloatArithmetic(selected) = &operation else {
-            panic!("float operation")
-        };
-        let root = selected.root();
-        for word in [operation, literal, old_word(&int32_var(Variable(997550)))] {
-            let original = match format {
-                KernelFloatType::Float32 => crate::kernel::KernelFloatType::Float32.value(word),
-                KernelFloatType::Float64 => crate::kernel::KernelFloatType::Float64.value(word),
-            };
+        let literal = format.written_literal(carrier, bits);
+        let operation = KernelTerm::float_negate(format, literal.clone()).unwrap();
+        let variable =
+            KernelTerm::variable(KernelType::Program(format.program_type()), Variable(997550));
+        for producer in [operation, literal, variable] {
+            let original = format.retain(producer.clone());
             let stored = RetainedProgramValue::from(original.clone());
             let recorded = stored.root().expect("typed float producer");
-            if matches!(recorded.node(), KernelTermNode::FloatNegate { .. }) {
-                assert_eq!(recorded.id(), root.id());
-            }
+            assert_eq!(recorded.id(), producer.id());
             assert_eq!(stored.storage_key(), &ProgramStorageKey::native(&original));
             assert_eq!(stored.old_form(), &original);
         }
@@ -165,26 +157,25 @@ fn float_storage_keys_keep_the_selected_conditional_read() {
             let target = Address::symbolic(Variable(998957));
             let extra = Address::symbolic(Variable(998958));
             let guard = crate::kernel::StoredConditionTerm::variable(Variable(998959));
-            let same_bits = match format {
-                KernelFloatType::Float32 => uint32_literal(0x7fc0_0041),
-                KernelFloatType::Float64 => uint64_literal(0x7ff8_0000_0000_0041),
+            let (carrier, bits) = match format {
+                KernelFloatType::Float32 => (MachineIntegerType::UInt32, 0x7fc0_0041),
+                KernelFloatType::Float64 => (MachineIntegerType::UInt64, 0x7ff8_0000_0000_0041),
             };
+            let literal = format.written_literal(carrier, bits);
             let words = [exact_first, !exact_first].map(|exact| {
                 let point = if exact {
                     point.clone().for_exact_read()
                 } else {
                     point.clone().for_indexed_cell_read()
                 };
-                format.value(OldMachineTerm::If {
-                    condition: guard.clone(),
-                    then_term: Box::new(OldMachineTerm::read_named(
-                        point,
-                        source.clone(),
-                        format.load_kind(),
-                    )),
-                    // TODO(M5-delete): this test exercises import from a written selection.
-                    else_term: Box::new(old_word(&same_bits)),
-                })
+                format.retain(KernelTerm::conditional_raw(
+                    KernelType::Program(format.program_type()),
+                    [
+                        guard.kernel_operand(),
+                        KernelTerm::float_read(format, point, source.shared().clone()),
+                        literal.clone(),
+                    ],
+                ))
             });
             let cells = words.each_ref().map(|word| {
                 let cell = StoredMemoryValue::from(word.clone());
@@ -234,7 +225,7 @@ fn float_storage_keys_keep_the_selected_conditional_read() {
                 assert_eq!(address.written(), Ok(&source));
                 assert_eq!(
                     FloatOperandView::Shared(&arguments[2]).literal(),
-                    MachineOperandView::Shared(&same_bits).written_literal_bits()
+                    Some((carrier, bits))
                 );
             }
             // Enclosing arithmetic shares the same storage key contract.
@@ -1828,6 +1819,21 @@ fn nonnumeric_storage_keys_preserve_native_pairwise_order_and_hash_classes() {
 
 /// A machine word is the same call argument as a `Value` and as a
 /// `SharedMachine`: the two float calls are one value in every layer.
+fn float_call_with_word(name: &str, argument: PureFunctionArgument) -> ProgramValue {
+    let producer = KernelTermImport::for_exact_field_inputs().argument(&argument);
+    let shared = match argument {
+        PureFunctionArgument::SharedMachine(value) => Some(value),
+        PureFunctionArgument::Value(_) => None,
+        _ => panic!("machine argument"),
+    };
+    let format = KernelFloatType::Float32;
+    format.retain(KernelTerm::float_call(
+        format,
+        name.into(),
+        vec![(producer, shared)],
+    ))
+}
+
 #[test]
 fn float_calls_over_the_two_word_argument_forms_are_one_value() {
     let _session = VerificationSession::enter();
@@ -1841,13 +1847,7 @@ fn float_calls_over_the_two_word_argument_forms_are_one_value() {
             old_word(&word),
         )),
     ];
-    let values = arguments.map(|argument| {
-        crate::kernel::KernelFloatType::Float32.value(OldMachineTerm::ClickFunctionApplication {
-            name: "storage_contract".into(),
-            arguments: vec![argument],
-            declared: crate::kernel::DeclaredResultType::int32(),
-        })
-    });
+    let values = arguments.map(|argument| float_call_with_word("storage_contract", argument));
     assert_eq!(values[0], values[1]);
     assert_eq!(hash(&values[0]), hash(&values[1]));
     for a in &values {
@@ -1882,16 +1882,13 @@ fn stored_float_calls_keep_their_selected_argument_read_point() {
             } else {
                 point.clone().for_indexed_cell_read()
             };
-            let word = OldMachineTerm::read_named(point, address.clone(), LoadKind::Float64);
-            crate::kernel::KernelFloatType::Float64.value(
-                OldMachineTerm::ClickFunctionApplication {
-                    name: "stored_float_argument".into(),
-                    arguments: vec![PureFunctionArgument::Value(
-                        crate::kernel::KernelFloatType::Float64.value(word),
-                    )],
-                    declared: crate::kernel::DeclaredResultType::int32(),
-                },
-            )
+            let format = KernelFloatType::Float64;
+            let operand = KernelTerm::float_read(format, point, address.shared().clone());
+            format.retain(KernelTerm::float_call(
+                format,
+                "stored_float_argument".into(),
+                vec![(operand, None)],
+            ))
         });
         let exports = KernelTermExport::float_export_count();
         let cells = [exact_first, !exact_first]
@@ -1964,14 +1961,10 @@ fn stored_float_conversions_keep_their_selected_operand_read_point() {
             } else {
                 point.clone().for_indexed_cell_read()
             };
-            crate::kernel::KernelFloatType::Float64.value(OldMachineTerm::PureFunctionApplication {
-                name: "c_float32_to_float64".into(),
-                arguments: vec![OldMachineTerm::read_named(
-                    point,
-                    source.clone(),
-                    LoadKind::Float32,
-                )],
-            })
+            let operand =
+                KernelTerm::float_read(KernelFloatType::Float32, point, source.shared().clone());
+            let format = KernelFloatType::Float64;
+            format.retain(KernelTerm::float_convert(format, ProgramType::Float32, operand).unwrap())
         });
         let keys = words.each_ref().map(|word| {
             let expected = ProgramStorageKey::native(word);
@@ -3094,15 +3087,7 @@ fn word_arguments_are_one_argument_in_both_forms_at_every_format() {
             assert_eq!(value, shared, "{format:?}");
             assert_eq!(value.cmp(&shared), Ordering::Equal, "{format:?}");
             assert_eq!(hash(&value), hash(&shared), "{format:?}");
-            let call = |argument| {
-                crate::kernel::KernelFloatType::Float32.value(
-                    OldMachineTerm::ClickFunctionApplication {
-                        name: "word_argument_forms".into(),
-                        arguments: vec![argument],
-                        declared: crate::kernel::DeclaredResultType::int32(),
-                    },
-                )
-            };
+            let call = |argument| float_call_with_word("word_argument_forms", argument);
             let calls = [call(value.clone()), call(shared.clone())];
             assert_eq!(calls[0], calls[1], "{format:?}");
             assert_eq!(hash(&calls[0]), hash(&calls[1]), "{format:?}");
