@@ -5220,10 +5220,6 @@ pub fn substitute_int32_variable_in_proposition(
     )
 }
 
-// TODO(M5-delete): the instantiation values are written words because the
-// Surface planners that receive them (`surface_certificates`,
-// `smart_closures::search`, `synthesize_surface_machine_expression`) still
-// read and synthesize written words; return roots once they take roots.
 /// Planning evidence for certificate lowering: the guided instantiation
 /// values the atomic prover would try for one universally quantified int32
 /// fact against a target condition fact, plus every value of a
@@ -5232,7 +5228,7 @@ pub fn substitute_int32_variable_in_proposition(
 pub fn forall_instantiation_candidate_values(
     quantified: &Proposition,
     target: &Proposition,
-) -> Vec<OldMachineTerm> {
+) -> Vec<crate::kernel::StoredMachineTerm> {
     let Proposition::ForAll { var, body, .. } = quantified else {
         return Vec::new();
     };
@@ -5259,10 +5255,7 @@ pub fn forall_instantiation_candidate_values(
             ));
         }
     }
-    candidates
-        .into_iter()
-        .map(|value| value.old_form().clone())
-        .collect()
+    candidates.into_iter().collect()
 }
 
 /// Returns only target-guided universal-instantiation values.

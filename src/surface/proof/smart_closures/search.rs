@@ -12515,10 +12515,12 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     .flat_map(|goal| goal.surface_bindings.iter())
                     .filter_map(|(name, binding)| match binding {
                         SyntaxTerm::ProgramExpression(ProgramExpression::Value(value))
-                            if let Some(word) = value.int32_word() =>
+                            if value.int32_word().is_some() =>
                         {
                             Some((
-                                word.written_predicate_operand().into_owned(),
+                                crate::kernel::StoredMachineTerm::from_value(
+                                    value.value().clone(),
+                                )?,
                                 SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                                     (name.clone()).into(),
                                 )),

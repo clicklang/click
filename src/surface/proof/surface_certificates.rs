@@ -1,5 +1,5 @@
 use super::*;
-use crate::kernel::constant_u32;
+use crate::kernel::StoredMachineTerm;
 use crate::kernel::{CompareRelation, MachineBinaryOp, MachineIntegerType};
 use crate::kernel::{MachineOperandView, SharedMachineIntegerTerm, StoredConditionTerm};
 use crate::kernel::{OffsetTree, OffsetView};
@@ -249,12 +249,9 @@ pub(super) fn surface_implication_parts(
     }
 }
 
-fn contract_expression_for_instantiation_value(value: &OldMachineTerm) -> Option<SyntaxTerm> {
-    let Some(bits) = &value.written_word32_bits() else {
-        return None;
-    };
+fn contract_expression_for_instantiation_value(value: &StoredMachineTerm) -> Option<SyntaxTerm> {
     Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
-        crate::kernel::int32(constant_u32(*bits)),
+        crate::kernel::int32(value.operand_view().written_word32()?),
     )))
 }
 
@@ -375,14 +372,7 @@ pub(super) fn plan_explicit_forall_instantiation(
             let Some(argument) = contract_expression_for_instantiation_value(&value) else {
                 continue;
             };
-            let instantiated = substitute_int32_variable_in_proposition(
-                body,
-                **var,
-                crate::kernel::StoredMachineTerm::from_written_word(
-                    crate::kernel::MachineIntegerType::Int32,
-                    value.clone(),
-                ),
-            );
+            let instantiated = substitute_int32_variable_in_proposition(body, **var, value);
             let Ok((_, conclusion)) =
                 discharge_instantiated_guards(instantiated.clone(), &other_kernels)
             else {
@@ -426,7 +416,7 @@ pub(super) fn plan_explicit_forall_instantiation_transport(
     goal: &Proposition,
     surface_goal: &SyntaxProposition,
     premise_pairs: &[(Proposition, SyntaxProposition)],
-    extra_arguments: &[(OldMachineTerm, SyntaxTerm)],
+    extra_arguments: &[(StoredMachineTerm, SyntaxTerm)],
     conclusion_gate: &dyn Fn(&Proposition) -> bool,
 ) -> Option<UniversalConclusionPlan> {
     for (index, (kernel, surface)) in premise_pairs.iter().enumerate() {
@@ -486,7 +476,7 @@ pub(super) fn plan_explicit_forall_instantiation_transport(
 fn plan_explicit_universal_conclusion_discharge(
     premise_kernel: &Proposition,
     premise_surface: &SyntaxProposition,
-    argument_term: OldMachineTerm,
+    argument_term: StoredMachineTerm,
     argument_expression: &SyntaxTerm,
     goal_conclusion: &Proposition,
     surface_goal_conclusion: &SyntaxProposition,
@@ -503,14 +493,8 @@ fn plan_explicit_universal_conclusion_discharge(
     else {
         return None;
     };
-    let instantiated = substitute_int32_variable_in_proposition(
-        premise_body,
-        **premise_var,
-        crate::kernel::StoredMachineTerm::from_written_word(
-            crate::kernel::MachineIntegerType::Int32,
-            argument_term,
-        ),
-    );
+    let instantiated =
+        substitute_int32_variable_in_proposition(premise_body, **premise_var, argument_term);
     let (_, conclusion) =
         discharge_instantiated_guards(instantiated.clone(), discharge_kernels).ok()?;
     let closes_by_known =
@@ -687,7 +671,7 @@ pub(super) fn plan_explicit_forall_goal_from_premises(
         let Some(mut plan) = plan_explicit_universal_conclusion_discharge(
             kernel,
             surface,
-            OldMachineTerm::var(goal_witness),
+            StoredMachineTerm::variable(MachineIntegerType::Int32, goal_witness),
             &SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                 (binder_name.clone()).into(),
             )),
@@ -2220,51 +2204,32 @@ impl PartialEq for WrittenOperand<'_> {
         self.0.same_predicate_operand(other.0)
     }
 }
-impl PartialEq<&OldMachineTerm> for WrittenOperand<'_> {
-    fn eq(&self, other: &&OldMachineTerm) -> bool {
-        self.0
-            .same_predicate_operand(MachineOperandView::Old(other))
-    }
-}
-#[cfg(test)]
-impl std::fmt::Debug for WrittenOperand<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self.0 {
-            MachineOperandView::Old(word) => word.fmt(f),
-            MachineOperandView::Shared(root) => root.fmt(f),
-        }
-    }
-}
 impl<'a> WrittenOperand<'a> {
     fn bits32(self) -> Option<u32> {
-        let Some((
-            crate::kernel::MachineIntegerType::Int32 | crate::kernel::MachineIntegerType::UInt32,
-            bits,
-        )) = self
-            .0
-            .written_input_view()
-            .literal()?
-            .written_literal_bits()
-        else {
-            return None;
-        };
-        Some(constant_u32(bits))
+        self.0.written_input_view().written_word32()
     }
+
+    // A specific certificate literal requires the exact carrier and all
+    // written bits, unlike the low-word reading used for arithmetic.
+    fn is_int32(self, value: u32) -> bool {
+        self.0.written_input_view().written_literal_bits()
+            == Some((MachineIntegerType::Int32, u128::from(value)))
+    }
+
     /// Match the result of the written int32 addition constructor with a
     /// right operand of one. It folds a literal and cancels (x - 1) + 1.
     fn is_int32_successor_of(self, base: Self) -> bool {
-        let one = OldMachineTerm::constant(1);
         if let Some(bits) = base.bits32() {
-            return self == &OldMachineTerm::constant(bits.wrapping_add(1));
+            return self.is_int32(bits.wrapping_add(1));
         }
         if let Some([value, subtrahend]) =
             base.binary(MachineIntegerType::Int32, MachineBinaryOp::Subtract)
-            && subtrahend == &one
+            && subtrahend.is_int32(1)
         {
             return self == value;
         }
         self.binary(MachineIntegerType::Int32, MachineBinaryOp::Add)
-            .is_some_and(|[value, amount]| value == base && amount == &one)
+            .is_some_and(|[value, amount]| value == base && amount.is_int32(1))
     }
 
     fn binary(self, format: MachineIntegerType, operator: MachineBinaryOp) -> Option<[Self; 2]> {
@@ -2625,7 +2590,7 @@ pub(super) fn plan_recorded_int32_equal_one_predecessor(
             MachineIntegerType::Int32,
             CompareRelation::LessEqual,
             [
-                MachineOperandView::Old(&OldMachineTerm::constant(1)),
+                MachineOperandView::Shared(&crate::kernel::KernelTerm::int32_literal(1)),
                 value.0,
             ],
         ),
@@ -3024,9 +2989,9 @@ fn goal_exact_signed_order_parts(
 
 fn increment_base(term: WrittenOperand<'_>) -> Option<WrittenOperand<'_>> {
     let [left, right] = term.binary(MachineIntegerType::Int32, MachineBinaryOp::Add)?;
-    if right == &OldMachineTerm::constant(1) {
+    if right.is_int32(1) {
         Some(left)
-    } else if left == &OldMachineTerm::constant(1) {
+    } else if left.is_int32(1) {
         Some(right)
     } else {
         None
@@ -3137,7 +3102,7 @@ pub(super) fn uint64_increment_upper_bound_guard(goal: &Proposition) -> Option<P
         return None;
     };
     let [base, amount] = left.binary(MachineIntegerType::UInt64, MachineBinaryOp::Add)?;
-    if !matches!(amount.0.written_input_view().literal(), Some(literal_word) if matches!(literal_word.written_literal_bits(), Some((crate::kernel::MachineIntegerType::UInt64, 1))))
+    if amount.0.written_input_view().written_literal_bits() != Some((MachineIntegerType::UInt64, 1))
     {
         return None;
     }
@@ -3191,14 +3156,14 @@ pub(super) fn plan_explicit_positive_is_nonnegative(
     // `0 <= value` and `value >= 0` are one order; arithmetic closes either
     // spelling.
     let (goal_lower, goal_value) = signed_nonstrict_parts(goal)?;
-    if goal_lower != &OldMachineTerm::constant(0) {
+    if !goal_lower.is_int32(0) {
         return None;
     }
     for (kernel, surface) in premise_pairs {
         let Some((premise_lower, premise_value)) = signed_strict_parts(kernel) else {
             continue;
         };
-        if premise_lower != &OldMachineTerm::constant(0) || premise_value != goal_value {
+        if !premise_lower.is_int32(0) || premise_value != goal_value {
             continue;
         }
         surface_strict_parts(surface)?;
@@ -3399,7 +3364,7 @@ pub(super) fn plan_explicit_negated_strict_successor_bound(
         else {
             continue;
         };
-        if premise_value != goal_value || premise_upper != &OldMachineTerm::constant(upper) {
+        if premise_value != goal_value || !premise_upper.is_int32(upper) {
             continue;
         }
         let SyntaxProposition::Not(inner) = surface else {
@@ -3688,16 +3653,14 @@ fn int32_increment_bound<'s>(
     } else {
         (left, right)
     };
-    if one.literal() != Some(OldMachineTerm::constant(1)) {
+    if !WrittenOperand(one).is_int32(1) {
         return None;
     }
     for (kernel, surface) in premise_pairs {
         let Some((premise_value, upper)) = signed_strict_parts(kernel) else {
             continue;
         };
-        if !same_written_int32_operand(value, premise_value)
-            || upper != &OldMachineTerm::constant(i32::MAX as u32)
-        {
+        if !same_written_int32_operand(value, premise_value) || !upper.is_int32(i32::MAX as u32) {
             continue;
         }
         let (value, _) = surface_strict_parts(surface)?;
@@ -3786,14 +3749,14 @@ pub(super) fn plan_explicit_one_plus_strictly_increases(
         return None;
     };
     let [one, added_value] = sum.binary(MachineIntegerType::Int32, MachineBinaryOp::Add)?;
-    if one != &OldMachineTerm::constant(1) || added_value != value {
+    if !one.is_int32(1) || added_value != value {
         return None;
     }
     for (kernel, surface) in premise_pairs {
         let Some((premise_value, upper)) = signed_strict_parts(kernel) else {
             continue;
         };
-        if premise_value != value || upper != &OldMachineTerm::constant(i32::MAX as u32) {
+        if premise_value != value || !upper.is_int32(i32::MAX as u32) {
             continue;
         }
         surface_strict_parts(surface)?;
@@ -3812,10 +3775,10 @@ pub(super) fn plan_explicit_nonnegative_add_within_max_is_defined(
         return None;
     };
     let [value, amount] = [&operands[0], &operands[1]].map(|operand| operand.operand_view());
-    let zero = OldMachineTerm::constant(0);
     let (_, nonnegative_surface) = premise_pairs.iter().find(|(kernel, _)| {
-        signed_nonstrict_parts(kernel)
-            .is_some_and(|(left, right)| left == &zero && same_written_int32_operand(amount, right))
+        signed_nonstrict_parts(kernel).is_some_and(|(left, right)| {
+            left.is_int32(0) && same_written_int32_operand(amount, right)
+        })
     })?;
     // The headroom premise `value <= MAX - amount` lowers to a signed
     // comparison when its sides are written as int32 values, and to an Integer
@@ -3828,7 +3791,7 @@ pub(super) fn plan_explicit_nonnegative_add_within_max_is_defined(
             return false;
         };
         same_written_int32_operand(value, left)
-            && maximum == &OldMachineTerm::constant(i32::MAX as u32)
+            && maximum.is_int32(i32::MAX as u32)
             && same_written_int32_operand(amount, subtracted)
     };
     let (_, headroom_surface) = premise_pairs.iter().find(|(kernel, _)| {
@@ -3923,10 +3886,10 @@ pub(super) fn plan_explicit_nonnegative_subtract_within_value_is_defined(
         return None;
     };
     let [value, amount] = [&operands[0], &operands[1]].map(|operand| operand.operand_view());
-    let zero = OldMachineTerm::constant(0);
     let (_, nonnegative_surface) = premise_pairs.iter().find(|(kernel, _)| {
-        signed_nonstrict_parts(kernel)
-            .is_some_and(|(left, right)| left == &zero && same_written_int32_operand(amount, right))
+        signed_nonstrict_parts(kernel).is_some_and(|(left, right)| {
+            left.is_int32(0) && same_written_int32_operand(amount, right)
+        })
     })?;
     let (_, within_value_surface) = premise_pairs.iter().find(|(kernel, _)| {
         signed_nonstrict_parts(kernel).is_some_and(|(left, right)| {
@@ -3948,19 +3911,19 @@ pub(super) fn plan_explicit_positive_predecessor_is_nonnegative(
     premise_pairs: &[(Proposition, SyntaxProposition)],
 ) -> Option<Vec<ProofTactic>> {
     let (goal_lower, predecessor) = goal_exact_less_equal_parts(goal)?;
-    if goal_lower != &OldMachineTerm::constant(0) {
+    if !goal_lower.is_int32(0) {
         return None;
     }
     let [value, amount] =
         predecessor.binary(MachineIntegerType::Int32, MachineBinaryOp::Subtract)?;
-    if amount != &OldMachineTerm::constant(1) {
+    if !amount.is_int32(1) {
         return None;
     }
     for (kernel, surface) in premise_pairs {
         let Some((premise_lower, premise_value)) = signed_strict_parts(kernel) else {
             continue;
         };
-        if premise_lower != &OldMachineTerm::constant(0) || premise_value != value {
+        if !premise_lower.is_int32(0) || premise_value != value {
             continue;
         }
         surface_strict_parts(surface)?;
@@ -3983,13 +3946,12 @@ pub(super) fn plan_explicit_predecessor_upper_bound(
     let (predecessor, goal_upper) = goal_exact_less_equal_parts(observed.as_ref().unwrap_or(goal))?;
     let [value, amount] =
         predecessor.binary(MachineIntegerType::Int32, MachineBinaryOp::Subtract)?;
-    if amount != &OldMachineTerm::constant(1) {
+    if !amount.is_int32(1) {
         return None;
     }
     let (_, nonnegative) = premise_pairs.iter().find(|(kernel, _)| {
-        signed_nonstrict_parts(kernel).is_some_and(|(lower, bounded)| {
-            lower == &OldMachineTerm::constant(0) && bounded == value
-        })
+        signed_nonstrict_parts(kernel)
+            .is_some_and(|(lower, bounded)| lower.is_int32(0) && bounded == value)
     })?;
     let (_, surface) = premise_pairs.iter().find(|(kernel, _)| {
         signed_nonstrict_parts(kernel)
@@ -4014,12 +3976,12 @@ pub(super) fn plan_explicit_one_le_predecessor(
     premise_pairs: &[(Proposition, SyntaxProposition)],
 ) -> Option<Vec<ProofTactic>> {
     let value = if let Some((goal_lower, predecessor)) = goal_exact_less_equal_parts(goal) {
-        if goal_lower != &OldMachineTerm::constant(0) {
+        if !goal_lower.is_int32(0) {
             return None;
         }
         let [value, amount] =
             predecessor.binary(MachineIntegerType::Int32, MachineBinaryOp::Subtract)?;
-        if amount != &OldMachineTerm::constant(1) {
+        if !amount.is_int32(1) {
             return None;
         }
         value
@@ -4027,7 +3989,7 @@ pub(super) fn plan_explicit_one_le_predecessor(
         let (predecessor, value) = goal_exact_less_than_parts(goal)?;
         let [predecessor_value, amount] =
             predecessor.binary(MachineIntegerType::Int32, MachineBinaryOp::Subtract)?;
-        if predecessor_value != value || amount != &OldMachineTerm::constant(1) {
+        if predecessor_value != value || !amount.is_int32(1) {
             return None;
         }
         value
@@ -4036,7 +3998,7 @@ pub(super) fn plan_explicit_one_le_predecessor(
         let Some((premise_lower, premise_value)) = signed_nonstrict_parts(kernel) else {
             continue;
         };
-        if premise_lower != &OldMachineTerm::constant(1) || premise_value != value {
+        if !premise_lower.is_int32(1) || premise_value != value {
             continue;
         }
         surface_nonstrict_parts(surface)?;
@@ -4047,17 +4009,17 @@ pub(super) fn plan_explicit_one_le_predecessor(
 
 fn one_le_predecessor_value(goal: &Proposition) -> Option<WrittenOperand<'_>> {
     if let Some((goal_lower, predecessor)) = goal_exact_less_equal_parts(goal) {
-        if goal_lower != &OldMachineTerm::constant(0) {
+        if !goal_lower.is_int32(0) {
             return None;
         }
         let [value, amount] =
             predecessor.binary(MachineIntegerType::Int32, MachineBinaryOp::Subtract)?;
-        (amount == &OldMachineTerm::constant(1)).then_some(value)
+        (amount.is_int32(1)).then_some(value)
     } else {
         let (predecessor, value) = goal_exact_less_than_parts(goal)?;
         let [predecessor_value, amount] =
             predecessor.binary(MachineIntegerType::Int32, MachineBinaryOp::Subtract)?;
-        (predecessor_value == value && amount == &OldMachineTerm::constant(1)).then_some(value)
+        (predecessor_value == value && amount.is_int32(1)).then_some(value)
     }
 }
 
@@ -4090,14 +4052,14 @@ pub(super) fn plan_explicit_positive_predecessor_strictly_decreases(
     let (predecessor, value) = goal_exact_less_than_parts(goal)?;
     let [predecessor_value, amount] =
         predecessor.binary(MachineIntegerType::Int32, MachineBinaryOp::Subtract)?;
-    if predecessor_value != value || amount != &OldMachineTerm::constant(1) {
+    if predecessor_value != value || !amount.is_int32(1) {
         return None;
     }
     for (kernel, surface) in premise_pairs {
         let Some((premise_lower, premise_value)) = signed_strict_parts(kernel) else {
             continue;
         };
-        if premise_lower != &OldMachineTerm::constant(0) || premise_value != value {
+        if !premise_lower.is_int32(0) || premise_value != value {
             continue;
         }
         surface_strict_parts(surface)?;
@@ -4347,9 +4309,7 @@ pub(super) fn plan_explicit_successor_le_implies_lt(
         let Some(lower_bits) = lower.bits32() else {
             continue;
         };
-        if bound_value != value
-            || successor != &OldMachineTerm::constant(lower_bits.wrapping_add(1))
-        {
+        if bound_value != value || !successor.is_int32(lower_bits.wrapping_add(1)) {
             continue;
         }
         let no_overflow = Proposition::condition_is(
@@ -4446,7 +4406,23 @@ pub(super) fn plan_explicit_increment_lower_bound(
 #[cfg(test)]
 mod shared_goal_spelling_tests {
     use super::*;
-    use crate::surface::tests::raw_machine_comparison;
+    use crate::kernel::test_terms::{int32_literal, int32_var};
+
+    #[test]
+    fn exact_certificate_literals_keep_their_carrier_and_high_bits() {
+        let _session = crate::kernel::VerificationSession::enter();
+        for (format, bits, exact) in [
+            (MachineIntegerType::Int32, 1, true),
+            (MachineIntegerType::UInt32, 1, false),
+            (MachineIntegerType::Int32, (1u128 << 80) | 1, false),
+        ] {
+            let root = crate::kernel::KernelTerm::written_machine_literal(format, bits);
+            let operand = WrittenOperand((&root).into());
+            assert_eq!(operand.bits32(), Some(1));
+            assert_eq!(operand.is_int32(1), exact);
+            assert!(!root.has_cached_machine_leaf());
+        }
+    }
 
     #[test]
     fn ordinary_signed_goal_spelling_does_not_export_operands() {
@@ -4475,11 +4451,10 @@ mod shared_goal_spelling_tests {
         let one = SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(1)));
         let pairs = vec![(
             Proposition::condition_is(
-                raw_machine_comparison(
+                StoredConditionTerm::written_machine_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::LessEqual,
-                    &OldMachineTerm::var(variable),
-                    &OldMachineTerm::constant(10),
+                    [&int32_var(variable), &int32_literal(10)].map(MachineOperandView::Shared),
                 ),
                 true,
             ),
@@ -4522,13 +4497,13 @@ mod shared_goal_spelling_tests {
             assert_eq!(spell_signed_goal(&domain, &pairs), Some(expected));
             assert!(!machine.has_boxed_operand());
         }
-        let bound = OldMachineTerm::constant(10);
+        let bound = int32_literal(10);
         let goal = StoredConditionTerm::written_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::GreaterThan,
             [
                 crate::kernel::MachineOperandView::Shared(machine.shared_operand().unwrap()),
-                crate::kernel::MachineOperandView::Old(&bound),
+                crate::kernel::MachineOperandView::Shared(&bound),
             ],
         );
         let proposition = Proposition::condition_is(goal.clone(), true);
@@ -4563,15 +4538,20 @@ mod shared_goal_spelling_tests {
         // The goal readers once kept the written direction, leaving `>` goals
         // to separate per-spelling planners; they now read either spelling,
         // as `signed_strict_parts` does.
-        assert_eq!(goal_exact_less_than_parts(&proposition).unwrap().0, &bound);
-        assert_eq!(signed_strict_parts(&proposition).unwrap().0, &bound);
+        assert!(
+            goal_exact_less_than_parts(&proposition)
+                .unwrap()
+                .0
+                .is_int32(10)
+        );
+        assert!(signed_strict_parts(&proposition).unwrap().0.is_int32(10));
         let nonstrict = Proposition::condition_is(
             StoredConditionTerm::written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::GreaterEqual,
                 [
                     MachineOperandView::Shared(machine.shared_operand().unwrap()),
-                    MachineOperandView::Old(&bound),
+                    MachineOperandView::Shared(&bound),
                 ],
             ),
             true,
@@ -4595,9 +4575,8 @@ mod shared_goal_spelling_tests {
         );
         let negated = Proposition::Not(Box::new(proposition));
         let false_condition = Proposition::condition_is(goal.clone(), false);
-        assert_eq!(
-            negated_signed_order_parts(&negated),
-            negated_signed_order_parts(&false_condition)
+        assert!(
+            negated_signed_order_parts(&negated) == negated_signed_order_parts(&false_condition)
         );
 
         assert!(!goal.root().unwrap().has_cached_machine_leaf());
@@ -4606,23 +4585,21 @@ mod shared_goal_spelling_tests {
     #[test]
     fn goal_order_readers_accept_the_mirrored_relation() {
         let _session = crate::kernel::VerificationSession::enter();
-        let (value, bound) = (
-            OldMachineTerm::var(Variable(991_721)),
-            OldMachineTerm::var(Variable(991_722)),
-        );
-        let goal = |relation, operands: [&OldMachineTerm; 2]| {
+        let (value, bound) = (int32_var(Variable(991_721)), int32_var(Variable(991_722)));
+        let goal = |relation, operands: [&crate::kernel::KernelTerm; 2]| {
             Proposition::condition_is(
-                raw_machine_comparison(
+                StoredConditionTerm::written_machine_comparison(
                     MachineIntegerType::Int32,
                     relation,
-                    operands[0],
-                    operands[1],
+                    [operands[0], operands[1]].map(MachineOperandView::Shared),
                 ),
                 true,
             )
         };
         let read = |parts: Option<(WrittenOperand<'_>, WrittenOperand<'_>)>| {
-            parts.is_some_and(|(left, right)| left == &value && right == &bound)
+            parts.is_some_and(|(left, right)| {
+                left == WrittenOperand((&value).into()) && right == WrittenOperand((&bound).into())
+            })
         };
         // `value <= bound` and `bound >= value` are one nonstrict goal.
         for written in [
@@ -4641,11 +4618,10 @@ mod shared_goal_spelling_tests {
         }
         // A false goal states the opposite order and is not read.
         let refuted = Proposition::condition_is(
-            raw_machine_comparison(
+            StoredConditionTerm::written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::GreaterEqual,
-                &bound,
-                &value,
+                [&bound, &value].map(MachineOperandView::Shared),
             ),
             false,
         );
