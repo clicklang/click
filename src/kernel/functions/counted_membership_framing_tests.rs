@@ -263,17 +263,16 @@ fn retained_membership_does_not_preserve_the_shared_body_across_a_call() {
             "membership must not preserve the shared counter (wrapper {wrapper_kind})"
         );
         let same_load = |pointer: &Address| {
-            checked_atomic_load_equality(
-                &OldMachineTerm::read_named(
-                    ProgramPoint::at(&(intern_memory_ref(&before))),
-                    Box::new(pointer.clone()),
-                    crate::kernel::LoadKind::Int32,
-                ),
-                &OldMachineTerm::read_named(
-                    ProgramPoint::at(&(intern_memory_ref(&after))),
-                    Box::new(pointer.clone()),
-                    crate::kernel::LoadKind::Int32,
-                ),
+            let read = |memory| {
+                crate::kernel::KernelMemoryRead::at(
+                    ProgramPoint::at(&crate::kernel::intern_memory_ref(memory)),
+                    pointer,
+                )
+                .written_read(LoadKind::Int32)
+            };
+            crate::kernel::memory_history::checked_selected_load_equality(
+                read(&before),
+                read(&after),
             )
         };
         let recorded = CallKeptRanges::recorded_on(&after);

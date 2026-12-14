@@ -1272,14 +1272,13 @@ pub(in crate::kernel) fn load_address_equality_operands(
 pub(in crate::kernel) fn load_address_read_coordinates(
     operand: crate::kernel::MachineOperandView<'_>,
 ) -> Option<(ProgramPoint, Address, LoadKind)> {
-    if let Some((point, address, kind)) = crate::kernel::api::borrowed_named_atomic_read(operand) {
-        return Some((point.clone(), address.clone(), kind));
+    if let Some(variable) = operand.variable() {
+        let observation = crate::kernel::eval::named_scalar_read_observation(variable)?;
+        return Some((observation.point, observation.pointer, observation.kind));
     }
-    let word = operand.written_predicate_operand();
-    let observation = crate::kernel::eval::scalar_read_observation(
-        crate::kernel::MachineOperandView::Old(&word),
-    )?;
-    Some((observation.point, observation.pointer, observation.kind))
+    crate::kernel::memory_history::with_atomic_read_parts(operand, |(point, address, kind)| {
+        (point.clone(), address.clone(), kind)
+    })
 }
 
 impl OrderDerivationStep {

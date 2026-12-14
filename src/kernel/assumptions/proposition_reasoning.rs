@@ -1210,7 +1210,7 @@ impl SelectedFacts<'_> {
             );
         }
         let epoch_before = INCOMPLETE_REASONING_EPOCH.with(Cell::get);
-        let needs_written_memory_operands =
+        let needs_read_projection =
             match crate::kernel::api::borrowed_memory_dag_evidence(proposition) {
                 Some(Some(evidence)) if evidence.is_fully_typed() => {
                     let result = Some(AtomicPropositionDerivationEvidence::MemoryDag(Box::new(
@@ -1225,7 +1225,7 @@ impl SelectedFacts<'_> {
         // A fully typed memory witness still has priority over address
         // congruence. Only try the borrowed congruence first after the
         // selected reads supplied no such memory witness.
-        if !needs_written_memory_operands
+        if !needs_read_projection
             && let Some([left, right]) = crate::kernel::load_address_equality_operands(proposition)
             && let Some(evidence) = self.load_address_congruence_evidence(left, right)
         {
@@ -1248,26 +1248,20 @@ impl SelectedFacts<'_> {
             remember_atomic_derivation(premises_id, extended_rules, proposition, &result);
             return (result, premises_id);
         }
-        let written_machine = match proposition {
-            Proposition::ConditionIs(field, true) => field.written_comparison_operands(),
+        let comparison = match proposition {
+            Proposition::ConditionIs(field, true) => field.producer_view().comparison(),
             _ => None,
         };
         let memory_evidence = match proposition {
-            // Both equality widths reach the history. An `int64` load is a
-            // `OldMachineTerm::MemoryLoad` under a 64-bit equality, and the
-            // walk that decides whether two of them read one version of a
-            // cell takes its byte width from the load registry, so it has
-            // always been the same question. Only this arm was narrower than
-            // the question, which left a 64-bit load equality neither proved
-            // nor refuted by the recorded history.
-            _ if needs_written_memory_operands
+            // Both widths use the access recorded for the actual read.
+            _ if needs_read_projection
                 && let Some((
                     MachineIntegerType::Int32
                     | MachineIntegerType::UInt32
                     | MachineIntegerType::Int64,
                     CompareRelation::Equal,
                     [left, right],
-                )) = written_machine =>
+                )) = comparison =>
             {
                 crate::kernel::api::atomic_memory_load_equality_evidence(left, right)
                     .filter(AtomicMemoryLoadEqualityEvidence::is_fully_typed)
@@ -1284,13 +1278,13 @@ impl SelectedFacts<'_> {
             }
             _ => None,
         };
-        let load_address_congruence_evidence = match written_machine {
+        let load_address_congruence_evidence = match comparison {
             Some((
                 MachineIntegerType::Int32 | MachineIntegerType::UInt32,
                 CompareRelation::Equal,
                 [left, right],
-            )) if needs_written_memory_operands => self
-                .load_address_congruence_evidence(left.into(), right.into())
+            )) if needs_read_projection => self
+                .load_address_congruence_evidence(left, right)
                 .map(Box::new)
                 .map(AtomicPropositionDerivationEvidence::LoadAddressCongruence),
             _ => None,
@@ -1334,6 +1328,10 @@ impl SelectedFacts<'_> {
                         })
                     })
             }
+            _ => None,
+        };
+        let written_machine = match proposition {
+            Proposition::ConditionIs(field, true) => field.written_comparison_operands(),
             _ => None,
         };
         let equality_path_evidence = match written_machine {

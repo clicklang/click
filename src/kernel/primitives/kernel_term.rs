@@ -2681,43 +2681,6 @@ impl KernelTerm {
             .clone()
     }
 
-    /// Rebuild a selected native leaf while preserving a common call producer.
-    /// No-op rewrites keep exact payload metadata, as on the native path.
-    pub(crate) fn rewritten_machine_leaf(
-        &self,
-        format: MachineIntegerType,
-        original: &OldMachineTerm,
-        rewritten: &OldMachineTerm,
-    ) -> Self {
-        if matches!(
-            self.node(),
-            KernelTermNode::MachineObservationInput { .. }
-                | KernelTermNode::WrittenMachine(_)
-                | KernelTermNode::Call { .. }
-                | KernelTermNode::IntegerAddress { .. }
-        ) && rewritten == original
-        {
-            return self.clone();
-        }
-        if matches!(self.node(), KernelTermNode::Call { .. })
-            && let OldMachineTerm::ClickFunctionApplication {
-                name,
-                arguments,
-                declared,
-            } = rewritten
-        {
-            return KernelTermImport::default().machine_call(
-                format,
-                &SharedPureApplication::intern_carried(
-                    name.clone(),
-                    arguments.clone(),
-                    declared.clone(),
-                ),
-            );
-        }
-        Self::retained_native_machine_operand(format, rewritten)
-    }
-
     /// Numeric observation identity is distinct from a producer's exact payload
     /// identity. Only observation construction uses this leaf; address indices
     /// and stored results retain their original producer metadata.

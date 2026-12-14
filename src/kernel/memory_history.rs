@@ -1591,11 +1591,6 @@ enum CheckedLoadOperand {
 }
 
 impl CheckedLoadOperand {
-    #[cfg(test)]
-    fn from_word(word: &OldMachineTerm) -> Option<Self> {
-        Self::from_view(crate::kernel::MachineOperandView::Old(word))
-    }
-
     fn from_view(operand: crate::kernel::MachineOperandView<'_>) -> Option<Self> {
         if let Some(variable) = operand.variable() {
             return Some(Self::Variable(*variable));
@@ -2002,16 +1997,10 @@ fn checked_call_load_equality_evidence(
 
 #[cfg(test)]
 pub(super) fn checked_call_event_load_equality_for_test(
-    left: &OldMachineTerm,
-    right: &OldMachineTerm,
+    left: &WrittenMachineRead,
+    right: &WrittenMachineRead,
 ) -> bool {
-    let (Ok(left), Ok(right)) = (
-        WrittenMachineRead::from_word(left.clone()),
-        WrittenMachineRead::from_word(right.clone()),
-    ) else {
-        return false;
-    };
-    with_extended_dag_bridging(|| checked_call_load_equality_evidence(&left, &right).is_some())
+    with_extended_dag_bridging(|| checked_call_load_equality_evidence(left, right).is_some())
 }
 
 impl CheckedLoadEquality {
@@ -2212,27 +2201,24 @@ impl CheckedLoadEquality {
     #[cfg(test)]
     pub(super) fn checks_retargeted_for_test(
         &self,
-        left: OldMachineTerm,
-        right: OldMachineTerm,
+        left: WrittenMachineRead,
+        right: WrittenMachineRead,
         assumptions: &PureFactContext,
         call_events: &crate::kernel::proof::CheckedCallEvents,
     ) -> bool {
         let mut retargeted = self.clone();
-        let (Some(left), Some(right)) = (
-            CheckedLoadOperand::from_word(&left),
-            CheckedLoadOperand::from_word(&right),
-        ) else {
-            return false;
-        };
-        retargeted.left = left;
-        retargeted.right = right;
+        retargeted.left = CheckedLoadOperand::Read(left);
+        retargeted.right = CheckedLoadOperand::Read(right);
         retargeted.checks_with_call_events(assumptions, call_events)
     }
 }
 
 /// Check one selected atomic load equality and retain its typed witness in
 /// the active checked consumer, when there is one.
-fn checked_selected_load_equality(left: WrittenMachineRead, right: WrittenMachineRead) -> bool {
+pub(in crate::kernel) fn checked_selected_load_equality(
+    left: WrittenMachineRead,
+    right: WrittenMachineRead,
+) -> bool {
     let Some(equality) = CheckedLoadEquality::new(left, right, true) else {
         return false;
     };
@@ -2240,20 +2226,8 @@ fn checked_selected_load_equality(left: WrittenMachineRead, right: WrittenMachin
     true
 }
 
-#[cfg(test)]
-pub(crate) fn checked_atomic_load_equality(left: &OldMachineTerm, right: &OldMachineTerm) -> bool {
-    let (Ok(left), Ok(right)) = (
-        WrittenMachineRead::from_word(left.clone()),
-        WrittenMachineRead::from_word(right.clone()),
-    ) else {
-        return false;
-    };
-    checked_selected_load_equality(left, right)
-}
-
-/// The recorded-edge subset used by broad fact matching. Canonicalizing an
-/// arbitrary failed term pair here would turn a local lookup back into
-/// speculative whole-term work; origin matching owns that rule separately.
+/// Broad fact matching only uses the recorded edge. A failed match must
+/// stay local. Origin matching owns the canonical fallback.
 pub(crate) fn checked_recorded_atomic_load_equality(
     left: WrittenMachineRead,
     right: WrittenMachineRead,
@@ -2461,32 +2435,25 @@ pub(crate) enum AddressOffsetEqualityEvidence {
     },
 }
 
-/// Borrow already-selected read coordinates. An unselected shared
-/// descriptor still uses the compatibility selection at this boundary.
-fn with_atomic_read_parts<T>(
-    operand: crate::kernel::MachineOperandView<'_>,
-    inspect: impl FnOnce((&ProgramPoint, &Address, LoadKind)) -> T,
+/// Borrow a selected read. A descriptor without a version must acquire
+/// one before its coordinates can be used in a proof.
+pub(super) fn with_atomic_read_parts<T>(
+    operand: MachineOperandView<'_>,
+    inspect: impl FnOnce(AtomicReadParts<'_>) -> T,
 ) -> Option<T> {
-    use crate::kernel::{KernelTermNode, MachineOperandView};
-    if operand.held_read_identity().is_some()
-        && let Some(parts) = operand.written_read_parts()
-        && parts.0.read_version_id().is_some()
-    {
-        return Some(inspect(parts));
-    }
-    match operand {
-        MachineOperandView::Old(_) => return operand.read_point().map(inspect),
-        MachineOperandView::Shared(root)
-            if matches!(root.node(), KernelTermNode::MemoryLoad { .. })
-                && let Some(parts) = root.borrowed_read_descriptor()
-                && parts.0.read_version_id().is_some() =>
-        {
-            return Some(inspect(parts));
+    if let MachineOperandView::Shared(root) = operand {
+        if root.has_retained_machine_call_input() {
+            return None;
         }
-        _ => {}
+        if let Some(parts) = root.borrowed_read_descriptor() {
+            if parts.0.read_version_id().is_some() {
+                return Some(inspect(parts));
+            }
+            let selected = root.read_for_output()?;
+            return Some(inspect(selected.written_read_parts()));
+        }
     }
-    let source = operand.read_source()?;
-    MachineOperandView::Old(&source).read_point().map(inspect)
+    operand.written_read_parts().map(inspect)
 }
 
 pub(super) fn address_offset_equality_evidence(
@@ -3818,15 +3785,12 @@ pub(crate) fn pointer_load_offset_proven_equal(
     let OffsetView::Int32Scaled { index: value, .. } = left.view() else {
         return false;
     };
-    let Some(source) = value.operand_view().read_source() else {
-        return false;
-    };
-    let read = match source.as_ref() {
-        OldMachineTerm::MemoryLoad(..) => WrittenMachineRead::from_word(source.into_owned()).ok(),
-        OldMachineTerm::RetainedVariable(variable) => {
-            crate::kernel::eval::registered_load_origin_read_for_variable(variable.variable())
-        }
-        _ => None,
+    let root = value.producer_root();
+    let view = MachineOperandView::Shared(&root);
+    let read = if let Some(variable) = view.variable() {
+        crate::kernel::eval::registered_load_origin_read_for_variable(variable)
+    } else {
+        crate::kernel::eval::written_read_operand(view)
     };
     let Some(read) = read else {
         return false;
@@ -3934,38 +3898,11 @@ pub(crate) fn atomic_loads_equal_along_memory_derivations(
     left: MachineOperandView<'_>,
     right: MachineOperandView<'_>,
 ) -> bool {
-    let left_word;
-    let left = if let Some(read) = left.written_read_parts() {
-        read
-    } else {
-        left_word = left.read_source();
-        let Some(read) = left_word
-            .as_deref()
-            .and_then(|word| MachineOperandView::Old(word).read_point())
-        else {
-            return false;
-        };
-        read
-    };
-    let right_word;
-    let right = if let Some(read) = right.written_read_parts() {
-        read
-    } else {
-        right_word = right.read_source();
-        let Some(read) = right_word
-            .as_deref()
-            .and_then(|word| MachineOperandView::Old(word).read_point())
-        else {
-            return false;
-        };
-        read
-    };
-    atomic_memory_load_equality_parts(left, right).is_some()
+    atomic_memory_load_equality_evidence(left, right).is_some()
 }
 
-/// Compare already-selected written reads without registering or constructing
-/// a compatibility load. An unselected read still needs the existing path
-/// which selects its version before asking the touch index.
+/// Read a selected pair directly. An unselected descriptor still has to
+/// acquire its version before asking the touch index.
 pub(crate) fn borrowed_atomic_load_equality(
     left: MachineOperandView<'_>,
     right: MachineOperandView<'_>,
@@ -4028,7 +3965,7 @@ fn borrowed_atomic_loads_preserve_recorded_read_evidence() {
         |point, address, kind| KernelMemoryRead::at(point, address).scalar_operand(format, kind);
     let read = typed(initial.clone(), &cell, LoadKind::Int32);
     let kept = typed(untouched.clone(), &cell, LoadKind::Int32);
-    let changed = typed(overwritten.clone(), &cell, LoadKind::Int32);
+    let changed = typed(overwritten, &cell, LoadKind::Int32);
     let partial = typed(
         partial.program_point().for_exact_read(),
         &cell,
@@ -4039,10 +3976,6 @@ fn borrowed_atomic_loads_preserve_recorded_read_evidence() {
     let symbolic = KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(895025));
     let expected_read =
         crate::kernel::test_terms::read_word(initial.clone(), cell.clone(), LoadKind::Int32);
-    // TODO(M5-delete): `atomic_memory_load_equality_evidence` takes written
-    // words; build them as written reads until it takes roots.
-    let written_read = OldMachineTerm::read_named(initial.clone(), cell.clone(), LoadKind::Int32);
-    let written_changed = OldMachineTerm::read_named(overwritten, cell.clone(), LoadKind::Int32);
     let held = WrittenMachineRead::named(initial, Box::new(cell), LoadKind::Int32)
         .integer_operand()
         .expect("integer read");
@@ -4064,7 +3997,10 @@ fn borrowed_atomic_loads_preserve_recorded_read_evidence() {
             Some(false)
         );
     }
-    assert!(atomic_memory_load_equality_evidence(&written_read, &written_changed).is_none());
+    assert!(
+        atomic_memory_load_equality_evidence(compatible, MachineOperandView::Shared(&changed))
+            .is_none()
+    );
     assert_eq!(
         borrowed_atomic_load_equality(source, MachineOperandView::Shared(&symbolic)),
         None
@@ -4209,13 +4145,16 @@ fn borrowed_load_address_congruence_replays_only_the_selected_reads() {
 /// Evidence-producing form of
 /// [`atomic_loads_equal_along_memory_derivations`].
 pub(super) fn atomic_memory_load_equality_evidence(
-    left: &OldMachineTerm,
-    right: &OldMachineTerm,
+    left: MachineOperandView<'_>,
+    right: MachineOperandView<'_>,
 ) -> Option<AtomicMemoryLoadEqualityEvidence> {
-    atomic_memory_load_equality_parts(
-        crate::kernel::MachineOperandView::Old(left).read_point()?,
-        crate::kernel::MachineOperandView::Old(right).read_point()?,
-    )
+    with_atomic_read_parts(left, |left| {
+        with_atomic_read_parts(right, |right| {
+            atomic_memory_load_equality_parts(left, right)
+        })
+        .flatten()
+    })
+    .flatten()
 }
 
 fn atomic_memory_load_equality_parts(
@@ -4309,34 +4248,40 @@ fn shown_cell_value(
 }
 
 pub(crate) fn explicit_atomic_equality_from_memory_derivations(
-    left: &OldMachineTerm,
-    right: &OldMachineTerm,
+    left: &WrittenMachineRead,
+    right: &WrittenMachineRead,
     assumptions: &PureFactContext,
 ) -> bool {
-    explicit_atomic_equality_from_memory_derivations_views(
-        crate::kernel::MachineOperandView::Old(left),
-        crate::kernel::MachineOperandView::Old(right),
-        assumptions,
-    )
+    if let (Some(a), Some(b)) = (left.integer_operand(), right.integer_operand()) {
+        return explicit_atomic_equality_from_memory_derivations_views(
+            MachineOperandView::Shared(&a),
+            MachineOperandView::Shared(&b),
+            assumptions,
+        );
+    }
+    // A non-integer cell can only supply the recorded history evidence.
+    // The narrow integer decoding rule below does not apply to it.
+    with_explicit_history(assumptions, || {
+        atomic_memory_load_equality_parts(left.written_read_parts(), right.written_read_parts())
+            .is_some()
+    })
+}
+
+fn with_explicit_history(assumptions: &PureFactContext, check: impl FnOnce() -> bool) -> bool {
+    let _assumptions_id_scope = assumptions.enter_id_scope();
+    let previous = EXPLICIT_DAG_CHECK.with(|flag| flag.replace(true));
+    let result = with_extended_dag_bridging(check);
+    EXPLICIT_DAG_CHECK.with(|flag| flag.set(previous));
+    result
 }
 
 pub(in crate::kernel) fn explicit_atomic_equality_from_memory_derivations_views(
-    left: crate::kernel::MachineOperandView<'_>,
-    right: crate::kernel::MachineOperandView<'_>,
+    left: MachineOperandView<'_>,
+    right: MachineOperandView<'_>,
     assumptions: &PureFactContext,
 ) -> bool {
-    let _assumptions_id_scope = assumptions.enter_id_scope();
-    let previous = EXPLICIT_DAG_CHECK.with(|flag| flag.replace(true));
-    let result = with_extended_dag_bridging(|| {
-        if with_atomic_read_parts(left, |left| {
-            with_atomic_read_parts(right, |right| {
-                atomic_memory_load_equality_parts(left, right)
-            })
-            .flatten()
-        })
-        .flatten()
-        .is_some()
-        {
+    with_explicit_history(assumptions, || {
+        if atomic_memory_load_equality_evidence(left, right).is_some() {
             return true;
         }
         let resolves_to = |load: crate::kernel::MachineOperandView<'_>,
@@ -4362,9 +4307,7 @@ pub(in crate::kernel) fn explicit_atomic_equality_from_memory_derivations_views(
             ) == Some(true)
         };
         resolves_to(left, right) || resolves_to(right, left)
-    });
-    EXPLICIT_DAG_CHECK.with(|flag| flag.set(previous));
-    result
+    })
 }
 
 fn matches_stored_narrow_read(
@@ -7003,16 +6946,11 @@ pub(in crate::kernel) fn transport_framed_common_condition(
         | Node::BoolOverflow {
             format, arguments, ..
         } => {
-            let mut mapped = Vec::with_capacity(2);
-            for argument in arguments {
-                let value = crate::kernel::MachineOperandView::Shared(argument).retain(*format);
-                let value = transport_framed_index(&value, after, assumptions)?;
-                mapped.push(crate::kernel::KernelTerm::retained_machine_operand(
-                    *format,
-                    value.operand_view(),
-                ));
-            }
-            let arguments = [mapped[0].clone(), mapped[1].clone()];
+            let map = |term: &KernelTerm| {
+                let root = term.with_machine_observation_type(*format);
+                shared_index_transport::transport_framed_machine_root(&root, after, assumptions)
+            };
+            let arguments = [map(&arguments[0])?, map(&arguments[1])?];
             let mapped = match condition.node() {
                 Node::BoolCompare { relation, .. } => {
                     crate::kernel::KernelTerm::boolean_comparison(*format, *relation, arguments)
@@ -7083,22 +7021,13 @@ fn transport_framed_atomic_condition(
         )?);
     }
     if let Some(root) = field.root()
-        && let crate::kernel::KernelTermNode::BoolCompare { arguments, .. } = root.node()
-        && arguments.iter().any(|argument| {
-            matches!(
-                argument.node(),
-                crate::kernel::KernelTermNode::MachineWordCall { .. }
-            )
-        })
-        && let Some(transported) = transport_framed_common_condition(root, after, assumptions)
+        && root.machine_predicate_roots().is_some()
     {
-        return StoredConditionTerm::from_root(transported);
-    }
-    if let Some((op, [left, right])) = field.written_machine_predicate_operands() {
-        return Some(op.build(
-            transport_framed_atomic_bitvector(left, after, assumptions)?,
-            transport_framed_atomic_bitvector(right, after, assumptions)?,
-        ));
+        return StoredConditionTerm::from_root(transport_framed_common_condition(
+            root,
+            after,
+            assumptions,
+        )?);
     }
     let view = field.operand_view();
     if let Some([left, right]) = view.pointer_values() {
@@ -7134,14 +7063,12 @@ fn transport_float_predicate(
     after: &ProgramPoint,
     assumptions: Option<(&PureFactContext, bool)>,
 ) -> Option<KernelTerm> {
-    let mut import = KernelTermImport::for_exact_field_inputs();
     predicate.try_rewrite(|operand| {
-        if operand.literal().is_some() || operand.is_call() {
-            return Some(operand.retained_operand());
-        }
-        let mapped =
-            transport_framed_atomic_bitvector(operand.written_operand()?, after, assumptions)?;
-        Some(import.float(operand.format(), &mapped))
+        shared_index_transport::transport_framed_machine_root(
+            &operand.retained_operand(),
+            after,
+            assumptions,
+        )
     })
 }
 
@@ -7209,13 +7136,15 @@ fn transport_framed_atomic_pointer(
             .base
             .clone()
     } else if let AddressBase::PureFunctionApplication(application) = &pointer.base
-        && let Some(bits) = application.integer_address_bits()
+        && let Some(bits) = application.integer_address_word()
     {
         // Numeric pointer reconstruction is a pure function of its complete
         // word. Carry loads inside that word across the same checked frame
         // as offset loads; cloning the block would retain the old state.
-        let word = transport_framed_atomic_bitvector(bits, after, assumptions)?;
-        Address::from_integer_address(crate::kernel::MachineOperandView::Old(&word))?
+        let input = KernelTerm::retained_machine_operand(MachineIntegerType::UInt64, bits);
+        let word =
+            shared_index_transport::transport_framed_machine_root(&input, after, assumptions)?;
+        Address::from_integer_address(MachineOperandView::Shared(&word))?
             .base
             .clone()
     } else {
@@ -7354,112 +7283,6 @@ fn transport_framed_load_variable(
         return Some(variable);
     }
     Some(crate::kernel::eval::name_written_load(&transported).0)
-}
-
-fn transport_framed_atomic_bitvector(
-    term: &OldMachineTerm,
-    after: &ProgramPoint,
-    assumptions: Option<(&PureFactContext, bool)>,
-) -> Option<OldMachineTerm> {
-    if crate::kernel::assumptions::reasoning_interrupted() {
-        return None;
-    }
-    if matches!(term, OldMachineTerm::MemoryLoad(..)) {
-        let read = WrittenMachineRead::from_word(term.clone()).expect("written load");
-        return transport_framed_read(&read, after, assumptions).map(WrittenMachineRead::into_word);
-    }
-    Some(match term {
-        OldMachineTerm::SharedLeaf(_) => term.clone(),
-        OldMachineTerm::RetainedLiteral(_) => term.clone(),
-        OldMachineTerm::IntegerAddress(_, _) => term.clone(),
-        OldMachineTerm::RetainedVariable(variable) => {
-            let source = *variable.variable();
-            let renamed = transport_framed_load_variable(source, after, assumptions)?;
-            if renamed == source {
-                term.clone()
-            } else {
-                OldMachineTerm::var(renamed)
-            }
-        }
-        OldMachineTerm::If {
-            condition,
-            then_term,
-            else_term,
-        } => OldMachineTerm::If {
-            condition: transport_framed_atomic_condition(condition, after, assumptions)?,
-            then_term: Box::new(transport_framed_atomic_bitvector(
-                then_term,
-                after,
-                assumptions,
-            )?),
-            else_term: Box::new(transport_framed_atomic_bitvector(
-                else_term,
-                after,
-                assumptions,
-            )?),
-        },
-        OldMachineTerm::RangeFold {
-            start,
-            end,
-            initial,
-            accumulator,
-            item,
-            body,
-        } => OldMachineTerm::RangeFold {
-            start: Box::new(transport_framed_atomic_bitvector(
-                start,
-                after,
-                assumptions,
-            )?),
-            end: Box::new(transport_framed_atomic_bitvector(end, after, assumptions)?),
-            initial: Box::new(transport_framed_atomic_bitvector(
-                initial,
-                after,
-                assumptions,
-            )?),
-            accumulator: *accumulator,
-            item: *item,
-            body: Box::new(transport_framed_atomic_bitvector(body, after, assumptions)?),
-        },
-        OldMachineTerm::PureFunctionApplication { name, arguments } => {
-            OldMachineTerm::rebuild_pure_application(
-                name.clone(),
-                arguments
-                    .iter()
-                    .map(|argument| transport_framed_atomic_bitvector(argument, after, assumptions))
-                    .collect::<Option<Vec<_>>>()?,
-            )
-        }
-        OldMachineTerm::BoolCast { to, value } => OldMachineTerm::BoolCast {
-            to: *to,
-            value: transport_framed_atomic_condition(value, after, assumptions)?,
-        },
-        OldMachineTerm::ClickFunctionApplication { .. }
-        | OldMachineTerm::PureApplicationCount(_)
-        | OldMachineTerm::AlgebraicMatch { .. }
-        | OldMachineTerm::IntegerToMachine { .. } => term.clone(),
-        term => match (term.as_binary(), term.as_unary()) {
-            // The 32-bit word operators are rebuilt as bare nodes, the rest
-            // through their smart constructors.
-            (Some((op, left, right)), _) if op.is_bitvector32() => op.build_raw(
-                transport_framed_atomic_bitvector(left, after, assumptions)?,
-                transport_framed_atomic_bitvector(right, after, assumptions)?,
-            ),
-            (Some((op, left, right)), _) => op.build(
-                transport_framed_atomic_bitvector(left, after, assumptions)?,
-                transport_framed_atomic_bitvector(right, after, assumptions)?,
-            ),
-            (_, Some((op, value))) if op.is_bitvector32() => op.build_raw(
-                transport_framed_atomic_bitvector(value, after, assumptions)?,
-            ),
-            (_, Some((op, value))) => op.build(transport_framed_atomic_bitvector(
-                value,
-                after,
-                assumptions,
-            )?),
-            _ => unreachable!("every other variant has its own arm"),
-        },
-    })
 }
 
 pub(crate) fn program_pointer_offsets_proven_equal_for_effect(
@@ -9824,11 +9647,12 @@ mod common_boolean_transport_tests {
             exports
         );
         // The native-word transport entry point accepts an explicitly written count.
-        let count = OldMachineTerm::PureApplicationCount(application);
+        let count = KernelTerm::application_count(&application);
         assert_eq!(
-            transport_framed_atomic_bitvector(&count, &after, None).as_ref(),
+            shared_index_transport::transport_framed_machine_root(&count, &after, None).as_ref(),
             Some(&count)
         );
+        assert!(!count.has_cached_machine_leaf());
     }
 
     #[test]

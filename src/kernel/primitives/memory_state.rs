@@ -9943,17 +9943,6 @@ impl ProgramPoint {
     }
 
     #[cfg_attr(test, track_caller)]
-    // TODO(M5-delete): loops and the wide loads still take words.
-    pub(in crate::kernel) fn symbolic_scalar_read(
-        &self,
-        pointer: &Address,
-        kind: LoadKind,
-    ) -> OldMachineTerm {
-        self.symbolic_scalar_read_descriptor(pointer, kind)
-            .into_word()
-    }
-
-    #[cfg_attr(test, track_caller)]
     pub(in crate::kernel) fn symbolic_int32_load(&self, pointer: &Address) -> ProgramValue {
         let read = self.symbolic_scalar_read_descriptor(pointer, LoadKind::Int32);
         ProgramValue::Int32(RetainedInt32::from_read(read).expect("selected Int32 read"))
@@ -10042,8 +10031,9 @@ impl ProgramPoint {
         if ty.format().bits() != 128 {
             return None;
         }
-        let load = self.symbolic_scalar_read(pointer, LoadKind::of_type(ty.program_type())?);
-        crate::kernel::wrap_exact_machine_value(ty, load)
+        let read =
+            self.symbolic_scalar_read_descriptor(pointer, LoadKind::of_type(ty.program_type())?);
+        super::kernel_term::wrap_read(ty, read)
     }
 
     fn symbolic_float_load(
