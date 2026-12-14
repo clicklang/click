@@ -16,13 +16,9 @@ fn pointer_index_dependency_comparison_and_hashing_visit_each_dag_node_once() {
         let before = KernelTermExport::machine_export_count();
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             let mut loads = Vec::new();
-            collect_pointer_offset_memory_loads(
-                &index,
-                &SymbolicMemory::new(),
-                &mut loads,
-                &mut BTreeSet::new(),
-            )
-            .unwrap();
+            MemoryLoadCollector::new(&SymbolicMemory::new(), &mut loads)
+                .pointer_offset(&index)
+                .unwrap();
             assert!(loads.is_empty());
             assert!(
                 offsets_equal_with_load_atoms(&index, &index, &|a, b| a.same_predicate_operand(b))

@@ -39,7 +39,7 @@ fn common_fold_read_dependencies_visit_shared_bodies_once_and_recheck_states() {
         for memory in [&current, &later, &current] {
             let mut loads = Vec::new();
             let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
-                collect_fold_memory_loads(&fold, memory, &mut loads, None, &mut BTreeSet::new())
+                MemoryLoadCollector::new(memory, &mut loads).fold(&fold, None)
             });
             result.unwrap();
             assert!(work <= 8 * (size + 1) + 64, "size={size}, work={work}");
@@ -98,13 +98,7 @@ fn nested_machine_fold_dependencies_share_initial_and_body_subgraphs() {
         let before = KernelTermExport::machine_export_count();
         let mut loads = Vec::new();
         let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
-            collect_fold_memory_loads(
-                last.as_ref().unwrap(),
-                &memory,
-                &mut loads,
-                None,
-                &mut BTreeSet::new(),
-            )
+            MemoryLoadCollector::new(&memory, &mut loads).fold(last.as_ref().unwrap(), None)
         });
         result.unwrap();
         // The two distinct leaf arithmetic parents each report the same read,
@@ -143,12 +137,7 @@ fn boolean_fold_dependencies_use_the_written_carrier_and_read_point() {
         for memory in [&current, &later] {
             let mut loads = Vec::new();
             let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
-                collect_common_memory_loads(
-                    vec![(&root, Some(8)); size],
-                    memory,
-                    &mut loads,
-                    &mut BTreeSet::new(),
-                )
+                MemoryLoadCollector::new(memory, &mut loads).common(vec![(&root, Some(8)); size])
             });
             result.unwrap();
             assert!(work <= size + 64, "size={size}, work={work}");

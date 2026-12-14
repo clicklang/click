@@ -40,13 +40,7 @@ fn match_dependencies_visit_shared_arm_bodies_once() {
         let exports = KernelTermExport::machine_export_count();
         let ((result, loads), work) = crate::instrumentation::measure_deterministic_work(|| {
             let mut loads = Vec::new();
-            let result = collect_match_memory_loads(
-                &matched,
-                &current,
-                &mut loads,
-                Some(4),
-                &mut BTreeSet::new(),
-            );
+            let result = MemoryLoadCollector::new(&current, &mut loads).matched(&matched, Some(4));
             (result, loads)
         });
         assert_eq!(result, Ok(()));

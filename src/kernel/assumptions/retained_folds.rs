@@ -4,269 +4,231 @@
 use super::*;
 use crate::kernel::{KernelFold, KernelTermNode, KernelType};
 
-pub(super) fn collect_fold_memory_loads(
-    fold: &KernelFold,
-    current_memory: &SymbolicMemory,
-    loads: &mut Vec<(Address, u32)>,
-    width: Option<u32>,
-    seen_integers: &mut BTreeSet<u64>,
-) -> Result<(), String> {
-    let endpoint_width = match fold.index.ty() {
-        KernelType::Program(ty) => Some(ty.byte_width()),
-        _ => width,
-    };
-    let result_width = match fold.result_type() {
-        KernelType::Program(ty) => Some(ty.byte_width()),
-        _ => width,
-    };
-    let pending = vec![
-        (&fold.arguments[3], result_width),
-        (&fold.arguments[2], result_width),
-        (&fold.arguments[1], endpoint_width),
-        (&fold.arguments[0], endpoint_width),
-    ];
-    collect_common_memory_loads(pending, current_memory, loads, seen_integers)
-}
+impl MemoryLoadCollector<'_> {
+    pub(super) fn fold(&mut self, fold: &KernelFold, width: Option<u32>) -> Result<(), String> {
+        let endpoint_width = match fold.index.ty() {
+            KernelType::Program(ty) => Some(ty.byte_width()),
+            _ => width,
+        };
+        let result_width = match fold.result_type() {
+            KernelType::Program(ty) => Some(ty.byte_width()),
+            _ => width,
+        };
+        let pending = vec![
+            (&fold.arguments[3], result_width),
+            (&fold.arguments[2], result_width),
+            (&fold.arguments[1], endpoint_width),
+            (&fold.arguments[0], endpoint_width),
+        ];
+        self.common(pending)
+    }
 
-pub(super) fn collect_common_memory_loads(
-    mut pending: Vec<(&KernelTerm, Option<u32>)>,
-    current_memory: &SymbolicMemory,
-    loads: &mut Vec<(Address, u32)>,
-    seen_integers: &mut BTreeSet<u64>,
-) -> Result<(), String> {
-    let mut seen = BTreeSet::new();
-    while let Some((term, width)) = pending.pop() {
-        if crate::instrumentation::deadline_exceeded_with_work(1) {
-            return Err("memory-load collection exceeded its checking budget".into());
-        }
-        if !seen.insert((term.id(), width)) {
-            continue;
-        }
-        // Keep nested machine folds in this query's worklist. Delegating each
-        // arithmetic parent separately would revisit a fold shared by the
-        // initial value and body, recursively doubling the same dependency work.
-        if !term.has_machine_folds()
-            && !term.has_machine_matches()
-            && !matches!(
-                term.node(),
-                KernelTermNode::Fold(_) | KernelTermNode::Match(_)
-            )
-            && let KernelType::Program(ty) = term.ty()
-            && let Some(format) = MachineIntegerType::from_program_type(*ty)
-            && let Some(value) = SharedMachineIntegerTerm::from_shared(format, term.clone())
-        {
-            collect_shared_machine_memory_loads(
-                &value,
-                current_memory,
-                loads,
-                width,
-                seen_integers,
-            )?;
-            continue;
-        }
-        match term.node() {
-            KernelTermNode::Match(matched) => {
-                for (arm, body) in matched.arms.iter().zip(&matched.arguments[1..]).rev() {
-                    pending.push((body, width));
-                    for binding in arm.bindings.iter().rev() {
-                        let width = match binding.ty() {
-                            KernelType::Program(ty) => Some(ty.byte_width()),
-                            _ => None,
-                        };
-                        pending.push((binding, width));
+    pub(super) fn common(
+        &mut self,
+        mut pending: Vec<(&KernelTerm, Option<u32>)>,
+    ) -> Result<(), String> {
+        let mut seen = BTreeSet::new();
+        while let Some((term, width)) = pending.pop() {
+            if crate::instrumentation::deadline_exceeded_with_work(1) {
+                return Err("memory-load collection exceeded its checking budget".into());
+            }
+            if !seen.insert((term.id(), width)) {
+                continue;
+            }
+            // Keep nested machine folds in this query's worklist. Delegating each
+            // arithmetic parent separately would revisit a fold shared by the
+            // initial value and body, recursively doubling the same dependency work.
+            if !term.has_machine_folds()
+                && !term.has_machine_matches()
+                && !matches!(
+                    term.node(),
+                    KernelTermNode::Fold(_) | KernelTermNode::Match(_)
+                )
+                && let KernelType::Program(ty) = term.ty()
+                && let Some(format) = MachineIntegerType::from_program_type(*ty)
+                && let Some(value) = SharedMachineIntegerTerm::from_shared(format, term.clone())
+            {
+                self.shared_machine(&value, width)?;
+                continue;
+            }
+            match term.node() {
+                KernelTermNode::Match(matched) => {
+                    for (arm, body) in matched.arms.iter().zip(&matched.arguments[1..]).rev() {
+                        pending.push((body, width));
+                        for binding in arm.bindings.iter().rev() {
+                            let width = match binding.ty() {
+                                KernelType::Program(ty) => Some(ty.byte_width()),
+                                _ => None,
+                            };
+                            pending.push((binding, width));
+                        }
                     }
+                    pending.push((&matched.arguments[0], None));
                 }
-                pending.push((&matched.arguments[0], None));
-            }
-            KernelTermNode::Fold(fold) => {
-                let endpoint_width = match fold.index.ty() {
-                    KernelType::Program(ty) => Some(ty.byte_width()),
-                    _ => width,
-                };
-                let width = match fold.result_type() {
-                    KernelType::Program(ty) => Some(ty.byte_width()),
-                    _ => width,
-                };
-                pending.push((&fold.arguments[3], width));
-                pending.push((&fold.arguments[2], width));
-                pending.push((&fold.arguments[1], endpoint_width));
-                pending.push((&fold.arguments[0], endpoint_width));
-            }
-            KernelTermNode::ImportedScalar(input) => collect_bitvector_memory_loads_with_width(
-                input.value(),
-                current_memory,
-                loads,
-                Some(input.carrier().byte_width()),
-                seen_integers,
-            )?,
-            KernelTermNode::NativeDescriptor(_)
-            | KernelTermNode::ObservedArgument(_)
-            | KernelTermNode::CallArgument(_) => match term.written_argument().unwrap() {
-                PureFunctionArgument::Integer(value) => collect_integer_memory_loads_with_width(
-                    value,
-                    current_memory,
-                    loads,
-                    width,
-                    seen_integers,
-                )?,
-                PureFunctionArgument::SharedMachine(value) => collect_shared_machine_memory_loads(
-                    value,
-                    current_memory,
-                    loads,
-                    width,
-                    seen_integers,
-                )?,
-                PureFunctionArgument::Value(ProgramValue::Bool(value)) => {
-                    pending.push((value.operand_root(), Some(ProgramType::Bool.byte_width())));
+                KernelTermNode::Fold(fold) => {
+                    let endpoint_width = match fold.index.ty() {
+                        KernelType::Program(ty) => Some(ty.byte_width()),
+                        _ => width,
+                    };
+                    let width = match fold.result_type() {
+                        KernelType::Program(ty) => Some(ty.byte_width()),
+                        _ => width,
+                    };
+                    pending.push((&fold.arguments[3], width));
+                    pending.push((&fold.arguments[2], width));
+                    pending.push((&fold.arguments[1], endpoint_width));
+                    pending.push((&fold.arguments[0], endpoint_width));
                 }
-                PureFunctionArgument::Value(value) => {
-                    collect_cvalue_memory_loads(value, current_memory, loads, seen_integers)?
+                KernelTermNode::ImportedScalar(input) => {
+                    self.bitvector(input.value(), Some(input.carrier().byte_width()))?
                 }
-                PureFunctionArgument::Algebraic(value) => {
-                    collect_algebraic_memory_loads(value, current_memory, loads, seen_integers)?
+                KernelTermNode::NativeDescriptor(_)
+                | KernelTermNode::ObservedArgument(_)
+                | KernelTermNode::CallArgument(_) => match term.written_argument().unwrap() {
+                    PureFunctionArgument::Integer(value) => self.shared_integer(value, width)?,
+                    PureFunctionArgument::SharedMachine(value) => {
+                        self.shared_machine(value, width)?
+                    }
+                    PureFunctionArgument::Value(ProgramValue::Bool(value)) => {
+                        pending.push((value.operand_root(), Some(ProgramType::Bool.byte_width())));
+                    }
+                    PureFunctionArgument::Value(value) => self.program_value(value)?,
+                    PureFunctionArgument::Algebraic(value) => self.algebraic(value)?,
+                    PureFunctionArgument::ArrayRef { .. } => {
+                        return Err("opaque fold operand may hide a current memory load".into());
+                    }
+                },
+                KernelTermNode::ObservedPointer(value) => {
+                    let Some(pointer) = value.source().pointer_payload() else {
+                        return Err("opaque fold operand may hide a current memory load".into());
+                    };
+                    push_offset_memory_loads(
+                        std::iter::once(pointer.node().address.offset()),
+                        &mut pending,
+                    )?;
                 }
-                PureFunctionArgument::ArrayRef { .. } => {
-                    return Err("opaque fold operand may hide a current memory load".into());
+                KernelTermNode::MachineObservation { format, operand } => {
+                    pending.push((operand, Some(format.format().byte_width())));
                 }
-            },
-            KernelTermNode::ObservedPointer(value) => {
-                let Some(pointer) = value.source().pointer_payload() else {
-                    return Err("opaque fold operand may hide a current memory load".into());
-                };
-                push_offset_memory_loads(
-                    std::iter::once(pointer.node().address.offset()),
-                    &mut pending,
-                )?;
-            }
-            KernelTermNode::MachineObservation { format, operand } => {
-                pending.push((operand, Some(format.format().byte_width())));
-            }
-            KernelTermNode::BoolCompare {
-                format, arguments, ..
-            }
-            | KernelTermNode::BoolOverflow {
-                format, arguments, ..
-            } => {
-                pending.extend(
-                    arguments
+                KernelTermNode::BoolCompare {
+                    format, arguments, ..
+                }
+                | KernelTermNode::BoolOverflow {
+                    format, arguments, ..
+                } => {
+                    pending.extend(
+                        arguments
+                            .iter()
+                            .rev()
+                            .map(|child| (child, Some(format.carrier_bytes()))),
+                    );
+                }
+                KernelTermNode::AddressOffsetEqual { arguments } => {
+                    push_offset_memory_loads(arguments.iter(), &mut pending)?;
+                }
+                KernelTermNode::PointerTermEqual { arguments } => {
+                    pending.extend(arguments.iter().rev().map(|term| (term, None)));
+                }
+                _ if let Some(pointer) = term.pointer_payload() => {
+                    if let Some(count) = pointer.len() {
+                        pending.push((count, Some(MachineIntegerType::UInt64.carrier_bytes())));
+                    }
+                    push_offset_memory_loads(
+                        pointer.addresses().map(|address| address.offset()),
+                        &mut pending,
+                    )?;
+                }
+                KernelTermNode::PointerEqual(pair) => {
+                    for count in pair
+                        .arguments()
                         .iter()
                         .rev()
-                        .map(|child| (child, Some(format.carrier_bytes()))),
-                );
-            }
-            KernelTermNode::AddressOffsetEqual { arguments } => {
-                push_offset_memory_loads(arguments.iter(), &mut pending)?;
-            }
-            KernelTermNode::PointerTermEqual { arguments } => {
-                pending.extend(arguments.iter().rev().map(|term| (term, None)));
-            }
-            _ if let Some(pointer) = term.pointer_payload() => {
-                if let Some(count) = pointer.len() {
-                    pending.push((count, Some(MachineIntegerType::UInt64.carrier_bytes())));
+                        .filter_map(|value| value.len())
+                    {
+                        pending.push((count, Some(MachineIntegerType::UInt64.carrier_bytes())));
+                    }
+                    push_offset_memory_loads(
+                        pair.arguments()
+                            .iter()
+                            .flat_map(|value| value.addresses())
+                            .map(|address| address.offset()),
+                        &mut pending,
+                    )?;
                 }
-                push_offset_memory_loads(
-                    pointer.addresses().map(|address| address.offset()),
-                    &mut pending,
-                )?;
-            }
-            KernelTermNode::PointerEqual(pair) => {
-                for count in pair
-                    .arguments()
-                    .iter()
-                    .rev()
-                    .filter_map(|value| value.len())
-                {
-                    pending.push((count, Some(MachineIntegerType::UInt64.carrier_bytes())));
+                KernelTermNode::AddressEqual { arguments, .. } => {
+                    push_offset_memory_loads(
+                        arguments.iter().map(|address| address.offset()),
+                        &mut pending,
+                    )?;
                 }
-                push_offset_memory_loads(
-                    pair.arguments()
-                        .iter()
-                        .flat_map(|value| value.addresses())
-                        .map(|address| address.offset()),
-                    &mut pending,
-                )?;
-            }
-            KernelTermNode::AddressEqual { arguments, .. } => {
-                push_offset_memory_loads(
-                    arguments.iter().map(|address| address.offset()),
-                    &mut pending,
-                )?;
-            }
-            KernelTermNode::IntegerCompare { arguments, .. }
-            | KernelTermNode::BoolEqual { arguments } => {
-                pending.extend(arguments.iter().rev().map(|child| (child, None)));
-            }
-            KernelTermNode::If { arguments } if term.ty() == &KernelType::Bool => {
-                pending.extend(arguments.iter().rev().map(|child| (child, None)));
-            }
-            KernelTermNode::If { arguments } => {
-                pending.push((&arguments[2], width));
-                pending.push((&arguments[1], width));
-                pending.push((&arguments[0], None));
-            }
-            KernelTermNode::BoolCast { operand, .. } => pending.push((operand, None)),
-            KernelTermNode::IntegerToMachine {
-                destination,
-                operand,
-            } => {
-                pending.push((operand, Some(destination.format().byte_width())));
-            }
-            KernelTermNode::MachineBinary {
-                format, arguments, ..
-            } => {
-                let width = if matches!(
-                    format,
-                    MachineIntegerType::Int32 | MachineIntegerType::UInt32
-                ) {
-                    width
-                } else {
-                    Some(8)
-                };
-                pending.extend(arguments.iter().rev().map(|child| (child, width)));
-            }
-            KernelTermNode::MachineCast {
-                encoding: MachineCastSpelling::Generic,
-                source,
-                operand,
-                ..
-            } => {
-                pending.push((operand, Some(source.format().byte_width())));
-            }
-            KernelTermNode::FloatConvert { .. } => {
-                return Err("opaque pure function may hide a current memory load".into());
-            }
-            KernelTermNode::ApplicationCount(_) | KernelTermNode::Call { .. } => {
-                return Err(if term.ty() == &KernelType::Integer {
-                    "opaque integer function may hide a current memory load"
-                } else {
-                    "opaque Click function may hide a current memory load"
+                KernelTermNode::IntegerCompare { arguments, .. }
+                | KernelTermNode::BoolEqual { arguments } => {
+                    pending.extend(arguments.iter().rev().map(|child| (child, None)));
                 }
-                .into());
+                KernelTermNode::If { arguments } if term.ty() == &KernelType::Bool => {
+                    pending.extend(arguments.iter().rev().map(|child| (child, None)));
+                }
+                KernelTermNode::If { arguments } => {
+                    pending.push((&arguments[2], width));
+                    pending.push((&arguments[1], width));
+                    pending.push((&arguments[0], None));
+                }
+                KernelTermNode::BoolCast { operand, .. } => pending.push((operand, None)),
+                KernelTermNode::IntegerToMachine {
+                    destination,
+                    operand,
+                } => {
+                    pending.push((operand, Some(destination.format().byte_width())));
+                }
+                KernelTermNode::MachineBinary {
+                    format, arguments, ..
+                } => {
+                    let width = if matches!(
+                        format,
+                        MachineIntegerType::Int32 | MachineIntegerType::UInt32
+                    ) {
+                        width
+                    } else {
+                        Some(8)
+                    };
+                    pending.extend(arguments.iter().rev().map(|child| (child, width)));
+                }
+                KernelTermNode::MachineCast {
+                    encoding: MachineCastSpelling::Generic,
+                    source,
+                    operand,
+                    ..
+                } => {
+                    pending.push((operand, Some(source.format().byte_width())));
+                }
+                KernelTermNode::FloatConvert { .. } => {
+                    return Err("opaque pure function may hide a current memory load".into());
+                }
+                KernelTermNode::ApplicationCount(_) | KernelTermNode::Call { .. } => {
+                    return Err(if term.ty() == &KernelType::Integer {
+                        "opaque integer function may hide a current memory load"
+                    } else {
+                        "opaque Click function may hide a current memory load"
+                    }
+                    .into());
+                }
+                _ => pending.extend(term.children().iter().rev().map(|child| (child, width))),
             }
-            _ => pending.extend(term.children().iter().rev().map(|child| (child, width))),
         }
+        Ok(())
     }
-    Ok(())
-}
 
-pub(super) fn collect_offset_memory_loads(
-    offset: &crate::kernel::SharedAddressOffset,
-    current_memory: &SymbolicMemory,
-    loads: &mut Vec<(Address, u32)>,
-    seen_integers: &mut BTreeSet<u64>,
-) -> Result<(), String> {
-    let mut pending = Vec::new();
-    push_offset_memory_loads(std::iter::once(offset), &mut pending)?;
-    for (index, width) in pending.into_iter().rev() {
-        collect_shared_machine_root_memory_loads(
-            index,
-            current_memory,
-            loads,
-            width,
-            seen_integers,
-        )?;
+    pub(super) fn offset(
+        &mut self,
+        offset: &crate::kernel::SharedAddressOffset,
+    ) -> Result<(), String> {
+        let mut pending = Vec::new();
+        push_offset_memory_loads(std::iter::once(offset), &mut pending)?;
+        for (index, width) in pending.into_iter().rev() {
+            self.shared_machine_root(index, width)?;
+        }
+        Ok(())
     }
-    Ok(())
 }
 
 fn push_offset_memory_loads<'a>(
@@ -302,7 +264,7 @@ fn push_offset_memory_loads<'a>(
 }
 
 // TODO(M5-delete): these tests compare the retained walks with the written
-// collectors in assumptions.rs (`collect_bitvector_memory_loads*`); they become
+// collectors in assumptions.rs (`MemoryLoadCollector::bitvector`); they become
 // direct assertions when those collectors are deleted with that file's PR.
 #[cfg(test)]
 mod tests {
@@ -329,13 +291,9 @@ mod tests {
         );
         let stored = crate::kernel::StoredPointerOffset::from(offset.clone());
         let mut native = Vec::new();
-        collect_pointer_offset_memory_loads(
-            &offset.clone(),
-            &memory,
-            &mut native,
-            &mut BTreeSet::new(),
-        )
-        .unwrap();
+        MemoryLoadCollector::new(&memory, &mut native)
+            .pointer_offset(&offset.clone())
+            .unwrap();
         let term = Term::PointerOffset(stored);
         let actual = current_memory_loads_in_term(&term, &memory).unwrap();
         assert_eq!(actual, native);
@@ -375,19 +333,10 @@ mod tests {
             let operand = KernelTerm::variable(KernelType::Program(source), Variable(999973));
             let root = KernelTerm::numeric_float_convert(target, source, operand).unwrap();
             let current = SymbolicMemory::new();
-            let expected = collect_bitvector_memory_loads_with_width(
-                &native,
-                &current,
-                &mut Vec::new(),
-                None,
-                &mut BTreeSet::new(),
-            );
-            let actual = collect_common_memory_loads(
-                vec![(&root, None)],
-                &current,
-                &mut Vec::new(),
-                &mut BTreeSet::new(),
-            );
+            let expected =
+                MemoryLoadCollector::new(&current, &mut Vec::new()).bitvector(&native, None);
+            let actual =
+                MemoryLoadCollector::new(&current, &mut Vec::new()).common(vec![(&root, None)]);
             assert!(expected.is_err());
             assert_eq!(actual, expected);
         }
@@ -433,17 +382,13 @@ mod tests {
             let common =
                 KernelFold::import_integer(&mut KernelTermImport::default(), &source).unwrap();
             let mut actual = Vec::new();
-            collect_fold_memory_loads(&common, &current, &mut actual, None, &mut BTreeSet::new())
+            MemoryLoadCollector::new(&current, &mut actual)
+                .fold(&common, None)
                 .unwrap();
             let mut expected = Vec::new();
-            collect_integer_node_memory_loads(
-                &source,
-                &current,
-                &mut expected,
-                None,
-                &mut BTreeSet::new(),
-            )
-            .unwrap();
+            MemoryLoadCollector::new(&current, &mut expected)
+                .integer_node(&source, None)
+                .unwrap();
             assert_eq!(actual, expected);
             // The read is named at a point, so it reads its own kind's bytes
             // whatever comparison width surrounds it.
@@ -492,21 +437,9 @@ mod tests {
             let common =
                 KernelFold::import_integer(&mut KernelTermImport::default(), &source).unwrap();
             let mut expected = Vec::new();
-            let old = collect_integer_node_memory_loads(
-                &source,
-                &current,
-                &mut expected,
-                None,
-                &mut BTreeSet::new(),
-            );
+            let old = MemoryLoadCollector::new(&current, &mut expected).integer_node(&source, None);
             let mut actual = Vec::new();
-            let new = collect_fold_memory_loads(
-                &common,
-                &current,
-                &mut actual,
-                None,
-                &mut BTreeSet::new(),
-            );
+            let new = MemoryLoadCollector::new(&current, &mut actual).fold(&common, None);
             assert_eq!(new, old);
             // Collection is a set of selected read dependencies; shared DAG
             // readings need not repeat an identical descriptor occurrence.
@@ -546,20 +479,12 @@ mod offset_condition_tests {
         let root = crate::kernel::KernelTermImport::default().stored_condition(&source);
         let mut expected = Vec::new();
         let mut actual = Vec::new();
-        collect_condition_operand_memory_loads(
-            source.operand_view(),
-            &current,
-            &mut expected,
-            &mut BTreeSet::new(),
-        )
-        .unwrap();
-        collect_common_memory_loads(
-            vec![(&root, None)],
-            &current,
-            &mut actual,
-            &mut BTreeSet::new(),
-        )
-        .unwrap();
+        MemoryLoadCollector::new(&current, &mut expected)
+            .condition_operand(source.operand_view())
+            .unwrap();
+        MemoryLoadCollector::new(&current, &mut actual)
+            .common(vec![(&root, None)])
+            .unwrap();
         assert_eq!(actual, expected);
         assert_eq!(
             actual.iter().map(|(_, width)| *width).collect::<Vec<_>>(),
@@ -593,21 +518,12 @@ mod boolean_read_tests {
         let root = source.kernel_operand();
         let mut expected = Vec::new();
         let mut actual = Vec::new();
-        collect_bitvector_memory_loads(
-            &byte,
-            &current,
-            &mut expected,
-            Some(1),
-            &mut BTreeSet::new(),
-        )
-        .unwrap();
-        collect_common_memory_loads(
-            vec![(&root, None)],
-            &current,
-            &mut actual,
-            &mut BTreeSet::new(),
-        )
-        .unwrap();
+        MemoryLoadCollector::new(&current, &mut expected)
+            .bitvector(&byte, Some(1))
+            .unwrap();
+        MemoryLoadCollector::new(&current, &mut actual)
+            .common(vec![(&root, None)])
+            .unwrap();
         assert_eq!(actual, expected);
         assert_eq!(
             actual.iter().map(|(_, width)| *width).collect::<Vec<_>>(),
