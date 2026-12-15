@@ -63,8 +63,6 @@ use super::{
 };
 use crate::kernel::equality_graph::{NumericAddressConnectivity, NumericAddressOwners};
 use crate::kernel::primitives::LoadKind;
-#[cfg(test)]
-use crate::kernel::primitives::OldMachineTerm;
 use crate::kernel::{AddressBlock, ExecutionValue, PureFactContext, StoredMemoryValue, Variable};
 use crate::kernel::{OffsetTree, OffsetView};
 use std::collections::{BTreeMap, BTreeSet};
@@ -3868,7 +3866,9 @@ mod tests {
 
         let name = crate::kernel::eval::mint_load_variable_at(&point, &address, kind, &point, 8);
         assert!(crate::kernel::is_load_variable(&name));
-        // A name alone cannot supply the owned read required by a cell.
+        // TODO(M5-delete): WrittenMachineRead::from_word takes an old word.
+        // A registered name alone cannot supply the owned read required by a cell.
+        use crate::kernel::primitives::OldMachineTerm;
         assert!(WrittenMachineRead::from_word(OldMachineTerm::var(name)).is_err());
         assert_eq!(crate::kernel::interned_load_contents(), loads);
         assert_eq!(KernelTermExport::machine_export_count(), exports);
@@ -4038,12 +4038,14 @@ mod tests {
         store.add_run(run);
     }
 
-    fn logical_model(store: &CellStore) -> BTreeMap<Address, ProgramValue> {
-        store
-            .logical()
-            .iter()
-            .map(|(pointer, value)| (pointer.clone(), value.native().clone()))
-            .collect()
+    fn assert_logical_model(store: &CellStore, model: &BTreeMap<Address, ProgramValue>) {
+        let cells = store.logical();
+        assert_eq!(cells.len(), model.len());
+        for (pointer, expected) in model {
+            let value = cells.get(pointer).expect("model slot").value();
+            let expected = expected.written_integer_root().expect("integer model slot");
+            assert_eq!(value.machine(), Some(expected), "slot {pointer:?}");
+        }
     }
 
     fn model_diff(
@@ -4188,12 +4190,16 @@ mod tests {
                         };
                         let seeded = match stream.next(4) {
                             0 | 1 => {
-                                let constant = OldMachineTerm::constant(stream.next(2) as u32);
-                                with_mode(RunValueMode::Constant(if width == 1 {
-                                    crate::kernel::uint8(constant)
+                                let format = if width == 1 {
+                                    crate::kernel::MachineIntegerType::UInt8
                                 } else {
-                                    crate::kernel::int32(constant)
-                                }))
+                                    crate::kernel::MachineIntegerType::Int32
+                                };
+                                let constant = crate::kernel::test_terms::machine_literal_value(
+                                    format,
+                                    u128::from(stream.next(2)),
+                                );
+                                with_mode(RunValueMode::Constant(constant))
                             }
                             _ => plain.clone(),
                         };
@@ -4478,7 +4484,8 @@ mod tests {
         for index in 0..3 {
             restored.insert(seeded.slot_pointer(index), seeded.value(index));
         }
-        assert_eq!(logical_model(&restored), logical_model(&store));
+        assert_logical_model(&restored, &model);
+        assert_logical_model(&store, &model);
         assert!(restored.differing_pointers(&store).is_empty());
         assert!(store.differing_pointers(&restored).is_empty());
         // A hole left by a removal keeps the run, whose other slots stay.
@@ -4514,8 +4521,8 @@ mod tests {
         // Each store also gets the other run over the slots its own run left.
         seed(&mut left, &mut left_model, bytes.clone());
         seed(&mut right, &mut right_model, words.clone());
-        assert_eq!(logical_model(&left), left_model);
-        assert_eq!(logical_model(&right), right_model);
+        assert_logical_model(&left, &left_model);
+        assert_logical_model(&right, &right_model);
         assert_eq!(
             left.differing_pointers(&right),
             model_diff(&left_model, &right_model)
@@ -4528,7 +4535,7 @@ mod tests {
             );
             left_model.insert(pointer, crate::kernel::test_terms::int32_literal_value(1));
         }
-        assert_eq!(logical_model(&left), left_model);
+        assert_logical_model(&left, &left_model);
         assert_eq!(
             left.differing_pointers(&right),
             model_diff(&left_model, &right_model)

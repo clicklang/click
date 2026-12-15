@@ -464,6 +464,7 @@ impl KernelAddressOffset {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::kernel::test_terms::{int32_literal, shared_machine, uint64_literal};
 
     /// A key that dies and is interned again keeps one cleanup entry, and the
     /// queue holds no key the map has dropped: a queued key holds its
@@ -841,14 +842,8 @@ mod tests {
         let indices = [
             index(MachineIntegerType::Int32, 994201),
             index(MachineIntegerType::UInt32, 994202),
-            SharedMachineIntegerTerm::intern(
-                MachineIntegerType::Int32,
-                OldMachineTerm::constant(3),
-            ),
-            SharedMachineIntegerTerm::intern(
-                MachineIntegerType::Int32,
-                OldMachineTerm::constant(u32::MAX),
-            ),
+            shared_machine(MachineIntegerType::Int32, int32_literal(3)),
+            shared_machine(MachineIntegerType::Int32, int32_literal(u32::MAX)),
         ];
         let mut values = Vec::new();
         for value in [i64::MIN, -4, 0, 4, i64::MAX] {
@@ -874,10 +869,7 @@ mod tests {
         ));
         let wide_indices = [
             index(MachineIntegerType::UInt64, 994206),
-            SharedMachineIntegerTerm::intern(
-                MachineIntegerType::UInt64,
-                OldMachineTerm::literal_word(MachineIntegerType::UInt64, u64::MAX as u128),
-            ),
+            shared_machine(MachineIntegerType::UInt64, uint64_literal(u64::MAX)),
         ];
         for index in &wide_indices {
             for width in [1, -8] {
@@ -949,10 +941,7 @@ mod tests {
         let (left, right) = sum.shared().clone().into_add().unwrap();
         assert_eq!((&left, &right), (variable.shared(), zero.shared()));
         let scaled = AddressOffset::int32_scaled(
-            SharedMachineIntegerTerm::intern(
-                MachineIntegerType::Int32,
-                OldMachineTerm::constant(3),
-            ),
+            shared_machine(MachineIntegerType::Int32, int32_literal(3)),
             4,
         );
         for leaf in [variable, zero, scaled] {
