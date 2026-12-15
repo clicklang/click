@@ -58,20 +58,22 @@ fn nested_case_partition_reuses_decisions_without_relowering_or_forking() {
         let mut leaves = 0;
         let (fork, work) = crate::instrumentation::measure_deterministic_work(|| {
             partition_outcome_cases(
-                &nodes,
+                &mut OutcomePartitioner {
+                    nodes: &nodes,
+                    lower: &|_, _, _| panic!("a recorded case must not be lowered again"),
+                    match_cases: &|_, _, _, _| unreachable!("the partition has no `match`"),
+                    prove: &|_, _, _, _, _| unreachable!("recorded decisions need no proof"),
+                    emit: &mut |facts, outcome_evidence| {
+                        assert!(facts.is_empty(), "no invented case facts");
+                        assert_eq!(outcome_evidence.branch_decisions.iter().count(), size);
+                        leaves += 1;
+                    },
+                },
                 Some(0),
                 &root,
                 &root,
                 &mut Vec::new(),
                 outcome_evidence,
-                &|_, _, _| panic!("a recorded case must not be lowered again"),
-                &|_, _, _, _| unreachable!("the partition has no `match`"),
-                &|_, _, _, _, _| unreachable!("recorded decisions need no proof"),
-                &mut |facts, outcome_evidence| {
-                    assert!(facts.is_empty(), "no invented case facts");
-                    assert_eq!(outcome_evidence.branch_decisions.iter().count(), size);
-                    leaves += 1;
-                },
             )
             .unwrap()
         });
@@ -176,31 +178,33 @@ fn flat_haves_before_a_case_use_linear_work_and_constant_traversal_stack() {
         let mut leaves = 0;
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             partition_outcome_cases(
-                &nodes,
+                &mut OutcomePartitioner {
+                    nodes: &nodes,
+                    lower: &|_, _, _| unreachable!(),
+                    match_cases: &|_, _, _, _| unreachable!(),
+                    prove: &|_, written, _, _, _| {
+                        assert!(written.is_some());
+                        calls.set(calls.get() + 1);
+                        Ok((
+                            Proposition::condition_is(
+                                crate::kernel::StoredConditionTerm::constant(true),
+                                true,
+                            ),
+                            ProofCertificate::from_steps(vec![]).unwrap(),
+                            Vec::new(),
+                        ))
+                    },
+                    emit: &mut |facts, outcome_evidence| {
+                        assert_eq!(facts.len(), size);
+                        assert!(outcome_evidence.checked_haves.get(&(size - 1)).is_some());
+                        leaves += 1;
+                    },
+                },
                 Some(0),
                 &root,
                 &root,
                 &mut vec![],
                 outcome_evidence,
-                &|_, _, _| unreachable!(),
-                &|_, _, _, _| unreachable!(),
-                &|_, written, _, _, _| {
-                    assert!(written.is_some());
-                    calls.set(calls.get() + 1);
-                    Ok((
-                        Proposition::condition_is(
-                            crate::kernel::StoredConditionTerm::constant(true),
-                            true,
-                        ),
-                        ProofCertificate::from_steps(vec![]).unwrap(),
-                        Vec::new(),
-                    ))
-                },
-                &mut |facts, outcome_evidence| {
-                    assert_eq!(facts.len(), size);
-                    assert!(outcome_evidence.checked_haves.get(&(size - 1)).is_some());
-                    leaves += 1;
-                },
             )
             .unwrap();
         });

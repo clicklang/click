@@ -162,14 +162,9 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             let obligation_failed = std::cell::Cell::new(false);
             let condition_failed = std::cell::RefCell::new(None);
             let first_output = paths.len();
-            let fork = partition_outcome_cases(
-                &nodes,
-                Some(root),
-                driver_proof.facts(),
-                &query,
-                &mut path_facts,
-                path_evidence,
-                &|condition, facts, bindings| {
+            let mut partitioner = OutcomePartitioner {
+                nodes: &nodes,
+                lower: &|condition, facts, bindings| {
                     let mut scoped =
                         driver_proof.with_surface_local_scope(&outcome_bindings(bindings.values));
                     if let Some(integers) = bindings.integers {
@@ -211,8 +206,8 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                         error
                     })
                 },
-                &match_cases,
-                &|surface, written, facts, path_evidence, bindings| {
+                match_cases: &match_cases,
+                prove: &|surface, written, facts, path_evidence, bindings| {
                     let result = (|| {
                         let mut fixed = Proof::for_fixed_state(
                             context.claim_label,
@@ -287,7 +282,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     }
                     result
                 },
-                &mut |facts, mut path_evidence| {
+                emit: &mut |facts, mut path_evidence| {
                     let additional = facts[base_len..]
                         .iter()
                         .cloned()
@@ -310,6 +305,14 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     paths.push(published);
                     outcome_evidence.push(path_evidence);
                 },
+            };
+            let fork = partition_outcome_cases(
+                &mut partitioner,
+                Some(root),
+                driver_proof.facts(),
+                &query,
+                &mut path_facts,
+                path_evidence,
             )
             .map_err(|error| {
                 if obligation_failed.get() {

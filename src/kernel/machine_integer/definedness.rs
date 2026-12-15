@@ -106,9 +106,6 @@ impl OverflowQueryView {
         operation: Operation,
         operands: [MachineOperandView<'_>; 2],
     ) -> Option<Self> {
-        if !representation::has_overflow_test(format) {
-            return None;
-        }
         let exact = exact_result(format, operation, operands)?.into();
         Some(Self {
             format,
@@ -149,7 +146,7 @@ impl OverflowQueryView {
 
 pub(crate) fn overflow_query_of_integer_bound(
     bound: &Proposition,
-    formats: impl Iterator<Item = MachineIntegerType>,
+    mut formats: impl Iterator<Item = MachineIntegerType>,
 ) -> Option<OverflowQueryView> {
     let (_, [first, second]) = written_bound(bound)?;
     // The operation and its operands are read from the bound's roots, never
@@ -186,22 +183,20 @@ pub(crate) fn overflow_query_of_integer_bound(
                 _ => None,
             }
         };
-    formats
-        .filter(|ty| representation::has_overflow_test(*ty))
-        .find_map(|format| {
-            let operands = [carrier(format, left)?, carrier(format, right)?];
-            let query = OverflowQueryView {
-                format,
-                operation,
-                operands,
-                exact: exact.clone(),
-            };
-            query
-                .bounds()
-                .iter()
-                .any(|expected| same_integer_bound(expected, bound))
-                .then_some(query)
-        })
+    formats.find_map(|format| {
+        let operands = [carrier(format, left)?, carrier(format, right)?];
+        let query = OverflowQueryView {
+            format,
+            operation,
+            operands,
+            exact: exact.clone(),
+        };
+        query
+            .bounds()
+            .iter()
+            .any(|expected| same_integer_bound(expected, bound))
+            .then_some(query)
+    })
 }
 
 fn written_bound(

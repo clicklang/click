@@ -5896,7 +5896,7 @@ fn apply_program_int32_with_valid_shift_count(
             facts,
             obligations,
             assumptions,
-            true,
+            MachineIntegerType::UInt32,
             apply_valid_count,
         );
     }
@@ -5923,7 +5923,7 @@ fn apply_program_int32_with_valid_shift_count(
                 facts,
                 obligations,
                 assumptions,
-                false,
+                MachineIntegerType::Int32,
                 apply_valid_count,
             );
         }
@@ -5949,7 +5949,7 @@ fn apply_program_int32_with_valid_shift_count(
         normal_facts,
         obligations.clone(),
         assumptions,
-        false,
+        MachineIntegerType::Int32,
         apply_valid_count,
     );
     paths.push(ExpressionPath {
@@ -5970,13 +5970,13 @@ fn apply_program_int32_with_valid_wide_shift_count(
     apply_valid_count: ValidShiftCountEvaluator,
 ) -> Vec<ExpressionPath> {
     if unsigned_count {
-        return apply_program_int32_with_nonnegative_wide_shift_count(
+        return apply_program_int32_with_nonnegative_shift_count(
             left,
             right,
             facts,
             obligations,
             assumptions,
-            true,
+            MachineIntegerType::UInt64,
             apply_valid_count,
         );
     }
@@ -5996,72 +5996,14 @@ fn apply_program_int32_with_valid_wide_shift_count(
         obligations,
         assumptions,
         |facts, obligations| {
-            apply_program_int32_with_nonnegative_wide_shift_count(
+            apply_program_int32_with_nonnegative_shift_count(
                 left,
                 right,
                 facts,
                 obligations,
                 assumptions,
-                false,
+                MachineIntegerType::Int64,
                 apply_valid_count,
-            )
-        },
-    )
-}
-
-fn apply_program_int32_with_nonnegative_wide_shift_count(
-    left: KernelTerm,
-    right: KernelTerm,
-    facts: ExecutionFacts,
-    obligations: Vec<ProofObligation>,
-    assumptions: &PureFactContext,
-    unsigned_count: bool,
-    apply_valid_count: ValidShiftCountEvaluator,
-) -> Vec<ExpressionPath> {
-    let too_large_count = if unsigned_count {
-        StoredConditionTerm::machine_compare(
-            MachineIntegerType::UInt64,
-            CompareRelation::GreaterEqual,
-            [
-                MachineOperandView::Shared(&right),
-                MachineOperandView::Shared(&KernelTerm::machine_word(
-                    MachineIntegerType::UInt64,
-                    32,
-                )),
-            ],
-        )
-    } else {
-        StoredConditionTerm::machine_compare(
-            MachineIntegerType::Int64,
-            CompareRelation::GreaterEqual,
-            [
-                MachineOperandView::Shared(&right),
-                MachineOperandView::Shared(&KernelTerm::machine_word(
-                    MachineIntegerType::Int64,
-                    32,
-                )),
-            ],
-        )
-    };
-    split_on_undefined_behavior(
-        too_large_count,
-        UndefinedBehavior::InvalidShift,
-        facts,
-        obligations,
-        assumptions,
-        |facts, obligations| {
-            apply_valid_count(
-                left,
-                KernelTerm::machine_cast_folded(
-                    crate::kernel::MachineCastSpelling::UInt32From64,
-                    MachineIntegerType::UInt64,
-                    MachineIntegerType::UInt32,
-                    MachineOperandView::Shared(&right),
-                ),
-                facts,
-                obligations,
-                assumptions,
-                unsigned_count,
             )
         },
     )
@@ -6073,34 +6015,25 @@ fn apply_program_int32_with_nonnegative_shift_count(
     facts: ExecutionFacts,
     obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
-    unsigned_count: bool,
+    count_format: MachineIntegerType,
     apply_valid_count: ValidShiftCountEvaluator,
 ) -> Vec<ExpressionPath> {
-    let too_large_count = if unsigned_count {
-        StoredConditionTerm::machine_compare(
-            MachineIntegerType::UInt32,
-            CompareRelation::GreaterEqual,
-            [
-                MachineOperandView::Shared(&right),
-                MachineOperandView::Shared(&KernelTerm::machine_word(
-                    MachineIntegerType::Int32,
-                    32,
-                )),
-            ],
-        )
+    let wide = count_format.format().bits() == 64;
+    // Both 32-bit comparisons use the signed literal. Wide counts keep
+    // their own format until the valid branch narrows them.
+    let limit_format = if wide {
+        count_format
     } else {
-        StoredConditionTerm::machine_compare(
-            MachineIntegerType::Int32,
-            CompareRelation::GreaterEqual,
-            [
-                MachineOperandView::Shared(&right),
-                MachineOperandView::Shared(&KernelTerm::machine_word(
-                    MachineIntegerType::Int32,
-                    32,
-                )),
-            ],
-        )
+        MachineIntegerType::Int32
     };
+    let too_large_count = StoredConditionTerm::machine_compare(
+        count_format,
+        CompareRelation::GreaterEqual,
+        [
+            MachineOperandView::Shared(&right),
+            MachineOperandView::Shared(&KernelTerm::machine_word(limit_format, 32)),
+        ],
+    );
     split_on_undefined_behavior(
         too_large_count,
         UndefinedBehavior::InvalidShift,
@@ -6108,7 +6041,24 @@ fn apply_program_int32_with_nonnegative_shift_count(
         obligations,
         assumptions,
         |facts, obligations| {
-            apply_valid_count(left, right, facts, obligations, assumptions, unsigned_count)
+            let count = if wide {
+                KernelTerm::machine_cast_folded(
+                    crate::kernel::MachineCastSpelling::UInt32From64,
+                    MachineIntegerType::UInt64,
+                    MachineIntegerType::UInt32,
+                    MachineOperandView::Shared(&right),
+                )
+            } else {
+                right
+            };
+            apply_valid_count(
+                left,
+                count,
+                facts,
+                obligations,
+                assumptions,
+                !count_format.format().is_signed(),
+            )
         },
     )
 }

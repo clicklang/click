@@ -934,76 +934,21 @@ fn build_generated_certificate_proof(
 }
 
 fn set_generated_proof_source_index(node: &mut InternalProofNode, owning_source_index: usize) {
-    let mut node = node;
-    loop {
-        match node {
-            InternalProofNode::Done => return,
-            InternalProofNode::Match {
-                source_index, arms, ..
-            } => {
-                *source_index = owning_source_index;
-                for arm in arms {
-                    set_generated_proof_source_index(arm, owning_source_index);
-                }
-            }
-            InternalProofNode::SwitchBranch { source_index, .. } => {
-                *source_index = owning_source_index;
-            }
-            InternalProofNode::Linear { tactics, .. } => {
-                for tactic in tactics {
-                    tactic.source_index = owning_source_index;
-                }
-            }
-            InternalProofNode::Open {
-                source_index, body, ..
-            } => {
-                *source_index = owning_source_index;
-                set_generated_proof_source_index(body, owning_source_index);
-            }
-            InternalProofNode::If {
-                source_index,
-                then_branch,
-                else_branch,
-                ..
-            }
-            | InternalProofNode::Cases {
-                source_index,
-                then_branch,
-                else_branch,
-                ..
-            }
-            | InternalProofNode::Branch {
-                source_index,
-                then_branch,
-                else_branch,
-                ..
-            }
-            | InternalProofNode::CallOutcomes {
-                source_index,
-                returned_branch: then_branch,
-                threw_branch: else_branch,
-                ..
-            } => {
-                *source_index = owning_source_index;
-                set_generated_proof_source_index(then_branch, owning_source_index);
-                set_generated_proof_source_index(else_branch, owning_source_index);
-            }
-        }
-        node = node
-            .continuation_mut()
-            .expect("only `Done` lacks a continuation");
-    }
+    visit_proof_source_indices(node, &|_, source_index| *source_index = owning_source_index);
 }
 
 fn detach_generated_suffix_from_source_indices(
     node: &mut InternalProofNode,
     first_generated_tactic_index: usize,
 ) {
-    let detach = |index: usize, source_index: &mut usize| {
+    visit_proof_source_indices(node, &|index, source_index| {
         if index >= first_generated_tactic_index {
             *source_index = usize::MAX;
         }
-    };
+    });
+}
+
+fn visit_proof_source_indices(node: &mut InternalProofNode, visit: &impl Fn(usize, &mut usize)) {
     let mut node = node;
     loop {
         match node {
@@ -1014,9 +959,9 @@ fn detach_generated_suffix_from_source_indices(
                 arms,
                 ..
             } => {
-                detach(*index, source_index);
+                visit(*index, source_index);
                 for arm in arms {
-                    detach_generated_suffix_from_source_indices(arm, first_generated_tactic_index);
+                    visit_proof_source_indices(arm, visit);
                 }
             }
             InternalProofNode::SwitchBranch {
@@ -1024,11 +969,11 @@ fn detach_generated_suffix_from_source_indices(
                 source_index,
                 ..
             } => {
-                detach(*index, source_index);
+                visit(*index, source_index);
             }
             InternalProofNode::Linear { tactics, .. } => {
                 for tactic in tactics {
-                    detach(tactic.index, &mut tactic.source_index);
+                    visit(tactic.index, &mut tactic.source_index);
                 }
             }
             InternalProofNode::Open {
@@ -1037,8 +982,8 @@ fn detach_generated_suffix_from_source_indices(
                 body,
                 ..
             } => {
-                detach(*index, source_index);
-                detach_generated_suffix_from_source_indices(body, first_generated_tactic_index);
+                visit(*index, source_index);
+                visit_proof_source_indices(body, visit);
             }
             InternalProofNode::If {
                 index,
@@ -1068,15 +1013,9 @@ fn detach_generated_suffix_from_source_indices(
                 threw_branch: else_branch,
                 ..
             } => {
-                detach(*index, source_index);
-                detach_generated_suffix_from_source_indices(
-                    then_branch,
-                    first_generated_tactic_index,
-                );
-                detach_generated_suffix_from_source_indices(
-                    else_branch,
-                    first_generated_tactic_index,
-                );
+                visit(*index, source_index);
+                visit_proof_source_indices(then_branch, visit);
+                visit_proof_source_indices(else_branch, visit);
             }
         }
         node = node
