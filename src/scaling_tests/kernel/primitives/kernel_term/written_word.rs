@@ -199,6 +199,9 @@ fn written_match_leaves_import_their_scrutinee_once_and_hash_by_its_root() {
             self.0 += bytes.len();
         }
     }
+    // TODO(M5-delete): the measured import builds a written match key.
+    // A typed KernelMatch imports the scrutinee before the measurement,
+    // and WrittenMatchDeclaration can only be built inside compound.rs.
     let match_word = |size: u64, variant: &str| {
         let field = |index: u64| {
             AlgebraicValue::Program(crate::kernel::test_terms::int32_variable_value(
@@ -248,6 +251,8 @@ fn written_match_leaves_import_their_scrutinee_once_and_hash_by_its_root() {
         };
         let mut bytes = Bytes(0);
         leaf.hash(&mut bytes);
+        assert!(!first.written_compound_has_native_output());
+        assert!(!other.written_compound_has_native_output());
         builds.push(build);
         hashes.push(bytes.0);
     }

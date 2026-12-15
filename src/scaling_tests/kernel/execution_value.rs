@@ -830,6 +830,8 @@ fn call_key_checks_compare_algebraic_arguments_without_reimport() {
                 },
             };
         }
+        // TODO(M5-delete): this measures ScalarStorageKey::matches_native
+        // over cloned calls. Comparing two stored keys would skip that lookup.
         let word = OldMachineTerm::ClickFunctionApplication {
             name: "probe".into(),
             arguments: vec![PureFunctionArgument::algebraic(written)],
@@ -1050,6 +1052,8 @@ fn retained_complement_in_a_written_sum_preserves_its_shared_operands() {
         let root =
             KernelTerm::machine_unary_shared(ty, MachineUnaryOp::BitwiseNot, operand.clone());
         let exports = KernelTermExport::machine_export_count();
+        // TODO(M5-delete): the single export and owned_written_machine_operand
+        // import are both measured here. A shared sum would skip that import.
         let (unary, export_work) = crate::instrumentation::measure_deterministic_work(|| {
             KernelTermExport::machine(&root).unwrap()
         });
@@ -1069,6 +1073,16 @@ fn retained_complement_in_a_written_sum_preserves_its_shared_operands() {
             stored
         });
         assert!(work <= 10 * depth + 64, "depth={depth}, work={work}");
+        let KernelTermNode::MachineBinary {
+            operator: MachineBinaryOp::Add,
+            arguments: [left, right],
+            ..
+        } = stored.node()
+        else {
+            panic!("retained sum")
+        };
+        assert_eq!(left, &root);
+        assert_eq!(right, &crate::kernel::test_terms::int32_literal(1));
         assert!(!stored.has_cached_native_argument());
         assert!(!operand.has_cached_native_argument());
         assert_eq!(KernelTermExport::machine_export_count(), exports + 1);

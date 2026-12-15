@@ -203,16 +203,12 @@ fn condition_side_index_lookups_charge_only_the_key_found() {
     for depth in [8, 32, 128] {
         let _session = crate::kernel::VerificationSession::enter();
         let side = |leaf: u64| {
-            let mut word = OldMachineTerm::var(Variable(931_000 + leaf));
+            use crate::kernel::test_terms as roots;
+            let mut root = roots::int32_variable(931_000 + leaf);
             for _ in 0..depth {
-                word = OldMachineTerm::written_binary(
-                    MachineIntegerType::Int32,
-                    MachineBinaryOp::Add,
-                    word,
-                    OldMachineTerm::constant(1),
-                );
+                root = roots::int32_add(root, roots::int32_literal(1));
             }
-            NumericWordKey::Compound(ScalarStorageKey::native(&word))
+            NumericWordKey::Compound(ScalarStorageKey::shared(&root))
         };
         let key = |leaf: u64| ConditionMatchKey::Equal([side(leaf), side(leaf + 1_000)]);
         let index = (0..64).fold(ConditionSideIndex::default(), |index, leaf| {
