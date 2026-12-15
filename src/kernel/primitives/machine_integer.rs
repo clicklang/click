@@ -723,20 +723,6 @@ impl OldMachineTerm {
         }
     }
 
-    /// The source format and operand of a σ, if this term is one. One
-    /// match on the root.
-    pub(crate) fn sign_cast32_operand(&self) -> Option<(MachineIntegerType, &Self)> {
-        match self {
-            Self::Cast {
-                spelling: MachineCastSpelling::Generic,
-                value,
-                from: source,
-                to: destination,
-            } if is_sign_cast32(*source, *destination) => Some((*source, value)),
-            _ => None,
-        }
-    }
-
     /// A `uint32` constant as its word's `Constant` (rule K1); every other
     /// term unchanged. The raw 32-bit operator builders apply it to their
     /// operands, so an operator never holds a formatted constant.

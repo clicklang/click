@@ -468,14 +468,16 @@ impl KernelTerm {
             }
         };
         match encoding {
-            // A symbolic word already at the source type needs just the new
-            // sign cast. Keep both casts in a round trip. Literals, narrow
-            // widenings and operands read at another type need the full folds.
-            E::Generic
-                if crate::kernel::primitives::machine_integer::is_sign_cast32(
-                    source,
-                    destination,
-                ) && let MachineOperandView::Shared(root) = operand
+            E::Generic => {
+                use crate::kernel::primitives::machine_integer::{
+                    is_narrow_widening32, is_sign_cast32,
+                };
+                // A symbolic widening keeps the whole narrower operand. A
+                // sign cast likewise keeps a round trip through the other sign.
+                // Literal folding and conversions across observations stay below.
+                let widening = is_narrow_widening32(source, destination);
+                if (widening || is_sign_cast32(source, destination))
+                    && let MachineOperandView::Shared(root) = operand
                     && root.ty() == &KernelType::Program(source.program_type())
                     && match root.node() {
                         KernelTermNode::Variable(_)
@@ -486,13 +488,14 @@ impl KernelTerm {
                             source: from,
                             destination: to,
                             ..
-                        } => *from == destination && *to == source,
+                        } => *to == source && (widening || *from == destination),
                         _ => false,
-                    } =>
-            {
-                Self::machine_cast_shared(encoding, source, destination, root.clone())
+                    }
+                {
+                    return Self::machine_cast_shared(encoding, source, destination, root.clone());
+                }
+                Self::generic_cast_folded(source, destination, operand)
             }
-            E::Generic => Self::generic_cast_folded(source, destination, operand),
             E::Int64From32 => extend(encoding, |bits| bits as i32 as i64 as u64, Ty::Int64),
             E::UInt64From32 => extend(encoding, u64::from, Ty::UInt64),
             E::Int64FromUInt32 => extend(encoding, u64::from, Ty::Int64),
