@@ -10,7 +10,7 @@ fn signed_containment_order_graph_queries_scale_without_fact_index() {
         let mut context = PureFactContext::new();
         for index in 0..size {
             context = context.assume_condition_field(
-                StoredConditionTerm::int32_equal(variable(index), variable(index + 1)),
+                t::root_condition::int32_equal(variable(index), variable(index + 1)),
                 true,
             );
         }
@@ -39,16 +39,16 @@ fn recorded_order_fact_graph_matches_scale_without_fact_index() {
         let upper = variable(9_330_011);
         let mut context = PureFactContext::new()
             .assume_condition_field(
-                StoredConditionTerm::signed_less_equal(endpoint(0), upper.clone()),
+                t::root_condition::signed_less_equal(endpoint(0), upper.clone()),
                 true,
             )
             .assume_condition_field(
-                StoredConditionTerm::signed_less_than(lower.clone(), endpoint(0)),
+                t::root_condition::signed_less_than(lower.clone(), endpoint(0)),
                 true,
             );
         for index in 0..size {
             context = context.assume_condition_field(
-                StoredConditionTerm::int32_equal(variable(index), variable(index + 1)),
+                t::root_condition::int32_equal(variable(index), variable(index + 1)),
                 true,
             );
         }
@@ -76,45 +76,40 @@ fn recorded_order_fact_graph_matches_scale_without_fact_index() {
 #[test]
 fn retained_memory_bound_candidates_do_not_export_shared_endpoints() {
     use crate::kernel::machine_integer::comparison::condition_for_operand_views;
-    use crate::kernel::{KernelTermExport, KernelTermImport, MachineOperandView as V};
+    use crate::kernel::{KernelTermExport, MachineOperandView as V};
     for size in [8u64, 32, 128] {
         let _session = crate::kernel::VerificationSession::enter();
         let lower = endpoint(9_331_001);
         let upper = variable(9_331_002);
-        let retained = KernelTermImport::default()
-            .machine_arithmetic(MachineIntegerType::Int32, &lower)
-            .unwrap();
         let source = condition_for_operand_views(
             MachineIntegerType::Int32,
             CompareRelation::LessEqual,
-            [V::Shared(&retained), V::Old(&upper)],
+            [V::Shared(&lower), V::Shared(&upper)],
         );
         let mut context = PureFactContext::new().assume_condition_field(source, true);
         for n in 0..size {
             context = context.assume_condition_field(
-                StoredConditionTerm::int32_equal(
-                    variable(9_340_000 + n),
-                    OldMachineTerm::constant(n as u32),
-                ),
+                t::root_condition::int32_equal(variable(9_340_000 + n), t::int32_literal(n as u32)),
                 true,
             );
         }
         let exports = KernelTermExport::machine_export_count();
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             let candidates: Vec<_> =
-                recorded_less_equal_candidates(V::Old(&lower), V::Old(&upper), &context).collect();
+                recorded_less_equal_candidates(V::Shared(&lower), V::Shared(&upper), &context)
+                    .collect();
             assert!(!candidates.is_empty());
             assert!(candidates.iter().any(|(l, _, _)| {
                 crate::kernel::reasoning::int32_operand_values_equal_for_memory_resolution(
                     *l,
-                    V::Old(&lower),
+                    V::Shared(&lower),
                     &context,
                 )
             }));
             assert!(
                 recorded_less_equal_candidates(
-                    V::Old(&lower),
-                    V::Old(&variable(9_331_003)),
+                    V::Shared(&lower),
+                    V::Shared(&variable(9_331_003)),
                     &context
                 )
                 .next()
@@ -131,34 +126,22 @@ fn retained_memory_bound_sources_keep_written_direction_and_branch_isolation() {
     let _session = crate::kernel::VerificationSession::enter();
     let lower = endpoint(9_331_101);
     let upper = variable(9_331_102);
-    let reversed = StoredConditionTerm::signed_greater_equal(upper.clone(), lower.clone());
-    let source = StoredConditionTerm::signed_less_than(lower.clone(), upper.clone());
+    let reversed = t::root_condition::signed_greater_equal(upper.clone(), lower.clone());
+    let source = t::root_condition::signed_less_than(lower.clone(), upper.clone());
     let parent = PureFactContext::new().assume_condition_field(reversed, true);
     assert!(
-        recorded_less_equal_candidates(
-            MachineOperandView::Old(&lower),
-            MachineOperandView::Old(&upper),
-            &parent
-        )
-        .next()
-        .is_none()
+        recorded_less_equal_candidates(t::view(&lower), t::view(&upper), &parent)
+            .next()
+            .is_none()
     );
     let branch = parent.clone().assume_condition_field(source.clone(), true);
     assert!(
-        recorded_less_equal_candidates(
-            MachineOperandView::Old(&lower),
-            MachineOperandView::Old(&upper),
-            &branch
-        )
-        .any(|(_, _, strict)| strict)
+        recorded_less_equal_candidates(t::view(&lower), t::view(&upper), &branch)
+            .any(|(_, _, strict)| strict)
     );
     assert!(
-        recorded_less_equal_candidates(
-            MachineOperandView::Old(&lower),
-            MachineOperandView::Old(&upper),
-            &parent
-        )
-        .next()
-        .is_none()
+        recorded_less_equal_candidates(t::view(&lower), t::view(&upper), &parent)
+            .next()
+            .is_none()
     );
 }

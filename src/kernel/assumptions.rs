@@ -10214,18 +10214,15 @@ fn exact_less_equal_for_memory_resolution(
 #[cfg(test)]
 mod contained_range_endpoint_graph_tests {
     use super::*;
+    use crate::kernel::test_terms::{self as t, int32_variable as variable};
 
-    fn variable(id: u64) -> OldMachineTerm {
-        OldMachineTerm::var(Variable(id))
-    }
-
-    fn endpoint(id: u64) -> OldMachineTerm {
-        OldMachineTerm::add(variable(id), OldMachineTerm::constant(1))
+    fn endpoint(id: u64) -> crate::kernel::KernelTerm {
+        t::int32_sum(variable(id), t::int32_literal(1))
     }
 
     #[test]
     fn signed_containment_order_uses_graph_value_equality() {
-        let premise = StoredConditionTerm::int32_equal(variable(9_330_001), variable(9_330_002));
+        let premise = t::root_condition::int32_equal(variable(9_330_001), variable(9_330_002));
         let parent = PureFactContext::new();
         let branch = parent.clone().assume_condition_field(premise.clone(), true);
         let _scope = branch.enter_id_scope();
@@ -10246,17 +10243,9 @@ mod contained_range_endpoint_graph_tests {
     #[test]
     fn same_base_range_containment_uses_graph_equal_endpoints() {
         let base = Address::symbolic(Variable(9_330_003));
-        let parent = MemoryRange::new(
-            base.clone(),
-            crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(0)),
-            crate::kernel::MachineOperandView::Old(&endpoint(9_330_001)),
-        );
-        let child = MemoryRange::new(
-            base.clone(),
-            crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(0)),
-            crate::kernel::MachineOperandView::Old(&endpoint(9_330_002)),
-        );
-        let premise = StoredConditionTerm::int32_equal(variable(9_330_001), variable(9_330_002));
+        let parent = t::int32_width_range(base.clone(), 0, endpoint(9_330_001), 4);
+        let child = t::int32_width_range(base.clone(), 0, endpoint(9_330_002), 4);
+        let premise = t::root_condition::int32_equal(variable(9_330_001), variable(9_330_002));
         let bare = PureFactContext::new();
         let branch = bare.clone().assume_condition_field(premise.clone(), true);
         let _scope = branch.enter_id_scope();
@@ -10312,9 +10301,9 @@ mod contained_range_endpoint_graph_tests {
     fn recorded_order_fact_matches_graph_equal_lower_or_upper_endpoint() {
         let lower = variable(9_330_010);
         let upper = variable(9_330_011);
-        let premise = StoredConditionTerm::int32_equal(variable(9_330_001), variable(9_330_002));
-        let lower_fact = StoredConditionTerm::signed_less_equal(endpoint(9_330_001), upper.clone());
-        let upper_fact = StoredConditionTerm::signed_less_than(lower.clone(), endpoint(9_330_001));
+        let premise = t::root_condition::int32_equal(variable(9_330_001), variable(9_330_002));
+        let lower_fact = t::root_condition::signed_less_equal(endpoint(9_330_001), upper.clone());
+        let upper_fact = t::root_condition::signed_less_than(lower.clone(), endpoint(9_330_001));
         let bare = PureFactContext::new()
             .assume_condition_field(lower_fact, true)
             .assume_condition_field(upper_fact, true);

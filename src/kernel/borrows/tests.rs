@@ -1,7 +1,8 @@
 use super::*;
+use crate::kernel::test_terms as t;
 use crate::kernel::{
-    Address, AddressOffset, OffsetTree, OldMachineTerm, Resource, ResourceFact,
-    StoredConditionTerm, Variable,
+    Address, AddressOffset, KernelTerm, OffsetTree, Resource, ResourceFact, StoredConditionTerm,
+    Variable,
 };
 
 fn owned(name: &str) -> ResourceFact {
@@ -3668,11 +3669,11 @@ fn composite_backing_tamper_and_instance_frontier_are_refused() {
     );
 }
 
-fn symbolic_memory(start: OldMachineTerm, end: OldMachineTerm, own: bool) -> ResourceFact {
-    let range = crate::kernel::MemoryRange::new(
+fn symbolic_memory(start: KernelTerm, end: KernelTerm, own: bool) -> ResourceFact {
+    let range = t::int32_range(
         Address::new("buffer".into(), AddressOffset::constant(0)),
-        crate::kernel::MachineOperandView::Old(&start),
-        crate::kernel::MachineOperandView::Old(&end),
+        start,
+        end,
     );
     if own {
         ResourceFact::own_memory(range)
@@ -3861,7 +3862,7 @@ fn joint_planner_empty_views_need_no_backing_or_borrow() {
     let assumptions = PureFactContext::new();
     let resources = ResourceContext::new();
     let (ledger, caller, callee) = participants();
-    let endpoint = OldMachineTerm::var(Variable(71_003));
+    let endpoint = t::int32_variable(71_003);
     for view in [
         memory(0, 0, false),
         symbolic_memory(endpoint.clone(), endpoint, false),
@@ -3903,11 +3904,12 @@ fn joint_planner_proven_empty_owners_need_no_supplier_or_effect() {
     let assumptions = PureFactContext::new();
     let resources = ResourceContext::new();
     let (ledger, caller, callee) = participants();
-    let end = OldMachineTerm::var(Variable(71_004));
-    let range = symbolic_memory(0u32.into(), end.clone(), true);
-    let empty = assumptions
-        .clone()
-        .assume_condition_field(StoredConditionTerm::int32_equal(end, 0u32.into()), true);
+    let end = t::int32_variable(71_004);
+    let range = symbolic_memory(t::int32_literal(0), end.clone(), true);
+    let empty = assumptions.clone().assume_condition_field(
+        t::root_condition::int32_equal(end, t::int32_literal(0)),
+        true,
+    );
     for role in [ResourceTransferRole::Borrow, ResourceTransferRole::Consume] {
         let mut requirement = checked(range.clone());
         requirement.role = role;
@@ -3941,11 +3943,7 @@ fn joint_planner_refuses_an_uncovered_symbolic_view_without_consuming_state() {
     let caller_resources = ResourceContext::new().unchecked_with_fact(owner.clone());
     let (ledger, caller, callee) = participants();
     let before = ledger.clone();
-    let symbolic = symbolic_memory(
-        OldMachineTerm::var(Variable(71_001)),
-        OldMachineTerm::constant(4),
-        false,
-    );
+    let symbolic = symbolic_memory(t::int32_variable(71_001), t::int32_literal(4), false);
     // Nothing bounds the symbolic start, so the concrete owner does not
     // entail the requested range and there is no backing to select.
     assert_eq!(
@@ -3965,11 +3963,11 @@ fn joint_planner_refuses_an_uncovered_symbolic_view_without_consuming_state() {
 #[test]
 fn joint_planner_backs_a_covered_symbolic_view_with_its_whole_owner() {
     let assumptions = PureFactContext::new();
-    let end = OldMachineTerm::var(Variable(71_002));
-    let owner = symbolic_memory(OldMachineTerm::constant(0), end.clone(), true);
+    let end = t::int32_variable(71_002);
+    let owner = symbolic_memory(t::int32_literal(0), end.clone(), true);
     let caller_resources = ResourceContext::new().unchecked_with_fact(owner.clone());
     let (ledger, caller, callee) = participants();
-    let view = symbolic_memory(OldMachineTerm::constant(0), end, false);
+    let view = symbolic_memory(t::int32_literal(0), end, false);
     let plan = plan_stable_view_transfer(
         &caller_resources,
         &[checked(view.clone())],
@@ -4000,12 +3998,12 @@ fn joint_planner_backs_a_covered_symbolic_view_with_its_whole_owner() {
 #[test]
 fn joint_planner_shares_one_borrow_between_two_covered_symbolic_views() {
     let assumptions = PureFactContext::new();
-    let end = OldMachineTerm::var(Variable(71_003));
-    let owner = symbolic_memory(OldMachineTerm::constant(0), end.clone(), true);
+    let end = t::int32_variable(71_003);
+    let owner = symbolic_memory(t::int32_literal(0), end.clone(), true);
     let caller_resources = ResourceContext::new().unchecked_with_fact(owner);
     let (ledger, caller, callee) = participants();
-    let first = symbolic_memory(OldMachineTerm::constant(0), end.clone(), false);
-    let second = symbolic_memory(OldMachineTerm::constant(0), end, false);
+    let first = symbolic_memory(t::int32_literal(0), end.clone(), false);
+    let second = symbolic_memory(t::int32_literal(0), end, false);
     let plan = plan_stable_view_transfer(
         &caller_resources,
         &[checked(first), checked(second)],
@@ -4385,39 +4383,32 @@ fn nested_view_reborrow_pins_parent_and_restores_exact_binding() {
 fn nested_view_reborrow_accepts_checked_offset_alias_and_preserves_authority() {
     let base = crate::kernel::Address::symbolic(Variable(72_000));
     let alias = crate::kernel::Address::symbolic(Variable(72_001));
-    let offset = OldMachineTerm::var(Variable(72_002));
+    let offset = t::int32_variable(72_002);
     let empty = PureFactContext::new();
     let assumptions = empty
         .clone()
         .assume_condition_field(
             crate::kernel::StoredConditionTerm::address_equal(
                 &alias.clone(),
-                &base.offset_by_elements(crate::kernel::MachineOperandView::Old(&offset), 1),
+                &base.offset_by_elements(t::view(&offset), 1),
             ),
             true,
         )
         .assume_condition_field(
-            StoredConditionTerm::signed_less_equal(0u32.into(), offset.clone()),
+            t::root_condition::signed_less_equal(t::int32_literal(0), offset.clone()),
             true,
         )
         .assume_condition_field(
-            StoredConditionTerm::signed_less_equal(
-                OldMachineTerm::add(offset, 4u32.into()),
-                16u32.into(),
+            t::root_condition::signed_less_equal(
+                t::int32_sum(offset, t::int32_literal(4)),
+                t::int32_literal(16),
             ),
             true,
         );
-    let range = |pointer, end| {
-        crate::kernel::MemoryRange::new_with_element_width(
-            pointer,
-            crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(0)),
-            crate::kernel::MachineOperandView::Old(&end),
-            1,
-        )
-    };
-    let owned = ResourceFact::own_memory(range(base.clone(), 16u32.into()));
-    let parent_view = ResourceFact::view_memory(range(base, 16u32.into()));
-    let child_view = ResourceFact::view_memory(range(alias.clone(), 4u32.into()));
+    let range = |pointer, end: u32| t::int32_width_range(pointer, 0, end, 1);
+    let owned = ResourceFact::own_memory(range(base.clone(), 16));
+    let parent_view = ResourceFact::view_memory(range(base, 16));
+    let child_view = ResourceFact::view_memory(range(alias.clone(), 4));
     let (ledger, caller, callee) = participants();
     let opening = lend_test(&ledger, caller, caller, owned);
     let ledger = ledger.apply(&opening.transition).unwrap();
@@ -4458,7 +4449,7 @@ fn nested_view_reborrow_accepts_checked_offset_alias_and_preserves_authority() {
         (&empty, child_view.clone(), &bindings),
         (
             &assumptions,
-            ResourceFact::view_memory(range(alias, 17u32.into())),
+            ResourceFact::view_memory(range(alias, 17)),
             &bindings,
         ),
         (&assumptions, child_view, &BorrowBindings::default()),
@@ -4613,17 +4604,11 @@ fn contract_entry_overlap_does_not_walk_pointer_aliases() {
         let owned_base = pointer(10_001);
         let viewed_base = pointer(10_002);
         let owned = crate::kernel::test_terms::int32_literal_range(owned_base.clone(), 0, 3);
-        let viewed = |start, end| {
-            MemoryRange::new_with_element_width(
-                viewed_base.clone(),
-                crate::kernel::MachineOperandView::Old(&start),
-                crate::kernel::MachineOperandView::Old(&end),
-                1,
-            )
-        };
-        let overlap = viewed(0u32.into(), 4u32.into());
-        let adjacent = viewed(4u32.into(), 8u32.into());
-        let empty = viewed(0u32.into(), 0u32.into());
+        let viewed =
+            |start: u32, end: u32| t::int32_width_range(viewed_base.clone(), start, end, 1);
+        let overlap = viewed(0, 4);
+        let adjacent = viewed(4, 8);
+        let empty = viewed(0, 0);
         let mut work = Vec::new();
         for aliases in [4, 16, 64] {
             let mut facts = PureFactContext::new().assume_condition_field(

@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::test_terms as t;
 
 #[test]
 fn write_span_must_fit_inside_owned_byte_footprint() {
@@ -29,35 +30,26 @@ fn write_span_must_fit_inside_owned_byte_footprint() {
 #[test]
 fn a_symbolic_index_write_is_placed_by_its_element_bounds() {
     let base = Address::new("global:owned".into(), AddressOffset::constant(0));
-    let j = OldMachineTerm::var(Variable(99_001));
-    let n = OldMachineTerm::var(Variable(99_002));
-    let owned = |end: OldMachineTerm| {
-        vec![MemoryRange::new_with_element_width(
-            base.clone(),
-            crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(0)),
-            crate::kernel::MachineOperandView::Old(&end),
-            4,
-        )]
-    };
+    let j = t::int32_variable(99_001);
+    let n = t::int32_variable(99_002);
+    let owned =
+        |end: crate::kernel::KernelTerm| vec![t::int32_width_range(base.clone(), 0, end, 4)];
     let bounded = |upper: i32| {
         PureFactContext::new()
             .assume_condition_field(
-                StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), j.clone()),
+                t::root_condition::signed_less_equal(t::int32_literal(0), j.clone()),
                 true,
             )
             .assume_condition_field(
-                StoredConditionTerm::signed_less_than(
-                    j.clone(),
-                    OldMachineTerm::constant(upper as u32),
-                ),
+                t::root_condition::signed_less_than(j.clone(), t::int32_literal(upper as u32)),
                 true,
             )
     };
-    let at_j = base.offset_by_elements(crate::kernel::MachineOperandView::Old(&j), 4);
+    let at_j = base.offset_by_elements(t::view(&j), 4);
     let within = |pointer: &Address, bytes: u32, owned: &[MemoryRange], facts: &PureFactContext| {
         storage_write_within_owned_footprint(pointer, bytes, owned, facts)
     };
-    let thousand = owned(OldMachineTerm::constant(1000));
+    let thousand = owned(t::int32_literal(1000));
     assert!(within(&at_j, 4, &thousand, &bounded(1000)));
     assert!(!within(&at_j, 4, &thousand, &bounded(1001)));
     // Two elements from `j`: the last is `j + 1`.
@@ -73,18 +65,18 @@ fn a_symbolic_index_write_is_placed_by_its_element_bounds() {
     // A symbolic end.
     let up_to_n = PureFactContext::new()
         .assume_condition_field(
-            StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), j.clone()),
+            t::root_condition::signed_less_equal(t::int32_literal(0), j.clone()),
             true,
         )
         .assume_condition_field(
-            StoredConditionTerm::signed_less_than(j.clone(), n.clone()),
+            t::root_condition::signed_less_than(j.clone(), n.clone()),
             true,
         );
     assert!(within(&at_j, 4, &owned(n.clone()), &up_to_n));
     assert!(!within(&at_j, 4, &owned(n.clone()), &bounded(1000)));
     // The lower edge: nothing bounds `j` below.
     let upper_only = PureFactContext::new().assume_condition_field(
-        StoredConditionTerm::signed_less_than(j.clone(), OldMachineTerm::constant(10)),
+        t::root_condition::signed_less_than(j.clone(), t::int32_literal(10)),
         true,
     );
     assert!(!within(&at_j, 4, &thousand, &upper_only));

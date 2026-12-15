@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::test_terms as t;
 use crate::kernel::*;
 
 fn boxed_definition() -> CompositeResourceDefinition {
@@ -67,15 +68,7 @@ fn caller_flat_exclusions_keep_new_composites_fragments_and_views() {
     };
     let cell = object(783_901);
     let other = object(783_902);
-    let range = |base: Address, start, end| {
-        MemoryRange::new_with_element_width(
-            base,
-            crate::kernel::MachineOperandView::Old(&start),
-            crate::kernel::MachineOperandView::Old(&end),
-            4,
-        )
-    };
-    let flat = range(cell.clone(), 0u32.into(), 3u32.into());
+    let flat = t::int32_literal_range(cell.clone(), 0, 3);
     let boxed = |base: Address| {
         ResourceFact::own_composite("boxed".into(), vec![ProgramValue::pointer(base)])
     };
@@ -107,17 +100,15 @@ fn caller_flat_exclusions_keep_new_composites_fragments_and_views() {
         "original owners are exclusion hints, not kept ranges"
     );
     assert!(!kept.holds_access(
-        &cell.offset_by_elements(crate::kernel::MachineOperandView::Old(&1u32.into()), 4),
+        &cell.offset_by_elements(t::view(&t::int32_literal(1)), 4),
         4,
         &assumptions
     ));
 
-    let right = cell.offset_by_elements(crate::kernel::MachineOperandView::Old(&2u32.into()), 4);
-    let fragments = ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(range(
-        cell.clone(),
-        2u32.into(),
-        3u32.into(),
-    )));
+    let right = cell.offset_by_elements(t::view(&t::int32_literal(2)), 4);
+    let fragments = ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(
+        t::int32_literal_range(cell.clone(), 2, 3),
+    ));
     assert!(
         record(&original, &fragments).holds_access(&right, 4, &assumptions),
         "a retained flat fragment wins before composite exclusion"

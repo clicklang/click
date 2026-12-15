@@ -1,5 +1,6 @@
 use super::*;
 use crate::kernel::program_expression::{int32_literal, variable};
+use crate::kernel::test_terms as t;
 
 pub(super) fn symbolic_contract() -> ProgramFunction {
     let input = ResourceSpec::owned_memory(
@@ -24,27 +25,23 @@ pub(super) fn symbolic_contract() -> ProgramFunction {
 
 pub(super) fn symbolic_state() -> (ExecutionState, PureFactContext, ResourceFact) {
     let pointer = Address::symbolic(Variable(8_940_000));
-    let end = OldMachineTerm::var(Variable(8_940_001));
+    let end = t::int32_variable(8_940_001);
     let facts = PureFactContext::new()
         .assume_condition_field(
-            StoredConditionTerm::signed_less_equal(1u32.into(), end.clone()),
+            t::root_condition::signed_less_equal(t::int32_literal(1), end.clone()),
             true,
         )
         .assume_condition_field(
-            StoredConditionTerm::signed_less_equal(end.clone(), 16u32.into()),
+            t::root_condition::signed_less_equal(end.clone(), t::int32_literal(16)),
             true,
         );
-    let owner = ResourceFact::own_memory(MemoryRange::new(
-        pointer.clone(),
-        crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(0)),
-        crate::kernel::MachineOperandView::Old(&end),
-    ));
+    let owner = ResourceFact::own_memory(t::int32_width_range(pointer.clone(), 0, &end, 4));
     let state = ExecutionState::new()
         .with_population_creation_tracking()
         .with_memory(SymbolicMemory::new().with_block(pointer.base.clone(), 1024))
         .with_local("p", ProgramValue::pointer(pointer.clone()))
         .with_local("q", ProgramValue::pointer(pointer))
-        .with_local("n", crate::kernel::int32(end))
+        .with_local("n", t::int32_value(end))
         .with_resource_context(
             ResourceContext::new_with_equalities(&facts).unchecked_with_fact(owner.clone()),
         );

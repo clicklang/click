@@ -5515,21 +5515,21 @@ void child_release(struct child* obj) {
     }
 
     fn check_dynamic_current_fact_dependencies(definedness: bool, symbolic_range: bool) {
+        use crate::kernel::test_terms as t;
         let pointer = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
         let memory = SymbolicMemory::new().store(
             pointer.clone(),
             crate::kernel::test_terms::int32_literal_value(0),
         );
         let retained_state = crate::kernel::intern_memory_ref(&memory);
-        let condition = crate::surface::tests::raw_machine_comparison(
+        let condition = crate::surface::tests::raw_root_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
-            &OldMachineTerm::read_named(
+            &t::int32_read(
                 crate::kernel::ProgramPoint::at(&retained_state),
-                Box::new(pointer.clone()),
-                crate::kernel::LoadKind::Int32,
+                pointer.clone(),
             ),
-            &OldMachineTerm::constant(0),
+            &t::int32_literal(0),
         );
         let proposition = if definedness {
             Proposition::MemoryReadDefined {
@@ -5543,24 +5543,20 @@ void child_release(struct child* obj) {
             Proposition::condition_is(condition, true)
         };
         let span = if symbolic_range {
-            OldMachineTerm::var(Variable(2_000_017))
+            t::int32_variable(2_000_017)
         } else {
-            OldMachineTerm::constant(1)
+            t::int32_literal(1)
         };
         let assumptions = PureFactContext::new().assume_proposition(Proposition::condition_is(
-            crate::surface::tests::raw_machine_comparison(
+            crate::surface::tests::raw_root_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
                 &span,
-                &OldMachineTerm::constant(1),
+                &t::int32_literal(1),
             ),
             true,
         ));
-        let range = MemoryRange::new(
-            pointer,
-            crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(0)),
-            crate::kernel::MachineOperandView::Old(&span),
-        );
+        let range = t::int32_width_range(pointer, 0, span, 4);
         let own = ResourceFact::own_memory(range.clone());
         let view = ResourceFact::view_memory(range.clone());
         let support_resources = ResourceContext::new().unchecked_with_fact(own.clone());
@@ -5718,14 +5714,11 @@ void child_release(struct child* obj) {
         );
 
         let opaque = Proposition::Equal(
-            Term::Bitvector32(crate::kernel::StoredMachineTerm::from_written_word(
-                crate::kernel::MachineIntegerType::Int32,
-                OldMachineTerm::ClickFunctionApplication {
-                    name: "opaque".into(),
-                    arguments: Vec::new(),
-                    declared: crate::kernel::DeclaredResultType::int32(),
-                },
-            )),
+            Term::Bitvector32(t::stored(t::click_call(
+                "opaque",
+                Vec::new(),
+                crate::kernel::DeclaredResultType::int32(),
+            ))),
             Term::Bitvector32(crate::kernel::StoredMachineTerm::from(0)),
         );
         assert!(

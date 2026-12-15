@@ -1431,16 +1431,11 @@ fn writes_without_active_memory_borrows_do_not_walk_pointer_aliases() {
                     );
                 }
                 let end = if symbolic_bound {
-                    OldMachineTerm::var(Variable(981_000))
+                    t::int32_variable(981_000)
                 } else {
-                    OldMachineTerm::constant(1)
+                    t::int32_literal(1)
                 };
-                let range = MemoryRange::new_with_element_width(
-                    base,
-                    crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(0)),
-                    crate::kernel::MachineOperandView::Old(&end),
-                    4,
-                );
+                let range = t::int32_range(base, t::int32_literal(0), end);
                 for repeat in 0..3 {
                     let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
                         ledger.permits_memory_access_with_assumptions(&range, &facts)

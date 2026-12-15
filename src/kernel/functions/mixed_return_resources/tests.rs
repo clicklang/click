@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::test_terms as t;
 
 fn owner(pointer: Address, start: u32, end: u32) -> ResourceFact {
     ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
@@ -2540,22 +2541,16 @@ fn fact_only_view_expansion_keeps_ambient_child_identity_and_binding() {
 fn cached_composite_expansion_reuses_symbolic_endpoint_fragments() {
     let _session = crate::kernel::VerificationSession::enter();
     let pointer = Address::symbolic(Variable(9_831_200));
-    let end = OldMachineTerm::var(Variable(9_831_201));
+    let end = t::int32_variable(9_831_201);
     let facts = PureFactContext::new().assume_condition_field(
-        StoredConditionTerm::signed_less_than(2u32.into(), end.clone()),
+        t::root_condition::signed_less_than(t::int32_literal(2), end.clone()),
         true,
     );
-    let owned = |start, end| {
-        ResourceFact::own_memory(MemoryRange::new_with_element_width(
-            pointer.clone(),
-            crate::kernel::MachineOperandView::Old(&start),
-            crate::kernel::MachineOperandView::Old(&end),
-            1,
-        ))
-    };
-    let left = owned(0u32.into(), 2u32.into());
-    let right = owned(2u32.into(), end.clone());
-    let whole = owned(0u32.into(), end);
+    let owned =
+        |start, end| ResourceFact::own_memory(t::int32_width_range(pointer.clone(), start, end, 1));
+    let left = owned(t::int32_literal(0), t::int32_literal(2));
+    let right = owned(t::int32_literal(2), end.clone());
+    let whole = owned(t::int32_literal(0), end);
     let head = ResourceFact::own(Resource::Composite {
         name: "cached_symbolic_cell".into(),
         arguments: Vec::new().into(),

@@ -163,24 +163,23 @@ fn unaddressable_scalar_owners_do_not_restate_observable_memory_frames() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.6s in the parallel gate"]
 fn memory_range_endpoint_graph_matching_scales_without_fact_index() {
+    use crate::kernel::test_terms as t;
     for size in [16u64, 64, 256, 512] {
         let _session = crate::kernel::VerificationSession::enter();
-        let variable = |id| OldMachineTerm::var(Variable(42_000 + id));
+        let variable = |id| t::int32_variable(42_000 + id);
         let mut assumptions = PureFactContext::new();
         for index in 0..size {
             assumptions = assumptions.assume_condition_field(
-                StoredConditionTerm::int32_equal(variable(index), variable(index + 1)),
+                t::root_condition::int32_equal(variable(index), variable(index + 1)),
                 true,
             );
         }
         let resource = |index| {
-            Resource::Memory(MemoryRange::new(
+            Resource::Memory(t::int32_width_range(
                 Address::symbolic(Variable(43_000)),
-                crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(0)),
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::add(
-                    variable(index),
-                    OldMachineTerm::constant(1),
-                )),
+                0,
+                t::int32_sum(variable(index), t::int32_literal(1)),
+                4,
             ))
         };
         let left = resource(0);

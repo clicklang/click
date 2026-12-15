@@ -4646,18 +4646,15 @@ fn observed_projection_tracks_loaded_address_prerequisite() {
         ProgramPoint::at(&(crate::kernel::intern_memory_ref(&memory))),
         selector.clone(),
     );
-    let projected = ResourceFact::view_memory(MemoryRange::new(
+    // Keep the load nested in the bound expression as it is after
+    // lowering an indexed composite member.
+    let projected = ResourceFact::view_memory(int32_range(
         Address::new("loaded-address-data".into(), AddressOffset::constant(0)),
-        crate::kernel::MachineOperandView::Shared(&int32_literal(0)),
-        crate::kernel::MachineOperandView::Old(
-            &// Keep the load nested in the bound expression, as it is after
-        // lowering an indexed composite member rather than a hand-written
-        // standalone cell range.
-        old_word(&int32_binary(
+        int32_literal(0),
+        int32_binary(
             crate::kernel::MachineBinaryOp::Add,
             selector_load,
             int32_literal(0),
-        )),
         ),
     ));
     let unrelated = ResourceFact::view_memory(crate::kernel::test_terms::int32_literal_range(
@@ -4719,7 +4716,7 @@ fn observed_projection_tracks_loaded_base_and_start_prerequisites() {
     let base_projected = ResourceFact::view_memory(crate::kernel::test_terms::int32_literal_range(
         Address::new(
             "base-start-data".into(),
-            AddressOffset::scaled_int32_node(old_word(&selector_load.clone()), 4),
+            scaled_int32_root(selector_load.clone(), 4),
         ),
         0,
         1,
@@ -6575,15 +6572,15 @@ fn a_field_access_in_a_wide_struct_array_byte_range_is_placed_over_elements() {
             AddressOffset::constant(bytes),
         ))
     };
-    let unsigned = AddressOffset::scaled_int64_node(old_word(&index.clone()), 8, true);
+    let unsigned = scaled_int64_root(index.clone(), 8, true);
     // The front end's `(int64)i * 8` byte displacement of `&p[i]`.
-    let signed = AddressOffset::scaled_int64_node(
-        old_word(&machine_arithmetic(
+    let signed = scaled_int64_root(
+        machine_arithmetic(
             MachineIntegerType::Int64,
             crate::kernel::MachineBinaryOp::Multiply,
             index.clone(),
             int64_literal(8),
-        )),
+        ),
         1,
         false,
     );
@@ -6771,13 +6768,13 @@ fn a_field_access_in_a_wide_struct_range_is_placed_over_its_count() {
     let index = int32_var(Variable(983_432));
     let range = wide_range(base.clone(), uint64_literal(0), count.clone(), 8);
     let at = |offset: AddressOffset| base.with_offset(offset);
-    let signed = AddressOffset::scaled_int64_node(
-        old_word(&machine_arithmetic(
+    let signed = scaled_int64_root(
+        machine_arithmetic(
             MachineIntegerType::Int64,
             crate::kernel::MachineBinaryOp::Multiply,
             index.clone(),
             int64_literal(8),
-        )),
+        ),
         1,
         false,
     );

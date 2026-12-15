@@ -633,16 +633,9 @@ fn local_lifetime_end_retains_complete_separated_range_evidence_and_scales() {
         crate::kernel::eval::clear_load_variable_registry();
         let retired = SymbolicMemory::frame_local_pointer(u64::from(count), "span");
         let read = Address::symbolic(Variable(140_000 + u64::from(count)));
-        let bytes = |base, end| {
-            MemoryRange::new_with_element_width(
-                base,
-                crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(0)),
-                crate::kernel::MachineOperandView::Old(&end),
-                1,
-            )
-        };
-        let retired_range = bytes(retired.clone(), 16u32.into());
-        let read_range = bytes(read.clone(), 8u32.into());
+        let bytes = |base, end: u32| crate::kernel::test_terms::int32_width_range(base, 0, end, 1);
+        let retired_range = bytes(retired.clone(), 16u32);
+        let read_range = bytes(read.clone(), 8u32);
         let mut memory = SymbolicMemory::new()
             .with_block(retired.base.clone(), 16)
             .with_block(read.base.clone(), 16);
@@ -654,7 +647,7 @@ fn local_lifetime_end_retains_complete_separated_range_evidence_and_scales() {
                 SymbolicMemory::frame_local_pointer(u64::from(count + index + 1), "unrelated");
             memory = memory.with_block(other.base.clone(), 16);
             resources =
-                resources.unchecked_with_fact(ResourceFact::own_memory(bytes(other, 16u32.into())));
+                resources.unchecked_with_fact(ResourceFact::own_memory(bytes(other, 16u32)));
         }
         let assumptions =
             PureFactContext::new().assume_proposition(Proposition::ResourceComposition(resources));
@@ -693,12 +686,9 @@ fn local_lifetime_end_retains_complete_separated_range_evidence_and_scales() {
             let partial = ResourceContext::new()
                 .unchecked_with_fact(ResourceFact::own_memory(bytes(
                     retired.clone(),
-                    retired_bytes.into(),
+                    retired_bytes,
                 )))
-                .unchecked_with_fact(ResourceFact::own_memory(bytes(
-                    read.clone(),
-                    read_bytes.into(),
-                )));
+                .unchecked_with_fact(ResourceFact::own_memory(bytes(read.clone(), read_bytes)));
             let partial = PureFactContext::new()
                 .assume_proposition(Proposition::ResourceComposition(partial));
             // Owning fewer bytes than the read or the ended block covers

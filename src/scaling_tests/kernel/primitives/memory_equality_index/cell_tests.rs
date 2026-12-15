@@ -761,41 +761,32 @@ fn write_permission_does_not_enumerate_covering_views() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 2.0s in the parallel gate"]
 fn symbolic_write_permission_does_not_search_views() {
+    use crate::kernel::test_terms as t;
     let base = Address::symbolic(Variable(961_000));
     let alias = Address::symbolic(Variable(961_001));
-    let i = OldMachineTerm::var(Variable(961_002));
-    let n = OldMachineTerm::var(Variable(961_003));
+    let i = t::int32_variable(961_002);
+    let n = t::int32_variable(961_003);
     let facts = PureFactContext::new()
         .assume_condition_field(
             StoredConditionTerm::address_equal(&base.clone(), &alias.clone()),
             true,
         )
         .assume_condition_field(
-            StoredConditionTerm::signed_less_equal(1u32.into(), i.clone()),
+            t::root_condition::signed_less_equal(t::int32_literal(1), i.clone()),
             true,
         )
         .assume_condition_field(
-            StoredConditionTerm::signed_less_than(i.clone(), n.clone()),
+            t::root_condition::signed_less_than(i.clone(), n.clone()),
             true,
         );
-    let query = base.offset_by_elements(crate::kernel::MachineOperandView::Old(&i), 1);
-    let owned = MemoryRange::new_with_element_width(
-        base.clone(),
-        crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(1)),
-        crate::kernel::MachineOperandView::Old(&n),
-        1,
-    );
+    let query = base.offset_by_elements(t::view(&i), 1);
+    let owned = t::int32_width_range(base.clone(), 1, &n, 1);
     let mut samples = Vec::new();
     for size in [16u32, 64, 256, 1024] {
         let mut resources = ResourceContext::new_with_equalities(&facts);
         for k in 0..size {
             resources = resources.unchecked_with_fact(ResourceFact::view_memory(
-                MemoryRange::new_with_element_width(
-                    base.clone(),
-                    crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(k)),
-                    crate::kernel::MachineOperandView::Old(&n),
-                    1,
-                ),
+                t::int32_width_range(base.clone(), k, &n, 1),
             ));
         }
         resources = resources.unchecked_with_fact(ResourceFact::own_memory(owned.clone()));
@@ -828,49 +819,41 @@ fn symbolic_write_permission_does_not_search_views() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.8s in the parallel gate"]
 fn symbolic_partition_read_start_is_indexed_without_searching_other_ranges() {
+    use crate::kernel::test_terms as t;
     let base = Address::symbolic(Variable(899_000));
-    let i = OldMachineTerm::var(Variable(899_001));
-    let split = OldMachineTerm::var(Variable(899_002));
-    let end = OldMachineTerm::var(Variable(899_003));
+    let i = t::int32_variable(899_001);
+    let split = t::int32_variable(899_002);
+    let end = t::int32_variable(899_003);
     let empty = PureFactContext::new();
     let facts = empty
         .clone()
         .assume_condition_field(
-            StoredConditionTerm::signed_less_equal(0u32.into(), i.clone()),
+            t::root_condition::signed_less_equal(t::int32_literal(0), i.clone()),
             true,
         )
         .assume_condition_field(
-            StoredConditionTerm::signed_less_than(i.clone(), split.clone()),
+            t::root_condition::signed_less_than(i.clone(), split.clone()),
             true,
         );
-    let query = base.offset_by_elements(crate::kernel::MachineOperandView::Old(&i), 1);
+    let query = base.offset_by_elements(t::view(&i), 1);
     let mut samples = Vec::new();
     for size in [16u32, 64, 256, 1024] {
         let mut resources = ResourceContext::new_with_equalities(&empty)
-            .unchecked_with_fact(ResourceFact::view_memory(
-                MemoryRange::new_with_element_width(
-                    base.clone(),
-                    crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(0)),
-                    crate::kernel::MachineOperandView::Old(&split),
-                    1,
-                ),
-            ))
-            .unchecked_with_fact(ResourceFact::view_memory(
-                MemoryRange::new_with_element_width(
-                    base.clone(),
-                    crate::kernel::MachineOperandView::Old(&split),
-                    crate::kernel::MachineOperandView::Old(&end),
-                    1,
-                ),
-            ));
+            .unchecked_with_fact(ResourceFact::view_memory(t::int32_width_range(
+                base.clone(),
+                0,
+                &split,
+                1,
+            )))
+            .unchecked_with_fact(ResourceFact::view_memory(t::int32_width_range(
+                base.clone(),
+                &split,
+                &end,
+                1,
+            )));
         for k in 1..=size {
             resources = resources.unchecked_with_fact(ResourceFact::view_memory(
-                MemoryRange::new_with_element_width(
-                    base.clone(),
-                    crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(k)),
-                    crate::kernel::MachineOperandView::Old(&end),
-                    1,
-                ),
+                t::int32_width_range(base.clone(), k, &end, 1),
             ));
         }
         let (((), work), map_work) = crate::persistent::measure_persistent_work(|| {
@@ -1071,69 +1054,64 @@ fn direct_memory_support_does_not_enumerate_overlapping_views() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.5s in the parallel gate"]
 fn symbolic_fragment_support_follows_indexed_endpoint_successors() {
+    use crate::kernel::test_terms as t;
     let p = Address::symbolic(Variable(977_000));
-    let i = OldMachineTerm::var(Variable(977_001));
-    let n = OldMachineTerm::var(Variable(977_002));
-    let middle = OldMachineTerm::var(Variable(977_003));
-    let next = OldMachineTerm::add(i.clone(), 1u32.into());
+    let i = t::int32_variable(977_001);
+    let n = t::int32_variable(977_002);
+    let middle = t::int32_variable(977_003);
+    let next = t::int32_sum(i.clone(), t::int32_literal(1));
     let facts = PureFactContext::new()
         .assume_condition_field(
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            t::root_condition::written_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                [
-                    crate::kernel::MachineOperandView::Old(&n),
-                    crate::kernel::MachineOperandView::Old(&4u32.into()),
-                ],
+                [&n, &t::int32_literal(4)],
             ),
             true,
         )
         .assume_condition_field(
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            t::root_condition::written_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                [
-                    crate::kernel::MachineOperandView::Old(&i),
-                    crate::kernel::MachineOperandView::Old(&middle),
-                ],
+                [&i, &middle],
             ),
             true,
         )
         .assume_condition_field(
-            StoredConditionTerm::signed_greater_equal(i.clone(), 0u32.into()),
+            t::root_condition::signed_greater_equal(i.clone(), t::int32_literal(0)),
             true,
         )
         .assume_condition_field(
-            StoredConditionTerm::signed_less_than(i.clone(), n.clone()),
+            t::root_condition::signed_less_than(i.clone(), n.clone()),
             true,
         );
-    let own = |start, end| {
-        ResourceFact::own_memory(MemoryRange::new(
-            p.clone(),
-            crate::kernel::MachineOperandView::Old(&start),
-            crate::kernel::MachineOperandView::Old(&end),
-        ))
-    };
-    let required = own(0u32.into(), n.clone());
+    let own = |start, end| ResourceFact::own_memory(t::int32_width_range(p.clone(), start, end, 4));
+    let required = own(t::int32_literal(0), n.clone());
     let mut samples = Vec::new();
     for size in [16u32, 64, 256, 1024] {
         let mut resources = ResourceContext::new_with_equalities(&facts)
-            .unchecked_with_fact(own(0u32.into(), i.clone()))
+            .unchecked_with_fact(own(t::int32_literal(0), i.clone()))
             .unchecked_with_fact(own(next.clone(), n.clone()))
             .unchecked_with_fact(own(middle.clone(), next.clone()))
-            .unchecked_with_fact(ResourceFact::view_memory(MemoryRange::new(
+            .unchecked_with_fact(ResourceFact::view_memory(t::int32_width_range(
                 p.clone(),
-                crate::kernel::MachineOperandView::Old(&middle),
-                crate::kernel::MachineOperandView::Old(&next),
+                &middle,
+                &next,
+                4,
             )));
         for k in 0..size {
-            resources =
-                resources.unchecked_with_fact(own((100 + 4 * k).into(), (102 + 4 * k).into()));
+            resources = resources.unchecked_with_fact(own(
+                t::int32_literal(100 + 4 * k),
+                t::int32_literal(102 + 4 * k),
+            ));
         }
         let (((), work), map_work) = crate::persistent::measure_persistent_work(|| {
             crate::instrumentation::measure_deterministic_work(|| {
                 assert!(resources.satisfies_fact(&required, &facts));
-                assert!(resources.satisfies_fact(&own(0u32.into(), 4u32.into()), &facts));
+                assert!(
+                    resources
+                        .satisfies_fact(&own(t::int32_literal(0), t::int32_literal(4)), &facts)
+                );
                 assert!(
                     resources
                         .clone()
@@ -1166,51 +1144,48 @@ fn symbolic_fragment_support_follows_indexed_endpoint_successors() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.9s in the parallel gate"]
 fn ordered_symbolic_subrange_selects_its_retained_residual_without_scanning() {
+    use crate::kernel::test_terms as t;
     let p = Address::symbolic(Variable(978_000));
-    let i = OldMachineTerm::var(Variable(978_001));
-    let j = OldMachineTerm::var(Variable(978_002));
-    let n = OldMachineTerm::var(Variable(978_003));
-    let next_i = OldMachineTerm::add(i.clone(), 1u32.into());
-    let next_j = OldMachineTerm::add(j.clone(), 1u32.into());
+    let i = t::int32_variable(978_001);
+    let j = t::int32_variable(978_002);
+    let n = t::int32_variable(978_003);
+    let next_i = t::int32_sum(i.clone(), t::int32_literal(1));
+    let next_j = t::int32_sum(j.clone(), t::int32_literal(1));
     let facts = PureFactContext::new()
         .assume_condition_field(
-            StoredConditionTerm::signed_greater_equal(i.clone(), 0u32.into()),
+            t::root_condition::signed_greater_equal(i.clone(), t::int32_literal(0)),
             true,
         )
         .assume_condition_field(
-            StoredConditionTerm::signed_greater_equal(j.clone(), 0u32.into()),
+            t::root_condition::signed_greater_equal(j.clone(), t::int32_literal(0)),
             true,
         )
         .assume_condition_field(
-            StoredConditionTerm::signed_less_than(i.clone(), j.clone()),
+            t::root_condition::signed_less_than(i.clone(), j.clone()),
             true,
         )
         .assume_condition_field(
-            StoredConditionTerm::signed_less_than(j.clone(), n.clone()),
+            t::root_condition::signed_less_than(j.clone(), n.clone()),
             true,
         );
-    let own = |start, end| {
-        ResourceFact::own_memory(MemoryRange::new(
-            p.clone(),
-            crate::kernel::MachineOperandView::Old(&start),
-            crate::kernel::MachineOperandView::Old(&end),
-        ))
-    };
+    let own = |start, end| ResourceFact::own_memory(t::int32_width_range(p.clone(), start, end, 4));
     let tail = own(next_i, n);
     let required = own(j.clone(), next_j);
-    let shifted = ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
-        p.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(&j)),
+    let shifted = ResourceFact::own_memory(t::int32_literal_range(
+        p.offset_by_int32_elements(t::view(&j)),
         0,
         1,
     ));
     let mut samples = Vec::new();
     for size in [16u32, 64, 256, 1024] {
         let mut resources = ResourceContext::new_with_equalities(&facts)
-            .unchecked_with_fact(own(0u32.into(), i.clone()))
+            .unchecked_with_fact(own(t::int32_literal(0), i.clone()))
             .unchecked_with_fact(tail.clone());
         for k in 0..size {
-            resources =
-                resources.unchecked_with_fact(own((100 + 4 * k).into(), (102 + 4 * k).into()));
+            resources = resources.unchecked_with_fact(own(
+                t::int32_literal(100 + 4 * k),
+                t::int32_literal(102 + 4 * k),
+            ));
         }
         let (((), work), map_work) = crate::persistent::measure_persistent_work(|| {
             crate::instrumentation::measure_deterministic_work(|| {
@@ -1418,6 +1393,7 @@ fn composition_provenance_admission_follows_sibling_deltas_not_the_shared_frame(
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.8s in the parallel gate"]
 fn captured_interior_pointer_reads_keep_owned_bounds_and_opaque_base_identity() {
+    use crate::kernel::test_terms as t;
     let _session = crate::kernel::VerificationSession::enter();
     let memory = SymbolicMemory::new();
     let empty = PureFactContext::new();
@@ -1438,30 +1414,26 @@ fn captured_interior_pointer_reads_keep_owned_bounds_and_opaque_base_identity() 
     let base = read(972_100);
     let unrelated = read(972_101);
     let captured = Address::symbolic(Variable(972_102));
-    let i = OldMachineTerm::var(Variable(972_103));
-    let n = OldMachineTerm::var(Variable(972_104));
+    let i = t::int32_variable(972_103);
+    let n = t::int32_variable(972_104);
     let bounds = empty
         .clone()
         .assume_condition_field(
-            StoredConditionTerm::signed_less_equal(0u32.into(), i.clone()),
+            t::root_condition::signed_less_equal(t::int32_literal(0), i.clone()),
             true,
         )
         .assume_condition_field(
-            StoredConditionTerm::signed_less_than(i.clone(), n.clone()),
+            t::root_condition::signed_less_than(i.clone(), n.clone()),
             true,
         );
     let relation = StoredConditionTerm::address_equal(
         &captured.clone(),
-        &base.offset_by_elements(crate::kernel::MachineOperandView::Old(&i), 4),
+        &base.offset_by_elements(t::view(&i), 4),
     );
     let facts = bounds
         .clone()
         .assume_condition_field(relation.clone(), true);
-    let range = MemoryRange::new(
-        base.clone(),
-        crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(0)),
-        crate::kernel::MachineOperandView::Old(&n),
-    );
+    let range = t::int32_width_range(base.clone(), 0, &n, 4);
     let owner = ResourceFact::own_memory(range.clone());
     let resources = ResourceContext::new_with_equalities(&empty).unchecked_with_fact(owner.clone());
     resources.synchronize_memory_equalities(&empty);
@@ -1492,7 +1464,7 @@ fn captured_interior_pointer_reads_keep_owned_bounds_and_opaque_base_identity() 
     let end_only = bounds.clone().assume_condition_field(
         StoredConditionTerm::address_equal(
             &captured.clone(),
-            &base.offset_by_elements(crate::kernel::MachineOperandView::Old(&n), 4),
+            &base.offset_by_elements(t::view(&n), 4),
         ),
         true,
     );
@@ -1514,9 +1486,8 @@ fn captured_interior_pointer_reads_keep_owned_bounds_and_opaque_base_identity() 
             let q = Address::symbolic(Variable(980_001 + k * 2));
             context = context
                 .assume_condition_field(StoredConditionTerm::address_equal(&p.clone(), &q), true);
-            frame = frame.unchecked_with_fact(ResourceFact::own_memory(
-                crate::kernel::test_terms::int32_literal_range(p, 0, 1),
-            ));
+            frame = frame
+                .unchecked_with_fact(ResourceFact::own_memory(t::int32_literal_range(p, 0, 1)));
         }
         frame.synchronize_memory_equalities(&context);
         let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -1539,34 +1510,31 @@ fn captured_interior_pointer_reads_keep_owned_bounds_and_opaque_base_identity() 
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.9s in the parallel gate"]
 fn captured_interior_address_selects_its_base_beside_same_block_owners() {
+    use crate::kernel::test_terms as t;
     let _session = crate::kernel::VerificationSession::enter();
     let base = Address::new(
         AddressBase::ExternalArgument,
         AddressOffset::variable(Variable(973_100)),
     );
     let captured = Address::symbolic(Variable(973_101));
-    let i = OldMachineTerm::var(Variable(973_102));
-    let n = OldMachineTerm::var(Variable(973_103));
+    let i = t::int32_variable(973_102);
+    let n = t::int32_variable(973_103);
     let empty = PureFactContext::new();
     let facts = empty
         .clone()
         .assume_condition_field(
             StoredConditionTerm::address_equal(
                 &captured.clone(),
-                &base.offset_by_elements(crate::kernel::MachineOperandView::Old(&i), 4),
+                &base.offset_by_elements(t::view(&i), 4),
             ),
             true,
         )
         .assume_condition_field(
-            StoredConditionTerm::signed_less_equal(0u32.into(), i.clone()),
+            t::root_condition::signed_less_equal(t::int32_literal(0), i.clone()),
             true,
         )
-        .assume_condition_field(StoredConditionTerm::signed_less_than(i, n.clone()), true);
-    let range = MemoryRange::new(
-        base,
-        crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(0)),
-        crate::kernel::MachineOperandView::Old(&n),
-    );
+        .assume_condition_field(t::root_condition::signed_less_than(i, n.clone()), true);
+    let range = t::int32_width_range(base, 0, &n, 4);
     let mut samples = Vec::new();
     for size in [16u64, 64, 256, 1024] {
         let mut frame = ResourceContext::new_with_equalities(&empty)
@@ -1576,9 +1544,9 @@ fn captured_interior_address_selects_its_base_beside_same_block_owners() {
                 AddressBase::ExternalArgument,
                 AddressOffset::variable(Variable(974_000 + k)),
             );
-            frame = frame.unchecked_with_fact(ResourceFact::own_memory(
-                crate::kernel::test_terms::int32_width_range(field, 0, 1, 8),
-            ));
+            frame = frame.unchecked_with_fact(ResourceFact::own_memory(t::int32_width_range(
+                field, 0, 1, 8,
+            )));
         }
         frame.synchronize_memory_equalities(&facts);
         let sibling = frame.clone();
@@ -1777,6 +1745,7 @@ fn opening_checkpoints_scale_with_selected_exchanges() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.0s in the parallel gate"]
 fn query_read_definition_merges_scale_with_changed_suppliers() {
+    use crate::kernel::test_terms as t;
     fn work(count: u32, unrelated_count: u32, register_query: bool) -> usize {
         let _session = crate::kernel::VerificationSession::enter();
         let name = |point: &ProgramPoint, address: &Address| {
@@ -1810,16 +1779,11 @@ fn query_read_definition_merges_scale_with_changed_suppliers() {
             facts.register_pointer_read_at(&read, &later_point, &cell);
             assert_ne!(named, read, "the read-definition merge must be nontrivial");
             let own = |base, start, end| {
-                ResourceFact::own_memory(MemoryRange::new_with_element_width(
-                    base,
-                    crate::kernel::MachineOperandView::Old(&start),
-                    crate::kernel::MachineOperandView::Old(&end),
-                    8,
-                ))
+                ResourceFact::own_memory(t::int32_width_range(base, start, end, 8))
             };
-            let left = own(read.clone(), 0u32.into(), 1u32.into());
-            let right = own(named.clone(), 1u32.into(), 2u32.into());
-            let extra = own(read.clone(), 2u32.into(), 3u32.into());
+            let left = own(read.clone(), t::int32_literal(0), t::int32_literal(1));
+            let right = own(named.clone(), t::int32_literal(1), t::int32_literal(2));
+            let extra = own(read.clone(), t::int32_literal(2), t::int32_literal(3));
             resources = resources
                 .unchecked_with_fact(left.clone())
                 .unchecked_with_fact(right.clone())
