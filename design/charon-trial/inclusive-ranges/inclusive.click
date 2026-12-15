@@ -19,6 +19,7 @@ fn count_through(n: u32) -> u32 {
             have iter.start() <= n;
             have total <= 4294967294u32;
             if at(iteration, iter.start()) < n {
+                finish();
                 step_until(loop.back_edge);
                 have to_integer(total) == to_integer(at(iteration, total)) + 1;
                 have to_integer(iter.start()) == to_integer(at(iteration, iter.start())) + 1;
@@ -33,6 +34,7 @@ fn count_through(n: u32) -> u32 {
                     }
                 }
             } else {
+                finish();
                 have iter.start() == n;
                 step_until(loop.back_edge);
                 have iter.is_empty();
@@ -70,6 +72,7 @@ fn every_byte() -> u32 {
             have iter.is_empty() == false;
             have total == (iter.start() as u32);
             if at(iteration, iter.start()) < 255u8 {
+                finish();
                 step_until(loop.back_edge);
                 have iter.is_empty() == false;
                 have to_integer(total) == to_integer(at(iteration, total)) + 1;
@@ -82,6 +85,7 @@ fn every_byte() -> u32 {
                     }
                 }
             } else {
+                finish();
                 have iter.start() == 255u8;
                 step_until(loop.back_edge);
                 have iter.is_empty();

@@ -13107,19 +13107,11 @@ impl Parser {
                 self.expect(Token::LParen)?;
                 let target = self.parse_grouped_argument(Self::parse_apply_target)?;
                 self.expect(Token::RParen)?;
-                if let ProofTactic::ApplyFact(_) = target {
-                    if self.peek_ident() == Some("using") {
-                        return Err(self.error(
-                            "implication application takes no `using` list; write `apply(fact)`",
-                        ));
-                    }
-                    self.skip_redundant_semicolon();
-                    return Ok(target);
-                }
                 if self.peek_ident() == Some("using") {
-                    return Err(self.error(
-                        "application takes no `using` list; write `apply(name(args))`",
-                    ));
+                    return Err(self.error(match target {
+                        ProofTactic::ApplyFact(_) => "implication application takes no `using` list; write `apply(fact)`",
+                        _ => "application takes no `using` list; write `apply(name(args))`",
+                    }));
                 }
                 target
             }
