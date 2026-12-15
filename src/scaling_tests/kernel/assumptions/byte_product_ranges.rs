@@ -1,5 +1,5 @@
-fn byte_product_variable(id: u64) -> OldMachineTerm {
-    OldMachineTerm::var(Variable(id))
+fn byte_product_variable(id: u64) -> crate::kernel::KernelTerm {
+    crate::kernel::test_terms::int32_variable(id)
 }
 
 /// `defined(x * K)` as its range conjunction: the fact the pointer offset
@@ -10,9 +10,9 @@ fn defined_byte_product(id: u64, stride: u32) -> Proposition {
         crate::kernel::machine_integer::Operation::Multiply,
         [
             &byte_product_variable(id),
-            &OldMachineTerm::constant(stride),
+            &crate::kernel::test_terms::int32_literal(stride),
         ]
-        .map(MachineOperandView::Old),
+        .map(MachineOperandView::Shared),
     )
     .expect("int32 product");
     let [upper, lower] = query.bounds();
@@ -20,8 +20,11 @@ fn defined_byte_product(id: u64, stride: u32) -> Proposition {
 }
 
 fn byte_product_offset(id: u64, stride: u32) -> crate::kernel::AddressOffset {
-    crate::kernel::AddressOffset::scale_int32(
-        OldMachineTerm::multiply(byte_product_variable(id), OldMachineTerm::constant(stride)),
+    crate::kernel::test_terms::scale_int32_root(
+        crate::kernel::test_terms::int32_product(
+            byte_product_variable(id),
+            crate::kernel::test_terms::int32_literal(stride),
+        ),
         1,
     )
 }
@@ -43,9 +46,9 @@ fn an_assumed_byte_product_range_joins_its_offsets_without_reading_other_facts()
                     crate::kernel::machine_integer::Operation::Add,
                     [
                         &byte_product_variable(870_000 + index),
-                        &OldMachineTerm::constant(1),
+                        &crate::kernel::test_terms::int32_literal(1),
                     ]
-                    .map(MachineOperandView::Old),
+                    .map(MachineOperandView::Shared),
                 )
                 .expect("int32 sum");
             let [upper, lower] = sum.bounds();
@@ -53,7 +56,7 @@ fn an_assumed_byte_product_range_joins_its_offsets_without_reading_other_facts()
                 context.assume_proposition(Proposition::And(Box::new(upper), Box::new(lower)));
         }
         let bytes = byte_product_offset(1, 4);
-        let elements = crate::kernel::AddressOffset::scale_int32(byte_product_variable(1), 4);
+        let elements = crate::kernel::test_terms::scale_int32_root(byte_product_variable(1), 4);
         let Proposition::And(upper, _) = defined_byte_product(1, 4) else {
             unreachable!()
         };

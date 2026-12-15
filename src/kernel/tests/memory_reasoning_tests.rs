@@ -5423,8 +5423,8 @@ fn symbolic_run_load_selection_checks_aliases_holes_and_width() {
             Some(int32_value(9))
         );
         let wide_index = int32_var(Variable(601_103));
-        let wide_read = base.with_offset(AddressOffset::scale_int64(
-            old_word(&wide_index.clone()),
+        let wide_read = base.with_offset(crate::kernel::test_terms::scale_int64_root(
+            wide_index.clone(),
             4,
             true,
         ));
@@ -5440,8 +5440,8 @@ fn symbolic_run_load_selection_checks_aliases_holes_and_width() {
             ),
             Some(int32_value(9))
         );
-        let signed_read = base.with_offset(AddressOffset::scale_int64(
-            old_word(&wide_index.clone()),
+        let signed_read = base.with_offset(crate::kernel::test_terms::scale_int64_root(
+            wide_index.clone(),
             4,
             false,
         ));

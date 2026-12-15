@@ -1262,22 +1262,19 @@ arithmetic that is modular by definition. A key that *is* ordered — the
 pairwise scan — is an ordering question wearing a key's clothes, and takes the
 signed reading.
 
-A **byte offset** is mathematical. `AddressOffset` adds exactly, and
-`AddressOffset::scale_int32` sign-extends its index before multiplying by
-the element width, so a pointer's displacement from its block is an `i64` that
-never wraps. An **element index** is modular. `OldMachineTerm` is a 32-bit
-machine value, so `OldMachineTerm::add` and `OldMachineTerm::subtract` wrap:
-`i + 1` is the successor of `i` only while that add does not carry out, and at
-`i == i32::MAX` it is `i32::MIN`.
+A **byte offset** is mathematical. `AddressOffset` adds exactly.
+`scaled_index_offset` sign-extends a signed 32-bit index before multiplying
+by the element width, so a pointer's displacement from its block is an
+`i64` that never wraps. A **32-bit element index** is modular. At
+`i == i32::MAX`, wrapping addition gives `i + 1 == i32::MIN`.
 
-The two meet in `element_index_from_offset`, which divides a byte offset by an
-element width and folds the pieces with the *modular* add. What it returns is
-therefore the element delta only **modulo `2^32`**, and the same is true of
-`Address::element_index_from_base_with_width` and of every endpoint a rule
-builds with `OldMachineTerm::add(base_index, range.start())`. So is
-`affine_bitvector_difference_constant`, which walks two index terms as affine
-forms in `i64`: the constant it returns is the true difference modulo `2^32`,
-no more.
+`shared_element_index_from_offset` divides a byte offset by an element
+width and combines the pieces with modular addition. The resulting
+element delta is exact only **modulo `2^32`**. The same limit applies to
+`Address::shared_element_index_from_base_with_width` and to a range endpoint
+built by adding two machine indices. The constant returned by
+`affine_bitvector_difference_constant_views` is also a residue, even though
+the affine calculation uses `i64`.
 
 A residue is enough for a **disequality** — nonzero modulo `2^32` is nonzero —
 and enough for an **exclusion**: an index whose residue from a range's start

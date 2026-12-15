@@ -136,13 +136,13 @@ mod tests {
     }
     #[test]
     fn only_true_full_pointer_equalities_supply_numeric_index_equalities() {
-        let a = OldMachineTerm::var(Variable(809_998));
-        let b = OldMachineTerm::var(Variable(809_999));
+        let a = crate::kernel::test_terms::int32_var(Variable(809_998));
+        let b = crate::kernel::test_terms::int32_var(Variable(809_999));
         let pointer = |index| {
             Pointer::new(
                 Address::new(
                     AddressBase::ExternalArgument,
-                    AddressOffset::scale_int32(index, 4),
+                    crate::kernel::test_terms::scale_int32_root(index, 4),
                 ),
                 ProgramType::Int32Pointer,
             )
@@ -151,13 +151,13 @@ mod tests {
             StoredConditionTerm::written_pointer_equal(&pointer(a.clone()), &pointer(b.clone()));
         let context = PureFactContext::new().assume_condition(equality.clone(), true);
         assert!(context.int32_values_known_equal_views(
-            crate::kernel::MachineOperandView::Old(&a),
-            crate::kernel::MachineOperandView::Old(&b)
+            crate::kernel::MachineOperandView::Shared(&a),
+            crate::kernel::MachineOperandView::Shared(&b)
         ));
         let unequal = PureFactContext::new().assume_condition(equality, false);
         assert!(!unequal.int32_values_known_equal_views(
-            crate::kernel::MachineOperandView::Old(&a),
-            crate::kernel::MachineOperandView::Old(&b)
+            crate::kernel::MachineOperandView::Shared(&a),
+            crate::kernel::MachineOperandView::Shared(&b)
         ));
     }
 

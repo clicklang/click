@@ -11,16 +11,18 @@ fn wide_borrow_alignment_retains_both_index_widths_without_alias_scans() {
         let mut graph = EqualityGraph::default();
         let bytes = Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(index(999_200), 1),
+            crate::kernel::test_terms::scale_int32_root(index(999_200), 1),
         );
         let base = Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(index(999_201), 1),
+            crate::kernel::test_terms::scale_int32_root(index(999_201), 1),
         );
-        let computed =
-            base.offset_by_elements(crate::kernel::MachineOperandView::Old(&index(999_202)), 1);
+        let computed = base.offset_by_elements(
+            crate::kernel::MachineOperandView::Shared(&index(999_202)),
+            1,
+        );
         let wide = bytes.offset_by_typed_elements(
-            crate::kernel::MachineOperandView::Old(&index(999_203)),
+            crate::kernel::MachineOperandView::Shared(&index(999_203)),
             1,
             true,
             true,
@@ -75,7 +77,7 @@ fn repeated_address_queries_reuse_registered_addresses() {
             (0..size).fold(AddressOffset::constant(0), |sum, item| {
                 AddressOffset::raw_add(
                     sum,
-                    AddressOffset::scaled_int32_node(index(first + item), 4),
+                    crate::kernel::test_terms::scaled_int32_root(index(first + item), 4),
                 )
             })
         };
@@ -207,7 +209,7 @@ fn equal_base_offset_queries_ignore_unrelated_class_members() {
 
 #[test]
 fn pointer_transitivity_recovers_same_block_offsets() {
-    let offset = |id| AddressOffset::scaled_int32_node(index(id), 4);
+    let offset = |id| crate::kernel::test_terms::scaled_int32_root(index(id), 4);
     for reverse in [false, true] {
         let mut samples = Vec::new();
         for size in [8u64, 32, 128, 512] {
@@ -336,10 +338,16 @@ fn same_block_pointer_queries_scale_with_registered_offset_classes() {
         for id in 0..size {
             graph.add_int32_equality(&index(id), &index(id + 1));
         }
-        let first = at_offset(base.clone(), AddressOffset::scale_int32(index(0), 4));
+        let first = at_offset(
+            base.clone(),
+            crate::kernel::test_terms::scale_int32_root(index(0), 4),
+        );
         let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
             for id in 1..=size {
-                let other = at_offset(base.clone(), AddressOffset::scale_int32(index(id), 4));
+                let other = at_offset(
+                    base.clone(),
+                    crate::kernel::test_terms::scale_int32_root(index(id), 4),
+                );
                 assert!(graph.are_equal(&first, &other));
             }
         });

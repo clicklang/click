@@ -221,8 +221,8 @@ mod tests {
     fn symbolic(variable: u64) -> Address {
         Address::new(
             AddressBase::Heap(7),
-            AddressOffset::scale_int32(
-                super::super::OldMachineTerm::var(super::super::Variable(variable)),
+            crate::kernel::test_terms::scale_int32_root(
+                crate::kernel::test_terms::int32_var(super::super::Variable(variable)),
                 4,
             ),
         )

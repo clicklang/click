@@ -585,17 +585,24 @@ fn nested_read_address_import_is_linear_beside_unrelated_memory() {
         }
         let memory = intern_memory(memory);
         for depth in [16, 64, 256] {
-            let mut raw = OldMachineTerm::constant(0);
-            for _ in 0..depth {
-                raw = OldMachineTerm::read_named(
+            let address = |index| {
+                Address::new(
+                    AddressBase::Symbolic(Variable(996999)),
+                    crate::kernel::test_terms::scaled_int32_root(index, 4),
+                )
+            };
+            let mut index = crate::kernel::test_terms::int32_literal(0);
+            for _ in 1..depth {
+                index = crate::kernel::test_terms::int32_read(
                     ProgramPoint::at(&memory),
-                    Box::new(Address::new(
-                        AddressBase::Symbolic(Variable(996999)),
-                        AddressOffset::scaled_int32_node(raw, 4),
-                    )),
-                    LoadKind::Int32,
+                    address(index),
                 );
             }
+            let raw = OldMachineTerm::read_named(
+                ProgramPoint::at(&memory),
+                address(index),
+                LoadKind::Int32,
+            );
             let (term, work) = crate::instrumentation::measure_deterministic_work(|| {
                 KernelTermImport::default().machine(MachineIntegerType::Int32, &raw)
             });

@@ -3680,9 +3680,18 @@ mod protocol_value_tests {
     #[test]
     fn retained_contract_offset_preserves_written_identity_after_input_drops() {
         let _session = crate::kernel::VerificationSession::enter();
-        let first = AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(998981)), 4);
-        let second =
-            AddressOffset::scaled_int64_node(OldMachineTerm::var(Variable(998982)), 8, true);
+        let first = crate::kernel::test_terms::scaled_int32_root(
+            crate::kernel::test_terms::int32_var(Variable(998981)),
+            4,
+        );
+        let second = crate::kernel::test_terms::scaled_int64_root(
+            crate::kernel::test_terms::machine_variable(
+                crate::kernel::MachineIntegerType::Int64,
+                Variable(998982),
+            ),
+            8,
+            true,
+        );
         let input = AddressOffset::raw_add(first, second);
         let expected_debug = format!("{input:?}");
         let stored = StoredPointerOffset::from(input);

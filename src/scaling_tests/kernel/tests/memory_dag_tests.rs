@@ -715,7 +715,8 @@ fn preliminary_byte_gap_uses_only_stated_endpoint_order() {
     let _session = crate::kernel::VerificationSession::enter();
     let memory = crate::kernel::intern_memory_ref(&SymbolicMemory::new());
     let index = |slot: i64| {
-        OldMachineTerm::read_named(
+        crate::kernel::test_terms::read_root(
+            crate::kernel::MachineIntegerType::Int32,
             ProgramPoint::at(&memory),
             Box::new(Address::new(
                 "byte-gap-index".into(),
@@ -727,15 +728,18 @@ fn preliminary_byte_gap_uses_only_stated_endpoint_order() {
     let middle = index(2);
     let left_index = index(0);
     let right_index = index(1);
-    let at = |index: &OldMachineTerm| {
+    let at = |index: &crate::kernel::KernelTerm| {
         Address::new(
             "byte-gap-data".into(),
-            AddressOffset::scale_int32(index.clone(), 4),
+            crate::kernel::test_terms::scale_int32_root(index.clone(), 4),
         )
     };
     let left = at(&left_index);
     let right = at(&right_index);
-    let order = StoredConditionTerm::signed_less_than(left_index.clone(), right_index.clone());
+    let order = crate::kernel::test_terms::root_condition::signed_less_than(
+        left_index.clone(),
+        right_index.clone(),
+    );
     let mut baseline_work = None;
     for size in [0u64, 16, 64, 256] {
         let mut context = PureFactContext::new();
@@ -751,11 +755,17 @@ fn preliminary_byte_gap_uses_only_stated_endpoint_order() {
         let ordered = context.clone().assume_condition_field(order.clone(), true);
         let reversed = context.clone().assume_condition_field(order.clone(), false);
         let first_edge = Proposition::condition_is(
-            StoredConditionTerm::signed_less_than(left_index.clone(), middle.clone()),
+            crate::kernel::test_terms::root_condition::signed_less_than(
+                left_index.clone(),
+                middle.clone(),
+            ),
             true,
         );
         let second_edge = Proposition::condition_is(
-            StoredConditionTerm::signed_less_equal(middle.clone(), right_index.clone()),
+            crate::kernel::test_terms::root_condition::signed_less_equal(
+                middle.clone(),
+                right_index.clone(),
+            ),
             true,
         );
         let chained = context

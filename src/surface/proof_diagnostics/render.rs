@@ -4446,10 +4446,14 @@ mod tests {
 
     #[test]
     fn retained_contract_offset_diagnostic_preserves_shape_and_width() {
-        use crate::kernel::{AddressOffset, OldMachineTerm, Term};
+        use crate::kernel::{AddressOffset, Term};
         let _session = crate::kernel::VerificationSession::enter();
         let offset = AddressOffset::raw_add(
-            AddressOffset::scaled_int64_node(OldMachineTerm::uint64_constant(3), 8, true),
+            crate::kernel::test_terms::scaled_int64_root(
+                crate::kernel::test_terms::uint64_literal(3),
+                8,
+                true,
+            ),
             AddressOffset::constant(-2),
         );
         let offset = crate::kernel::StoredPointerOffset::from(offset);
@@ -5042,7 +5046,6 @@ mod tests {
 #[cfg(test)]
 mod wide_range_reader_tests {
     use super::*;
-    use crate::kernel::MemoryRange;
     // Even fallback rendering may receive native memory resources.
     #[test]
     fn wide_resource_diagnostics_keep_the_high_bits_of_bounds() {

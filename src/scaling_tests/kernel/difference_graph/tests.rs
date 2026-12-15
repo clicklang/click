@@ -95,13 +95,23 @@ fn unsigned_work_is_flat_beside_values_bounded_by_its_hub() {
         assert_eq!(answer, Some(true));
         let (answer, selected_slot) = graph_work(|| {
             let mut selected = graph.clone();
-            let offset = AddressOffset::scaled_int64_node(
-                OldMachineTerm::uint64_from_32(OldMachineTerm::written_binary(
-                    crate::kernel::MachineIntegerType::UInt32,
-                    crate::kernel::MachineBinaryOp::BitwiseAnd,
-                    unbounded_divisor.clone(),
-                    OldMachineTerm::uint32_constant(1),
-                )),
+            use crate::kernel::{
+                MachineIntegerType::{UInt32, UInt64},
+                test_terms as t,
+            };
+            let masked = t::binary(
+                UInt32,
+                crate::kernel::MachineBinaryOp::BitwiseAnd,
+                t::machine_variable(UInt32, crate::kernel::Variable(91_002)),
+                t::uint32_literal(1),
+            );
+            let offset = t::scaled_int64_root(
+                t::machine_cast_spelled(
+                    crate::kernel::MachineCastSpelling::UInt64From32,
+                    UInt32,
+                    UInt64,
+                    masked,
+                ),
                 8,
                 true,
             );

@@ -2238,11 +2238,11 @@ mod tests {
         let memory: SharedMemory = SymbolicMemory::new().into();
         let pointer = Address::new(
             AddressBase::Symbolic(Variable(101)),
-            AddressOffset::scaled_int32_node(
-                OldMachineTerm::IntegerToMachine {
-                    value: IntegerTerm::var(Variable(0)).into(),
-                    destination: MachineIntegerType::Int32,
-                },
+            crate::kernel::test_terms::scaled_int32_root(
+                crate::kernel::test_terms::integer_to_machine(
+                    crate::kernel::MachineIntegerType::Int32,
+                    IntegerTerm::var(Variable(0)),
+                ),
                 4,
             ),
         );

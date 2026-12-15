@@ -36,6 +36,7 @@ Metric: `git grep -c OldMachineTerm <revision> -- src`, summed.
 | 2026-12-14, #7081 (`eecbacfce7`) | 6,766 | 432 |
 | 2026-12-14, #7093 (`5d7d84e75a`) | 6,586 | 430 |
 | 2026-12-14, #7095 (`0c83f27b3c`) | 6,545 | 429 |
+| 2026-12-14, #7102 (`dbe375c159`) | 6,287 | 425 |
 
 Other counters on `3a8b47f934`: 313 `TODO(M5-delete)` markers;
 `collect_bitvector_carriers` 36 references; `TermRewrite::bits` at
@@ -381,9 +382,13 @@ rootless inputs. Keep it until stored program values always carry roots.
 
 ### Machine integers and stored values
 
-- Not started: `SharedMachineIntegerTerm::intern(ty, Old)` / `index`
-  (`integer.rs`, coordinate with index roots); `SharedIntegerRangeEndpoint::intern(Old)`;
-  `value_from_term` (`machine_integer.rs` ~647); `OldMachineTerm::sign_cast32`;
+- Scaled offsets retain an exact shared index. The four written
+  `AddressOffset` constructors and `SharedMachineIntegerTerm::index` are
+  gone. For literal folding and widened signed indices use
+  `scaled_index_offset`. Keep an explicit scaled node when the caller
+  needs the original syntax. Integer folds use shared endpoints directly.
+- Remaining conversions include `SharedMachineIntegerTerm::intern(ty, Old)`,
+  `value_from_term`, `OldMachineTerm::sign_cast32` and
   `term_width` taking `&OldMachineTerm` (two `TODO(M5-delete)` sites in
   `equality_graph/narrow_tests.rs` wait on it).
 - `IntegerTerm::from_machine(ty, MachineOperandView)` is `view.observe(ty)`

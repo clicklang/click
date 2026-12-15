@@ -307,29 +307,6 @@ impl AddressOffset {
         }
     }
 
-    /// Preserve the written index node, including a zero scale; the smart
-    /// `scale_int32` constructor may separately fold literal displacements.
-    #[cfg(test)]
-    pub(crate) fn scaled_int32_node(value: OldMachineTerm, byte_width: i64) -> Self {
-        Self::int32_scaled(
-            SharedMachineIntegerTerm::index(MachineIntegerType::Int32, value),
-            byte_width,
-        )
-    }
-
-    #[cfg(test)]
-    pub(crate) fn scaled_int64_node(
-        value: OldMachineTerm,
-        byte_width: i64,
-        unsigned: bool,
-    ) -> Self {
-        Self::int64_scaled(
-            SharedMachineIntegerTerm::index(MachineIntegerType::Int64, value),
-            byte_width,
-            unsigned,
-        )
-    }
-
     /// Fold a retained literal at its written width and the offset's interpretation.
     pub(in crate::kernel) fn fold_retained_literal_index(
         operand: MachineOperandView<'_>,
@@ -356,67 +333,6 @@ impl AddressOffset {
         // The old path charged once to read the literal before folding.
         crate::instrumentation::record_deterministic_work(1);
         Some(Self::constant(displacement))
-    }
-
-    /// The smart scaled index, which folds a literal index into a constant
-    /// displacement.
-    #[cfg(test)]
-    pub(crate) fn scale_int32(value: OldMachineTerm, byte_width: i64) -> Self {
-        match value.as_const() {
-            Some(value) => Self::constant((value as i32 as i64) * byte_width),
-            None => Self::scaled_int32_node(value, byte_width),
-        }
-    }
-
-    /// The smart 64-bit scaled index. Like [`Self::scale_int32`], it folds a
-    /// literal index, and it recovers a widened `int32` index's exact scale.
-    #[cfg(test)]
-    pub(crate) fn scale_int64(value: OldMachineTerm, byte_width: i64, unsigned: bool) -> Self {
-        // A widened int32 index times a u32 stride fits in signed int64.
-        // Recover its exact pointer scale without interpreting a modular
-        // int32 product as an address displacement.
-        if !unsigned {
-            if let cast_term!(Int64From32, index) = &value
-                && u32::try_from(byte_width).is_ok()
-            {
-                return Self::scale_int32(index.as_ref().clone(), byte_width);
-            }
-            if let OldMachineTerm::RetainedBinary {
-                format: MachineIntegerType::Int64,
-                op: MachineBinaryOp::Multiply,
-                left,
-                right,
-            } = &value
-            {
-                for (index, stride) in [(left, right), (right, left)] {
-                    if let (
-                        cast_term!(Int64From32, index),
-                        Some((crate::kernel::MachineIntegerType::Int64, stride)),
-                    ) = (index.as_ref(), &stride.as_ref().written_literal_bits())
-                        && let Ok(stride) = u32::try_from(constant_i64(*stride))
-                        && let Some(width) = i64::from(stride).checked_mul(byte_width)
-                        && u32::try_from(width).is_ok()
-                    {
-                        return Self::scale_int32(index.as_ref().clone(), width);
-                    }
-                }
-            }
-        }
-        let constant = if unsigned {
-            value.uint64_as_const().and_then(|value| {
-                i64::try_from(value)
-                    .ok()
-                    .and_then(|value| value.checked_mul(byte_width))
-            })
-        } else {
-            value
-                .int64_as_const()
-                .and_then(|value| value.checked_mul(byte_width))
-        };
-        match constant {
-            Some(value) => Self::constant(value),
-            None => Self::scaled_int64_node(value, byte_width, unsigned),
-        }
     }
 
     /// Maps scaled index values without changing the offset expression.

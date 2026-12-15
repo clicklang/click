@@ -679,20 +679,20 @@ mod tests {
             AddressBase::ExternalArgument,
             crate::kernel::test_terms::int32_var_offset(Variable(986_420), 1),
         );
-        let index = OldMachineTerm::var(Variable(986_421));
+        let index = crate::kernel::test_terms::int32_variable(986_421);
         for (offset, expected) in [
             (AddressOffset::constant(16), "16 bytes"),
             (AddressOffset::variable(Variable(986_421)), "(d) bytes"),
             (
-                AddressOffset::scaled_int32_node(index.clone(), 4),
+                crate::kernel::test_terms::scaled_int32_root(index.clone(), 4),
                 "int32(d) * 4 bytes",
             ),
             (
-                AddressOffset::scaled_int64_node(index.clone(), 8, false),
+                crate::kernel::test_terms::scaled_int64_root(index.clone(), 8, false),
                 "int64(d) * 8 bytes",
             ),
             (
-                AddressOffset::scaled_int64_node(index, 1, true),
+                crate::kernel::test_terms::scaled_int64_root(index, 1, true),
                 "uint64(d) * 1 bytes",
             ),
         ] {

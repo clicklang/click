@@ -1699,9 +1699,9 @@ fn pointer_index_projection_looks_up_only_its_full_width_bound() {
     use crate::kernel::proof::fact_reasoning::{known_bridge_leaf, pointer_projection_source};
     use crate::kernel::{AddressOffset, StoredConditionTerm, VerificationSession};
     let _session = VerificationSession::enter();
-    let index = OldMachineTerm::var(Variable(970_020));
-    let narrow = AddressOffset::scaled_int32_node(OldMachineTerm::uint32_from_64(index.clone()), 4);
-    let wide = AddressOffset::scaled_int64_node(index.clone(), 4, true);
+    let index = crate::kernel::test_terms::uint64_var(Variable(970_020));
+    let narrow = crate::kernel::test_terms::scaled_int32_root(index.checking_low_word(), 4);
+    let wide = crate::kernel::test_terms::scaled_int64_root(index.clone(), 4, true);
     let at_parameter =
         |offset| AddressOffset::add(AddressOffset::variable(Variable(970_021)), offset);
     let compare =
@@ -1719,9 +1719,9 @@ fn pointer_index_projection_looks_up_only_its_full_width_bound() {
         let mut premises = Vec::new();
         for i in 0..size {
             premises.push(Proposition::condition_is(
-                StoredConditionTerm::uint64_less_equal(
+                crate::kernel::test_terms::root_condition::uint64_less_equal(
                     index.clone(),
-                    OldMachineTerm::uint64_constant(4_000_000_000 + i),
+                    crate::kernel::test_terms::uint64_literal(4_000_000_000 + i),
                 ),
                 true,
             ));

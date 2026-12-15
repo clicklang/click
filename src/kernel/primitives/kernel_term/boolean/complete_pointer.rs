@@ -648,8 +648,9 @@ mod tests {
         let roots = [before, after].map(|memory| {
             let pointer = Address::new(
                 AddressBase::Symbolic(Variable(999130)),
-                AddressOffset::scaled_int32_node(
-                    OldMachineTerm::read_named(
+                crate::kernel::test_terms::scaled_int32_root(
+                    crate::kernel::test_terms::read_root(
+                        crate::kernel::MachineIntegerType::Int32,
                         ProgramPoint::at(&(crate::kernel::intern_memory(memory))),
                         Box::new(crate::kernel::SymbolicMemory::global_pointer(
                             "complete-read",

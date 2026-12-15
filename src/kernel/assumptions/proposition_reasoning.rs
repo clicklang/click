@@ -4900,16 +4900,17 @@ pub(crate) fn atomic_derivation_is_memoized(
 mod guided_condition_instantiation_tests {
     use super::*;
 
-    fn variable(id: u64) -> OldMachineTerm {
-        OldMachineTerm::var(Variable(id))
+    fn variable(id: u64) -> crate::kernel::KernelTerm {
+        crate::kernel::test_terms::int32_variable(id)
     }
 
-    fn array_read(index: OldMachineTerm, kind: LoadKind) -> OldMachineTerm {
-        OldMachineTerm::read_named(
+    fn array_read(index: crate::kernel::KernelTerm, kind: LoadKind) -> crate::kernel::KernelTerm {
+        crate::kernel::test_terms::read_root(
+            crate::kernel::MachineIntegerType::Int32,
             ProgramPoint::at(&(crate::kernel::intern_memory(SymbolicMemory::new()))),
             Box::new(Address::new(
                 "quantified-cells".into(),
-                AddressOffset::scale_int32(index, 4),
+                crate::kernel::test_terms::scale_int32_root(index, 4),
             )),
             kind,
         )
@@ -4917,9 +4918,9 @@ mod guided_condition_instantiation_tests {
 
     fn body() -> Proposition {
         Proposition::condition_is(
-            StoredConditionTerm::int32_equal(
+            crate::kernel::test_terms::root_condition::int32_equal(
                 array_read(variable(998_100), LoadKind::Int32),
-                0u32.into(),
+                crate::kernel::test_terms::int32_literal(0),
             ),
             true,
         )
@@ -4929,9 +4930,9 @@ mod guided_condition_instantiation_tests {
     fn guided_condition_instantiation_keeps_matching_cell_index() {
         let _session = crate::kernel::VerificationSession::enter();
         let body = body();
-        let target = StoredConditionTerm::int32_equal(
+        let target = crate::kernel::test_terms::root_condition::int32_equal(
             array_read(variable(998_101), LoadKind::Int32),
-            0u32.into(),
+            crate::kernel::test_terms::int32_literal(0),
         );
         assert_eq!(
             PureFactContext::guided_forall_condition_candidates(
@@ -4939,14 +4940,14 @@ mod guided_condition_instantiation_tests {
                 &body,
                 target.producer_view()
             ),
-            BTreeSet::from([crate::kernel::StoredMachineTerm::from_written_word(
+            BTreeSet::from([crate::kernel::StoredMachineTerm::new(
                 crate::kernel::MachineIntegerType::Int32,
                 variable(998_101)
             )])
         );
-        let wrong_kind = StoredConditionTerm::int32_equal(
+        let wrong_kind = crate::kernel::test_terms::root_condition::int32_equal(
             array_read(variable(998_101), LoadKind::UInt8),
-            0u32.into(),
+            crate::kernel::test_terms::int32_literal(0),
         );
         assert!(
             PureFactContext::guided_forall_condition_candidates(
@@ -4975,8 +4976,16 @@ mod guided_condition_instantiation_tests {
                 } else {
                     point.clone().for_indexed_cell_read()
                 };
-                let index = OldMachineTerm::read_named(point, address.clone(), LoadKind::Int32);
-                StoredConditionTerm::int32_equal(array_read(index, LoadKind::Int32), 0u32.into())
+                let index = crate::kernel::test_terms::read_root(
+                    crate::kernel::MachineIntegerType::Int32,
+                    point,
+                    address.clone(),
+                    LoadKind::Int32,
+                );
+                crate::kernel::test_terms::root_condition::int32_equal(
+                    array_read(index, LoadKind::Int32),
+                    crate::kernel::test_terms::int32_literal(0),
+                )
             };
             let body = body();
             let first = target(exact_first);
@@ -5031,24 +5040,31 @@ mod guided_condition_instantiation_tests {
         let _session = crate::kernel::VerificationSession::enter();
         let var = Variable(998_102);
         let format = MachineIntegerType::Int32;
-        let raw = |op, operands: [&OldMachineTerm; 2]| {
-            StoredConditionTerm::written_overflow(format, op, operands.map(MachineOperandView::Old))
+        let raw = |op, operands: [&crate::kernel::KernelTerm; 2]| {
+            StoredConditionTerm::written_overflow(
+                format,
+                op,
+                operands.map(MachineOperandView::Shared),
+            )
         };
-        let one = OldMachineTerm::constant(1);
-        let eight = OldMachineTerm::constant(8);
-        let pattern = raw(OverflowOperation::Add, [&OldMachineTerm::var(var), &one]);
+        let one = crate::kernel::test_terms::int32_literal(1);
+        let eight = crate::kernel::test_terms::int32_literal(8);
+        let pattern = raw(
+            OverflowOperation::Add,
+            [&crate::kernel::test_terms::int32_var(var), &one],
+        );
         let body = Proposition::condition_is(pattern.clone(), false);
         for (target, expected) in [
             (
                 raw(OverflowOperation::Add, [&eight, &one]),
-                BTreeSet::from([crate::kernel::StoredMachineTerm::from_written_word(
+                BTreeSet::from([crate::kernel::StoredMachineTerm::new(
                     crate::kernel::MachineIntegerType::Int32,
                     eight.clone(),
                 )]),
             ),
             (
                 raw(OverflowOperation::Add, [&one, &eight]),
-                BTreeSet::from([crate::kernel::StoredMachineTerm::from_written_word(
+                BTreeSet::from([crate::kernel::StoredMachineTerm::new(
                     crate::kernel::MachineIntegerType::Int32,
                     one.clone(),
                 )]),
@@ -5103,9 +5119,9 @@ mod guided_condition_instantiation_tests {
             algebraic_type: ty,
             node: AlgebraicTermNode::Constructor {
                 variant: "Node".into(),
-                fields: vec![AlgebraicValue::Program(crate::kernel::int32(variable(
-                    998_103,
-                )))],
+                fields: vec![AlgebraicValue::Program(
+                    crate::kernel::test_terms::int32_variable_value(998_103),
+                )],
             },
         };
         let target = StoredConditionTerm::algebraic_equal(&node, &built);
@@ -5116,7 +5132,7 @@ mod guided_condition_instantiation_tests {
                 &body(),
                 target.producer_view()
             ),
-            BTreeSet::from([crate::kernel::StoredMachineTerm::from_written_word(
+            BTreeSet::from([crate::kernel::StoredMachineTerm::new(
                 crate::kernel::MachineIntegerType::Int32,
                 variable(998_103)
             )])

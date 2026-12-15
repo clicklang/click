@@ -1255,12 +1255,12 @@ fn synthesizes_dynamically_indexed_pointer_offset_equality() {
     use crate::kernel::OffsetTree;
     let owner_offset = crate::kernel::test_terms::int32_var_offset(Variable(41), 4);
     let data_offset = crate::kernel::test_terms::int32_var_offset(Variable(42), 4);
-    let index = OldMachineTerm::var(Variable(43));
+    let index = crate::kernel::test_terms::int32_variable(43);
     let proposition = Proposition::condition_is(
         StoredConditionTerm::written_offset_equal(
             &AddressOffset::raw_add(
                 data_offset.clone(),
-                AddressOffset::scaled_int32_node(index.clone(), 4),
+                crate::kernel::test_terms::scaled_int32_root(index.clone(), 4),
             ),
             &AddressOffset::raw_add(owner_offset.clone(), AddressOffset::constant(4)),
         ),
@@ -1292,7 +1292,7 @@ fn synthesizes_dynamically_indexed_pointer_offset_equality() {
             "arg-memory".into(),
             data_offset,
         ))),
-        ProgramExpression::value(crate::kernel::int32(index)),
+        ProgramExpression::value(crate::kernel::test_terms::int32_value(index)),
     ];
 
     let surface = super::proof::synthesize_surface_proposition(
