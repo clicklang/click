@@ -9852,23 +9852,20 @@ mod integer_match_substitution_scope_tests {
 
     #[test]
     fn match_binder_lookup_borrows_the_scrutinee_fields_and_declarations() {
-        use crate::kernel::{
-            AlgebraicBitvectorMatchArm, AlgebraicValueType, KernelMatch, KernelTermExport,
-        };
+        use crate::kernel::test_terms as t;
+        use crate::kernel::{AlgebraicValueType, KernelMatch, KernelTermExport, KernelType};
 
         let _session = crate::kernel::VerificationSession::enter();
         for carrier in [MachineIntegerType::Int128, MachineIntegerType::UInt128] {
             let mut inner = KernelMatch::test_scrutinee(vec![]);
             inner.node = AlgebraicTermNode::Variable(Variable(996_471));
-            let nested = OldMachineTerm::AlgebraicMatch {
-                scrutinee: Box::new(inner),
-                arms: vec![AlgebraicBitvectorMatchArm {
-                    variant: "Arm".into(),
-                    bindings: vec![],
-                    binding_names: Default::default(),
-                    body: OldMachineTerm::var(Variable(996_472)),
-                }],
-            };
+            let nested = KernelMatch::test_arm(
+                KernelTermImport::for_exact_field_inputs().algebraic(&inner),
+                vec![],
+                Default::default(),
+                t::machine_variable(carrier, Variable(996_472)),
+            )
+            .into_term();
             let mut scrutinee = KernelMatch::test_scrutinee(vec![
                 AlgebraicValueType::Program(carrier.program_type()),
                 AlgebraicValueType::Integer,
@@ -9877,33 +9874,23 @@ mod integer_match_substitution_scope_tests {
                 variant: "Arm".into(),
                 fields: vec![
                     AlgebraicValue::Program(
-                        carrier
-                            .value_from_term(nested)
-                            .expect("written 128-bit match"),
+                        crate::kernel::wrap_machine_root(carrier, &nested).expect("wide match"),
                     ),
                     AlgebraicValue::Integer(IntegerTerm::Variable(Variable(996_473))),
                 ],
             };
-            let native = OldMachineTerm::AlgebraicMatch {
-                scrutinee: Box::new(scrutinee),
-                arms: vec![AlgebraicBitvectorMatchArm {
-                    variant: "Arm".into(),
-                    bindings: vec![
-                        AlgebraicValue::Program(carrier.symbolic_value(Variable(996_474))),
-                        AlgebraicValue::Integer(IntegerTerm::Variable(Variable(996_475))),
-                    ],
-                    binding_names: Default::default(),
-                    body: OldMachineTerm::constant(7),
-                }],
-            };
-            let retained = KernelTermImport::for_exact_field_inputs()
-                .machine(MachineIntegerType::Int32, &native);
-            let mut expected = BTreeSet::new();
-            collect_bitvector_bound_variables(&native, &mut expected);
-            assert_eq!(
-                expected,
-                BTreeSet::from([Variable(996_471), Variable(996_473), Variable(996_475)])
-            );
+            let retained = KernelMatch::test_arm(
+                KernelTermImport::for_exact_field_inputs().algebraic(&scrutinee),
+                vec![
+                    t::machine_variable(carrier, Variable(996_474)),
+                    KernelTerm::variable(KernelType::Integer, Variable(996_475)),
+                ],
+                Default::default(),
+                t::int32_literal(7),
+            )
+            .into_term();
+            let expected =
+                BTreeSet::from([Variable(996_471), Variable(996_473), Variable(996_475)]);
             let outputs = || {
                 (
                     KernelTermExport::algebraic_export_count(),
@@ -10365,21 +10352,14 @@ mod integer_match_substitution_scope_tests {
         let replacement = Variable(9041);
         let carriers = [
             ProgramValue::Bool(crate::kernel::RetainedBool::byte_variable(replacement)),
-            ProgramValue::Int8(crate::kernel::RetainedInt8::variable(replacement)),
-            ProgramValue::Int16(crate::kernel::RetainedInt16::variable(replacement)),
-            ProgramValue::int32_variable(replacement),
-            ProgramValue::UInt8(crate::kernel::RetainedUInt8::variable(replacement)),
-            ProgramValue::UInt16(crate::kernel::RetainedUInt16::variable(replacement)),
-            ProgramValue::UInt32(crate::kernel::RetainedUInt32::variable(replacement)),
-            ProgramValue::Int64(
-                crate::kernel::RetainedInt64::from_declared_variable(replacement)
-                    .expect("declared variable"),
-            ),
-            crate::kernel::wrap_exact_machine_value(
-                MachineIntegerType::UInt64,
-                OldMachineTerm::var(replacement),
-            )
-            .expect("written UInt64 binder"),
+            MachineIntegerType::Int8.symbolic_value(replacement),
+            MachineIntegerType::Int16.symbolic_value(replacement),
+            MachineIntegerType::Int32.symbolic_value(replacement),
+            MachineIntegerType::UInt8.symbolic_value(replacement),
+            MachineIntegerType::UInt16.symbolic_value(replacement),
+            MachineIntegerType::UInt32.symbolic_value(replacement),
+            MachineIntegerType::Int64.symbolic_value(replacement),
+            MachineIntegerType::UInt64.symbolic_value(replacement),
         ];
         for carrier in carriers {
             let body = IntegerTerm::PureFunctionApplication(SharedPureApplication::intern_fixture(

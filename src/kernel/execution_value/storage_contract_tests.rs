@@ -2801,11 +2801,13 @@ fn narrow_read_over_write_borrows_the_logged_producer() {
             .with_memory(SymbolicMemory::new().with_block(destination.base.clone(), 4))
             .begin_function_entry_memory();
         let selected = initial.program_point().for_exact_read();
-        let original = crate::kernel::KernelMemoryRead::at(selected.clone(), &source)
-            .written_read(kind)
-            .into_word();
+        let read = |point, address: &Address| {
+            let read = crate::kernel::KernelMemoryRead::at(point, address).written_read(kind);
+            crate::kernel::KernelTerm::from_owned_machine_read(carrier, read)
+        };
+        let original = read(selected.clone(), &source);
         record_read_access_width(&selected, &source, kind, ty.byte_width());
-        let cell_value = crate::kernel::wrap_exact_machine_value(carrier, original.clone())
+        let cell_value = crate::kernel::wrap_machine_root(carrier, &original)
             .expect("registered narrow read at its written carrier");
         let state = initial.clone().with_memory(
             initial
@@ -2814,9 +2816,7 @@ fn narrow_read_over_write_borrows_the_logged_producer() {
                 .store(destination.clone(), cell_value),
         );
         let point = state.program_point().for_exact_read();
-        let observed = crate::kernel::KernelMemoryRead::at(point.clone(), &destination)
-            .written_read(kind)
-            .into_word();
+        let observed = read(point.clone(), &destination);
         let derivation = point.seen_memory().derivation().expect("logged store");
         let crate::kernel::primitives::MemoryDerivation::Store { value, .. } = derivation.as_ref()
         else {
@@ -2826,8 +2826,8 @@ fn narrow_read_over_write_borrows_the_logged_producer() {
         let facts = crate::kernel::PureFactContext::new();
         let proves = |expected| {
             crate::kernel::explicit_atomic_equality_from_memory_derivations_views(
-                MachineOperandView::Old(&observed),
-                MachineOperandView::Old(expected),
+                MachineOperandView::Shared(&observed),
+                MachineOperandView::Shared(expected),
                 &facts,
             )
         };
@@ -2847,9 +2847,7 @@ fn narrow_read_over_write_borrows_the_logged_producer() {
         );
         assert_eq!(crate::kernel::interned_load_contents(), loads);
 
-        let other = crate::kernel::KernelMemoryRead::at(selected, &source.offset_by_bytes(4))
-            .written_read(kind)
-            .into_word();
+        let other = read(selected, &source.offset_by_bytes(4));
         assert!(
             !proves(&other),
             "a distinct source read cannot prove equality"

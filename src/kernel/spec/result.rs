@@ -1373,22 +1373,23 @@ mod condition_output_tests {
         let variable = Variable(10994037);
         let state = ExecutionState::new();
         for (carrier, written) in [(Int32, UInt32), (UInt64, Int64), (UInt128, UInt128)] {
-            for (word, expected) in [
+            let bits = written.format().mask();
+            let literal = KernelTerm::written_machine_literal(written, bits)
+                .with_machine_observation_type(carrier);
+            for (value, expected) in [
                 (
-                    OldMachineTerm::literal_word(written, written.format().mask()),
-                    crate::kernel::WrittenMachineLeaf::Literal(written, written.format().mask()),
+                    crate::kernel::wrap_machine_root(carrier, &literal).expect("exact literal"),
+                    crate::kernel::WrittenMachineLeaf::Literal(written, bits),
                 ),
                 (
-                    OldMachineTerm::var(variable),
+                    carrier.symbolic_value(variable),
                     crate::kernel::WrittenMachineLeaf::Variable(variable),
                 ),
             ] {
                 let expression = SpecProposition::Predicate {
                     name: "written_argument".into(),
                     arguments: vec![SpecPredicateArgument::Value(SpecExpression::Value(
-                        crate::kernel::wrap_exact_machine_value(carrier, word)
-                            .expect("written test value")
-                            .into(),
+                        value.into(),
                     ))],
                     resource_state_dependent: false,
                     resource_snapshot: None,
@@ -1434,23 +1435,17 @@ mod condition_output_tests {
             MachineIntegerType::UInt128,
         ] {
             let variable = Variable(1_099_385);
-            for (word, root) in [
+            for (value, root) in [
                 (
-                    OldMachineTerm::var(variable),
+                    format.symbolic_value(variable),
                     KernelTerm::variable(KernelType::Program(format.program_type()), variable),
                 ),
                 (
-                    OldMachineTerm::literal_word(format, 7),
+                    crate::kernel::test_terms::machine_literal_value(format, 7),
                     KernelTerm::machine_word(format, 7),
                 ),
             ] {
-                let expected = SpecValue::Native(
-                    format
-                        .value_from_term(word)
-                        .expect("test value admits its written operand"),
-                )
-                .program_truth_claim()
-                .unwrap();
+                let expected = SpecValue::Native(value).program_truth_claim().unwrap();
                 let exports = KernelTermExport::machine_export_count();
                 let actual = SpecValue::Shared(root.clone())
                     .program_truth_claim()
@@ -1781,20 +1776,13 @@ mod condition_output_tests {
                     (ComparisonOperator::LessThan, CompareRelation::LessThan),
                 ] {
                     let _session = crate::kernel::VerificationSession::enter();
-                    let word = |bits| match format {
-                        MachineIntegerType::UInt32 => OldMachineTerm::uint32_constant(bits as u32),
-                        _ => OldMachineTerm::uint64_constant(bits),
+                    let literal = |bits| {
+                        SpecValue::Native(crate::kernel::test_terms::machine_literal_value(
+                            format, bits,
+                        ))
                     };
-                    let left = SpecValue::Native(
-                        format
-                            .value_from_term(word(7))
-                            .expect("test value admits its written operand"),
-                    );
-                    let right = SpecValue::Native(
-                        format
-                            .value_from_term(word(9))
-                            .expect("test value admits its written operand"),
-                    );
+                    let left = literal(7);
+                    let right = literal(9);
                     let expected = logical_condition_for_operand_views(
                         format,
                         relation,

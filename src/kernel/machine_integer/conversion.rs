@@ -953,89 +953,74 @@ mod shared_operand_tests {
     }
 
     #[test]
-    fn shared_cast_construction_matches_legacy_format_matrix() {
+    fn checked_casts_preserve_format_spelling_and_converted_values() {
         use crate::kernel::{
-            KernelTermExport, KernelTermImport, MachineBinaryOp, MachineIntegerConstant, Variable,
+            KernelTerm, KernelTermExport, MachineBinaryOp, MachineIntegerConstant, Variable,
+            test_terms as t,
         };
+        use MachineBinaryOp::{Add, Multiply, Subtract};
+        use MachineCastSpelling as E;
+        use MachineIntegerType::{Int32, Int64, UInt32, UInt64};
+
         let _session = crate::kernel::VerificationSession::enter();
         for source in super::super::FORMATS {
-            let mut words = vec![OldMachineTerm::var(Variable(982104))];
+            let variable = t::machine_variable(source, Variable(982104));
+            let literal = |bits| t::machine_literal(source, bits);
+            let binary =
+                |op, left, right| KernelTerm::machine_binary_shared(source, op, [left, right]);
+            let mut operands = vec![(variable.clone(), None)];
             let (min, max) = source.format().bounds();
             for n in [0.into(), 1.into(), min, max] {
-                words.push(
-                    source
-                        .constant_term(
-                            MachineIntegerConstant::from_integer(source.format(), &n).unwrap(),
-                        )
-                        .unwrap(),
-                );
+                let value = MachineIntegerConstant::from_integer(source.format(), &n).unwrap();
+                operands.push((literal(value.bits()), Some(value)));
             }
             if source.format().bits() < 128 {
-                for op in [
-                    MachineBinaryOp::Add,
-                    MachineBinaryOp::Subtract,
-                    MachineBinaryOp::Multiply,
-                ] {
+                for op in [Add, Subtract, Multiply] {
                     for n in [0, 1, 7] {
-                        words.push(OldMachineTerm::written_binary(
-                            source,
-                            op,
-                            OldMachineTerm::var(Variable(982104)),
-                            source
-                                .constant_term(
-                                    MachineIntegerConstant::from_integer(
-                                        source.format(),
-                                        &n.into(),
-                                    )
-                                    .unwrap(),
-                                )
-                                .unwrap(),
-                        ));
+                        operands.push((binary(op, variable.clone(), literal(n)), None));
                     }
                 }
             }
-            if source == MachineIntegerType::UInt64 {
-                for op in [MachineBinaryOp::Add, MachineBinaryOp::Subtract] {
-                    words.push(OldMachineTerm::written_binary(
-                        source,
-                        op,
-                        OldMachineTerm::uint64_constant(u64::MAX),
-                        OldMachineTerm::uint64_constant(1),
-                    ));
+            if source == UInt64 {
+                for op in [Add, Subtract] {
+                    operands.push((binary(op, literal(u64::MAX.into()), literal(1)), None));
                 }
-                words.push(OldMachineTerm::written_binary(
-                    source,
-                    MachineBinaryOp::Add,
-                    OldMachineTerm::uint64_constant(7),
-                    OldMachineTerm::var(Variable(982104)),
-                ));
+                operands.push((binary(Add, literal(7), variable), None));
             }
-            for destination in super::super::FORMATS {
-                for word in &words {
-                    let shared = KernelTermImport::default().machine(source, word);
-                    let cast = shared.checking_machine_cast(source, destination);
+            let exports = KernelTermExport::machine_export_count();
+            for (root, constant) in operands {
+                let input = crate::kernel::wrap_machine_root(source, &root).expect("typed input");
+                for destination in super::super::FORMATS {
+                    let expected = if source == destination {
+                        root.clone()
+                    } else if let Some(value) = constant {
+                        let bits = value.convert_modulo(destination.format()).bits();
+                        t::machine_literal(destination, bits)
+                    } else {
+                        let encoding = match (source, destination) {
+                            (Int32, Int64) => E::Int64From32,
+                            (UInt32, Int64) => E::Int64FromUInt32,
+                            (Int32, UInt64) => E::UInt64FromInt32,
+                            (UInt32, UInt64) => E::UInt64From32,
+                            _ => E::Generic,
+                        };
+                        KernelTerm::machine_cast_shared(encoding, source, destination, root.clone())
+                    };
                     assert_eq!(
-                        KernelTermExport::machine(&cast).unwrap(),
-                        OldMachineTerm::machine_integer_cast(source, destination, word.clone()),
+                        root.checking_machine_cast(source, destination),
+                        expected,
                         "generic {source:?} -> {destination:?}"
                     );
-                    let cast = shared.checking_legacy_machine_conversion(source, destination);
-                    let expected = convert_value(
-                        source
-                            .value_from_term(word.clone())
-                            .expect("test value admits its written operand"),
-                        destination,
-                    )
-                    .unwrap();
-                    let expected = crate::kernel::spec::program_value_bitvector_term(&expected)
-                        .expect("integer result");
+                    let cast = root.checking_legacy_machine_conversion(source, destination);
+                    let value = convert_value(input.clone(), destination).unwrap();
                     assert_eq!(
-                        &KernelTermExport::machine(&cast).unwrap(),
-                        &expected,
-                        "legacy {source:?} -> {destination:?}: {word:?}"
+                        value.written_integer_root(),
+                        Some((destination, &cast)),
+                        "conversion {source:?} -> {destination:?}: {root:?}"
                     );
                 }
             }
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
         }
     }
 
