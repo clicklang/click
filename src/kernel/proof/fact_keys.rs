@@ -10,8 +10,7 @@ use crate::kernel::MachineUnaryOp;
 use crate::kernel::StoredConditionTerm;
 use crate::kernel::{
     Address, AddressBase, AddressOffset, BitvectorBinaryOp, BitvectorComparisonOp,
-    BitvectorUnaryOp, ComparisonOperator, FloatClassification, MemoryRange, OldMachineTerm,
-    Proposition, Variable,
+    BitvectorUnaryOp, ComparisonOperator, FloatClassification, MemoryRange, Proposition, Variable,
 };
 use crate::kernel::{
     AlgebraicTerm, AlgebraicTermNode, AlgebraicValue, IntegerComparisonOperator, IntegerTerm,
@@ -1645,10 +1644,15 @@ fn alpha_machine_key<const ALLOW_LOADS: bool>(
             alpha_work_checkpoint(bindings, 1)?;
         }
         match view {
-            V::Old(OldMachineTerm::AlgebraicMatch { scrutinee, arms }) => {
-                return match_keys::machine::<ALLOW_LOADS>(scrutinee, arms, bindings, next_binder);
-            }
             V::Old(_) => {
+                if let Some((scrutinee, arms)) = view.written_match() {
+                    return match_keys::machine::<ALLOW_LOADS>(
+                        scrutinee,
+                        arms,
+                        bindings,
+                        next_binder,
+                    );
+                }
                 if let Some((point, address, kind)) = view.written_read_parts() {
                     return alpha_machine_read_key::<ALLOW_LOADS>(
                         point,

@@ -122,10 +122,22 @@ impl TermRewrite<'_> {
     ) -> Option<KernelTerm> {
         let imported;
         let matched = match operand {
-            MachineOperandView::Old(value @ OldMachineTerm::AlgebraicMatch { scrutinee, .. })
-                if matches!(scrutinee.node, AlgebraicTermNode::Constructor { .. })
-                    && is_simple_int32_match(value) =>
-            {
+            MachineOperandView::Old(value) => {
+                let (scrutinee, arms) = operand.written_match()?;
+                if !matches!(scrutinee.node, AlgebraicTermNode::Constructor { .. })
+                    || !arms.iter().all(|arm| {
+                        let body = MachineOperandView::Old(&arm.body);
+                        body.word32_constant().is_some()
+                            || body.variable().is_some_and(|variable| {
+                                arm.bindings.iter().any(|binding| {
+                                matches!(binding, AlgebraicValue::Program(ProgramValue::Int32(word))
+                                    if word.operand_view().variable() == Some(variable))
+                            })
+                            })
+                    })
+                {
+                    return None;
+                }
                 imported = KernelMatch::import_machine(
                     &mut KernelTermImport::default(),
                     MachineIntegerType::Int32,
@@ -152,7 +164,6 @@ impl TermRewrite<'_> {
                 }
                 matched
             }
-            _ => return None,
         };
         Self::reduce_constructor_match(matched)
     }
