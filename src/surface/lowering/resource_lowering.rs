@@ -957,7 +957,7 @@ fn visit_typed_cells(
     mut memory: SymbolicMemory,
     visit: &mut impl FnMut(SymbolicMemory, Address, ProgramType) -> SymbolicMemory,
 ) -> SymbolicMemory {
-    let Some((element_type, length)) = array_field_elements(field_type) else {
+    let Some((element_type, length)) = field_type.array_elements() else {
         return visit(memory, field_pointer, field_type);
     };
     for index in 0..length {
@@ -972,27 +972,6 @@ fn visit_typed_cells(
         );
     }
     memory
-}
-
-/// The element type and length of an array field, whose cells are its
-/// elements.
-pub(super) fn array_field_elements(field_type: ProgramType) -> Option<(ProgramType, u32)> {
-    Some(match field_type {
-        ProgramType::Int8Array(length) => (ProgramType::Int8, length),
-        ProgramType::UInt8Array(length) => (ProgramType::UInt8, length),
-        ProgramType::Int16Array(length) => (ProgramType::Int16, length),
-        ProgramType::UInt16Array(length) => (ProgramType::UInt16, length),
-        ProgramType::Int32Array(length) => (ProgramType::Int32, length),
-        ProgramType::UInt32Array(length) => (ProgramType::UInt32, length),
-        ProgramType::Int64Array(length) => (ProgramType::Int64, length),
-        ProgramType::UInt64Array(length) => (ProgramType::UInt64, length),
-        ProgramType::Int128Array(length) => (ProgramType::Int128, length),
-        ProgramType::UInt128Array(length) => (ProgramType::UInt128, length),
-        ProgramType::Float32Array(length) => (ProgramType::Float32, length),
-        ProgramType::Float64Array(length) => (ProgramType::Float64, length),
-        ProgramType::PointerArray(element, length) => (element.pointer_type(), length),
-        _ => return None,
-    })
 }
 
 /// Whether a field cell of `element_type` has a symbolic seeded value. A
@@ -3637,7 +3616,7 @@ pub(in crate::surface) fn set_resource_record_layout(
         .values()
         .map(|field| {
             let ty = field.interface_type().to_kernel_type();
-            let (ty, count) = array_field_elements(ty).unwrap_or((ty, 1));
+            let (ty, count) = ty.array_elements().unwrap_or((ty, 1));
             (field.offset_bytes(), ty, count)
         })
         .collect();

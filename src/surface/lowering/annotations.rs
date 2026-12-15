@@ -4259,21 +4259,9 @@ fn collect_local_pointer_element_types(
             ProgramStatement::Declare {
                 name, program_type, ..
             } => {
-                let element = program_type.pointee_type().or(match program_type {
-                    ProgramType::Int8Array(_) => Some(ProgramType::Int8),
-                    ProgramType::Int16Array(_) => Some(ProgramType::Int16),
-                    ProgramType::Int32Array(_) => Some(ProgramType::Int32),
-                    ProgramType::Int64Array(_) => Some(ProgramType::Int64),
-                    ProgramType::Int128Array(_) => Some(ProgramType::Int128),
-                    ProgramType::UInt8Array(_) => Some(ProgramType::UInt8),
-                    ProgramType::UInt16Array(_) => Some(ProgramType::UInt16),
-                    ProgramType::UInt32Array(_) => Some(ProgramType::UInt32),
-                    ProgramType::UInt64Array(_) => Some(ProgramType::UInt64),
-                    ProgramType::UInt128Array(_) => Some(ProgramType::UInt128),
-                    ProgramType::Float32Array(_) => Some(ProgramType::Float32),
-                    ProgramType::Float64Array(_) => Some(ProgramType::Float64),
-                    _ => None,
-                });
+                let element = program_type
+                    .pointee_type()
+                    .or_else(|| program_type.array_element_type());
                 if let Some(element) = element
                     && let Some(name) = name.named()
                 {
@@ -10367,9 +10355,10 @@ pub(super) fn region_result_field(
     };
     let (offset, value_type) = match element {
         Some(position) => {
-            let (element, count) =
-                super::resource_lowering::array_field_elements(field.program_type())
-                    .ok_or("result field is not an array")?;
+            let (element, count) = field
+                .program_type()
+                .array_elements()
+                .ok_or("result field is not an array")?;
             if position >= count {
                 return Err(format!("result array field has {count} elements"));
             }
@@ -10380,7 +10369,7 @@ pub(super) fn region_result_field(
         }
         None => (field.offset_bytes(), field.program_type()),
     };
-    if super::resource_lowering::array_field_elements(value_type).is_some() {
+    if value_type.array_elements().is_some() {
         return Err("read an element of the aggregate result array field".into());
     }
     Ok((offset, value_type))
@@ -10558,9 +10547,10 @@ pub(super) fn region_parameter_field_read(
             field.program_type(),
         ),
         [RegionParameterAccess::Index(index)] => {
-            let (element, length) =
-                super::resource_lowering::array_field_elements(field.program_type())
-                    .ok_or_else(|| format!("`{}.{field_name}` is not an array", spelled()))?;
+            let (element, length) = field
+                .program_type()
+                .array_elements()
+                .ok_or_else(|| format!("`{}.{field_name}` is not an array", spelled()))?;
             let position = literal_element_index(index).ok_or_else(|| {
                 format!(
                     "an element of `{}.{field_name}` is selected by a literal index",
@@ -10592,7 +10582,7 @@ pub(super) fn region_parameter_field_read(
             ));
         }
     };
-    if super::resource_lowering::array_field_elements(value_type).is_some() {
+    if value_type.array_elements().is_some() {
         return Err(format!("read an element of `{}.{field_name}`", spelled()));
     }
     Ok(ProgramExpression::TypedLoad {
