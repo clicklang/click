@@ -2030,7 +2030,7 @@ impl PureFactContext {
             .operands
             .each_ref()
             .map(|operand| operand.operand_view());
-        let decided = if left.read_source().is_some() && right.read_source().is_some() {
+        let decided = if left.has_read_source() && right.has_read_source() {
             self.decide_pointer_word_equality_citing(left, right, used)
         } else {
             self.decide_uint64_equality_extras_views(left, right, used)

@@ -459,15 +459,28 @@ pub(crate) fn machine_operand_syntax_cmp(
     }
 
     fn native(view: V<'_>) -> std::borrow::Cow<'_, OldMachineTerm> {
-        if let V::Shared(root) = view
-            && matches!(root.node(), KernelTermNode::FloatConvert { .. })
-        {
-            return std::borrow::Cow::Owned(
-                crate::kernel::KernelTermExport::machine(root).expect("machine syntax"),
-            );
+        use std::borrow::Cow;
+        let root = match view {
+            V::Old(word) => return Cow::Borrowed(word),
+            V::Shared(root) => root,
+        };
+        // Literals and variables compare in the prefix. Preserve the exact
+        // load identity for a comparison against a held or supplied input.
+        match root.node() {
+            KernelTermNode::FloatConvert { .. } => {
+                Cow::Owned(crate::kernel::KernelTermExport::machine(root).expect("machine syntax"))
+            }
+            KernelTermNode::MemoryLoad { .. } => {
+                Cow::Borrowed(root.machine_read_leaf().expect("read leaf"))
+            }
+            KernelTermNode::ThreadHandle(_) => {
+                Cow::Owned(root.retained_machine_leaf().expect("thread handle"))
+            }
+            _ => Cow::Borrowed(
+                root.machine_conversion_leaf()
+                    .expect("retained native leaf"),
+            ),
         }
-        // The prefix comparison has already handled all literals and variables.
-        view.read_source().expect("retained native leaf")
     }
 
     fn scrutinee_key(view: V<'_>) -> AlgebraicStorageKey {

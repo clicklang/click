@@ -843,7 +843,8 @@ mod shared_operand_tests {
         assert!(view.accepts_cast_operand(MachineIntegerType::Int64));
         assert!(!view.accepts_cast_operand(MachineIntegerType::UInt64));
         assert!(view.variable().is_none());
-        assert!(view.literal().is_none());
+        assert!(view.direct_literal().is_none());
+        assert!(view.has_read_source());
         assert!(view.read().is_none());
         assert!(view.cast().is_none());
         assert!(!root.has_cached_machine_leaf());

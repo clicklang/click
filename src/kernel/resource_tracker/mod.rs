@@ -1275,7 +1275,7 @@ fn collect_operand_reads(
             }
             crate::instrumentation::record_deterministic_work(1);
         }
-        if view.read_source().is_some() {
+        if view.has_read_source() {
             collect_scalar_read(view, reads);
         } else if let Some((condition, arms)) = view.conditional_view() {
             collect_condition_operand_reads(condition, reads);

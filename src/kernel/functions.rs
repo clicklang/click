@@ -6377,14 +6377,11 @@ fn source_load_state_for_proposition(
                         return Ok(None);
                     };
                     MemoryStateIdentity::of(origin.seen_memory().memory())
-                } else if operand.read_point().is_some() {
+                } else if let Some(parts) = operand.read_point() {
                     // This source classifier uses the origin of the written
                     // read descriptor, even when a shared read has another
                     // observation attached to its root.
-                    let descriptor = operand.read_source().expect("structural read descriptor");
-                    let read =
-                        crate::kernel::eval::scalar_read_observation(Operand::Old(&descriptor))
-                            .expect("structural read observation");
+                    let read = crate::kernel::eval::read_observation_at(parts);
                     MemoryStateIdentity::of(
                         read.origin.unwrap_or(read.point).seen_memory().memory(),
                     )

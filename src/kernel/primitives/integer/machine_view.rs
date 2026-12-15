@@ -2045,28 +2045,27 @@ impl<'a> MachineOperandView<'a> {
     /// Select one read for the existing read-over-write adapter. Shared reads
     /// lend their retained native leaf; compatibility variables cost O(1).
     /// Explicit shared operators are never recursively resolved here.
-    pub(crate) fn read_source(self) -> Option<std::borrow::Cow<'a, OldMachineTerm>> {
-        if let Self::Shared(root) = self
-            && let Some(value) = root.machine_conversion_leaf()
-        {
-            return Self::Old(value).read_source();
-        }
-
-        match self {
-            Self::Old(value) => Some(std::borrow::Cow::Borrowed(value)),
-            Self::Shared(term) => match term.node() {
-                KernelTermNode::ThreadHandle(_) => {
-                    term.retained_machine_leaf().map(std::borrow::Cow::Owned)
-                }
-                KernelTermNode::Variable(variable) => Some(std::borrow::Cow::Owned(
-                    term.retained_machine_leaf()
-                        .unwrap_or_else(|| OldMachineTerm::var(*variable)),
-                )),
-                KernelTermNode::MemoryLoad { .. } => Some(std::borrow::Cow::Borrowed(
-                    term.machine_read_leaf().expect("read leaf"),
-                )),
-                _ => None,
-            },
+    /// Whether a source can be selected as one atom. Keep literal roots
+    /// separate: a written word is already a source, a typed literal is a
+    /// value. Classifying a call or a conversion must not write its inputs.
+    pub(in crate::kernel) fn has_read_source(self) -> bool {
+        let Self::Shared(root) = self else {
+            return true;
+        };
+        match root.node() {
+            KernelTermNode::Variable(_)
+            | KernelTermNode::ThreadHandle(_)
+            | KernelTermNode::MemoryLoad { .. }
+            | KernelTermNode::ApplicationCount(_)
+            | KernelTermNode::IntegerAddress { .. }
+            | KernelTermNode::MachineObservationInput { .. }
+            | KernelTermNode::WrittenMachine(_)
+            | KernelTermNode::BoolCast { .. }
+            | KernelTermNode::IntegerToMachine { .. } => true,
+            KernelTermNode::Call { .. } => {
+                matches!(root.ty(), KernelType::Program(ty) if MachineIntegerType::from_program_type(*ty).is_some())
+            }
+            _ => false,
         }
     }
 }
