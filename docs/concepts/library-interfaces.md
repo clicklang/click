@@ -120,7 +120,13 @@ from the same file available as assumptions. See
 1. Write the contract in a `*.interface.click` file under `library/c/`,
    `library/cpp/` or `library/rust/` and include the type's ownership
    resource if it owns memory. State observable effects only (principle 2).
-2. Map the call to it in the front end's name table:
+2. For concrete inherent methods of Rust integers and `str`, add one
+   `fn` per line to `integers.interface.click` or `str.interface.click`.
+   Write the receiver as the first named parameter. Click indexes these
+   signatures once and checks the resolved core implementation and call
+   types before applying a contract. Trait dispatch and generic methods
+   still need their own mappings. For other interfaces use the front end's
+   name table in
    `src/languages/cpp/standard_library.rs` or
    `src/languages/rust/standard_library.rs`, or
    `src/languages/c/syntax/standard_library.rs`. Add nothing else to the front end (principle 4).

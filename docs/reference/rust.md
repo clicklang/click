@@ -1168,13 +1168,13 @@ verifies calls at several widths.
 result. The contract is the generic `extern fn` block in
 `library/rust/core.interface.click`, written out at each called element type as a
 sidecar's generic function is, with the instance's own parameter names by
-position. The other non-integer core methods are stated there the same way:
+position. Other generic core methods are stated there the same way:
 the `Vec` methods ([Vec values](#vec-values)), `Option` and `Result`
 `unwrap`, `expect` and `unwrap_or` ([Panics](#panics),
 [Result values](#result-values)), and the slice-iterator operations
 ([Rust core interfaces](library/index.md#rust-core-interfaces)). The importer
-writes no contract text; it keeps only a name table from each core method to
-its library file. The instance at `u32` is:
+maps generic methods to library paths. For concrete integer and `str`
+methods it reads the signatures directly from the bundled interface files. The instance at `u32` is:
 
 ```text
 extern fn slice::swap<u32>(s: &mut [u32], a: usize, b: usize) {
@@ -1437,6 +1437,9 @@ A supported Rust core `str` call gives the caller
 `click::utf8::valid(s.as_ptr(), s.len())` for each input string `s`.
 This is a reported Rust core assumption. The pure specification cast
 `click::rust::str::from_utf8_unchecked` alone gives no validity fact.
+
+Rust's `s.is_ascii()` tests [`utf8::ascii`](library/index.md#utf8ascii)
+over the same bytes. An empty string passes this test.
 
 Rust's `s.is_char_boundary(index)` returns the shared
 [`utf8::boundary`](library/index.md#utf8boundary) predicate at that byte

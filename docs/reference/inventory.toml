@@ -3044,6 +3044,10 @@ id = "library.rust.str::ne"
 path = "reference/library/index.md#rust-string-slice-methods"
 
 [[item]]
+id = "library.rust.str::is_ascii"
+path = "reference/library/index.md#rust-string-slice-methods"
+
+[[item]]
 id = "library.rust.str::is_char_boundary"
 path = "reference/library/index.md#rust-string-slice-methods"
 

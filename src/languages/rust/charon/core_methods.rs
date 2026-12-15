@@ -1,50 +1,22 @@
 //! Rust core methods, `a.min(b)`, `o.unwrap_or(d)` or `xs.swap(i, j)`: each
 //! call is a call of an external function the importer declares once per
 //! method and type, whose contract is the library's. The callee is checked
-//! by identity, an inherent method of `core::num`, `Option` or `[T]`, or
+//! by identity, an inherent method of `core::num`, `str`, `Option` or `[T]`, or
 //! `<T as Ord>::{min, max}`, with the signature the method has.
 use super::*;
 
-/// What a core method returns: its type, an `Option` of it, or the
-/// unsigned type of its width.
-#[derive(Clone, Copy, PartialEq)]
-enum Returns {
-    Same,
-    Option,
-    Unsigned,
-}
-
-/// The unsigned integer type of `ty`'s width.
-fn unsigned_of(ty: &Type) -> Type {
-    match ty {
-        Type::I8 => Type::U8,
-        Type::I16 => Type::U16,
-        Type::I32 => Type::U32,
-        Type::I64 => Type::U64,
-        Type::Isize => Type::Usize,
-        other => other.clone(),
-    }
-}
-
-/// The parameter count and result of `method` of integer type `ty`, when it
-/// is one the library specifies.
-fn specified(method: &str, ty: &Type) -> Option<(usize, Returns)> {
-    let signed = ty.is_signed_integer();
-    Some(match method {
-        "min" | "max" | "wrapping_add" | "wrapping_sub" | "wrapping_mul" | "saturating_add"
-        | "saturating_sub" => (2, Returns::Same),
-        "checked_add" | "checked_sub" => (2, Returns::Option),
-        "abs_diff" if signed => (2, Returns::Unsigned),
-        "abs_diff" => (2, Returns::Same),
-        "unsigned_abs" if signed => (1, Returns::Unsigned),
-        _ => return None,
-    })
-}
+use super::super::standard_library::concrete;
 
 impl Adapter<'_> {
-    /// The integer type and method a call of `callee` is, when it is a core
-    /// method the library specifies.
-    fn core_method_identity(&self, callee: &a::FunDecl) -> Result<Option<(Type, String)>, String> {
+    /// Resolve inherent methods by their core implementation and Ord's
+    /// forwarded calls by the trait witness. A matching name alone never
+    /// grants a library contract.
+    pub(super) fn core_method_call(
+        &self,
+        callee: &a::FunDecl,
+        pointer: &a::FnPtr,
+        call: &a::Call,
+    ) -> Result<Option<String>, String> {
         if callee.item_meta.is_local {
             return Ok(None);
         }
@@ -55,7 +27,7 @@ impl Adapter<'_> {
         if *d != a::Disambiguator::ZERO {
             return Ok(None);
         }
-        let receiver = match (&callee.src, name.as_slice()) {
+        let (owner, inherent) = match (&callee.src, name.as_slice()) {
             // An inherent method, `core::num::<impl u32>::checked_add`.
             (
                 a::FunSource::Normal,
@@ -65,7 +37,31 @@ impl Adapter<'_> {
                     a::PathElem::Impl(a::ImplElem::Ty(receiver)),
                     _,
                 ],
-            ) if core == "core" && num == "num" => receiver.skip_binder.clone(),
+            ) if core == "core" && num == "num" => {
+                let Ok(ty) = self.ty(&receiver.skip_binder) else {
+                    return Ok(None);
+                };
+                if !ty.is_integer() {
+                    return Ok(None);
+                }
+                (ty.scalar_name().expect("an integer"), true)
+            }
+            (
+                a::FunSource::Normal,
+                [
+                    a::PathElem::Ident(core, _),
+                    a::PathElem::Ident(module, _),
+                    a::PathElem::Impl(a::ImplElem::Ty(receiver)),
+                    _,
+                ],
+            ) if core == "core" && module == "str" && str_type(&receiver.skip_binder) => {
+                // These are adapted trait calls with their own witnesses.
+                if matches!(method.as_str(), "eq" | "ne" | "index") || method.starts_with("index_")
+                {
+                    return Ok(None);
+                }
+                ("str", true)
+            }
             // `<u32 as Ord>::min`, the trait's own method at the type.
             (
                 a::FunSource::TraitImpl {
@@ -86,70 +82,75 @@ impl Adapter<'_> {
                 let Some(receiver) = imp.impl_trait.generics.types.iter().next() else {
                     return Ok(None);
                 };
-                receiver.clone()
+                let Ok(ty) = self.ty(receiver) else {
+                    return Ok(None);
+                };
+                if !ty.is_integer() {
+                    return Ok(None);
+                }
+                (ty.scalar_name().expect("an integer"), false)
             }
             _ => return Ok(None),
         };
-        let Ok(receiver) = self.ty(&receiver) else {
+        let name = super::super::names::qualified_name([owner, method.as_str()]);
+        let Some(declaration) = concrete::lookup(&name) else {
             return Ok(None);
         };
-        Ok(receiver
-            .is_integer()
-            .then(|| (receiver, method.clone()))
-            .filter(|(receiver, method)| specified(method, receiver).is_some()))
-    }
-
-    /// The external function a call of `callee` calls when it is a core
-    /// method the library specifies, declared once per method and type.
-    pub(super) fn core_method_call(
-        &self,
-        callee: &a::FunDecl,
-        pointer: &a::FnPtr,
-        call: &a::Call,
-    ) -> Result<Option<String>, String> {
-        let Some((receiver, method)) = self.core_method_identity(callee)? else {
-            return Ok(None);
-        };
-        let (arity, returns) = specified(&method, &receiver).expect("checked by the identity");
-        let result = match returns {
-            Returns::Same => receiver.clone(),
-            Returns::Option => self.option_enum(receiver.clone())?,
-            Returns::Unsigned => unsigned_of(&receiver),
-        };
+        let parameters = &declaration.parameters;
+        // Ord's declaration uses Self. Its implementation above and the
+        // instantiated operands below establish the concrete signature.
         if callee.signature.is_unsafe
             || callee.signature.is_variadic
             || callee.signature.abi != a::Abi::Rust
             || call.safety == a::CallSafety::Unsafe
             || !pointer.generics.const_generics.is_empty()
-            || call.args.len() != arity
-            || callee.signature.inputs.len() != arity
-            || call
-                .args
-                .iter()
-                .map(|argument| self.ty(argument.ty()))
-                .collect::<Result<Vec<_>, _>>()?
-                .iter()
-                .any(|argument| *argument != receiver)
-            || self.ty(&call.dest.ty)? != result
+            || (inherent && !pointer.generics.types.is_empty())
+            || call.args.len() != parameters.len()
+            || callee.signature.inputs.len() != parameters.len()
+            || parameters.iter().enumerate().any(|(i, (_, expected))| {
+                (inherent
+                    && self.signature_type(&callee.signature.inputs[i]).as_ref() != Ok(expected))
+                    || self.signature_type(call.args[i].ty()).as_ref() != Ok(expected)
+            })
+            || (inherent && self.signature_type(&callee.signature.output)? != declaration.result)
+            || self.signature_type(&call.dest.ty)? != declaration.result
         {
             return Err(unsupported(&format!(
-                "core method `{}::{method}` signature",
-                receiver.scalar_name().unwrap_or("_")
+                "core method `{owner}::{method}` signature"
             )));
         }
-        let type_name = receiver.scalar_name().expect("an integer");
-        let name = super::super::names::qualified_name([type_name, method.as_str()]);
-        self.core_methods.borrow_mut().insert(
-            name.clone(),
-            out::Function {
+        let specification = if owner == "str" {
+            name
+        } else {
+            format!("click::rust::{owner}::{method}")
+        };
+        Ok(Some(self.declare_concrete(
+            callee,
+            declaration,
+            specification,
+        )))
+    }
+
+    pub(super) fn declare_concrete(
+        &self,
+        callee: &a::FunDecl,
+        method: &concrete::Method<'_>,
+        specification: String,
+    ) -> String {
+        let name = &method.name;
+        self.core_methods
+            .borrow_mut()
+            .entry(name.clone())
+            .or_insert_with(|| out::Function {
                 sites: Vec::new(),
                 name: name.clone(),
-                return_type: result,
-                parameters: ["a", "b"][..arity]
+                return_type: method.result.clone(),
+                parameters: method
+                    .parameters
                     .iter()
-                    .map(|parameter| out::Place {
-                        name: (*parameter).into(),
-                        value_type: receiver.clone(),
+                    .map(|(parameter, ty)| out::Place {
+                        name: parameter.clone().into(),
+                        value_type: ty.clone(),
                         span: span(callee.item_meta.span),
                     })
                     .collect(),
@@ -159,11 +160,10 @@ impl Adapter<'_> {
                 captures: 0,
                 implements: None,
                 instance_of: None,
-                core_method: Some(format!("click::rust::{type_name}::{method}")),
+                core_method: Some(specification),
                 span: span(callee.item_meta.span),
-            },
-        );
-        Ok(Some(name))
+            });
+        name.clone()
     }
 
     /// Scalar Option and Result share the unwrap family. The library

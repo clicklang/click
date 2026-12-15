@@ -979,9 +979,9 @@ struct Adapter<'a> {
     core_methods: std::cell::RefCell<BTreeMap<String, out::Function>>,
 }
 impl Adapter<'_> {
-    // Components cross a call as typed wide pointers, even though the
-    // body uses a byte slice to read a string local.
-    fn tuple_component(&self, ty: &a::Ty) -> Result<Type, String> {
+    // Preserve the string type at call boundaries and in tuple fields.
+    // A local string inside the body is read as a byte slice.
+    fn signature_type(&self, ty: &a::Ty) -> Result<Type, String> {
         if str_methods::shared_str(ty) {
             Ok(Type::StrSlice)
         } else {
@@ -1179,7 +1179,7 @@ impl Adapter<'_> {
                     .generics
                     .types
                     .iter()
-                    .map(|component| self.tuple_component(component))
+                    .map(|component| self.signature_type(component))
                     .collect::<Result<Vec<_>, _>>()?;
                 if components.is_empty() {
                     Type::Unit
@@ -2138,7 +2138,7 @@ impl BodyAdapter<'_, '_> {
             a::PlaceKind::Projection(base, a::ProjectionElem::Field(None, field))
                 if let Type::Tuple { components } = self.adapter.ty(&base.ty)? =>
             {
-                if components.get(field.index()) != Some(&self.adapter.tuple_component(&p.ty)?) {
+                if components.get(field.index()) != Some(&self.adapter.signature_type(&p.ty)?) {
                     return Err(unsupported("tuple component projection type mismatch"));
                 }
                 E::TupleField {
@@ -3232,11 +3232,10 @@ impl BodyAdapter<'_, '_> {
                     let range =
                         self.local(protocol::local(protocol::operand_place(&call.args[1])?)?)?;
                     let mut arguments = vec![self.operand(&call.args[0])?];
-                    let mut parameters = vec![("s", Type::StrSlice)];
+
                     // Rust evaluates the range before the call. Pass just
                     // the fields present in its particular range type.
                     if matches!(method, "index" | "index_from" | "index_inclusive") {
-                        parameters.push(("start", Type::Usize));
                         arguments.push(E::RangeBound {
                             range: range.clone(),
                             end: false,
@@ -3246,15 +3245,14 @@ impl BodyAdapter<'_, '_> {
                         method,
                         "index" | "index_to" | "index_inclusive" | "index_to_inclusive"
                     ) {
-                        parameters.push(("end", Type::Usize));
                         arguments.push(E::RangeBound { range, end: true });
                     }
-                    let function = self.adapter.declare_str_method(
+                    let function = self.adapter.adapted_str_method(
                         callee,
                         method,
+                        arguments.len(),
                         Type::StrSlice,
-                        &parameters,
-                    );
+                    )?;
                     return Ok(T::Call {
                         function: function.into(),
                         arguments,
