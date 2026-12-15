@@ -61,7 +61,7 @@ pub(crate) fn positive_literal_remainder_divisor(
 /// `upper` selects the upper bound. A value that is no such operation, a
 /// divisor that is not a positive constant of the value's format, a shift
 /// by the width or more, an unsigned remainder's lower bound, and a format
-/// with no division nodes (`representation::word_division`) have none.
+/// with no division nodes (`representation::view_division`) have none.
 pub(crate) fn operation_bound(
     value: &SharedMachineIntegerTerm,
     upper: bool,

@@ -2437,8 +2437,9 @@ mod tests {
     }
 
     #[test]
-    fn operand_views_preserve_legacy_operation_readings() {
-        use crate::kernel::machine_integer::{Operation, bounds, identity, representation};
+    fn operand_views_keep_declared_width_operand_order_and_exact_bounds() {
+        use crate::kernel::machine_integer::{Operation, bounds, identity};
+        use crate::kernel::test_terms::machine_variable;
         let _session = crate::kernel::VerificationSession::enter();
         for ty in [
             MachineIntegerType::Int32,
@@ -2454,51 +2455,33 @@ mod tests {
                 MachineBinaryOp::Remainder,
                 MachineBinaryOp::ShiftRight,
             ] {
-                let left = OldMachineTerm::var(Variable(956100));
-                let right = ty
-                    .constant_term(
-                        MachineIntegerConstant::from_integer(ty.format(), &2.into()).unwrap(),
-                    )
-                    .unwrap();
-                let boxed = OldMachineTerm::written_binary(ty, op, left.clone(), right.clone());
-                let shared = KernelTermImport::default().machine(ty, &boxed);
+                let left = machine_variable(ty, Variable(956100));
+                let right = KernelTerm::machine_word(ty, 2);
+                let shared =
+                    KernelTerm::machine_binary_shared(ty, op, [left.clone(), right.clone()]);
                 let observation = SharedMachineIntegerTerm::from_shared(ty, shared).unwrap();
                 let source = IntegerTerm::Machine(observation.clone());
+                let l = MachineOperandView::Shared(&left).observe(ty).unwrap();
+                let r = IntegerTerm::constant_i64(2);
+                let operation = match op {
+                    MachineBinaryOp::Add => Some(Operation::Add),
+                    MachineBinaryOp::Subtract => Some(Operation::Subtract),
+                    MachineBinaryOp::Multiply => Some(Operation::Multiply),
+                    _ => None,
+                };
                 let expected =
-                    representation::word_operation(ty, &boxed).map(|(operation, a, b)| {
-                        (
-                            ty,
-                            operation.exact(
-                                IntegerTerm::from_machine(
-                                    ty,
-                                    crate::kernel::MachineOperandView::Old(&a.clone()),
-                                )
-                                .unwrap(),
-                                IntegerTerm::from_machine(
-                                    ty,
-                                    crate::kernel::MachineOperandView::Old(&b.clone()),
-                                )
-                                .unwrap(),
-                            ),
-                        )
-                    });
+                    operation.map(|operation| (ty, operation.exact(l.clone(), r.clone())));
                 assert_eq!(identity::mathematical(&source), expected);
-                let additive = representation::word_operation(ty, &boxed)
-                    .is_some_and(|(op, _, _)| matches!(op, Operation::Add | Operation::Subtract));
+                let additive = matches!(op, MachineBinaryOp::Add | MachineBinaryOp::Subtract);
                 assert_eq!(
                     identity::additive_mathematical(&source),
                     additive.then_some(expected).flatten()
                 );
                 let view = observation.operand_view();
-                let (_, _, [a, b]) = view.binary().unwrap();
-                assert_eq!(
-                    a.observe(ty),
-                    IntegerTerm::from_machine(ty, crate::kernel::MachineOperandView::Old(&left))
-                );
-                assert_eq!(
-                    b.observe(ty),
-                    IntegerTerm::from_machine(ty, crate::kernel::MachineOperandView::Old(&right))
-                );
+                let (format, operator, [a, b]) = view.binary().unwrap();
+                assert_eq!((format, operator), (ty, op));
+                assert_eq!(a.observe(ty), Some(l));
+                assert_eq!(b.observe(ty), Some(r));
                 for upper in [false, true] {
                     let result = bounds::operation_bound(&observation, upper);
                     assert_eq!(

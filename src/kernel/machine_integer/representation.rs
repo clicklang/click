@@ -64,7 +64,7 @@ pub(crate) fn word_bits(ty: MachineIntegerType) -> Option<u32> {
 /// operations the rules read as 32-bit word operations (rule K1; a `uint32`
 /// equality reads at both 32-bit formats until K6 goes), `ty` itself at 64
 /// bits, and `None` at 128 bits, which has no operators. A `uint32`
-/// operator of a program is its own node, which [`word_operation`] reads
+/// operator of a program is its own node, which [`view_operation`] reads
 /// as the same word operation.
 pub(super) fn operator_format(ty: MachineIntegerType) -> Option<MachineIntegerType> {
     match word(ty) {
@@ -150,39 +150,8 @@ pub(crate) fn operation_observation(
     )
 }
 
-/// The machine operation `left op right` at `ty`, built by the folding
-/// constructors (`OldMachineTerm::machine_binary`), which simplify constant
-/// operands. `None` where `ty` has no such node.
-pub(crate) fn folded_operation_word(
-    ty: MachineIntegerType,
-    operation: Operation,
-    left: OldMachineTerm,
-    right: OldMachineTerm,
-) -> Option<OldMachineTerm> {
-    Some(OldMachineTerm::machine_binary(
-        operator_format(ty)?,
-        machine_binary_op_of(operation),
-        left,
-        right,
-    ))
-}
-
-/// The operation and operands of `value`, a word read at `ty`, when it is a
-/// machine `+`, `-` or `*` at `ty`.
-#[cfg(test)]
-pub(crate) fn word_operation(
-    ty: MachineIntegerType,
-    value: &OldMachineTerm,
-) -> Option<(Operation, &OldMachineTerm, &OldMachineTerm)> {
-    use crate::kernel::MachineOperandView as View;
-    let OldMachineTerm::RetainedBinary { left, right, .. } = value else {
-        return None;
-    };
-    let (operation, _) = view_operation(ty, View::Old(value))?;
-    Some((operation, left.written(), right.written()))
-}
-
-/// The same root operation map for boxed and shared operands.
+/// The operation and ordered operands of a machine addition, subtraction
+/// or multiplication read at `ty`.
 pub(crate) fn view_operation(
     ty: MachineIntegerType,
     value: crate::kernel::MachineOperandView<'_>,
@@ -305,25 +274,6 @@ pub(crate) fn files_definedness(ty: MachineIntegerType) -> bool {
     matches!(ty, MachineIntegerType::Int32 | MachineIntegerType::Int64)
 }
 
-/// The overflow test of `left op right` at `ty`, as the unsimplified node
-/// a definedness fact files. `None` where `ty` has no overflow test
-/// ([`has_overflow_test`]).
-#[cfg(test)]
-pub(crate) fn overflow_condition(
-    ty: MachineIntegerType,
-    operation: Operation,
-    left: &OldMachineTerm,
-    right: &OldMachineTerm,
-) -> Option<StoredConditionTerm> {
-    has_overflow_test(ty).then(|| {
-        StoredConditionTerm::written_overflow(
-            ty,
-            operation.overflow_kind(),
-            [left, right].map(MachineOperandView::Old),
-        )
-    })
-}
-
 /// The format, operation and operands of an overflow test of `+`, `-` or
 /// `*`.
 pub(crate) fn overflow_operation(
@@ -350,17 +300,6 @@ pub(crate) enum Division {
 /// read at `ty`. The operation's signedness is the format's: an unsigned
 /// format's quotient is `Divide` at that format, as a signed one's is. Narrow
 /// and 128-bit formats have none.
-#[cfg(test)]
-pub(crate) fn word_division(
-    ty: MachineIntegerType,
-    value: &OldMachineTerm,
-) -> Option<(Division, &OldMachineTerm, &OldMachineTerm)> {
-    let OldMachineTerm::RetainedBinary { left, right, .. } = value else {
-        return None;
-    };
-    let (division, _) = view_division(ty, crate::kernel::MachineOperandView::Old(value))?;
-    Some((division, left.written(), right.written()))
-}
 
 pub(crate) fn view_division(
     ty: MachineIntegerType,
