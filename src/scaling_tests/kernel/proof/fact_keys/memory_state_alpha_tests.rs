@@ -272,3 +272,42 @@ fn algebraic_read_fold_alpha_keys_ignore_unrelated_cells() {
     }
     assert!(work.iter().all(|w| *w == work[0]), "{work:?}");
 }
+
+#[test]
+fn alpha_machine_calls_share_repeated_arguments_and_keep_binder_ordinals() {
+    use crate::kernel::{KernelTermExport, MachineOperandView};
+    let mut samples = Vec::new();
+    for depth in [8, 32, 128] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let binder = Variable(1_029_530);
+        let mut root = int32_var(binder);
+        for _ in 0..depth {
+            root = KernelTerm::machine_word_call(
+                MachineIntegerType::Int32,
+                "shared_alpha".into(),
+                vec![root.clone(), root],
+            );
+        }
+        let mut bindings = fold_keys::bindings();
+        bindings.bitvector.insert(binder, 5);
+        let exports = KernelTermExport::machine_export_count();
+        let (key, work) = crate::instrumentation::measure_deterministic_work(|| {
+            alpha_machine_key::<false>(MachineOperandView::Shared(&root), &mut bindings, &mut 6)
+                .unwrap()
+        });
+        assert_eq!(key.root, depth);
+        assert_eq!(key.nodes.len(), depth + 1);
+        assert_eq!(
+            key.nodes[0],
+            AlphaMachineNode::Leaf(AlphaBitvectorKey::Variable(AlphaVariableKey::Bound(5)))
+        );
+        for (i, node) in key.nodes[1..].iter().enumerate() {
+            assert!(
+                matches!(node, AlphaMachineNode::WordCall(name, edges) if name == "shared_alpha" && edges.as_slice() == [i, i])
+            );
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        samples.push(work);
+    }
+    assert!(samples.windows(2).all(|p| p[1] <= 5 * p[0]), "{samples:?}");
+}
