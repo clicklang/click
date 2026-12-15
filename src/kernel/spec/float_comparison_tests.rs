@@ -102,13 +102,6 @@ fn float_classification_lowering_preserves_native_selections_and_symbolic_calls(
             KernelTermNode::FloatClassify { .. }
         ));
 
-        let source = OldMachineTerm::ClickFunctionApplication {
-            name: "classification_operand".into(),
-            arguments: vec![PureFunctionArgument::Value(ProgramValue::UInt32(
-                crate::kernel::RetainedUInt32::literal(17),
-            ))],
-            declared: crate::kernel::DeclaredResultType::int32(),
-        };
         let operand = KernelTerm::float_call(
             format,
             "classification_operand".into(),
@@ -117,18 +110,16 @@ fn float_classification_lowering_preserves_native_selections_and_symbolic_calls(
                 None,
             )],
         );
-        let condition = lower(operand.clone(), true);
-        assert_eq!(condition, lower(operand, false));
-        let expected = match format {
-            KernelFloatType::Float32 => crate::kernel::KernelFloatType::Float32
-                .classification(source, FloatClassification::Zero),
-            KernelFloatType::Float64 => crate::kernel::KernelFloatType::Float64
-                .classification(source, FloatClassification::Zero),
-        };
-        assert_eq!(
-            KernelTermExport::stored_condition(&condition).unwrap(),
-            expected
-        );
+        let expected =
+            KernelTerm::float_classify(format, FloatClassification::Zero, operand.clone()).unwrap();
+        for disabled in [true, false] {
+            let condition = lower(operand.clone(), disabled);
+            assert_eq!(condition, expected);
+            assert_eq!(
+                KernelTermExport::stored_condition(&condition).unwrap(),
+                StoredConditionTerm::from_root(expected.clone()).unwrap()
+            );
+        }
     }
 }
 
@@ -136,8 +127,14 @@ fn float_classification_lowering_preserves_native_selections_and_symbolic_calls(
 fn float_comparison_lowering_preserves_symbolic_operator_polarity() {
     let _session = VerificationSession::enter();
     for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
-        let left = OldMachineTerm::var(Variable(1008100));
-        let right = OldMachineTerm::var(Variable(1008101));
+        let variable = |id| {
+            KernelTerm::variable(
+                crate::kernel::KernelType::Program(format.program_type()),
+                Variable(id),
+            )
+        };
+        let left = variable(1008100);
+        let right = variable(1008101);
         for operator in [
             ComparisonOperator::Equal,
             ComparisonOperator::NotEqual,
@@ -151,32 +148,24 @@ fn float_comparison_lowering_preserves_symbolic_operator_polarity() {
                 operator,
                 ComparisonOperator::Equal | ComparisonOperator::NotEqual
             );
-            let condition = if identity {
-                FloatCondition::Identity {
-                    left: Box::new(left.clone()),
-                    right: Box::new(right.clone()),
-                }
+            let arguments = [left.clone(), right.clone()];
+            let expected = if identity {
+                KernelTerm::float_identity(format, arguments)
             } else {
-                FloatCondition::Comparison {
-                    operator,
-                    left: Box::new(left.clone()),
-                    right: Box::new(right.clone()),
-                }
-            };
-            let condition = format.written_predicate(&condition);
+                KernelTerm::float_compare(format, operator, arguments)
+            }
+            .unwrap();
+            let actual = program_value_comparison_proposition(
+                &format.retain(left.clone()),
+                operator,
+                &format.retain(right.clone()),
+            );
             assert_eq!(
-                program_value_comparison_proposition(
-                    &format.retain(crate::kernel::KernelTerm::variable(
-                        crate::kernel::KernelType::Program(format.program_type()),
-                        Variable(1008100)
-                    )),
-                    operator,
-                    &format.retain(crate::kernel::KernelTerm::variable(
-                        crate::kernel::KernelType::Program(format.program_type()),
-                        Variable(1008101)
-                    ))
-                ),
-                Some(Proposition::condition_is(condition, !identity || equal))
+                actual,
+                Some(Proposition::condition_is(
+                    StoredConditionTerm::from_root(expected).unwrap(),
+                    !identity || equal
+                ))
             );
         }
     }
@@ -267,7 +256,7 @@ fn float_inequality_lowering_preserves_ieee_constant_results() {
 }
 
 #[test]
-fn float_call_results_retain_nested_arguments_and_match_native_production() {
+fn float_call_results_retain_both_calls_and_the_typed_argument() {
     let _session = VerificationSession::enter();
     for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
         let call = |argument| SpecExpression::PureFunctionApplication {
@@ -277,12 +266,13 @@ fn float_call_results_retain_nested_arguments_and_match_native_production() {
             pointer_result: None,
             result_object_class: None,
         };
-        let expression = call(call(SpecExpression::value(format.retain(
-            crate::kernel::KernelTerm::variable(
-                crate::kernel::KernelType::Program(format.program_type()),
-                Variable(1008203),
-            ),
-        ))));
+        let input = KernelTerm::variable(
+            KernelType::Program(format.program_type()),
+            Variable(1008203),
+        );
+        let expression = call(call(SpecExpression::value(format.retain(input.clone()))));
+        let step = |arg| KernelTerm::float_call(format, "float_step".into(), vec![(arg, None)]);
+        let expected = step(step(input));
         let state = ExecutionState::new();
         let scope = SpecScope::unbound(&state, None);
         let exports = KernelTermExport::float_export_count();
@@ -310,9 +300,10 @@ fn float_call_results_retain_nested_arguments_and_match_native_production() {
             &mut budget,
         )
         .unwrap();
+        assert_eq!(root, &expected);
         assert_eq!(
-            paths[0].value.clone().into_native(),
-            native[0].value.clone().into_native()
+            native[0].value.clone().into_native(),
+            format.retain(expected)
         );
     }
 }

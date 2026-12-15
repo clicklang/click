@@ -1,5 +1,6 @@
 use super::*;
 use crate::kernel::VerificationSession;
+use crate::kernel::test_terms as roots;
 
 fn word(format: MachineIntegerType, value: u128) -> SpecValue {
     SpecValue::Shared(KernelTerm::written_machine_literal(format, value))
@@ -263,17 +264,28 @@ fn conditional_evaluation_keeps_guarded_domains_and_ignores_ambient_truth() {
     let empty = PureFactContext::new();
     let native = evaluate(&empty, true);
     let retained = evaluate(&empty, false);
-    assert_eq!(retained.value.observe(), native.value.observe());
+
     assert_eq!(retained.obligations, native.obligations);
     assert!(!retained.obligations.is_empty());
     let condition = StoredConditionTerm::machine_compare(
         MachineIntegerType::Int32,
         CompareRelation::GreaterThan,
         [
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(998130))),
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+            roots::view(&roots::int32_variable(998130)),
+            roots::view(&roots::int32_literal(0)),
         ],
     );
+    let expected = roots::int32_if(
+        &condition,
+        roots::int32_add(roots::int32_variable(998130), roots::int32_literal(1)),
+        roots::int32_literal(0),
+    );
+    for result in [&native, &retained] {
+        assert_eq!(
+            result.value.observe(),
+            SpecValue::Shared(expected.clone()).observe()
+        );
+    }
     for truth in [false, true] {
         assert_eq!(
             retained.value,
@@ -296,13 +308,9 @@ mod scaling_tests {
 fn independent_opaque_call_guard_imports_have_the_same_observation() {
     let _session = VerificationSession::enter();
     let format = MachineIntegerType::Int32;
-    let guard = StoredConditionTerm::int32_equal(
-        OldMachineTerm::ClickFunctionApplication {
-            name: "flag".into(),
-            arguments: vec![],
-            declared: crate::kernel::DeclaredResultType::int32(),
-        },
-        OldMachineTerm::constant(1),
+    let guard = roots::conditions::int32_equal(
+        roots::click_call("flag", vec![], crate::kernel::DeclaredResultType::int32()),
+        roots::int32_literal(1),
     );
     let left = variable(format, 998204);
     let right = word(format, 0);
@@ -374,8 +382,8 @@ fn pointer_comparisons_preserve_written_operands_under_either_guard_fact() {
         MachineIntegerType::Int32,
         CompareRelation::GreaterThan,
         [
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(998130))),
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+            roots::view(&roots::int32_variable(998130)),
+            roots::view(&roots::int32_literal(0)),
         ],
     );
     let other = expr(998132);
