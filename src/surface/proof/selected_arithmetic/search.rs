@@ -2386,33 +2386,31 @@ mod logical_wrapper_search_tests {
 #[cfg(test)]
 mod retained_match_policy_tests {
     use super::*;
-    use crate::surface::tests::raw_machine_comparison;
+    use crate::kernel::{KernelMatch, KernelTermImport, test_terms as t};
+    use crate::surface::tests::raw_root_comparison;
     #[test]
     fn match_equality_keeps_word_planner_policy_in_both_carriers() {
         let _session = crate::kernel::VerificationSession::enter();
-        let native = OldMachineTerm::AlgebraicMatch {
-            scrutinee: Box::new(crate::kernel::KernelMatch::test_scrutinee(vec![])),
-            arms: vec![crate::kernel::AlgebraicBitvectorMatchArm {
-                variant: "Arm".into(),
-                bindings: vec![],
-                binding_names: Default::default(),
-                body: OldMachineTerm::constant(0),
-            }],
-        };
-        let observed =
-            crate::kernel::IntegerTerm::Machine(crate::kernel::SharedMachineIntegerTerm::intern(
+        let scrutinee = KernelTermImport::default().algebraic(&KernelMatch::test_scrutinee(vec![]));
+        let matched =
+            KernelMatch::test_arm(scrutinee, vec![], Default::default(), t::int32_literal(0))
+                .into_term();
+        let observed = crate::kernel::IntegerTerm::Machine(
+            crate::kernel::SharedMachineIntegerTerm::from_shared(
                 MachineIntegerType::Int32,
-                native.clone(),
-            ));
+                matched.clone(),
+            )
+            .expect("int32 match"),
+        );
         let common = crate::kernel::IntegerComparisonOperator::Equal.written(
             observed.into(),
             crate::kernel::IntegerTerm::constant_i64(1).into(),
         );
-        let written = raw_machine_comparison(
+        let written = raw_root_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
-            &native,
-            &OldMachineTerm::constant(1),
+            &matched,
+            &t::int32_literal(1),
         );
         for condition in [common, written] {
             assert!(is_word32_equality(&Proposition::condition_is(

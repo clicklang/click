@@ -6354,7 +6354,8 @@ resource cell(p: int32*) {
 #[cfg(test)]
 mod fold_quantity_activity_tests {
     use super::*;
-    use crate::surface::tests::raw_machine_comparison;
+    use crate::kernel::test_terms as t;
+    use crate::surface::tests::raw_root_comparison;
 
     #[test]
     fn literal_counts_ignore_unrelated_assumptions_and_keep_signed_bounds() {
@@ -6363,11 +6364,11 @@ mod fold_quantity_activity_tests {
             let mut assumptions = PureFactContext::new();
             for index in 0..size {
                 assumptions = assumptions.assume_condition_field(
-                    raw_machine_comparison(
+                    raw_root_comparison(
                         MachineIntegerType::Int32,
                         CompareRelation::LessEqual,
-                        &OldMachineTerm::var(Variable(9_810_000 + index)),
-                        &100u32.into(),
+                        &t::int32_variable(9_810_000 + index),
+                        &t::int32_literal(100),
                     ),
                     true,
                 );
@@ -6379,7 +6380,7 @@ mod fold_quantity_activity_tests {
                 (i32::MIN as u32, (false, false)),
                 (u32::MAX, (false, false)),
             ] {
-                let count: OldMachineTerm = value.into();
+                let count = t::int32_literal(value);
                 let (activity, work) = crate::instrumentation::measure_deterministic_work(|| {
                     fold_resource_quantity_activity((&count).into(), &assumptions)
                 });
@@ -6395,7 +6396,7 @@ mod fold_quantity_activity_tests {
     #[test]
     fn symbolic_counts_require_checked_zero_or_positive_facts() {
         let _session = crate::kernel::VerificationSession::enter();
-        let count = OldMachineTerm::var(Variable(9_820_001));
+        let count = t::int32_variable(9_820_001);
         assert_eq!(
             fold_resource_quantity_activity((&count).into(), &PureFactContext::new()),
             (false, false)
@@ -6406,11 +6407,11 @@ mod fold_quantity_activity_tests {
             (u32::MAX, (false, false)),
         ] {
             let assumptions = PureFactContext::new().assume_condition_field(
-                raw_machine_comparison(
+                raw_root_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::Equal,
                     &count,
-                    &value.into(),
+                    &t::int32_literal(value),
                 ),
                 true,
             );
@@ -6526,12 +6527,10 @@ mod declared_scalar_field_observation_tests {
             matches!(value, ProgramValue::Pointer(_)),
             "a pointer field must not be cached as an integer prefix"
         );
-        let expected = Address::loaded(&OldMachineTerm::read_named(
-            crate::kernel::ProgramPoint::at(&(crate::kernel::intern_memory(memory))),
-            Box::new(base.clone()),
-            crate::kernel::LoadKind::Int32,
-        ))
-        .unwrap();
+        let expected = Address::loaded_value_at(
+            &crate::kernel::ProgramPoint::at(&crate::kernel::intern_memory(memory)),
+            &base,
+        );
         assert!(value == ProgramValue::typed_pointer(expected, ProgramType::Int32Pointer));
         assert!(!matches!(
             named.load(&base.offset_by_bytes(4)),
@@ -6610,14 +6609,15 @@ mod declared_scalar_field_observation_tests {
                 panic!("expected an observed float field");
             };
             assert_eq!(value.program_type(), ty);
-            let operand = crate::kernel::FloatOperandView::from_value(&value).unwrap();
-            let Some(OldMachineTerm::MemoryLoad(point, address, kind)) = operand.written_operand()
+            let Some(crate::kernel::FloatOperandView::Shared(root)) =
+                crate::kernel::FloatOperandView::from_value(&value)
             else {
-                panic!("expected a float read");
+                panic!("expected a retained float");
             };
+            let (point, address, kind) = root.float_read_parts().expect("a float read");
             assert_eq!(point.read_version_id(), state.observation_point_id());
-            assert_eq!(**address, base);
-            assert_eq!(*kind, format.load_kind());
+            assert_eq!(*address, base);
+            assert_eq!(kind, format.load_kind());
         }
     }
 

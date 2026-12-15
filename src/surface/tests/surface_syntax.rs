@@ -1,6 +1,7 @@
 use super::*;
+use crate::kernel::test_terms as t;
 use crate::kernel::{CompareRelation, MachineIntegerType};
-use crate::surface::tests::raw_machine_comparison;
+use crate::surface::tests::raw_root_comparison;
 
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_00")]
@@ -1952,17 +1953,17 @@ fn records_checked_surface_forms_for_lowered_propositions() {
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_15")]
 fn surface_synthesis_qualifies_a_c_local_named_result() {
-    let local = OldMachineTerm::var(Variable(42));
+    let local = t::int32_var(Variable(42));
     let proposition = Proposition::condition_is(
-        raw_machine_comparison(
+        raw_root_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
             &local,
-            &OldMachineTerm::constant(0),
+            &t::int32_literal(0),
         ),
         true,
     );
-    let state = ExecutionState::new().with_local("result", crate::kernel::int32(local));
+    let state = ExecutionState::new().with_local("result", t::int32_value(local));
 
     let surface = synthesize_surface_proposition(&proposition, ParameterBinding::default(), &state)
         .expect("the local comparison should have a surface form");
@@ -2080,15 +2081,11 @@ fn surface_synthesis_prefers_struct_field_places_to_typed_loads() {
     let state = ExecutionState::new().begin_function_entry_memory();
     let owner = Address::new("arg-memory".into(), AddressOffset::constant(0));
     let proposition = Proposition::condition_is(
-        raw_machine_comparison(
+        raw_root_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
-            &OldMachineTerm::read_named(
-                state.program_point(),
-                Box::new(owner.clone()),
-                crate::kernel::LoadKind::Int32,
-            ),
-            &OldMachineTerm::constant(0),
+            &t::int32_read(state.program_point(), owner.clone()),
+            &t::int32_literal(0),
         ),
         true,
     );
@@ -2119,15 +2116,11 @@ fn surface_synthesis_prefers_struct_field_places_to_typed_loads() {
         .unwrap();
     let first_data_cell = crate::kernel::Load::at(version, &data_field).address();
     let proposition = Proposition::condition_is(
-        raw_machine_comparison(
+        raw_root_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
-            &OldMachineTerm::read_named(
-                state.program_point(),
-                Box::new(first_data_cell),
-                crate::kernel::LoadKind::Int32,
-            ),
-            &OldMachineTerm::constant(0),
+            &t::int32_read(state.program_point(), first_data_cell),
+            &t::int32_literal(0),
         ),
         true,
     );
@@ -5452,20 +5445,20 @@ fn a_conjunct_of_one_source_facts_lowering_finds_that_fact() {
         right: current_int(1),
     };
     let stated = Proposition::condition_is(
-        raw_machine_comparison(
+        raw_root_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
-            &OldMachineTerm::var(Variable(984_500)),
-            &OldMachineTerm::constant(1),
+            &t::int32_var(Variable(984_500)),
+            &t::int32_literal(1),
         ),
         true,
     );
     let side = Proposition::condition_is(
-        raw_machine_comparison(
+        raw_root_comparison(
             MachineIntegerType::Int32,
             CompareRelation::LessThan,
-            &OldMachineTerm::var(Variable(984_501)),
-            &OldMachineTerm::constant(7),
+            &t::int32_var(Variable(984_501)),
+            &t::int32_literal(7),
         ),
         true,
     );
@@ -5494,11 +5487,11 @@ fn a_conjunct_of_one_source_facts_lowering_finds_that_fact() {
         right: current_int(2),
     };
     let left_kernel = Proposition::condition_is(
-        raw_machine_comparison(
+        raw_root_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
-            &OldMachineTerm::var(Variable(984_502)),
-            &OldMachineTerm::constant(2),
+            &t::int32_var(Variable(984_502)),
+            &t::int32_literal(2),
         ),
         true,
     );
@@ -5564,21 +5557,20 @@ fn printed_machine_arithmetic_keeps_exact_transport_premises() {
 #[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_34")]
 fn synthesized_signed_difference_preserves_its_type_without_literals() {
     let less_equal = |left, right| {
-        raw_machine_comparison(
+        raw_root_comparison(
             MachineIntegerType::Int32,
             CompareRelation::LessEqual,
             &left,
             &right,
         )
     };
-    let hi = OldMachineTerm::var(Variable(984_600));
-    let lo = OldMachineTerm::var(Variable(984_601));
-    let difference = OldMachineTerm::subtract_at(MachineIntegerType::Int32, hi.clone(), lo.clone());
-    let original =
-        Proposition::condition_is(less_equal(OldMachineTerm::constant(0), difference), true);
+    let hi = t::int32_var(Variable(984_600));
+    let lo = t::int32_var(Variable(984_601));
+    let difference = t::int32_subtract(hi.clone(), lo.clone());
+    let original = Proposition::condition_is(less_equal(t::int32_literal(0), difference), true);
     let state = ExecutionState::new()
-        .with_local("hi", crate::kernel::int32(hi.clone()))
-        .with_local("lo", crate::kernel::int32(lo.clone()));
+        .with_local("hi", t::int32_value(hi.clone()))
+        .with_local("lo", t::int32_value(lo.clone()));
     let surface =
         synthesize_surface_proposition(&original, ParameterBinding::default(), &state).unwrap();
     let printed = printing::source_click_proposition(&surface);
@@ -5592,18 +5584,18 @@ fn synthesized_signed_difference_preserves_its_type_without_literals() {
     let mut bounds = Vec::new();
     for term in [hi.clone(), lo.clone()] {
         bounds.push(Proposition::condition_is(
-            less_equal(OldMachineTerm::constant(0), term.clone()),
+            less_equal(t::int32_literal(0), term.clone()),
             true,
         ));
         bounds.push(Proposition::condition_is(
-            less_equal(term, OldMachineTerm::constant(100)),
+            less_equal(term, t::int32_literal(100)),
             true,
         ));
     }
     let facts = crate::surface::verification::assumptions_from_propositions(&bounds);
     let values = ProgramValueBindings::from([
-        ("hi".to_string(), crate::kernel::int32(hi)),
-        ("lo".to_string(), crate::kernel::int32(lo)),
+        ("hi".to_string(), t::int32_value(hi)),
+        ("lo".to_string(), t::int32_value(lo)),
     ]);
     let predicates = PredicateEnvironment::new(&[]);
     let functions = ClickFunctionEnvironment::new(&[]);

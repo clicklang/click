@@ -7,7 +7,7 @@ use crate::kernel::test_terms::{
 };
 use crate::kernel::{CompareRelation, MachineIntegerType};
 use crate::surface::proof::pure_theorems::PureTheoremContext;
-use crate::surface::tests::raw_machine_comparison;
+use crate::surface::tests::raw_root_comparison;
 
 #[test]
 #[cfg(not(feature = "fast-gate"))]
@@ -315,12 +315,11 @@ fn rewrite_history_keys_share_call_carriers_and_keep_state_authority() {
                 root = KernelTermImport::default().machine_call(format, &application);
             }
             Proposition::condition_is(
-                raw_machine_comparison(
+                raw_root_comparison(
                     format,
                     CompareRelation::Equal,
-                    root.machine_conversion_leaf().unwrap(),
-                    &crate::kernel::machine_integer::range::constant_word(format, &0.into())
-                        .unwrap(),
+                    &root,
+                    &crate::kernel::test_terms::machine_literal(format, 0),
                 ),
                 true,
             )

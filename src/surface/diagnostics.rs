@@ -5230,19 +5230,18 @@ pub(in crate::surface) fn store_cause_between_indexes_for_tests(
 #[cfg(test)]
 pub(in crate::surface) fn store_cause_between_indexes_with_facts_for_tests(
     object: &str,
-    read_index: (&str, Option<OldMachineTerm>),
-    written_index: (&str, Option<OldMachineTerm>),
+    read_index: (&str, Option<crate::kernel::KernelTerm>),
+    written_index: (&str, Option<crate::kernel::KernelTerm>),
     element_bytes: Option<u32>,
     read_bytes: u32,
     store_bytes: Option<u32>,
     stated: &[&Proposition],
 ) -> String {
-    let spelled = |(index, index_term): (&str, Option<OldMachineTerm>)| SourceCell {
+    let spelled = |(index, index_term): (&str, Option<crate::kernel::KernelTerm>)| SourceCell {
         object: object.to_string(),
         index: CellIndex::Named(index.to_string()),
         element_bytes,
-        index_term: index_term
-            .map(|word| StoredMachineTerm::from_written_word(MachineIntegerType::Int32, word)),
+        index_term: index_term.map(crate::kernel::test_terms::stored),
     };
     describe_same_object_store_cause(
         &spelled(read_index),

@@ -1,24 +1,25 @@
 use super::*;
 use crate::kernel::StoredConditionTerm;
+use crate::kernel::test_terms as t;
 use crate::kernel::{CompareRelation, MachineIntegerType};
-use crate::surface::tests::raw_machine_comparison;
+use crate::surface::tests::raw_root_comparison;
 
 #[test]
 fn floating_outcome_literals_keep_their_ieee_bits_without_native_output() {
-    use crate::kernel::{ExecutionValue, KernelFloatType, KernelTermImport};
+    use crate::kernel::{ExecutionValue, KernelFloatType};
     for (format, bits, expected) in [
         (
             KernelFloatType::Float32,
-            OldMachineTerm::constant(0x8000_0000),
+            0x8000_0000,
             "float32_from_bits(0x80000000)",
         ),
         (
             KernelFloatType::Float64,
-            OldMachineTerm::uint64_constant(0x7ff8_0000_0000_0007),
+            0x7ff8_0000_0000_0007,
             "float64_from_bits(0x7ff8000000000007u64)",
         ),
     ] {
-        let root = KernelTermImport::default().float(format, &bits);
+        let root = format.literal_from_bits(bits);
         let value = ExecutionValue::Shared(root.clone());
         assert_eq!(
             crate::surface::diagnostics::describe_execution_value(
@@ -1017,21 +1018,21 @@ fn verifier_diagnostics_are_bounded_deterministically_at_utf8_boundaries() {
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by diagnostic_batch_06")]
 fn a_condition_search_miss_spells_its_goal_and_premises() {
-    let x = OldMachineTerm::var(Variable(1));
-    let y = OldMachineTerm::var(Variable(2));
-    let at_most = |term: &OldMachineTerm, bound: u32| {
+    let x = t::int32_var(Variable(1));
+    let y = t::int32_var(Variable(2));
+    let at_most = |term: &crate::kernel::KernelTerm, bound: u32| {
         Proposition::condition_is(
-            raw_machine_comparison(
+            raw_root_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::LessEqual,
                 term,
-                &OldMachineTerm::constant(bound),
+                &t::int32_literal(bound),
             ),
             true,
         )
     };
     let goal = Proposition::condition_is(
-        raw_machine_comparison(
+        raw_root_comparison(
             MachineIntegerType::Int32,
             CompareRelation::LessEqual,
             &x,
@@ -1052,8 +1053,8 @@ fn a_condition_search_miss_spells_its_goal_and_premises() {
         ),
     ];
     let arguments = vec![
-        ProgramExpression::value(crate::kernel::int32(x.clone())),
-        ProgramExpression::value(crate::kernel::int32(y.clone())),
+        ProgramExpression::value(t::int32_value(x.clone())),
+        ProgramExpression::value(t::int32_value(y.clone())),
     ];
     let message = super::proof::describe_condition_search_miss(
         &goal,
@@ -1073,11 +1074,11 @@ fn verifier_diagnostics_bound_fact_items() {
     let facts = (0..20)
         .map(|index| {
             Proposition::condition_is(
-                raw_machine_comparison(
+                raw_root_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::Equal,
-                    &OldMachineTerm::constant(index),
-                    &OldMachineTerm::constant(index),
+                    &t::int32_literal(index),
+                    &t::int32_literal(index),
                 ),
                 true,
             )
@@ -1621,11 +1622,11 @@ fn a_store_wider_than_an_element_is_refused_by_bytes_not_by_index() {
 
     // An inequality the facts already state is not offered again: stating it
     // a second time cannot change what this check concludes.
-    use crate::kernel::{OldMachineTerm, Proposition, Variable};
-    let i = OldMachineTerm::var(Variable(1));
-    let j = OldMachineTerm::var(Variable(2));
+    use crate::kernel::{Proposition, Variable};
+    let i = t::int32_var(Variable(1));
+    let j = t::int32_var(Variable(2));
     let differ = Proposition::condition_is(
-        raw_machine_comparison(MachineIntegerType::Int32, CompareRelation::Equal, &j, &i),
+        raw_root_comparison(MachineIntegerType::Int32, CompareRelation::Equal, &j, &i),
         false,
     );
     assert_eq!(
@@ -1643,31 +1644,13 @@ fn a_store_wider_than_an_element_is_refused_by_bytes_not_by_index() {
     );
 
     let format = MachineIntegerType::Int32;
-    let sum = crate::kernel::KernelTerm::machine_binary_shared(
-        format,
-        crate::kernel::MachineBinaryOp::Add,
-        [
-            crate::kernel::KernelTerm::variable(
-                crate::kernel::KernelType::Program(ProgramType::Int32),
-                Variable(1),
-            ),
-            crate::kernel::KernelTerm::int32_literal(1),
-        ],
-    );
-    let sum_as_written = crate::kernel::KernelTermExport::machine(&sum).unwrap();
+    let sum = t::int32_add(i.clone(), t::int32_literal(1));
+    let before = crate::kernel::KernelTermExport::machine_export_count();
     let differ = Proposition::condition_is(
-        crate::kernel::StoredConditionTerm::written_machine_comparison(
-            format,
-            CompareRelation::Equal,
-            [crate::kernel::MachineOperandView::Shared(&sum), (&j).into()],
-        ),
+        raw_root_comparison(format, CompareRelation::Equal, &sum, &j),
         false,
     );
-    let before = crate::kernel::KernelTermExport::machine_export_count();
-    for (read, store) in [
-        (sum_as_written.clone(), j.clone()),
-        (j.clone(), sum_as_written),
-    ] {
+    for (read, store) in [(sum.clone(), j.clone()), (j.clone(), sum)] {
         let cause = super::diagnostics::store_cause_between_indexes_with_facts_for_tests(
             "a",
             ("i + 1", Some(read)),
@@ -1684,11 +1667,11 @@ fn a_store_wider_than_an_element_is_refused_by_bytes_not_by_index() {
         before
     );
     let unrelated = Proposition::condition_is(
-        raw_machine_comparison(
+        raw_root_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
             &i,
-            &OldMachineTerm::constant(0),
+            &t::int32_literal(0),
         ),
         false,
     );
@@ -1759,13 +1742,13 @@ fn empty_footprint_rejects_a_fact_aliased_write_and_effect_range() {
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by diagnostic_batch_10")]
 fn a_conditional_term_spells_its_unsigned_guard() {
-    let x = OldMachineTerm::var(crate::kernel::Variable(7));
-    let term = OldMachineTerm::If {
-        condition: StoredConditionTerm::unsigned_less_than(x.clone(), OldMachineTerm::constant(4)),
-        then_term: Box::new(x),
-        else_term: Box::new(OldMachineTerm::constant(5)),
-    };
-    let rendered = super::diagnostics::describe_bitvector(&term);
+    let x = t::int32_variable(7);
+    let guard = t::root_condition::unsigned_less_than(x.clone(), t::int32_literal(4));
+    let term = t::machine_if(&guard, x, t::int32_literal(5));
+    let rendered = super::diagnostics::describe_machine_operand(
+        crate::kernel::MachineOperandView::Shared(&term),
+        ParameterBinding::default(),
+    );
     assert!(rendered.contains(" < 4 (unsigned)"), "{rendered}");
     assert!(!rendered.contains('^'), "{rendered}");
 }
@@ -1775,29 +1758,28 @@ fn a_conditional_term_spells_its_unsigned_guard() {
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by diagnostic_batch_10")]
 fn a_uint32_order_is_named_as_unsigned() {
-    let (x, y) = (
-        OldMachineTerm::var(crate::kernel::Variable(8)),
-        OldMachineTerm::var(crate::kernel::Variable(9)),
-    );
+    let ty = MachineIntegerType::UInt32;
+    let (x, y) = (Variable(8), Variable(9));
+    let [x32, y32] = [x, y].map(|variable| t::machine_variable(ty, variable));
     for (condition, kind) in [
         (
-            StoredConditionTerm::unsigned_less_than(x.clone(), y.clone()),
+            t::root_condition::unsigned_less_than(x32.clone(), y32.clone()),
             "uint32 less-than",
         ),
         (
-            StoredConditionTerm::unsigned_less_equal(x.clone(), y.clone()),
+            t::root_condition::unsigned_less_equal(x32.clone(), y32.clone()),
             "uint32 less-or-equal",
         ),
         (
-            StoredConditionTerm::unsigned_greater_than(x.clone(), y.clone()),
+            t::root_condition::unsigned_greater_than(x32.clone(), y32.clone()),
             "uint32 greater-than",
         ),
         (
-            StoredConditionTerm::unsigned_greater_equal(x.clone(), y.clone()),
+            t::root_condition::unsigned_greater_equal(x32.clone(), y32.clone()),
             "uint32 greater-or-equal",
         ),
         (
-            StoredConditionTerm::uint64_less_than(x.clone(), y.clone()),
+            t::root_condition::uint64_less_than(t::uint64_var(x), t::uint64_var(y)),
             "uint64 less-than",
         ),
     ] {
@@ -1808,15 +1790,11 @@ fn a_uint32_order_is_named_as_unsigned() {
     }
 
     use crate::kernel::{
-        BooleanOperandView, CompareRelation, KernelTerm, KernelTermExport, KernelTermImport,
-        MachineIntegerType, OverflowOperation,
+        BooleanOperandView, KernelTerm, KernelTermExport, MachineBinaryOp, OverflowOperation,
     };
-    let ty = MachineIntegerType::UInt32;
-    let mut import = KernelTermImport::default();
-    let term = OldMachineTerm::add(x, y);
     let operands = [
-        import.machine(ty, &term),
-        import.machine(ty, &OldMachineTerm::constant(5)),
+        t::machine_binary(ty, MachineBinaryOp::Add, x32, y32),
+        t::uint32_literal(5),
     ];
     let exports = KernelTermExport::machine_export_count();
     for (condition, kind) in [
@@ -3689,8 +3667,7 @@ fn native_view_solve_distinguishes_a_rejected_kernel_query() {
 fn pending_call_obligations_use_shared_goal_printer_and_state_legend() {
     let _typed = crate::surface::proof_diagnostics::render::TypedNotationScope::enter();
     use crate::kernel::{
-        Address, AddressOffset, OldMachineTerm, ProofObligation, Proposition, RuntimeError,
-        SymbolicMemory,
+        Address, AddressOffset, ProofObligation, Proposition, RuntimeError, SymbolicMemory,
     };
     use crate::surface::proof_diagnostics::render::{
         MemoryStateLabels, render_proposition_labeled,
@@ -3698,15 +3675,14 @@ fn pending_call_obligations_use_shared_goal_printer_and_state_legend() {
     let memory = SymbolicMemory::new();
     let pointer = Address::new("pending_read_cell".into(), AddressOffset::constant(0));
     let goal = Proposition::condition_is(
-        raw_machine_comparison(
+        raw_root_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
-            &OldMachineTerm::read_named(
-                crate::kernel::ProgramPoint::at(&(crate::kernel::intern_memory(memory))),
-                Box::new(pointer),
-                crate::kernel::LoadKind::Int32,
+            &t::int32_read(
+                crate::kernel::ProgramPoint::at(&crate::kernel::intern_memory(memory)),
+                pointer,
             ),
-            &OldMachineTerm::constant(7),
+            &t::int32_literal(7),
         ),
         true,
     );

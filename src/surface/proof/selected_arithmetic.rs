@@ -953,15 +953,16 @@ theorem black_color_is_black(color: Color) {
 
     #[test]
     fn native_rewrite_operands_survive_integer_source_expansion() {
-        let used = OldMachineTerm::var(Variable(920_001));
-        let capacity = OldMachineTerm::var(Variable(920_002));
-        let slots = OldMachineTerm::var(Variable(920_003));
+        use crate::kernel::test_terms as t;
+        let used = t::int32_variable(920_001);
+        let capacity = t::int32_variable(920_002);
+        let slots = t::int32_variable(920_003);
         let kernel = Proposition::condition_is(
-            crate::surface::tests::raw_machine_comparison(
+            crate::surface::tests::raw_root_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
                 &capacity,
-                &binary_node!(Int32, Add, used, slots),
+                &t::int32_add(used, slots),
             ),
             true,
         );
