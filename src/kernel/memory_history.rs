@@ -317,7 +317,7 @@ pub(crate) fn resources_directly_match(
                         // 64-bit bounds, such as a whole object of abstract
                         // size, `[0, sizeof(T))`, match as written.
                         (RangeIndexKind::UInt64, RangeIndexKind::UInt64) => {
-                            left.wide_bounds() == right.wide_bounds()
+                            left.stored_bounds() == right.stored_bounds()
                         }
                         (RangeIndexKind::Int32, RangeIndexKind::Int32) => {
                             let (left_start, left_end) = left.retained_bounds();

@@ -813,7 +813,7 @@ fn sole_symbolic_write_owner_preserves_bounds_authority_and_forks() {
     let second = ResourceFact::own_memory(MemoryRange::new_with_element_width(
         alias,
         crate::kernel::MachineOperandView::Old(&0u32.into()),
-        crate::kernel::MachineOperandView::Old(&range.end().clone()),
+        range.end_operand(),
         1,
     ));
     let ambiguous = resources.clone().unchecked_with_fact(second.clone());

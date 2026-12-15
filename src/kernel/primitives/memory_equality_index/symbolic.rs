@@ -449,23 +449,19 @@ impl ResourceContext {
         let element_required = (required.element_width() == 1
             && required.constant_start() == Some(0))
         .then(|| {
-            // TODO(M5-delete): B — `MemoryRange` holds written words.
             crate::kernel::reasoning::element_count_from_byte_operand(
-                crate::kernel::MachineOperandView::Old(required.end()),
+                required.end_operand(),
                 available.element_width(),
             )
-            .map(|count| {
-                crate::kernel::MachineOperandView::Shared(&count)
-                    .written_predicate_operand()
-                    .into_owned()
-            })
         })
         .flatten()
         .map(|end| {
             MemoryRange::new_with_element_width(
                 required.base().clone(),
-                crate::kernel::MachineOperandView::Old(&0u32.into()),
-                crate::kernel::MachineOperandView::Old(&end),
+                crate::kernel::MachineOperandView::Shared(
+                    &crate::kernel::KernelTerm::int32_literal(0),
+                ),
+                crate::kernel::MachineOperandView::Shared(&end),
                 available.element_width(),
             )
         });

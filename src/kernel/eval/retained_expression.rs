@@ -1986,18 +1986,11 @@ fn written_pointer_index_domain(
         if range.element_width() != byte_width || inclusive && range.start_pointer() != base {
             return None;
         }
-        match range.wide_bounds() {
-            None => narrow_range_bounds(
-                MachineOperandView::Old(range.start()),
-                MachineOperandView::Old(range.end()),
-            )?,
-            Some((start, end)) => written_wide_pointer_index_bounds(
-                format,
-                index,
-                MachineOperandView::Old(start),
-                MachineOperandView::Old(end),
-                upper_relation,
-            )?,
+        match range.wide_bound_operands() {
+            None => narrow_range_bounds(range.start_operand(), range.end_operand())?,
+            Some((start, end)) => {
+                written_wide_pointer_index_bounds(format, index, start, end, upper_relation)?
+            }
         }
     } else {
         return None;

@@ -3414,8 +3414,8 @@ pub(crate) fn plan_stable_view_transfer_with_protocol_effect(
         };
         let same_memory_span = match (requirement.fact.resource(), caller_fact.resource()) {
             (Resource::Memory(required), Resource::Memory(caller)) => {
-                match (required.wide_bounds(), caller.wide_bounds()) {
-                    (None, None) => {
+                match (required.has_wide_bounds(), caller.has_wide_bounds()) {
+                    (false, false) => {
                         let required_bytes = required.loadable_byte_count();
                         let caller_bytes = caller.loadable_byte_count();
                         assumptions.bitvector_terms_equal_for_transport_views(
@@ -3425,20 +3425,21 @@ pub(crate) fn plan_stable_view_transfer_with_protocol_effect(
                     }
                     // Two wide ranges have one span when their widths and
                     // 64-bit bounds agree.
-                    (Some((required_start, required_end)), Some((caller_start, caller_end))) => {
-                        let same = |left: &OldMachineTerm, right: &OldMachineTerm| {
-                            left == right
-                                || assumptions.decide_boolean_operand(
-                                    crate::kernel::StoredConditionTerm::uint64_equal(
-                                        left.clone(),
-                                        right.clone(),
-                                    )
-                                    .producer_view(),
-                                ) == Some(true)
-                        };
+                    (true, true) => {
                         required.element_width() == caller.element_width()
-                            && same(required_start, caller_start)
-                            && same(required_end, caller_end)
+                            && required
+                                .stored_bounds()
+                                .into_iter()
+                                .zip(caller.stored_bounds())
+                                .all(|(left, right)| {
+                                    left == right
+                                        || assumptions.decide_boolean_operand(
+                                            crate::kernel::StoredConditionTerm::word64_equal_views(
+                                                [left.operand_view(), right.operand_view()],
+                                            )
+                                            .producer_view(),
+                                        ) == Some(true)
+                                })
                     }
                     _ => false,
                 }

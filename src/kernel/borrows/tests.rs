@@ -117,8 +117,14 @@ fn partial_owned_borrow_returns_only_its_slice_with_the_callers_opaque_domain() 
         .as_ref()
         .expect("borrowed slice retains its caller domain");
     let returned_range = returned.memory_own_range().unwrap();
-    assert_eq!(returned_range.start(), &1u32.into());
-    assert_eq!(returned_range.end(), &2u32.into());
+    assert_eq!(
+        returned_range.start_operand().written_literal_bits(),
+        Some((crate::kernel::MachineIntegerType::Int32, 1))
+    );
+    assert_eq!(
+        returned_range.end_operand().written_literal_bits(),
+        Some((crate::kernel::MachineIntegerType::Int32, 2))
+    );
     assert_eq!(
         returned_range.access_provenance(),
         owner.memory_own_range().unwrap().access_provenance()

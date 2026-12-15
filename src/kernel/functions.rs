@@ -7503,9 +7503,11 @@ fn prepare_verified_function_call<'a>(
                 start,
                 end,
             ),
-            None => {
-                StoredConditionTerm::signed_less_equal(range.start().clone(), range.end().clone())
-            }
+            None => StoredConditionTerm::word32_compare_views(
+                MachineIntegerType::Int32,
+                CompareRelation::LessEqual,
+                [range.start_operand(), range.end_operand()],
+            ),
         };
         match guard_context.decide_boolean_operand(order.producer_view()) {
             Some(true) => {}

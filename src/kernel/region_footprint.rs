@@ -48,7 +48,8 @@ fn recorded_store_footprint_matches_only_the_same_written_literal() {
         1,
     );
 
-    assert_eq!(store.byte_footprint(), named.byte_footprint());
+    assert_eq!(store.start_pointer(), named.start_pointer());
+    assert_eq!(store.loadable_byte_count(), named.loadable_byte_count());
     assert_eq!(written_literal_footprint(&store), Some((base, 12)));
     assert_eq!(
         written_literal_footprint(&store),

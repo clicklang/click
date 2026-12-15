@@ -1359,8 +1359,14 @@ fn declared_loop_frame_is_installed_from_the_loop_specs_not_from_segments() {
         .expect("a declared frame is installed at loop entry");
     assert_eq!(ranges.len(), 1);
     assert_eq!(ranges[0].base(), &pointer);
-    assert_eq!(ranges[0].start(), &OldMachineTerm::constant(0));
-    assert_eq!(ranges[0].end(), &OldMachineTerm::constant(1));
+    assert_eq!(
+        ranges[0].start_operand().written_literal_bits(),
+        Some((crate::kernel::MachineIntegerType::Int32, 0))
+    );
+    assert_eq!(
+        ranges[0].end_operand().written_literal_bits(),
+        Some((crate::kernel::MachineIntegerType::Int32, 1))
+    );
 
     // When the kernel cannot read the spec (no definition to expand it
     // through), the frame stays uninstalled and the back edge refuses it;

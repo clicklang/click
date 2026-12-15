@@ -2917,8 +2917,14 @@ mod resource_frame_substitution_tests {
         let actual = effect_checks[0]
             .validated_ranges()
             .expect("validated carrier must be retained");
-        assert_eq!(actual[0].start(), &OldMachineTerm::constant(4));
-        assert_eq!(actual[0].end(), &OldMachineTerm::constant(5));
+        assert_eq!(
+            actual[0].start_operand().written_literal_bits(),
+            Some((crate::kernel::MachineIntegerType::Int32, 4))
+        );
+        assert_eq!(
+            actual[0].end_operand().written_literal_bits(),
+            Some((crate::kernel::MachineIntegerType::Int32, 5))
+        );
         assert_eq!(actual[0].base.offset, AddressOffset::constant(16));
     }
 

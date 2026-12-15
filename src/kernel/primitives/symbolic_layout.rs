@@ -676,7 +676,9 @@ mod tests {
                 Some((layout, Some(1)))
             );
             assert_eq!(
-                TypeParameterName::of_size_term(&layout.size_term()),
+                TypeParameterName::of_size_operand(
+                    layout.size_value().written_machine().unwrap().1
+                ),
                 Some(layout.value_type())
             );
             let OldMachineTerm::PureFunctionApplication { name, arguments } = layout.size_term()

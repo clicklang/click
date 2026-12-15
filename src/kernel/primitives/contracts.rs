@@ -3328,13 +3328,6 @@ impl MemoryRange {
         )
     }
 
-    /// The bounds as signed 32-bit indices, or nothing for a wide range: for
-    /// a reader that answers "unknown" where it cannot read the bounds.
-    pub(crate) fn int32_bounds(&self) -> Option<(&OldMachineTerm, &OldMachineTerm)> {
-        (self.kind == RangeIndexKind::Int32)
-            .then(|| (self.start_bound.old_form(), self.end_bound.old_form()))
-    }
-
     /// That this range's memory is live in `memory`. An `Int32` range
     /// counts its bytes in 32 bits. A wide one states the wide fact: its
     /// count is the unsigned 64-bit `(end - start) * width`, written by
@@ -3491,12 +3484,6 @@ impl MemoryRange {
         })
     }
 
-    /// The bounds of a wide range, which no signed 32-bit reader may take.
-    pub(crate) fn wide_bounds(&self) -> Option<(&OldMachineTerm, &OldMachineTerm)> {
-        self.has_wide_bounds()
-            .then(|| (self.start_bound.old_form(), self.end_bound.old_form()))
-    }
-
     /// A reader of signed 32-bit bounds met a wide range. It was never
     /// taught the wide reading, and answering would misread the bounds, so
     /// it stops.
@@ -3506,22 +3493,6 @@ impl MemoryRange {
             self.kind == RangeIndexKind::Int32,
             "a signed 32-bit reader was given a wide memory range"
         );
-    }
-
-    /// Returns this element-indexed range as a physical byte footprint.
-    ///
-    /// `MemoryRange` deliberately keeps its public bounds in element units:
-    /// those are the units used by resource clauses such as `p[0..n]`.
-    /// Callers that need to compare the actual memory occupied by a range can
-    /// use this bounded, derived view without introducing a second resource
-    /// representation. The returned pointer is the first byte of the range;
-    /// the second value is its byte length.
-    #[cfg(test)]
-    pub(crate) fn byte_footprint(&self) -> (Address, OldMachineTerm) {
-        (
-            self.start_pointer(),
-            memory_range_byte_count(self.start().clone(), self.end().clone(), self.element_width),
-        )
     }
 
     /// Read the count only for a signed 32-bit byte footprint.
@@ -3835,18 +3806,6 @@ impl MemoryRange {
     pub(crate) fn end_operand(&self) -> MachineOperandView<'_> {
         self.assert_int32();
         self.end_bound.operand_view()
-    }
-
-    #[track_caller]
-    pub fn start(&self) -> &OldMachineTerm {
-        self.assert_int32();
-        self.start_bound.old_form()
-    }
-
-    #[track_caller]
-    pub fn end(&self) -> &OldMachineTerm {
-        self.assert_int32();
-        self.end_bound.old_form()
     }
 
     /// The write set of memory no clause names: the largest valid span at
@@ -5913,7 +5872,7 @@ mod retained_loadable_count_tests {
         let range = MemoryRange::from_bound_operands(
             base.clone(),
             StoredMachineTerm::from_root(KernelTerm::int32_literal(0)).unwrap(),
-            StoredMachineTerm::from_root(end).unwrap(),
+            StoredMachineTerm::from_root(end.clone()).unwrap(),
             4,
             RangeIndexKind::Int32,
         );
@@ -5925,8 +5884,13 @@ mod retained_loadable_count_tests {
         assert_eq!(normalized.constant_start(), Some(0));
         let (_, bytes) = normalized.retained_bounds();
         assert!(bytes.root().is_some());
-        let (_, expected) = range.byte_footprint();
-        assert_eq!(bytes.old_form(), &expected);
+        let expected = KernelTerm::machine_binary_shared(
+            format,
+            MachineBinaryOp::Multiply,
+            [end, KernelTerm::int32_literal(4)],
+        );
+        assert_eq!(bytes.root(), Some(&expected));
+        assert!(!bytes.has_written_output());
     }
 
     #[test]
@@ -5946,10 +5910,11 @@ mod retained_loadable_count_tests {
         assert!(!start.has_written_output() && !end.has_written_output());
         assert!(range.has_wide_bounds());
         assert!(!start.has_written_output() && !end.has_written_output());
-        let (written_start, written_end) = range.wide_bounds().unwrap();
-        assert_eq!(written_start, &OldMachineTerm::uint64_constant(1));
-        assert_eq!(written_end, &OldMachineTerm::uint64_constant(7));
-        assert!(start.has_written_output() && end.has_written_output());
+        let (lower, upper) = range.wide_bound_operands().unwrap();
+        assert_eq!(lower.written_literal_bits(), Some((format, 1)));
+        assert_eq!(upper.written_literal_bits(), Some((format, 7)));
+        assert!(range.int32_stored_bounds().is_none());
+        assert!(!start.has_written_output() && !end.has_written_output());
     }
 
     mod scaling_tests {

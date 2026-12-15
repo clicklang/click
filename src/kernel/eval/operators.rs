@@ -2790,13 +2790,16 @@ fn pointer_has_object_provenance_evidence(
         };
         (!fact.is_own() || fact.has_proven_positive_quantity(assumptions))
             && decide(pointer_object_identity_condition(pointer, range.base()))
-            && decide(match range.wide_bounds() {
-                Some((start, end)) => {
-                    StoredConditionTerm::uint64_less_than(start.clone(), end.clone())
-                }
-                None => StoredConditionTerm::signed_less_than(
-                    range.start().clone(),
-                    range.end().clone(),
+            && decide(match range.wide_bound_operands() {
+                Some((start, end)) => StoredConditionTerm::written_unsigned_word64_order_views(
+                    CompareRelation::LessThan,
+                    start,
+                    end,
+                ),
+                None => StoredConditionTerm::word32_compare_views(
+                    MachineIntegerType::Int32,
+                    CompareRelation::LessThan,
+                    [range.start_operand(), range.end_operand()],
                 ),
             })
     };
@@ -2822,15 +2825,19 @@ fn pointer_has_object_provenance_evidence(
                     unreachable!("viewability object index contains only viewability facts")
                 };
                 // A wide fact's count is an unsigned 64-bit term.
+                let zero = int32_literal(0);
+                let zero = MachineOperandView::Shared(&zero);
                 let positive = if *wide {
-                    StoredConditionTerm::uint64_less_than(
-                        OldMachineTerm::constant(0),
-                        bytes.old_form().clone(),
+                    StoredConditionTerm::written_unsigned_word64_order_views(
+                        CompareRelation::LessThan,
+                        zero,
+                        bytes.operand_view(),
                     )
                 } else {
-                    StoredConditionTerm::signed_greater_than(
-                        bytes.old_form().clone(),
-                        OldMachineTerm::constant(0),
+                    StoredConditionTerm::word32_compare_views(
+                        MachineIntegerType::Int32,
+                        CompareRelation::GreaterThan,
+                        [bytes.operand_view(), zero],
                     )
                 };
                 crate::kernel::reasoning::memory_range_still_available(
@@ -4810,7 +4817,7 @@ fn held_range_membership(
             if range.element_width() != byte_width {
                 continue;
             }
-            if let Some((start, end)) = range.wide_bounds() {
+            if let Some((start, end)) = range.wide_bound_operands() {
                 let Some(index) =
                     pointer.shared_wide_element_index_from_base(range.base(), byte_width)
                 else {
@@ -4819,9 +4826,9 @@ fn held_range_membership(
                 if survey.consider(
                     assumptions,
                     facts,
-                    MachineOperandView::Old(start),
+                    start,
                     index.operand_view(),
-                    MachineOperandView::Old(end),
+                    end,
                     range.base().object_base() == object,
                     range.base() == operand,
                     true,

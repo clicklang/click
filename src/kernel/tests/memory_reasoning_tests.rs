@@ -189,18 +189,27 @@ fn memory_range_can_be_framed_as_a_byte_footprint() {
     let range = int32_width_range(base.clone(), int32_literal(2), int32_literal(5), 1);
     assert_eq!(range.element_width(), 1);
 
-    let (byte_base, byte_length) = range.byte_footprint();
+    let byte_base = range.start_pointer();
     assert_eq!(byte_base, base.offset_by_root_elements(int32_literal(2), 1));
-    assert_eq!(byte_length, old_word(&int32_literal(3)));
+    assert_eq!(
+        range.loadable_byte_count().operand_view().written_word32(),
+        Some(3)
+    );
 
     let int32_range = crate::kernel::test_terms::int32_literal_range(base.clone(), 2, 5);
     assert_eq!(int32_range.element_width(), 4);
-    let (int32_base, int32_length) = int32_range.byte_footprint();
+    let int32_base = int32_range.start_pointer();
     assert_eq!(
         int32_base,
         base.offset_by_root_elements(int32_literal(2), 4)
     );
-    assert_eq!(int32_length, old_word(&int32_literal(12)));
+    assert_eq!(
+        int32_range
+            .loadable_byte_count()
+            .operand_view()
+            .written_word32(),
+        Some(12)
+    );
     assert_ne!(range, int32_range);
 
     let rebased =

@@ -10086,9 +10086,9 @@ pub(super) fn synthesize_surface_resource_subject(
             // base already carries. This also keeps `sizeof(T)` in byte
             // coordinates when the base's C declaration steps by an
             // element.
-            let abstract_object = range.wide_bounds().is_some_and(|(start, end)| {
-                start.uint64_as_const() == Some(0)
-                    && crate::kernel::TypeParameterName::of_size_term(end).is_some()
+            let abstract_object = range.wide_bound_operands().is_some_and(|(start, end)| {
+                start.uint64_constant() == Some(0)
+                    && crate::kernel::TypeParameterName::of_size_operand(end).is_some()
             });
             let element_pointer = match range.element_width() {
                 1 => Some(ProgramType::UInt8Pointer),

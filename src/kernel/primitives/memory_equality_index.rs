@@ -1757,22 +1757,10 @@ impl ResourceContext {
         let Some(range) = fact.memory_own_range() else {
             return Unsupported;
         };
-        let Some((start, end)) = range.int32_bounds() else {
+        let Some([start, end]) = range.int32_stored_bounds() else {
             return Unsupported;
         };
-        let bound = |term: &OldMachineTerm| {
-            term.as_const()
-                .map(|value| {
-                    let value = i64::from(value as i32);
-                    (value, value)
-                })
-                .or_else(|| {
-                    assumptions.indexed_constant_interval_view(
-                        crate::kernel::MachineOperandView::Old(term),
-                        false,
-                    )
-                })
-        };
+        let bound = |term| int32_bound_interval(term, assumptions);
         let (Some((start_lo, start_hi)), Some((end_lo, end_hi))) = (bound(start), bound(end))
         else {
             return Unsupported;
@@ -1785,8 +1773,12 @@ impl ResourceContext {
         };
         let envelope = ResourceFact::own_memory(MemoryRange::new_with_element_width(
             range.base().clone(),
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(start as u32)),
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(end as u32)),
+            crate::kernel::MachineOperandView::Shared(&crate::kernel::KernelTerm::int32_literal(
+                start as u32,
+            )),
+            crate::kernel::MachineOperandView::Shared(&crate::kernel::KernelTerm::int32_literal(
+                end as u32,
+            )),
             range.element_width(),
         ));
         match self.constant_owned_overlap(&envelope, assumptions) {
@@ -1912,28 +1904,20 @@ impl ResourceContext {
                 {
                     return true;
                 }
-                let Some((start, end)) = range.int32_bounds() else {
+                let Some([start, end]) = range.int32_stored_bounds() else {
                     return false;
                 };
                 if assumptions.exact_written_condition_value(
-                    &StoredConditionTerm::signed_less_than(start.clone(), end.clone()),
+                    &StoredConditionTerm::word32_compare_views(
+                        MachineIntegerType::Int32,
+                        CompareRelation::LessThan,
+                        [start.operand_view(), end.operand_view()],
+                    ),
                 ) == Some(true)
                 {
                     return true;
                 }
-                let interval = |term: &OldMachineTerm| {
-                    term.as_const()
-                        .map(|value| {
-                            let value = i64::from(value as i32);
-                            (value, value)
-                        })
-                        .or_else(|| {
-                            assumptions.indexed_constant_interval_view(
-                                crate::kernel::MachineOperandView::Old(term),
-                                false,
-                            )
-                        })
-                };
+                let interval = |term| int32_bound_interval(term, assumptions);
                 matches!((interval(start), interval(end)), (Some((_, upper)), Some((lower, _))) if upper < lower)
             };
             if held_class.is_some()
@@ -1976,8 +1960,8 @@ impl ResourceContext {
             }
             if held.base() == range.base()
                 && held.element_width() == range.element_width()
-                && let (Some((left_start, left_end)), Some((right_start, right_end))) =
-                    (int32_stored_bounds(held), int32_stored_bounds(range))
+                && let (Some([left_start, left_end]), Some([right_start, right_end])) =
+                    (held.int32_stored_bounds(), range.int32_stored_bounds())
                 && (direct_endpoint_separation(left_end, right_start, assumptions)
                     || direct_endpoint_separation(right_end, left_start, assumptions))
             {
@@ -3028,11 +3012,6 @@ impl ResourceContext {
             index,
         }
     }
-}
-
-/// The stored bounds of an `Int32` range, or nothing for a wide one.
-fn int32_stored_bounds(range: &MemoryRange) -> Option<(&StoredMachineTerm, &StoredMachineTerm)> {
-    (range.kind() == RangeIndexKind::Int32).then(|| range.retained_bounds())
 }
 
 /// The constant interval a signed 32-bit stored bound lies in: its own

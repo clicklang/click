@@ -528,10 +528,10 @@ impl LinearOffset {
                 let index = self.constant.div_euclid(width);
                 let index = i32::try_from(index).ok()?;
                 Some((
-                    SharedMachineIntegerTerm::intern(
-                        MachineIntegerType::Int32,
-                        OldMachineTerm::constant(index as u32),
-                    ),
+                    crate::kernel::MachineOperandView::Shared(
+                        &crate::kernel::KernelTerm::int32_literal(index as u32),
+                    )
+                    .retain(MachineIntegerType::Int32),
                     self.constant - i128::from(index) * width,
                 ))
             }
@@ -562,20 +562,6 @@ fn scaled_index_from(
     LinearOffset::of(&pointer.offset)
         .minus(&LinearOffset::of(&base.offset))
         .as_scaled_index(element_width)
-}
-
-/// `left <= right` as signed `int32`, from syntax, constants, or one exact
-/// fact. Only indexed lookups: nothing scans the context.
-fn proven_signed_le(
-    left: &OldMachineTerm,
-    right: &OldMachineTerm,
-    assumptions: &PureFactContext,
-) -> bool {
-    proven_signed_le_views(
-        MachineOperandView::Old(left),
-        MachineOperandView::Old(right),
-        assumptions,
-    )
 }
 
 fn proven_signed_le_views(
@@ -698,7 +684,7 @@ fn range_misses_interval(
         // `[written.start, written.end)` of the same array. The range must be
         // proven well formed first; a reversed range is never read as empty,
         // because nothing here decides what bytes such a write set covers.
-        if proven_signed_le(written.start(), written.end(), assumptions)
+        if proven_signed_le_views(written.start_operand(), written.end_operand(), assumptions)
             && (proven_signed_le_views(
                 written.end_operand(),
                 interval.start.operand_view(),
@@ -808,9 +794,9 @@ fn range_contains_range(
         && scaled_index_from(inner.base(), outer.base(), inner.element_width()).is_some_and(
             |(index, rest)| rest == 0 && index.operand_view().word32_constant() == Some(0),
         )
-        && proven_signed_le(inner.start(), inner.end(), assumptions)
-        && proven_signed_le(outer.start(), inner.start(), assumptions)
-        && proven_signed_le(inner.end(), outer.end(), assumptions)
+        && proven_signed_le_views(inner.start_operand(), inner.end_operand(), assumptions)
+        && proven_signed_le_views(outer.start_operand(), inner.start_operand(), assumptions)
+        && proven_signed_le_views(inner.end_operand(), outer.end_operand(), assumptions)
 }
 
 #[path = "tests.rs"]
