@@ -421,25 +421,11 @@ impl KernelTerm {
 
     /// Borrow a machine operand inside a generic scalar or argument descriptor.
     pub(crate) fn written_machine_input(&self) -> Option<&OldMachineTerm> {
-        if let KernelTermNode::ImportedScalar(input) = self.node() {
-            MachineIntegerType::from_program_type(input.carrier())?;
-            return Some(input.value());
-        }
-        if self.written_machine_slot().is_some_and(|value| {
-            matches!(
-                value.program_type(),
-                ProgramType::Int32 | ProgramType::UInt32 | ProgramType::UInt64
-            )
-        }) {
-            return None;
-        }
-        let PureFunctionArgument::Value(value) = self.written_argument()? else {
+        let KernelTermNode::ImportedScalar(input) = self.node() else {
             return None;
         };
-        match value.written_integer_operand()?.1 {
-            MachineOperandView::Old(word) => Some(word),
-            MachineOperandView::Shared(_) => None,
-        }
+        MachineIntegerType::from_program_type(input.carrier())?;
+        Some(input.value())
     }
 
     pub(crate) fn machine_if_shared(format: MachineIntegerType, arguments: [Self; 3]) -> Self {

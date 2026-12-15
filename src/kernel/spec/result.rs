@@ -306,26 +306,11 @@ impl SpecValue {
             // record remains in its execution carrier; it is not an integer term.
             Self::Native(ProgramValue::PointerInteger(record)) => {
                 let numeric = *record.numeric;
-                if let Some((MachineIntegerType::Int64 | MachineIntegerType::UInt64, operand)) =
-                    numeric.written_integer_operand()
+                if let Some((MachineIntegerType::Int64 | MachineIntegerType::UInt64, root)) =
+                    numeric.written_integer_root()
+                    && matches!(root.node(), KernelTermNode::IntegerAddress { .. })
                 {
-                    let root = match operand {
-                        MachineOperandView::Shared(root)
-                            if matches!(root.node(), KernelTermNode::IntegerAddress { .. }) =>
-                        {
-                            Some(root.clone())
-                        }
-                        MachineOperandView::Old(OldMachineTerm::IntegerAddress(..)) => {
-                            let root = KernelTermImport::default()
-                                .argument(&PureFunctionArgument::Value(numeric.clone()));
-                            matches!(root.node(), KernelTermNode::IntegerAddress { .. })
-                                .then_some(root)
-                        }
-                        _ => None,
-                    };
-                    if let Some(root) = root {
-                        return root.into();
-                    }
+                    return root.clone().into();
                 }
                 // Other complete-word payloads keep their established numeric
                 // admission policy; this slice activates address observations.

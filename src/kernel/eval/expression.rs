@@ -809,59 +809,57 @@ pub(in crate::kernel) fn checked_narrowing_identity(
     checked_narrowing_identity_readings(source, converted).unwrap_or_default()
 }
 
-// TODO(M5-delete): S2. Needs the operand-view counterpart of
-// `IntegerTerm::from_machine` to read the conversion and its operand as roots.
 fn checked_narrowing_identity_readings(
     source: &ProgramValue,
     converted: &ProgramValue,
 ) -> Option<Vec<Proposition>> {
-    let (source_type, _) = source.numeric_value().written_integer_operand()?;
-    let operand = crate::kernel::spec::program_value_bitvector_term(source)?;
-    let (carrier, converted) = converted.written_integer_operand()?;
+    use crate::kernel::MachineOperandView::Shared;
+
+    let (source_type, operand) = source.numeric_value().written_integer_root()?;
+    let (carrier, converted) = converted.written_integer_root()?;
     if carrier.format().bits() >= 32 {
         return None;
     }
-    let converted = converted.written_predicate_operand();
-    let OldMachineTerm::Cast {
-        spelling: MachineCastSpelling::Generic,
-        value,
-        from: cast_source,
-        to: destination,
-    } = converted.as_ref()
+    let (MachineCastSpelling::Generic, cast_source, destination, value) =
+        Shared(converted).cast()?
     else {
         return None;
     };
-    // The conversion names the operand as written, σ included.
-    if *cast_source != source_type || value.as_ref() != &operand {
+    if cast_source != source_type
+        || destination != carrier
+        || !value.same_predicate_operand(Shared(operand))
+    {
         return None;
     }
 
-    let observed = IntegerTerm::from_machine(
-        *destination,
-        crate::kernel::MachineOperandView::Old(&converted.as_ref().clone()),
-    )?;
-    let original = IntegerTerm::from_machine(
-        source_type,
-        crate::kernel::MachineOperandView::Old(&operand.clone()),
-    )?;
+    let observed = Shared(converted).observe(destination)?;
+    let original = Shared(operand).observe(source_type)?;
     let mut identities = vec![Proposition::condition_is(
         crate::kernel::IntegerComparisonOperator::Equal.condition(observed, original),
         true,
     )];
     if source_type.format().bits() <= 32 {
-        // The narrow result is a value of its own width; its widening is the
-        // operand's word, itself widened when the operand is narrow too.
-        let word = |ty: MachineIntegerType, term: &OldMachineTerm| {
+        // Each narrow operand is sign or zero extended at its own type.
+        let word = |ty: MachineIntegerType, root: &KernelTerm| {
             if ty.format().bits() < 32 {
-                OldMachineTerm::machine_integer_cast(ty, MachineIntegerType::Int32, term.clone())
+                KernelTerm::machine_cast_folded(
+                    MachineCastSpelling::Generic,
+                    ty,
+                    MachineIntegerType::Int32,
+                    Shared(root),
+                )
             } else {
-                term.clone()
+                root.clone()
             }
         };
         identities.push(Proposition::condition_is(
-            StoredConditionTerm::int32_equal(
-                word(*destination, converted.as_ref()),
-                word(source_type, &operand),
+            StoredConditionTerm::word32_compare_views(
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                [
+                    Shared(&word(destination, converted)),
+                    Shared(&word(source_type, operand)),
+                ],
             ),
             true,
         ));
