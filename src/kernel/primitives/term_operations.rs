@@ -834,32 +834,7 @@ impl OldMachineTerm {
 
     pub(crate) fn as_const(&self) -> Option<u32> {
         match self {
-            Self::SharedLeaf(_) => None,
-            Self::Cast {
-                spelling: MachineCastSpelling::Generic,
-                ..
-            }
-            | Self::BoolCast { .. } => None,
-
             Self::RetainedLiteral(_) => MachineOperandView::from(self).written_word32(),
-
-            Self::FloatArithmetic(_) => None,
-
-            Self::RetainedVariable(_)
-            | Self::MemoryLoad(_, _, _)
-            | Self::IntegerAddress(_, _)
-            | Self::IntegerToMachine { .. }
-            | Self::PureFunctionApplication { .. }
-            | Self::ClickFunctionApplication { .. }
-            | Self::PureApplicationCount(_)
-            | Self::AlgebraicMatch { .. }
-            | cast_term!(Int64From32, _)
-            | cast_term!(Int64FromUInt32, _)
-            | cast_term!(UInt64From32, _)
-            | cast_term!(UInt32From64, _)
-            | cast_term!(UInt64FromInt32, _)
-            | cast_term!(UInt64FromInt64, _)
-            | crate::kernel::binary_wide_term!(..) => None,
             Self::RetainedBinary {
                 format: format @ (MachineIntegerType::Int32 | MachineIntegerType::UInt32),
                 op,
@@ -886,7 +861,20 @@ impl OldMachineTerm {
                 Some(false) => else_term.as_const(),
                 _ => None,
             },
-            Self::RangeFold { .. } => None,
+            Self::SharedLeaf(_)
+            | Self::Cast { .. }
+            | Self::BoolCast { .. }
+            | Self::FloatArithmetic(_)
+            | Self::RetainedVariable(_)
+            | Self::MemoryLoad(..)
+            | Self::IntegerAddress(..)
+            | Self::IntegerToMachine { .. }
+            | Self::PureFunctionApplication { .. }
+            | Self::ClickFunctionApplication { .. }
+            | Self::PureApplicationCount(_)
+            | Self::AlgebraicMatch { .. }
+            | Self::RetainedBinary { .. }
+            | Self::RangeFold { .. } => None,
         }
     }
 

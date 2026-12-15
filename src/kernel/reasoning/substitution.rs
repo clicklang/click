@@ -3,7 +3,6 @@ use crate::kernel::RetainedInt64;
 #[cfg(test)]
 use crate::kernel::binary_node;
 use crate::kernel::{CompareRelation, SharedAddress, SharedAddressOffset, WrittenPointerEquality};
-use crate::kernel::{MachineCastSpelling, cast_term};
 
 use num_traits::ToPrimitive;
 
@@ -4013,8 +4012,12 @@ fn collect_machine_bound_variables(
         return;
     }
     match operand {
-        MachineOperandView::Old(word) => collect_bitvector_bound_variables(word, variables),
         MachineOperandView::Shared(root) => collect_shared_bound_variables(root, variables),
+        MachineOperandView::Old(word) => {
+            let mut roots = Vec::new();
+            push_written_bound_roots(word, &mut roots, variables);
+            collect_root_bound_variables(roots, variables);
+        }
     }
 }
 
@@ -4197,7 +4200,10 @@ fn push_call_argument_root<'a>(
 }
 
 fn collect_shared_bound_variables(root: &KernelTerm, variables: &mut BTreeSet<Variable>) {
-    let mut pending = vec![root];
+    collect_root_bound_variables(vec![root], variables);
+}
+
+fn collect_root_bound_variables(mut pending: Vec<&KernelTerm>, variables: &mut BTreeSet<Variable>) {
     let mut seen = std::collections::HashSet::new();
     while let Some(root) = pending.pop() {
         if super::variable_collection::checked_collection_checkpoint() {
@@ -4224,14 +4230,12 @@ fn collect_shared_bound_variables(root: &KernelTerm, variables: &mut BTreeSet<Va
                 variables.insert(*variable);
             }
             _ if root.ty() == &crate::kernel::KernelType::Integer => {
-                let PureFunctionArgument::Integer(term) =
-                    crate::kernel::KernelTermExport::default()
-                        .argument(root)
-                        .expect("written Integer match field")
-                else {
-                    unreachable!("Integer match field");
-                };
-                collect_integer_bound_variables(&term, variables);
+                let integer =
+                    crate::kernel::machine_integer::comparison::written_integer_operand_root(root);
+                collect_shared_integer_bound_variables(
+                    &SharedIntegerTerm::from_root(integer.clone()),
+                    variables,
+                );
             }
             KernelTermNode::BoolLiteral(_) | KernelTermNode::Variable(_) => {}
             KernelTermNode::Constructor(constructor) => pending.extend(&constructor.fields),
@@ -4422,105 +4426,85 @@ fn collect_shared_bound_variables(root: &KernelTerm, variables: &mut BTreeSet<Va
     }
 }
 
-fn collect_bitvector_bound_variables(term: &OldMachineTerm, variables: &mut BTreeSet<Variable>) {
-    match term {
-        OldMachineTerm::SharedLeaf(_) => {}
-        OldMachineTerm::RetainedLiteral(_) => {}
-        OldMachineTerm::RetainedVariable(_) => {}
-        crate::kernel::binary_bitvector32_term!(left, right) => {
-            collect_bitvector_bound_variables(left, variables);
-            collect_bitvector_bound_variables(right, variables);
+// Follow only the still-owned parts of a written operand. All selected
+// children enter the same typed walk so a shared subtree is visited once.
+fn push_written_bound_roots<'a>(
+    word: &'a OldMachineTerm,
+    roots: &mut Vec<&'a KernelTerm>,
+    variables: &mut BTreeSet<Variable>,
+) {
+    let mut pending = vec![word];
+    while let Some(word) = pending.pop() {
+        if super::variable_collection::checked_collection_checkpoint() {
+            return;
         }
-        OldMachineTerm::FloatArithmetic(operation) => {
-            for operand in operation.written_operands() {
-                collect_bitvector_bound_variables(operand, variables);
+        match word {
+            OldMachineTerm::SharedLeaf(_)
+            | OldMachineTerm::RetainedLiteral(_)
+            | OldMachineTerm::RetainedVariable(_) => {}
+            OldMachineTerm::RetainedBinary { left, right, .. } => {
+                roots.extend([left.root(), right.root()]);
             }
-        }
-        crate::kernel::OldMachineTerm::RetainedUnary(unary)
-            if unary.parts().0 == crate::kernel::MachineIntegerType::Int32 =>
-        {
-            let value = unary.written_child();
-            collect_bitvector_bound_variables(value, variables);
-        }
-        OldMachineTerm::BoolCast { value, .. } => {
-            collect_stored_condition_bound_variables(value, variables)
-        }
-        OldMachineTerm::If {
-            condition,
-            then_term,
-            else_term,
-        } => {
-            collect_condition_view_bound_variables(condition.variable_collection_view(), variables);
-            collect_bitvector_bound_variables(then_term, variables);
-            collect_bitvector_bound_variables(else_term, variables);
-        }
-        OldMachineTerm::RangeFold {
-            start,
-            end,
-            initial,
-            accumulator,
-            item,
-            body,
-        } => {
-            collect_bitvector_bound_variables(start, variables);
-            collect_bitvector_bound_variables(end, variables);
-            collect_bitvector_bound_variables(initial, variables);
-            variables.insert(*accumulator);
-            variables.insert(*item);
-            collect_bitvector_bound_variables(body, variables);
-        }
-        OldMachineTerm::PureFunctionApplication { arguments, .. } => {
-            for argument in arguments {
-                collect_bitvector_bound_variables(argument, variables);
+            OldMachineTerm::RetainedUnary(unary) => roots.push(unary.parts().2),
+            OldMachineTerm::FloatArithmetic(operation) => roots.extend(operation.operands()),
+            OldMachineTerm::Cast { value, .. } => pending.push(value),
+            OldMachineTerm::BoolCast { value, .. } => {
+                let BooleanOperandView::Shared(root) = value.operand_view();
+                roots.push(root);
             }
-        }
-        OldMachineTerm::ClickFunctionApplication { arguments, .. } => {
-            collect_call_bound_variables(arguments, variables);
-        }
-        OldMachineTerm::PureApplicationCount(application) => {
-            collect_application_bound_variables(application, variables);
-        }
-        OldMachineTerm::AlgebraicMatch { scrutinee, arms } => {
-            collect_algebraic_bound_variables(scrutinee, variables);
-            for arm in arms {
-                for binding in &arm.bindings {
-                    collect_algebraic_value_bound_variables(binding, variables);
+            OldMachineTerm::If {
+                condition,
+                then_term,
+                else_term,
+            } => {
+                collect_condition_view_bound_variables(
+                    condition.variable_collection_view(),
+                    variables,
+                );
+                pending.extend([then_term.as_ref(), else_term.as_ref()]);
+            }
+            OldMachineTerm::RangeFold {
+                start,
+                end,
+                initial,
+                accumulator,
+                item,
+                body,
+            } => {
+                variables.extend([*accumulator, *item]);
+                pending.extend([
+                    start.as_ref(),
+                    end.as_ref(),
+                    initial.as_ref(),
+                    body.as_ref(),
+                ]);
+            }
+            OldMachineTerm::PureFunctionApplication { arguments, .. } => pending.extend(arguments),
+            OldMachineTerm::ClickFunctionApplication { arguments, .. } => {
+                collect_call_bound_variables(arguments, variables);
+            }
+            OldMachineTerm::PureApplicationCount(application) => {
+                collect_application_bound_variables(application, variables);
+            }
+            OldMachineTerm::AlgebraicMatch { scrutinee, arms } => {
+                collect_algebraic_bound_variables(scrutinee, variables);
+                for arm in arms {
+                    for binding in &arm.bindings {
+                        collect_algebraic_value_bound_variables(binding, variables);
+                    }
+                    pending.push(&arm.body);
                 }
-                collect_bitvector_bound_variables(&arm.body, variables);
             }
-        }
-        OldMachineTerm::MemoryLoad(memory, pointer, _) => {
-            // SymbolicMemory states are immutable kernel values; their free
-            // variable collector remains the source of truth for state
-            // contents, while the pointer can contain nested fold terms.
-            collect_memory_bitvector_variables(memory.seen_memory().memory(), variables);
-            collect_pointer_offset_bound_variables(&pointer.offset, variables);
-        }
-        OldMachineTerm::IntegerAddress(pointer, _) => {
-            collect_pointer_offset_bound_variables(&pointer.offset, variables);
-        }
-        OldMachineTerm::IntegerToMachine { value, .. } => {
-            collect_integer_bound_variables(value, variables);
-        }
-
-        cast_term!(Int64From32, value)
-        | OldMachineTerm::Cast {
-            spelling: MachineCastSpelling::Generic,
-            value,
-            ..
-        }
-        | cast_term!(UInt64From32, value)
-        | cast_term!(UInt32From64, value)
-        | cast_term!(Int64FromUInt32, value)
-        | cast_term!(UInt64FromInt32, value)
-        | cast_term!(UInt64FromInt64, value) => collect_bitvector_bound_variables(value, variables),
-        OldMachineTerm::RetainedUnary(unary) => {
-            let value = unary.written_child();
-            collect_bitvector_bound_variables(value, variables)
-        }
-        crate::kernel::binary_wide_term!(left, right) => {
-            collect_bitvector_bound_variables(left, variables);
-            collect_bitvector_bound_variables(right, variables);
+            OldMachineTerm::MemoryLoad(memory, pointer, _) => {
+                collect_memory_bitvector_variables(memory.seen_memory().memory(), variables);
+                collect_pointer_offset_bound_variables(&pointer.offset, variables);
+            }
+            OldMachineTerm::IntegerAddress(pointer, _) => {
+                collect_pointer_offset_bound_variables(&pointer.offset, variables);
+            }
+            OldMachineTerm::IntegerToMachine { value, .. } => {
+                collect_integer_bound_variables(value, variables);
+            }
         }
     }
 }
@@ -10110,7 +10094,10 @@ mod integer_match_substitution_scope_tests {
             wrap(mixed(boxed)),
         ] {
             let mut written_binders = BTreeSet::new();
-            collect_bitvector_bound_variables(&written, &mut written_binders);
+            collect_machine_bound_variables(
+                MachineOperandView::Old(&written),
+                &mut written_binders,
+            );
             assert_eq!(written_binders, expected);
             let observation = SharedMachineIntegerTerm::intern(format, written);
             let application = observation.captured_machine_application().cloned();
@@ -12306,6 +12293,32 @@ fn variable_substitution_keeps_contract_displacements_retained() {
 
 #[cfg(test)]
 #[test]
+fn bound_variables_of_shared_arithmetic_visit_the_integer_conversion_without_export() {
+    use crate::kernel::{KernelTermExport, MachineBinaryOp, MachineUnaryOp};
+    let _session = crate::kernel::VerificationSession::enter();
+    let [a, b] = [Variable(999987), Variable(999988)];
+    let sum = SharedIntegerTerm::intern(IntegerTerm::add(IntegerTerm::var(a), IntegerTerm::var(b)));
+    let format = MachineIntegerType::Int32;
+    let converted = KernelTerm::integer_to_machine(format, sum.root().clone()).unwrap();
+    let complement =
+        KernelTerm::machine_unary_shared(format, MachineUnaryOp::BitwiseNot, converted.clone());
+    let root = KernelTerm::machine_binary_shared(
+        format,
+        MachineBinaryOp::Add,
+        [converted.clone(), complement],
+    );
+    let mut variables = BTreeSet::new();
+    let integers = KernelTermExport::integer_export_count();
+    let words = KernelTermExport::machine_export_count();
+    collect_machine_bound_variables(MachineOperandView::Shared(&root), &mut variables);
+    assert_eq!(variables, BTreeSet::from([a, b]));
+    assert_eq!(KernelTermExport::integer_export_count(), integers);
+    assert_eq!(KernelTermExport::machine_export_count(), words);
+    assert!(!converted.has_machine_leaf_output());
+}
+
+#[cfg(test)]
+#[test]
 fn collect_bound_variables_from_both_integer_comparison_operands_without_export() {
     use crate::kernel::IntegerComparisonOperator as Op;
     let _session = crate::kernel::VerificationSession::enter();
@@ -12339,7 +12352,7 @@ fn term_substitution_keeps_shared_word_and_program_value_operands() {
     let _session = crate::kernel::VerificationSession::enter();
     let format = MachineIntegerType::Int32;
     let [from, other, to] = [Variable(991_930), Variable(991_931), Variable(991_932)];
-    let leaf = |v| KernelTermImport::default().machine(format, &OldMachineTerm::var(v));
+    let leaf = |v| crate::kernel::test_terms::machine_variable(format, v);
     let root =
         KernelTerm::machine_binary_shared(format, MachineBinaryOp::Add, [leaf(from), leaf(other)]);
     let value = ExecutionValue::Shared(root);
