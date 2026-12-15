@@ -602,7 +602,7 @@ fn scaled_index(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kernel::{KernelTermExport, MachineBinaryOp, VerificationSession};
+    use crate::kernel::{KernelTermExport, MachineBinaryOp, VerificationSession, test_terms as t};
 
     #[test]
     fn held_index_comparison_and_scaling_match_written_reads_without_opening_words() {
@@ -886,20 +886,21 @@ mod tests {
         let point = ProgramPoint::starting_at(&SymbolicMemory::new()).for_exact_read();
         let cell = Address::symbolic(Variable(996_815));
         let variable = Variable(996_816);
-        let word = OldMachineTerm::PureFunctionApplication {
-            name: "index_from_read".into(),
-            arguments: vec![
-                OldMachineTerm::var(variable),
-                OldMachineTerm::read_named(point.clone(), cell.clone(), LoadKind::Int32),
-            ],
-        };
+        use crate::kernel::WrittenWordSlot as Slot;
+        let read = KernelMemoryRead::at(point.clone(), &cell).written_read(LoadKind::Int32);
         for format in [
             MachineIntegerType::Int32,
             MachineIntegerType::Int64,
             MachineIntegerType::UInt64,
         ] {
-            let producer = SharedMachineIntegerTerm::intern(format, word.clone());
-            let root = KernelTerm::machine_observation_leaf(format, producer);
+            let root = KernelTerm::written_word_call(
+                format,
+                "index_from_read".into(),
+                [
+                    Slot::rewritten_argument(t::int32_var(variable)).unwrap(),
+                    Slot::Read(read.clone(), Default::default()),
+                ],
+            );
             let value = SharedMachineIntegerTerm::from_shared(format, root.clone()).unwrap();
             let exports = KernelTermExport::machine_export_count();
             let exact = crate::kernel::SharedAddressOffset::exact_index(&root);
@@ -945,14 +946,15 @@ mod tests {
             SymbolicMemory::new().with_block("call-retained_state", 8),
         );
         let address = SymbolicMemory::global_pointer("call-retained_state");
-        let after = before.memory().clone().store(
-            address.clone(),
-            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(7u32.into())),
-        );
+        let after = before
+            .memory()
+            .clone()
+            .store(address.clone(), t::int32_literal_value(7));
         let application = SharedPureApplication::intern_fixture(
             "state_call".into(),
-            vec![PureFunctionArgument::Value(crate::kernel::int32(
-                OldMachineTerm::read_named(ProgramPoint::at(&before), address, LoadKind::Int32),
+            vec![PureFunctionArgument::Value(t::int32_read_value(
+                ProgramPoint::at(&before),
+                address,
             ))],
         );
         for format in [
@@ -992,305 +994,198 @@ mod tests {
         }
     }
 
-    fn retained(ty: MachineIntegerType, term: &OldMachineTerm) -> SharedMachineIntegerTerm {
-        let root = KernelTerm::retained_machine_operand(ty, MachineOperandView::Old(term));
-        SharedMachineIntegerTerm::from_shared(ty, root).unwrap()
+    fn retained(ty: MachineIntegerType, root: &KernelTerm) -> SharedMachineIntegerTerm {
+        SharedMachineIntegerTerm::from_shared(ty, root.clone()).unwrap()
     }
 
-    // Construct the expectations for the two levels of the operator matrix
-    // using the spelling's own smart constructor. A read has an explicit
-    // expected value supplied by the fixture below.
-    fn build_operator(
-        term: &OldMachineTerm,
-        raw32: bool,
-        child: impl Fn(&OldMachineTerm) -> OldMachineTerm,
-    ) -> OldMachineTerm {
-        if let Some((op, a, b)) = term.as_binary() {
-            if raw32 && op.is_bitvector32() {
-                op.build_raw(child(a), child(b))
-            } else {
-                op.build(child(a), child(b))
-            }
-        } else if let Some((op, value)) = term.as_unary() {
-            if raw32 && op.is_bitvector32() {
-                op.build_raw(child(value))
-            } else {
-                op.build(child(value))
-            }
+    fn expected_wide_offset(
+        ty: MachineIntegerType,
+        index: &KernelTerm,
+        width: i64,
+    ) -> AddressOffset {
+        if *index
+            == KernelTerm::numeric_address_term(ty, &Address::null(), AddressObjectClass::NONE)
+        {
+            AddressOffset::constant(0)
         } else {
-            term.clone()
+            t::scale_int64_root(index.clone(), width, ty == MachineIntegerType::UInt64)
         }
     }
 
-    fn smart_result(term: &OldMachineTerm) -> OldMachineTerm {
-        build_operator(term, false, |child| {
-            build_operator(child, false, Clone::clone)
-        })
+    #[track_caller]
+    fn assert_scaled_index(actual: &AddressOffset, expected: &AddressOffset) {
+        let (left, right) = match (actual.view(), expected.view()) {
+            (
+                OffsetView::Int32Scaled {
+                    index: a,
+                    byte_width: aw,
+                },
+                OffsetView::Int32Scaled {
+                    index: b,
+                    byte_width: bw,
+                },
+            ) => {
+                assert_eq!(aw, bw);
+                (a, b)
+            }
+            (
+                OffsetView::Int64Scaled {
+                    index: a,
+                    byte_width: aw,
+                    unsigned: au,
+                },
+                OffsetView::Int64Scaled {
+                    index: b,
+                    byte_width: bw,
+                    unsigned: bu,
+                },
+            ) => {
+                assert_eq!((aw, au), (bw, bu));
+                (a, b)
+            }
+            _ => return assert_eq!(actual, expected),
+        };
+        assert_eq!(left.ty(), right.ty());
+        assert!(
+            index_syntax_equal(&left, &right),
+            "{actual:?} != {expected:?}"
+        );
     }
 
-    fn framed_result(term: &OldMachineTerm) -> OldMachineTerm {
-        build_operator(term, true, |child| {
-            build_operator(child, true, Clone::clone)
-        })
-    }
-
-    fn normalization_parity(
-        ty: MachineIntegerType,
-        term: &OldMachineTerm,
-        facts: &PureFactContext,
-    ) {
-        check_normalization(ty, term, smart_result(term), facts);
-    }
-
+    #[track_caller]
     fn check_normalization(
         ty: MachineIntegerType,
-        term: &OldMachineTerm,
-        expected: OldMachineTerm,
+        term: &KernelTerm,
+        expected: KernelTerm,
         facts: &PureFactContext,
     ) {
+        use MachineIntegerType as T;
         let value = retained(ty, term);
         let exports = KernelTermExport::machine_export_count();
         let actual = normalize_exact_index(&value, facts).unwrap();
-        assert_eq!(exports, KernelTermExport::machine_export_count());
-        assert_eq!(
-            actual.structural_value(),
-            retained(ty, &expected).structural_value(),
-            "{term:?}"
-        );
-        // An offset's index is a 32- or 64-bit machine integer: building an
-        // offset refuses any other carrier, so narrower indices have no
-        // offset to normalize.
-        if !matches!(
-            ty,
-            MachineIntegerType::Int32
-                | MachineIntegerType::UInt32
-                | MachineIntegerType::Int64
-                | MachineIntegerType::UInt64
-        ) {
-            return;
-        }
+        assert_eq!(actual.ty(), ty);
+        assert_eq!(actual.producer_root().as_ref(), &expected, "{term:?}");
         for width in [1, 4, -1] {
-            let offset = if matches!(ty, MachineIntegerType::Int32 | MachineIntegerType::UInt32) {
-                AddressOffset::int32_scaled(value.clone(), width)
-            } else {
-                AddressOffset::int64_scaled(value.clone(), width, ty == MachineIntegerType::UInt64)
-            };
-            let native = match offset.view() {
-                OffsetView::Int32Scaled { .. } => match expected.as_const() {
-                    Some(bits) => AddressOffset::constant(i64::from(bits as i32) * width),
-                    None => AddressOffset::int32_scaled(retained(ty, &expected), width),
-                },
-                _ => crate::kernel::test_terms::scale_int64_root(
-                    retained(ty, &expected).shared_operand().unwrap().clone(),
-                    width,
-                    ty == MachineIntegerType::UInt64,
+            let (offset, normalized) = match ty {
+                T::Int32 | T::UInt32 => (
+                    AddressOffset::int32_scaled(value.clone(), width),
+                    match expected
+                        .machine_literal()
+                        .and_then(|literal| literal.word32())
+                    {
+                        Some(bits) => AddressOffset::constant(i64::from(bits as i32) * width),
+                        None => AddressOffset::int32_scaled(retained(ty, &expected), width),
+                    },
                 ),
+                T::Int64 | T::UInt64 => (
+                    AddressOffset::int64_scaled(value.clone(), width, ty == T::UInt64),
+                    expected_wide_offset(ty, &expected, width),
+                ),
+                _ => break,
             };
-            let exports = KernelTermExport::machine_export_count();
             let actual = normalize_exact_memory_loads_in_pointer_offset(&offset.clone(), facts);
-            assert_eq!(exports, KernelTermExport::machine_export_count());
-            match (actual.view(), native.view()) {
-                (
-                    OffsetView::Int32Scaled {
-                        index: a,
-                        byte_width: aw,
-                    },
-                    OffsetView::Int32Scaled {
-                        index: b,
-                        byte_width: bw,
-                    },
-                ) => {
-                    assert_eq!((aw, a.ty()), (bw, b.ty()));
-                    assert_eq!(
-                        a.structural_value(),
-                        retained(b.ty(), b.structural_value()).structural_value()
-                    );
-                }
-                (
-                    OffsetView::Int64Scaled {
-                        index: a,
-                        byte_width: aw,
-                        unsigned: au,
-                    },
-                    OffsetView::Int64Scaled {
-                        index: b,
-                        byte_width: bw,
-                        unsigned: bu,
-                    },
-                ) => {
-                    assert_eq!((aw, au, a.ty()), (bw, bu, b.ty()));
-                    assert_eq!(
-                        a.structural_value(),
-                        retained(b.ty(), b.structural_value()).structural_value()
-                    );
-                }
-                _ => assert_eq!(actual, native),
-            }
+            assert_scaled_index(&actual, &normalized);
         }
+        assert_eq!(exports, KernelTermExport::machine_export_count());
     }
 
+    #[track_caller]
     fn check_transport(
         ty: MachineIntegerType,
-        term: &OldMachineTerm,
+        term: &KernelTerm,
         after: &SymbolicMemory,
         facts: Option<(&PureFactContext, bool)>,
-        expected: Option<OldMachineTerm>,
+        expected: Option<KernelTerm>,
     ) {
+        use MachineIntegerType as T;
         let value = retained(ty, term);
-        let before = KernelTermExport::machine_export_count();
-        let result = transport_framed_index(
-            &value,
-            &crate::kernel::ProgramPoint::of_memory(after),
-            facts,
-        );
-        assert_eq!(before, KernelTermExport::machine_export_count());
-        // Deref on the old offset path read the structural operand, including
-        // registered names already imported as read descriptors.
+        let exports = KernelTermExport::machine_export_count();
+        let result = transport_framed_index(&value, &ProgramPoint::of_memory(after), facts);
         assert_eq!(result.is_some(), expected.is_some(), "{term:?}");
         if let (Some(result), Some(expected)) = (result, expected) {
-            assert_eq!(
-                result.structural_value(),
-                retained(ty, &expected).structural_value(),
-                "{term:?}"
-            );
+            assert_eq!(result.ty(), ty);
+            assert_eq!(result.producer_root().as_ref(), &expected, "{term:?}");
             for width in [-4, 0, 1, 4] {
                 let wide = match ty {
-                    MachineIntegerType::Int32 => None,
-                    MachineIntegerType::Int64 => Some(false),
-                    MachineIntegerType::UInt64 => Some(true),
-                    _ => continue,
+                    T::Int32 => None,
+                    T::Int64 => Some(false),
+                    T::UInt64 => Some(true),
+                    _ => break,
                 };
-                let exports = KernelTermExport::machine_export_count();
-                let offset = transported_scaled_index(result.clone(), width, wide);
-                assert_eq!(exports, KernelTermExport::machine_export_count());
-                let expected_index = retained(ty, &expected).shared_operand().unwrap().clone();
-                let expected_offset = match wide {
-                    // A transported closed expression, including a raw 0 + 0,
-                    // uses its constant reading even when the root is an operator.
-                    None => crate::kernel::test_terms::scale_int32(expected_index, width),
-                    Some(unsigned) => {
-                        crate::kernel::test_terms::scale_int64_root(expected_index, width, unsigned)
-                    }
+                let actual = transported_scaled_index(result.clone(), width, wide);
+                let offset = match wide {
+                    None => t::scale_int32(expected.clone(), width),
+                    Some(_) => expected_wide_offset(ty, &expected, width),
                 };
-                match (offset.view(), expected_offset.view()) {
-                    (
-                        OffsetView::Int32Scaled {
-                            index: a,
-                            byte_width: aw,
-                        },
-                        OffsetView::Int32Scaled {
-                            index: b,
-                            byte_width: bw,
-                        },
-                    ) => {
-                        assert_eq!(aw, bw);
-                        assert_eq!(a.ty(), b.ty());
-                        assert_eq!(a.structural_value(), b.structural_value(), "{term:?}");
-                    }
-                    (
-                        OffsetView::Int64Scaled {
-                            index: a,
-                            byte_width: aw,
-                            unsigned: au,
-                        },
-                        OffsetView::Int64Scaled {
-                            index: b,
-                            byte_width: bw,
-                            unsigned: bu,
-                        },
-                    ) => {
-                        assert_eq!((aw, au, a.ty()), (bw, bu, b.ty()));
-                        assert_eq!(a.structural_value(), b.structural_value(), "{term:?}");
-                    }
-                    _ => assert_eq!(offset, expected_offset, "{term:?}, stride {width}"),
-                }
+                assert_scaled_index(&actual, &offset);
             }
         }
+        assert_eq!(exports, KernelTermExport::machine_export_count());
     }
 
     #[test]
     fn framed_index_transport_preserves_native_constructor_rules() {
+        use MachineBinaryOp as Op;
+        use MachineIntegerType as T;
         let _session = VerificationSession::enter();
         let after = SymbolicMemory::new();
-        let x = OldMachineTerm::var(Variable(1018901));
-        for ty in [
-            MachineIntegerType::Int8,
-            MachineIntegerType::UInt16,
-            MachineIntegerType::Int32,
-            MachineIntegerType::UInt32,
-            MachineIntegerType::Int64,
-            MachineIntegerType::UInt64,
-        ] {
-            let constants: Vec<_> = [0, 1, 3]
-                .map(|v| {
-                    ty.constant_term(
-                        crate::kernel::MachineIntegerConstant::from_bits(ty.format(), v).unwrap(),
-                    )
-                    .unwrap()
-                })
-                .into_iter()
-                .collect();
-            for op in [
-                MachineBinaryOp::Add,
-                MachineBinaryOp::Subtract,
-                MachineBinaryOp::Multiply,
-                MachineBinaryOp::BitwiseAnd,
-                MachineBinaryOp::BitwiseOr,
-                MachineBinaryOp::ShiftLeft,
+        let facts = PureFactContext::new();
+        for ty in [T::Int8, T::UInt16, T::Int32, T::UInt32, T::Int64, T::UInt64] {
+            let c = |bits| KernelTerm::machine_word(ty, bits);
+            for (op, left, right, answer) in [
+                (Op::Add, 3, 1, 4),
+                (Op::Subtract, 3, 1, 2),
+                (Op::Multiply, 3, 1, 3),
+                (Op::BitwiseAnd, 3, 1, 1),
+                (Op::BitwiseOr, 3, 1, 3),
+                (Op::ShiftLeft, 3, 1, 6),
+                (Op::Add, 0, 0, 0),
             ] {
-                for a in std::iter::once(&x).chain(constants.iter()) {
-                    for b in std::iter::once(&x).chain(constants.iter()) {
-                        let term = OldMachineTerm::written_binary(ty, op, a.clone(), b.clone());
-                        normalization_parity(ty, &term, &PureFactContext::new());
-                        check_transport(ty, &term, &after, None, Some(framed_result(&term)));
-                    }
-                }
+                let term = KernelTerm::machine_binary_shared(ty, op, [c(left), c(right)]);
+                check_normalization(ty, &term, c(answer), &facts);
+                // Transport preserves a raw 32-bit operator even when scaling can read its value.
+                let framed = if matches!(ty, T::Int32 | T::UInt32) {
+                    term.clone()
+                } else {
+                    c(answer)
+                };
+                check_transport(ty, &term, &after, None, Some(framed));
             }
         }
         for (spelling, source, destination) in [
-            (
-                MachineCastSpelling::Int64From32,
-                MachineIntegerType::Int32,
-                MachineIntegerType::Int64,
-            ),
-            (
-                MachineCastSpelling::UInt64From32,
-                MachineIntegerType::UInt32,
-                MachineIntegerType::UInt64,
-            ),
-            (
-                MachineCastSpelling::Generic,
-                MachineIntegerType::Int32,
-                MachineIntegerType::UInt64,
-            ),
+            (MachineCastSpelling::Int64From32, T::Int32, T::Int64),
+            (MachineCastSpelling::UInt64From32, T::UInt32, T::UInt64),
+            (MachineCastSpelling::Generic, T::Int32, T::UInt64),
         ] {
-            for operand in [
-                x.clone(),
-                OldMachineTerm::constant(3),
-                OldMachineTerm::add(x.clone(), x.clone()),
-            ] {
-                let term = OldMachineTerm::Cast {
-                    spelling,
-                    from: source,
-                    to: destination,
-                    value: Box::new(operand),
-                };
-                let product = OldMachineTerm::written_binary(
+            let cast = |operand| t::machine_cast_spelled(spelling, source, destination, operand);
+            let product = |value| {
+                KernelTerm::machine_binary_shared(
                     destination,
-                    MachineBinaryOp::Multiply,
-                    term.clone(),
-                    OldMachineTerm::int64_constant(4),
-                );
-                for input in [term, product] {
-                    normalization_parity(destination, &input, &PureFactContext::new());
-                    check_transport(
-                        destination,
-                        &input,
-                        &after,
-                        None,
-                        Some(framed_result(&input)),
-                    );
-                }
+                    Op::Multiply,
+                    [value, KernelTerm::machine_word(destination, 4)],
+                )
+            };
+            let literal = cast(KernelTerm::machine_word(source, 3));
+            let x = t::machine_variable(source, Variable(1018901));
+            let sum = KernelTerm::machine_binary_shared(source, Op::Add, [x.clone(), x.clone()]);
+            // A generic int32 to uint64 extension rebuilds with its signed source.
+            let expected_cast = |operand| {
+                let encoding = match spelling {
+                    MachineCastSpelling::Generic => MachineCastSpelling::UInt64FromInt32,
+                    other => other,
+                };
+                t::machine_cast_spelled(encoding, source, destination, operand)
+            };
+            for (input, expected) in [
+                (literal.clone(), KernelTerm::machine_word(destination, 3)),
+                (product(literal), KernelTerm::machine_word(destination, 12)),
+                (cast(x.clone()), expected_cast(x.clone())),
+                (product(cast(x.clone())), product(expected_cast(x))),
+                (cast(sum.clone()), expected_cast(sum.clone())),
+                (product(cast(sum.clone())), product(expected_cast(sum))),
+            ] {
+                check_normalization(destination, &input, expected.clone(), &facts);
+                check_transport(destination, &input, &after, None, Some(expected));
             }
         }
     }
@@ -1305,12 +1200,13 @@ mod tests {
                 pointer.clone(),
                 crate::kernel::test_terms::int32_literal_value(7),
             );
-        let load = OldMachineTerm::read_named(
-            ProgramPoint::at(&(crate::kernel::intern_memory(before.clone()))),
-            Box::new(pointer.clone()),
-            LoadKind::Int32,
-        );
-        let term = OldMachineTerm::add(load.clone(), load.clone());
+        let read = KernelMemoryRead::at(
+            ProgramPoint::at(&crate::kernel::intern_memory(before.clone())),
+            &pointer,
+        )
+        .written_read(LoadKind::Int32);
+        let load = KernelTerm::from_owned_machine_read(MachineIntegerType::Int32, read.clone());
+        let term = t::int32_add(load.clone(), load.clone());
         let facts = PureFactContext::new();
         for after in [
             before.clone(),
@@ -1334,19 +1230,24 @@ mod tests {
                 check_normalization(
                     MachineIntegerType::Int32,
                     &term,
-                    OldMachineTerm::constant(14),
+                    t::int32_literal(14),
                     &facts,
                 );
-                let read = WrittenMachineRead::from_word(load.clone()).unwrap();
-                let next = transport_framed_read(&read, &ProgramPoint::of_memory(&after), policy)
-                    .unwrap()
-                    .into_word();
+                let next =
+                    transport_framed_read(&read, &ProgramPoint::of_memory(&after), policy).unwrap();
+                // A frame can select the same load at a different point. In that
+                // case the index keeps its original producer and declaration.
+                let next = if next.borrowed_identity() == read.borrowed_identity() {
+                    load.clone()
+                } else {
+                    next.producer(MachineIntegerType::Int32)
+                };
                 check_transport(
                     MachineIntegerType::Int32,
                     &term,
                     &after,
                     policy,
-                    Some(OldMachineTerm::add(next.clone(), next)),
+                    Some(t::int32_add(next.clone(), next)),
                 );
             }
         }
@@ -1356,7 +1257,7 @@ mod tests {
             None,
         )
         .unwrap();
-        assert_eq!(unchanged.structural_value(), &term);
+        assert_eq!(unchanged.producer_root().as_ref(), &term);
     }
 
     #[test]
@@ -1370,14 +1271,13 @@ mod tests {
             LoadKind::Int32,
         );
         let (variable, _) = crate::kernel::test_terms::name_integer_read(&load);
-        let term =
-            OldMachineTerm::add(OldMachineTerm::var(variable), OldMachineTerm::var(variable));
+        let term = t::int32_add(t::int32_var(variable), t::int32_var(variable));
         let after = before.clone().store(
             pointer.offset_by_bytes(8),
             crate::kernel::test_terms::int32_literal_value(9),
         );
         let facts = PureFactContext::new();
-        normalization_parity(MachineIntegerType::Int32, &term, &facts);
+        check_normalization(MachineIntegerType::Int32, &term, term.clone(), &facts);
         let policy = Some((&facts, true));
         let next =
             transport_framed_load_variable(variable, &ProgramPoint::of_memory(&after), policy)
@@ -1387,23 +1287,25 @@ mod tests {
             &term,
             &after,
             policy,
-            Some(OldMachineTerm::add(
-                OldMachineTerm::var(next),
-                OldMachineTerm::var(next),
-            )),
+            Some(t::int32_add(t::int32_var(next), t::int32_var(next))),
         );
     }
 
     #[test]
     fn framed_index_transport_keeps_opaque_refusals() {
         let _session = VerificationSession::enter();
-        let term = OldMachineTerm::If {
-            condition: crate::kernel::StoredConditionTerm::constant(true),
-            then_term: Box::new(OldMachineTerm::constant(1)),
-            else_term: Box::new(OldMachineTerm::constant(2)),
-        };
-        let term = OldMachineTerm::add(term, OldMachineTerm::var(Variable(1018902)));
-        normalization_parity(MachineIntegerType::Int32, &term, &PureFactContext::new());
+        let guarded = t::int32_if(
+            &StoredConditionTerm::constant(true),
+            t::int32_literal(1),
+            t::int32_literal(2),
+        );
+        let term = t::int32_add(guarded, t::int32_variable(1018902));
+        check_normalization(
+            MachineIntegerType::Int32,
+            &term,
+            term.clone(),
+            &PureFactContext::new(),
+        );
         check_transport(
             MachineIntegerType::Int32,
             &term,
@@ -1411,226 +1313,123 @@ mod tests {
             None,
             None,
         );
-        assert!(
-            transport_framed_index(
-                &retained(MachineIntegerType::Int32, &term),
-                &crate::kernel::ProgramPoint::of_memory(&SymbolicMemory::new()),
-                None
-            )
-            .is_none()
-        );
     }
 
-    /// Arithmetic over the null integer address holds no read: normalization
-    /// and framed transport agree with the bitvector transport, and the
-    /// transported value scales as that transport's value does.
     #[test]
     fn framed_index_transport_keeps_opaque_constant_readings() {
+        use MachineBinaryOp as Op;
+        use MachineIntegerType as T;
         let _session = VerificationSession::enter();
         let after = SymbolicMemory::new();
-        let point = crate::kernel::ProgramPoint::of_memory(&after);
         let facts = PureFactContext::new();
-        let null = OldMachineTerm::IntegerAddress(
-            Box::new(Address::null()),
-            crate::kernel::AddressObjectClass::NONE,
-        );
-        let x = OldMachineTerm::var(Variable(1018912));
-        for ty in [MachineIntegerType::Int64, MachineIntegerType::UInt64] {
-            let one = if ty == MachineIntegerType::Int64 {
-                OldMachineTerm::int64_constant(1)
-            } else {
-                OldMachineTerm::uint64_constant(1)
+        for ty in [T::Int64, T::UInt64] {
+            let c = |bits| KernelTerm::machine_word(ty, bits);
+            let null =
+                KernelTerm::numeric_address_term(ty, &Address::null(), AddressObjectClass::NONE);
+            let x = t::machine_variable(ty, Variable(1018912));
+            let binary = |op, left: &KernelTerm, right: &KernelTerm| {
+                KernelTerm::machine_binary_shared(ty, op, [left.clone(), right.clone()])
             };
-            let zero = if ty == MachineIntegerType::Int64 {
-                OldMachineTerm::int64_constant(0)
-            } else {
-                OldMachineTerm::uint64_constant(0)
+            let compound = binary(Op::Add, &x, &x);
+            let check = |term: KernelTerm, expected: &KernelTerm| {
+                check_normalization(ty, &term, expected.clone(), &facts);
+                check_transport(ty, &term, &after, None, Some(expected.clone()));
             };
-            let compound =
-                OldMachineTerm::written_binary(ty, MachineBinaryOp::Add, x.clone(), x.clone());
-            let mut terms = vec![OldMachineTerm::written_unary(
-                ty,
-                crate::kernel::MachineUnaryOp::BitwiseNot,
-                null.clone(),
-            )];
-            for op in [
-                MachineBinaryOp::Add,
-                MachineBinaryOp::Subtract,
-                MachineBinaryOp::Multiply,
-                MachineBinaryOp::BitwiseAnd,
-                MachineBinaryOp::BitwiseOr,
-            ] {
-                for other in [zero.clone(), one.clone(), compound.clone()] {
-                    terms.push(OldMachineTerm::written_binary(
-                        ty,
-                        op,
-                        null.clone(),
-                        other.clone(),
-                    ));
-                    terms.push(OldMachineTerm::written_binary(ty, op, other, null.clone()));
-                }
+            let all_bits = c(u128::from(u64::MAX));
+            check(
+                KernelTerm::machine_unary_shared(ty, MachineUnaryOp::BitwiseNot, null.clone()),
+                &all_bits,
+            );
+            let zero = c(0);
+            let one = c(1);
+            // Multiplication by one retains the address. Its displacement is still zero.
+            for (left, right) in [(&null, &one), (&one, &null)] {
+                check(binary(Op::Multiply, left, right), &null);
+                check(binary(Op::Add, left, right), &one);
+                check(binary(Op::BitwiseAnd, left, right), &zero);
+                check(binary(Op::BitwiseOr, left, right), &one);
             }
-            let unsigned = ty == MachineIntegerType::UInt64;
-            for term in &terms {
-                let value = retained(ty, term);
-                let exports = KernelTermExport::machine_export_count();
-                let normalized = normalize_exact_index(&value, &facts).unwrap();
-                let transported = transport_framed_index(&value, &point, None).unwrap();
-                assert_eq!(exports, KernelTermExport::machine_export_count());
-                let expected = smart_result(term);
-                assert_eq!(
-                    normalized.structural_value(),
-                    retained(ty, &expected).structural_value(),
-                    "{term:?}"
+            check(binary(Op::Subtract, &null, &one), &all_bits);
+            check(binary(Op::Subtract, &one, &null), &one);
+            let unsigned = ty == T::UInt64;
+            for (left, right) in [(&null, &zero), (&zero, &null)] {
+                check(
+                    binary(Op::Add, left, right),
+                    if unsigned { &null } else { &zero },
                 );
-                let expected = framed_result(term);
-                let expected = retained(ty, &expected);
-                assert_eq!(
-                    transported.structural_value(),
-                    expected.structural_value(),
-                    "{term:?}"
+                check(binary(Op::Multiply, left, right), &zero);
+                check(binary(Op::BitwiseAnd, left, right), &zero);
+                check(
+                    binary(Op::BitwiseOr, left, right),
+                    if unsigned { right } else { &zero },
                 );
-                for width in [-4, 0, 1, 4] {
-                    let offset =
-                        transported_scaled_index(transported.clone(), width, Some(unsigned));
-                    // The null integer address scales as the displacement 0.
-                    let expected_offset = if expected.structural_value() == &null {
-                        AddressOffset::constant(0)
-                    } else {
-                        crate::kernel::test_terms::scale_int64_root(
-                            expected.written_root().unwrap().clone(),
-                            width,
-                            unsigned,
-                        )
-                    };
-                    match (offset.view(), expected_offset.view()) {
-                        (
-                            OffsetView::Int64Scaled {
-                                index: a,
-                                byte_width: aw,
-                                unsigned: au,
-                            },
-                            OffsetView::Int64Scaled {
-                                index: b,
-                                byte_width: bw,
-                                unsigned: bu,
-                            },
-                        ) => {
-                            assert_eq!((aw, au), (bw, bu));
-                            assert_eq!(a.structural_value(), b.structural_value(), "{term:?}");
-                        }
-                        _ => assert_eq!(offset, expected_offset, "{term:?}, stride {width}"),
-                    }
+            }
+            check(
+                binary(Op::Subtract, &null, &zero),
+                if unsigned { &null } else { &zero },
+            );
+            check(binary(Op::Subtract, &zero, &null), &zero);
+            for (left, right) in [(&null, &compound), (&compound, &null)] {
+                for op in [Op::Add, Op::Subtract] {
+                    let raw = binary(op, left, right);
+                    check(raw.clone(), &raw);
                 }
+                check(binary(Op::Multiply, left, right), &zero);
+                let and = binary(Op::BitwiseAnd, left, right);
+                let or = binary(Op::BitwiseOr, left, right);
+                check(and.clone(), if unsigned { &zero } else { &and });
+                check(or.clone(), if unsigned { &compound } else { &or });
             }
         }
     }
 
     #[test]
-    #[cfg(not(feature = "fast-gate"))]
-    #[ignore = "nightly: 1.8s in the parallel gate"]
     fn exact_index_normalization_preserves_nested_smart_constructors() {
+        use MachineBinaryOp as Op;
+        use MachineIntegerType as T;
         let _session = VerificationSession::enter();
         let facts = PureFactContext::new();
-        for ty in [
-            MachineIntegerType::Int32,
-            MachineIntegerType::UInt32,
-            MachineIntegerType::Int64,
-            MachineIntegerType::UInt64,
-        ] {
-            let c = |v| {
-                ty.constant_term(
-                    crate::kernel::MachineIntegerConstant::from_bits(ty.format(), v).unwrap(),
-                )
-                .unwrap()
-            };
-            let x = OldMachineTerm::var(Variable(1018960));
-            let y = OldMachineTerm::var(Variable(1018961));
-            let compound =
-                OldMachineTerm::written_binary(ty, MachineBinaryOp::Add, x.clone(), y.clone());
-            let opaque = OldMachineTerm::If {
-                condition: crate::kernel::StoredConditionTerm::variable(Variable(1018962)),
-                then_term: x.clone().into(),
-                else_term: y.clone().into(),
-            };
-            let xor = OldMachineTerm::written_binary(
-                ty,
-                MachineBinaryOp::BitwiseXor,
-                compound.clone(),
-                opaque.clone(),
-            );
-            let difference = OldMachineTerm::written_binary(
-                ty,
-                MachineBinaryOp::Subtract,
-                compound.clone(),
-                x.clone(),
-            );
-            let negative =
-                OldMachineTerm::written_binary(ty, MachineBinaryOp::Subtract, c(0), x.clone());
-            let cast = OldMachineTerm::Cast {
-                spelling: MachineCastSpelling::Generic,
-                from: MachineIntegerType::Int32,
-                to: ty,
-                value: OldMachineTerm::var(Variable(1018963)).into(),
-            };
-            let other_cast = OldMachineTerm::Cast {
-                spelling: MachineCastSpelling::Generic,
-                from: MachineIntegerType::UInt64,
-                to: ty,
-                value: OldMachineTerm::var(Variable(1018959)).into(),
-            };
-            let operands = [
-                other_cast,
-                x,
-                compound,
-                opaque,
-                xor,
-                difference,
-                negative,
-                cast,
-                c(0),
-                c(1),
-                c(3),
-                c(0xffff_ffff),
-            ];
-            for op in [
-                MachineBinaryOp::Add,
-                MachineBinaryOp::Subtract,
-                MachineBinaryOp::Multiply,
-                MachineBinaryOp::Divide,
-                MachineBinaryOp::Remainder,
-                MachineBinaryOp::ShiftLeft,
-                MachineBinaryOp::ShiftRight,
-                MachineBinaryOp::BitwiseAnd,
-                MachineBinaryOp::BitwiseOr,
-                MachineBinaryOp::BitwiseXor,
-            ] {
-                for a in &operands {
-                    for b in &operands {
-                        normalization_parity(
-                            ty,
-                            &OldMachineTerm::written_binary(ty, op, a.clone(), b.clone()),
-                            &facts,
-                        );
-                    }
-                }
+        for ty in [T::Int32, T::UInt32, T::Int64, T::UInt64] {
+            let c = |bits| KernelTerm::machine_word(ty, bits);
+            let x = t::machine_variable(ty, Variable(1018960));
+            let y = t::machine_variable(ty, Variable(1018961));
+            let binary = |op, left, right| KernelTerm::machine_binary_shared(ty, op, [left, right]);
+            let invert =
+                |value| KernelTerm::machine_unary_shared(ty, MachineUnaryOp::BitwiseNot, value);
+            let check = |term, expected| check_normalization(ty, &term, expected, &facts);
+            let sum = binary(Op::Add, x.clone(), y.clone());
+            let difference = binary(Op::Subtract, sum.clone(), x.clone());
+            let twice = invert(invert(x.clone()));
+            if matches!(ty, T::Int32 | T::UInt32) {
+                check(difference, y.clone());
+                check(twice, x.clone());
+            } else {
+                check(difference.clone(), difference);
+                check(twice.clone(), twice);
             }
-            for operand in operands {
-                let unary = OldMachineTerm::written_unary(
-                    ty,
-                    crate::kernel::MachineUnaryOp::BitwiseNot,
-                    operand,
-                );
-                normalization_parity(ty, &unary, &facts);
-                normalization_parity(
-                    ty,
-                    &OldMachineTerm::written_unary(
-                        ty,
-                        crate::kernel::MachineUnaryOp::BitwiseNot,
-                        unary,
-                    ),
-                    &facts,
-                );
+            let condition = StoredConditionTerm::variable(Variable(1018962));
+            let guarded =
+                KernelTerm::machine_if_shared(ty, [condition.kernel_operand(), x.clone(), y]);
+            check(binary(Op::Multiply, guarded.clone(), c(1)), guarded);
+            check(
+                binary(Op::Divide, binary(Op::Multiply, c(3), c(4)), c(2)),
+                c(6),
+            );
+            check(
+                binary(Op::Remainder, binary(Op::Add, c(4), c(3)), c(3)),
+                c(1),
+            );
+            check(
+                binary(Op::BitwiseXor, binary(Op::ShiftRight, c(6), c(1)), c(7)),
+                c(4),
+            );
+            for op in [Op::Divide, Op::Remainder] {
+                let invalid = binary(op, sum.clone(), c(0));
+                check(invalid.clone(), invalid);
+            }
+            for op in [Op::ShiftLeft, Op::ShiftRight] {
+                let invalid = binary(op, c(3), c(u128::from(ty.format().bits())));
+                check(invalid.clone(), invalid);
             }
         }
     }
@@ -1673,34 +1472,42 @@ mod tests {
             ),
         ] {
             for kind in [LoadKind::Int32, LoadKind::UInt32, LoadKind::UInt8] {
-                let load = OldMachineTerm::read_named(
-                    ProgramPoint::at(&(crate::kernel::intern_memory(memory.clone()))),
-                    Box::new(pointer.clone()),
+                let ty = MachineIntegerType::Int32;
+                let load = t::machine_read(
+                    ty,
+                    ProgramPoint::at(&crate::kernel::intern_memory(memory.clone())),
+                    pointer.clone(),
                     kind,
                 );
-                let expected = match stored_bits {
-                    Some(bits) if kind.is_word32() => {
-                        OldMachineTerm::literal_word(kind.written_integer_format().unwrap(), bits)
-                    }
-                    _ => load.clone(),
+                let resolved = stored_bits.filter(|_| kind.is_word32());
+                let expected = if let Some(bits) = resolved {
+                    t::machine_literal(kind.written_integer_format().unwrap(), bits)
+                        .with_machine_observation_type(ty)
+                } else {
+                    load.clone()
                 };
-                let cases = |read: &OldMachineTerm| {
+                let cases = |read: &KernelTerm, doubled: KernelTerm| {
                     [
                         read.clone(),
-                        OldMachineTerm::add(read.clone(), read.clone()),
-                        OldMachineTerm::If {
-                            condition: StoredConditionTerm::variable(Variable(1018951)),
-                            then_term: read.clone().into(),
-                            else_term: OldMachineTerm::constant(3).into(),
-                        },
-                        OldMachineTerm::PureFunctionApplication {
-                            name: "exact-index-function".into(),
-                            arguments: vec![read.clone()],
-                        },
+                        doubled,
+                        t::int32_if(
+                            &StoredConditionTerm::variable(Variable(1018951)),
+                            read.clone(),
+                            t::int32_literal(3),
+                        ),
+                        t::word_call(ty, "exact-index-function", vec![read.clone()]),
                     ]
                 };
-                for (term, answer) in cases(&load).into_iter().zip(cases(&expected)) {
-                    check_normalization(MachineIntegerType::Int32, &term, answer, &empty);
+                let sum = |read: &KernelTerm| t::int32_add(read.clone(), read.clone());
+                let doubled = match resolved {
+                    Some(bits) => t::int32_literal((bits * 2) as u32),
+                    None => sum(&expected),
+                };
+                for (term, answer) in cases(&load, sum(&load))
+                    .into_iter()
+                    .zip(cases(&expected, doubled))
+                {
+                    check_normalization(ty, &term, answer, &empty);
                 }
             }
         }
@@ -1709,19 +1516,14 @@ mod tests {
             index.clone(),
             4,
         ));
-        let load = OldMachineTerm::read_named(
-            ProgramPoint::at(
-                &(crate::kernel::intern_memory(
-                    initial.store(pointer, crate::kernel::test_terms::int32_literal_value(5)),
-                )),
-            ),
-            Box::new(query),
-            LoadKind::Int32,
+        let load = t::int32_read(
+            ProgramPoint::at(&crate::kernel::intern_memory(
+                initial.store(pointer, t::int32_literal_value(5)),
+            )),
+            query,
         );
-        let value = retained(
-            MachineIntegerType::Int32,
-            &OldMachineTerm::add(load.clone(), load),
-        );
+        let term = t::int32_add(load.clone(), load);
+        let value = retained(MachineIntegerType::Int32, &term);
         let parent = normalize_exact_index(&value, &empty).unwrap();
         let child = empty.clone().assume_condition_field(
             crate::kernel::test_terms::root_condition::int32_equal(
@@ -1732,8 +1534,8 @@ mod tests {
         );
         check_normalization(
             MachineIntegerType::Int32,
-            value.structural_value(),
-            OldMachineTerm::constant(10),
+            &term,
+            t::int32_literal(10),
             &child,
         );
         assert_eq!(
@@ -1743,12 +1545,7 @@ mod tests {
                 .word32_constant(),
             Some(10)
         );
-        assert_eq!(
-            normalize_exact_index(&value, &empty)
-                .unwrap()
-                .structural_value(),
-            parent.structural_value()
-        );
+        assert_eq!(normalize_exact_index(&value, &empty).unwrap(), parent);
     }
 
     #[test]
@@ -1757,14 +1554,14 @@ mod tests {
         let ty = MachineIntegerType::Int32;
         let value = retained(
             ty,
-            &OldMachineTerm::If {
-                condition: StoredConditionTerm::address_equal(
+            &t::int32_if(
+                &StoredConditionTerm::address_equal(
                     &Address::symbolic(Variable(1007510)),
                     &Address::symbolic(Variable(1007511)),
                 ),
-                then_term: Box::new(OldMachineTerm::constant(1)),
-                else_term: Box::new(OldMachineTerm::constant(0)),
-            },
+                t::int32_literal(1),
+                t::int32_literal(0),
+            ),
         );
         let empty = PureFactContext::new();
         let exports = KernelTermExport::machine_export_count();

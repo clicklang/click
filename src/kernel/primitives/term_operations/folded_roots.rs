@@ -1,7 +1,4 @@
-//! Machine operators built over operand roots with the folds of the
-//! `OldMachineTerm` smart constructors (`OldMachineTerm::machine_binary`,
-//! `machine_unary` and the casts), so a caller that holds roots builds the
-//! same term without an old-tree round trip.
+//! Machine operators and conversion folds over typed operands.
 
 use super::*;
 
@@ -869,166 +866,149 @@ mod tests {
         }
     }
 
-    fn assert_root_parity(
-        format: MachineIntegerType,
-        expected: OldMachineTerm,
-        actual: KernelTerm,
-        context: &dyn std::fmt::Debug,
-    ) {
-        let expected = StoredMachineTerm::from_written_word(format, expected);
-        let actual = StoredMachineTerm::from_root(actual).expect("machine word");
-        assert_eq!(
-            format!("{actual:?}"),
-            format!("{expected:?}"),
-            "{context:?}"
-        );
-        assert_eq!(actual, expected, "{context:?}");
-    }
-
-    /// Operands of every format: literals, variables, casts and operators.
-    fn pool_all() -> Vec<(MachineIntegerType, OldMachineTerm)> {
-        use MachineIntegerType::{Int8, Int16, UInt8, UInt16};
-        let mut pool = pool32();
-        pool.extend(pool64());
-        for format in [Int8, UInt8, Int16, UInt16] {
-            for bits in [0u128, 1, 0x7f, 0x80, 0xff, 0x7fff, 0xffff] {
-                if bits <= format.format().mask() {
-                    pool.push((format, OldMachineTerm::narrow_constant(format, bits)));
-                }
-            }
-            pool.push((format, variable(format, 1_018_031)));
-        }
-        let x = OldMachineTerm::var(Variable(1_018_032));
-        let u = variable(UInt32, 1_018_033);
-        let wide = variable(MachineIntegerType::UInt64, 1_018_034);
-        let sigma = OldMachineTerm::machine_integer_cast(Int32, UInt32, x.clone());
-        pool.extend([
-            (UInt32, u.clone()),
-            (UInt32, sigma.clone()),
-            (
-                Int32,
-                OldMachineTerm::machine_integer_cast(UInt32, Int32, sigma.clone()),
-            ),
-            (
-                Int32,
-                OldMachineTerm::machine_integer_cast(UInt32, Int32, u.clone()),
-            ),
-            (
-                Int16,
-                OldMachineTerm::machine_integer_cast(Int32, Int16, x.clone()),
-            ),
-            (Int32, OldMachineTerm::uint32_from_64(wide.clone())),
-            (
-                MachineIntegerType::UInt64,
-                OldMachineTerm::written_binary(
-                    MachineIntegerType::UInt64,
-                    MachineBinaryOp::Add,
-                    wide.clone(),
-                    OldMachineTerm::uint64_constant(0x1_0000_0003),
-                ),
-            ),
-            (
-                MachineIntegerType::UInt64,
-                OldMachineTerm::written_binary(
-                    MachineIntegerType::UInt64,
-                    MachineBinaryOp::Subtract,
-                    OldMachineTerm::written_binary(
-                        MachineIntegerType::UInt64,
-                        MachineBinaryOp::Add,
-                        wide.clone(),
-                        OldMachineTerm::uint64_constant(5),
-                    ),
-                    OldMachineTerm::uint64_constant(2),
-                ),
-            ),
-        ]);
-        pool
-    }
-
     #[test]
-    fn unary_operators_over_roots_match_the_written_constructors() {
+    fn complements_truncate_to_the_result_width_and_cancel_only_at_word32() {
+        use crate::kernel::test_terms as t;
         use MachineIntegerType::{Int8, Int16, Int64, UInt8, UInt16, UInt64};
         let _session = crate::kernel::VerificationSession::enter();
-        let pool = pool_all();
-        for format in [Int32, UInt32, Int64, UInt64, Int8, UInt8, Int16, UInt16] {
-            let operands = pool.iter().filter(|(found, _)| {
-                *found == format || (format.format().bits() == 32 && found.format().bits() == 32)
-            });
-            for (operand_format, operand) in operands {
-                let op = MachineUnaryOp::BitwiseNot;
-                let expected = OldMachineTerm::machine_unary(format, op, operand.clone());
-                let stored = StoredMachineTerm::from_written_word(*operand_format, operand.clone());
-                let actual = KernelTerm::machine_unary_folded(format, op, stored.operand_view());
-                assert_root_parity(format, expected, actual, &(format, &stored));
-                let twice = KernelTerm::machine_unary_folded(
-                    format,
-                    op,
-                    MachineOperandView::Shared(&KernelTerm::machine_unary_folded(
-                        format,
-                        op,
-                        stored.operand_view(),
-                    )),
-                );
-                let expected = OldMachineTerm::machine_unary(
-                    format,
-                    op,
-                    OldMachineTerm::machine_unary(format, op, operand.clone()),
-                );
-                assert_root_parity(format, expected, twice, &("twice", format, &stored));
+        let exports = KernelTermExport::machine_export_count();
+        for format in [Int8, UInt8, Int16, UInt16, Int32, UInt32, Int64, UInt64] {
+            let op = MachineUnaryOp::BitwiseNot;
+            let fold = |root: &KernelTerm| {
+                KernelTerm::machine_unary_folded(format, op, MachineOperandView::Shared(root))
+            };
+            let mask = format.format().mask();
+            for bits in [0, 1, 0x80, mask / 2, mask] {
+                let input = KernelTerm::machine_word(format, bits);
+                let complement = fold(&input);
+                assert_eq!(complement, KernelTerm::machine_word(format, mask ^ bits));
+                assert_eq!(fold(&complement), input);
             }
+            let x = t::machine_variable(format, Variable(1_018_032));
+            let complement = fold(&x);
+            assert_eq!(
+                complement,
+                KernelTerm::machine_unary_shared(format, op, x.clone())
+            );
+            let expected = if format.format().bits() == 32 {
+                x
+            } else {
+                KernelTerm::machine_unary_shared(format, op, complement.clone())
+            };
+            assert_eq!(fold(&complement), expected);
         }
+        for (from, to) in [(Int32, UInt32), (UInt32, Int32)] {
+            let root = KernelTerm::machine_word(from, 0x8000_0000);
+            let complement = KernelTerm::machine_unary_folded(
+                to,
+                MachineUnaryOp::BitwiseNot,
+                MachineOperandView::Shared(&root),
+            );
+            assert_eq!(complement, KernelTerm::machine_word(to, 0x7fff_ffff));
+        }
+        assert_eq!(exports, KernelTermExport::machine_export_count());
     }
 
     #[test]
-    fn casts_over_roots_match_the_written_constructors() {
+    fn extension_folds_use_the_source_sign_and_low_words_keep_their_carrier() {
+        use crate::kernel::test_terms as t;
         use MachineCastSpelling as E;
-        use MachineIntegerType::{Int8, Int16, Int64, UInt8, UInt16, UInt64};
+        use MachineIntegerType::{Int64, UInt64};
         let _session = crate::kernel::VerificationSession::enter();
-        let pool = pool_all();
-        let formats = [Int8, UInt8, Int16, UInt16, Int32, UInt32, Int64, UInt64];
-        let mut conversions = vec![];
-        for encoding in [
-            E::Int64From32,
-            E::UInt64From32,
-            E::UInt32From64,
-            E::Int64FromUInt32,
-            E::UInt64FromInt32,
-            E::UInt64FromInt64,
+        let exports = KernelTermExport::machine_export_count();
+        let bits = 0x8000_0001;
+        let signed = 0xffff_ffff_8000_0001;
+        for (encoding, source, destination, result) in [
+            (E::Int64From32, Int32, Int64, signed),
+            (E::UInt64From32, UInt32, UInt64, bits),
+            (E::Int64FromUInt32, UInt32, Int64, bits),
+            (E::UInt64FromInt32, Int32, UInt64, signed),
+            (E::UInt64FromInt64, Int64, UInt64, bits),
         ] {
-            let (source, destination) = encoding.legacy_formats().unwrap();
-            conversions.push((encoding, source, destination));
-        }
-        for source in formats {
-            for destination in formats {
-                conversions.push((E::Generic, source, destination));
-            }
-        }
-        for (encoding, source, destination) in conversions {
-            let operands = pool.iter().filter(|(found, _)| {
-                *found == source || (source.format().bits() == 32 && found.format().bits() == 32)
-            });
-            for (operand_format, operand) in operands {
-                let expected = encoding.unary(source, destination).build(operand.clone());
-                let stored = StoredMachineTerm::from_written_word(*operand_format, operand.clone());
-                let actual = KernelTerm::machine_cast_folded(
+            let fold = |root: &KernelTerm| {
+                KernelTerm::machine_cast_folded(
                     encoding,
                     source,
                     destination,
-                    stored.operand_view(),
+                    MachineOperandView::Shared(root),
+                )
+            };
+            assert_eq!(
+                fold(&KernelTerm::machine_word(source, bits)),
+                KernelTerm::machine_word(destination, result)
+            );
+            let x = t::machine_variable(source, Variable(1_018_033));
+            let cast = fold(&x);
+            assert_eq!(
+                cast,
+                KernelTerm::machine_cast_shared(encoding, source, destination, x.clone())
+            );
+            // An existing conversion observed as a source word must not acquire a second cast.
+            let source_word = cast.with_machine_observation_type(source);
+            assert_eq!(fold(&source_word), source_word);
+            if source.format().bits() == 32 {
+                let low = KernelTerm::machine_cast_folded(
+                    E::UInt32From64,
+                    UInt64,
+                    UInt32,
+                    MachineOperandView::Shared(&cast),
                 );
-                assert_root_parity(
-                    destination,
-                    expected,
-                    actual,
-                    &(encoding, source, destination, &stored),
-                );
+                assert_eq!(low, x.with_machine_observation_type(Int32));
             }
         }
+        let full = KernelTerm::machine_word(UInt64, signed);
+        let low = KernelTerm::machine_cast_folded(
+            E::UInt32From64,
+            UInt64,
+            UInt32,
+            MachineOperandView::Shared(&full),
+        );
+        assert_eq!(low, t::int32_literal(bits as u32));
+        assert_eq!(exports, KernelTermExport::machine_export_count());
     }
 
-    /// Golden answers of the written `int64_from_uint64_bits`: a literal is
-    /// respelled, the three widenings to `uint64` become their `int64`
-    /// counterparts, and a bare word is read at `int64`.
+    #[test]
+    fn generic_cast_folds_keep_explicit_sign_pairs_and_collapse_narrowings() {
+        use crate::kernel::test_terms as t;
+        use MachineCastSpelling::Generic;
+        use MachineIntegerType::{Int8, Int16, UInt8, UInt16, UInt64};
+        let _session = crate::kernel::VerificationSession::enter();
+        let exports = KernelTermExport::machine_export_count();
+        let convert = |from, to, operand: &KernelTerm| {
+            KernelTerm::machine_cast_folded(Generic, from, to, MachineOperandView::Shared(operand))
+        };
+        for (source, destination, input, answer) in [
+            (Int8, UInt64, 0xff, u128::from(u64::MAX)),
+            (UInt8, Int16, 0xff, 0xff),
+            (Int16, UInt32, 0x8000, 0xffff_8000),
+            (UInt16, Int8, 0x180, 0x80),
+            (UInt64, UInt16, 0xabcd_1234, 0x1234),
+        ] {
+            let value = KernelTerm::machine_word(source, input);
+            assert_eq!(
+                convert(source, destination, &value),
+                KernelTerm::machine_word(destination, answer)
+            );
+        }
+        let x = t::int32_variable(1_018_034);
+        let unsigned = convert(Int32, UInt32, &x);
+        assert_eq!(
+            unsigned,
+            KernelTerm::machine_cast_shared(Generic, Int32, UInt32, x.clone())
+        );
+        let signed = convert(UInt32, Int32, &unsigned);
+        assert_eq!(
+            signed,
+            KernelTerm::machine_cast_shared(Generic, UInt32, Int32, unsigned)
+        );
+        let half = convert(Int32, UInt16, &x);
+        assert_eq!(
+            convert(UInt16, UInt8, &half),
+            KernelTerm::machine_cast_shared(Generic, Int32, UInt8, x)
+        );
+        assert_eq!(exports, KernelTermExport::machine_export_count());
+    }
+
     #[test]
     fn signed_readings_of_uint64_bits_keep_the_written_answers() {
         use crate::kernel::test_terms::{machine_literal, machine_variable};

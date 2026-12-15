@@ -1440,20 +1440,6 @@ impl OldMachineTerm {
         KernelTermExport::machine(&root).expect("normalized written XOR")
     }
 
-    /// `~value` at the 32-bit `format`, folded.
-    pub(crate) fn bitwise_not_at(format: MachineIntegerType, value: Self) -> Self {
-        let value = Self::operand32(format, value);
-        if let Some(bits) = value.word_constant() {
-            return Self::constant_at32(format, !bits);
-        }
-        match value {
-            Self::RetainedUnary(unary) if unary.parts().0 == format => {
-                unary.written_child().clone()
-            }
-            value => Self::written_unary(format, MachineUnaryOp::BitwiseNot, value),
-        }
-    }
-
     /// `left << right` at `uint32`: the bits shifted, a constant count below
     /// 32 folding a constant operand, a zero count the operand itself.
     pub(crate) fn uint32_shift_left(left: Self, right: Self) -> Self {
@@ -2454,38 +2440,6 @@ impl OldMachineTerm {
         Self::RetainedUnary(kernel_term::StoredMachineUnary::from_root(&root))
     }
 
-    /// `op operand` at a 32- or 64-bit `format`, through the operator's
-    /// smart constructor.
-    pub(crate) fn machine_unary(
-        format: MachineIntegerType,
-        op: MachineUnaryOp,
-        operand: Self,
-    ) -> Self {
-        match (format, op) {
-            (
-                MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                MachineUnaryOp::BitwiseNot,
-            ) => Self::bitwise_not_at(format, operand),
-            (MachineIntegerType::Int64, MachineUnaryOp::BitwiseNot) => {
-                Self::int64_bitwise_not(operand)
-            }
-            (MachineIntegerType::UInt64, MachineUnaryOp::BitwiseNot) => {
-                Self::uint64_bitwise_not(operand)
-            }
-            (
-                MachineIntegerType::Int8
-                | MachineIntegerType::UInt8
-                | MachineIntegerType::Int16
-                | MachineIntegerType::UInt16,
-                MachineUnaryOp::BitwiseNot,
-            ) => match operand.narrow_constant_bits(format) {
-                Some(bits) => Self::narrow_constant(format, !bits),
-                None => Self::written_unary(format, MachineUnaryOp::BitwiseNot, operand),
-            },
-            _ => panic!("no {format:?} machine unary operator yet"),
-        }
-    }
-
     /// The native 8- or 16-bit constant of `format` whose bits are `bits`
     /// reduced modulo 2^N: a value of its own width, not a 32-bit word.
     pub(crate) fn narrow_constant(format: MachineIntegerType, bits: u128) -> Self {
@@ -2658,15 +2612,6 @@ impl OldMachineTerm {
                 left,
                 right,
             ),
-        }
-    }
-
-    pub(crate) fn int64_bitwise_not(value: Self) -> Self {
-        match int64_constant(&value) {
-            Some(value) => Self::int64_constant(!value),
-            None => {
-                Self::written_unary(MachineIntegerType::Int64, MachineUnaryOp::BitwiseNot, value)
-            }
         }
     }
 
@@ -2939,17 +2884,6 @@ impl OldMachineTerm {
                 MachineBinaryOp::BitwiseXor,
                 left,
                 right,
-            ),
-        }
-    }
-
-    pub(crate) fn uint64_bitwise_not(value: Self) -> Self {
-        match uint64_constant(&value) {
-            Some(value) => Self::uint64_constant(!value),
-            None => Self::written_unary(
-                MachineIntegerType::UInt64,
-                MachineUnaryOp::BitwiseNot,
-                value,
             ),
         }
     }

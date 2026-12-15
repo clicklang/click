@@ -270,39 +270,6 @@ impl BitvectorUnaryOp {
         matches!(self, Self::Cast { .. })
     }
 
-    /// Whether the operator is the 32-bit word complement. Some traversals
-    /// rebuild exactly the 32-bit word operators as bare nodes.
-    pub(crate) fn is_bitvector32(self) -> bool {
-        matches!(
-            self,
-            Self::Machine(MachineIntegerType::Int32 | MachineIntegerType::UInt32, _)
-        )
-    }
-
-    /// Applies the operator through its smart constructor.
-    pub(crate) fn build(self, value: OldMachineTerm) -> OldMachineTerm {
-        match self {
-            Self::Machine(format, op) => OldMachineTerm::machine_unary(format, op, value),
-            Self::Cast { spelling, from, to } => match spelling {
-                MachineCastSpelling::Generic => {
-                    OldMachineTerm::machine_integer_cast(from, to, value)
-                }
-                MachineCastSpelling::Int64From32 => OldMachineTerm::int64_from_32(value),
-                MachineCastSpelling::UInt64From32 => OldMachineTerm::uint64_from_32(value),
-                MachineCastSpelling::UInt32From64 => OldMachineTerm::uint32_from_64(value),
-                MachineCastSpelling::Int64FromUInt32 => OldMachineTerm::int64_from_uint32(value),
-                MachineCastSpelling::UInt64FromInt32 => OldMachineTerm::uint64_from_int32(value),
-                MachineCastSpelling::UInt64FromInt64 => OldMachineTerm::uint64_from_int64(value),
-            },
-            Self::Float32Negate => {
-                crate::kernel::KernelFloatType::Float32.evaluated_machine_negate(value)
-            }
-            Self::Float64Negate => {
-                crate::kernel::KernelFloatType::Float64.evaluated_machine_negate(value)
-            }
-        }
-    }
-
     /// Applies the operator as the bare node, without folding or
     /// normalization.
     pub(crate) fn build_raw(self, value: OldMachineTerm) -> OldMachineTerm {
@@ -746,15 +713,10 @@ mod tests {
     /// `build` is the operator's smart constructor: on symbolic operands that
     /// no rule folds, it produces the same node as `build_raw`.
     #[test]
-    fn smart_build_agrees_with_the_bare_node_on_unfoldable_operands() {
+    fn smart_binary_build_preserves_the_operator_on_unfoldable_operands() {
         for op in binary_ops() {
             let smart = op.build(variable(1), variable(2));
             let split = smart.as_binary().map(|(split_op, _, _)| split_op);
-            assert_eq!(split, Some(op), "{op:?} built {smart:?}");
-        }
-        for op in unary_ops() {
-            let smart = op.build(variable(1));
-            let split = smart.as_unary().map(|(split_op, _)| split_op);
             assert_eq!(split, Some(op), "{op:?} built {smart:?}");
         }
     }
@@ -770,7 +732,7 @@ mod tests {
         assert_eq!(word_binaries, binary_ops()[..13].to_vec());
         let word_unaries = unary_ops()
             .into_iter()
-            .filter(|op| op.is_bitvector32())
+            .filter(|op| matches!(op,BitvectorUnaryOp::Machine(format,_) if format.format().bits() == 32))
             .collect::<Vec<_>>();
         assert_eq!(
             word_unaries,
