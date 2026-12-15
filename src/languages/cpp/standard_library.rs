@@ -174,6 +174,7 @@ pub(crate) const AS_WRITABLE_BYTES_LIBRARY: &str =
 
 const VECTOR_LIBRARY: &str = include_str!("../../../library/cpp/vector.interface.click");
 
+const MEMCMP_LIBRARY: &str = include_str!("../../../library/cpp/memcmp.interface.click");
 const MEMCPY_LIBRARY: &str = include_str!("../../../library/cpp/memcpy.interface.click");
 
 /// Logical descriptor contracts, currently selected for dynamic `std::span<int>`.
@@ -182,6 +183,12 @@ const SPAN_STATE_CONTRACTS: &str =
 
 /// Resolved declarations whose contracts are written at their exact types.
 const CONCRETE_LIBRARY_FUNCTIONS: &[(&str, &str, &[&str], &str)] = &[
+    (
+        "memcmp",
+        "int (const void *, const void *, unsigned long) noexcept",
+        &["memcmp"],
+        MEMCMP_LIBRARY,
+    ),
     (
         "memcpy",
         "void *(void *, const void *, unsigned long) noexcept",

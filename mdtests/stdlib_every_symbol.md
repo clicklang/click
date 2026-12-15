@@ -5,6 +5,8 @@ declaration in the `library/` modules a checked use. The documentation
 inventory separately checks that the source registry and library reference
 remain complete.
 
+The C `strcmp` contract is exercised in [strcmp_content.md](strcmp_content.md).
+
 The range fold laws `fold::int32_empty`,
 `fold::int32_append`,
 `fold::int32_last`,

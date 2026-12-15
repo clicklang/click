@@ -173,6 +173,12 @@ const LIBRARIES: &[Library] = {
                     &[VoidPointer, Int, SizeT],
                 ),
                 function(
+                    "strcmp",
+                    "int strcmp(const char *s1, const char *s2)",
+                    Int,
+                    &[ConstCharPointer, ConstCharPointer],
+                ),
+                function(
                     "strlen",
                     "size_t strlen(const char *s)",
                     SizeT,
