@@ -19,6 +19,58 @@ pub(super) fn shared_str_reference(ty: &a::Ty) -> bool {
 }
 
 impl Adapter<'_> {
+    /// A concrete &str pattern on an inherent generic str method. Check
+    /// the Pattern witness as well as the instantiated argument type.
+    pub(super) fn shared_str_pattern(&self, callee: &a::FunDecl, pointer: &a::FnPtr) -> bool {
+        let [pattern] = pointer.generics.types.as_raw_slice() else {
+            return false;
+        };
+        if !shared_str(pattern)
+            || callee.generics.types.len() != 1
+            || !callee.generics.const_generics.is_empty()
+            || !matches!(callee.signature.inputs.as_slice(), [s, p] if shared_str(s) && protocol::variable(p))
+            || callee.generics.trait_clauses.len() != pointer.generics.trait_refs.len()
+        {
+            return false;
+        }
+        // The method's type parameter is one binder farther out in
+        // the trait clause than in the function signature.
+        let is_parameter = |ty: &a::Ty| {
+            matches!(ty.kind(), a::TyKind::TypeVar(a::DeBruijnVar::Bound(depth, id))
+                if depth.index == 1 && id.index() == 0)
+        };
+        let mut witnesses = callee
+            .generics
+            .trait_clauses
+            .iter()
+            .zip(pointer.generics.trait_refs.iter());
+        witnesses.any(|(clause, bound)| {
+            let declared = &clause.trait_.skip_binder;
+            let actual = &bound.trait_decl_ref.skip_binder;
+            let a::TraitRefKind::TraitImpl(witness) = &bound.kind else {
+                return false;
+            };
+            let Some(imp) = self.krate.trait_impls.get(witness.id) else {
+                return false;
+            };
+            declared.id == actual.id
+                && self.krate.trait_decls.get(actual.id).is_some_and(|tr| {
+                    !tr.item_meta.is_local
+                        && protocol::path(
+                            &tr.item_meta.name,
+                            &["core", "str", "pattern", "Pattern"],
+                        )
+                })
+                && matches!(declared.generics.types.as_raw_slice(), [ty] if is_parameter(ty))
+                && matches!(actual.generics.types.as_raw_slice(), [ty] if shared_str(ty))
+                && !imp.item_meta.is_local
+                && !imp.is_negative
+                && !imp.is_unsafe
+                && imp.impl_trait.id == actual.id
+                && matches!(imp.impl_trait.generics.types.as_raw_slice(), [ty] if shared_str(ty))
+        })
+    }
+
     /// The external function a call of `callee` calls when it is a `str`
     /// method the library specifies, declared once per method.
     pub(super) fn str_method_call(

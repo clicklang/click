@@ -42,3 +42,7 @@ predicate trimmed_ascii(s: Str, trimmed: Str) {
         str::len(trimmed) == hi - lo and str::as_ptr(trimmed) == str::as_ptr(s) + lo
     }
 }
+
+predicate starts_with(s: Str, pattern: Str) {
+    bytes::starts_with(str::as_ptr(s), str::len(s), str::as_ptr(pattern), str::len(pattern))
+}

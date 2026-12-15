@@ -97,6 +97,15 @@ impl Adapter<'_> {
             return Ok(None);
         };
         let parameters = &declaration.parameters;
+        let pattern = owner == "str" && !callee.generics.types.is_empty();
+        if pattern
+            && (!self.shared_str_pattern(callee, pointer)
+                || !matches!(parameters.as_slice(), [_, (_, Type::StrSlice)]))
+        {
+            return Err(unsupported(&format!(
+                "str::{method} requires a shared &str pattern"
+            )));
+        }
         // Ord's declaration uses Self. Its implementation above and the
         // instantiated operands below establish the concrete signature.
         if callee.signature.is_unsafe
@@ -104,11 +113,12 @@ impl Adapter<'_> {
             || callee.signature.abi != a::Abi::Rust
             || call.safety == a::CallSafety::Unsafe
             || !pointer.generics.const_generics.is_empty()
-            || (inherent && !pointer.generics.types.is_empty())
+            || (inherent && !pattern && !pointer.generics.types.is_empty())
             || call.args.len() != parameters.len()
             || callee.signature.inputs.len() != parameters.len()
             || parameters.iter().enumerate().any(|(i, (_, expected))| {
                 (inherent
+                    && !(pattern && i == 1)
                     && self.signature_type(&callee.signature.inputs[i]).as_ref() != Ok(expected))
                     || self.signature_type(call.args[i].ty()).as_ref() != Ok(expected)
             })
