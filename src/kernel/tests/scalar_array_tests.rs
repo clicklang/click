@@ -16,9 +16,7 @@ fn seeded(count: u32) -> SymbolicMemory {
             &pointer("local:array-source", 0),
             ProgramType::UInt32,
             count,
-            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(old_word(
-                &int32_var(Variable(912_345)),
-            ))),
+            uint32_value(int32_var(Variable(912_345))),
             false,
         )
         .unwrap()
@@ -47,11 +45,7 @@ fn scalar_array_copy_after_partial_call_keeps_known_lanes_and_rejects_bad_storag
         .unwrap();
     assert_eq!(
         copied.load(&target),
-        ExpressionOutcome::Value(ProgramValue::UInt32(
-            crate::kernel::RetainedUInt32::from_written_word(old_word(&int32_var(Variable(
-                912_345
-            )))),
-        ))
+        ExpressionOutcome::Value(uint32_value(int32_var(Variable(912_345)),))
     );
     assert_ne!(
         copied.load(&pointer("local:array-target", 4)),
@@ -59,17 +53,11 @@ fn scalar_array_copy_after_partial_call_keeps_known_lanes_and_rejects_bad_storag
     );
     for invalid in [
         fresh(4)
-            .store(
-                source.clone(),
-                ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                    7u32.into(),
-                )),
-            )
+            .store(source.clone(), uint32_value(int32_literal(7u32)))
             .with_call_memory_havoc(Variable(912_349), &[range], &PureFactContext::new(), None),
-        after_call.clone().store(
-            source.clone(),
-            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(7u32.into())),
-        ),
+        after_call
+            .clone()
+            .store(source.clone(), int32_value(int32_literal(7u32))),
         after_call.store(pointer("local:array-source", 1), crate::kernel::uint8(7u32)),
     ] {
         assert!(
@@ -138,9 +126,7 @@ fn compact_scalar_arrays_reject_uninitialized_and_partial_storage() {
                 &target,
                 ProgramType::UInt32,
                 4,
-                ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                    9u32.into()
-                )),
+                uint32_value(int32_literal(9u32)),
                 false
             )
             .is_err()
@@ -151,9 +137,7 @@ fn compact_scalar_arrays_reject_uninitialized_and_partial_storage() {
                 &pointer("local:array-target", 4),
                 ProgramType::UInt32,
                 3,
-                ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                    9u32.into()
-                )),
+                uint32_value(int32_literal(9u32)),
                 false
             )
             .is_err()
@@ -475,9 +459,7 @@ fn compact_array_regions_check_source_type_size_alignment_and_initialization() {
             &source,
             ProgramType::UInt32,
             4,
-            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                7u32.into(),
-            )),
+            uint32_value(int32_literal(7u32)),
             false,
             false,
             &context,
@@ -508,12 +490,9 @@ fn compact_array_regions_check_source_type_size_alignment_and_initialization() {
                 .is_err()
         );
     }
-    let changed = memory.clone().store(
-        source.clone(),
-        ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-            9u32.into(),
-        )),
-    );
+    let changed = memory
+        .clone()
+        .store(source.clone(), uint32_value(int32_literal(9u32)));
     let copied = changed
         .write_scalar_array_region(
             &target,
@@ -527,9 +506,7 @@ fn compact_array_regions_check_source_type_size_alignment_and_initialization() {
         .unwrap();
     assert_eq!(
         copied.load(&target),
-        ExpressionOutcome::Value(ProgramValue::UInt32(
-            crate::kernel::RetainedUInt32::from_written_word(9u32.into())
-        ))
+        ExpressionOutcome::Value(uint32_value(int32_literal(9u32)))
     );
     let fresh = SymbolicMemory::new()
         .with_block(source.base.clone(), 24)
@@ -561,9 +538,7 @@ fn compact_array_regions_check_source_type_size_alignment_and_initialization() {
         .unwrap();
     assert_eq!(
         copied.load(&pointer("local:source", 16)),
-        ExpressionOutcome::Value(ProgramValue::UInt32(
-            crate::kernel::RetainedUInt32::from_written_word(7u32.into())
-        ))
+        ExpressionOutcome::Value(uint32_value(int32_literal(7u32)))
     );
 }
 
@@ -662,9 +637,7 @@ fn scalar_array_states_check_explicit_coverage_types_and_overlap() {
     for index in 0..4 {
         memory = memory.store(
             pointer("local:array-source", index * 4),
-            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                (index as u32 + 1).into(),
-            )),
+            uint32_value(int32_literal(index as u32 + 1)),
         );
     }
     let copied = memory
@@ -680,9 +653,7 @@ fn scalar_array_states_check_explicit_coverage_types_and_overlap() {
     for index in 0..4 {
         assert_eq!(
             copied.load(&pointer("local:array-target", index * 4)),
-            ExpressionOutcome::Value(ProgramValue::UInt32(
-                crate::kernel::RetainedUInt32::from_written_word((index as u32 + 1).into())
-            ))
+            ExpressionOutcome::Value(uint32_value(int32_literal(index as u32 + 1)))
         );
     }
     let overlap = memory
@@ -700,21 +671,14 @@ fn scalar_array_states_check_explicit_coverage_types_and_overlap() {
     for index in 1..4 {
         assert_eq!(
             overlap.load(&pointer("local:array-source", index * 4)),
-            ExpressionOutcome::Value(ProgramValue::UInt32(
-                crate::kernel::RetainedUInt32::from_written_word((index as u32).into())
-            ))
+            ExpressionOutcome::Value(uint32_value(int32_literal(index as u32)))
         );
     }
     let wrong_type = memory.clone().store(
         pointer("local:array-source", 4),
-        ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(2.into())),
+        int32_value(int32_literal(2)),
     );
-    let missing = fresh(4).store(
-        source.clone(),
-        ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-            1u32.into(),
-        )),
-    );
+    let missing = fresh(4).store(source.clone(), uint32_value(int32_literal(1u32)));
     let misaligned = memory.store(pointer("local:array-source", 1), crate::kernel::uint8(3u32));
     for invalid in [wrong_type, missing, misaligned] {
         assert!(

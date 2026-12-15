@@ -7,8 +7,6 @@ fn evaluated(expression: ProgramExpression) -> ExpressionOutcome {
     let Proposition::ProgramExpressionEvaluates { outcome, .. } = theorem.proposition() else {
         unreachable!()
     };
-    let native_outcome = outcome.old_form();
-    let outcome = &native_outcome;
     outcome.clone().map_value(Into::into)
 }
 
@@ -17,16 +15,9 @@ fn product_and_bounds(
     right: MachineIntegerType,
 ) -> (IntegerTerm, [StoredConditionTerm; 2]) {
     let product = IntegerTerm::multiply(
-        IntegerTerm::from_machine(
-            left,
-            crate::kernel::MachineOperandView::Old(&old_word(&int32_var(Variable(150_001)))),
-        )
-        .unwrap(),
-        IntegerTerm::from_machine(
-            right,
-            crate::kernel::MachineOperandView::Old(&old_word(&int32_var(Variable(150_002)))),
-        )
-        .unwrap(),
+        IntegerTerm::from_machine(left, view(&machine_variable(left, Variable(150_001)))).unwrap(),
+        IntegerTerm::from_machine(right, view(&machine_variable(right, Variable(150_002))))
+            .unwrap(),
     );
     let (min, max) = MachineIntegerType::Int128.format().bounds();
     let bounds = [

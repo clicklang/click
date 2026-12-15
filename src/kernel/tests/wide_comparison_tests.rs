@@ -29,16 +29,8 @@ fn compare(
 }
 
 fn condition(operator: ComparisonOperator, ty: MachineIntegerType) -> StoredConditionTerm {
-    let a = IntegerTerm::from_machine(
-        ty,
-        crate::kernel::MachineOperandView::Old(&old_word(&int32_var(LEFT))),
-    )
-    .unwrap();
-    let b = IntegerTerm::from_machine(
-        ty,
-        crate::kernel::MachineOperandView::Old(&old_word(&int32_var(RIGHT))),
-    )
-    .unwrap();
+    let a = IntegerTerm::from_machine(ty, view(&machine_variable(ty, LEFT))).unwrap();
+    let b = IntegerTerm::from_machine(ty, view(&machine_variable(ty, RIGHT))).unwrap();
     match operator {
         ComparisonOperator::Equal => {
             crate::kernel::IntegerComparisonOperator::Equal.condition(a, b)
@@ -102,8 +94,6 @@ fn outcome(expression: ProgramExpression) -> ExpressionOutcome {
     let Proposition::ProgramExpressionEvaluates { outcome, .. } = theorem.proposition() else {
         unreachable!()
     };
-    let native_outcome = outcome.old_form();
-    let outcome = &native_outcome;
     outcome.clone().map_value(Into::into)
 }
 

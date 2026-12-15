@@ -2,7 +2,7 @@
 //! inside a wider integer cell, and every case that must stay refused.
 
 use super::*;
-use crate::kernel::binary_node;
+
 use crate::kernel::eval::{ContainingIntegerCell, containing_integer_cell, integer_cell_byte};
 use crate::kernel::test_terms::*;
 
@@ -122,9 +122,7 @@ fn byte_stores_complete_declared_uint32_and_preserve_byte_observations() {
     );
     assert_eq!(
         memory.known_value(&word(0)),
-        Some(ProgramValue::UInt32(
-            crate::kernel::RetainedUInt32::from_written_word(0xFFEE_8011u32.into())
-        ))
+        Some(uint32_value(int32_literal(0xFFEE_8011u32)))
     );
     assert_eq!(memory.cells.len(), 1);
     for (offset, byte) in [(0, 0x11), (1, 0x80), (2, 0xEE), (3, 0xFF)] {
@@ -136,9 +134,7 @@ fn byte_stores_complete_declared_uint32_and_preserve_byte_observations() {
     memory = store_byte(memory, 1, crate::kernel::uint8(7u32), ByteOrder::Little);
     assert_eq!(
         memory.known_value(&word(0)),
-        Some(ProgramValue::UInt32(
-            crate::kernel::RetainedUInt32::from_written_word(0xFFEE_0711u32.into())
-        ))
+        Some(uint32_value(int32_literal(0xFFEE_0711u32)))
     );
 }
 
@@ -185,9 +181,7 @@ fn byte_assembly_refuses_untyped_other_types_missing_bytes_and_other_orders() {
         assemble(
             &typed,
             &word(3),
-            &ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                2u32.into()
-            )),
+            &uint32_value(int32_literal(2u32)),
             Some(ByteOrder::Little)
         )
         .is_none()
@@ -209,12 +203,7 @@ fn is_load_type_mismatch(outcome: &ExpressionOutcome) -> bool {
 
 #[test]
 fn byte_loads_read_each_little_endian_byte_of_a_constant_uint32_cell() {
-    let memory = SymbolicMemory::new().store(
-        word(0),
-        ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-            0x4433_2211.into(),
-        )),
-    );
+    let memory = SymbolicMemory::new().store(word(0), uint32_value(int32_literal(0x4433_2211)));
     for (offset, expected) in [(0, 0x11), (1, 0x22), (2, 0x33), (3, 0x44)] {
         assert_eq!(
             load_byte(&memory, offset, ProgramType::UInt8, Some(ByteOrder::Little)),
@@ -245,26 +234,22 @@ fn byte_loads_read_each_little_endian_byte_of_constant_64_bit_cells() {
 #[test]
 fn byte_loads_of_symbolic_cells_extract_the_shifted_masked_byte() {
     let value = int32_var(Variable(7301));
-    let memory = SymbolicMemory::new().store(
-        word(0),
-        ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(old_word(
-            &value.clone(),
-        ))),
-    );
+    let memory = SymbolicMemory::new().store(word(0), uint32_value(value.clone()));
     assert_eq!(
         load_byte(&memory, 2, ProgramType::UInt8, Some(ByteOrder::Little)),
         // A byte view is the byte's native `uint8` term.
-        ExpressionOutcome::Value(ProgramValue::UInt8(
-            crate::kernel::RetainedUInt8::from_written_word(OldMachineTerm::machine_integer_cast(
+        ExpressionOutcome::Value(machine_value(
+            MachineIntegerType::UInt8,
+            machine_cast(
                 MachineIntegerType::UInt32,
                 MachineIntegerType::UInt8,
-                binary_node!(
-                    UInt32,
-                    ShiftRight,
-                    old_word(&value.clone()),
-                    old_word(&uint32_literal(16)),
-                ),
-            ))
+                binary(
+                    MachineIntegerType::UInt32,
+                    MachineBinaryOp::ShiftRight,
+                    value.clone(),
+                    uint32_literal(16)
+                )
+            )
         ))
     );
 
@@ -275,26 +260,25 @@ fn byte_loads_of_symbolic_cells_extract_the_shifted_masked_byte() {
     );
     assert_eq!(
         load_byte(&memory, 5, ProgramType::UInt8, Some(ByteOrder::Little)),
-        ExpressionOutcome::Value(ProgramValue::UInt8(
-            crate::kernel::RetainedUInt8::from_written_word(OldMachineTerm::machine_integer_cast(
+        ExpressionOutcome::Value(machine_value(
+            MachineIntegerType::UInt8,
+            machine_cast(
                 MachineIntegerType::UInt64,
                 MachineIntegerType::UInt8,
-                OldMachineTerm::written_binary(
+                binary(
                     MachineIntegerType::UInt64,
                     MachineBinaryOp::ShiftRight,
-                    old_word(&wide),
-                    old_word(&uint64_literal(40))
-                ),
-            ))
+                    wide,
+                    uint64_literal(40)
+                )
+            )
         ))
     );
 
     // The same extraction folds to the byte once the value is known.
     let cell = ContainingIntegerCell {
         pointer: word(0),
-        value: ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-            0xA1B2_C3D4.into(),
-        )),
+        value: uint32_value(int32_literal(0xA1B2_C3D4)),
         byte: 1,
     };
     assert_eq!(
@@ -364,12 +348,7 @@ fn unsigned_byte_view_keeps_a_selected_uint64_read_cold() {
 
 #[test]
 fn signed_byte_loads_sign_extend_a_constant_byte_and_refuse_a_symbolic_one() {
-    let memory = SymbolicMemory::new().store(
-        word(0),
-        ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-            0x0000_7F80.into(),
-        )),
-    );
+    let memory = SymbolicMemory::new().store(word(0), uint32_value(int32_literal(0x0000_7F80)));
     assert_eq!(
         load_byte(&memory, 0, ProgramType::Int8, Some(ByteOrder::Little)),
         ExpressionOutcome::Value(crate::kernel::int8(0xFFFF_FF80))
@@ -378,12 +357,7 @@ fn signed_byte_loads_sign_extend_a_constant_byte_and_refuse_a_symbolic_one() {
         load_byte(&memory, 1, ProgramType::Int8, Some(ByteOrder::Little)),
         ExpressionOutcome::Value(crate::kernel::int8(0x7F))
     );
-    let symbolic = SymbolicMemory::new().store(
-        word(0),
-        ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(old_word(
-            &int32_var(Variable(7303)),
-        ))),
-    );
+    let symbolic = SymbolicMemory::new().store(word(0), uint32_value(int32_var(Variable(7303))));
     assert!(is_load_type_mismatch(&load_byte(
         &symbolic,
         1,
@@ -400,12 +374,7 @@ fn byte_stores_update_the_containing_uint32_cell_in_place() {
         (2, 0x44AB_2211),
         (3, 0xAB33_2211),
     ] {
-        let memory = SymbolicMemory::new().store(
-            word(0),
-            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                0x4433_2211.into(),
-            )),
-        );
+        let memory = SymbolicMemory::new().store(word(0), uint32_value(int32_literal(0x4433_2211)));
         let after = store_byte(
             memory,
             offset,
@@ -414,11 +383,7 @@ fn byte_stores_update_the_containing_uint32_cell_in_place() {
         );
         assert_eq!(
             after.known_value(&word(0)),
-            Some(ProgramValue::UInt32(
-                crate::kernel::RetainedUInt32::from_written_word(old_word(&int32_literal(
-                    expected
-                )))
-            )),
+            Some(uint32_value(int32_literal(expected))),
             "byte {offset}"
         );
         // The updated cell is the only description of this storage.
@@ -502,10 +467,10 @@ fn uint64_byte_update_keeps_the_selected_unsigned_byte_cold() {
     assert_eq!((pointer, kind), (&source, LoadKind::UInt8));
     assert_eq!(KernelTermExport::machine_export_count(), exports);
 
-    let native_byte = OldMachineTerm::machine_integer_cast(
+    let expected_byte = machine_cast(
         MachineIntegerType::UInt8,
         MachineIntegerType::Int32,
-        read.into_word(),
+        crate::kernel::KernelTerm::from_owned_machine_read(MachineIntegerType::UInt8, read),
     );
     let expected = machine_arithmetic(
         MachineIntegerType::UInt64,
@@ -517,7 +482,7 @@ fn uint64_byte_update_keeps_the_selected_unsigned_byte_cold() {
             convert(
                 MachineIntegerType::UInt32,
                 MachineIntegerType::UInt64,
-                old_root(MachineIntegerType::Int32, &native_byte),
+                expected_byte,
             ),
             uint64_literal(40),
         ),
@@ -535,37 +500,25 @@ fn uint64_byte_update_keeps_the_selected_unsigned_byte_cold() {
 #[test]
 fn byte_stores_into_a_symbolic_uint32_cell_keep_the_other_bytes() {
     let value = int32_var(Variable(7304));
-    let memory = SymbolicMemory::new().store(
-        word(0),
-        ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(old_word(
-            &value.clone(),
-        ))),
-    );
+    let memory = SymbolicMemory::new().store(word(0), uint32_value(value.clone()));
     let after = store_byte(memory, 1, crate::kernel::uint8(0x5Au32), ByteOrder::Little);
     assert_eq!(
         after.known_value(&word(0)),
-        Some(ProgramValue::UInt32(
-            crate::kernel::RetainedUInt32::from_written_word(old_word(&int32_binary(
-                crate::kernel::MachineBinaryOp::BitwiseOr,
-                int32_binary(
-                    crate::kernel::MachineBinaryOp::BitwiseAnd,
-                    value,
-                    int32_literal(0xFFFF_00FF),
-                ),
-                int32_literal(0x5A00),
-            )))
-        ))
+        Some(uint32_value(int32_binary(
+            crate::kernel::MachineBinaryOp::BitwiseOr,
+            int32_binary(
+                crate::kernel::MachineBinaryOp::BitwiseAnd,
+                value,
+                int32_literal(0xFFFF_00FF),
+            ),
+            int32_literal(0x5A00),
+        )))
     );
 }
 
 #[test]
 fn big_endian_and_uninstalled_byte_orders_have_no_byte_view() {
-    let memory = SymbolicMemory::new().store(
-        word(0),
-        ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-            0x4433_2211.into(),
-        )),
-    );
+    let memory = SymbolicMemory::new().store(word(0), uint32_value(int32_literal(0x4433_2211)));
     for byte_order in [Some(ByteOrder::Big), None] {
         assert!(is_load_type_mismatch(&load_byte(
             &memory,
