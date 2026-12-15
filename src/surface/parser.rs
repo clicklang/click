@@ -16204,6 +16204,10 @@ impl Parser {
 
     fn contract_expression_struct_name(&self, expression: &SyntaxTerm) -> Option<String> {
         crate::instrumentation::record_deterministic_work(1);
+        self.resolve_struct_name(expression)
+    }
+
+    fn resolve_struct_name(&self, expression: &SyntaxTerm) -> Option<String> {
         match expression {
             SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                 binding @ (crate::kernel::BindingName::ReferenceCarrier(_)
@@ -17209,38 +17213,10 @@ impl Parser {
             return self.parse_region_parameter_suffix(expression);
         }
         expression = self.resolve_reference_parameter(expression)?;
+        // Only field bases need a separate indexed lookup at this postfix step.
         let mut struct_name = match &expression {
             SyntaxTerm::Field { .. } => self.contract_expression_struct_name(&expression),
-            SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-                binding @ (crate::kernel::BindingName::ReferenceCarrier(_)
-                | crate::kernel::BindingName::Local(_)
-                | crate::kernel::BindingName::Static(_)),
-            )) => self.binding_struct_name(binding).cloned(),
-            SyntaxTerm::CUnary {
-                op: CUnaryOp::Cast(CastShape { pointee_struct, .. }),
-                ..
-            }
-            | SyntaxTerm::ProgramExpression(ProgramExpression::Cast { pointee_struct, .. }) => {
-                pointee_struct.clone()
-            }
-            SyntaxTerm::QualifiedC { name, .. } => self
-                .qualified_object(name)
-                .and_then(|object| object.struct_name.clone()),
-            SyntaxTerm::Binding(name)
-            | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-                crate::kernel::BindingName::Named(name),
-            )) => self
-                .names
-                .struct_params
-                .get(name)
-                .or_else(|| self.names.aggregate_objects.get(name))
-                .cloned(),
-            SyntaxTerm::Old(inner)
-            | SyntaxTerm::Exact(inner)
-            | SyntaxTerm::At {
-                expression: inner, ..
-            } => self.contract_expression_struct_name(inner),
-            _ => None,
+            _ => self.resolve_struct_name(&expression),
         };
         // A struct double pointer indexes pointer slots, not struct objects.
         if let SyntaxTerm::Binding(name)
