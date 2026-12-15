@@ -3,6 +3,7 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
+use crate::kernel::test_terms as roots;
 
 #[test]
 fn int32_match_comparison_keeps_shared_constructor_payloads() {
@@ -32,8 +33,7 @@ fn int32_match_comparison_keeps_shared_constructor_payloads() {
                     &mut KernelTermImport::default(),
                     "None",
                     &[],
-                    KernelTermImport::default()
-                        .machine(MachineIntegerType::Int32, &OldMachineTerm::constant(7)),
+                    roots::int32_literal(7),
                     &Default::default(),
                 ),
                 KernelMatchArm::import(

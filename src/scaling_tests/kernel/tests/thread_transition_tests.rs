@@ -3,17 +3,18 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
+use crate::kernel::test_terms as roots;
 use crate::kernel::{CompareRelation, MachineIntegerType};
 
 #[test]
 fn pending_status_resolution_scales_with_explicit_intervening_work() {
-    let status = OldMachineTerm::var(Variable(890_000));
+    let status = roots::int32_var(Variable(890_000));
     let zero = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
         MachineIntegerType::Int32,
         CompareRelation::Equal,
         [
-            crate::kernel::MachineOperandView::Old(&status),
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+            crate::kernel::MachineOperandView::Shared(&status),
+            crate::kernel::MachineOperandView::Shared(&roots::int32_literal(0)),
         ],
     );
     let success_assumptions =
@@ -24,10 +25,7 @@ fn pending_status_resolution_scales_with_explicit_intervening_work() {
     let mut samples = Vec::new();
     for size in [8usize, 16, 32, 64] {
         let mut pending = PendingThreadCreate::new(
-            crate::kernel::StoredMachineTerm::from_written_word(
-                crate::kernel::MachineIntegerType::Int32,
-                status.clone(),
-            ),
+            roots::stored(status.clone()),
             Address::null(),
             ThreadHandle(890_001).machine_root(),
             &base,

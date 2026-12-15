@@ -1,3 +1,4 @@
+use crate::kernel::test_terms as roots;
 // Scaling tests of `src/kernel/eval/statements/unsigned_switch_tests.rs`:
 // dispatch costs explicit cases, independently of unrelated and alias facts.
 // Preparing a case guard leaves the selector and its match arms unexported at every depth.
@@ -9,22 +10,22 @@ fn unsigned_switch_dispatch_does_not_scan_unrelated_or_alias_facts() {
             let mut costs = Vec::new();
             for size in [0, 32, 128] {
                 let _session = crate::kernel::VerificationSession::enter();
-                let selector = OldMachineTerm::var(Variable(996_001));
+                let selector = roots::uint32_var(Variable(996_001));
                 let mut facts = PureFactContext::new().assume_condition_field(
-                    StoredConditionTerm::uint32_equal(
+                    roots::conditions::uint32_equal(
                         selector.clone(),
-                        OldMachineTerm::uint32_constant(selected),
+                        roots::uint32_literal(selected),
                     ),
                     true,
                 );
                 for index in 0..size {
                     facts = facts.assume_condition_field(
-                        StoredConditionTerm::uint32_equal(
-                            OldMachineTerm::var(Variable(997_000 + index)),
+                        roots::conditions::uint32_equal(
+                            roots::uint32_var(Variable(997_000 + index)),
                             if aliases {
                                 selector.clone()
                             } else {
-                                OldMachineTerm::uint32_constant(index as u32)
+                                roots::uint32_literal(index as u32)
                             },
                         ),
                         true,
@@ -32,13 +33,7 @@ fn unsigned_switch_dispatch_does_not_scan_unrelated_or_alias_facts() {
                 }
                 let cases = vec![returning_case(Some(0), 1), returning_case(None, 2)];
                 let (outcome, work) = crate::instrumentation::measure_deterministic_work(|| {
-                    dispatch(
-                        ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                            selector,
-                        )),
-                        cases,
-                        &facts,
-                    )
+                    dispatch(roots::uint32_value(selector), cases, &facts)
                 });
                 assert!(matches!(outcome,
                     StatementOutcome::Return { value, .. }

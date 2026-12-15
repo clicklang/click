@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::test_terms as roots;
 
 #[test]
 fn c_expression_handoffs_retain_growing_arithmetic_without_exports() {
@@ -206,10 +207,8 @@ fn retained_return_and_caller_receipt_do_not_export_growing_prefixes() {
     for size in [16, 64, 256] {
         let _session = crate::kernel::VerificationSession::enter();
         let format = MachineIntegerType::UInt32;
-        let mut root =
-            KernelTermImport::default().machine(format, &OldMachineTerm::var(Variable(998331)));
-        let three =
-            KernelTermImport::default().machine(format, &OldMachineTerm::uint32_constant(3));
+        let mut root = roots::uint32_var(Variable(998331));
+        let three = roots::uint32_literal(3);
         for _ in 0..size {
             root = KernelTerm::machine_binary_shared(
                 format,

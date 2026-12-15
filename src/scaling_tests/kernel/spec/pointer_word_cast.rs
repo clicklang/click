@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::test_terms as roots;
 
 #[test]
 fn checked_pointer_word_cast_uses_only_the_selected_store_and_alias() {
@@ -15,12 +16,7 @@ fn checked_pointer_word_cast_uses_only_the_selected_store_and_alias() {
         for index in 0..unrelated {
             let name = format!("global:unrelated-checked-word-{index}");
             let cell = Address::new(name.into(), AddressOffset::constant(0));
-            memory = memory.store(
-                cell,
-                ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(
-                    index.into(),
-                )),
-            );
+            memory = memory.store(cell, roots::int32_literal_value(index));
             assumptions = assumptions.assume_proposition(Proposition::condition_is(
                 crate::kernel::test_terms::root_condition::int32_equal(
                     crate::kernel::test_terms::int32_var(Variable(1_100_000 + u64::from(index))),
@@ -32,20 +28,16 @@ fn checked_pointer_word_cast_uses_only_the_selected_store_and_alias() {
         memory = memory.store(
             written.clone(),
             ProgramValue::PointerInteger(PointerIntegerValue {
-                numeric: Box::new(ProgramValue::UInt64(
-                    crate::kernel::RetainedUInt64::from_test_word(OldMachineTerm::integer_address(
-                        target,
-                    )),
-                )),
+                numeric: Box::new(roots::uint64_value(roots::integer_address(&target))),
                 pointer: Box::new(pointer.clone()),
                 kind: PointerIntegerKind::Exact,
             }),
         );
         let point = ProgramPoint::of_memory(&memory);
         let kind = LoadKind::of_type(ProgramType::UInt64).unwrap();
-        let word = OldMachineTerm::read_named(point.clone(), selected.clone(), kind);
+        let word = roots::read_word(point.clone(), selected.clone(), kind);
         let cast = Pointer::from_read_at(
-            Address::from_integer_address(crate::kernel::MachineOperandView::Old(&word))
+            Address::from_integer_address(crate::kernel::MachineOperandView::Shared(&word))
                 .expect("test value reconstructs a numeric address"),
             ProgramType::UInt64Pointer,
             &point,

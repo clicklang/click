@@ -3,6 +3,7 @@
 // module; see "Scaling tests" in `docs/internals/testing.md`.
 
 use super::*;
+use crate::kernel::test_terms as roots;
 
 /// `body` beside `size` conjuncts about unrelated slices: `t.len() == i` and
 /// `t == u` for each.
@@ -13,10 +14,7 @@ fn with_unrelated_slices(body: Proposition, size: u64, base: u64) -> Proposition
             Box::new(proposition),
             Box::new(Proposition::And(
                 Box::new(Proposition::condition_is(
-                    StoredConditionTerm::uint64_equal(
-                        old_word(&count_of(t)),
-                        OldMachineTerm::uint64_constant(index),
-                    ),
+                    roots::conditions::uint64_equal(count_of(t), roots::uint64_literal(index)),
                     true,
                 )),
                 Box::new(Proposition::condition_is(

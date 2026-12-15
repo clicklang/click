@@ -3,6 +3,7 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
+use crate::kernel::test_terms as roots;
 
 #[test]
 fn provisional_ensure_loadability_work_ignores_unrelated_facts() {
@@ -42,16 +43,16 @@ fn provisional_ensure_loadability_work_ignores_unrelated_facts() {
         point: Default::default(),
         memory: memory.clone(),
         base: data.clone(),
-        bytes: crate::kernel::StoredMachineTerm::from(8),
+        bytes: roots::stored(roots::int32_literal(8)),
         wide: false,
     });
     let element_loadable = Proposition::MemoryLoadable {
         point: Default::default(),
         memory,
-        base: data.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(
-            &OldMachineTerm::constant(1),
+        base: data.offset_by_int32_elements(crate::kernel::MachineOperandView::Shared(
+            &roots::int32_literal(1),
         )),
-        bytes: crate::kernel::StoredMachineTerm::from(4),
+        bytes: roots::stored(roots::int32_literal(4)),
         wide: false,
     };
     let mut work_by_size = Vec::new();
