@@ -3597,10 +3597,12 @@ fn failed_invariant_closure_trace_keeps_its_branch_guard() {
                 initialize by close();
                 maintain by {
                     if flag == 0 {
+                        finish();
                         step();
                         step();
                         have len == 0u64 by close();
                     } else {
+                        finish();
                         step();
                         step();
                     }
