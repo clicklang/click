@@ -2581,31 +2581,13 @@ impl<'a> Proof<'a> {
         // A member is spelled as its loop head writes it, the way an
         // `ensures` is: each invariant guarded by the ones declared before
         // it, one pass on where it reads `iterations`, then the `decreases`
-        // members. A written form is kept only when it lowers back to its
+        // members, whose ranking forms are compared with the iteration's
+        // entry value. A written form is kept only when it lowers back to its
         // leaf. A leaf no written form matches, such as a guard lowering
-        // adds, takes the goal's own spelling when the goal has one, and is
-        // otherwise synthesized from the kernel goal; either is likewise
-        // kept only when it lowers back. Written text comes first because it
-        // prints as it was read, which a synthesized form need not.
-        let goal_surfaces = self.surface_goal().and_then(|surface| {
-            let mut pending = vec![surface];
-            let mut surfaces = Vec::new();
-            while let Some(surface) = pending.pop() {
-                if let SyntaxProposition::And(left, right) = surface {
-                    pending.push(right);
-                    pending.push(left);
-                } else {
-                    surfaces.push(surface.clone());
-                }
-            }
-            (surfaces.len() == leaves.len()).then_some(surfaces)
-        });
-        if self.surface_goal().is_some() && goal_surfaces.is_none() {
-            return None;
-        }
-        // A goal that carries its own spelling keeps it for the ranking
-        // members, which are compared with the iteration's entry value.
-        let need_ranking = goal_surfaces.is_none();
+        // adds, is raised from its kernel leaf and likewise kept only when it
+        // lowers back. Written text comes first because it prints as it was
+        // read, which a raised form need not.
+        let need_ranking = true;
         fn guards(proposition: &Proposition) -> usize {
             let mut depth = 0;
             let mut current = proposition;
@@ -2678,19 +2660,9 @@ impl<'a> Proof<'a> {
         let mut surfaces = vec![None; leaves.len()];
         for (position, goal) in leaves.iter().enumerate().rev() {
             let member = written_form(self, goal, need_ranking, cached_written, &mut matched);
-            surfaces[position] = Some(match (member, &goal_surfaces) {
-                (Some(surface), _) => surface,
-                (None, Some(goal_surfaces)) => {
-                    let surface = &goal_surfaces[position];
-                    let lowered = self
-                        .lower_surface_goal(surface, "conjunction certificate leaf")
-                        .ok()?;
-                    if !crate::kernel::proof::propositions_are_alpha_equal(&lowered, goal) {
-                        return None;
-                    }
-                    surface.clone()
-                }
-                (None, None) => self.synthesized_bundle_member_surface(goal)?,
+            surfaces[position] = Some(match member {
+                Some(surface) => surface,
+                None => self.synthesized_bundle_member_surface(goal)?,
             });
         }
         let surfaces = surfaces.into_iter().collect::<Option<Vec<_>>>()?;
