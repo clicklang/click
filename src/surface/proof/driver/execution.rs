@@ -4979,9 +4979,15 @@ fn advance_prepared_execution_match<'a>(
         else {
             continue;
         };
-        // A reachable return arm runs against its selected outcome. Only
-        // an already excluded constructor has no outcome to run it on.
-        if starts_at_exit && !plan.arm_holds_false(index) {
+        // An arm can establish its own contradiction by opening a resource.
+        // A prefix that cannot run on the shared returned state has to
+        // justify leaving the join. Check it once, even if the constructor
+        // was still possible on entry. Other live arms run on their outcome.
+        let must_refute = source.ensuring.is_some()
+            && bridge
+                .iter()
+                .any(|step| !SourceContext::admits_return_arm_step(&step.tactic, true));
+        if starts_at_exit && !plan.arm_holds_false(index) && !must_refute {
             continue;
         }
         let scoped = proof.enter_execution_match_arm(&plan, index)?;
@@ -4995,6 +5001,10 @@ fn advance_prepared_execution_match<'a>(
         ))
         .at_source_tactic(last.source_index);
         let Some(partition) = scoped.execution_match_arm_unreachable(&plan, index) else {
+            if starts_at_exit {
+                return Err(scoped.step_error("this constructor is still possible after the arm's proof. Restore the resource before rejoining or prove the arm impossible")
+                    .with_failed_tactic("close").with_proof_refusal(ProofRefusal::Tactic));
+            }
             return Err(live_closer_error(scoped, last));
         };
         let closed = close_refuted_arm(&scoped, last.source_index)?;
