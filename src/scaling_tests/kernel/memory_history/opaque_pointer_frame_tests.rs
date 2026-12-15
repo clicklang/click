@@ -1,6 +1,6 @@
 // Deterministic work for the selected bounded pointer-value query.
 use super::*;
-use crate::kernel::MachineCastSpelling;
+use crate::kernel::test_terms as frame_terms;
 
 #[test]
 fn bounded_pointer_value_skips_unrelated_facts_cells_and_history() {
@@ -67,23 +67,18 @@ fn bounded_pointer_value_skips_unrelated_facts_cells_and_history() {
             StoredConditionTerm::address_equal(&parent.clone(), &parent_alias.clone()),
             true,
         );
-        let value = OldMachineTerm::IntegerAddress(
-            Box::new(parent),
-            crate::kernel::AddressObjectClass::NONE,
+        let value = frame_terms::integer_address(&parent);
+        let wanted = frame_terms::integer_address(&parent_alias);
+        let source = forgotten.clone().with_memory(
+            forgotten
+                .memory()
+                .clone()
+                .store(write_alias, frame_terms::uint64_value(value)),
         );
-        let wanted = OldMachineTerm::IntegerAddress(
-            Box::new(parent_alias),
-            crate::kernel::AddressObjectClass::NONE,
-        );
-        let source = forgotten
-            .clone()
-            .with_memory(forgotten.memory().clone().store(
-                write_alias,
-                ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(value.clone())),
-            ));
-        let wide_read = OldMachineTerm::read_named(
+        let wide_read = frame_terms::machine_read(
+            MachineIntegerType::UInt64,
             source.program_point(),
-            Box::new(wide_address),
+            wide_address,
             LoadKind::Bits64,
         );
         let (holds, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -109,9 +104,9 @@ fn complete_read_domains_use_numeric_storage_classes_without_scanning_other_clas
         let _session = crate::kernel::VerificationSession::enter();
         let mut facts = PureFactContext::new();
         let equal = |a: Address, b: Address| {
-            StoredConditionTerm::uint64_equal(
-                OldMachineTerm::integer_address(a),
-                OldMachineTerm::integer_address(b),
+            frame_terms::conditions::uint64_equal(
+                frame_terms::integer_address(&a),
+                frame_terms::integer_address(&b),
             )
         };
         for index in 0..size {
@@ -219,13 +214,14 @@ fn packed_word_transport_visits_only_the_selected_word_and_delta() {
         }
         let state = crate::kernel::ExecutionState::new().with_memory(memory);
         let before = intern_memory(state.memory().clone());
-        let bits = OldMachineTerm::read_named(
+        let bits = frame_terms::machine_read(
+            MachineIntegerType::UInt64,
             state.program_point(),
-            Box::new(field.clone()),
+            field.clone(),
             LoadKind::Bits64,
         );
         let value = Pointer::from_read(
-            Address::from_integer_address(crate::kernel::MachineOperandView::Old(&bits))
+            Address::from_integer_address(frame_terms::view(&bits))
                 .expect("test value reconstructs a numeric address"),
             ProgramType::VoidPointer,
             &before,
@@ -246,9 +242,10 @@ fn packed_word_transport_visits_only_the_selected_word_and_delta() {
         ));
         let (one_theorem, unrelated_work) =
             crate::instrumentation::measure_deterministic_work(|| {
-                let selected = OldMachineTerm::read_named(
+                let selected = frame_terms::machine_read(
+                    MachineIntegerType::UInt64,
                     one_write.program_point(),
-                    Box::new(field.clone()),
+                    field.clone(),
                     LoadKind::Bits64,
                 );
                 assert_eq!(selected, bits, "a disjoint word keeps the read version");
@@ -267,9 +264,10 @@ fn packed_word_transport_visits_only_the_selected_word_and_delta() {
             field.clone(),
             crate::kernel::test_terms::int32_literal_value(2),
         ));
-        let changed_word = OldMachineTerm::read_named(
+        let changed_word = frame_terms::machine_read(
+            MachineIntegerType::UInt64,
             changed.program_point(),
-            Box::new(field.clone()),
+            field.clone(),
             LoadKind::Bits64,
         );
         assert_ne!(
@@ -285,9 +283,10 @@ fn packed_word_transport_visits_only_the_selected_word_and_delta() {
                     field.offset_by_bytes(24),
                     crate::kernel::test_terms::int32_literal_value(index),
                 ));
-                let selected = OldMachineTerm::read_named(
+                let selected = frame_terms::machine_read(
+                    MachineIntegerType::UInt64,
                     after.program_point(),
-                    Box::new(field.clone()),
+                    field.clone(),
                     LoadKind::Bits64,
                 );
                 assert_eq!(selected, bits, "step {index} changed the selected word");
@@ -346,26 +345,18 @@ fn converted_narrow_read_value_uses_only_selected_terms_and_cells() {
                 true,
             );
         }
-        let value = OldMachineTerm::narrow_constant(MachineIntegerType::UInt8, 129);
+        use MachineIntegerType::{Int8, Int32, UInt8, UInt16};
+        let value = frame_terms::machine_literal(UInt8, 129);
         memory = memory.store(
             pointer.clone(),
-            ProgramValue::UInt8(crate::kernel::RetainedUInt8::from_written_word(
-                value.clone(),
-            )),
+            frame_terms::machine_value(UInt8, value.clone()),
         );
-        let load = OldMachineTerm::read_named(
-            crate::kernel::ExecutionState::new()
-                .with_memory(memory)
-                .program_point(),
-            Box::new(pointer),
-            LoadKind::UInt8,
-        );
-        let cast = |value| OldMachineTerm::Cast {
-            spelling: MachineCastSpelling::Generic,
-            from: MachineIntegerType::UInt8,
-            to: MachineIntegerType::Int8,
-            value: Box::new(value),
-        };
+        let point = crate::kernel::ExecutionState::new()
+            .with_memory(memory)
+            .program_point();
+        let load =
+            frame_terms::machine_read(UInt8, point.clone(), pointer.clone(), LoadKind::UInt8);
+        let cast = |value| frame_terms::machine_cast(UInt8, Int8, value);
         let left = cast(load.clone());
         let right = cast(value.clone());
         let (holds, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -376,23 +367,17 @@ fn converted_narrow_read_value_uses_only_selected_terms_and_cells() {
         samples.push(work);
         assert!(!narrow_read_has_recorded_value(
             &left,
-            &cast(OldMachineTerm::narrow_constant(
-                MachineIntegerType::UInt8,
-                7
-            )),
+            &cast(frame_terms::machine_literal(UInt8, 7)),
             &facts
         ));
-        let other_cast = OldMachineTerm::Cast {
-            spelling: MachineCastSpelling::Generic,
-            from: MachineIntegerType::UInt8,
-            to: MachineIntegerType::UInt16,
-            value: Box::new(value),
-        };
+        let other_cast = frame_terms::machine_cast(UInt8, UInt16, value);
         assert!(!narrow_read_has_recorded_value(&left, &other_cast, &facts));
-        let OldMachineTerm::MemoryLoad(memory, pointer, _) = load else {
-            unreachable!()
-        };
-        let wide = cast(OldMachineTerm::MemoryLoad(memory, pointer, LoadKind::Int32));
+        let wide = cast(frame_terms::machine_read(
+            Int32,
+            point,
+            pointer,
+            LoadKind::Int32,
+        ));
         assert!(!narrow_read_has_recorded_value(&wide, &right, &facts));
     }
     assert!(
@@ -420,10 +405,8 @@ fn complete_word_frame_refusal_ignores_the_number_of_observations() {
         // This is the actual read producer, not a warm-up of the query:
         // its provenance names the pre-observation version of the word.
         let value = Pointer::from_read(
-            Address::from_integer_address(crate::kernel::MachineOperandView::Old(
-                &OldMachineTerm::uint64_constant(8),
-            ))
-            .expect("test value reconstructs a numeric address"),
+            Address::from_integer_address(frame_terms::view(&frame_terms::uint64_literal(8)))
+                .expect("test value reconstructs a numeric address"),
             ProgramType::Int32Pointer,
             &before,
             &field,
@@ -435,9 +418,7 @@ fn complete_word_frame_refusal_ignores_the_number_of_observations() {
         });
         let overwritten = intern_memory(before.memory().clone().store(
             field.offset_by_bytes(4),
-            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                0u32.into(),
-            )),
+            frame_terms::uint32_value(frame_terms::uint32_literal(0)),
         ));
         let changed = Address::loaded_value(&overwritten, &field);
         let (refused, work) = crate::instrumentation::measure_deterministic_work(|| {

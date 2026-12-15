@@ -46,7 +46,7 @@ fn naming_a_load_after_a_call_is_flat_in_its_address_read_depth() {
         }
         let element = |index: u64| {
             array.offset_by_elements(
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(index))),
+                crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_variable(index)),
                 4,
             )
         };
@@ -138,7 +138,7 @@ fn pointer_read_observations_check_frames_scope_and_scaling() {
     assert!(!equal(&left, &right, &empty));
     let partial = base.clone().store(
         address.offset_by_bytes(4),
-        ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(0u32.into())),
+        crate::kernel::test_terms::int32_literal_value(0),
     );
     let changed = read(&partial, &address, LoadPurpose::Logical);
     assert!(!equal(&left, &changed, &facts));
@@ -456,11 +456,12 @@ fn logical_read_alias_samples(sizes: &[u64]) -> Vec<(usize, usize)> {
                     else {
                         panic!("int32 read")
                     };
-                    assert!(
-                        retained
-                            .equality_graph
-                            .are_int32_equal(read.operand_view(), &OldMachineTerm::constant(7))
-                    );
+                    assert!(retained.equality_graph.are_int32_equal(
+                        read.operand_view(),
+                        crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(
+                            7
+                        ))
+                    ));
                     assert!(paths[0].obligations.is_empty());
                     outcomes.push(paths[0].outcome.clone());
                 }
@@ -475,17 +476,24 @@ fn logical_read_alias_samples(sizes: &[u64]) -> Vec<(usize, usize)> {
             assert!(
                 context
                     .condition_facts
-                    .stored_value(&StoredConditionTerm::int32_equal(
-                        read.export_written_word().unwrap(),
-                        OldMachineTerm::constant(7)
+                    .stored_value(&StoredConditionTerm::word32_compare_views(
+                        MachineIntegerType::Int32,
+                        crate::kernel::CompareRelation::Equal,
+                        [
+                            read.operand_view(),
+                            crate::kernel::test_terms::view(
+                                &crate::kernel::test_terms::int32_literal(7)
+                            )
+                        ]
                     ))
                     .is_none(),
                 "producing a side fact must not admit it into caller evidence"
             );
             assert!(
-                !before
-                    .equality_graph
-                    .are_int32_equal(read.operand_view(), &OldMachineTerm::constant(7)),
+                !before.equality_graph.are_int32_equal(
+                    read.operand_view(),
+                    crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(7))
+                ),
                 "without the alias fact the read has no stored value"
             );
         }
@@ -2286,18 +2294,12 @@ fn comparison_form_lookups_do_not_depend_on_memo_contents() {
         let address = Address::symbolic(Variable(989_500 + index));
         let memory = intern_memory(SymbolicMemory::new().store(
             address.clone(),
-            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(
-                37u32.into(),
-            )),
+            crate::kernel::test_terms::int32_literal_value(37),
         ));
-        let read = crate::kernel::OldMachineTerm::read_named(
-            ProgramPoint::at(&memory),
-            address,
-            LoadKind::Int32,
-        );
+        let read = crate::kernel::test_terms::int32_read(ProgramPoint::at(&memory), address);
         let observed = IntegerTerm::from_machine(
             MachineIntegerType::Int32,
-            crate::kernel::MachineOperandView::Old(&read),
+            crate::kernel::test_terms::view(&read),
         )
         .unwrap();
         let leaf = Proposition::condition_is(

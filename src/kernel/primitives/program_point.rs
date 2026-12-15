@@ -3448,12 +3448,12 @@ mod tests {
             &point.seen_memory(),
             &intern_memory(written.memory().clone())
         );
-        let OldMachineTerm::MemoryLoad(read_point, _, _) =
-            OldMachineTerm::read_named(point.clone().for_exact_read(), slot(), LoadKind::Int32)
-        else {
-            panic!("a read term");
-        };
-        assert!(read_point.point().is_point_only());
+        let read = crate::kernel::test_terms::int32_read(point.clone().for_exact_read(), slot());
+        let (read_point, cell, kind) = crate::kernel::test_terms::view(&read)
+            .written_read_parts()
+            .unwrap();
+        assert_eq!((cell, kind), (&slot(), LoadKind::Int32));
+        assert!(read_point.is_point_only());
     }
 
     /// A read term's interned key outlives the session, and the thread,
@@ -3464,8 +3464,13 @@ mod tests {
     /// from the point alone ([`PointMemory::OfPoint`]).
     #[test]
     fn an_interned_read_compares_after_its_session_ends() {
-        let import = |read: &OldMachineTerm| {
-            KernelTermImport::default().machine(MachineIntegerType::Int32, read)
+        let intern = |read: &crate::kernel::WrittenMachineRead| {
+            crate::kernel::StoredMachineTerm::from_written_read(
+                MachineIntegerType::Int32,
+                read.clone(),
+            )
+            .producer_root()
+            .unwrap()
         };
         let (read, interned) = {
             let _session = crate::kernel::VerificationSession::enter();
@@ -3473,16 +3478,17 @@ mod tests {
                 .with_memory(SymbolicMemory::new().with_block("local:slot", 4));
             let point = stored(&start, 7).program_point().for_exact_read();
             assert!(point.is_point_only());
-            let read = OldMachineTerm::read_named(point, slot(), LoadKind::Int32);
-            let interned = import(&read);
+            let read =
+                crate::kernel::WrittenMachineRead::named(point, Box::new(slot()), LoadKind::Int32);
+            let interned = intern(&read);
             (read, interned)
         };
 
         let _session = crate::kernel::VerificationSession::enter();
         assert_eq!(super::session_nodes::len(), 0);
-        assert_eq!(import(&read), interned);
+        assert_eq!(intern(&read), interned);
 
-        let elsewhere = std::thread::scope(|scope| scope.spawn(|| import(&read)).join());
+        let elsewhere = std::thread::scope(|scope| scope.spawn(|| intern(&read)).join());
         assert_eq!(
             elsewhere.expect("another thread compares the key"),
             interned
@@ -3807,7 +3813,9 @@ mod tests {
                 .indexed_integer_store_value()
                 .unwrap()
                 .value()
-                .matches_written_integer(&OldMachineTerm::constant(7))
+                .written_machine()
+                .is_some_and(|(format, operand)| format == MachineIntegerType::Int32
+                    && operand.written_literal_bits() == Some((MachineIntegerType::Int32, 7)))
         );
         let detached = ProgramPoint::detached(&new_version.seen_memory());
         assert!(new_version.names_detached_store_read(&detached, &pointer, LoadKind::Int32));
@@ -4222,7 +4230,9 @@ mod tests {
                 .indexed_integer_store_value()
                 .unwrap()
                 .value()
-                .matches_written_integer(&OldMachineTerm::constant(8))
+                .written_machine()
+                .is_some_and(|(format, operand)| format == MachineIntegerType::Int32
+                    && operand.written_literal_bits() == Some((MachineIntegerType::Int32, 8)))
         );
 
         let gap = initial.with_uninitialized_object(Address::symbolic(Variable(38_130)), 4);
@@ -4256,7 +4266,10 @@ mod tests {
                     .indexed_integer_store_value()
                     .unwrap()
                     .value()
-                    .matches_written_integer(&OldMachineTerm::constant(value))
+                    .written_machine()
+                    .is_some_and(|(format, operand)| format == MachineIntegerType::Int32
+                        && operand.written_literal_bits()
+                            == Some((MachineIntegerType::Int32, value as u128)))
             );
             assert!(version.indexed_stored_value_for_cell(cell).is_some());
         }

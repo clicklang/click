@@ -3,7 +3,7 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
-use crate::kernel::{MachineCastSpelling, OldMachineTerm};
+use crate::kernel::{MachineCastSpelling, test_terms as roots};
 
 #[test]
 fn wide_read_keeps_full_buffer_index_beside_a_batch_cursor() {
@@ -14,51 +14,31 @@ fn wide_read_keeps_full_buffer_index_beside_a_batch_cursor() {
             AddressBase::ExternalArgument,
             crate::kernel::test_terms::int32_var_offset(Variable(989_200), 1),
         );
-        let prefix = OldMachineTerm::var(Variable(989_201));
-        let local = OldMachineTerm::var(Variable(989_202));
-        let full = OldMachineTerm::var(Variable(989_203));
+        let prefix = roots::uint64_var(Variable(989_201));
+        let local = roots::uint64_var(Variable(989_202));
+        let full = roots::uint64_var(Variable(989_203));
         let batch = Address::symbolic(Variable(989_204));
         let query = Address::symbolic(Variable(989_205));
-        let global = base.offset_by_typed_elements(
-            crate::kernel::MachineOperandView::Old(&full),
-            1,
-            true,
-            true,
-        );
+        let global = base.offset_by_typed_elements(roots::view(&full), 1, true, true);
         let mut aliases = PureFactContext::new()
             .assume_condition_field(
                 StoredConditionTerm::address_equal(
                     &batch.clone(),
-                    &base.offset_by_typed_elements(
-                        crate::kernel::MachineOperandView::Old(&prefix),
-                        1,
-                        true,
-                        true,
-                    ),
+                    &base.offset_by_typed_elements(roots::view(&prefix), 1, true, true),
                 ),
                 true,
             )
             .assume_condition_field(
                 StoredConditionTerm::address_equal(
                     &query.clone(),
-                    &batch.offset_by_elements(
-                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(
-                            989_206,
-                        ))),
-                        1,
-                    ),
+                    &batch.offset_by_elements(roots::view(&roots::int32_variable(989_206)), 1),
                 ),
                 true,
             )
             .assume_condition_field(
                 StoredConditionTerm::address_equal(
                     &query.clone(),
-                    &batch.offset_by_typed_elements(
-                        crate::kernel::MachineOperandView::Old(&local),
-                        1,
-                        true,
-                        true,
-                    ),
+                    &batch.offset_by_typed_elements(roots::view(&local), 1, true, true),
                 ),
                 true,
             )
@@ -70,21 +50,13 @@ fn wide_read_keeps_full_buffer_index_beside_a_batch_cursor() {
             aliases = aliases.assume_condition_field(
                 StoredConditionTerm::address_equal(
                     &query.clone(),
-                    &batch.offset_by_elements(
-                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(
-                            990_000 + i,
-                        ))),
-                        1,
-                    ),
+                    &batch.offset_by_elements(roots::view(&roots::int32_variable(990_000 + i)), 1),
                 ),
                 true,
             );
         }
         let facts = aliases.clone().assume_condition_field(
-            StoredConditionTerm::uint64_less_than(
-                full.clone(),
-                OldMachineTerm::uint64_constant(22208),
-            ),
+            roots::conditions::uint64_less_than(full.clone(), roots::uint64_literal(22208)),
             true,
         );
         let resources = ResourceContext::new().unchecked_with_fact(ResourceFact::view_memory(
@@ -112,7 +84,7 @@ fn wide_read_keeps_full_buffer_index_beside_a_batch_cursor() {
         assert!(!resources.permits_memory_read(&query, 2, &facts));
         assert!(!resources.permits_memory_read(&query, 1, &aliases));
         let boundary = aliases.assume_condition_field(
-            StoredConditionTerm::uint64_equal(full, OldMachineTerm::uint64_constant(22208)),
+            roots::conditions::uint64_equal(full, roots::uint64_literal(22208)),
             true,
         );
         assert!(!resources.permits_memory_read(&query, 1, &boundary));
@@ -145,17 +117,9 @@ fn wide_read_keeps_native_index_beside_a_narrow_alias() {
         let _session = crate::kernel::VerificationSession::enter();
         let bytes = Address::symbolic(Variable(986_000));
         let alternate = Address::symbolic(Variable(986_001));
-        let native_index = OldMachineTerm::var(Variable(986_002));
-        let narrow = alternate.offset_by_elements(
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(986_003))),
-            1,
-        );
-        let wide = bytes.offset_by_typed_elements(
-            crate::kernel::MachineOperandView::Old(&native_index),
-            1,
-            true,
-            true,
-        );
+        let native_index = roots::uint64_var(Variable(986_002));
+        let narrow = alternate.offset_by_elements(roots::view(&roots::int32_variable(986_003)), 1);
+        let wide = bytes.offset_by_typed_elements(roots::view(&native_index), 1, true, true);
         let query = Address::symbolic(Variable(986_004));
         let mut facts = PureFactContext::new()
             .assume_condition_field(
@@ -167,9 +131,9 @@ fn wide_read_keeps_native_index_beside_a_narrow_alias() {
                 true,
             )
             .assume_condition_field(
-                StoredConditionTerm::uint64_less_than(
+                roots::conditions::uint64_less_than(
                     native_index.clone(),
-                    OldMachineTerm::uint64_constant(15),
+                    roots::uint64_literal(15),
                 ),
                 true,
             );
@@ -581,10 +545,8 @@ fn logical_field_coordinates_keep_symbolic_offsets_without_scanning_aliases() {
     let mut samples = Vec::new();
     for size in [4u64, 16, 64] {
         let _session = crate::kernel::VerificationSession::enter();
-        let owner = Address::symbolic(Variable(955_930)).offset_by_elements(
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(955_931))),
-            4,
-        );
+        let owner = Address::symbolic(Variable(955_930))
+            .offset_by_elements(roots::view(&roots::int32_variable(955_931)), 4);
         let alias = Address::symbolic(Variable(955_932));
         let mut resources = ResourceContext::new().unchecked_with_fact(ResourceFact::view_memory(
             crate::kernel::test_terms::int32_literal_range(owner.clone(), 2, 4),

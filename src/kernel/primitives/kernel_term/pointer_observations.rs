@@ -69,18 +69,15 @@ impl KernelTerm {
     /// The numeric word of a pointer, including a pointer made from an integer.
     pub(in crate::kernel) fn integer_pointer_word(address: &Address) -> Self {
         let format = MachineIntegerType::UInt64;
-        if let Some(root) = address
-            .shared()
-            .integer_address_operand()
-            .and_then(|slot| slot.retained_uint64_operand())
+        // The undisplaced integer-address application owns its UInt64
+        // producer. A pointer-integer payload still carries provenance.
+        if let Some(slot) = address.shared().integer_address_operand()
+            && !slot.value().is_pointer_integer()
+            && let Some(root) = slot.written_operand_root()
         {
-            return root;
+            return root.clone();
         }
-        if let Some(bits) = address.integer_address_bits() {
-            Self::retained_machine_operand(format, MachineOperandView::Old(bits))
-        } else {
-            Self::rewritten_integer_address(format, address, None)
-        }
+        Self::rewritten_integer_address(format, address, None)
     }
 
     pub(in crate::kernel) fn rewritten_integer_address(
@@ -96,6 +93,7 @@ impl KernelTerm {
     }
 
     /// Read the single word required by a native cast or rewrite result.
+    // TODO(M5-delete): term_operations.rs still constructs native pointer casts.
     pub(in crate::kernel) fn written_object_pointer_word(
         format: MachineIntegerType,
         address: &Address,
@@ -213,12 +211,33 @@ mod tests {
         use crate::kernel::effective_type::{CAccessClass, CScalarClass};
         let _session = crate::kernel::VerificationSession::enter();
         let value = Variable(1024003);
-        let pointer = Address::from_integer_address(crate::kernel::MachineOperandView::Old(
-            &OldMachineTerm::var(value),
-        ))
-        .expect("numeric test address");
+        let input = crate::kernel::test_terms::uint64_var(value);
+        let pointer = Address::from_integer_address(MachineOperandView::Shared(&input))
+            .expect("numeric test address");
         let word = KernelTerm::integer_pointer_word(&pointer);
+        assert_eq!(word, input);
         assert_eq!(MachineOperandView::Shared(&word).variable(), Some(&value));
+        let cell = Address::symbolic(Variable(1024004));
+        let memory = crate::kernel::SymbolicMemory::new();
+        let point = crate::kernel::ProgramPoint::starting_at(&memory);
+        for at in [
+            point.clone().for_exact_read(),
+            point.for_indexed_cell_read(),
+        ] {
+            let read = KernelMemoryRead::at(at.clone(), &cell).written_read(LoadKind::Bits64);
+            let address =
+                Address::from_registered_word_address(RetainedUInt64::from_read(read).unwrap());
+            let slot = address.shared().integer_address_operand().unwrap();
+            let exports = KernelTermExport::machine_export_count();
+            let root = KernelTerm::integer_pointer_word(&address);
+            assert_eq!(Some(&root), slot.written_operand_root());
+            assert_eq!(
+                MachineOperandView::Shared(&root).written_read_parts(),
+                Some((&at, &cell, LoadKind::Bits64))
+            );
+            assert!(!slot.has_written_machine_output());
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+        }
 
         let class = CAccessClass::Scalar(CScalarClass::Int);
         let object = KernelTerm::rewritten_integer_address(
@@ -245,11 +264,11 @@ mod tests {
         let mut roots = Vec::new();
         for class in [CScalarClass::Int, CScalarClass::Char] {
             let expected = Some(CAccessClass::Scalar(class));
-            let native = OldMachineTerm::IntegerAddress(
-                Box::new(address.clone()),
-                AddressObjectClass::new(expected.clone()),
+            let root = KernelTerm::rewritten_integer_address(
+                MachineIntegerType::UInt64,
+                &address,
+                expected.clone(),
             );
-            let root = KernelTermImport::default().machine(MachineIntegerType::UInt64, &native);
             let (pointer, annotation) = MachineOperandView::Shared(&root)
                 .integer_address_parts()
                 .unwrap();
