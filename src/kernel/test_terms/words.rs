@@ -258,6 +258,33 @@ pub(crate) fn word_call_with_mixed_argument(
     KernelTerm::written_word_call(format, outer.into(), [slot])
 }
 
+/// The inner application in an unsized slot has no independent result type.
+pub(crate) fn nested_word_call(
+    format: MachineIntegerType,
+    outer: &str,
+    inner: &str,
+    arguments: impl IntoIterator<Item = KernelTerm>,
+) -> KernelTerm {
+    use crate::kernel::WrittenWordSlot;
+    let slots = arguments.into_iter().map(|argument| {
+        WrittenWordSlot::rewritten_argument(argument).expect("written word argument")
+    });
+    KernelTerm::written_word_call(
+        format,
+        outer.into(),
+        [WrittenWordSlot::untyped_call(inner.into(), slots)],
+    )
+}
+
+/// Select the written slots of a call for an Integer observation.
+pub(crate) fn selected_word_call(
+    format: MachineIntegerType,
+    root: &KernelTerm,
+) -> crate::kernel::SharedMachineIntegerTerm {
+    crate::kernel::SharedMachineIntegerTerm::from_selected_word_call(format, root)
+        .expect("a call with an unsized argument")
+}
+
 /// An opaque call with written argument slots, each retaining a machine producer.
 pub(crate) fn written_word_call(
     format: MachineIntegerType,
