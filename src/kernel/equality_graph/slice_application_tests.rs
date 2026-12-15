@@ -15,8 +15,8 @@ pub(super) fn argument(id: u64) -> KernelTerm {
 pub(super) fn application(name: &str, id: u64) -> crate::kernel::SharedPureApplication {
     crate::kernel::SharedPureApplication::intern(
         name.into(),
-        vec![crate::kernel::PureFunctionArgument::Value(
-            crate::kernel::test_terms::int32_value(argument(id)),
+        vec![crate::kernel::PureFunctionArgument::SharedMachine(
+            crate::kernel::test_terms::int32_index(argument(id)),
         )],
     )
 }

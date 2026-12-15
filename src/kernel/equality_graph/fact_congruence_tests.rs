@@ -1,8 +1,8 @@
 use super::*;
 use crate::kernel::VerificationSession;
 use crate::kernel::test_terms::{
-    binary_root, conditions, folded_add, int32_literal, int32_value, int32_var, root_condition,
-    scale_int32_root, scale_int64_root, uint64_literal, uint64_var,
+    binary_root, conditions, folded_add, int32_index, int32_literal, int32_value, int32_var,
+    root_condition, scale_int32_root, scale_int64_root, shared_machine, uint64_literal, uint64_var,
 };
 
 fn var(id: u64) -> KernelTerm {
@@ -16,7 +16,7 @@ fn call(name: &str, arguments: Vec<PureFunctionArgument>) -> KernelTerm {
     )
 }
 fn scalar(term: KernelTerm) -> PureFunctionArgument {
-    PureFunctionArgument::Value(int32_value(term))
+    PureFunctionArgument::SharedMachine(int32_index(term))
 }
 fn eq(a: KernelTerm, b: KernelTerm) -> Proposition {
     Proposition::condition_is(root_condition::int32_equal(a, b), true)
@@ -42,7 +42,12 @@ fn overflow_congruence_reads_exact_scalar_arguments_in_written_order() {
     let format = MachineIntegerType::Int32;
     let application = SharedPureApplication::intern(
         "written_overflow_operand".into(),
-        vec![scalar(left.clone()), scalar(right.clone())],
+        // Exercise the exact boxed inputs. Shared arguments would bypass
+        // the written operands checked below.
+        vec![
+            PureFunctionArgument::Value(int32_value(left.clone())),
+            PureFunctionArgument::Value(int32_value(right.clone())),
+        ],
     );
     let call = KernelTermImport::for_exact_field_inputs().boolean_call(&application);
     let [a, b] = call.children() else {
@@ -505,8 +510,14 @@ fn selected_cursor_chain() -> (Proposition, Vec<Proposition>) {
         call(
             "prefix",
             vec![
-                PureFunctionArgument::Value(crate::kernel::test_terms::uint64_value(total.clone())),
-                PureFunctionArgument::Value(crate::kernel::test_terms::uint64_value(remaining)),
+                PureFunctionArgument::SharedMachine(shared_machine(
+                    MachineIntegerType::UInt64,
+                    total.clone(),
+                )),
+                PureFunctionArgument::SharedMachine(shared_machine(
+                    MachineIntegerType::UInt64,
+                    remaining,
+                )),
             ],
         )
     };
@@ -820,7 +831,7 @@ fn native_and_shared_word_arguments_have_the_same_typed_call_congruence() {
         )
         .unwrap(),
     );
-    let native = scalar(word);
+    let native = PureFunctionArgument::Value(int32_value(word));
     assert_eq!(native.machine_identity(), shared.machine_identity());
     let native_application =
         crate::kernel::SharedPureApplication::intern("typed_call".into(), vec![native.clone()]);

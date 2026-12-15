@@ -11,7 +11,7 @@ fn word(id: u64) -> KernelTerm {
     crate::kernel::test_terms::int32_var(Variable(id))
 }
 fn argument(id: u64) -> PureFunctionArgument {
-    PureFunctionArgument::Value(crate::kernel::test_terms::int32_value(word(id)))
+    PureFunctionArgument::SharedMachine(crate::kernel::test_terms::int32_index(word(id)))
 }
 fn pointer_argument(p: Address) -> PureFunctionArgument {
     PureFunctionArgument::Value(ProgramValue::Pointer(Pointer::new(
@@ -103,9 +103,12 @@ fn pointer_calls_keep_sorts_order_states_and_noninjectivity() {
         &call("typed", vec![argument(33)]),
         &call(
             "typed",
-            vec![PureFunctionArgument::Value(ProgramValue::UInt32(
-                crate::kernel::test_terms::retained_uint32(word(33))
-            ))]
+            vec![PureFunctionArgument::SharedMachine(
+                crate::kernel::test_terms::shared_machine(
+                    crate::kernel::MachineIntegerType::UInt32,
+                    crate::kernel::test_terms::uint32_var(Variable(33))
+                )
+            )]
         )
     ));
     assert!(!graph.are_equal(&a, &call("pair", vec![argument(33)])));
