@@ -68,3 +68,32 @@ fn conditional_state_keys_reuse_growing_shared_arms() {
         assert!(lw * small <= sw * large * 2, "{samples:?}");
     }
 }
+
+#[test]
+fn floating_operand_keys_share_repeated_children_without_writing_them() {
+    use crate::kernel::{FloatBinaryOperator, FloatOperandView, KernelFloatType};
+    let mut samples = Vec::new();
+    for size in [8, 32, 128] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = KernelFloatType::Float64;
+        let mut root =
+            KernelTerm::variable(KernelType::Program(ProgramType::Float64), Variable(998_656));
+        let exports = KernelTermExport::float_export_count();
+        let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+            for _ in 0..size {
+                root = KernelTerm::float_binary(
+                    format,
+                    FloatBinaryOperator::Add,
+                    [root.clone(), root.clone()],
+                )
+                .unwrap();
+                let key = float(FloatOperandView::Shared(&root));
+                assert!(!key.requires_checked_match());
+                assert!(!root.has_cached_machine_leaf());
+            }
+        });
+        assert_eq!(KernelTermExport::float_export_count(), exports);
+        samples.push(work);
+    }
+    assert!(samples.windows(2).all(|p| p[1] <= p[0] * 5), "{samples:?}");
+}
