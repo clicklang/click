@@ -34,8 +34,8 @@ use crate::kernel::MachineCastSpelling;
 use crate::kernel::binary_term;
 use crate::kernel::constant_u32;
 use crate::kernel::{
-    ExecutionValue, IntegerCastMode, IntegerTerm, KernelTermExport, MachineIntegerType,
-    MachineOperandView, OldMachineTerm, ProgramValue, RetainedUInt64,
+    ExecutionValue, IntegerCastMode, IntegerTerm, MachineIntegerType, MachineOperandView,
+    OldMachineTerm, ProgramValue, RetainedUInt64,
 };
 
 /// What a language conversion asks of its operand.
@@ -304,96 +304,51 @@ pub(crate) fn convert_value(
         let root = crate::kernel::KernelTerm::boolean_cast(destination, condition);
         return crate::kernel::wrap_machine_root(destination, &root);
     }
-    let source = MachineIntegerType::from_program_type(value.program_type())?;
+    let (source, root) = value.written_integer_root()?;
     let wide = source.format().bits() == 128 || destination.format().bits() == 128;
-    if !wide {
-        if let Some(constant) = source.constant_from_value(&value) {
-            return destination.constant_value(constant.convert_modulo(destination.format()));
-        }
-        if source == destination {
-            return Some(value);
-        }
-    }
-    // Keep the typed conversion available to execution. Only this legacy
-    // ProgramValue result boundary may explicitly write the other carriers.
-    if !wide {
-        let value = ExecutionValue::Native(value);
-        if let Some(result) = crate::kernel::spec::execution_machine_cast(
-            &value,
-            destination,
-            IntegerCastMode::Modulo,
-        ) {
-            return match destination {
-                MachineIntegerType::Int64 => {
-                    crate::kernel::RetainedInt64::from_operator_result(result)
-                        .ok()
-                        .map(ProgramValue::Int64)
-                }
-                MachineIntegerType::UInt64 => RetainedUInt64::from_operator_result(result)
-                    .ok()
-                    .map(ProgramValue::UInt64),
-                _ => {
-                    if let Some(value) = ProgramValue::from_narrow_root(&result) {
-                        return Some(value);
-                    }
-                    let word = result
-                        .written_machine_atom()
-                        .or_else(|| result.written_operator())
-                        .or_else(|| KernelTermExport::machine(&result).ok())?;
-                    destination.value_from_term(word)
-                }
-            };
-        }
-        let ExecutionValue::Native(value) = value else {
-            unreachable!("native conversion input");
-        };
-        return convert_written_value(&value, source, destination, wide);
-    }
-    convert_written_value(&value, source, destination, wide)
-}
-
-fn convert_written_value(
-    value: &ProgramValue,
-    source: MachineIntegerType,
-    destination: MachineIntegerType,
-    wide: bool,
-) -> Option<ProgramValue> {
-    let (_, operand) = value.written_integer_operand()?;
-    let word = match operand {
-        MachineOperandView::Old(term) => term.clone(),
-        // Compatibility callers still returning a legacy carrier can
-        // request its written term. The retained execution cast never
-        // reaches this branch.
-        MachineOperandView::Shared(root) => root
-            .written_shallow_machine_arithmetic()
-            .or_else(|| KernelTermExport::machine(root).ok())?,
-    };
-    // Root validation stays local even when an operand contains a large
-    // legacy expression. Wide operands cannot reinterpret word nodes.
-    if wide && !source.accepts_cast_operand(&word) {
+    if wide && !MachineOperandView::Shared(root).accepts_cast_operand(source) {
         return None;
     }
-    if source != destination
-        && let MachineOperandView::Shared(root) = operand
-        && root.ty() == &crate::kernel::KernelType::Program(source.program_type())
-        && source.constant_from_term(&word).is_none()
-    {
-        match destination {
-            MachineIntegerType::Int128 => {
-                return Some(ProgramValue::Int128(
-                    crate::kernel::RetainedInt128::from_checked_cast(source, root),
-                ));
-            }
-            MachineIntegerType::UInt128 => {
-                return Some(ProgramValue::UInt128(
-                    crate::kernel::RetainedUInt128::from_checked_cast(source, root),
-                ));
-            }
-            _ => {}
-        }
+    if let Some(constant) = source.constant_from_value(&value) {
+        return destination.constant_value(constant.convert_modulo(destination.format()));
     }
-    let result = convert_term(source, destination, word);
-    destination.value_from_term(result)
+    if source == destination {
+        return Some(value);
+    }
+    // Every nonliteral conversion involving 128 bits is a generic cast. The
+    // wide destination can retain the operand whose admission we just checked.
+    let result = match destination {
+        MachineIntegerType::Int128 => {
+            return Some(ProgramValue::Int128(
+                crate::kernel::RetainedInt128::from_checked_cast(source, root),
+            ));
+        }
+        MachineIntegerType::UInt128 => {
+            return Some(ProgramValue::UInt128(
+                crate::kernel::RetainedUInt128::from_checked_cast(source, root),
+            ));
+        }
+        _ if wide => crate::kernel::KernelTerm::machine_cast_shared(
+            MachineCastSpelling::Generic,
+            source,
+            destination,
+            root.clone(),
+        ),
+        _ => crate::kernel::spec::execution_machine_cast(
+            &ExecutionValue::Native(value),
+            destination,
+            IntegerCastMode::Modulo,
+        )?,
+    };
+    match destination {
+        MachineIntegerType::Int64 => crate::kernel::RetainedInt64::from_operator_result(result)
+            .ok()
+            .map(ProgramValue::Int64),
+        MachineIntegerType::UInt64 => RetainedUInt64::from_operator_result(result)
+            .ok()
+            .map(ProgramValue::UInt64),
+        _ => crate::kernel::wrap_machine_root(destination, &result),
+    }
 }
 
 /// The candidate operands a cast identity for `observed` may name: each
@@ -935,7 +890,8 @@ mod shared_operand_tests {
     #[test]
     fn conversions_keep_boolean_byte_names_separate_from_logical_casts() {
         use crate::kernel::{
-            KernelTerm, RetainedBool, StoredConditionTerm, Variable, VerificationSession,
+            KernelTerm, KernelTermExport, RetainedBool, StoredConditionTerm, Variable,
+            VerificationSession,
         };
         use MachineIntegerType as T;
         let _session = VerificationSession::enter();
@@ -984,37 +940,65 @@ mod shared_operand_tests {
     }
 
     #[test]
-    fn a_narrow_conversion_keeps_the_written_conversion_term() {
-        use crate::kernel::{KernelTerm, KernelTermExport, KernelType, Variable};
+    fn conversions_retain_the_operand_and_keep_both_sign_casts() {
+        use crate::kernel::{KernelTermExport, Variable, test_terms as t};
         use MachineIntegerType as T;
         let _session = crate::kernel::VerificationSession::enter();
-        let narrow = [T::Int8, T::Int16, T::Int32, T::UInt8, T::UInt16, T::UInt32];
-        let mut index = 992_700;
-        for source in narrow {
-            for destination in narrow {
-                index += 1;
-                let root = KernelTerm::variable(
-                    KernelType::Program(source.program_type()),
-                    Variable(index),
-                );
-                let word = KernelTermExport::machine(&root).unwrap();
-                let inputs = [
-                    ExecutionValue::Shared(root).into_native(),
-                    source.value_from_term(word).unwrap(),
-                ];
-                for input in inputs {
-                    let reference =
-                        convert_written_value(&input, source, destination, false).unwrap();
-                    let converted = convert_value(input.clone(), destination).unwrap();
-                    assert_eq!(converted.program_type(), destination.program_type());
-                    assert_eq!(
-                        crate::kernel::spec::program_value_bitvector_term(&converted),
-                        crate::kernel::spec::program_value_bitvector_term(&reference),
-                        "{source:?} to {destination:?} from {input:?}"
-                    );
-                }
-            }
+        let root = t::int32_variable(992_700);
+        let input = ProgramValue::int32_variable(Variable(992_700));
+        let exports = KernelTermExport::machine_export_count();
+        let unsigned = convert_value(input.clone(), T::UInt32).unwrap();
+        let signed = convert_value(unsigned, T::Int32).unwrap();
+        let (_, signed) = signed.written_integer_operand().unwrap();
+        let (spelling, from, to, operand) = signed.cast().unwrap();
+        assert_eq!(
+            (spelling, from, to),
+            (MachineCastSpelling::Generic, T::UInt32, T::Int32)
+        );
+        let (spelling, from, to, child) = operand.cast().unwrap();
+        assert_eq!(
+            (spelling, from, to),
+            (MachineCastSpelling::Generic, T::Int32, T::UInt32)
+        );
+        assert!(matches!(child,MachineOperandView::Shared(word) if word == &root));
+        let wide = convert_value(input, T::Int128).unwrap();
+        let (_, wide_root) = wide.written_integer_root().unwrap();
+        let (spelling, from, to, operand) = MachineOperandView::Shared(wide_root).cast().unwrap();
+        assert_eq!(
+            (spelling, from, to),
+            (MachineCastSpelling::Generic, T::Int32, T::Int128)
+        );
+        assert!(matches!(operand,MachineOperandView::Shared(word) if word == &root));
+        let narrow = convert_value(wide.clone(), T::UInt16).unwrap();
+        let (_, narrow) = narrow.written_integer_operand().unwrap();
+        let (spelling, from, to, operand) = narrow.cast().unwrap();
+        assert_eq!(
+            (spelling, from, to),
+            (MachineCastSpelling::Generic, T::Int128, T::UInt16)
+        );
+        assert!(matches!(operand,MachineOperandView::Shared(word) if word == wide_root));
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
+    fn modulo_conversions_extend_the_source_sign_before_truncating() {
+        use crate::kernel::KernelTermExport;
+        use MachineIntegerType as T;
+        let _session = crate::kernel::VerificationSession::enter();
+        let exports = KernelTermExport::machine_export_count();
+        for (input, bits) in [
+            (ProgramValue::int32_literal(u32::MAX), u128::MAX),
+            (ProgramValue::uint64_literal(u64::MAX), u128::from(u64::MAX)),
+        ] {
+            let wide = convert_value(input, T::Int128).unwrap();
+            assert_eq!(T::Int128.constant_from_value(&wide).unwrap().bits(), bits);
+            let narrow = convert_value(wide, T::UInt16).unwrap();
+            assert_eq!(
+                T::UInt16.constant_from_value(&narrow).unwrap().bits(),
+                u128::from(u16::MAX)
+            );
         }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]

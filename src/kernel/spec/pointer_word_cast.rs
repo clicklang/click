@@ -69,11 +69,11 @@ pub(in crate::kernel) fn checked_value(
             [left, right],
         )) => {
             if let Some(read) = left.written_read_point() {
-                (read, Some((format, right.literal()?, false)))
+                (read, Some((format, right.written_literal()?, false)))
             } else {
                 (
                     right.written_read_point()?,
-                    Some((format, left.literal()?, true)),
+                    Some((format, left.written_literal()?, true)),
                 )
             }
         }
@@ -107,7 +107,13 @@ pub(in crate::kernel) fn checked_value(
     };
     let mut obligations = Vec::new();
     let value = if let Some((format, mask, reversed)) = mask {
-        let mask = format.value_from_term(mask)?;
+        let (carrier, bits) = mask.written_bits();
+        if carrier.format().bits() > 64 {
+            return None;
+        }
+        let root = KernelTerm::written_machine_literal(carrier, bits)
+            .with_machine_observation_type(format);
+        let mask = crate::kernel::wrap_machine_root(format, &root)?;
         let (left, right) = if reversed {
             (mask, value)
         } else {
@@ -153,6 +159,7 @@ pub(in crate::kernel) fn checked_value(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::kernel::test_terms as t;
 
     #[test]
     fn pointer_cast_operands_keep_both_mask_orders_and_the_exact_read_version() {
@@ -165,22 +172,21 @@ mod tests {
             std::array::from_fn::<_, 2, _>(|_| ProgramPoint::starting_at(&memory).for_exact_read());
         assert_ne!(points[0].read_version_id(), points[1].read_version_id());
         for point in points {
-            let read = OldMachineTerm::read_named(point.clone(), cell.clone(), kind);
-            let mask = OldMachineTerm::uint64_constant(!7);
+            let read = t::read_root(format, point.clone(), cell.clone(), kind);
+            let mask = KernelTerm::machine_word(format, u128::from(!7u64));
             for mask_index in [0, 1] {
                 let [left, right] = if mask_index == 0 {
                     [mask.clone(), read.clone()]
                 } else {
                     [read.clone(), mask.clone()]
                 };
-                let bits = OldMachineTerm::written_binary(
+                let bits = KernelTerm::machine_binary_shared(
                     format,
                     MachineBinaryOp::BitwiseAnd,
-                    left,
-                    right,
+                    [left, right],
                 );
                 let cast = Pointer::from_read_at(
-                    Address::from_integer_address(crate::kernel::MachineOperandView::Old(&bits))
+                    Address::from_integer_address(MachineOperandView::Shared(&bits))
                         .expect("written numeric pointer address"),
                     ProgramType::UInt64Pointer,
                     &point,
@@ -204,8 +210,8 @@ mod tests {
             }
             let declared =
                 crate::kernel::eval::load_variable_for_exact_cell(&point, &cell, kind, 8);
-            let address = Address::from_integer_address(crate::kernel::MachineOperandView::Old(
-                &OldMachineTerm::var(declared),
+            let address = Address::from_integer_address(MachineOperandView::Shared(
+                &t::machine_variable(format, declared),
             ))
             .expect("raw declared address spelling");
             let cast =
@@ -244,9 +250,9 @@ mod tests {
             .with_provenance(target.clone())
             .with_bounds(Some(SubobjectBounds::constant(target, 24)));
         assert_ne!(pointer.address(), pointer.provenance());
-        let bits = OldMachineTerm::integer_address(pointer.address().clone());
+        let bits = t::integer_address(pointer.address());
         let word =
-            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(bits.clone()));
+            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_exact_root(&bits).unwrap());
         let complete = ProgramValue::PointerInteger(PointerIntegerValue {
             numeric: Box::new(word.clone()),
             pointer: Box::new(pointer.clone()),
@@ -255,9 +261,14 @@ mod tests {
         let observe = |memory: &SymbolicMemory| {
             let point = ProgramPoint::of_memory(memory);
             let word_kind = LoadKind::of_type(ProgramType::UInt64).unwrap();
-            let bits = OldMachineTerm::read_named(point.clone(), selected.clone(), word_kind);
+            let bits = t::read_root(
+                MachineIntegerType::UInt64,
+                point.clone(),
+                selected.clone(),
+                word_kind,
+            );
             let cast = Pointer::from_read_at(
-                Address::from_integer_address(crate::kernel::MachineOperandView::Old(&bits))
+                Address::from_integer_address(MachineOperandView::Shared(&bits))
                     .expect("written numeric pointer address"),
                 pointee,
                 &point,
@@ -292,9 +303,7 @@ mod tests {
         assert!(checked_value(&observe(&only_bits), &known).is_none());
         let partial = stored.store(
             written.offset_by_bytes(4),
-            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                0u32.into(),
-            )),
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::literal(0)),
         );
         assert!(checked_value(&observe(&partial), &known).is_none());
         assert_eq!(checked_value(&cast, &known), Some(pointer));

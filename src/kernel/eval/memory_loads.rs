@@ -3046,9 +3046,7 @@ fn finish_unresolved_load(
                 let format =
                     MachineIntegerType::from_program_type(value_type).expect("wide integer");
                 format
-                    .value_from_term(OldMachineTerm::machine_constant(
-                        MachineIntegerConstant::from_term_bits(format.format(), 0),
-                    ))
+                    .constant_value(MachineIntegerConstant::from_term_bits(format.format(), 0))
                     .expect("zero at its wide integer format")
             }
             ProgramType::Float32 => crate::kernel::float32(crate::kernel::FloatWord::int32_bits(0)),
@@ -9547,13 +9545,15 @@ mod tests {
         let ExpressionOutcome::Value(value) = &path.outcome else {
             panic!("expected the call-modified value: {:?}", path.outcome);
         };
-        let Some(OldMachineTerm::MemoryLoad(version, address, kind)) =
-            crate::kernel::spec::program_value_bitvector_term(&value.native())
-        else {
-            panic!("expected a typed integer read");
-        };
+        let numeric = RetainedProgramValue::from(value.clone()).numeric_value();
+        let (format, operand) = numeric
+            .value()
+            .written_machine()
+            .expect("a typed call output");
+        assert_eq!(format.program_type(), ty);
+        let (version, address, kind) = operand.written_read_point().expect("one typed word read");
         assert_eq!(version.read_version_id(), output.program_point_id());
-        assert_eq!(*address, cell);
+        assert_eq!(address, cell);
         assert_eq!(kind, LoadKind::of_type(ty).expect("scalar load kind"));
         assert_eq!(
             next.program_point()
@@ -9629,13 +9629,15 @@ mod tests {
         let ExpressionOutcome::Value(value) = &path.outcome else {
             panic!("the call initialized the cell: {:?}", path.outcome);
         };
-        let Some(OldMachineTerm::MemoryLoad(version, address, kind)) =
-            crate::kernel::spec::program_value_bitvector_term(&value.native())
-        else {
-            panic!("one typed word read");
-        };
+        let numeric = RetainedProgramValue::from(value.clone()).numeric_value();
+        let (format, operand) = numeric
+            .value()
+            .written_machine()
+            .expect("a typed call output");
+        assert_eq!(format.program_type(), ty);
+        let (version, address, kind) = operand.written_read_point().expect("one typed word read");
         assert_eq!(version.read_version_id(), expected.read_version_id());
-        assert_eq!(*address, cell);
+        assert_eq!(address, cell);
         assert_eq!(kind, LoadKind::of_type(ty).expect("scalar load kind"));
     }
 

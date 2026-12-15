@@ -28,6 +28,7 @@ fn wide_cast_construction_and_validation_do_constant_work_on_large_operands() {
             admission_work <= size + 4,
             "size {size}, admission work {admission_work}"
         );
+        let exports = crate::kernel::KernelTermExport::machine_export_count();
         let (converted, work) = crate::instrumentation::measure_deterministic_work(|| {
             crate::kernel::machine_integer::conversion::convert_value(
                 value,
@@ -37,7 +38,12 @@ fn wide_cast_construction_and_validation_do_constant_work_on_large_operands() {
         let ProgramValue::Int128(term) = converted.unwrap() else {
             unreachable!()
         };
-        assert_eq!(work, 3, "size {size}");
+        // The checked cast reuses the admitted operand.
+        assert_eq!(work, 2, "size {size}");
+        assert_eq!(
+            exports,
+            crate::kernel::KernelTermExport::machine_export_count()
+        );
         let (accepted, validation_work) =
             crate::instrumentation::measure_deterministic_work(|| {
                 MachineIntegerType::Int128.accepts_wide_operand(

@@ -351,43 +351,20 @@ fn checked_c_integer_value(
     source: MachineIntegerType,
     destination: MachineIntegerType,
 ) -> Option<ProgramValue> {
-    use crate::kernel::machine_integer::conversion;
-    let (_, operand) = value.written_integer_operand()?;
-    match operand {
-        MachineOperandView::Old(word) => {
-            if destination == MachineIntegerType::UInt64
-                && let Some(root) = crate::kernel::spec::execution_machine_cast(
-                    &ExecutionValue::Native(value.clone()),
-                    destination,
-                    IntegerCastMode::CConversion,
-                )
-            {
-                return RetainedUInt64::from_operator_result(root)
-                    .ok()
-                    .map(ProgramValue::UInt64);
-            }
-            destination.value_from_term(conversion::convert_term(source, destination, word.clone()))
-        }
-        MachineOperandView::Shared(_) if source == destination => Some(value.clone()),
-        MachineOperandView::Shared(_) => {
-            let converted = crate::kernel::spec::execution_machine_cast(
-                &ExecutionValue::Native(value.clone()),
-                destination,
-                IntegerCastMode::CConversion,
-            )?;
-            if destination == MachineIntegerType::UInt64 {
-                return RetainedUInt64::from_operator_result(converted)
-                    .ok()
-                    .map(ProgramValue::UInt64);
-            }
-            if let Some(value) = ProgramValue::from_narrow_root(&converted)
-                .or_else(|| ProgramValue::from_word32_root(&converted))
-            {
-                return Some(value);
-            }
-            destination.value_from_term(KernelTermExport::machine(&converted).ok()?)
-        }
+    if source == destination {
+        return Some(value.clone());
     }
+    let converted = crate::kernel::spec::execution_machine_cast(
+        &ExecutionValue::Native(value.clone()),
+        destination,
+        IntegerCastMode::CConversion,
+    )?;
+    if destination == MachineIntegerType::UInt64 {
+        return crate::kernel::RetainedUInt64::from_operator_result(converted)
+            .ok()
+            .map(ProgramValue::UInt64);
+    }
+    crate::kernel::wrap_machine_root(destination, &converted)
 }
 
 /// The rule an integer conversion to a narrower type, or to the other
@@ -4162,54 +4139,41 @@ fn record_call_output_read(
     else {
         return;
     };
-    let exact_read = || scalar_read_for_exact_cell_at(&version, pointer, kind, kind.byte_width());
-    let comparison = if let Some((carrier, operand @ MachineOperandView::Shared(_))) =
-        value.written_machine()
-        && format.format().bits() <= 64
-    {
-        if !LoadKind::of_type(carrier.program_type())
-            .is_some_and(|value_kind| kind.reads_word_of(value_kind))
-        {
-            return;
-        }
-        let read = exact_read();
-        if operand.read_kind().is_some() && value.matches_written_integer(&read) {
-            return;
-        }
-        StoredConditionTerm::machine_compare_views(
-            format,
-            CompareRelation::Equal,
-            [MachineOperandView::Old(&read), operand],
-        )
+    let native;
+    let (carrier, operand) = if let Some(integer) = value.written_machine() {
+        integer
     } else {
-        let value = value.native();
-        let value = value.numeric_value();
-        if !LoadKind::of_value(value).is_some_and(|value_kind| kind.reads_word_of(value_kind)) {
+        // Boolean bytes and pointer words use their underlying numeric value.
+        native = value.native();
+        let numeric = native.numeric_value();
+        if !LoadKind::of_value(numeric).is_some_and(|value_kind| kind.reads_word_of(value_kind)) {
             return;
         }
-        let Some(bits) = crate::kernel::spec::program_value_bitvector_input(value) else {
+        let Some(bits) = crate::kernel::spec::program_value_bitvector_input(numeric) else {
             return;
         };
-        let read = exact_read();
-        if bits.same_predicate_operand(MachineOperandView::Old(&read)) {
+        (format, bits)
+    };
+    if !LoadKind::of_type(carrier.program_type())
+        .is_some_and(|value_kind| kind.reads_word_of(value_kind))
+    {
+        return;
+    }
+    let cell = select_exact_scalar_cell(&version, pointer, kind, kind.byte_width());
+    let read = KernelTerm::from_owned_machine_read(format, cell.written_read(kind));
+    let read = MachineOperandView::Shared(&read);
+    if operand.read_kind().is_some() && operand.same_predicate_operand(read) {
+        return;
+    }
+    let comparison = if format.format().bits() == 128 {
+        let Some((_, [read, selected])) =
+            super::operators::matching_wide_integer_operands((format, read), (carrier, operand))
+        else {
             return;
-        }
-        if format.format().bits() == 128 {
-            let Some(comparison) = wide_integer_comparison_condition(
-                ComparisonOperator::Equal,
-                &format.value_from_term(read).unwrap(),
-                value,
-            ) else {
-                return;
-            };
-            comparison
-        } else {
-            StoredConditionTerm::machine_compare_views(
-                format,
-                CompareRelation::Equal,
-                [MachineOperandView::Old(&read), bits],
-            )
-        }
+        };
+        crate::kernel::IntegerComparisonOperator::Equal.condition(read, selected)
+    } else {
+        StoredConditionTerm::machine_compare_views(format, CompareRelation::Equal, [read, operand])
     };
     facts.push(ExecutionPureFact {
         logical_read_equation: true,
