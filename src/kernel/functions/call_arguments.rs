@@ -1578,6 +1578,56 @@ mod retained_result_scaling_tests {
 mod pointer_argument_tests {
     use super::*;
 
+    fn check_identity_call(program_type: ProgramType, root: KernelTerm) -> ExecutionValue {
+        let source = ExecutionValue::Shared(root.clone());
+        let native = source.clone().into_native();
+        let function = program_function(
+            program_type,
+            "identity",
+            vec![program_parameter("x", program_type)],
+            program_return(crate::kernel::program_expression::variable("x")),
+        );
+        let state = ExecutionState::new();
+        let callee = bind_program_function_arguments_retained(
+            &state,
+            &function,
+            std::slice::from_ref(&native),
+            std::slice::from_ref(&source),
+            &mut Vec::new(),
+        )
+        .unwrap();
+        let bound = callee.locals.get("x").unwrap();
+        assert_eq!(bound.shared(), Some(&root));
+        let legacy =
+            bind_program_function_arguments(&state, &function, std::slice::from_ref(&native))
+                .unwrap();
+        assert_eq!(bound, legacy.locals.get("x").unwrap());
+        let returned = coerce_retained_function_return_value(
+            bound.clone(),
+            &function,
+            &mut vec![],
+            &PureFactContext::new(),
+        )
+        .unwrap();
+        assert_eq!(returned.shared(), Some(&root));
+        let mut caller = ExecutionState::new();
+        set_function_result(&mut caller, &function, returned.clone());
+        assert_eq!(
+            caller.locals.get(CONTRACT_RESULT).unwrap().shared(),
+            Some(&root)
+        );
+        crate::kernel::loops::assign_call_result(
+            &mut caller,
+            &("received").into(),
+            returned,
+            &mut vec![],
+            &PureFactContext::new(),
+        )
+        .unwrap();
+        assert_eq!(caller.locals.get("received").unwrap().shared(), Some(&root));
+        source
+    }
+
     #[test]
     fn algebraic_arguments_returns_and_caller_results_keep_roots() {
         let _session = crate::kernel::VerificationSession::enter();
@@ -1589,52 +1639,7 @@ mod pointer_argument_tests {
                 arguments: vec![],
             },
         });
-        let source = ExecutionValue::Shared(root.clone());
-        let native = source.clone().into_native();
-        let function = program_function(
-            ProgramType::Parameter(ty),
-            "identity",
-            vec![program_parameter("x", ProgramType::Parameter(ty))],
-            program_return(crate::kernel::program_expression::variable("x")),
-        );
-        let state = ExecutionState::new();
-        let callee = bind_program_function_arguments_retained(
-            &state,
-            &function,
-            std::slice::from_ref(&native),
-            std::slice::from_ref(&source),
-            &mut Vec::new(),
-        )
-        .unwrap();
-        let bound = callee.locals.get("x").unwrap();
-        assert_eq!(bound.shared(), Some(&root));
-        let legacy =
-            bind_program_function_arguments(&state, &function, std::slice::from_ref(&native))
-                .unwrap();
-        assert_eq!(bound, legacy.locals.get("x").unwrap());
-        let returned = coerce_retained_function_return_value(
-            bound.clone(),
-            &function,
-            &mut vec![],
-            &PureFactContext::new(),
-        )
-        .unwrap();
-        assert_eq!(returned.shared(), Some(&root));
-        let mut caller = ExecutionState::new();
-        set_function_result(&mut caller, &function, returned.clone());
-        assert_eq!(
-            caller.locals.get(CONTRACT_RESULT).unwrap().shared(),
-            Some(&root)
-        );
-        crate::kernel::loops::assign_call_result(
-            &mut caller,
-            &("received").into(),
-            returned,
-            &mut vec![],
-            &PureFactContext::new(),
-        )
-        .unwrap();
-        assert_eq!(caller.locals.get("received").unwrap().shared(), Some(&root));
+        check_identity_call(ProgramType::Parameter(ty), root);
     }
 
     #[test]
@@ -1645,52 +1650,7 @@ mod pointer_argument_tests {
             crate::kernel::KernelFloatType::Float64,
         ] {
             let root = KernelTerm::float_call(format, "float_argument".into(), vec![]);
-            let source = ExecutionValue::Shared(root.clone());
-            let native = source.clone().into_native();
-            let function = program_function(
-                format.program_type(),
-                "identity",
-                vec![program_parameter("x", format.program_type())],
-                program_return(crate::kernel::program_expression::variable("x")),
-            );
-            let state = ExecutionState::new();
-            let callee = bind_program_function_arguments_retained(
-                &state,
-                &function,
-                std::slice::from_ref(&native),
-                std::slice::from_ref(&source),
-                &mut Vec::new(),
-            )
-            .unwrap();
-            let bound = callee.locals.get("x").unwrap();
-            assert_eq!(bound.shared(), Some(&root));
-            let legacy =
-                bind_program_function_arguments(&state, &function, std::slice::from_ref(&native))
-                    .unwrap();
-            assert_eq!(bound, legacy.locals.get("x").unwrap());
-            let returned = coerce_retained_function_return_value(
-                bound.clone(),
-                &function,
-                &mut vec![],
-                &PureFactContext::new(),
-            )
-            .unwrap();
-            assert_eq!(returned.shared(), Some(&root));
-            let mut caller = ExecutionState::new();
-            set_function_result(&mut caller, &function, returned.clone());
-            assert_eq!(
-                caller.locals.get(CONTRACT_RESULT).unwrap().shared(),
-                Some(&root)
-            );
-            crate::kernel::loops::assign_call_result(
-                &mut caller,
-                &("received").into(),
-                returned,
-                &mut vec![],
-                &PureFactContext::new(),
-            )
-            .unwrap();
-            assert_eq!(caller.locals.get("received").unwrap().shared(), Some(&root));
+            check_identity_call(format.program_type(), root);
         }
     }
 
@@ -1701,52 +1661,7 @@ mod pointer_argument_tests {
             "boolean_argument".into(),
             vec![],
         ));
-        let source = ExecutionValue::Shared(root.clone());
-        let native = source.clone().into_native();
-        let function = program_function(
-            ProgramType::Bool,
-            "identity",
-            vec![program_parameter("x", ProgramType::Bool)],
-            program_return(crate::kernel::program_expression::variable("x")),
-        );
-        let state = ExecutionState::new();
-        let callee = bind_program_function_arguments_retained(
-            &state,
-            &function,
-            std::slice::from_ref(&native),
-            std::slice::from_ref(&source),
-            &mut Vec::new(),
-        )
-        .unwrap();
-        let bound = callee.locals.get("x").unwrap();
-        assert_eq!(bound.shared(), Some(&root));
-        let legacy =
-            bind_program_function_arguments(&state, &function, std::slice::from_ref(&native))
-                .unwrap();
-        assert_eq!(bound, legacy.locals.get("x").unwrap());
-        let returned = coerce_retained_function_return_value(
-            bound.clone(),
-            &function,
-            &mut vec![],
-            &PureFactContext::new(),
-        )
-        .unwrap();
-        assert_eq!(returned.shared(), Some(&root));
-        let mut caller = ExecutionState::new();
-        set_function_result(&mut caller, &function, returned.clone());
-        assert_eq!(
-            caller.locals.get(CONTRACT_RESULT).unwrap().shared(),
-            Some(&root)
-        );
-        crate::kernel::loops::assign_call_result(
-            &mut caller,
-            &("received").into(),
-            returned,
-            &mut vec![],
-            &PureFactContext::new(),
-        )
-        .unwrap();
-        assert_eq!(caller.locals.get("received").unwrap().shared(), Some(&root));
+        let source = check_identity_call(ProgramType::Bool, root);
         // Changed-type coercion uses the existing native conversion result.
         let converted = crate::kernel::int32(OldMachineTerm::bool_literal_word(
             MachineIntegerType::Int32,
