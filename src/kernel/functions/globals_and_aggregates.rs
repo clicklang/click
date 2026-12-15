@@ -82,6 +82,146 @@ fn stage_static_storage(memory: SymbolicMemory, state: &mut ExecutionState, stag
     *staged = true;
 }
 
+enum StaticContents<'a> {
+    Array(ProgramType, &'a crate::kernel::ArrayContents),
+    Aggregate(&'a AggregateLayout, &'a [AggregateInitializer]),
+    AggregateArray(&'a AggregateLayout, u32, &'a [AggregateInitializer]),
+}
+
+struct StaticObject<'a> {
+    kernel_name: &'a BindingName,
+    source_name: &'a str,
+    constant: bool,
+    contents: StaticContents<'a>,
+}
+
+/// File-scope and function-local declarations have different addresses and
+/// access classes, but install the same blocks and bind the same shapes.
+fn install_static_object(
+    state: &mut ExecutionState,
+    staged: &mut bool,
+    initialize: bool,
+    bind: bool,
+    function: Option<&str>,
+    declared_class: impl FnOnce() -> Option<crate::kernel::effective_type::CAccessClass>,
+    object: StaticObject<'_>,
+) {
+    use StaticContents::*;
+    let StaticObject {
+        kernel_name,
+        source_name,
+        constant,
+        contents,
+    } = object;
+    let slot = match function {
+        Some(name) => SymbolicMemory::static_pointer(name, kernel_name),
+        None => SymbolicMemory::global_pointer(kernel_name),
+    };
+    let bytes = match contents {
+        Array(element, values) => {
+            register_block_alignment(&slot.base, element.abi_alignment());
+            values
+                .length()
+                .checked_mul(element.byte_width())
+                .expect(if function.is_some() {
+                    "validated C static local array size"
+                } else {
+                    "validated C global array size"
+                })
+        }
+        Aggregate(layout, _) => {
+            register_block_alignment(&slot.base, layout.alignment_bytes());
+            layout.size_bytes()
+        }
+        AggregateArray(layout, length, _) => {
+            register_block_alignment(&slot.base, layout.alignment_bytes());
+            length
+                .checked_mul(layout.size_bytes())
+                .expect(if function.is_some() {
+                    "validated C static aggregate array size"
+                } else {
+                    "validated C global aggregate array size"
+                })
+        }
+    };
+    if !state.memory().has_block(&slot.base) {
+        stage_static_storage(
+            state.memory().clone().with_classed_block_or_read_only(
+                slot.base.clone(),
+                declared_class(),
+                bytes,
+                constant,
+            ),
+            state,
+            staged,
+        );
+        if initialize || constant {
+            let memory = state.memory().clone();
+            let initialized = match contents {
+                Array(element, values) => store_array_contents(memory, &slot, element, values),
+                Aggregate(layout, initializers) => {
+                    stage_static_storage(
+                        zero_aggregate_fields(memory, &slot, layout),
+                        state,
+                        staged,
+                    );
+                    initialize_aggregate_fields(state.memory().clone(), &slot, initializers)
+                }
+                AggregateArray(layout, length, initializers) => {
+                    stage_static_storage(
+                        zero_aggregate_array_fields(memory, &slot, layout, length),
+                        state,
+                        staged,
+                    );
+                    initialize_aggregate_fields(state.memory().clone(), &slot, initializers)
+                }
+            };
+            stage_static_storage(initialized, state, staged);
+        }
+    }
+    // Storage installed for a callee binds nothing in this frame.
+    if !bind {
+        return;
+    }
+    match contents {
+        Array(element, values) => bind_array_object(
+            state,
+            kernel_name,
+            source_name,
+            element,
+            values.length(),
+            slot,
+            constant,
+        ),
+        AggregateArray(..) => bind_array_object(
+            state,
+            kernel_name,
+            source_name,
+            ProgramType::UInt8,
+            bytes,
+            slot,
+            constant,
+        ),
+        Aggregate(layout, _) => {
+            state.locals.set_aggregate_object_at_with_constant(
+                kernel_name.clone(),
+                layout.clone(),
+                slot.clone(),
+                constant,
+            );
+            if kernel_name.named() != Some(source_name) && !state.locals.contains_name(source_name)
+            {
+                state.locals.set_aggregate_object_at_with_constant(
+                    source_name.to_string(),
+                    layout.clone(),
+                    slot,
+                    constant,
+                );
+            }
+        }
+    }
+}
+
 /// The state with `function`'s static storage staged, and whether anything
 /// was staged. When `bind`, the frame also names the storage and holds its
 /// literals; otherwise only its memory is installed.
@@ -202,158 +342,56 @@ fn initialize_program_function_globals_with(
             );
         }
     }
-    for global_array in function.global_arrays() {
-        let slot = SymbolicMemory::global_pointer(global_array.kernel_name());
-        register_block_alignment(&slot.base, global_array.element_type().abi_alignment());
-        let bytes = global_array
-            .length()
-            .checked_mul(global_array.element_type().byte_width())
-            .expect("validated C global array size");
-        if !state.memory().has_block(&slot.base) {
-            stage_static_storage(
-                state.memory().clone().with_classed_block_or_read_only(
-                    slot.base.clone(),
-                    global_array.declared_class(),
-                    bytes,
-                    global_array.is_constant(),
-                ),
-                &mut state,
-                &mut staged,
-            );
-            if initialize_missing_storage || global_array.is_constant() {
-                stage_static_storage(
-                    store_array_contents(
-                        state.memory().clone(),
-                        &slot,
-                        global_array.element_type(),
-                        global_array.initial_values(),
-                    ),
-                    &mut state,
-                    &mut staged,
-                );
-            }
-        }
-        // Storage installed for a callee binds nothing in this frame.
-        if !bind {
-            continue;
-        }
-        bind_array_object(
+    for object in function.global_arrays() {
+        install_static_object(
             &mut state,
-            global_array.kernel_name(),
-            global_array.name(),
-            global_array.element_type(),
-            global_array.length(),
-            slot,
-            global_array.is_constant(),
+            &mut staged,
+            initialize_missing_storage,
+            bind,
+            None,
+            || object.declared_class(),
+            StaticObject {
+                kernel_name: object.kernel_name(),
+                source_name: object.name(),
+                constant: object.is_constant(),
+                contents: StaticContents::Array(object.element_type(), object.initial_values()),
+            },
         );
     }
-    for global_aggregate in function.global_aggregates() {
-        let slot = SymbolicMemory::global_pointer(global_aggregate.kernel_name());
-        register_block_alignment(&slot.base, global_aggregate.layout().alignment_bytes());
-        if !state.memory().has_block(&slot.base) {
-            stage_static_storage(
-                state.memory().clone().with_classed_block_or_read_only(
-                    slot.base.clone(),
-                    global_aggregate.declared_class.clone(),
-                    global_aggregate.layout().size_bytes(),
-                    global_aggregate.is_constant(),
-                ),
-                &mut state,
-                &mut staged,
-            );
-            if initialize_missing_storage || global_aggregate.is_constant() {
-                stage_static_storage(
-                    zero_aggregate_fields(state.memory().clone(), &slot, global_aggregate.layout()),
-                    &mut state,
-                    &mut staged,
-                );
-                stage_static_storage(
-                    initialize_aggregate_fields(
-                        state.memory().clone(),
-                        &slot,
-                        global_aggregate.initializers(),
-                    ),
-                    &mut state,
-                    &mut staged,
-                );
-            }
-        }
-        // Storage installed for a callee binds nothing in this frame.
-        if !bind {
-            continue;
-        }
-        state.locals.set_aggregate_object_at_with_constant(
-            global_aggregate.kernel_name().clone(),
-            global_aggregate.layout().clone(),
-            slot.clone(),
-            global_aggregate.is_constant(),
-        );
-        if global_aggregate.kernel_name().named() != Some(global_aggregate.source_name())
-            && !state.locals.contains_name(global_aggregate.source_name())
-        {
-            state.locals.set_aggregate_object_at_with_constant(
-                global_aggregate.source_name().to_string(),
-                global_aggregate.layout().clone(),
-                slot,
-                global_aggregate.is_constant(),
-            );
-        }
-    }
-    for global_aggregate_array in function.global_aggregate_arrays() {
-        let slot = SymbolicMemory::global_pointer(global_aggregate_array.kernel_name());
-        register_block_alignment(
-            &slot.base,
-            global_aggregate_array.layout().alignment_bytes(),
-        );
-        let bytes = global_aggregate_array
-            .length()
-            .checked_mul(global_aggregate_array.layout().size_bytes())
-            .expect("validated C global aggregate array size");
-        if !state.memory().has_block(&slot.base) {
-            stage_static_storage(
-                state.memory().clone().with_classed_block_or_read_only(
-                    slot.base.clone(),
-                    global_aggregate_array.declared_class.clone(),
-                    bytes,
-                    global_aggregate_array.is_constant(),
-                ),
-                &mut state,
-                &mut staged,
-            );
-            if initialize_missing_storage || global_aggregate_array.is_constant() {
-                stage_static_storage(
-                    zero_aggregate_array_fields(
-                        state.memory().clone(),
-                        &slot,
-                        global_aggregate_array.layout(),
-                        global_aggregate_array.length(),
-                    ),
-                    &mut state,
-                    &mut staged,
-                );
-                stage_static_storage(
-                    initialize_aggregate_fields(
-                        state.memory().clone(),
-                        &slot,
-                        global_aggregate_array.initializers(),
-                    ),
-                    &mut state,
-                    &mut staged,
-                );
-            }
-        }
-        // Storage installed for a callee binds nothing in this frame.
-        if !bind {
-            continue;
-        }
-        bind_array_object(
+    for object in function.global_aggregates() {
+        install_static_object(
             &mut state,
-            global_aggregate_array.kernel_name(),
-            global_aggregate_array.source_name(),
-            ProgramType::UInt8,
-            bytes,
-            slot,
-            global_aggregate_array.is_constant(),
+            &mut staged,
+            initialize_missing_storage,
+            bind,
+            None,
+            || object.declared_class.clone(),
+            StaticObject {
+                kernel_name: object.kernel_name(),
+                source_name: object.source_name(),
+                constant: object.is_constant(),
+                contents: StaticContents::Aggregate(object.layout(), object.initializers()),
+            },
+        );
+    }
+    for object in function.global_aggregate_arrays() {
+        install_static_object(
+            &mut state,
+            &mut staged,
+            initialize_missing_storage,
+            bind,
+            None,
+            || object.declared_class.clone(),
+            StaticObject {
+                kernel_name: object.kernel_name(),
+                source_name: object.source_name(),
+                constant: object.is_constant(),
+                contents: StaticContents::AggregateArray(
+                    object.layout(),
+                    object.length(),
+                    object.initializers(),
+                ),
+            },
         );
     }
     for static_local in function.static_variables() {
@@ -418,156 +456,56 @@ fn initialize_program_function_globals_with(
             );
         }
     }
-    for static_array in function.static_arrays() {
-        let slot = SymbolicMemory::static_pointer(function.name(), static_array.kernel_name());
-        register_block_alignment(&slot.base, static_array.element_type().abi_alignment());
-        let bytes = static_array
-            .length()
-            .checked_mul(static_array.element_type().byte_width())
-            .expect("validated C static local array size");
-        if !state.memory().has_block(&slot.base) {
-            stage_static_storage(
-                state.memory().clone().with_block_or_read_only(
-                    slot.base.clone(),
-                    bytes,
-                    static_array.is_constant(),
-                ),
-                &mut state,
-                &mut staged,
-            );
-            if initialize_missing_storage || static_array.is_constant() {
-                stage_static_storage(
-                    store_array_contents(
-                        state.memory().clone(),
-                        &slot,
-                        static_array.element_type(),
-                        static_array.initial_values(),
-                    ),
-                    &mut state,
-                    &mut staged,
-                );
-            }
-        }
-        // Storage installed for a callee binds nothing in this frame.
-        if !bind {
-            continue;
-        }
-        bind_array_object(
+    for object in function.static_arrays() {
+        install_static_object(
             &mut state,
-            static_array.kernel_name(),
-            static_array.source_name(),
-            static_array.element_type(),
-            static_array.length(),
-            slot,
-            static_array.is_constant(),
+            &mut staged,
+            initialize_missing_storage,
+            bind,
+            Some(function.name()),
+            || None,
+            StaticObject {
+                kernel_name: object.kernel_name(),
+                source_name: object.source_name(),
+                constant: object.is_constant(),
+                contents: StaticContents::Array(object.element_type(), object.initial_values()),
+            },
         );
     }
-    for static_aggregate in function.static_aggregates() {
-        let slot = SymbolicMemory::static_pointer(function.name(), static_aggregate.kernel_name());
-        register_block_alignment(&slot.base, static_aggregate.layout().alignment_bytes());
-        if !state.memory().has_block(&slot.base) {
-            stage_static_storage(
-                state.memory().clone().with_block_or_read_only(
-                    slot.base.clone(),
-                    static_aggregate.layout().size_bytes(),
-                    static_aggregate.is_constant(),
-                ),
-                &mut state,
-                &mut staged,
-            );
-            if initialize_missing_storage || static_aggregate.is_constant() {
-                stage_static_storage(
-                    zero_aggregate_fields(state.memory().clone(), &slot, static_aggregate.layout()),
-                    &mut state,
-                    &mut staged,
-                );
-                stage_static_storage(
-                    initialize_aggregate_fields(
-                        state.memory().clone(),
-                        &slot,
-                        static_aggregate.initializers(),
-                    ),
-                    &mut state,
-                    &mut staged,
-                );
-            }
-        }
-        // Storage installed for a callee binds nothing in this frame.
-        if !bind {
-            continue;
-        }
-        state.locals.set_aggregate_object_at_with_constant(
-            static_aggregate.kernel_name().clone(),
-            static_aggregate.layout().clone(),
-            slot.clone(),
-            static_aggregate.is_constant(),
-        );
-        if static_aggregate.kernel_name().named() != Some(static_aggregate.source_name())
-            && !state.locals.contains_name(static_aggregate.source_name())
-        {
-            state.locals.set_aggregate_object_at_with_constant(
-                static_aggregate.source_name().to_string(),
-                static_aggregate.layout().clone(),
-                slot,
-                static_aggregate.is_constant(),
-            );
-        }
-    }
-    for static_aggregate_array in function.static_aggregate_arrays() {
-        let slot =
-            SymbolicMemory::static_pointer(function.name(), static_aggregate_array.kernel_name());
-        register_block_alignment(
-            &slot.base,
-            static_aggregate_array.layout().alignment_bytes(),
-        );
-        let bytes = static_aggregate_array
-            .length()
-            .checked_mul(static_aggregate_array.layout().size_bytes())
-            .expect("validated C static aggregate array size");
-        if !state.memory().has_block(&slot.base) {
-            stage_static_storage(
-                state.memory().clone().with_block_or_read_only(
-                    slot.base.clone(),
-                    bytes,
-                    static_aggregate_array.is_constant(),
-                ),
-                &mut state,
-                &mut staged,
-            );
-            if initialize_missing_storage || static_aggregate_array.is_constant() {
-                stage_static_storage(
-                    zero_aggregate_array_fields(
-                        state.memory().clone(),
-                        &slot,
-                        static_aggregate_array.layout(),
-                        static_aggregate_array.length(),
-                    ),
-                    &mut state,
-                    &mut staged,
-                );
-                stage_static_storage(
-                    initialize_aggregate_fields(
-                        state.memory().clone(),
-                        &slot,
-                        static_aggregate_array.initializers(),
-                    ),
-                    &mut state,
-                    &mut staged,
-                );
-            }
-        }
-        // Storage installed for a callee binds nothing in this frame.
-        if !bind {
-            continue;
-        }
-        bind_array_object(
+    for object in function.static_aggregates() {
+        install_static_object(
             &mut state,
-            static_aggregate_array.kernel_name(),
-            static_aggregate_array.source_name(),
-            ProgramType::UInt8,
-            bytes,
-            slot,
-            static_aggregate_array.is_constant(),
+            &mut staged,
+            initialize_missing_storage,
+            bind,
+            Some(function.name()),
+            || None,
+            StaticObject {
+                kernel_name: object.kernel_name(),
+                source_name: object.source_name(),
+                constant: object.is_constant(),
+                contents: StaticContents::Aggregate(object.layout(), object.initializers()),
+            },
+        );
+    }
+    for object in function.static_aggregate_arrays() {
+        install_static_object(
+            &mut state,
+            &mut staged,
+            initialize_missing_storage,
+            bind,
+            Some(function.name()),
+            || None,
+            StaticObject {
+                kernel_name: object.kernel_name(),
+                source_name: object.source_name(),
+                constant: object.is_constant(),
+                contents: StaticContents::AggregateArray(
+                    object.layout(),
+                    object.length(),
+                    object.initializers(),
+                ),
+            },
         );
     }
     (state, staged)
