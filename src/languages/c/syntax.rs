@@ -2794,6 +2794,38 @@ pub enum CFloatClassification {
 }
 
 impl CFloatClassification {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Finite => "isfinite",
+            Self::Infinite => "isinf",
+            Self::Zero => "iszero",
+            Self::Subnormal => "issubnormal",
+            Self::Nan => "isnan",
+        }
+    }
+
+    pub(crate) fn from_name(name: &str) -> Option<Self> {
+        Some(match name {
+            "isfinite" => Self::Finite,
+            "isinf" => Self::Infinite,
+            "iszero" => Self::Zero,
+            "issubnormal" => Self::Subnormal,
+            "isnan" => Self::Nan,
+            _ => return None,
+        })
+    }
+
+    pub(crate) fn from_kernel(classification: crate::kernel::FloatClassification) -> Self {
+        use crate::kernel::FloatClassification as K;
+        match classification {
+            K::Finite => Self::Finite,
+            K::Infinite => Self::Infinite,
+            K::Zero => Self::Zero,
+            K::Subnormal => Self::Subnormal,
+            K::Nan => Self::Nan,
+        }
+    }
+
     pub(crate) fn to_kernel(self) -> crate::kernel::FloatClassification {
         use crate::kernel::FloatClassification as K;
         match self {
@@ -21184,14 +21216,11 @@ fn parse_float_classification_call(
     function_name: &str,
     arguments: &[CExpression],
 ) -> Option<Result<CExpression, &'static str>> {
-    let classification = match function_name {
-        "isfinite" | "__builtin_isfinite" => CFloatClassification::Finite,
-        "isinf" => CFloatClassification::Infinite,
-        "iszero" => CFloatClassification::Zero,
-        "issubnormal" => CFloatClassification::Subnormal,
-        "isnan" | "__builtin_isnan" => CFloatClassification::Nan,
-        _ => return None,
-    };
+    let classification = CFloatClassification::from_name(match function_name {
+        "__builtin_isfinite" => "isfinite",
+        "__builtin_isnan" => "isnan",
+        name => name,
+    })?;
     if arguments.len() != 1 {
         return Some(Err(
             "floating classification predicates require one argument",

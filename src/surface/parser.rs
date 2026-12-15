@@ -10790,7 +10790,7 @@ impl Parser {
             }
             let start = self.position;
             let (name, arguments) = self.parse_call_arguments("predicate or function name")?;
-            if let Some(classification) = float_classification_from_name(&name) {
+            if let Some(classification) = syntax::CFloatClassification::from_name(&name) {
                 let [expression] = arguments.as_slice() else {
                     return Err(self.error(format!(
                         "floating-point classification `{name}` expects one argument"
@@ -20321,17 +20321,6 @@ fn loop_clause_description(label: Option<&str>) -> String {
     match label {
         Some(label) => format!("the loop `{label}`"),
         None => "the loop".to_string(),
-    }
-}
-
-fn float_classification_from_name(name: &str) -> Option<syntax::CFloatClassification> {
-    match name {
-        "isfinite" => Some(syntax::CFloatClassification::Finite),
-        "isinf" => Some(syntax::CFloatClassification::Infinite),
-        "iszero" => Some(syntax::CFloatClassification::Zero),
-        "issubnormal" => Some(syntax::CFloatClassification::Subnormal),
-        "isnan" => Some(syntax::CFloatClassification::Nan),
-        _ => None,
     }
 }
 

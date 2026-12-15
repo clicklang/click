@@ -552,13 +552,7 @@ pub(super) fn print_proposition(
             classification,
         } => format!(
             "{}({})",
-            match classification {
-                syntax::CFloatClassification::Finite => "isfinite",
-                syntax::CFloatClassification::Infinite => "isinf",
-                syntax::CFloatClassification::Zero => "iszero",
-                syntax::CFloatClassification::Subnormal => "issubnormal",
-                syntax::CFloatClassification::Nan => "isnan",
-            },
+            classification.name(),
             describe_contract_expression(expression)
         ),
         SyntaxProposition::Separate { left, right } => format!(
