@@ -145,16 +145,14 @@ impl ScopedExistential {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::kernel::test_terms::{conditions, int32_literal, int32_var};
 
     fn equality(variable: Variable, value: u32) -> Proposition {
         Proposition::condition_is(
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            conditions::written_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                [
-                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(variable)),
-                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(value)),
-                ],
+                [&int32_var(variable), &int32_literal(value)],
             ),
             true,
         )
