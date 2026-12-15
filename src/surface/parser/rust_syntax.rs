@@ -1981,10 +1981,10 @@ impl Parser {
         if self.peek() == Some(&Token::LParen) {
             let at = self.error_context();
             let components = self.parse_tuple_components(|parser| {
-                if parser.peek() == Some(&Token::Amp) {
-                    if let Some(slice) = parser.take_rust_slice_value_type()? {
-                        return Ok(Some(slice.to_kernel_type()));
-                    }
+                if parser.peek() == Some(&Token::Amp)
+                    && let Some(slice) = parser.take_rust_slice_value_type()?
+                {
+                    return Ok(Some(slice.to_kernel_type()));
                 }
                 let component = parser.parse_rust_type()?;
                 let interface_type = component.interface_type;

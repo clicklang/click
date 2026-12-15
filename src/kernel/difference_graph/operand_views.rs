@@ -901,8 +901,8 @@ mod tests {
     use super::*;
     use crate::kernel::machine_integer::{Operation as Op, definedness::OverflowQueryView};
     use crate::kernel::{
-        KernelTerm, KernelTermExport, KernelTermImport, KernelType, MachineCastSpelling,
-        SharedMachineIntegerTerm, StoredConditionTerm, Variable,
+        KernelTerm, KernelTermExport, KernelType, MachineCastSpelling, SharedMachineIntegerTerm,
+        StoredConditionTerm, Variable,
     };
 
     fn typed_variable(format: MachineIntegerType, id: u64) -> KernelTerm {
@@ -1336,9 +1336,6 @@ mod tests {
 
     #[cfg(test)]
     mod scaling_tests {
-        // TODO(M5-delete): the included scaling tests still build old terms
-        // until that file moves to roots.
-        use crate::kernel::OldMachineTerm;
         include!("../../scaling_tests/kernel/difference_graph/operand_views/tests.rs");
     }
 }

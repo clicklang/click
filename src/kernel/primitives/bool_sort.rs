@@ -95,6 +95,7 @@ impl crate::kernel::OldMachineTerm {
         Self::BoolCast { to, value }
     }
 
+    #[cfg(test)]
     pub(crate) fn bool_cast_stored(
         to: super::MachineIntegerType,
         value: super::StoredConditionTerm,

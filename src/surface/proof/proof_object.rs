@@ -3563,7 +3563,6 @@ impl<'a> Proof<'a> {
 
     /// Structural presentation from indexed names. Planning may use this for
     /// private query shapes; actual goals still pass the exact lowering check.
-
     pub(in crate::surface::proof) fn structural_proposition_candidate(
         &self,
         goal: &crate::kernel::KernelProposition,

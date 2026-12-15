@@ -63,7 +63,7 @@ pub(super) fn check(
             bounded == operand
                 || (matches!(rule, Rule::Product) && bounded.value_read() == operand.value_read())
         };
-        let endpoint = if position % 2 == 0 && names(&second) {
+        let endpoint = if position.is_multiple_of(2) && names(&second) {
             first
         } else if position % 2 == 1 && names(&first) {
             second

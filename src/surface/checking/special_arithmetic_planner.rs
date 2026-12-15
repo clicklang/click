@@ -752,12 +752,11 @@ fn bounded_term_work(root: Operand<'_>) -> bool {
                 pending.extend(children.map(Operand::word));
             } else if let Some(child) = truncated(word) {
                 pending.push(Operand::word(child));
-            } else if let Some(pointer) = word.integer_address() {
-                if !bounded_offset_work(pointer.offset())
-                    || !bounded_address_base_work(pointer.atom())
-                {
-                    return false;
-                }
+            } else if let Some(pointer) = word.integer_address()
+                && (!bounded_offset_work(pointer.offset())
+                    || !bounded_address_base_work(pointer.atom()))
+            {
+                return false;
             }
         }
     }

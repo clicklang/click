@@ -2017,7 +2017,7 @@ mod condition_premise_tests {
             let exports = KernelTermExport::machine_export_count();
             assert_eq!(
                 connected_equalities(&context, &goal).unwrap(),
-                [alias.clone()]
+                std::slice::from_ref(&alias)
             );
             assert_eq!(KernelTermExport::machine_export_count(), exports);
             for equality in [redundant, alias] {

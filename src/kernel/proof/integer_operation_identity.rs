@@ -113,8 +113,7 @@ mod tests {
         let left = roots::int32_variable(171_001);
         let right = roots::int32_variable(171_002);
         let observe = |value: &KernelTerm| {
-            IntegerTerm::from_machine(ty, crate::kernel::MachineOperandView::Shared(&value))
-                .unwrap()
+            IntegerTerm::from_machine(ty, crate::kernel::MachineOperandView::Shared(value)).unwrap()
         };
         let value = if subtract {
             IntegerTerm::subtract(observe(&left), observe(&right))

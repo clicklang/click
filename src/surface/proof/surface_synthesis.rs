@@ -11231,7 +11231,7 @@ fn synthesize_cell_place(
             return Some((
                 SyntaxTerm::Index(
                     Box::new(SyntaxTerm::Add(origin, index)),
-                    Box::new(SyntaxTerm::IntegerLiteral(bytes.to_string().into())),
+                    Box::new(SyntaxTerm::IntegerLiteral(bytes.to_string())),
                 ),
                 value_type,
             ));

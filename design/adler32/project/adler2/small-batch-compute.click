@@ -1605,7 +1605,7 @@ impl adler2::Adler32 {
      have truncating_remainder(adler_lane_a(to_integer(a), to_integer(a_vec.0[0]), to_integer(a_vec.0[1]), to_integer(a_vec.0[2]), to_integer(a_vec.0[3])), 65521) == adler_spec_a(bytes.as_ptr(), (((bytes.len() - bytes.len() % 4u64) as u32) as i32), to_integer(a)) by {
       have (((bytes.len() - bytes.len() % 4u64) as uint32) as int32) == (((bytes.len() - bytes.len() % 4u64) as uint32) as int32) - ((adler_chunk_bytes(loop(2).iter.len()) as uint32) as int32) by { rewrite(((adler_chunk_bytes(loop(2).iter.len()) as uint32) as int32), 0); close(); }
       rewrite((((bytes.len() - bytes.len() % 4u64) as uint32) as int32), (((bytes.len() - bytes.len() % 4u64) as uint32) as int32) - ((adler_chunk_bytes(loop(2).iter.len()) as uint32) as int32));
-      close();
+      deduce(truncating_remainder(adler_lane_a(to_integer(a), to_integer(a_vec.0[0]), to_integer(a_vec.0[1]), to_integer(a_vec.0[2]), to_integer(a_vec.0[3])), 65521) == adler_spec_a(bytes.as_ptr(), ((((bytes.len() - bytes.len() % 4u64) as uint32) as int32) - ((adler_chunk_bytes(loop(2).iter.len()) as uint32) as int32)), to_integer(a)));
      }
      have truncating_remainder(adler_lane_b(to_integer(b) + to_integer((((bytes.len() - bytes.len() % 4u64) as u32) as i32)) * to_integer(a), to_integer(a_vec.0[1]), to_integer(a_vec.0[2]), to_integer(a_vec.0[3]), to_integer(b_vec.0[0]), to_integer(b_vec.0[1]), to_integer(b_vec.0[2]), to_integer(b_vec.0[3])), 65521) == adler_spec_b(bytes.as_ptr(), (((bytes.len() - bytes.len() % 4u64) as u32) as i32), to_integer(a), to_integer(b)) by {
       have (((bytes.len() - bytes.len() % 4u64) as uint32) as int32) == (((bytes.len() - bytes.len() % 4u64) as uint32) as int32) - ((adler_chunk_bytes(loop(2).iter.len()) as uint32) as int32) by { rewrite(((adler_chunk_bytes(loop(2).iter.len()) as uint32) as int32), 0); close(); }
@@ -2415,7 +2415,18 @@ impl adler2::Adler32 {
        have to_integer(a) <= adler_tail_a_ceiling(adler_tail_consumed(((remainder.len() as u32) as i32), ((loop(5).iter.len() as u32) as i32))) by { rewrite(adler_tail_consumed(((remainder.len() as u32) as i32), ((loop(5).iter.len() as u32) as i32)), adler_tail_consumed(((remainder.len() as u32) as i32), at(tail_head, ((loop(5).iter.len() as u32) as i32))) + 1); close(); }
        have to_integer(b) <= adler_tail_b_ceiling(adler_tail_consumed(((remainder.len() as u32) as i32), ((loop(5).iter.len() as u32) as i32))) by { rewrite(adler_tail_consumed(((remainder.len() as u32) as i32), ((loop(5).iter.len() as u32) as i32)), adler_tail_consumed(((remainder.len() as u32) as i32), at(tail_head, ((loop(5).iter.len() as u32) as i32))) + 1); close(); }
        have 0 <= to_integer(a); have to_integer(a) <= 4294967295; have 0 <= to_integer(b); have to_integer(b) <= 4294967295;
-       have 0 <= ((loop(5).iter.len() as u32) as i32) and ((loop(5).iter.len() as u32) as i32) <= ((remainder.len() as u32) as i32);
+       have 0 <= ((loop(5).iter.len() as u32) as i32) and ((loop(5).iter.len() as u32) as i32) <= ((remainder.len() as u32) as i32) by {
+        all {
+         0 <= ((loop(5).iter.len() as u32) as i32) => {
+          rewrite(to_integer(((loop(5).iter.len() as u32) as i32)), to_integer(at(tail_head, ((loop(5).iter.len() as u32) as i32)) - 1));
+          close();
+         }
+         ((loop(5).iter.len() as u32) as i32) <= ((remainder.len() as u32) as i32) => {
+          rewrite(to_integer(((loop(5).iter.len() as u32) as i32)), to_integer(at(tail_head, ((loop(5).iter.len() as u32) as i32)) - 1));
+          close();
+         }
+        }
+       }
        have to_integer(at(tail_head, loop(5).iter.len())) <= to_integer(remainder.len()) by close();
        have 1 <= to_integer(at(tail_head, loop(5).iter.len())) by close();
        apply(integer::uint64_subtract_to_integer(at(tail_head, loop(5).iter.len()), 1u64));
