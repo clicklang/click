@@ -695,10 +695,10 @@ fn normalize_condition_selection(
         return Ok(());
     }
     if let Some((field, true)) = &stored_goal
-        && let Some((format, CompareRelation::Equal, operands)) = field.producer_view().comparison()
+        && let Some((format, CompareRelation::Equal, [left, right])) =
+            field.producer_view().comparison_roots()
         && (format.format().bits() <= 32 || format == MachineIntegerType::Int64)
     {
-        let [left, right] = operands;
         let recorded = if format == MachineIntegerType::Int64 {
             crate::kernel::memory_history::wide_read_has_recorded_value(left, right, &selected)
         } else {

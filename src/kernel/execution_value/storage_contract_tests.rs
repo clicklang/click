@@ -2858,24 +2858,16 @@ fn narrow_read_over_write_borrows_the_logged_producer() {
 #[test]
 fn narrow_union_memo_hit_keeps_the_checked_read_cold() {
     use crate::kernel::eval::{
-        capture_load_variable_registry, restore_load_variable_registry,
-        scalar_read_for_exact_cell_at,
+        capture_load_variable_registry, restore_load_variable_registry, select_exact_scalar_cell,
     };
     use crate::kernel::memory_history::{
         atomic_canonicalization_term_visits, canonical_memory_deep,
         reset_atomic_canonicalization_term_visits,
     };
 
-    for (carrier, opposite_kind, wrap) in [
-        (
-            MachineIntegerType::Int8,
-            LoadKind::UInt8,
-            (|word| ProgramValue::Int8(crate::kernel::RetainedInt8::from_written_word(word)))
-                as fn(OldMachineTerm) -> ProgramValue,
-        ),
-        (MachineIntegerType::UInt32, LoadKind::Int32, |word| {
-            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(word))
-        }),
+    for (carrier, opposite_kind) in [
+        (MachineIntegerType::Int8, LoadKind::UInt8),
+        (MachineIntegerType::UInt32, LoadKind::Int32),
     ] {
         let _session = VerificationSession::enter();
         let unregistered = capture_load_variable_registry();
@@ -2888,16 +2880,19 @@ fn narrow_union_memo_hit_keeps_the_checked_read_cold() {
             .with_memory(SymbolicMemory::new().with_block(intermediate.base.clone(), bytes))
             .begin_function_entry_memory();
         let selected = initial.program_point().for_exact_read();
-        let source_word = scalar_read_for_exact_cell_at(&selected, &source, kind, bytes);
-        let expected = WrittenMachineRead::from_word(source_word.clone()).unwrap();
+        let expected = select_exact_scalar_cell(&selected, &source, kind, bytes).written_read(kind);
+        let source_value =
+            crate::kernel::wrap_machine_root(carrier, &expected.integer_operand().unwrap())
+                .unwrap();
         let intermediate_memory = initial
             .memory()
             .clone()
-            .store(intermediate.clone(), wrap(source_word.clone()));
+            .store(intermediate.clone(), source_value.clone());
         let state = initial.with_memory(intermediate_memory);
-        let input =
-            scalar_read_for_exact_cell_at(&state.program_point(), &intermediate, kind, bytes);
-        let root = KernelTerm::owned_imported_scalar(ty, input);
+        let root = select_exact_scalar_cell(&state.program_point(), &intermediate, kind, bytes)
+            .written_read(kind)
+            .integer_operand()
+            .unwrap();
         let make_union = |name, observed| {
             let address = SymbolicMemory::local_pointer(name);
             let mut memory = SymbolicMemory::new().store_retained_union_views(
@@ -2948,9 +2943,9 @@ fn narrow_union_memo_hit_keeps_the_checked_read_cold() {
             let actual = canonical.union_cells.get(&key).unwrap();
             check_read(actual);
             assert!(actual.is_observed());
-            let legacy = StoredMemoryValue::observed(wrap(source_word.clone()));
-            assert_eq!(actual.cmp(&legacy), std::cmp::Ordering::Equal);
-            assert_eq!(hash(actual), hash(&legacy));
+            let direct = StoredMemoryValue::observed(source_value.clone());
+            assert_eq!(actual.cmp(&direct), std::cmp::Ordering::Equal);
+            assert_eq!(hash(actual), hash(&direct));
             assert!(output_is_cold(actual));
             assert!(output_is_cold(memory.union_cells.get(&key).unwrap()));
             assert_eq!(atomic_canonicalization_term_visits(), 1);
@@ -2967,21 +2962,13 @@ fn narrow_union_memo_hit_keeps_the_checked_read_cold() {
 #[test]
 fn narrow_store_comparison_keeps_distinct_versions_and_held_reads() {
     use crate::kernel::eval::{
-        capture_load_variable_registry, restore_load_variable_registry,
-        scalar_read_for_exact_cell_at,
+        capture_load_variable_registry, restore_load_variable_registry, select_exact_scalar_cell,
     };
     use crate::kernel::memory_history::{AtomicMemoryLoadEqualityEvidence, touch_load_equality};
 
-    for (carrier, wrong, wrap) in [
-        (
-            MachineIntegerType::Int8,
-            LoadKind::UInt8,
-            (|word| ProgramValue::Int8(crate::kernel::RetainedInt8::from_written_word(word)))
-                as fn(OldMachineTerm) -> ProgramValue,
-        ),
-        (MachineIntegerType::UInt32, LoadKind::Int32, |word| {
-            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(word))
-        }),
+    for (carrier, wrong) in [
+        (MachineIntegerType::Int8, LoadKind::UInt8),
+        (MachineIntegerType::UInt32, LoadKind::Int32),
     ] {
         let _session = VerificationSession::enter();
         let before_reads = capture_load_variable_registry();
@@ -3000,37 +2987,35 @@ fn narrow_store_comparison_keeps_distinct_versions_and_held_reads() {
             )
             .begin_function_entry_memory();
         let original = initial.program_point().for_exact_read();
-        let literal = |bits: u32| {
-            wrap(
-                crate::kernel::machine_integer::range::constant_word(carrier, &bits.into())
-                    .unwrap(),
-            )
+        let value = |root: &KernelTerm| crate::kernel::wrap_machine_root(carrier, root).unwrap();
+        let literal = |bits| value(&KernelTerm::machine_word(carrier, bits));
+        let read = |point| {
+            select_exact_scalar_cell(point, &source, kind, bytes)
+                .written_read(kind)
+                .integer_operand()
+                .unwrap()
         };
         let store = |state: &ExecutionState, address: &Address, value| {
             state
                 .clone()
                 .with_memory(state.memory().clone().store(address.clone(), value))
         };
-        let held = scalar_read_for_exact_cell_at(&original, &source, kind, bytes);
-        let first = store(&initial, &cell, wrap(held.clone()));
+        let held = read(&original);
+        let first = store(&initial, &cell, value(&held));
         let replaced = store(&first, &cell, literal(0));
         let changed = store(&replaced, &marker, crate::kernel::uint8(1));
-        let second = store(&changed, &cell, wrap(held.clone()));
+        let second = store(&changed, &cell, value(&held));
         let source_changed = store(&second, &source, literal(1));
-        let different = scalar_read_for_exact_cell_at(
-            &source_changed.program_point().for_exact_read(),
-            &source,
-            kind,
-            bytes,
-        );
+        let different = read(&source_changed.program_point().for_exact_read());
         assert_ne!(held, different, "distinct writes version the source read");
-        let third = store(&source_changed, &cell, wrap(different));
+        let third = store(&source_changed, &cell, value(&different));
         let first = first.program_point().for_exact_read();
         let second = second.program_point().for_exact_read();
         let third = third.program_point().for_exact_read();
         for point in [&first, &second, &third] {
-            scalar_read_for_exact_cell_at(point, &cell, kind, bytes);
-            scalar_read_for_exact_cell_at(point, &cell, wrong, bytes);
+            for reading in [kind, wrong] {
+                select_exact_scalar_cell(point, &cell, reading, bytes).written_read(reading);
+            }
         }
         let logged = |point: &ProgramPoint| {
             let step = point.seen_memory().derivation().expect("logged store");
