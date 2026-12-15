@@ -347,11 +347,12 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         if !is_pointer_equation(goal) {
             return Ok(None);
         }
+        let goal_spelling = input.goal_spelling();
         let Some(SyntaxProposition::Comparison {
             left,
             operator: ComparisonOperator::Equal,
             right,
-        }) = input.surface_goal()
+        }) = goal_spelling.as_ref()
         else {
             return Ok(None);
         };
@@ -393,11 +394,12 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         if !input.goal().is_some_and(is_pointer_equation) {
             return Ok(None);
         }
+        let goal_spelling = input.goal_spelling();
         let Some(SyntaxProposition::Comparison {
             left,
             operator: ComparisonOperator::Equal,
             right,
-        }) = input.surface_goal()
+        }) = goal_spelling.as_ref()
         else {
             return Ok(None);
         };

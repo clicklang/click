@@ -84,11 +84,12 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         ) {
             return Ok(None);
         }
+        let goal_spelling = input.goal_spelling();
         let Some(SyntaxProposition::Comparison {
             left,
             operator: ComparisonOperator::Equal,
             right,
-        }) = input.surface_goal()
+        }) = goal_spelling.as_ref()
         else {
             return Ok(None);
         };

@@ -57,6 +57,7 @@ thread_local! {
     static SYNTHESIS_ENTRY_STATE: std::cell::RefCell<Option<ExecutionState>> = const { std::cell::RefCell::new(None) };
     static SYNTHESIS_RESULT_POINTER: std::cell::RefCell<Option<crate::kernel::Pointer>> = const { std::cell::RefCell::new(None) };
     static SYNTHESIS_RESULT_VARIABLE: std::cell::Cell<Option<Variable>> = const { std::cell::Cell::new(None) };
+    static SYNTHESIS_RESULT_TERM: std::cell::RefCell<Option<crate::kernel::KernelTerm>> = const { std::cell::RefCell::new(None) };
     static SYNTHESIS_PROGRAM_FUNCTIONS: std::cell::RefCell<Option<ExecutionEnvironment>> = const { std::cell::RefCell::new(None) };
     /// A second reference state, named by its own recorded program point selector
     /// rather than by `old(...)`. A loop back edge needs this: the iteration
@@ -145,6 +146,33 @@ pub(super) fn with_synthesis_result_variable<T>(
     }
     let _restore = Restore(SYNTHESIS_RESULT_VARIABLE.with(|slot| slot.replace(variable)));
     synthesize()
+}
+
+/// Runs `synthesize` with `term` as the function's returned value: a value
+/// that is no bare variable, such as a computed term a Rust function returns.
+/// `result` lowers to exactly that term, so it raises as `result`.
+pub(super) fn with_synthesis_result_term<T>(
+    term: Option<crate::kernel::KernelTerm>,
+    synthesize: impl FnOnce() -> T,
+) -> T {
+    struct Restore(Option<crate::kernel::KernelTerm>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            SYNTHESIS_RESULT_TERM.with(|slot| slot.replace(self.0.take()));
+        }
+    }
+    let _restore = Restore(SYNTHESIS_RESULT_TERM.with(|slot| slot.replace(term)));
+    synthesize()
+}
+
+fn synthesis_result_term(term: &crate::kernel::KernelTerm) -> Option<SyntaxTerm> {
+    SYNTHESIS_RESULT_TERM
+        .with(|slot| slot.borrow().as_ref() == Some(term))
+        .then(|| {
+            SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                crate::kernel::CONTRACT_RESULT,
+            ))
+        })
 }
 
 fn synthesis_result_variable(variable: Variable) -> Option<SyntaxTerm> {
@@ -6005,6 +6033,9 @@ fn raise_kernel_term_unaudited(
         Node::ProgramParameter { operand } => operand,
         _ => term,
     };
+    if let Some(result) = synthesis_result_term(term) {
+        return Some(result);
+    }
     let category = if term.ty() == &KernelType::Integer {
         "integer"
     } else {
@@ -9092,6 +9123,12 @@ fn synthesize_observation_operand(
             *expression,
             format,
         )?)),
+        // An operand already converted to `format` reads at it; converting
+        // again would only restate the cast.
+        expression @ SyntaxTerm::CUnary {
+            op: CUnaryOp::Cast(CastShape { target_type, .. }),
+            ..
+        } if target_type == format => expression,
         // The node the cast's printed text parses to. Its Surface operand is
         // authoritative: it keeps resource fields and scoped bindings.
         expression => crate::surface::lowering::click_cast_term(expression, format, false, false),

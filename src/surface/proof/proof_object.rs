@@ -1446,6 +1446,14 @@ pub(super) struct OutcomeEvidence {
 type Obligation = KernelBranchObligation<PropositionPresentation, Arc<OutcomeProofData>>;
 
 type KernelProofHandle = KernelProofObject<ProofLocals, Obligation, ExecutionProofState>;
+
+thread_local! {
+    /// The last goal spelling raised, for [`Proof::goal_spelling`]. Holding
+    /// the state keeps its identity from being reused while remembered.
+    static GOAL_SPELLING: std::cell::RefCell<Option<(KernelProofHandle, bool, Option<SyntaxProposition>)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 type PropositionObligation =
     KernelPropositionObligation<PropositionPresentation, Arc<OutcomeProofData>>;
 type OutcomeObligation = FunctionOutcomeObligation<Arc<OutcomeProofData>>;
@@ -3541,17 +3549,38 @@ impl<'a> Proof<'a> {
         )
     }
 
-    /// Structural presentation from indexed names. Planning may use this for
-    /// private query shapes; actual goals still pass the exact lowering check.
     /// The focused goal's spelling, raised on demand from its kernel goal
     /// (`docs/internals/raise-lower-principle.md`): a recorded fact that
     /// states it, else its structural raising, checked to lower back to it.
     /// For emitting a written step only; search decides from [`Self::goal`].
+    /// Routes ask for one goal's spelling repeatedly, so the last answer is
+    /// kept for its immutable proof state, focused goal and search mode.
+    #[inline(never)]
     pub(in crate::surface::proof) fn goal_spelling(&self) -> Option<SyntaxProposition> {
+        let smart = crate::instrumentation::smart_tactic_active();
+        let remembered = GOAL_SPELLING.with(|memo| {
+            memo.borrow().as_ref().and_then(|(state, mode, spelling)| {
+                (state.shares_state_with(&self.state)
+                    && state.focused_branch() == self.state.focused_branch()
+                    && *mode == smart)
+                    .then(|| spelling.clone())
+            })
+        });
+        if let Some(spelling) = remembered {
+            return spelling;
+        }
         let goal = self.goal()?;
-        self.spelled_goal(goal)
-            .or_else(|| self.structural_goal_spelling(goal))
+        let spelling = self
+            .spelled_goal(goal)
+            .or_else(|| self.structural_goal_spelling(goal));
+        GOAL_SPELLING.with(|memo| {
+            *memo.borrow_mut() = Some((self.state.clone(), smart, spelling.clone()));
+        });
+        spelling
     }
+
+    /// Structural presentation from indexed names. Planning may use this for
+    /// private query shapes; actual goals still pass the exact lowering check.
 
     pub(in crate::surface::proof) fn structural_proposition_candidate(
         &self,
@@ -3663,14 +3692,52 @@ impl<'a> Proof<'a> {
                         .entry(variable)
                         .or_insert_with(|| SurfaceBinder::from("exception"));
                 }
+                // A returned 8- or 16-bit machine operation, which a Rust
+                // function computes at its own width, has no Surface
+                // spelling: contract arithmetic promotes narrow operands to
+                // `int`. It is named `result` by its identity, where it was
+                // introduced. Every other returned term keeps its own
+                // spelling.
+                let result_term = if result_variable.is_some() {
+                    None
+                } else {
+                    view.fixed_state
+                        .result
+                        .map(crate::surface::FixedStateResult::to_stored)
+                        .as_ref()
+                        .and_then(|value| value.shared().cloned())
+                        .map(|term| match term.node() {
+                            crate::kernel::KernelTermNode::ProgramParameter { operand } => {
+                                operand.clone()
+                            }
+                            _ => term,
+                        })
+                        .filter(|term| {
+                            matches!(
+                                term.node(),
+                                crate::kernel::KernelTermNode::MachineBinary {
+                                    format: crate::kernel::MachineIntegerType::Int8
+                                        | crate::kernel::MachineIntegerType::Int16
+                                        | crate::kernel::MachineIntegerType::UInt8
+                                        | crate::kernel::MachineIntegerType::UInt16,
+                                    ..
+                                }
+                            )
+                        })
+                };
                 synthesis::with_synthesis_result_variable(result_variable, || {
-                    synthesis::with_proof_binder_names(std::sync::Arc::new(binder_names), || {
-                        synthesis::synthesize_surface_proposition_at_entry_post_with_bound_variable_names(
-                            goal,
-                            view.parameter_binding,
-                            view.fixed_state.pre_state,
-                            view.fixed_state.state,
-                            &bound_variable_names,
+                    synthesis::with_synthesis_result_term(result_term, || {
+                        synthesis::with_proof_binder_names(
+                            std::sync::Arc::new(binder_names),
+                            || {
+                                synthesis::synthesize_surface_proposition_at_entry_post_with_bound_variable_names(
+                                goal,
+                                view.parameter_binding,
+                                view.fixed_state.pre_state,
+                                view.fixed_state.state,
+                                &bound_variable_names,
+                            )
+                            },
                         )
                     })
                 })

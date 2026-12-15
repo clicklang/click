@@ -346,7 +346,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_native_integer_bound");
-        let (Some(goal), Some(written)) = (input.goal(), input.surface_goal()) else {
+        let goal_spelling = input.goal_spelling();
+        let (Some(goal), Some(written)) = (input.goal(), goal_spelling.as_ref()) else {
             return Ok(None);
         };
         // A written Integer observation can retain the native comparison
@@ -500,7 +501,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_bounded_observation_identity_closure");
-        let (Some(goal), Some(surface)) = (input.goal(), input.surface_goal()) else {
+        let goal_spelling = input.goal_spelling();
+        let (Some(goal), Some(surface)) = (input.goal(), goal_spelling.as_ref()) else {
             return Ok(None);
         };
         if bounded_observation_shape(goal).is_none() || has_retained_read_source(surface) {
@@ -536,7 +538,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_bounded_observation_identity_using");
         use super::super::wide_arithmetic::have;
-        let (Some(goal), Some(surface)) = (input.goal(), input.surface_goal()) else {
+        let goal_spelling = input.goal_spelling();
+        let (Some(goal), Some(surface)) = (input.goal(), goal_spelling.as_ref()) else {
             return Ok(None);
         };
         let Some(SyntaxProposition::Comparison {
@@ -711,12 +714,13 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             Op::GreaterEqual => (right, left),
             _ => return Ok(None),
         };
+        let goal_spelling = input.goal_spelling();
         let Some(SyntaxProposition::Comparison {
             left: written_left,
             right: written_right,
             ..
-        }) = input
-            .surface_goal()
+        }) = goal_spelling
+            .as_ref()
             .and_then(integer_composition::canonical_surface)
         else {
             return Ok(None);
@@ -897,11 +901,12 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         }
         // Native unsigned comparisons use their own observation, rather than
         // relabelling their bits int32. Transport a written cast explicitly.
+        let goal_spelling = input.goal_spelling();
         if matches!(goal, Proposition::ConditionIs(condition, _) if
             crate::kernel::machine_integer::comparison::structural_boolean_comparison_view(condition.producer_view())
                 .is_some_and(|view| view.format == MachineIntegerType::UInt32))
             && let Some(surface @ SyntaxProposition::Comparison { left, right, .. }) =
-                input.surface_goal()
+                goal_spelling.as_ref()
             && let SyntaxProposition::Comparison {
                 left: observed_left,
                 operator,
@@ -935,7 +940,14 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             };
             let left = uncast(left, observed_left);
             let right = uncast(right, observed_right);
-            if !casts.is_empty() {
+            let uncast_order = SyntaxProposition::Comparison {
+                left,
+                operator,
+                right,
+            };
+            // A cast that restates its operand's type leaves the goal as it
+            // was: proving the uncast order would prove this goal again.
+            if !casts.is_empty() && !input.goal_lowers_from(&uncast_order)? {
                 let mut proof = input.clone();
                 for identity in &casts {
                     let scope = proof.driver().open_have(identity.clone())?;
@@ -948,11 +960,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 // Integer observations are still available to the interval
                 // planner. Then substitute the checked identities in the
                 // original comparison and read the established order.
-                let scope = proof.driver().open_have(SyntaxProposition::Comparison {
-                    left,
-                    operator,
-                    right,
-                })?;
+                let scope = proof.driver().open_have(uncast_order)?;
                 let Some(closed) = scope
                     .driver()
                     .try_deduce(&CitedPremise::spellings(premises))
@@ -1002,8 +1010,10 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         if zero.0.written_input_view().word32_constant() != Some(0) {
             return Ok(None);
         }
-        let Some((_, ComparisonOperator::LessEqual, written_current)) =
-            input.surface_goal().and_then(integer_surface_ordered_parts)
+        let goal_spelling = input.goal_spelling();
+        let Some((_, ComparisonOperator::LessEqual, written_current)) = goal_spelling
+            .as_ref()
+            .and_then(integer_surface_ordered_parts)
         else {
             return Ok(None);
         };
@@ -1967,7 +1977,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 return Ok(Some(proof));
             }
         }
-        if proof.surface_goal().is_some_and(|goal| {
+        let goal_spelling = proof.goal_spelling();
+        if goal_spelling.as_ref().is_some_and(|goal| {
             !matches!(
                 surface_comparison_with_anchored_operands(goal),
                 SyntaxProposition::Comparison { .. }
@@ -1976,7 +1987,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         {
             return Ok(Some(closed));
         }
-        let Some(target) = proof.surface_goal().cloned() else {
+        let goal_spelling = proof.goal_spelling();
+        let Some(target) = goal_spelling.as_ref().cloned() else {
             return Ok(Some(proof.driver().apply_step(ProofStep::CloseByFact)?));
         };
         let mut premises = values[certificate.conclusion].facts();

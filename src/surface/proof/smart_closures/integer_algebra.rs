@@ -937,8 +937,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         {
             return Ok(None);
         }
-        let Some(surface) = input
-            .surface_goal()
+        let goal_spelling = input.goal_spelling();
+        let Some(surface) = goal_spelling
+            .as_ref()
             .and_then(integer_composition::canonical_surface)
         else {
             return Ok(None);

@@ -907,7 +907,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         }) else {
             return Ok(None);
         };
-        let Some(SyntaxProposition::Comparison { left, right, .. }) = input.surface_goal() else {
+        let goal_spelling = input.goal_spelling();
+        let Some(SyntaxProposition::Comparison { left, right, .. }) = goal_spelling.as_ref() else {
             return Ok(None);
         };
         let Some(pointer_source) = [left, right].into_iter().find_map(|expression| {
@@ -965,11 +966,12 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         {
             return Ok(None);
         }
+        let goal_spelling = input.goal_spelling();
         let Some(SyntaxProposition::Comparison {
             left,
             right,
             operator,
-        }) = input.surface_goal()
+        }) = goal_spelling.as_ref()
         else {
             return Ok(None);
         };
@@ -999,15 +1001,50 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 },
                 _ => None,
             };
-            word.filter(|word| {
+            let is_word = |word: &E| {
                 program_value(input, word).is_some_and(|value| {
                     matches!(
                         value.retained().numeric_value().value().written_machine(),
                         Some((MachineIntegerType::UInt64, _))
                     )
                 })
-            })
-            .unwrap_or_else(|| e.clone())
+            };
+            // A `uint64` cast of a word that is already `uint64` restates
+            // its type: `to_integer((w as uint64))` observes `w`.
+            let uncast = |word: E| match word {
+                E::CUnary {
+                    operand,
+                    op:
+                        CUnaryOp::Cast(CastShape {
+                            target_type: ProgramType::UInt64,
+                            ..
+                        }),
+                } if is_word(&operand) => *operand,
+                E::At {
+                    selector,
+                    expression,
+                } => match *expression {
+                    E::CUnary {
+                        operand,
+                        op:
+                            CUnaryOp::Cast(CastShape {
+                                target_type: ProgramType::UInt64,
+                                ..
+                            }),
+                    } if is_word(&operand) => E::At {
+                        selector,
+                        expression: operand,
+                    },
+                    expression => E::At {
+                        selector,
+                        expression: Box::new(expression),
+                    },
+                },
+                word => word,
+            };
+            word.filter(is_word)
+                .map(uncast)
+                .unwrap_or_else(|| e.clone())
         };
         let (left, right) = (observe_word(left), observe_word(right));
         let (left, right) = (&left, &right);
