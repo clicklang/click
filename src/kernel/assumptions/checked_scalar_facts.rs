@@ -381,8 +381,13 @@ fn opaque_scalar_keys_keep_each_written_read_producer() {
         });
         let address = Address::symbolic(Variable(993282));
         let keys = points.each_ref().map(|point| {
-            let word = OldMachineTerm::read_named(point.clone(), address.clone(), LoadKind::Bits64);
-            ScalarOperandKey::written(&word)
+            // Exercise the context-local written key as well as its typed producer.
+            let read = crate::kernel::WrittenMachineRead::named(
+                point.clone(),
+                Box::new(address.clone()),
+                LoadKind::Bits64,
+            );
+            ScalarOperandKey::written(&read.into_word())
         });
         let hash = |key: &ScalarOperandKey| {
             let mut state = DefaultHasher::new();

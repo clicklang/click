@@ -5,11 +5,10 @@
 //! currently reaches, and the spellings a reader depends on.
 
 use super::*;
-use crate::kernel::binary_node;
+use crate::kernel::test_terms as roots;
 use crate::kernel::{
     CompareRelation, MachineIntegerType, MachineOperandView, OverflowOperation, StoredConditionTerm,
 };
-use crate::surface::tests::raw_machine_comparison;
 
 /// `probe(p, index)` with `p` an external `int32*` argument and `index`
 /// symbolic: the shape a pure theorem's parameters reach a lowering in.
@@ -118,11 +117,10 @@ fn a_program_expression_form_lists_the_premises_it_consulted() {
     let site = StatedSite::new(StatedForm::ProgramExpression(&expression), &state, &values);
     let assumptions = PureFactContext::new()
         .assume_proposition(Proposition::condition_is(
-            raw_machine_comparison(
+            roots::root_condition::written_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::LessEqual,
-                &OldMachineTerm::constant(0),
-                &OldMachineTerm::var(Variable(1)),
+                [&roots::int32_literal(0), &roots::int32_var(Variable(1))],
             ),
             true,
         ))
@@ -130,14 +128,11 @@ fn a_program_expression_form_lists_the_premises_it_consulted() {
             point: Default::default(),
             memory: state.memory().clone(),
             base: pointer_base(&values),
-            bytes: (crate::kernel::StoredMachineTerm::from_written_word(
-                crate::kernel::MachineIntegerType::Int32,
-                binary_node!(
-                    Int32,
-                    Multiply,
-                    OldMachineTerm::var(Variable(1)),
-                    OldMachineTerm::constant(4),
-                ),
+            bytes: roots::stored(roots::binary_root!(
+                Int32,
+                Multiply,
+                roots::int32_variable(1),
+                roots::int32_literal(4)
             )),
             wide: false,
         });
@@ -176,11 +171,8 @@ fn an_overflow_guard_names_its_operation_without_wrapping_parentheses() {
             StoredConditionTerm::written_overflow(
                 MachineIntegerType::Int32,
                 OverflowOperation::Subtract,
-                [
-                    &OldMachineTerm::var(Variable(1)),
-                    &OldMachineTerm::constant(1),
-                ]
-                .map(MachineOperandView::Old),
+                [&roots::int32_var(Variable(1)), &roots::int32_literal(1)]
+                    .map(MachineOperandView::Shared),
             ),
             false,
         )),
@@ -206,11 +198,8 @@ fn established_conditions_are_named_beside_the_missing_one() {
         StoredConditionTerm::written_overflow(
             MachineIntegerType::Int32,
             OverflowOperation::Subtract,
-            [
-                &OldMachineTerm::var(Variable(1)),
-                &OldMachineTerm::constant(1),
-            ]
-            .map(MachineOperandView::Old),
+            [&roots::int32_var(Variable(1)), &roots::int32_literal(1)]
+                .map(MachineOperandView::Shared),
         ),
         false,
     );
@@ -393,11 +382,13 @@ fn a_conditional_fold_body_quotes_the_condition_it_carried_out() {
         &crate::kernel::DroppedFoldBody {
             body_paths: 1,
             unavailable_body_fact: Some(Proposition::condition_is(
-                raw_machine_comparison(
+                roots::root_condition::written_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::Equal,
-                    &OldMachineTerm::var(Variable(1 << 41)),
-                    &OldMachineTerm::var(Variable(1)),
+                    [
+                        &roots::int32_var(Variable(1 << 41)),
+                        &roots::int32_var(Variable(1)),
+                    ],
                 ),
                 true,
             )),
@@ -451,11 +442,13 @@ mod scaling_tests {
 #[test]
 fn quantified_reflexive_domain_guard_needs_no_search_or_ambient_fact() {
     let premise = Proposition::condition_is(
-        raw_machine_comparison(
+        roots::root_condition::written_comparison(
             MachineIntegerType::Int32,
             CompareRelation::LessThan,
-            &OldMachineTerm::var(Variable(760_000)),
-            &OldMachineTerm::constant(10),
+            [
+                &roots::int32_var(Variable(760_000)),
+                &roots::int32_literal(10),
+            ],
         ),
         true,
     );
