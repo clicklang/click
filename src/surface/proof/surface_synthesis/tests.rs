@@ -2268,10 +2268,8 @@ fn saved_footprint_index_raises_the_selected_read_without_export() {
     let before = local_read_test_store(&entry, &cell, ProgramType::Int32, 7);
     let current = local_read_test_store(&before, &cell, ProgramType::Int32, 9);
     let mut points = RecordedStates::new();
-    points.insert(
-        ProgramPointSelector::test_entry("before_write".into()),
-        before.clone(),
-    );
+    let selector = ProgramPointSelector::test_entry("before_write".into());
+    points.insert(selector.clone(), before.clone());
     let _points = SynthesisRecordedPointsScope::enter(&points);
 
     let read = StoredMachineTerm::read_at(&before, &cell, MachineIntegerType::Int32);
@@ -2287,25 +2285,30 @@ fn saved_footprint_index_raises_the_selected_read_without_export() {
     let raised =
         synthesize_surface_machine_operand_expression(index.operand_view(), binding, &current)
             .expect("a saved footprint's selected index");
-    let text =
-        crate::surface::diagnostics::describe_click_proposition(&SyntaxProposition::Comparison {
-            left: raised.clone(),
-            operator: ComparisonOperator::Equal,
-            right: SyntaxTerm::IntegerLiteral("0".into()),
-        });
-    assert!(text.contains("before_write"), "{text}");
+    assert_eq!(
+        diagnostics::describe_contract_expression(&raised),
+        "at(before_write.entry, load<int32>(index_cell))"
+    );
+    assert_eq!(
+        raised,
+        SyntaxTerm::At {
+            selector,
+            expression: Box::new(SyntaxTerm::MemoryLoad {
+                pointer: Box::new(SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                    "index_cell".into(),
+                ))),
+                value_type: ProgramType::Int32,
+                volatile: false,
+                pointee_constant: false,
+            }),
+        }
+    );
     assert_eq!(KernelTermExport::machine_export_count(), exports);
     assert!(!read.root().unwrap().has_cached_machine_leaf());
     assert!(
         write
             .shared_element_index_from_base_with_width(&base, 8)
             .is_none()
-    );
-
-    let written = write.element_index_from_base_with_width(&base, 4).unwrap();
-    assert_eq!(
-        synthesize_surface_machine_expression(&written, binding, &current),
-        Some(raised)
     );
 }
 
@@ -14477,10 +14480,8 @@ fn a_load_through_a_displaced_integer_address_keeps_its_byte_offset() {
     ));
 }
 
-/// A byte or element index read as a constant, or only checked to exist,
-/// is the same answer from the shared index as from the native one.
 #[test]
-fn shared_element_index_answers_as_the_native_index_for_constant_and_existence_readers() {
+fn relative_indices_distinguish_constants_symbolic_terms_and_missing_indices() {
     let _session = crate::kernel::VerificationSession::enter();
     let k = || scaled_int32_root(int32_var(crate::kernel::Variable(998_821)), 4);
     let j = || scaled_int32_root(int32_var(crate::kernel::Variable(998_822)), 1);
@@ -14488,45 +14489,69 @@ fn shared_element_index_answers_as_the_native_index_for_constant_and_existence_r
     let add = AddressOffset::raw_add;
     let symbolic = |offset| Address::symbolic(crate::kernel::Variable(998_820)).with_offset(offset);
     let other = Address::symbolic(crate::kernel::Variable(998_823));
+    // Each row covers byte, int32 and int64 strides, in that order.
+    let n = |value: i32| Some(Some(value));
+    let term = Some(None);
     let pairs = [
-        (symbolic(c(0)), symbolic(c(0))),
-        (symbolic(c(12)), symbolic(c(0))),
-        (symbolic(c(13)), symbolic(c(0))),
-        (symbolic(c(-8)), symbolic(c(0))),
-        (symbolic(c(12)), symbolic(c(4))),
-        (symbolic(add(c(8), k())), symbolic(c(8))),
-        (symbolic(add(k(), c(8))), symbolic(c(8))),
-        (symbolic(add(add(c(8), k()), c(4))), symbolic(c(8))),
-        (symbolic(add(add(c(8), k()), c(-4))), symbolic(c(8))),
-        (symbolic(add(c(8), j())), symbolic(c(8))),
-        (symbolic(k()), symbolic(j())),
-        (symbolic(add(k(), j())), symbolic(k())),
-        (symbolic(c(4)), other.with_offset(c(0))),
+        (symbolic(c(0)), symbolic(c(0)), [n(0); 3]),
+        (symbolic(c(12)), symbolic(c(0)), [n(12), n(3), None]),
+        (symbolic(c(13)), symbolic(c(0)), [n(13), None, None]),
+        (symbolic(c(-8)), symbolic(c(0)), [n(-8), n(-2), n(-1)]),
+        (symbolic(c(12)), symbolic(c(4)), [n(8), n(2), n(1)]),
+        (symbolic(add(c(8), k())), symbolic(c(8)), [term, term, None]),
+        (symbolic(add(k(), c(8))), symbolic(c(8)), [term, term, None]),
+        (
+            symbolic(add(add(c(8), k()), c(4))),
+            symbolic(c(8)),
+            [term, term, None],
+        ),
+        (
+            symbolic(add(add(c(8), k()), c(-4))),
+            symbolic(c(8)),
+            [term, term, None],
+        ),
+        (symbolic(add(c(8), j())), symbolic(c(8)), [term, None, None]),
+        (symbolic(k()), symbolic(j()), [term, None, None]),
+        (symbolic(add(k(), j())), symbolic(k()), [term, None, None]),
+        (symbolic(c(4)), other.with_offset(c(0)), [None; 3]),
+        (
+            symbolic(add(k(), c(i64::MIN + 8))),
+            symbolic(c(8)),
+            [None; 3],
+        ),
     ];
-    for (pointer, base) in &pairs {
-        for width in [1, 4, 8] {
-            let native = pointer.element_index_from_base_with_width(base, width);
-            let shared = pointer.shared_element_index_from_base_with_width(base, width);
+    for (pointer, base, expected) in pairs {
+        for (width, expected) in [1, 4, 8].into_iter().zip(expected) {
+            let index = pointer.shared_element_index_from_base_with_width(&base, width);
             assert_eq!(
-                native.is_some(),
-                shared.is_some(),
-                "{pointer:?} from {base:?} at {width}"
-            );
-            assert_eq!(
-                native.as_ref().and_then(OldMachineTerm::as_const),
-                shared
-                    .as_ref()
-                    .and_then(|index| index.operand_view().word32_constant()),
+                index.map(|index| index
+                    .operand_view()
+                    .word32_constant()
+                    .map(|bits| bits as i32)),
+                expected,
                 "{pointer:?} from {base:?} at {width}"
             );
         }
     }
+    let pointer = symbolic(c(12));
+    let base = symbolic(c(4));
+    assert!(
+        pointer
+            .shared_wide_element_index_from_base(&base, 0)
+            .is_none()
+    );
+    assert_eq!(
+        pointer
+            .shared_wide_element_index_from_base(&base, 4)
+            .unwrap()
+            .operand_view()
+            .uint64_constant(),
+        Some(2),
+    );
 }
 
-/// A native-only offset's element index raises the same from its shared
-/// index as from the native one it was read as before.
 #[test]
-fn native_offset_element_index_raises_the_same_from_its_shared_index() {
+fn relative_indices_raise_scaled_terms_and_cancel_common_displacements() {
     let _session = crate::kernel::VerificationSession::enter();
     let (kv, jv) = (
         crate::kernel::Variable(998_841),
@@ -14542,53 +14567,54 @@ fn native_offset_element_index_raises_the_same_from_its_shared_index() {
         (jv, SurfaceBinder::from("j")),
     ]);
     let state = ExecutionState::new();
+    let scaled = [Some("(k * 4)"), Some("k"), None];
     let pairs = [
-        (at(c(0)), at(c(0))),
-        (at(c(12)), at(c(0))),
-        (at(k()), at(c(0))),
-        (at(add(c(8), k())), at(c(8))),
-        (at(add(k(), c(8))), at(c(8))),
-        (at(add(add(c(8), k()), c(4))), at(c(8))),
-        (at(add(add(c(8), k()), c(-4))), at(c(8))),
-        (at(add(c(8), j())), at(c(8))),
-        (at(add(k(), j())), at(k())),
-        (at(add(add(k(), c(16)), j())), at(add(k(), c(8)))),
-        (at(k()), at(j())),
+        (at(c(0)), at(c(0)), [Some("0"); 3]),
+        (at(c(12)), at(c(0)), [Some("12"), Some("3"), None]),
+        (at(k()), at(c(0)), scaled),
+        (at(add(c(8), k())), at(c(8)), scaled),
+        (at(add(k(), c(8))), at(c(8)), scaled),
+        (
+            at(add(add(c(8), k()), c(4))),
+            at(c(8)),
+            [Some("((k * 4) + 4)"), Some("(k + 1)"), None],
+        ),
+        (
+            at(add(add(c(8), k()), c(-4))),
+            at(c(8)),
+            [Some("((k * 4) - 4)"), Some("(k - 1)"), None],
+        ),
+        (at(add(c(8), j())), at(c(8)), [Some("j"), None, None]),
+        (at(add(k(), j())), at(k()), [Some("j"), None, None]),
+        (
+            at(add(add(k(), c(16)), j())),
+            at(add(k(), c(8))),
+            [Some("(j + 8)"), None, None],
+        ),
+        (at(k()), at(j()), [Some("((k * 4) - j)"), None, None]),
     ];
-    let mut raised = 0;
-    for (pointer, base) in &pairs {
-        for width in [1, 4, 8] {
-            let native = pointer.element_index_from_base_with_width(base, width);
-            let shared = pointer.shared_element_index_from_base_with_width(base, width);
+    for (pointer, base, expected) in pairs {
+        for (width, expected) in [1, 4, 8].into_iter().zip(expected) {
+            let raised = pointer
+                .shared_element_index_from_base_with_width(&base, width)
+                .map(|index| {
+                    let source = pointer_indices::SourceIndex::Shared(index);
+                    let expression = pointer_indices::raise(
+                        source.operand_view(),
+                        ParameterBinding::default(),
+                        &state,
+                        &names,
+                    )
+                    .expect("a representable index with named variables");
+                    diagnostics::describe_contract_expression(&expression)
+                });
             assert_eq!(
-                native.is_some(),
-                shared.is_some(),
-                "{pointer:?} from {base:?}"
-            );
-            let (Some(native), Some(shared)) = (native, shared) else {
-                continue;
-            };
-            let shared = pointer_indices::SourceIndex::Shared(shared);
-            let from_native = pointer_indices::raise(
-                MachineOperandView::Old(&native),
-                ParameterBinding::default(),
-                &state,
-                &names,
-            );
-            let from_shared = pointer_indices::raise(
-                shared.operand_view(),
-                ParameterBinding::default(),
-                &state,
-                &names,
-            );
-            raised += usize::from(from_native.is_some());
-            assert_eq!(
-                from_native, from_shared,
+                raised.as_deref(),
+                expected,
                 "{pointer:?} from {base:?} at {width}"
             );
         }
     }
-    assert!(raised >= pairs.len(), "{raised}");
 }
 
 #[test]

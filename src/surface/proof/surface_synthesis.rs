@@ -3461,7 +3461,7 @@ fn synthesize_named_range_loadable_segment(
 
 /// Recover the written range for a one-element byte load emitted by
 /// `loadable(bytes[index..index + 1])`. This is deliberately narrower than
-/// `Address::element_index_from_base_with_width`: only a declared external
+/// `Address::shared_element_index_from_base_with_width`: only a declared external
 /// parameter, an exact direct displacement from that parameter's pointer, and
 /// a one-byte element are authoritative enough to reconstruct the spelling.
 /// The producer may retain either the exact constant `1` or the unreduced

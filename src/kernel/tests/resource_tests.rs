@@ -7448,26 +7448,21 @@ fn owned_root_neighbors_require_complete_coordinate_coverage() {
         let requested = required.memory_own_range().unwrap();
         let delta = requested
             .base()
-            .element_index_from_base_with_width(available.base(), available.element_width())
+            .shared_element_index_from_base_with_width(available.base(), available.element_width())
             .expect("explicit relative index");
+        let delta = int32_operand_root(delta.operand_view());
         let assumptions = assumptions
             .clone()
             .assume_condition_field(
                 root_condition::signed_less_than(
                     int32_operand_root(available.start_operand()),
-                    int32_sum(
-                        delta.clone().into_int32_root(),
-                        int32_operand_root(requested.end_operand()),
-                    ),
+                    int32_sum(delta.clone(), int32_operand_root(requested.end_operand())),
                 ),
                 true,
             )
             .assume_condition_field(
                 root_condition::signed_less_than(
-                    int32_sum(
-                        delta.into_int32_root(),
-                        int32_operand_root(requested.start_operand()),
-                    ),
+                    int32_sum(delta, int32_operand_root(requested.start_operand())),
                     int32_operand_root(available.end_operand()),
                 ),
                 true,

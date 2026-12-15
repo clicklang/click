@@ -11421,10 +11421,8 @@ mod typed_machine_operand_tests {
         }
     }
 
-    /// An element index from a base reads the same from the shared index as
-    /// from the native one, including the base-cancelling shapes.
     #[test]
-    fn a_shared_element_index_reads_as_the_native_index() {
+    fn relative_indices_describe_scale_and_signed_remainders() {
         use crate::kernel::{Address, AddressOffset};
         let _session = crate::kernel::VerificationSession::enter();
         let binding = ParameterBinding::default();
@@ -11434,33 +11432,40 @@ mod typed_machine_operand_tests {
         let add = AddressOffset::raw_add;
         let at = |offset| Address::symbolic(Variable(998_830)).with_offset(offset);
         let pairs = [
-            (at(c(12)), at(c(4))),
-            (at(add(add(k(), j()), c(4))), at(add(j(), c(4)))),
-            (at(add(add(c(8), k()), c(-4))), at(c(8))),
-            (at(add(add(c(8), k()), c(4))), at(c(8))),
-            (at(add(k(), j())), at(k())),
-            (at(add(add(k(), c(16)), j())), at(add(k(), c(8)))),
+            (at(c(12)), at(c(4)), [Some("8"), Some("2"), Some("1")]),
+            (
+                at(add(add(k(), j()), c(4))),
+                at(add(j(), c(4))),
+                [Some("(… * 4)"), Some("…"), None],
+            ),
+            (
+                at(add(add(c(8), k()), c(-4))),
+                at(c(8)),
+                [Some("((… * 4) - 4)"), Some("(… - 1)"), None],
+            ),
+            (
+                at(add(add(c(8), k()), c(4))),
+                at(c(8)),
+                [Some("((… * 4) + 4)"), Some("(… + 1)"), None],
+            ),
+            (at(add(k(), j())), at(k()), [Some("…"), None, None]),
+            (
+                at(add(add(k(), c(16)), j())),
+                at(add(k(), c(8))),
+                [Some("(… + 8)"), None, None],
+            ),
         ];
-        let mut compared = 0;
-        for (pointer, base) in &pairs {
-            for width in [1, 4, 8] {
-                let native = pointer.element_index_from_base_with_width(base, width);
-                let shared = pointer.shared_element_index_from_base_with_width(base, width);
+        for (pointer, base, expected) in pairs {
+            for (width, expected) in [1, 4, 8].into_iter().zip(expected) {
+                let description = pointer
+                    .shared_element_index_from_base_with_width(&base, width)
+                    .map(|index| describe_machine_operand(index.operand_view(), binding));
                 assert_eq!(
-                    native.is_some(),
-                    shared.is_some(),
-                    "{pointer:?} from {base:?}"
+                    description.as_deref(),
+                    expected,
+                    "{pointer:?} from {base:?} at {width}"
                 );
-                if let (Some(native), Some(shared)) = (native, shared) {
-                    compared += 1;
-                    assert_eq!(
-                        describe_machine_operand(MachineOperandView::Old(&native), binding),
-                        describe_machine_operand(shared.operand_view(), binding),
-                        "{pointer:?} from {base:?} at {width}"
-                    );
-                }
             }
         }
-        assert!(compared >= pairs.len(), "{compared}");
     }
 }

@@ -4805,59 +4805,18 @@ impl Address {
                 byte_width,
                 unsigned: true,
             } if byte_width == width => Some(index),
-            OffsetView::Constant(bytes) if bytes >= 0 && bytes % width == 0 => {
-                let root = KernelTerm::retained_native_machine_operand(
+            OffsetView::Constant(bytes) if width != 0 && bytes >= 0 && bytes % width == 0 => {
+                Some(SharedMachineIntegerTerm::literal(
                     MachineIntegerType::UInt64,
-                    &OldMachineTerm::uint64_constant((bytes / width) as u64),
-                );
-                Some(MachineOperandView::Shared(&root).retain(MachineIntegerType::UInt64))
+                    (bytes / width) as u128,
+                ))
             }
             _ => None,
         }
     }
 
-    pub(crate) fn element_index_from_base_with_width(
-        &self,
-        base: &Self,
-        byte_width: u32,
-    ) -> Option<OldMachineTerm> {
-        if self.base != base.base {
-            return None;
-        }
-
-        if self.offset == base.offset {
-            return Some(OldMachineTerm::constant(0));
-        }
-
-        if matches!(base.offset.view(), OffsetView::Constant(0)) {
-            return written_element_index_from_offset(&self.offset, byte_width);
-        }
-
-        match self.offset.view() {
-            OffsetView::Add(left, right) if left == &base.offset => {
-                written_element_index_from_offset(right, byte_width)
-            }
-            OffsetView::Add(left, right) if right == &base.offset => {
-                written_element_index_from_offset(left, byte_width)
-            }
-            _ => {
-                if let Some(rest) = offset_less_base(&self.offset, &base.offset)
-                    && let Some(index) = native_element_index_of_difference(&rest, byte_width)
-                {
-                    return Some(index);
-                }
-                if let (Some(pointer_index), Some(base_index)) = (
-                    written_element_index_from_offset(&self.offset, byte_width),
-                    written_element_index_from_offset(&base.offset, byte_width),
-                ) {
-                    Some(OldMachineTerm::subtract(pointer_index, base_index))
-                } else {
-                    None
-                }
-            }
-        }
-    }
-
+    /// The signed word index of this pointer relative to `base`, modulo
+    /// `2^32`. Keep the selected producer of each symbolic displacement.
     pub(crate) fn shared_element_index_from_base_with_width(
         &self,
         base: &Self,
@@ -4868,10 +4827,10 @@ impl Address {
         }
 
         if self.offset == base.offset {
-            return Some(
-                MachineOperandView::Old(&OldMachineTerm::constant(0))
-                    .retain(MachineIntegerType::Int32),
-            );
+            return Some(SharedMachineIntegerTerm::literal(
+                MachineIntegerType::Int32,
+                0,
+            ));
         }
 
         if matches!(base.offset.view(), OffsetView::Constant(0)) {
@@ -4916,16 +4875,12 @@ impl Address {
         }
     }
 
-    /// [`Self::element_index_from_base_with_width`] for a caller that needs the
-    /// delta's `i64` value rather than its residue.
+    /// The exact displacement for a membership or containment rule.
     ///
-    /// Same shapes, answered exactly. The index that function returns is a
-    /// modular `OldMachineTerm`, so it names the delta only modulo `2^32`:
-    /// the two byte offsets are exact `i64`, and every step that folds them
-    /// into one 32-bit index — an `Add` of two displacements, the closing
-    /// `OldMachineTerm::subtract` — can wrap. A rule concluding *membership*
-    /// or *containment* is reading the delta as a number and needs this form;
-    /// see [`crate::kernel::reasoning::ExactElementDelta`].
+    /// [`Self::shared_element_index_from_base_with_width`] returns a word.
+    /// Adding displacements or subtracting the base can wrap modulo `2^32`.
+    /// Keep the constant part in `i64` alongside the signed symbolic index
+    /// in [`crate::kernel::reasoning::ExactElementDelta`].
     pub(in crate::kernel) fn exact_element_delta_from_base(
         &self,
         base: &Self,
@@ -4965,44 +4920,9 @@ impl Address {
     }
 }
 
-/// The element index of a difference [`offset_less_base`] returned, spelled
-/// as the kernel spells an index less a constant: a negative trailing
-/// constant is `index - c`, the form [`OldMachineTerm::subtract`] gives
-/// `(b + i) - (b + c)`, rather than the residue `index + (2^32 - c)`.
-/// TODO(M5-delete): X — the written element index this file still builds
-/// its native answers from.
-fn written_element_index_from_offset(
-    offset: &AddressOffset,
-    byte_width: u32,
-) -> Option<OldMachineTerm> {
-    if let OffsetView::Constant(bytes) = offset.view() {
-        return (byte_width != 0 && bytes % i64::from(byte_width) == 0)
-            .then(|| i32::try_from(bytes / i64::from(byte_width)).ok())
-            .flatten()
-            .map(|index| OldMachineTerm::constant(index as u32));
-    }
-    crate::kernel::reasoning::shared_element_index_from_offset(offset, byte_width)
-        .map(|index| index.structural_value().clone())
-}
-
-fn native_element_index_of_difference(
-    difference: &AddressOffset,
-    byte_width: u32,
-) -> Option<OldMachineTerm> {
-    if let OffsetView::Add(symbolic, constant) = difference.view()
-        && let OffsetView::Constant(bytes) = constant.view()
-        && bytes < 0
-    {
-        let elements =
-            written_element_index_from_offset(&AddressOffset::constant(-bytes), byte_width)?;
-        return Some(OldMachineTerm::subtract(
-            written_element_index_from_offset(symbolic, byte_width)?,
-            elements,
-        ));
-    }
-    written_element_index_from_offset(difference, byte_width)
-}
-
+/// For a difference from [`offset_less_base`], spell `(b + i) - (b + c)`
+/// as `i - c` when the trailing constant is negative. This preserves the
+/// subtraction the surface index and the stored guard both name.
 fn element_index_of_difference(
     difference: &AddressOffset,
     byte_width: u32,
@@ -5012,7 +4932,7 @@ fn element_index_of_difference(
         && bytes < 0
     {
         let elements = crate::kernel::reasoning::shared_element_index_from_offset(
-            &AddressOffset::constant(-bytes),
+            &AddressOffset::constant(bytes.checked_neg()?),
             byte_width,
         )?;
         return Some(crate::kernel::assumptions::index_binary(
