@@ -628,15 +628,16 @@ fn empty_integer_fold_preserves_shape_without_live_load_obligation() {
     let IntegerTerm::Machine(machine) = body.as_ref() else {
         panic!("empty fold body lost its symbolic load")
     };
-    let load_pointer = match machine.value() {
-        OldMachineTerm::MemoryLoad(_, pointer, _) => pointer.as_ref().clone(),
-        OldMachineTerm::RetainedVariable(load) => {
-            let load = load.variable();
-            crate::kernel::eval::registered_load_for_variable(load)
-                .map(|(_, pointer)| pointer)
-                .expect("registered symbolic load must retain its pointer")
-        }
-        _ => panic!("empty fold body lost its symbolic load"),
+    let view = machine.operand_view();
+    let load_pointer = if let Some((_, address, _)) = view.written_read_point() {
+        address
+    } else {
+        let load = view
+            .variable()
+            .expect("empty fold body lost its symbolic load");
+        crate::kernel::eval::registered_load_for_variable(load)
+            .map(|(_, pointer)| pointer)
+            .expect("registered symbolic load must retain its pointer")
     };
     assert_eq!(load_pointer, missing_pointer);
     assert!(paths[0].obligations.is_empty());

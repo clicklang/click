@@ -5,14 +5,14 @@ const HI: Variable = Variable(72_201);
 const ACCUMULATOR: Variable = Variable(72_202);
 const ITEM: Variable = Variable(72_203);
 
-fn int32(term: OldMachineTerm) -> SpecExpression {
+fn int32(term: crate::kernel::KernelTerm) -> SpecExpression {
     SpecExpression::value(crate::kernel::int32(term))
 }
 
 fn predecessor_of_hi() -> SpecExpression {
     SpecExpression::Subtract(
-        Box::new(int32(OldMachineTerm::var(HI))),
-        Box::new(int32(OldMachineTerm::constant(1))),
+        Box::new(int32(crate::kernel::test_terms::int32_var(HI))),
+        Box::new(int32(crate::kernel::test_terms::int32_literal(1))),
     )
 }
 
@@ -61,7 +61,7 @@ fn subtraction_is_defined() -> Proposition {
 #[test]
 fn endpoint_definedness_the_context_decides_is_discharged() {
     let expression = fold(
-        int32(OldMachineTerm::constant(0)),
+        int32(crate::kernel::test_terms::int32_literal(0)),
         predecessor_of_hi(),
         zero(),
         zero(),
@@ -99,7 +99,7 @@ fn endpoint_definedness_the_context_decides_is_discharged() {
 #[test]
 fn an_exactly_stated_endpoint_condition_is_discharged() {
     let expression = fold(
-        int32(OldMachineTerm::constant(0)),
+        int32(crate::kernel::test_terms::int32_literal(0)),
         predecessor_of_hi(),
         zero(),
         zero(),
@@ -112,8 +112,8 @@ fn an_exactly_stated_endpoint_condition_is_discharged() {
 #[test]
 fn an_initializer_condition_is_named_as_the_initializer() {
     let expression = fold(
-        int32(OldMachineTerm::constant(0)),
-        int32(OldMachineTerm::constant(0)),
+        int32(crate::kernel::test_terms::int32_literal(0)),
+        int32(crate::kernel::test_terms::int32_literal(0)),
         SpecIntegerExpression::FromMachine(Box::new(predecessor_of_hi())),
         zero(),
     );

@@ -68,13 +68,14 @@ fn fold_scope_keeps_retained_machine_predicate_carriers_without_export() {
         )
     };
     for root in [&cast, &integer, &boolean] {
-        let written = KernelTermExport::machine(root).unwrap();
         let exports = KernelTermExport::machine_export_count();
+        // A compound operand can hide a registered load. Keep the binder
+        // even when the visible variable belongs to another sort.
         for variable in [accumulator, unrelated] {
-            assert_eq!(
-                proposition_mentions_integer_variable(&comparison(&fallback, root), variable),
-                integer_carrier_in_bitvector(&written, variable)
-            );
+            assert!(proposition_mentions_integer_variable(
+                &comparison(&fallback, root),
+                variable
+            ));
         }
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }

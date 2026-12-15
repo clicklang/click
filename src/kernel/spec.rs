@@ -2846,9 +2846,7 @@ fn integer_carrier_in_pointer(pointer: &Address, variable: Variable) -> bool {
 fn integer_carrier_in_pointer_offset(offset: &AddressOffset, variable: Variable) -> bool {
     match offset.view() {
         OffsetView::Constant(_) => false,
-        OffsetView::Variable(load) => {
-            integer_carrier_in_bitvector(&OldMachineTerm::var(load), variable)
-        }
+        OffsetView::Variable(load) => integer_carrier_in_machine_name(&load, variable),
         OffsetView::Add(left, right) => {
             integer_carrier_in_pointer_offset(left, variable)
                 || integer_carrier_in_pointer_offset(right, variable)
@@ -2864,9 +2862,7 @@ fn integer_carrier_in_stored_offset(offset: &StoredPointerOffset, variable: Vari
     let root = offset.root();
     !root.visit_root_while(|node| {
         let carries_integer = match node {
-            KernelAddressOffset::Variable(load) => {
-                integer_carrier_in_bitvector(&OldMachineTerm::var(*load), variable)
-            }
+            KernelAddressOffset::Variable(load) => integer_carrier_in_machine_name(load, variable),
             node => node.index().is_some_and(|index| {
                 integer_carrier_in_machine_operand(
                     SharedAddressOffset::exact_index(index).operand_view(),
@@ -2880,7 +2876,7 @@ fn integer_carrier_in_stored_offset(offset: &StoredPointerOffset, variable: Vari
 
 fn integer_carrier_in_machine_operand(operand: MachineOperandView<'_>, variable: Variable) -> bool {
     if let Some(load) = operand.variable() {
-        integer_carrier_in_bitvector(&OldMachineTerm::var(*load), variable)
+        integer_carrier_in_machine_name(load, variable)
     } else {
         // A composite can hide a registered read carrying the accumulator.
         operand.written_literal_bits().is_none()
@@ -2905,28 +2901,24 @@ fn pointer_offset_contains_registered_load(offset: &AddressOffset) -> bool {
     }
 }
 
-/// Use the checked carrier collector for ordinary machine payloads, then
-/// inspect only a registered load's selected pointer.  The memory state is
-/// deliberately never traversed.  Unknown registry entries are treated as a
-/// dependency so a missing pointer cannot drop an accumulator quantifier.
-fn integer_carrier_in_bitvector(term: &OldMachineTerm, variable: Variable) -> bool {
-    let mut variables = BTreeSet::new();
-    collect_bitvector_integer_variables(term, &mut variables);
-    if variables.contains(&variable) {
-        return true;
+fn integer_carrier_in_float(
+    operand: crate::kernel::FloatOperandView<'_>,
+    variable: Variable,
+) -> bool {
+    if let Some(load) = operand.variable() {
+        integer_carrier_in_machine_name(&load, variable)
+    } else {
+        operand.literal().is_none()
     }
-    let Some(load) = term.written_variable() else {
-        // The shared collector covers known Integer-to-machine payloads.  A
-        // composite machine expression can still hide a registered load
-        // whose pointer carries an Integer, so retain the scope rather than
-        // returning an unsound negative for that opaque case.
-        return !term.written_literal_bits().is_some();
-    };
+}
+
+/// Inspect only the registered load's selected pointer. A missing entry
+/// keeps the accumulator in scope, as does a nested or compound load.
+fn integer_carrier_in_machine_name(load: &Variable, variable: Variable) -> bool {
     if !crate::kernel::is_load_variable(load) {
         return false;
     }
-    let Some((registered, pointer)) = crate::kernel::eval::registered_load_point_for_variable(load)
-    else {
+    let Some((_, pointer)) = crate::kernel::eval::registered_load_point_for_variable(load) else {
         return true;
     };
     if pointer_offset_contains_registered_load(&pointer.offset) {
@@ -2937,7 +2929,7 @@ fn integer_carrier_in_bitvector(term: &OldMachineTerm, variable: Variable) -> bo
         if let Some(variable) = operand.variable() {
             crate::kernel::is_load_variable(variable)
         } else {
-            operand.literal().is_none()
+            operand.direct_literal().is_none()
         }
     }) {
         // A nested registered load is an opaque pointer payload here.  Its
@@ -2945,22 +2937,10 @@ fn integer_carrier_in_bitvector(term: &OldMachineTerm, variable: Variable) -> bo
         // conservatively without expanding the registry DAG.
         return true;
     }
-    let Some(kind) = crate::kernel::eval::registered_load_kind_for_variable(load) else {
-        return true;
-    };
-    let selected_load =
-        crate::kernel::KernelMemoryRead::at(registered, &pointer).written_scalar(kind);
-    let mut pointer_variables = BTreeSet::new();
-    collect_bitvector_integer_variables(&selected_load, &mut pointer_variables);
-    if pointer_variables.contains(&variable) {
-        true
-    } else {
-        // The shared collector intentionally does not expand registered
-        // variables nested below an arbitrary machine expression.  Keep
-        // those opaque payloads sound by retaining the accumulator scope;
-        // direct registered roots above still get the precise pointer query.
-        false
-    }
+    crate::kernel::eval::registered_load_kind_for_variable(load).is_none()
+        || crate::kernel::reasoning::variable_collection::pointer_mentions_integer_variable(
+            &pointer, variable,
+        )
 }
 
 fn integer_carrier_in_program_value(value: &ProgramValue, variable: Variable) -> bool {
@@ -2997,9 +2977,11 @@ fn integer_carrier_in_program_value(value: &ProgramValue, variable: Variable) ->
                 .expect("retained integer operand");
             integer_carrier_in_machine_operand(word, variable)
         }
-        ProgramValue::Bool(term) => integer_carrier_in_bitvector(term.old_form(), variable),
-        ProgramValue::Float32(term) => integer_carrier_in_bitvector(term.old_form(), variable),
-        ProgramValue::Float64(term) => integer_carrier_in_bitvector(term.old_form(), variable),
+        ProgramValue::Bool(term) => {
+            integer_carrier_in_machine_operand(term.operand_view(), variable)
+        }
+        ProgramValue::Float32(term) => integer_carrier_in_float(term.float_view(), variable),
+        ProgramValue::Float64(term) => integer_carrier_in_float(term.float_view(), variable),
     }
 }
 
@@ -3017,12 +2999,12 @@ fn integer_carrier_in_integer(term: &IntegerTerm, variable: Variable) -> bool {
         IntegerTerm::Machine(machine) => {
             let view = machine.operand_view();
             if let Some(load) = view.variable() {
-                integer_carrier_in_bitvector(&OldMachineTerm::var(*load), variable)
+                integer_carrier_in_machine_name(load, variable)
             } else {
                 // The existing conservative rule keeps every composite carrier.
                 // Only a literal can be discarded here; inspecting descendants
                 // first cannot improve this answer and re-walks growing DAGs.
-                view.literal().is_none()
+                view.direct_literal().is_none()
             }
         }
         // A composite Integer payload may contain a registered machine load
@@ -3076,7 +3058,9 @@ fn proposition_mentions_integer_variable(proposition: &Proposition, variable: Va
     fn term_contains(term: &Term, variable: Variable) -> bool {
         match term {
             Term::Integer(term) => integer_carrier_in_integer(term.old_form(), variable),
-            Term::Bitvector32(term) => integer_carrier_in_bitvector(term.old_form(), variable),
+            Term::Bitvector32(term) => {
+                integer_carrier_in_machine_operand(term.operand_view(), variable)
+            }
             Term::Condition(condition) => condition_contains(condition, variable),
             Term::ProgramValue(value) => integer_carrier_in_stored_program_value(value, variable),
             Term::Sequence(sequence) => sequence_contains_integer_variable(sequence, variable),
@@ -3104,31 +3088,14 @@ fn proposition_mentions_integer_variable(proposition: &Proposition, variable: Va
                     .any(|operand| integer_carrier_in_integer(operand, variable));
             }
             if let Some((_, operands)) = leaf.machine_arguments() {
-                return operands.into_iter().any(|operand| {
-                    if let MachineOperandView::Shared(root) = operand
-                        && matches!(
-                            root.node(),
-                            KernelTermNode::MachineCast { .. }
-                                | KernelTermNode::IntegerToMachine { .. }
-                                | KernelTermNode::BoolCast { .. }
-                                | KernelTermNode::If { .. }
-                        )
-                    {
-                        // The written carrier check keeps every composite in
-                        // scope even if its Integer-variable scan finds no
-                        // match. These roots need no scan or native output.
-                        return true;
-                    }
-                    integer_carrier_in_bitvector(&operand.written_predicate_operand(), variable)
-                });
+                return operands
+                    .into_iter()
+                    .any(|operand| integer_carrier_in_machine_operand(operand, variable));
             }
             if let Some(predicate) = leaf.float_predicate() {
-                return predicate.operands().any(|operand| {
-                    integer_carrier_in_bitvector(
-                        operand.written_operand().expect("float operand"),
-                        variable,
-                    )
-                });
+                return predicate
+                    .operands()
+                    .any(|operand| integer_carrier_in_float(operand, variable));
             }
             if let Some(sides) = leaf.written_algebraic_equality() {
                 return sides
@@ -3194,7 +3161,7 @@ fn proposition_mentions_integer_variable(proposition: &Proposition, variable: Va
             integer_carrier_in_pointer(pointer, variable)
         }
         Proposition::MemoryLoadable { base, bytes, .. } => {
-            integer_carrier_in_bitvector(bytes.old_form(), variable)
+            integer_carrier_in_machine_operand(bytes.operand_view(), variable)
                 || integer_carrier_in_pointer(base, variable)
         }
         Proposition::And(left, right)
@@ -12261,7 +12228,9 @@ mod shared_fold_operand_tests {
 
         let tagged = ProgramValue::UInt64(
             crate::kernel::RetainedUInt64::from_numeric_address_word(
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(dependent_name)),
+                crate::kernel::MachineOperandView::Shared(
+                    &crate::kernel::test_terms::machine_variable(format, dependent_name),
+                ),
             )
             .expect("written numeric address name"),
         )
@@ -12270,6 +12239,40 @@ mod shared_fold_operand_tests {
             &goal(tagged.into()),
             accumulator
         ));
+    }
+
+    #[test]
+    fn fold_scope_classifies_scalar_names_and_compounds_without_writing_words() {
+        use crate::kernel::{RetainedBool, RetainedFloat, test_terms as t};
+
+        let _session = VerificationSession::enter();
+        let name = Variable(998_008);
+        let missing = Variable(crate::kernel::eval::LOAD_VARIABLE_RANGE.end - 1);
+        let exports = KernelTermExport::machine_export_count();
+        for (id, expected) in [(name, false), (missing, true)] {
+            let boolean = ProgramValue::Bool(RetainedBool::byte_variable(id));
+            let single = ProgramValue::Float32(RetainedFloat::variable(id));
+            let double = ProgramValue::Float64(RetainedFloat::variable(id));
+            for value in [&boolean, &single, &double] {
+                assert_eq!(integer_carrier_in_program_value(value, name), expected);
+            }
+            let ProgramValue::Bool(word) = &boolean else {
+                unreachable!()
+            };
+            assert!(!word.has_compatibility_word());
+        }
+
+        let sum = KernelTerm::machine_binary_shared(
+            MachineIntegerType::Int32,
+            MachineBinaryOp::Add,
+            [t::int32_var(name), t::int32_literal(1)],
+        );
+        let condition = t::root_condition::signed_less_equal(sum, t::int32_literal(3));
+        assert!(proposition_mentions_integer_variable(
+            &Proposition::condition_is(condition, true),
+            name,
+        ));
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]
