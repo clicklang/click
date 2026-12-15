@@ -752,7 +752,7 @@ pub(super) fn transfer_population_call_facts<'a>(
                 .iter()
                 .any(|child| matches!(child.term(), ResourceTerm::PopulationAuthority { .. }))
         {
-            let (children, _) = validation_state
+            let children = validation_state
                 .checked_authority_wrapper_body(fact, definition, assumptions)
                 .map_err(|reason| {
                     RuntimeError::FunctionContract(format!(
@@ -4913,7 +4913,7 @@ fn execute_verified_function_applications_with_suspension(
                 ));
                 continue;
             };
-            let (children, _) = match entry_contract_state.checked_authority_wrapper_body(
+            let children = match entry_contract_state.checked_authority_wrapper_body(
                 control,
                 definition,
                 &effective_assumptions,
@@ -6480,7 +6480,7 @@ fn checked_contract_control_read_state(
             // An entry checker may already have exposed this control body.
             continue;
         };
-        let (children, _) = state
+        let children = state
             .checked_authority_wrapper_body(&owned, definition, assumptions)
             .map_err(RuntimeError::FunctionContract)?;
         let without_head = resources
@@ -14520,7 +14520,7 @@ fn evaluate_contract_return_resource_context(
             if !resources.contains_exact_representation(&checked.fact) {
                 continue;
             }
-            let (children, _) = match entry_state_for_argument_reads.checked_authority_wrapper_body(
+            let children = match entry_state_for_argument_reads.checked_authority_wrapper_body(
                 &checked.fact,
                 definition,
                 assumptions,
@@ -18328,7 +18328,7 @@ fn expand_checked_authority_controls(
         {
             continue;
         }
-        let (children, _) = state
+        let children = state
             .checked_authority_wrapper_body(fact, definition, assumptions)
             .map_err(|reason| {
                 ContractEntryRefusal::Internal(format!(

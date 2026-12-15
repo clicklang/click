@@ -3177,7 +3177,7 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
     // The body facts are the definition's, compiled once against its
     // parameters and instantiated at this instance's arguments. The body
     // being opened is their read authority.
-    let fact_state = if let Some((projected, _)) = &authority_projection {
+    let fact_state = if let Some(projected) = &authority_projection {
         // The checked private-body projection has retired only the
         // selected head and its observations; unrelated ambient views
         // remain subject to the usual dependency checks.
@@ -3749,7 +3749,7 @@ fn fold_composite_resources_on_outcome_with_facts(
                     .ok_or_else(|| {
                         ClickError::new("control resource has no compiled definition")
                     })?;
-                let (projected, _) = state
+                let projected = state
                     .checked_authority_wrapper_closing_projection(
                         &population,
                         definition,
@@ -5248,7 +5248,7 @@ void child_release(struct child* obj) {
             .iter()
             .find(|definition| definition.name() == "child_control")
             .unwrap();
-        let (children, _) = state
+        let children = state
             .checked_authority_wrapper_body(head, definition, assumptions)
             .expect("the returned control owns its authenticated body");
         let range = children
@@ -5289,7 +5289,7 @@ void child_release(struct child* obj) {
                 .is_err(),
             "an observation alone does not grant a stable-view borrow"
         );
-        let (projected, _) = observed
+        let projected = observed
             .checked_authority_wrapper_projection(head, definition, assumptions)
             .unwrap();
         let projected_state = observed.clone().with_resource_context(projected);

@@ -1182,8 +1182,7 @@ impl CreationEvents {
         if state.population_effects.creation.as_ref() != Some(self) {
             return Err("control registration requires the current creation ledger".into());
         }
-        let (children, _) =
-            state.checked_authority_wrapper_body(selected, definition, assumptions)?;
+        let children = state.checked_authority_wrapper_body(selected, definition, assumptions)?;
         let descriptions = children
             .iter()
             .filter_map(|child| match child.resource() {
