@@ -626,12 +626,13 @@ mod tests {
                 assert!(crate::kernel::RetainedUInt64::from_operator_result(cast.clone()).is_ok());
             }
             crate::kernel::eval::clear_load_variable_registry();
-            assert_eq!(
-                crate::kernel::MachineOperandView::Shared(&term)
-                    .read_source()
-                    .as_deref(),
-                Some(&native)
-            );
+            let read =
+                crate::kernel::eval::written_read_operand(view).expect("retained scalar read");
+            let (point, selected, selected_kind) = read.written_read_parts();
+            assert_eq!(&point.seen_memory(), &memory);
+            assert_eq!(selected, &address);
+            assert_eq!(selected_kind, kind);
+            assert!(!term.has_cached_machine_leaf());
             assert_eq!(KernelTermExport::machine(&term).unwrap(), native);
             assert_eq!(KernelTermImport::default().machine(format, &native), term);
             if let Some(cast) = cast {

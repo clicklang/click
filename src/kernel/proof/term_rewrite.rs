@@ -702,17 +702,14 @@ fn replace_program_declaration_variable(value: &mut ProgramValue, variable: Vari
                 StoredConditionTerm::variable(variable)
             } else if let Some([guard, _, _]) = view.conditional()
                 && let Some((format, relation, [_, zero])) = guard.comparison()
-                && let Some(zero) = zero.literal()
+                && let Some(zero) = zero.literal_root()
             {
-                // A C bool declaration can spell its variable as w != 0.
-                // Keep the comparison format and the cast destination.
+                let name =
+                    KernelTerm::variable(KernelType::Program(format.program_type()), variable);
                 StoredConditionTerm::machine_compare(
                     format,
                     relation,
-                    [
-                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(variable)),
-                        crate::kernel::MachineOperandView::Old(&zero),
-                    ],
+                    [&name, zero].map(MachineOperandView::Shared),
                 )
                 .negated()
             } else {
@@ -8508,27 +8505,22 @@ impl<'a> TermRewrite<'a> {
     ) -> bool {
         let Some((a, b)) = offsets else { return false };
         if let Some([left, right]) = a.int32_association_guard(b) {
-            if let Some(conditions) = &mut self.collected_conditions {
-                // Planner output: the public guard carrier still owns native
-                // operands. Checking below never constructs this output.
-                conditions.push(StoredConditionTerm::signed_add_overflows(
-                    left.structural_value(),
-                    right.structural_value(),
-                ));
-            }
-            let leaf = |value: &SharedMachineIntegerTerm| {
-                value.operand_view().literal().or_else(|| {
-                    value
-                        .operand_view()
-                        .read_source()
-                        .map(|leaf| leaf.into_owned())
-                })
-            };
-            let known_false = if let (Some(a), Some(b)) = (leaf(&left), leaf(&right)) {
-                let guard = StoredConditionTerm::signed_add_overflows(&a, &b);
+            let operands = [left.operand_view(), right.operand_view()];
+            let guard = || StoredConditionTerm::signed_add_overflows(operands[0], operands[1]);
+            let direct = operands
+                .into_iter()
+                .all(|operand| operand.has_read_source() || operand.direct_literal().is_some());
+            let known_false = if direct {
+                let guard = guard();
+                if let Some(conditions) = &mut self.collected_conditions {
+                    conditions.push(guard.clone());
+                }
                 guard.producer_view().constant() == Some(false)
                     || self.exact_guard_value(&guard) == Some(false)
             } else {
+                if let Some(conditions) = &mut self.collected_conditions {
+                    conditions.push(guard());
+                }
                 let fingerprint = crate::kernel::assumptions::machine_syntax_fingerprint;
                 let logical = self.logical_conditions;
                 let index = self.pointer_association_conditions.get_or_insert_with(|| {
@@ -8551,7 +8543,6 @@ impl<'a> TermRewrite<'a> {
                     }
                     index
                 });
-                let operands = [left.operand_view(), right.operand_view()];
                 let key = (fingerprint(operands[0]), fingerprint(operands[1]));
                 index
                     .get(&key)
@@ -16091,12 +16082,10 @@ mod pointer_association_boundary_tests {
     fn shared_pointer_association_requires_exact_nonoverflow_source() {
         let _session = VerificationSession::enter();
         let ty = MachineIntegerType::Int32;
-        let x = OldMachineTerm::var(Variable(1081801));
-        let y = OldMachineTerm::var(Variable(1081802));
-        let z = OldMachineTerm::var(Variable(1081803));
-        let native = OldMachineTerm::add(x, y);
-        let left = KernelTerm::retained_machine_operand(ty, MachineOperandView::Old(&native));
-        let right = KernelTerm::retained_machine_operand(ty, MachineOperandView::Old(&z));
+        use crate::kernel::test_terms as t;
+        let [x, y, right] = [1081801, 1081802, 1081803].map(t::int32_variable);
+        let left = KernelTerm::machine_binary_shared(ty, MachineBinaryOp::Add, [x, y]);
+        let guard = StoredConditionTerm::signed_add_overflows(t::view(&left), t::view(&right));
         let sum = KernelTerm::machine_binary_shared(
             ty,
             MachineBinaryOp::Add,
@@ -16109,11 +16098,13 @@ mod pointer_association_boundary_tests {
             &AddressOffset::raw_add(scaled(left), scaled(right)),
             &scaled(sum),
         );
-        let guard = StoredConditionTerm::signed_add_overflows(&native, &z);
+        let exports = KernelTermExport::machine_export_count();
+        let collected =
+            TermRewrite::conditional_guards(&Proposition::condition_is(condition.clone(), true));
+        assert_eq!(collected, vec![guard.clone()]);
         let present = HashMap::from([(guard.clone(), false)]);
         let opposite = HashMap::from([(guard, true)]);
         let absent = HashMap::new();
-        let exports = KernelTermExport::machine_export_count();
         assert_eq!(
             TermRewrite::for_decided_guards(&HashMap::new(), &present)
                 .condition(&condition)
@@ -16138,8 +16129,8 @@ mod pointer_association_boundary_tests {
 fn checked_word_rewrite_preserves_the_memory_loadable_point_and_width_operand() {
     let _session = VerificationSession::enter();
     let format = MachineIntegerType::UInt64;
-    let leaf = |id| KernelTermImport::default().machine(format, &OldMachineTerm::var(Variable(id)));
-    let [a, b, c] = [991_935, 991_936, 991_937].map(leaf);
+    let [a, b, c] = [991_935, 991_936, 991_937]
+        .map(|id| crate::kernel::test_terms::machine_variable(format, Variable(id)));
     let sum = |x, y| KernelTerm::machine_binary_shared(format, MachineBinaryOp::Add, [x, y]);
     let bytes = StoredMachineTerm::from_value(sum(a.clone(), b.clone()).into()).unwrap();
     let memory = SymbolicMemory::new();

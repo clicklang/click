@@ -4703,12 +4703,11 @@ pub(in crate::kernel) fn with_read_over_write_operand<'a, T>(
     {
         return with_selected_read_over_write(&read, None, inspect);
     }
-    let word = operand.read_source()?;
-    let read = viewed_as_written_read(&word)?;
-    let name = match word.as_ref() {
-        OldMachineTerm::RetainedVariable(variable) => Some(*variable.variable()),
-        _ => None,
-    };
+    if !operand.has_read_source() {
+        return None;
+    }
+    let read = written_read_operand(operand)?;
+    let name = operand.variable().copied();
     with_selected_read_over_write(&read, name, inspect)
 }
 
@@ -6268,12 +6267,14 @@ pub(crate) fn written_read_operand(operand: MachineOperandView<'_>) -> Option<Wr
             return root.read_for_output();
         }
     }
-    operand.read_kind()?;
-    let word = operand.read_source()?;
-    if !matches!(word.as_ref(), OldMachineTerm::MemoryLoad(..)) {
+    let word = match operand {
+        MachineOperandView::Old(word) => word,
+        MachineOperandView::Shared(root) => root.retained_non_call_input()?,
+    };
+    let OldMachineTerm::MemoryLoad(..) = word else {
         return None;
-    }
-    WrittenMachineRead::from_word(word.into_owned()).ok()
+    };
+    WrittenMachineRead::from_word(word.clone()).ok()
 }
 
 /// Conservative read presence for transport planning: structural reads and

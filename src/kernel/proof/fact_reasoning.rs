@@ -2788,19 +2788,72 @@ mod tests {
                 [&right, &left],
             );
             let fact = Proposition::condition_is(condition.clone(), truth);
-            // TODO(M5-delete): needs root API `ScalarReadBridgeSide` for a
-            // root side (`equality_sides` returns written words).
-            let word = |root: &KernelTerm| {
-                StoredMachineTerm::from_root(root.clone())
-                    .unwrap()
-                    .old_form()
-                    .clone()
-            };
+            let exports = KernelTermExport::machine_export_count();
+            let selected = Word32BridgeSide::equality_sides(&fact)
+                .map(|(a, b)| (a.0.variable().copied(), b.0.variable().copied()));
             assert_eq!(
-                OldMachineTerm::equality_sides(&fact),
-                accepts.then(|| (word(&right), word(&left)))
+                selected,
+                accepts.then_some((Some(Variable(1005261)), Some(Variable(1005260))))
             );
+            assert!(
+                condition
+                    .root()
+                    .unwrap()
+                    .cached_predicate_operands()
+                    .is_none()
+            );
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
         }
+    }
+
+    #[test]
+    fn scalar_read_bridge_keeps_compound_endpoints_and_requires_a_read_edge() {
+        use super::*;
+        use crate::kernel::test_terms as t;
+
+        let _session = VerificationSession::enter();
+        let point = ExecutionState::new().program_point().for_exact_read();
+        let read = t::int32_read(point, Address::symbolic(Variable(1005262)));
+        let name = t::int32_variable(1005263);
+        let sum = KernelTerm::machine_binary_shared(
+            MachineIntegerType::Int32,
+            MachineBinaryOp::Add,
+            [name.clone(), t::int32_literal(1)],
+        );
+        let other = t::int32_variable(1005264);
+        let equal = |left, right, truth| {
+            Proposition::condition_is(
+                t::root_condition::written_comparison(
+                    MachineIntegerType::Int32,
+                    CompareRelation::Equal,
+                    [left, right],
+                ),
+                truth,
+            )
+        };
+        let premise = equal(&sum, &other, true);
+        let first = equal(&sum, &read, true);
+        let second = equal(&other, &read, true);
+        let facts = [first, second];
+        let unrelated = [equal(&sum, &name, true), equal(&other, &name, true)];
+        let negated = [facts[0].clone(), equal(&other, &read, false)];
+        let context = PureFactContext::new();
+        let exports = KernelTermExport::machine_export_count();
+        assert!(plan_load_variable_bridge(&premise, &facts, &context));
+        assert!(!plan_load_variable_bridge(&premise, &unrelated, &context));
+        assert!(!plan_load_variable_bridge(&premise, &negated, &context));
+        assert!(!load_variable_bridge(&premise, &facts, &context, |_| true));
+        for fact in std::iter::once(&premise)
+            .chain(&facts)
+            .chain(&unrelated)
+            .chain(&negated)
+        {
+            let Proposition::ConditionIs(field, _) = fact else {
+                unreachable!()
+            };
+            assert!(field.root().unwrap().cached_predicate_operands().is_none());
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]
@@ -3396,100 +3449,63 @@ mod tests {
     }
 }
 
-/// One side of an equality whose selected scalar reads can be related.
-///
-/// The bridging argument is identical for pointer-offset and int32
-/// equalities — only the shape of a side and of the equality differ — so one
-/// implementation serves both.
-trait ScalarReadBridgeSide: Clone + PartialEq + Sized {
-    /// The structural read this side represents, when it represents one.
-    fn scalar_read(&self) -> Option<WrittenMachineRead>;
-    /// The two sides of an equality of this shape.
-    fn equality_sides(proposition: &Proposition) -> Option<(Self, Self)>;
-    /// An equality of this shape over the two sides.
-    fn equality(left: Self, right: Self) -> Proposition;
+/// Both word and offset equalities lend their endpoints to the same search.
+/// Keep the checked operands alive for the entire search, including when
+/// comparing alternative names for a read at an unchanged origin.
+trait ScalarReadBridgeSide<'a>: Copy + PartialEq {
+    fn scalar_read(self) -> Option<WrittenMachineRead>;
+    fn equality_sides(proposition: &'a Proposition) -> Option<(Self, Self)>;
 }
 
-impl ScalarReadBridgeSide for AddressOffset {
-    fn scalar_read(&self) -> Option<WrittenMachineRead> {
+impl<'a> ScalarReadBridgeSide<'a> for &'a AddressOffset {
+    fn scalar_read(self) -> Option<WrittenMachineRead> {
         let OffsetView::Int32Scaled { index: value, .. } = self.view() else {
             return None;
         };
-        value.operand_view().read_source()?.scalar_read()
+        let operand = value.operand_view();
+        if !operand.has_read_source() {
+            return None;
+        }
+        crate::kernel::eval::written_read_operand(operand)
     }
 
-    fn equality_sides(proposition: &Proposition) -> Option<(Self, Self)> {
+    fn equality_sides(proposition: &'a Proposition) -> Option<(Self, Self)> {
         let Proposition::ConditionIs(condition, true) = proposition else {
             return None;
         };
-        let (left, right) = condition.true_pointer_offset_sides()?;
-        Some((left.clone(), right.clone()))
-    }
-
-    fn equality(left: Self, right: Self) -> Proposition {
-        Proposition::condition_is(
-            WrittenPointerEquality::Offset([&left, &right]).stored(),
-            true,
-        )
+        condition.true_pointer_offset_sides()
     }
 }
 
-impl ScalarReadBridgeSide for OldMachineTerm {
-    /// A side represents a load either with its load variable or with the
-    /// load term itself; both forms denote one atom, so both answer here.
-    fn scalar_read(&self) -> Option<WrittenMachineRead> {
-        crate::kernel::eval::viewed_as_written_read(self)
+#[derive(Clone, Copy)]
+struct Word32BridgeSide<'a>(MachineOperandView<'a>);
+
+impl PartialEq for Word32BridgeSide<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.same_predicate_operand(other.0)
+    }
+}
+
+impl<'a> ScalarReadBridgeSide<'a> for Word32BridgeSide<'a> {
+    fn scalar_read(self) -> Option<WrittenMachineRead> {
+        crate::kernel::eval::written_read_operand(self.0)
     }
 
-    fn equality_sides(proposition: &Proposition) -> Option<(Self, Self)> {
+    fn equality_sides(proposition: &'a Proposition) -> Option<(Self, Self)> {
         let Proposition::ConditionIs(condition, true) = proposition else {
             return None;
         };
-        let (
-            MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-            CompareRelation::Equal,
-            [left, right],
-        ) = condition.written_comparison_operands()?
-        else {
-            return None;
-        };
-        Some((left.clone(), right.clone()))
-    }
-
-    fn equality(left: Self, right: Self) -> Proposition {
-        Proposition::condition_is(
-            StoredConditionTerm::from_written_machine_comparison(
-                MachineIntegerType::Int32,
-                CompareRelation::Equal,
-                [
-                    crate::kernel::MachineOperandView::Old(&left),
-                    crate::kernel::MachineOperandView::Old(&right),
-                ],
-            ),
-            true,
-        )
+        let [left, right] = condition.word32_equality_operand_views()?;
+        Some((Self(left), Self(right)))
     }
 }
 
-/// Whether an equality premise follows from recorded equalities through
-/// selected read endpoints. The existing bounded closure visits each side once;
-/// it no longer needs to create a reserved name to recognize a read.
-fn bridged_by_load_variable_edges<S: ScalarReadBridgeSide>(
-    premise: &Proposition,
-    facts: &[Proposition],
+fn bridged_by_load_variable_edges<S: Copy + PartialEq>(
+    start: S,
+    goal: S,
+    edges: &[(S, S)],
     exceeds_budget: fn(usize) -> bool,
 ) -> bool {
-    if exceeds_budget(facts.len()) {
-        return false;
-    }
-    let Some((start, goal)) = S::equality_sides(premise) else {
-        return false;
-    };
-    let edges: Vec<(S, S)> = facts
-        .iter()
-        .filter_map(S::equality_sides)
-        .filter(|(left, right)| left.scalar_read().is_some() || right.scalar_read().is_some())
-        .collect();
     if edges.is_empty() {
         return false;
     }
@@ -3505,12 +3521,12 @@ fn bridged_by_load_variable_edges<S: ScalarReadBridgeSide>(
         if exceeds_budget(edges.len() + visited.len()) {
             return false;
         }
-        visited.push(current.clone());
-        for (left, right) in &edges {
+        visited.push(current);
+        for (left, right) in edges {
             if left == &current && !visited.contains(right) {
-                frontier.push(right.clone());
+                frontier.push(*right);
             } else if right == &current && !visited.contains(left) {
-                frontier.push(left.clone());
+                frontier.push(*left);
             }
         }
     }
@@ -3636,34 +3652,34 @@ impl<'a> OriginsUnchanged<'a> {
 }
 
 /// The forms of `side` that represent the same cell as one of `endpoints`.
-fn origin_renamings<S: ScalarReadBridgeSide>(
-    side: &S,
+fn origin_renamings<'a, S: ScalarReadBridgeSide<'a>>(
+    side: S,
     endpoints: &[S],
     origins: &mut OriginsUnchanged<'_>,
     exceeds_budget: fn(usize) -> bool,
 ) -> Vec<S> {
     let Some(variable) = side.scalar_read() else {
-        return vec![side.clone()];
+        return vec![side];
     };
-    let mut forms = vec![side.clone()];
-    for endpoint in endpoints {
+    let mut forms = vec![side];
+    for &endpoint in endpoints {
         if exceeds_budget(1) {
             break;
         }
         let candidate = endpoint.scalar_read().expect("filtered by the caller");
         if candidate != variable
             && origins.decide(&variable, &candidate)
-            && !forms.contains(endpoint)
+            && !forms.contains(&endpoint)
         {
-            forms.push(endpoint.clone());
+            forms.push(endpoint);
         }
     }
     forms
 }
 
-fn bridged_with_origins<S: ScalarReadBridgeSide>(
-    premise: &Proposition,
-    facts: &[Proposition],
+fn bridge_scalar_reads<'a, S: ScalarReadBridgeSide<'a>>(
+    premise: &'a Proposition,
+    facts: &'a [Proposition],
     assumptions: &PureFactContext,
     exceeds_budget: fn(usize) -> bool,
 ) -> bool {
@@ -3673,36 +3689,39 @@ fn bridged_with_origins<S: ScalarReadBridgeSide>(
     let Some((start, goal)) = S::equality_sides(premise) else {
         return false;
     };
+    let edges: Vec<_> = facts
+        .iter()
+        .filter_map(S::equality_sides)
+        .filter(|(left, right)| left.scalar_read().is_some() || right.scalar_read().is_some())
+        .collect();
+    if bridged_by_load_variable_edges(start, goal, &edges, exceeds_budget) {
+        return true;
+    }
+    if exceeds_budget(facts.len()) {
+        return false;
+    }
     let mut origins = OriginsUnchanged::new(assumptions);
-    // Two load variables for one unchanged cell need no fact edge at all:
-    // when the premise equates them directly, the origins-unchanged proof is
-    // the whole content.
     if let (Some(start_variable), Some(goal_variable)) = (start.scalar_read(), goal.scalar_read())
         && origins.decide(&start_variable, &goal_variable)
     {
         return true;
     }
-    // One implicit hop only: restate the premise's load-variable endpoints as
-    // fact endpoints naming the same cell, with `OriginsUnchanged` providing
-    // the contextual evidence, then ask the plain fact-edge closure.
-    let endpoints: Vec<S> = facts
+
+    let endpoints: Vec<_> = edges
         .iter()
-        .filter_map(S::equality_sides)
-        .flat_map(|(left, right)| [left, right])
+        .flat_map(|&(left, right)| [left, right])
         .filter(|side| side.scalar_read().is_some())
         .collect();
-    let start_forms = origin_renamings(&start, &endpoints, &mut origins, exceeds_budget);
-    let goal_forms = origin_renamings(&goal, &endpoints, &mut origins, exceeds_budget);
-    for start_form in &start_forms {
-        for goal_form in &goal_forms {
+    let start_forms = origin_renamings(start, &endpoints, &mut origins, exceeds_budget);
+    let goal_forms = origin_renamings(goal, &endpoints, &mut origins, exceeds_budget);
+    for &start_form in &start_forms {
+        for &goal_form in &goal_forms {
             if exceeds_budget(1) {
                 return false;
             }
-            if start_form == goal_form {
-                return true;
-            }
-            let candidate = S::equality(start_form.clone(), goal_form.clone());
-            if bridged_by_load_variable_edges::<S>(&candidate, facts, exceeds_budget) {
+            if start_form == goal_form
+                || bridged_by_load_variable_edges(start_form, goal_form, &edges, exceeds_budget)
+            {
                 return true;
             }
         }
@@ -3710,8 +3729,6 @@ fn bridged_with_origins<S: ScalarReadBridgeSide>(
     false
 }
 
-/// A planner probe charges edge visits and origin comparisons to the active
-/// search budget. Its answer has no checking authority.
 pub(in crate::kernel) fn plan_load_variable_bridge(
     premise: &Proposition,
     facts: &[Proposition],
@@ -3733,13 +3750,7 @@ fn load_variable_bridge(
 ) -> bool {
     match premise {
         Proposition::ConditionIs(condition, true) if condition.pointer_offset_sides().is_some() => {
-            bridged_by_load_variable_edges::<AddressOffset>(premise, facts, exceeds_budget)
-                || bridged_with_origins::<AddressOffset>(
-                    premise,
-                    facts,
-                    assumptions,
-                    exceeds_budget,
-                )
+            bridge_scalar_reads::<&AddressOffset>(premise, facts, assumptions, exceeds_budget)
         }
         Proposition::ConditionIs(condition, true)
             if matches!(
@@ -3751,13 +3762,7 @@ fn load_variable_bridge(
                 ))
             ) =>
         {
-            bridged_by_load_variable_edges::<OldMachineTerm>(premise, facts, exceeds_budget)
-                || bridged_with_origins::<OldMachineTerm>(
-                    premise,
-                    facts,
-                    assumptions,
-                    exceeds_budget,
-                )
+            bridge_scalar_reads::<Word32BridgeSide>(premise, facts, assumptions, exceeds_budget)
         }
         _ => false,
     }

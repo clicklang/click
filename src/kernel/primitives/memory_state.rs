@@ -8445,11 +8445,7 @@ impl SymbolicMemory {
                 index: value,
                 byte_width: scale,
             } => (
-                match value.operand_view().read_source() {
-                    Some(leaf) => assumptions
-                        .signed_interval_view(crate::kernel::MachineOperandView::Old(&leaf)),
-                    None => assumptions.signed_interval_view(value.operand_view()),
-                },
+                assumptions.signed_interval_view(value.operand_view()),
                 scale,
             ),
             // `values[x]` for an unsigned index scales its zero-extended
