@@ -258,6 +258,19 @@ pub(crate) fn word_call_with_mixed_argument(
     KernelTerm::written_word_call(format, outer.into(), [slot])
 }
 
+/// An opaque call with written argument slots, each retaining a machine producer.
+pub(crate) fn written_word_call(
+    format: MachineIntegerType,
+    name: impl Into<String>,
+    arguments: impl IntoIterator<Item = KernelTerm>,
+) -> KernelTerm {
+    let slots = arguments.into_iter().map(|root| {
+        let word = crate::kernel::StoredMachineTerm::from_root(root).expect("machine argument");
+        crate::kernel::WrittenWordSlot::from(word)
+    });
+    KernelTerm::written_word_call(format, name.into(), slots)
+}
+
 /// The typed opaque machine call `name(arguments)` at `format`
 /// (`KernelTermNode::MachineWordCall`). It is not the written word call an
 /// old `PureFunctionApplication` or `opaque_conversion` imports to: the two
