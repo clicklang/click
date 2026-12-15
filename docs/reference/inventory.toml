@@ -3072,6 +3072,10 @@ id = "library.rust.str::ends_with"
 path = "reference/library/index.md#rust-string-slice-methods"
 
 [[item]]
+id = "library.rust.str::strip_prefix"
+path = "reference/library/index.md#rust-string-slice-methods"
+
+[[item]]
 id = "library.rust.str::trim_ascii"
 path = "reference/library/index.md#rust-string-slice-methods"
 

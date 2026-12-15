@@ -753,9 +753,9 @@ impl Parser {
                     }
                 }
                 let pointee = self.expect_ident("type argument")?;
-                if rust_scalar_type(&pointee).is_none() {
+                if pointee != "str" && rust_scalar_type(&pointee).is_none() {
                     return Err(self.error(
-                        "a reference type argument is a shared reference to a scalar, `&u8`",
+                        "a reference type argument must be a shared scalar reference or `&str`",
                     ));
                 }
                 arguments.push(format!("&{pointee}"));
