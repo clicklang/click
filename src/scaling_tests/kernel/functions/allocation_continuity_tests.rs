@@ -3,6 +3,7 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
+use crate::kernel::test_terms as size_terms;
 
 /// An allocating call beside N live objects the caller keeps folded
 /// (`boxed(p_j)`, one heap block each) must not expand them: none can
@@ -30,7 +31,7 @@ fn allocating_call_does_not_expand_the_callers_kept_objects() {
     )]);
     let interface = boxed.contract_interface();
     let heap = |id: u64| Address::new(AddressBase::Heap(id), AddressOffset::constant(0));
-    let bytes = OldMachineTerm::constant(4);
+    let bytes = size_terms::int32_literal(4);
     let samples = [16, 64, 256]
         .into_iter()
         .map(|size| {
@@ -41,7 +42,7 @@ fn allocating_call_does_not_expand_the_callers_kept_objects() {
                 memory = memory
                     .with_heap_allocation_claim(
                         object.clone(),
-                        AllocationSize::int32(bytes.clone()),
+                        size_terms::int32_allocation_size(bytes.clone()),
                     )
                     .expect("a fresh live object");
                 kept = kept.unchecked_with_fact(ResourceFact::own_composite(
@@ -52,10 +53,7 @@ fn allocating_call_does_not_expand_the_callers_kept_objects() {
             let created = heap(932_000);
             let output = ResourceContext::new().unchecked_with_fact(ResourceFact::own_allocation(
                 created.clone(),
-                crate::kernel::StoredMachineTerm::from_written_word(
-                    crate::kernel::MachineIntegerType::Int32,
-                    bytes.clone(),
-                ),
+                size_terms::stored(bytes.clone()),
             ));
             let state = ExecutionState::new().with_memory(memory.clone());
             let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -123,13 +121,10 @@ fn consuming_call_does_not_expand_unrelated_folded_allocations() {
     let interface = function.contract_interface();
     let heap = |id| Address::new(AddressBase::Heap(id), AddressOffset::constant(0));
     let consumed = heap(933_000);
-    let bytes = OldMachineTerm::constant(4);
+    let bytes = size_terms::int32_literal(4);
     let input = ResourceContext::new().unchecked_with_fact(ResourceFact::own_allocation(
         consumed.clone(),
-        crate::kernel::StoredMachineTerm::from_written_word(
-            crate::kernel::MachineIntegerType::Int32,
-            bytes.clone(),
-        ),
+        size_terms::stored(bytes.clone()),
     ));
     let output = ResourceContext::new();
     let assumptions = PureFactContext::new();
@@ -146,7 +141,10 @@ fn consuming_call_does_not_expand_unrelated_folded_allocations() {
         for id in 0..=size {
             let object = heap(933_000 + id);
             memory = memory
-                .with_heap_allocation_claim(object.clone(), AllocationSize::int32(bytes.clone()))
+                .with_heap_allocation_claim(
+                    object.clone(),
+                    size_terms::int32_allocation_size(bytes.clone()),
+                )
                 .expect("a fresh live object");
             if id != 0 {
                 kept = kept.unchecked_with_fact(allocation(object));
@@ -195,14 +193,14 @@ fn consuming_call_does_not_expand_unrelated_folded_allocations() {
 fn allocation_size_graph_queries_scale_without_fact_index() {
     for size in [16u64, 64, 256, 512] {
         let _session = crate::kernel::VerificationSession::enter();
-        let var = |id| OldMachineTerm::var(Variable(id));
-        let offset = |value| OldMachineTerm::add(value, OldMachineTerm::constant(1));
+        let var = |id| size_terms::int32_variable(id);
+        let offset = |value| size_terms::int32_add(value, size_terms::int32_literal(1));
         let base = external_pointer(930_020);
         let input_size = offset(var(0));
         let mut context = PureFactContext::new();
         for index in 0..size {
             context = context.assume_condition_field(
-                StoredConditionTerm::int32_equal(var(index), var(index + 1)),
+                size_terms::conditions::int32_equal(var(index), var(index + 1)),
                 true,
             );
         }
@@ -214,9 +212,9 @@ fn allocation_size_graph_queries_scale_without_fact_index() {
                 assert_eq!(
                     allocation_continuity(
                         &base,
-                        &AllocationSize::int32(input_size.clone()),
+                        &size_terms::int32_allocation_size(input_size.clone()),
                         &base,
-                        &AllocationSize::int32(output_size),
+                        &size_terms::int32_allocation_size(output_size),
                         &context,
                     ),
                     AllocationContinuity::Same,
@@ -236,11 +234,15 @@ fn allocation_size_graph_queries_scale_without_fact_index() {
 fn uint64_allocation_size_graph_queries_scale_without_fact_index() {
     for size in [16u64, 64, 256, 512] {
         let _session = crate::kernel::VerificationSession::enter();
-        let var = |id| OldMachineTerm::var(Variable(id));
+        let var = |id| size_terms::uint64_var(Variable(id));
         let allocation_size = |value| {
-            AllocationSize::uint64(crate::kernel::StoredMachineTerm::from_written_word(
+            AllocationSize::uint64(size_terms::stored_at(
                 crate::kernel::MachineIntegerType::UInt64,
-                OldMachineTerm::uint64_add(value, OldMachineTerm::uint64_constant(1)),
+                size_terms::uint64_binary(
+                    crate::kernel::MachineBinaryOp::Add,
+                    value,
+                    size_terms::uint64_literal(1),
+                ),
             ))
         };
         let base = external_pointer(930_030);
@@ -248,7 +250,7 @@ fn uint64_allocation_size_graph_queries_scale_without_fact_index() {
         let mut context = PureFactContext::new();
         for index in 0..size {
             context = context.assume_condition_field(
-                StoredConditionTerm::uint64_equal(var(index), var(index + 1)),
+                size_terms::conditions::uint64_equal(var(index), var(index + 1)),
                 true,
             );
         }

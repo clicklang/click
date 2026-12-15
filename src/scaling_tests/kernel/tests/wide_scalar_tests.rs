@@ -13,9 +13,12 @@ fn wide_scalar_observation_work_scales_with_explicit_values() {
                 .map(|index| {
                     IntegerTerm::from_machine(
                         MachineIntegerType::UInt128,
-                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(
-                            149_000 + index,
-                        ))),
+                        crate::kernel::test_terms::view(
+                            &crate::kernel::test_terms::machine_variable(
+                                MachineIntegerType::UInt128,
+                                Variable(149_000 + index),
+                            ),
+                        ),
                     )
                     .unwrap()
                 })
@@ -34,22 +37,23 @@ fn wide_scalar_observation_work_scales_with_explicit_values() {
 }
 
 #[test]
-fn wide_scalar_root_validation_does_not_scan_legacy_operand_trees() {
+fn wide_scalar_root_validation_does_not_scan_operand_trees() {
     for size in [16, 64, 256, 1024] {
-        let mut term = OldMachineTerm::var(Variable(148_006));
+        let mut term = crate::kernel::test_terms::uint64_var(Variable(148_006));
         for _ in 0..size {
-            term = OldMachineTerm::written_binary(
+            term = crate::kernel::test_terms::binary(
                 MachineIntegerType::UInt64,
                 MachineBinaryOp::Add,
                 term,
-                OldMachineTerm::uint64_constant(1),
+                uint64_literal(1),
             );
         }
         let (accepted, work) = crate::instrumentation::measure_deterministic_work(|| {
-            MachineIntegerType::UInt128.accepts_wide_term(&term)
+            MachineIntegerType::UInt128.accepts_wide_operand(crate::kernel::test_terms::view(&term))
         });
         assert!(!accepted);
-        assert_eq!(work, 1);
+        // The typed query skips the one charge of the native adapter.
+        assert_eq!(work, 0);
     }
 }
 
@@ -117,7 +121,7 @@ fn selected_wide_read_value_bounds_unselected_call_history() {
         CallKeptRanges::new(ResourceContext::new(), Vec::new(), None),
         &selected,
     );
-    let bits = OldMachineTerm::uint64_constant(7);
+    let bits = uint64_literal(7);
     let mut previous = None;
     for count in [128, 256, 512] {
         let mut memory = SymbolicMemory::new().store(
@@ -132,9 +136,10 @@ fn selected_wide_read_value_bounds_unselected_call_history() {
                 Some(&kept),
             );
         }
-        let load = OldMachineTerm::read_named(
-            ProgramPoint::at(&(intern_memory(memory))),
-            Box::new(pointer.clone()),
+        let load = read_root(
+            MachineIntegerType::UInt64,
+            ProgramPoint::at(&intern_memory(memory)),
+            pointer.clone(),
             LoadKind::Bits64,
         );
         crate::kernel::memory_history::clear_canonical_form_caches();

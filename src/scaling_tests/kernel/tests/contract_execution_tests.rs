@@ -106,17 +106,20 @@ fn conditional_universal_certification_ignores_unrelated_facts() {
 
 #[test]
 fn reassociated_signed_add_domain_requires_each_guard_and_scales() {
-    let a = OldMachineTerm::var(Variable(960_170));
-    let b = OldMachineTerm::var(Variable(960_171));
-    let c = OldMachineTerm::var(Variable(960_172));
+    use crate::kernel::test_terms::{
+        conditions::signed_add_overflows, folded_add, int32_add, int32_literal, int32_var,
+    };
+    let a = int32_var(Variable(960_170));
+    let b = int32_var(Variable(960_171));
+    let c = int32_var(Variable(960_172));
     let goal = Proposition::condition_is(
-        StoredConditionTerm::signed_add_overflows(&a, &OldMachineTerm::add(b.clone(), c.clone())),
+        signed_add_overflows(a.clone(), int32_add(b.clone(), c.clone())),
         false,
     );
     let guards = [
-        StoredConditionTerm::signed_add_overflows(&a, &b),
-        StoredConditionTerm::signed_add_overflows(&OldMachineTerm::add(a.clone(), b.clone()), &c),
-        StoredConditionTerm::signed_add_overflows(&b, &c),
+        signed_add_overflows(a.clone(), b.clone()),
+        signed_add_overflows(int32_add(a.clone(), b.clone()), c.clone()),
+        signed_add_overflows(b, c),
     ];
     for missing in 0..3 {
         let mut facts = PureFactContext::new();
@@ -157,13 +160,10 @@ fn reassociated_signed_add_domain_requires_each_guard_and_scales() {
     );
     // The sequential total can be in range while the regrouped inner sum
     // overflows: MIN + MAX + 1 == 0 is not a license to evaluate MAX + 1.
-    let a = OldMachineTerm::constant(i32::MIN as u32);
-    let b = OldMachineTerm::constant(i32::MAX as u32);
-    let c = OldMachineTerm::constant(1);
-    let goal = Proposition::condition_is(
-        StoredConditionTerm::signed_add_overflows(&a, &OldMachineTerm::add(b, c)),
-        false,
-    );
+    let a = int32_literal(i32::MIN as u32);
+    let b = int32_literal(i32::MAX as u32);
+    let c = int32_literal(1);
+    let goal = Proposition::condition_is(signed_add_overflows(a, folded_add(b, c)), false);
     assert!(!crate::kernel::api::checked_int32_reassociated_add_domain(
         &PureFactContext::new(),
         &goal
@@ -278,7 +278,7 @@ fn automatic_scalar_ownership_work_is_independent_of_unrelated_storage() {
             .unwrap()
         });
         assert!(
-            matches!(&paths[0].outcome, StatementOutcome::Return { value, .. } if *value.native() == ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::uint32_constant(7))))
+            matches!(&paths[0].outcome, StatementOutcome::Return { value, .. } if *value.native() == crate::kernel::test_terms::uint32_value(crate::kernel::test_terms::uint32_literal(7)))
         );
         measurements.push(work);
     }
