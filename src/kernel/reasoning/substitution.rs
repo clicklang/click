@@ -4602,9 +4602,9 @@ fn collect_condition_view_bound_variables(
         }
         ConditionInput::PointerEquality(root) => collect_shared_bound_variables(root, variables),
         ConditionInput::FloatOperand(root) => collect_shared_bound_variables(root, variables),
-        ConditionInput::AlgebraicOperand(value) => value.for_each_machine_operand(|operand| {
-            collect_machine_bound_variables(operand, variables)
-        }),
+        ConditionInput::AlgebraicOperand(value) => {
+            value.for_each_machine_operand(|root| collect_shared_bound_variables(root, variables))
+        }
         ConditionInput::Argument(argument) => {
             collect_call_argument_bound_variables(argument, variables)
         }

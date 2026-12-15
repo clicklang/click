@@ -111,12 +111,12 @@ fn structural_type_lookup_and_algebraic_stand_in_do_not_scan_registered_types() 
         let (stand_in, work) = crate::instrumentation::measure_deterministic_work(|| {
             assert_eq!(TypeParameterName::of(&target), target_name);
             assert!(TypeParameterName::carries(&target));
-            AlgebraicTermNode::memory_load_carrier(&point, &pointer, &target)
+            AlgebraicTermNode::written_memory_read(&point, &pointer, &target)
         });
-        assert!(matches!(
-            stand_in,
-            OldMachineTerm::MemoryLoad(_, _, LoadKind::Algebraic(name)) if name == target_name
-        ));
+        assert_eq!(
+            stand_in.written_read_parts().2,
+            LoadKind::Algebraic(target_name)
+        );
         counts.push(work);
     }
     assert!(

@@ -5118,16 +5118,29 @@ impl AlgebraicTermNode {
 
     /// The written algebraic read as a native term for load comparisons and
     /// walkers that still consume one.
+    /// Machine visitors need the cell, read point and algebraic decoding.
+    /// The carrier width never changes the load kind or the access width.
     pub(crate) fn memory_load_carrier(
         point: &ProgramPoint,
         pointer: &Address,
         algebraic_type: &AlgebraicType,
-    ) -> OldMachineTerm {
-        Self::written_memory_read(point, pointer, algebraic_type).into_word()
+    ) -> KernelTerm {
+        KernelTerm::from_owned_machine_read(
+            MachineIntegerType::Int32,
+            Self::written_memory_read(point, pointer, algebraic_type),
+        )
     }
 
     /// Decode a rewritten descriptor at the same algebraic type. Reads of
     /// the same bytes through an integer or different algebraic type refuse.
+    /// Visit the guard of an algebraic choice through the same scalar
+    /// conditional for a stored value and a typed algebraic root.
+    pub(in crate::kernel) fn guard_carrier(guard: KernelTerm) -> KernelTerm {
+        let format = MachineIntegerType::Int32;
+        let zero = KernelTerm::written_machine_literal(format, 0);
+        KernelTerm::machine_if_shared(format, [guard, zero.clone(), zero])
+    }
+
     pub(crate) fn from_written_memory_read(
         read: &WrittenMachineRead,
         algebraic_type: &AlgebraicType,
@@ -5434,7 +5447,7 @@ enum OperandNode<'a> {
 impl AlgebraicTerm {
     /// Visit scalar payload roots without expanding datatype schemas or copying
     /// terms. Callers decide how far to traverse each scalar expression.
-    pub(crate) fn for_each_machine_operand(&self, visit: impl FnMut(MachineOperandView<'_>)) {
+    pub(crate) fn for_each_machine_operand(&self, visit: impl FnMut(&KernelTerm)) {
         Self::visit_machine_operands(vec![OperandNode::Algebraic(self)], visit);
     }
 
@@ -5442,13 +5455,13 @@ impl AlgebraicTerm {
     /// a pure application reads its arguments.
     pub(crate) fn for_each_argument_machine_operand(
         argument: &PureFunctionArgument,
-        mut visit: impl FnMut(MachineOperandView<'_>),
+        mut visit: impl FnMut(&KernelTerm),
     ) {
         let start = match argument {
             PureFunctionArgument::Value(v) | PureFunctionArgument::ArrayRef { pointer: v, .. } => {
                 OperandNode::Value(v)
             }
-            PureFunctionArgument::SharedMachine(v) => return visit(v.operand_view()),
+            PureFunctionArgument::SharedMachine(v) => return visit(&v.producer_root()),
             PureFunctionArgument::Algebraic(v) => OperandNode::Algebraic(v),
             PureFunctionArgument::Integer(_) => return,
         };
@@ -5457,7 +5470,7 @@ impl AlgebraicTerm {
 
     fn visit_machine_operands<'a>(
         mut pending: Vec<OperandNode<'a>>,
-        mut visit: impl FnMut(MachineOperandView<'_>),
+        mut visit: impl FnMut(&KernelTerm),
     ) {
         use OperandNode as Node;
         while let Some(node) = pending.pop() {
@@ -5496,7 +5509,7 @@ impl AlgebraicTerm {
                                     Node::Value(v)
                                 }
                                 PureFunctionArgument::SharedMachine(v) => {
-                                    visit(v.operand_view());
+                                    visit(&v.producer_root());
                                     continue;
                                 }
                                 PureFunctionArgument::Algebraic(v) => Node::Algebraic(v),
@@ -5508,12 +5521,10 @@ impl AlgebraicTerm {
                         point: memory,
                         pointer,
                     } => {
-                        visit(MachineOperandView::Old(
-                            &AlgebraicTermNode::memory_load_carrier(
-                                memory,
-                                pointer,
-                                &term.algebraic_type,
-                            ),
+                        visit(&AlgebraicTermNode::memory_load_carrier(
+                            memory,
+                            pointer,
+                            &term.algebraic_type,
                         ));
                     }
                     AlgebraicTermNode::If {
@@ -5521,14 +5532,9 @@ impl AlgebraicTerm {
                         then_term,
                         else_term,
                     } => {
-                        // The condition's terms are visited as the scalar
-                        // conditional that carries them, so a caller walks
-                        // them as it walks any condition.
-                        visit(MachineOperandView::Old(&OldMachineTerm::If {
-                            condition: condition.clone(),
-                            then_term: Box::new(OldMachineTerm::constant(0)),
-                            else_term: Box::new(OldMachineTerm::constant(0)),
-                        }));
+                        visit(&AlgebraicTermNode::guard_carrier(
+                            condition.kernel_operand(),
+                        ));
                         pending.push(Node::Algebraic(then_term));
                         pending.push(Node::Algebraic(else_term));
                     }
@@ -5537,10 +5543,10 @@ impl AlgebraicTerm {
                     ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
                     ProgramValue::Parameter(term) => pending.push(Node::Algebraic(term)),
                     ProgramValue::Void => {}
-                    ProgramValue::Bool(v) => visit(v.operand_view()),
+                    ProgramValue::Bool(v) => visit(v.operand_root()),
                     ProgramValue::Pointer(v) => pending.push(Node::Offset(&v.address().offset)),
-                    ProgramValue::Float32(v) => visit(MachineOperandView::Old(v.old_form())),
-                    ProgramValue::Float64(v) => visit(MachineOperandView::Old(v.old_form())),
+                    ProgramValue::Float32(v) => visit(v.root()),
+                    ProgramValue::Float64(v) => visit(v.root()),
                     value @ (ProgramValue::Int8(_)
                     | ProgramValue::UInt8(_)
                     | ProgramValue::Int16(_)
@@ -5551,9 +5557,8 @@ impl AlgebraicTerm {
                     | ProgramValue::UInt64(_)
                     | ProgramValue::Int128(_)
                     | ProgramValue::UInt128(_)) => {
-                        let (_, word) = value
-                            .written_integer_operand()
-                            .expect("retained integer word");
+                        let (_, word) =
+                            value.written_integer_root().expect("retained integer word");
                         visit(word);
                     }
                 },
@@ -5565,7 +5570,7 @@ impl AlgebraicTerm {
                     }
                     OffsetView::Int32Scaled { .. } | OffsetView::Int64Scaled { .. } => {
                         for value in offset.scaled_operands() {
-                            visit(value.operand_view());
+                            visit(&value.producer_root());
                         }
                     }
                 },

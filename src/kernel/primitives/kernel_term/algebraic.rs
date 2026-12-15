@@ -592,15 +592,21 @@ impl KernelTerm {
 }
 
 impl KernelTerm {
+    // TODO(M5-delete): remove this view adapter when the float conversion
+    // index accepts an operand root directly.
+    pub(crate) fn for_each_algebraic_machine_operand(
+        &self,
+        mut visit: impl FnMut(MachineOperandView<'_>),
+    ) {
+        self.for_each_algebraic_operand_root(|root| visit(MachineOperandView::Shared(root)));
+    }
+
     /// [`AlgebraicTerm::for_each_machine_operand`] of this algebraic root,
     /// read from its kernel nodes without building the native term: each
     /// scalar payload root is visited as its own operand, a pointer field by
     /// the index roots of its address offset, and an algebraic conditional's
     /// guard by the machine conditional that carries it.
-    pub(crate) fn for_each_algebraic_machine_operand(
-        &self,
-        mut visit: impl FnMut(MachineOperandView<'_>),
-    ) {
+    pub(crate) fn for_each_algebraic_operand_root(&self, mut visit: impl FnMut(&KernelTerm)) {
         let mut pending = vec![self];
         let mut seen = std::collections::HashSet::new();
         while let Some(root) = pending.pop() {
@@ -636,34 +642,25 @@ impl KernelTerm {
                     {
                         match shared {
                             Some(value) => {
-                                visit(value.operand_view());
+                                visit(&value.producer_root());
                             }
                             None => pending.push(argument),
                         }
                     }
                 }
                 (KernelType::Algebraic(_), KernelTermNode::If { arguments }) => {
-                    let zero = KernelTerm::written_machine_literal(MachineIntegerType::Int32, 0);
-                    let carrier = KernelTerm::machine_if_shared(
-                        MachineIntegerType::Int32,
-                        [arguments[0].clone(), zero.clone(), zero],
-                    );
-                    visit(MachineOperandView::Shared(&carrier));
+                    visit(&AlgebraicTermNode::guard_carrier(arguments[0].clone()));
                     pending.push(&arguments[2]);
                     pending.push(&arguments[1]);
                 }
                 (KernelType::Algebraic(ty), KernelTermNode::AlgebraicRead(read)) => {
-                    // TODO(M5): a visitor reads an algebraic load through its
-                    // written load word; give it the read root once every
-                    // visitor reads a load root.
-                    let _carrier = crate::omt_census::enter("algebraic_read_carrier");
                     let (point, address) = read.parts();
                     let carrier = AlgebraicTermNode::memory_load_carrier(
                         point,
                         address.written().expect("retained read address"),
                         ty,
                     );
-                    visit(MachineOperandView::Old(&carrier));
+                    visit(&carrier);
                 }
                 (_, KernelTermNode::ProgramParameter { operand }) => pending.push(operand),
                 (KernelType::ArrayRef(_), KernelTermNode::ArrayReference { pointer, .. }) => {
@@ -675,7 +672,7 @@ impl KernelTerm {
                     if let Some(pointer) = root.pointer_payload() {
                         pointer.node().address.offset().visit_root_while(|node| {
                             if let Some(index) = node.index() {
-                                visit(MachineOperandView::Shared(index));
+                                visit(index);
                             }
                             true
                         });
@@ -686,10 +683,10 @@ impl KernelTerm {
                 // value's operand is.
                 (KernelType::Bool, _) => {
                     let word = KernelTerm::boolean_cast(MachineIntegerType::UInt8, root.clone());
-                    visit(MachineOperandView::Shared(&word));
+                    visit(&word);
                 }
                 (KernelType::Program(_), _) => {
-                    visit(MachineOperandView::Shared(root));
+                    visit(root);
                 }
                 _ => {}
             }
@@ -731,24 +728,12 @@ mod algebraic_root_walk_tests {
         term
     }
 
-    fn written(view: MachineOperandView<'_>) -> String {
-        match view {
-            MachineOperandView::Old(term) => format!("{term:?}"),
-            MachineOperandView::Shared(root) => {
-                format!(
-                    "{:?}",
-                    KernelTermExport::condition_machine_operand(root).ok()
-                )
-            }
-        }
-    }
-
-    fn visited(walk: impl FnOnce(&mut dyn FnMut(MachineOperandView<'_>))) -> BTreeSet<String> {
-        let mut views = BTreeSet::new();
-        walk(&mut |view| {
-            views.insert(written(view));
+    fn visited(walk: impl FnOnce(&mut dyn FnMut(&KernelTerm))) -> BTreeSet<u64> {
+        let mut ids = BTreeSet::new();
+        walk(&mut |root| {
+            ids.insert(root.id());
         });
-        views
+        ids
     }
 
     fn root_variables(root: &KernelTerm) -> BTreeSet<Variable> {
@@ -760,14 +745,55 @@ mod algebraic_root_walk_tests {
         variables
     }
 
-    /// An imported algebraic root and a stored algebraic argument (whose
-    /// node kind is a descriptor, not a constructor) are walked from their
-    /// roots to the operands and variables of the native term.
     #[test]
-    fn algebraic_roots_and_stored_arguments_walk_as_their_native_terms() {
+    fn algebraic_read_visitors_keep_the_cell_and_its_selected_decoding() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let point = ProgramPoint::of_memory(&SymbolicMemory::new()).for_exact_read();
+        let address = Address::symbolic(Variable(997_606));
+        let ty = AlgebraicType::parameter("algebraic_walk::Item".into());
+        let kind = LoadKind::of_algebraic(&ty);
+        let value = AlgebraicTerm {
+            algebraic_type: ty,
+            node: AlgebraicTermNode::MemoryLoad {
+                point: point.clone(),
+                pointer: Box::new(address.clone()),
+            },
+        };
+        let imported = KernelTermImport::for_exact_field_inputs().algebraic(&value);
+        let exports = KernelTermExport::machine_export_count();
+        let mut count = 0;
+        let mut check = |root: &KernelTerm| {
+            assert_eq!(
+                MachineOperandView::Shared(root).written_read_parts(),
+                Some((&point, &address, kind))
+            );
+            count += 1;
+        };
+        value.for_each_machine_operand(&mut check);
+        imported.for_each_algebraic_operand_root(&mut check);
+        assert_eq!(count, 2);
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
+    fn algebraic_roots_and_stored_arguments_expose_fields_and_offset_indices() {
         let _session = crate::kernel::VerificationSession::enter();
         let native = constructor();
-        let expected = visited(|visit| native.for_each_machine_operand(visit));
+        let expected = BTreeSet::from([
+            crate::kernel::test_terms::int32_variable(997_600).id(),
+            KernelTerm::boolean_cast(
+                MachineIntegerType::UInt8,
+                KernelTerm::variable(KernelType::Bool, Variable(997_601)),
+            )
+            .id(),
+            crate::kernel::test_terms::int32_variable(997_603).id(),
+        ]);
+        let exports = KernelTermExport::machine_export_count();
+        assert_eq!(
+            visited(|visit| native.for_each_machine_operand(visit)),
+            expected
+        );
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
         let mut expected_variables = BTreeSet::new();
         crate::kernel::reasoning::variable_collection::collect_term_bitvector_variables(
             &Term::Algebraic(native.clone().into()),
@@ -784,10 +810,12 @@ mod algebraic_root_walk_tests {
             KernelTermNode::NativeDescriptor(_)
         ));
         for root in [&imported, &descriptor] {
+            let exports = KernelTermExport::machine_export_count();
             assert_eq!(
-                visited(|visit| root.for_each_algebraic_machine_operand(visit)),
+                visited(|visit| root.for_each_algebraic_operand_root(visit)),
                 expected
             );
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
             assert_eq!(root_variables(root), expected_variables);
         }
     }

@@ -1073,8 +1073,9 @@ fn collect_term_reads(term: &Term, reads: &mut Vec<ResourceRead>) {
             collect_shared_offset_reads(offset.root(), reads);
         }
         Term::Algebraic(term) => {
-            term.old_form()
-                .for_each_machine_operand(|term| collect_operand_reads(term, reads));
+            term.old_form().for_each_machine_operand(|root| {
+                collect_operand_reads(crate::kernel::MachineOperandView::Shared(root), reads)
+            });
         }
         Term::ProgramValue(value) => collect_value_reads(value.old_form(), reads),
         _ => {}
@@ -1188,7 +1189,9 @@ fn collect_condition_operand_reads(
             }
         } else if let Some(sides) = leaf.algebraic_equality_operands() {
             for side in sides {
-                side.for_each_algebraic_machine_operand(|term| collect_operand_reads(term, reads));
+                side.for_each_algebraic_operand_root(|root| {
+                    collect_operand_reads(crate::kernel::MachineOperandView::Shared(root), reads)
+                });
             }
         } else if let Some(predicate) = leaf.float_predicate() {
             for operand in predicate.operands() {
@@ -1275,8 +1278,14 @@ fn collect_operand_reads(
             }
             crate::instrumentation::record_deterministic_work(1);
         }
-        if view.has_read_source() {
-            collect_scalar_read(view, reads);
+        if let V::Shared(node) = view
+            && let Some(parts) = node.float_read_parts()
+        {
+            push_scalar_read(crate::kernel::eval::read_observation_at(parts), reads);
+        } else if view.has_read_source() {
+            if let Some(read) = crate::kernel::eval::scalar_read_observation(view) {
+                push_scalar_read(read, reads);
+            }
         } else if let Some((condition, arms)) = view.conditional_view() {
             collect_condition_operand_reads(condition, reads);
             pending.extend(arms.into_iter().rev());
@@ -1430,7 +1439,9 @@ fn collect_argument_reads(argument: &PureFunctionArgument, reads: &mut Vec<Resou
         }
         PureFunctionArgument::Integer(term) => collect_integer_reads(term, reads),
         PureFunctionArgument::Algebraic(term) => {
-            term.for_each_machine_operand(|term| collect_operand_reads(term, reads));
+            term.for_each_machine_operand(|root| {
+                collect_operand_reads(crate::kernel::MachineOperandView::Shared(root), reads)
+            });
         }
         PureFunctionArgument::Value(value) => collect_value_reads(value, reads),
         PureFunctionArgument::SharedMachine(value) => {
@@ -1440,21 +1451,22 @@ fn collect_argument_reads(argument: &PureFunctionArgument, reads: &mut Vec<Resou
 }
 
 /// The cell a read leaf observes, at the point it reads.
-fn collect_scalar_read(leaf: crate::kernel::MachineOperandView<'_>, reads: &mut Vec<ResourceRead>) {
-    if let Some(read) = crate::kernel::eval::scalar_read_observation(leaf) {
-        let at = read.origin.unwrap_or(read.point);
-        let point = at
-            .point_for_read(&read.pointer, read.kind)
-            .unwrap_or_else(|| at.for_exact_read());
-        push_read(
-            reads,
-            OwnedResource::Cell {
-                pointer: read.pointer,
-                bytes: read.bytes.into(),
-            },
-            point,
-        );
-    }
+fn push_scalar_read(
+    read: crate::kernel::eval::ScalarReadObservation,
+    reads: &mut Vec<ResourceRead>,
+) {
+    let at = read.origin.unwrap_or(read.point);
+    let point = at
+        .point_for_read(&read.pointer, read.kind)
+        .unwrap_or_else(|| at.for_exact_read());
+    push_read(
+        reads,
+        OwnedResource::Cell {
+            pointer: read.pointer,
+            bytes: read.bytes.into(),
+        },
+        point,
+    );
 }
 
 #[cfg(test)]
