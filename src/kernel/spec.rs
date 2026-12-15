@@ -1324,12 +1324,6 @@ struct SpecUniversalBinder {
     integer: bool,
 }
 
-/// A machine binder's range is its format's: an 8- or 16-bit binder is a
-/// value of its own format, so no fact states it.
-fn machine_quantifier_range_facts(_sort: &Sort, _variable: Variable) -> ExecutionFacts {
-    ExecutionFacts::default()
-}
-
 fn wrap_spec_universal_path(
     path: SpecPropositionPath,
     binder: &SpecUniversalBinder,
@@ -1820,17 +1814,10 @@ fn lower_spec_proposition_at_state_with_algebraic_bindings_one_in(
                 SpecProposition::ForAllMachineInteger { integer_type, .. } => *integer_type,
                 _ => MachineIntegerType::Int32,
             };
-            let range_facts =
-                machine_quantifier_range_facts(&Sort::machine_integer(integer_type), *variable);
-            let mut quantified_assumptions = assumptions.clone();
-            for fact in &range_facts {
-                quantified_assumptions =
-                    quantified_assumptions.assume_proposition(fact.proposition().clone());
-            }
             Ok(lower_spec_proposition_at_state_with_algebraic_bindings_in(
                 scope,
                 body,
-                &quantified_assumptions,
+                assumptions,
                 budget,
             )?
             .into_iter()
@@ -1961,24 +1948,12 @@ fn lower_spec_proposition_at_state_with_algebraic_bindings_one_in(
                 SpecProposition::ExistsMachineInteger { integer_type, .. } => *integer_type,
                 _ => MachineIntegerType::Int32,
             };
-            let range_facts =
-                machine_quantifier_range_facts(&Sort::machine_integer(integer_type), *variable);
-            let mut quantified_assumptions = assumptions.clone();
-            for fact in &range_facts {
-                quantified_assumptions =
-                    quantified_assumptions.assume_proposition(fact.proposition().clone());
-            }
-            let mut paths = lower_spec_proposition_at_state_with_algebraic_bindings_in(
+            let paths = lower_spec_proposition_at_state_with_algebraic_bindings_in(
                 scope,
                 body,
-                &quantified_assumptions,
+                assumptions,
                 budget,
             )?;
-            for path in &mut paths {
-                let mut facts = range_facts.clone();
-                facts.append(&mut path.facts);
-                path.facts = facts;
-            }
             Ok(vec![
                 existential::ScopedExistential::new(
                     name.clone(),

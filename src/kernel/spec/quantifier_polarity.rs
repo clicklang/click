@@ -130,7 +130,6 @@ pub(super) fn lower_prefix(
     let mut body = proposition;
     let mut negative = false;
     let mut binders = Vec::new();
-    let mut quantified_assumptions = assumptions.clone();
     loop {
         if let SpecProposition::Not(inner) = body {
             negative = !negative;
@@ -141,20 +140,18 @@ pub(super) fn lower_prefix(
             break;
         };
         binder.universal ^= negative;
-        for fact in machine_quantifier_range_facts(&binder.data.sort, binder.data.variable) {
-            quantified_assumptions =
-                quantified_assumptions.assume_proposition(fact.proposition().clone());
-        }
         binders.push(binder);
         body = inner;
     }
     if binders.is_empty() {
         return Ok(None);
     }
+    // Machine binders carry their range in their format, so the body
+    // uses the incoming assumptions unchanged.
     let mut paths = lower_spec_proposition_at_state_with_algebraic_bindings_in(
         scope,
         body,
-        &quantified_assumptions,
+        assumptions,
         budget,
     )?;
     if negative {
@@ -175,12 +172,6 @@ pub(super) fn lower_prefix(
                 })
                 .collect::<ExecutionResult<_>>()?;
         } else {
-            let range_facts = machine_quantifier_range_facts(&data.sort, data.variable);
-            for path in &mut paths {
-                let mut facts = range_facts.clone();
-                facts.append(&mut path.facts);
-                path.facts = facts;
-            }
             paths = vec![
                 existential::ScopedExistential::new(data.name, data.variable, data.sort, paths)
                     .into_checked_path()?,
