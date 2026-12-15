@@ -91,16 +91,20 @@ impl PartialOrd for Theorem {
 }
 
 impl PropositionDerivation {
+    fn atomic_evidence(&self) -> Option<&AtomicPropositionDerivationEvidence> {
+        match &self.rule {
+            PropositionDerivationRule::ContextualAtomic { evidence, .. } => Some(evidence),
+            _ => None,
+        }
+    }
+
     /// Whether this equality retained exact constants and singleton bounds.
     /// Surface transcription uses only the retained context premises to emit
     /// an ordinary explicit arithmetic proof.
     pub fn is_int32_pinned_constant_equality(&self) -> bool {
         matches!(
-            &self.rule,
-            PropositionDerivationRule::ContextualAtomic {
-                evidence: AtomicPropositionDerivationEvidence::Int32PinnedConstantEquality(_),
-                ..
-            }
+            self.atomic_evidence(),
+            Some(AtomicPropositionDerivationEvidence::Int32PinnedConstantEquality(_))
         )
     }
 
@@ -112,8 +116,7 @@ impl PropositionDerivation {
     /// the compatibility-era opaque success marker.
     pub fn has_typed_atomic_evidence(&self) -> bool {
         matches!(
-            &self.rule,
-            PropositionDerivationRule::ContextualAtomic { evidence, .. }
+            self.atomic_evidence(), Some(evidence)
                 if !matches!(evidence, AtomicPropositionDerivationEvidence::Legacy)
         )
     }
@@ -131,11 +134,8 @@ impl PropositionDerivation {
     /// decision. `None` means this derivation used another rule; an empty
     /// path is never recorded.
     pub fn signed_order_path(&self) -> Option<&[OrderDerivationStep]> {
-        match &self.rule {
-            PropositionDerivationRule::ContextualAtomic {
-                evidence: AtomicPropositionDerivationEvidence::SignedOrderPath(path),
-                ..
-            } => Some(path),
+        match self.atomic_evidence()? {
+            AtomicPropositionDerivationEvidence::SignedOrderPath(path) => Some(path),
             _ => None,
         }
     }
@@ -143,11 +143,10 @@ impl PropositionDerivation {
     /// Return the format and the exact ordered edges selected by an atomic
     /// 64-bit or `uint32` order decision.
     pub fn wide_order_path(&self) -> Option<(MachineIntegerType, &[OrderDerivationStep])> {
-        match &self.rule {
-            PropositionDerivationRule::ContextualAtomic {
-                evidence: AtomicPropositionDerivationEvidence::WideOrderPath { format, path },
-                ..
-            } => Some((*format, path)),
+        match self.atomic_evidence()? {
+            AtomicPropositionDerivationEvidence::WideOrderPath { format, path } => {
+                Some((*format, path))
+            }
             _ => None,
         }
     }
@@ -155,11 +154,8 @@ impl PropositionDerivation {
     /// Return the exact oriented ground-int32 equality edges selected by an
     /// atomic equality decision.
     pub fn bitvector_equality_path(&self) -> Option<&[BitvectorEqualityDerivationStep]> {
-        match &self.rule {
-            PropositionDerivationRule::ContextualAtomic {
-                evidence: AtomicPropositionDerivationEvidence::BitvectorEqualityPath(path),
-                ..
-            } => Some(path),
+        match self.atomic_evidence()? {
+            AtomicPropositionDerivationEvidence::BitvectorEqualityPath(path) => Some(path),
             _ => None,
         }
     }
@@ -167,10 +163,8 @@ impl PropositionDerivation {
     /// Return the exact equality paths used to establish that two registered
     /// load variables address one cell in one memory version.
     pub fn load_address_congruence_paths(&self) -> Option<Vec<&[BitvectorEqualityDerivationStep]>> {
-        let PropositionDerivationRule::ContextualAtomic {
-            evidence: AtomicPropositionDerivationEvidence::LoadAddressCongruence(evidence),
-            ..
-        } = &self.rule
+        let AtomicPropositionDerivationEvidence::LoadAddressCongruence(evidence) =
+            self.atomic_evidence()?
         else {
             return None;
         };
@@ -182,11 +176,8 @@ impl PropositionDerivation {
     pub fn forall_int32_instantiation(
         &self,
     ) -> Option<(&Proposition, &OldMachineTerm, &[Proposition])> {
-        match &self.rule {
-            PropositionDerivationRule::ContextualAtomic {
-                evidence: AtomicPropositionDerivationEvidence::ForallInt32Instantiation(evidence),
-                ..
-            } => Some((
+        match self.atomic_evidence()? {
+            AtomicPropositionDerivationEvidence::ForallInt32Instantiation(evidence) => Some((
                 &evidence.quantified,
                 evidence.argument.old_form(),
                 &evidence.guard_premises,
@@ -198,11 +189,8 @@ impl PropositionDerivation {
     /// Return the exact facts an atomic pointer-word equality decision
     /// retained.
     pub fn pointer_word_premises(&self) -> Option<&[Proposition]> {
-        match &self.rule {
-            PropositionDerivationRule::ContextualAtomic {
-                evidence: AtomicPropositionDerivationEvidence::PointerWord(evidence),
-                ..
-            } => Some(&evidence.premises),
+        match self.atomic_evidence()? {
+            AtomicPropositionDerivationEvidence::PointerWord(evidence) => Some(&evidence.premises),
             _ => None,
         }
     }
@@ -210,11 +198,10 @@ impl PropositionDerivation {
     /// Return the base-alignment premise an atomic pointer-alignment
     /// decision retained; the inner `None` marks an intrinsic heap base.
     pub fn pointer_alignment_premise(&self) -> Option<Option<&Proposition>> {
-        match &self.rule {
-            PropositionDerivationRule::ContextualAtomic {
-                evidence: AtomicPropositionDerivationEvidence::PointerAlignment(evidence),
-                ..
-            } => Some(evidence.premise.as_ref()),
+        match self.atomic_evidence()? {
+            AtomicPropositionDerivationEvidence::PointerAlignment(evidence) => {
+                Some(evidence.premise.as_ref())
+            }
             _ => None,
         }
     }
@@ -222,11 +209,8 @@ impl PropositionDerivation {
     /// Return the exact strict-order premise selected when the atomic prover
     /// used the int32 increment-upper-bound rule.
     pub fn int32_increment_upper_bound_step(&self) -> Option<&SignedOrderDerivationStep> {
-        match &self.rule {
-            PropositionDerivationRule::ContextualAtomic {
-                evidence: AtomicPropositionDerivationEvidence::Int32IncrementUpperBound(step),
-                ..
-            } => Some(step),
+        match self.atomic_evidence()? {
+            AtomicPropositionDerivationEvidence::Int32IncrementUpperBound(step) => Some(step),
             _ => None,
         }
     }
@@ -234,12 +218,10 @@ impl PropositionDerivation {
     /// Return the exact non-strict constant upper bound selected when the
     /// atomic prover established a larger constant bound on an increment.
     pub fn int32_increment_constant_upper_bound_step(&self) -> Option<&SignedOrderDerivationStep> {
-        match &self.rule {
-            PropositionDerivationRule::ContextualAtomic {
-                evidence:
-                    AtomicPropositionDerivationEvidence::Int32IncrementConstantUpperBound(step),
-                ..
-            } => Some(step),
+        match self.atomic_evidence()? {
+            AtomicPropositionDerivationEvidence::Int32IncrementConstantUpperBound(step) => {
+                Some(step)
+            }
             _ => None,
         }
     }
@@ -247,11 +229,10 @@ impl PropositionDerivation {
     /// Return the exact strict upper-bound premise selected when the atomic
     /// prover established that an int32 increment is strictly increasing.
     pub fn int32_increment_strictly_increases_step(&self) -> Option<&SignedOrderDerivationStep> {
-        match &self.rule {
-            PropositionDerivationRule::ContextualAtomic {
-                evidence: AtomicPropositionDerivationEvidence::Int32IncrementStrictlyIncreases(step),
-                ..
-            } => Some(step),
+        match self.atomic_evidence()? {
+            AtomicPropositionDerivationEvidence::Int32IncrementStrictlyIncreases(step) => {
+                Some(step)
+            }
             _ => None,
         }
     }
@@ -259,33 +240,26 @@ impl PropositionDerivation {
     /// Return the exact `value < INT32_MAX` premise selected when the atomic
     /// prover established that `value + 1` is defined.
     pub fn int32_increment_below_max_is_defined_premise(&self) -> Option<&Proposition> {
-        match &self.rule {
-            PropositionDerivationRule::ContextualAtomic {
-                evidence: AtomicPropositionDerivationEvidence::Int32IncrementBelowMaxIsDefined(step),
-                ..
-            } => Some(step),
+        match self.atomic_evidence()? {
+            AtomicPropositionDerivationEvidence::Int32IncrementBelowMaxIsDefined(step) => {
+                Some(step)
+            }
             _ => None,
         }
     }
 
     /// Return the exact maximum bound selected for `defined(1 + value)`.
     pub fn int32_one_plus_below_max_is_defined_premise(&self) -> Option<&Proposition> {
-        match &self.rule {
-            PropositionDerivationRule::ContextualAtomic {
-                evidence: AtomicPropositionDerivationEvidence::Int32OnePlusBelowMaxIsDefined(step),
-                ..
-            } => Some(step),
+        match self.atomic_evidence()? {
+            AtomicPropositionDerivationEvidence::Int32OnePlusBelowMaxIsDefined(step) => Some(step),
             _ => None,
         }
     }
 
     /// Return the exact maximum bound selected for `value < 1 + value`.
     pub fn int32_one_plus_strictly_increases_step(&self) -> Option<&SignedOrderDerivationStep> {
-        match &self.rule {
-            PropositionDerivationRule::ContextualAtomic {
-                evidence: AtomicPropositionDerivationEvidence::Int32OnePlusStrictlyIncreases(step),
-                ..
-            } => Some(step),
+        match self.atomic_evidence()? {
+            AtomicPropositionDerivationEvidence::Int32OnePlusStrictlyIncreases(step) => Some(step),
             _ => None,
         }
     }
@@ -296,12 +270,10 @@ impl PropositionDerivation {
     pub fn int32_nonnegative_add_within_max_premises(
         &self,
     ) -> Option<(&Proposition, &Proposition)> {
-        match &self.rule {
-            PropositionDerivationRule::ContextualAtomic {
-                evidence:
-                    AtomicPropositionDerivationEvidence::Int32NonnegativeAddWithinMaxIsDefined(evidence),
-                ..
-            } => Some((&evidence[0], &evidence[1])),
+        match self.atomic_evidence()? {
+            AtomicPropositionDerivationEvidence::Int32NonnegativeAddWithinMaxIsDefined(
+                evidence,
+            ) => Some((&evidence[0], &evidence[1])),
             _ => None,
         }
     }
@@ -312,14 +284,10 @@ impl PropositionDerivation {
     pub fn int32_nonnegative_subtract_within_value_premises(
         &self,
     ) -> Option<(&Proposition, &Proposition)> {
-        match &self.rule {
-            PropositionDerivationRule::ContextualAtomic {
-                evidence:
-                    AtomicPropositionDerivationEvidence::Int32NonnegativeSubtractWithinValueIsDefined(
-                        evidence,
-                    ),
-                ..
-            } => Some((&evidence[0], &evidence[1])),
+        match self.atomic_evidence()? {
+            AtomicPropositionDerivationEvidence::Int32NonnegativeSubtractWithinValueIsDefined(
+                evidence,
+            ) => Some((&evidence[0], &evidence[1])),
             _ => None,
         }
     }
@@ -329,11 +297,10 @@ impl PropositionDerivation {
     pub fn int32_increment_lower_bound_steps(
         &self,
     ) -> Option<(&SignedOrderDerivationStep, &SignedOrderDerivationStep)> {
-        match &self.rule {
-            PropositionDerivationRule::ContextualAtomic {
-                evidence: AtomicPropositionDerivationEvidence::Int32IncrementLowerBound(bounds),
-                ..
-            } => Some((&bounds.lower_bound, &bounds.upper_bound)),
+        match self.atomic_evidence()? {
+            AtomicPropositionDerivationEvidence::Int32IncrementLowerBound(bounds) => {
+                Some((&bounds.lower_bound, &bounds.upper_bound))
+            }
             _ => None,
         }
     }
@@ -344,12 +311,10 @@ impl PropositionDerivation {
     pub fn int32_increment_greater_equal_lower_bound_steps(
         &self,
     ) -> Option<(&SignedOrderDerivationStep, &SignedOrderDerivationStep)> {
-        match &self.rule {
-            PropositionDerivationRule::ContextualAtomic {
-                evidence:
-                    AtomicPropositionDerivationEvidence::Int32IncrementGreaterEqualLowerBound(bounds),
-                ..
-            } => Some((&bounds.lower_bound, &bounds.upper_bound)),
+        match self.atomic_evidence()? {
+            AtomicPropositionDerivationEvidence::Int32IncrementGreaterEqualLowerBound(bounds) => {
+                Some((&bounds.lower_bound, &bounds.upper_bound))
+            }
             _ => None,
         }
     }
@@ -359,12 +324,10 @@ impl PropositionDerivation {
     pub fn int32_increment_strict_greater_lower_bound_steps(
         &self,
     ) -> Option<(&SignedOrderDerivationStep, &SignedOrderDerivationStep)> {
-        match &self.rule {
-            PropositionDerivationRule::ContextualAtomic {
-                evidence:
-                    AtomicPropositionDerivationEvidence::Int32IncrementStrictGreaterLowerBound(bounds),
-                ..
-            } => Some((&bounds.lower_bound, &bounds.upper_bound)),
+        match self.atomic_evidence()? {
+            AtomicPropositionDerivationEvidence::Int32IncrementStrictGreaterLowerBound(bounds) => {
+                Some((&bounds.lower_bound, &bounds.upper_bound))
+            }
             _ => None,
         }
     }
@@ -375,14 +338,10 @@ impl PropositionDerivation {
     pub fn int32_increment_strict_greater_from_strict_lower_steps(
         &self,
     ) -> Option<(&SignedOrderDerivationStep, &SignedOrderDerivationStep)> {
-        match &self.rule {
-            PropositionDerivationRule::ContextualAtomic {
-                evidence:
-                    AtomicPropositionDerivationEvidence::Int32IncrementStrictGreaterFromStrictLower(
-                        bounds,
-                    ),
-                ..
-            } => Some((&bounds.lower_bound, &bounds.upper_bound)),
+        match self.atomic_evidence()? {
+            AtomicPropositionDerivationEvidence::Int32IncrementStrictGreaterFromStrictLower(
+                bounds,
+            ) => Some((&bounds.lower_bound, &bounds.upper_bound)),
             _ => None,
         }
     }
@@ -392,11 +351,10 @@ impl PropositionDerivation {
     pub fn int32_increment_preserves_order_steps(
         &self,
     ) -> Option<(&SignedOrderDerivationStep, &SignedOrderDerivationStep)> {
-        match &self.rule {
-            PropositionDerivationRule::ContextualAtomic {
-                evidence: AtomicPropositionDerivationEvidence::Int32IncrementPreservesOrder(bounds),
-                ..
-            } => Some((&bounds.lower_bound, &bounds.upper_bound)),
+        match self.atomic_evidence()? {
+            AtomicPropositionDerivationEvidence::Int32IncrementPreservesOrder(bounds) => {
+                Some((&bounds.lower_bound, &bounds.upper_bound))
+            }
             _ => None,
         }
     }
@@ -404,11 +362,8 @@ impl PropositionDerivation {
     /// Return the exact `0 < value` premise selected when the atomic prover
     /// established `0 <= value`.
     pub fn int32_positive_is_nonnegative_step(&self) -> Option<&SignedOrderDerivationStep> {
-        match &self.rule {
-            PropositionDerivationRule::ContextualAtomic {
-                evidence: AtomicPropositionDerivationEvidence::Int32PositiveIsNonnegative(step),
-                ..
-            } => Some(step),
+        match self.atomic_evidence()? {
+            AtomicPropositionDerivationEvidence::Int32PositiveIsNonnegative(step) => Some(step),
             _ => None,
         }
     }
@@ -416,11 +371,8 @@ impl PropositionDerivation {
     /// Return the exact `lower + 1 <= value` premise selected when the atomic
     /// prover established `lower < value`.
     pub fn int32_successor_le_implies_lt_step(&self) -> Option<&SignedOrderDerivationStep> {
-        match &self.rule {
-            PropositionDerivationRule::ContextualAtomic {
-                evidence: AtomicPropositionDerivationEvidence::Int32SuccessorLeImpliesLt(step),
-                ..
-            } => Some(step),
+        match self.atomic_evidence()? {
+            AtomicPropositionDerivationEvidence::Int32SuccessorLeImpliesLt(step) => Some(step),
             _ => None,
         }
     }
@@ -428,12 +380,10 @@ impl PropositionDerivation {
     /// Return the exact stronger constant lower bound selected when the
     /// atomic prover established a weaker constant lower bound.
     pub fn int32_constant_lower_bound_weakening_step(&self) -> Option<&SignedOrderDerivationStep> {
-        match &self.rule {
-            PropositionDerivationRule::ContextualAtomic {
-                evidence:
-                    AtomicPropositionDerivationEvidence::Int32ConstantLowerBoundWeakening(step),
-                ..
-            } => Some(step),
+        match self.atomic_evidence()? {
+            AtomicPropositionDerivationEvidence::Int32ConstantLowerBoundWeakening(step) => {
+                Some(step)
+            }
             _ => None,
         }
     }
@@ -441,12 +391,10 @@ impl PropositionDerivation {
     /// Return the exact `not (value < lower + 1)` premise selected when the
     /// atomic prover established `value >= lower`.
     pub fn int32_negated_strict_successor_bound_step(&self) -> Option<&SignedOrderDerivationStep> {
-        match &self.rule {
-            PropositionDerivationRule::ContextualAtomic {
-                evidence:
-                    AtomicPropositionDerivationEvidence::Int32NegatedStrictSuccessorBound(step),
-                ..
-            } => Some(step),
+        match self.atomic_evidence()? {
+            AtomicPropositionDerivationEvidence::Int32NegatedStrictSuccessorBound(step) => {
+                Some(step)
+            }
             _ => None,
         }
     }
@@ -456,12 +404,10 @@ impl PropositionDerivation {
     pub fn int32_positive_predecessor_is_nonnegative_step(
         &self,
     ) -> Option<&SignedOrderDerivationStep> {
-        match &self.rule {
-            PropositionDerivationRule::ContextualAtomic {
-                evidence:
-                    AtomicPropositionDerivationEvidence::Int32PositivePredecessorIsNonnegative(step),
-                ..
-            } => Some(step),
+        match self.atomic_evidence()? {
+            AtomicPropositionDerivationEvidence::Int32PositivePredecessorIsNonnegative(step) => {
+                Some(step)
+            }
             _ => None,
         }
     }
@@ -471,12 +417,10 @@ impl PropositionDerivation {
     pub fn int32_positive_predecessor_strictly_decreases_step(
         &self,
     ) -> Option<&SignedOrderDerivationStep> {
-        match &self.rule {
-            PropositionDerivationRule::ContextualAtomic {
-                evidence:
-                    AtomicPropositionDerivationEvidence::Int32PositivePredecessorStrictlyDecreases(step),
-                ..
-            } => Some(step),
+        match self.atomic_evidence()? {
+            AtomicPropositionDerivationEvidence::Int32PositivePredecessorStrictlyDecreases(
+                step,
+            ) => Some(step),
             _ => None,
         }
     }
@@ -486,12 +430,10 @@ impl PropositionDerivation {
     pub fn int32_nonnegative_predecessor_upper_bound_steps(
         &self,
     ) -> Option<(&SignedOrderDerivationStep, &SignedOrderDerivationStep)> {
-        match &self.rule {
-            PropositionDerivationRule::ContextualAtomic {
-                evidence:
-                    AtomicPropositionDerivationEvidence::Int32NonnegativePredecessorUpperBound(bounds),
-                ..
-            } => Some((&bounds.nonnegative, &bounds.upper_bound)),
+        match self.atomic_evidence()? {
+            AtomicPropositionDerivationEvidence::Int32NonnegativePredecessorUpperBound(bounds) => {
+                Some((&bounds.nonnegative, &bounds.upper_bound))
+            }
             _ => None,
         }
     }
@@ -502,14 +444,10 @@ impl PropositionDerivation {
     pub fn int32_one_le_predecessor_is_nonnegative_step(
         &self,
     ) -> Option<&SignedOrderDerivationStep> {
-        match &self.rule {
-            PropositionDerivationRule::ContextualAtomic {
-                evidence:
-                    AtomicPropositionDerivationEvidence::Int32OneLePredecessorIsNonnegative(
-                        Int32OneLeEvidence::Direct(step),
-                    ),
-                ..
-            } => Some(step),
+        match self.atomic_evidence()? {
+            AtomicPropositionDerivationEvidence::Int32OneLePredecessorIsNonnegative(
+                Int32OneLeEvidence::Direct(step),
+            ) => Some(step),
             _ => None,
         }
     }
@@ -517,14 +455,10 @@ impl PropositionDerivation {
     pub fn int32_equal_one_predecessor_is_nonnegative_path(
         &self,
     ) -> Option<&[BitvectorEqualityDerivationStep]> {
-        match &self.rule {
-            PropositionDerivationRule::ContextualAtomic {
-                evidence:
-                    AtomicPropositionDerivationEvidence::Int32OneLePredecessorIsNonnegative(
-                        Int32OneLeEvidence::EqualOne(path),
-                    ),
-                ..
-            } => Some(path),
+        match self.atomic_evidence()? {
+            AtomicPropositionDerivationEvidence::Int32OneLePredecessorIsNonnegative(
+                Int32OneLeEvidence::EqualOne(path),
+            ) => Some(path),
             _ => None,
         }
     }
@@ -534,14 +468,10 @@ impl PropositionDerivation {
     pub fn int32_one_le_predecessor_strictly_decreases_step(
         &self,
     ) -> Option<&SignedOrderDerivationStep> {
-        match &self.rule {
-            PropositionDerivationRule::ContextualAtomic {
-                evidence:
-                    AtomicPropositionDerivationEvidence::Int32OneLePredecessorStrictlyDecreases(
-                        Int32OneLeEvidence::Direct(step),
-                    ),
-                ..
-            } => Some(step),
+        match self.atomic_evidence()? {
+            AtomicPropositionDerivationEvidence::Int32OneLePredecessorStrictlyDecreases(
+                Int32OneLeEvidence::Direct(step),
+            ) => Some(step),
             _ => None,
         }
     }
@@ -549,14 +479,10 @@ impl PropositionDerivation {
     pub fn int32_equal_one_predecessor_strictly_decreases_path(
         &self,
     ) -> Option<&[BitvectorEqualityDerivationStep]> {
-        match &self.rule {
-            PropositionDerivationRule::ContextualAtomic {
-                evidence:
-                    AtomicPropositionDerivationEvidence::Int32OneLePredecessorStrictlyDecreases(
-                        Int32OneLeEvidence::EqualOne(path),
-                    ),
-                ..
-            } => Some(path),
+        match self.atomic_evidence()? {
+            AtomicPropositionDerivationEvidence::Int32OneLePredecessorStrictlyDecreases(
+                Int32OneLeEvidence::EqualOne(path),
+            ) => Some(path),
             _ => None,
         }
     }
@@ -564,11 +490,8 @@ impl PropositionDerivation {
     pub fn int32_equal_one_predecessor_is_zero_path(
         &self,
     ) -> Option<&[BitvectorEqualityDerivationStep]> {
-        match &self.rule {
-            PropositionDerivationRule::ContextualAtomic {
-                evidence: AtomicPropositionDerivationEvidence::Int32EqualOnePredecessorIsZero(path),
-                ..
-            } => Some(path),
+        match self.atomic_evidence()? {
+            AtomicPropositionDerivationEvidence::Int32EqualOnePredecessorIsZero(path) => Some(path),
             _ => None,
         }
     }
@@ -576,11 +499,10 @@ impl PropositionDerivation {
     /// Return the exact `left <= right` and `left != right` premises selected
     /// when the atomic prover established `left < right`.
     pub fn int32_le_and_neq_implies_strict_premises(&self) -> Option<(&Proposition, &Proposition)> {
-        match &self.rule {
-            PropositionDerivationRule::ContextualAtomic {
-                evidence: AtomicPropositionDerivationEvidence::Int32LeAndNeqImpliesStrict(evidence),
-                ..
-            } => Some((&evidence.less_equal, &evidence.not_equal)),
+        match self.atomic_evidence()? {
+            AtomicPropositionDerivationEvidence::Int32LeAndNeqImpliesStrict(evidence) => {
+                Some((&evidence.less_equal, &evidence.not_equal))
+            }
             _ => None,
         }
     }
@@ -590,12 +512,10 @@ impl PropositionDerivation {
     pub fn int32_le_and_not_lt_implies_equality_premises(
         &self,
     ) -> Option<(&Proposition, &Proposition)> {
-        match &self.rule {
-            PropositionDerivationRule::ContextualAtomic {
-                evidence:
-                    AtomicPropositionDerivationEvidence::Int32LeAndNotLtImpliesEquality(evidence),
-                ..
-            } => Some((&evidence.less_equal, &evidence.not_less_than)),
+        match self.atomic_evidence()? {
+            AtomicPropositionDerivationEvidence::Int32LeAndNotLtImpliesEquality(evidence) => {
+                Some((&evidence.less_equal, &evidence.not_less_than))
+            }
             _ => None,
         }
     }
@@ -605,12 +525,10 @@ impl PropositionDerivation {
     pub fn int32_ge_and_not_gt_implies_equality_premises(
         &self,
     ) -> Option<(&Proposition, &Proposition)> {
-        match &self.rule {
-            PropositionDerivationRule::ContextualAtomic {
-                evidence:
-                    AtomicPropositionDerivationEvidence::Int32GeAndNotGtImpliesEquality(evidence),
-                ..
-            } => Some((&evidence.greater_equal, &evidence.not_greater_than)),
+        match self.atomic_evidence()? {
+            AtomicPropositionDerivationEvidence::Int32GeAndNotGtImpliesEquality(evidence) => {
+                Some((&evidence.greater_equal, &evidence.not_greater_than))
+            }
             _ => None,
         }
     }
