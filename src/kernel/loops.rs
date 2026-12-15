@@ -5039,6 +5039,42 @@ pub(super) fn collect_loop_preservation_summary(
                             });
                         }
                     }
+                } else if matches!(&outcome, StatementOutcome::Return { .. } if backedge_target.is_some())
+                    || matches!(&outcome, StatementOutcome::Jump { target, .. }
+                        if backedge_target.is_none() || natural_exit_target == Some(*target))
+                {
+                    let mut outcome = outcome;
+                    let state = outcome
+                        .state_mut()
+                        .expect("returns and jumps carry a state");
+                    let effect_obligations = collect_loop_effect_check_obligations(
+                        top_state,
+                        state,
+                        effect_checks,
+                        &body_path.facts,
+                        &body_path.obligations,
+                        assumptions,
+                        budget,
+                    )?;
+                    let exit_facts = body_path.facts;
+                    let exit_obligations = body_path.obligations;
+                    let mut final_obligations = exit_obligations.clone();
+                    append_required_proof_obligations_under_path_context(
+                        &mut final_obligations,
+                        assumptions,
+                        &effect_obligations,
+                        &exit_facts,
+                        &exit_obligations,
+                    );
+                    *state = head.restored_exit_state(state, assumptions);
+                    final_exit_paths.push(StatementExecutionPath {
+                        loop_invariant_correspondence: Default::default(),
+                        call_result: None,
+                        outcome,
+                        facts: exit_facts,
+                        obligations: final_obligations,
+                        borrow_evidence: body_path.borrow_evidence,
+                    });
                 } else {
                     match outcome {
                         StatementOutcome::LoopTestFalse(next_state)
@@ -5083,72 +5119,6 @@ pub(super) fn collect_loop_preservation_summary(
                                 )
                                 .with_borrow_evidence(borrow_evidence),
                             );
-                        }
-                        StatementOutcome::Return { value, state } if backedge_target.is_some() => {
-                            let effect_obligations = collect_loop_effect_check_obligations(
-                                top_state,
-                                &state,
-                                effect_checks,
-                                &body_path.facts,
-                                &body_path.obligations,
-                                assumptions,
-                                budget,
-                            )?;
-                            let exit_facts = body_path.facts;
-                            let exit_obligations = body_path.obligations;
-                            let mut final_obligations = exit_obligations.clone();
-                            append_required_proof_obligations_under_path_context(
-                                &mut final_obligations,
-                                assumptions,
-                                &effect_obligations,
-                                &exit_facts,
-                                &exit_obligations,
-                            );
-                            final_exit_paths.push(StatementExecutionPath {
-                                loop_invariant_correspondence: Default::default(),
-                                call_result: None,
-                                outcome: StatementOutcome::Return {
-                                    value,
-                                    state: Box::new(head.restored_exit_state(&state, assumptions)),
-                                },
-                                facts: exit_facts,
-                                obligations: final_obligations,
-                                borrow_evidence: body_path.borrow_evidence,
-                            });
-                        }
-                        StatementOutcome::Jump { target, state }
-                            if backedge_target.is_none() || natural_exit_target == Some(target) =>
-                        {
-                            let effect_obligations = collect_loop_effect_check_obligations(
-                                top_state,
-                                &state,
-                                effect_checks,
-                                &body_path.facts,
-                                &body_path.obligations,
-                                assumptions,
-                                budget,
-                            )?;
-                            let exit_facts = body_path.facts;
-                            let exit_obligations = body_path.obligations;
-                            let mut final_obligations = exit_obligations.clone();
-                            append_required_proof_obligations_under_path_context(
-                                &mut final_obligations,
-                                assumptions,
-                                &effect_obligations,
-                                &exit_facts,
-                                &exit_obligations,
-                            );
-                            final_exit_paths.push(StatementExecutionPath {
-                                loop_invariant_correspondence: Default::default(),
-                                call_result: None,
-                                outcome: StatementOutcome::Jump {
-                                    target,
-                                    state: Box::new(head.restored_exit_state(&state, assumptions)),
-                                },
-                                facts: exit_facts,
-                                obligations: final_obligations,
-                                borrow_evidence: body_path.borrow_evidence,
-                            });
                         }
                         StatementOutcome::Return { .. }
                         | StatementOutcome::Normal(_)
