@@ -4090,13 +4090,11 @@ fn forall_int32_instantiation_avoids_capturing_the_argument_variable() {
         panic!("nested quantifier should remain in the instance");
     };
     assert_ne!(*renamed, inner, "the inner binder must be renamed");
-    assert!(
-        matches!(&body.as_ref(), condition_source_0 @ Proposition::ConditionIs(
-            _,
-            true
-        ) if matches!(condition_source_0.written_machine_comparison(), Some((MachineIntegerType::Int32, CompareRelation::Equal, [left, right], _)) if (left == &old_word(&int32_var(inner))
-            && right == &old_word(&int32_var(*renamed)))))
-    );
+    assert!(matches!(
+        body.machine_comparison_operands(),
+        Some((MachineIntegerType::Int32, CompareRelation::Equal, [left, right], true))
+            if left.variable() == Some(&inner) && right.variable() == Some(&*renamed)
+    ));
 }
 
 #[test]

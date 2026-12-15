@@ -1898,12 +1898,13 @@ mod tests {
                 4,
                 &crate::kernel::ProgramPoint::starting_at(observed.memory()),
             );
+            use crate::kernel::test_terms as t;
             let goal = Proposition::condition_is(
-                raw_machine_comparison(
+                crate::surface::tests::raw_root_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::Equal,
-                    &OldMachineTerm::var(load),
-                    &OldMachineTerm::constant(17),
+                    &t::int32_var(load),
+                    &t::int32_literal(17),
                 ),
                 true,
             );
@@ -1920,14 +1921,18 @@ mod tests {
             // The rewritten goal reads the target at the observed state,
             // named as a read: the read-over-write authority relates it to
             // the latest overwrite stored there.
-            let Some((_, _, [left, right], true)) = rewritten.written_machine_comparison() else {
+            let exports = crate::kernel::KernelTermExport::machine_export_count();
+            let Some((MachineIntegerType::Int32, CompareRelation::Equal, [left, right], true)) =
+                rewritten.machine_comparison_operands()
+            else {
                 panic!("the rewrite keeps the comparison: {rewritten:?}");
             };
-            assert_eq!(right, &OldMachineTerm::constant(17));
-            assert_ne!(left, &OldMachineTerm::var(load));
+            assert_eq!(right.written_word32(), Some(17));
+            assert_ne!(left.variable(), Some(&load));
+            assert_eq!(t::read_over_write_literal32(left), Some(stored));
             assert_eq!(
-                crate::kernel::read_over_write_value(left),
-                Some(OldMachineTerm::constant(stored))
+                crate::kernel::KernelTermExport::machine_export_count(),
+                exports
             );
         }
     }

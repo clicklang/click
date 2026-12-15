@@ -16077,41 +16077,62 @@ fn resource_body_fact_is_established(
     // endpoints and captured variables, using checked equality substitution. A
     // candidate must still be established by the original context.
     if let Some((MachineIntegerType::Int64, CompareRelation::Equal, [left, right], true)) =
-        proposition.written_machine_comparison()
+        proposition.machine_comparison_operands()
     {
         let mut variables = std::collections::BTreeSet::new();
         crate::kernel::reasoning::variable_collection::collect_proposition_capture_variables(
             proposition,
             &mut variables,
         );
-        let endpoints = [left.clone(), right.clone()]
-            .into_iter()
-            .chain(variables.into_iter().map(OldMachineTerm::var));
-        for endpoint in endpoints {
-            for (alias, evidence) in established
-                .exact_uint64_equalities(crate::kernel::MachineOperandView::Old(&endpoint))
-            {
+        use crate::kernel::proof::equality_rewrite::rewrite_proposition_by_exact_equality;
+        use crate::kernel::{MachineOperandView, eval};
+
+        let established_at = |endpoint: MachineOperandView<'_>| {
+            // Look up a registered name by the read in the numeric index.
+            // The rewrite must still cite the exact name in the proposition.
+            let read = endpoint
+                .variable()
+                .filter(|name| eval::is_load_variable(name))
+                .and_then(|name| {
+                    eval::registered_scalar_read_term(name, MachineIntegerType::UInt64)
+                });
+            let query = read
+                .as_ref()
+                .map(MachineOperandView::Shared)
+                .unwrap_or(endpoint);
+            for (alias, evidence) in established.exact_uint64_equalities(query) {
                 crate::instrumentation::record_deterministic_work(1);
                 let equality = Proposition::condition_is(
-                    StoredConditionTerm::written_machine_comparison(
+                    crate::kernel::StoredConditionTerm::written_machine_comparison(
                         MachineIntegerType::Int64,
                         CompareRelation::Equal,
-                        [crate::kernel::MachineOperandView::Old(&endpoint), alias],
+                        [endpoint, alias],
                     ),
                     true,
                 );
-                if let Ok(candidate) =
-                    crate::kernel::proof::equality_rewrite::rewrite_proposition_by_exact_equality(
-                        proposition,
-                        &equality,
-                        std::slice::from_ref(evidence),
-                    )
-                    && candidate != *proposition
+                if let Ok(candidate) = rewrite_proposition_by_exact_equality(
+                    proposition,
+                    &equality,
+                    std::slice::from_ref(evidence),
+                ) && candidate != *proposition
                     && required_obligation_is_exactly_discharged(established, &candidate)
                 {
                     return true;
                 }
             }
+            false
+        };
+        if established_at(left)
+            || established_at(right)
+            || variables.into_iter().any(|variable| {
+                let root = crate::kernel::KernelTerm::variable(
+                    crate::kernel::KernelType::Program(ProgramType::Int64),
+                    variable,
+                );
+                established_at(MachineOperandView::Shared(&root))
+            })
+        {
+            return true;
         }
     }
     // A model binding can select an equal address spelling while the

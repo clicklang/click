@@ -492,10 +492,10 @@ fn wide_offset_branches_publish_full_width_index_facts() {
                         == &Proposition::condition_is(condition.clone(), value)));
                     // Even a constant whose low word is -1 must not produce
                     // a 32-bit comparison of this wide index.
-                    assert!(!facts.iter().any(|fact| matches!(&fact.proposition(), condition_source_0 @ Proposition::ConditionIs(
-                            _,
-                            _
-                        ) if matches!(condition_source_0.written_machine_comparison(), Some((MachineIntegerType::Int32 | MachineIntegerType::UInt32, _, [_, _], _))))));
+                    assert!(!facts.iter().any(|fact| matches!(
+                        fact.proposition().machine_comparison_kind(),
+                        Some((MachineIntegerType::Int32 | MachineIntegerType::UInt32, _, _))
+                    )));
                 }
             }
         }
@@ -514,7 +514,11 @@ fn wide_offset_branches_publish_full_width_index_facts() {
             AddressOffset::constant(target),
             false,
         );
-        assert!(!facts.iter().any(|fact| matches!(&fact.proposition(), condition_source_0 @ Proposition::ConditionIs(_, _) if matches!(condition_source_0.written_machine_comparison(), Some((_, _, [_, _], _))))));
+        assert!(
+            !facts
+                .iter()
+                .any(|fact| fact.proposition().machine_comparison_kind().is_some())
+        );
     }
 }
 

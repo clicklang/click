@@ -7345,7 +7345,7 @@ impl PureFactContext {
             return true;
         }
         // The read-over-write authority: a read of a stored cell is the
-        // value stored there (`eval::read_over_write_value`). Consulted only
+        // value stored there (`eval::with_read_over_write_operand`). Consulted only
         // when the proposition does not hold as written.
         self.proves_exact_unresolved(proposition)
             || crate::kernel::eval::comparison_form(proposition).is_some_and(|resolved| {
@@ -8448,7 +8448,7 @@ impl PureFactContext {
         }
         // A fact that reads a stored cell also files its form over the value
         // stored there (the read-over-write authority,
-        // `eval::read_over_write_value`), as a narrowing above files its
+        // `eval::with_read_over_write_operand`), as a narrowing above files its
         // carrier: one bounded rewrite of this fact, nothing else visited.
         if let Some(Proposition::ConditionIs(resolved, resolved_value)) =
             crate::kernel::eval::comparison_form(&proposition)

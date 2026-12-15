@@ -16994,6 +16994,7 @@ impl KernelProposition {
         Some((format, relation, operands, *truth))
     }
 
+    #[cfg(test)]
     pub(crate) fn written_machine_comparison(
         &self,
     ) -> Option<(

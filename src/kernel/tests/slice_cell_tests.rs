@@ -190,9 +190,15 @@ fn read_over_write_answers_no_thin_read_of_a_slice_cell() {
         crate::kernel::eval::pointer_read_over_write_program_value(&read),
         None
     );
-    for kind in [LoadKind::Int32, LoadKind::Bits64] {
-        let term = OldMachineTerm::read_named(ProgramPoint::unplaced(&shared), cell(0), kind);
-        assert_eq!(crate::kernel::eval::read_over_write_value(&term), None);
+    for (format, kind) in [
+        (MachineIntegerType::Int32, LoadKind::Int32),
+        (MachineIntegerType::UInt64, LoadKind::Bits64),
+    ] {
+        let term = read_root(format, ProgramPoint::unplaced(&shared), cell(0), kind);
+        assert_eq!(
+            crate::kernel::eval::with_read_over_write_operand(view(&term), |_| Some(())),
+            None
+        );
     }
 }
 

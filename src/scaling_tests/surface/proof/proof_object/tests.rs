@@ -1821,6 +1821,9 @@ fn mixed_entry_and_current_premise_spelling_ignores_unrelated_states() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.8s in the parallel gate"]
 fn indexed_rewrite_does_not_search_history_for_unrecorded_store_facts() {
+    use crate::kernel::{KernelTerm, LoadKind, MachineIntegerType::Int32 as I32, test_terms as t};
+    use crate::surface::tests::raw_root_comparison;
+
     let predicates = PredicateEnvironment::new(&[]);
     let functions = ClickFunctionEnvironment::new(&[]);
     let theorems = TheoremEnvironment::new(&[]);
@@ -1848,13 +1851,13 @@ fn indexed_rewrite_does_not_search_history_for_unrecorded_store_facts() {
                 "rewrite_reads".into(),
                 AddressOffset::constant(index as i64 * 4),
             );
-            let stored = binary_node!(
+            let stored = t::binary_root!(
                 UInt32,
                 Remainder,
-                OldMachineTerm::var(Variable(8_179_600 + index as u64,)),
-                OldMachineTerm::constant(7),
+                t::uint32_var(Variable(8_179_600 + index as u64)),
+                t::uint32_literal(7),
             );
-            memory = memory.store(pointer.clone(), crate::kernel::uint32(stored.clone()));
+            memory = memory.store(pointer.clone(), t::uint32_value(stored.clone()));
             let point = if index < 2 {
                 let store_state = ExecutionState::new()
                     .with_memory(memory.clone())
@@ -1866,23 +1869,11 @@ fn indexed_rewrite_does_not_search_history_for_unrecorded_store_facts() {
             } else {
                 crate::kernel::ProgramPoint::at(&(crate::kernel::intern_memory_ref(&memory)))
             };
-            let load = OldMachineTerm::read_named(
-                point,
-                Box::new(pointer),
-                crate::kernel::LoadKind::Int32,
-            );
+            let load = t::read_root(I32, point, pointer, LoadKind::Int32);
             // The `int32` read of a `uint32` store is σ of the stored value.
+            let observed = t::machine_cast(MachineIntegerType::UInt32, I32, stored);
             facts.push(Proposition::condition_is(
-                raw_machine_comparison(
-                    MachineIntegerType::Int32,
-                    CompareRelation::Equal,
-                    &load,
-                    &OldMachineTerm::sign_cast32(
-                        MachineIntegerType::UInt32,
-                        MachineIntegerType::Int32,
-                        stored,
-                    ),
-                ),
+                raw_root_comparison(I32, CompareRelation::Equal, &load, &observed),
                 true,
             ));
             reads.push(load);
@@ -1890,11 +1881,12 @@ fn indexed_rewrite_does_not_search_history_for_unrecorded_store_facts() {
         let Proposition::ConditionIs(condition, true) = &facts[0] else {
             unreachable!()
         };
-        let Some((MachineIntegerType::Int32, CompareRelation::Equal, [left, right])) =
-            condition.written_comparison_operands()
+        let Some((I32, CompareRelation::Equal, [left, right], true)) =
+            facts[0].machine_comparison_operands()
         else {
             unreachable!()
         };
+        let stored = KernelTerm::retained_machine_operand(I32, right);
         assert!(crate::kernel::is_store_fact(
             condition.producer_view(),
             true
@@ -1903,28 +1895,23 @@ fn indexed_rewrite_does_not_search_history_for_unrecorded_store_facts() {
             condition.producer_view(),
             false
         ));
-        let different_value = raw_machine_comparison(
-            MachineIntegerType::Int32,
+        let different_value = raw_root_comparison(
+            I32,
             CompareRelation::Equal,
-            left,
-            &binary_node!(Int32, Add, right.clone(), OldMachineTerm::constant(1)),
+            &reads[0],
+            &t::binary_root!(Int32, Add, stored.clone(), t::int32_literal(1)),
         );
         assert!(!crate::kernel::is_store_fact(
             different_value.producer_view(),
             true
         ));
-        let OldMachineTerm::MemoryLoad(point, pointer, _) = left else {
-            unreachable!()
-        };
-        let different_read = raw_machine_comparison(
-            MachineIntegerType::Int32,
+        let (point, pointer, kind) = left.written_read_parts().expect("written store read");
+        assert_eq!(kind, LoadKind::Int32);
+        let different_read = raw_root_comparison(
+            I32,
             CompareRelation::Equal,
-            &OldMachineTerm::MemoryLoad(
-                point.clone(),
-                pointer.clone(),
-                crate::kernel::LoadKind::Bits64,
-            ),
-            right,
+            &t::read_root(I32, point.clone(), pointer.clone(), LoadKind::Bits64),
+            &stored,
         );
         assert!(!crate::kernel::is_store_fact(
             different_read.producer_view(),
@@ -1939,8 +1926,8 @@ fn indexed_rewrite_does_not_search_history_for_unrecorded_store_facts() {
                     ProgramType::Int32Pointer,
                 ),
             )
-            .with_local("first", crate::kernel::int32(reads[0].clone()))
-            .with_local("second", crate::kernel::int32(reads[1].clone()));
+            .with_local("first", t::int32_value(reads[0].clone()))
+            .with_local("second", t::int32_value(reads[1].clone()));
         let mut retained_states = RecordedStates::new();
         for index in 0..8 {
             retained_states.insert(
@@ -1959,16 +1946,11 @@ fn indexed_rewrite_does_not_search_history_for_unrecorded_store_facts() {
         let sum = reads
             .iter()
             .cloned()
-            .fold(OldMachineTerm::constant(0), |sum, read| {
-                binary_node!(Int32, Add, sum, read)
+            .fold(t::int32_literal(0), |sum, read| {
+                t::binary_root!(Int32, Add, sum, read)
             });
         let goal = Proposition::condition_is(
-            raw_machine_comparison(
-                MachineIntegerType::Int32,
-                CompareRelation::Equal,
-                &sum,
-                &OldMachineTerm::constant(7),
-            ),
+            raw_root_comparison(I32, CompareRelation::Equal, &sum, &t::int32_literal(7)),
             true,
         );
         let root = Proof::for_fixed_state_goal_in_frame(
@@ -2026,21 +2008,10 @@ fn indexed_rewrite_does_not_search_history_for_unrecorded_store_facts() {
             "direct premise resolution searched unrelated history"
         );
         // An explicitly retained store equality remains a source rewrite.
-        let Some((MachineIntegerType::Int32, CompareRelation::Equal, [_, stored], true)) =
-            facts[0].written_machine_comparison()
-        else {
-            unreachable!()
-        };
         let recorded_state = state
             .clone()
-            .with_local(
-                "x0",
-                crate::kernel::uint32(crate::kernel::StoredMachineTerm::variable(
-                    crate::kernel::MachineIntegerType::UInt32,
-                    Variable(8_179_600),
-                )),
-            )
-            .with_local("second", crate::kernel::int32(stored.clone()));
+            .with_local("x0", t::uint32_value(t::uint32_var(Variable(8_179_600))))
+            .with_local("second", t::int32_value(stored));
         let mut recorded_surfaces = SurfacePropositionMap::default();
         recorded_surfaces
             .record_lowering(&alias_surface, &facts[0])
@@ -2085,12 +2056,7 @@ fn indexed_rewrite_does_not_search_history_for_unrecorded_store_facts() {
             "a retained store source must remain usable"
         );
         let alias = Proposition::condition_is(
-            raw_machine_comparison(
-                MachineIntegerType::Int32,
-                CompareRelation::Equal,
-                &reads[0],
-                &reads[1],
-            ),
+            raw_root_comparison(I32, CompareRelation::Equal, &reads[0], &reads[1]),
             true,
         );
         let mut alias_facts = facts.clone();

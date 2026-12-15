@@ -210,6 +210,13 @@ pub(crate) fn int32_read(
     )
 }
 
+/// Inspect the written literal in the exact cell selected by a read.
+pub(crate) fn read_over_write_literal32(
+    operand: crate::kernel::MachineOperandView<'_>,
+) -> Option<u32> {
+    crate::kernel::eval::with_read_over_write_operand(operand, |value| value.written_word32())
+}
+
 /// The operand view of a root, for kernel queries over operand views.
 pub(crate) fn view(root: &KernelTerm) -> crate::kernel::MachineOperandView<'_> {
     crate::kernel::MachineOperandView::Shared(root)

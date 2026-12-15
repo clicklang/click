@@ -1159,7 +1159,7 @@ fn evaluate_logical_memory_load_paths_unbridged(
     }
     let mut facts = facts;
     // A read of an integer cell is the read at its version, whatever the
-    // cell holds: the read-over-write authority (`read_over_write_value`)
+    // cell holds: the read-over-write authority (`with_read_over_write_operand`)
     // relates it to the stored value. A cell seeded with its own read holds
     // that read's name, which is the read.
     let named = logical_read_names_its_version(value_type);
@@ -4668,19 +4668,6 @@ pub(crate) fn begin_load_origin_epoch() {
 /// returns when its state records the cell's value at exactly
 /// its address. The read retains its version, so this holds
 /// at every point; it depends on the memory, never on facts.
-#[cfg(test)]
-pub(crate) fn read_over_write_value(term: &OldMachineTerm) -> Option<OldMachineTerm> {
-    with_read_over_write_operand(term, |operand| {
-        Some(match operand {
-            MachineOperandView::Old(written) => written.clone(),
-            MachineOperandView::Shared(root) => KernelTermExport::machine(root)
-                .expect("the selected slice count has a written machine value"),
-        })
-    })
-}
-
-/// Inspect the selected stored operand while its cell is borrowed. A counted
-/// application carries its original argument slots into the caller.
 pub(in crate::kernel) fn with_read_over_write_operand<'a, T>(
     operand: impl Into<MachineOperandView<'a>>,
     inspect: impl FnOnce(MachineOperandView<'_>) -> Option<T>,
@@ -4902,7 +4889,7 @@ thread_local! {
 
 /// The comparison form of `proposition`: each read of a stored cell
 /// replaced by the value stored there (the read-over-write authority,
-/// [`read_over_write_value`]), or `None` when it reads none.
+/// [`with_read_over_write_operand`]), or `None` when it reads none.
 ///
 /// A read keeps its version name in every term a proof holds, so it can be
 /// spelled and written (`docs/internals/raise-lower-principle.md`); two facts that

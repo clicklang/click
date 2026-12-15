@@ -5167,12 +5167,10 @@ mod tests {
             defining.as_ref().written_integer_comparison().as_ref(),
             Some((crate::kernel::IntegerComparisonOperator::Equal, _, true))
         ));
-        assert!(
-            matches!(&ordering.as_ref(), condition_source_0 @ Proposition::ConditionIs(
-                _,
-                true
-            ) if matches!(condition_source_0.written_machine_comparison(), Some((MachineIntegerType::Int32, CompareRelation::LessEqual, [_, _], _))))
-        );
+        assert!(matches!(
+            ordering.machine_comparison_kind(),
+            Some((MachineIntegerType::Int32, CompareRelation::LessEqual, true))
+        ));
         let Some((IntegerComparisonOperator::Equal, [left, right], true)) =
             conclusion.written_integer_comparison()
         else {
