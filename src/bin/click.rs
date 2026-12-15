@@ -114,8 +114,7 @@ fn entry(arguments: impl IntoIterator<Item = String>) -> Result<(), String> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
+mod claim_support {
     use std::fs;
 
     /// The line and column of `text`, which must occur exactly once in
@@ -139,7 +138,7 @@ mod tests {
     /// `FILE:LINE:COLUMN` at `text`, unique in the file at `path`: the
     /// `--claim` argument that selects the claim written there.
     #[track_caller]
-    fn claim_location(path: &std::path::Path, text: &str) -> String {
+    pub(super) fn claim_location(path: &std::path::Path, text: &str) -> String {
         let source = fs::read_to_string(path).unwrap();
         let (line, column) = unique_position(&source, text);
         format!("{}:{line}:{column}", path.display())
@@ -148,7 +147,7 @@ mod tests {
     /// The claim written at `text`, unique in `source`, selected as
     /// `--claim FILE:LINE:COLUMN` selects it.
     #[track_caller]
-    fn claim(source: &str, c_sources: &[(&str, &str)], text: &str) -> String {
+    pub(super) fn claim(source: &str, c_sources: &[(&str, &str)], text: &str) -> String {
         let (line, column) = unique_position(source, text);
         click::surface::claim_at(
             None,
@@ -163,6 +162,13 @@ mod tests {
         .as_str()
         .to_string()
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::claim_support::{claim, claim_location};
+    use super::*;
+    use std::fs;
 
     #[test]
     fn rejects_unknown_subcommands() {

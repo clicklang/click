@@ -1539,76 +1539,82 @@ impl RecordLayout {
                 .map(|(field, interface_type, _)| (field.clone(), interface_type.to_kernel_type()))
                 .collect(),
         );
-        let extents = fields
-            .iter()
-            .map(|(field, interface_type, _)| {
-                (
-                    field.clone(),
-                    crate::kernel::AccessExtent::of_type(interface_type.to_kernel_type()),
-                )
-            })
-            .collect::<Vec<_>>();
-        let mut named_fields = BTreeMap::new();
-        let mut aggregate_fields = Vec::with_capacity(fields.len());
-        for (index, ((field, interface_type, struct_name), (_, extent))) in
-            fields.into_iter().zip(extents).enumerate()
-        {
-            if !matches!(
-                interface_type,
-                InterfaceType::Parameter(_)
-                    | InterfaceType::Bool
-                    | InterfaceType::UInt8
-                    | InterfaceType::Int8
-                    | InterfaceType::UInt16
-                    | InterfaceType::Int16
-                    | InterfaceType::Int32
-                    | InterfaceType::UInt32
-                    | InterfaceType::Int64(_)
-                    | InterfaceType::UInt64(_)
-                    | InterfaceType::Int32Pointer
-                    | InterfaceType::UInt8Pointer
-                    | InterfaceType::UInt16Pointer
-                    | InterfaceType::UInt32Pointer
-            ) {
-                return Err(format!(
-                    "symbolic struct field `{field}` has unsupported type"
-                ));
-            }
-            let offset = crate::kernel::LayoutOffset::Field(layout, index as u32);
-            let record_field = RecordField {
-                interface_type,
-                long_double: false,
-                pointee_constant: false,
-                struct_name,
-                enum_name: None,
-                union_name: None,
-                function_pointer_signature: None,
-                array_element_width: None,
-                array_shape: None,
-                offset,
-                byte_width: extent.bytes().unwrap_or(0),
-                boxed: None,
-            };
-            if named_fields.insert(field.clone(), record_field).is_some() {
-                return Err(format!("duplicate symbolic struct field `{field}`"));
-            }
-            aggregate_fields.push(RecordScalarField {
-                pointee_constant: false,
-                name: field,
-                offset,
-                interface_type,
-            });
-        }
-        Ok(Self {
+        let mut result = Self {
             embedded_structs: BTreeMap::new(),
-            fields: named_fields,
-            aggregate_fields,
+            fields: BTreeMap::new(),
+            aggregate_fields: Vec::with_capacity(fields.len()),
             aggregate_unions: Vec::new(),
             bit_field_bytes: None,
             size: crate::kernel::LayoutSize::Of(layout),
             alignment_bytes,
             class: None,
-        })
+        };
+        for (index, (field, interface_type, struct_name)) in fields.into_iter().enumerate() {
+            Self::validate_symbolic_field(&field, interface_type)?;
+            let offset = crate::kernel::LayoutOffset::Field(layout, index as u32);
+            result.insert_symbolic_field(field, interface_type, struct_name, offset)?;
+        }
+        Ok(result)
+    }
+
+    fn validate_symbolic_field(field: &str, interface_type: InterfaceType) -> Result<(), String> {
+        if !matches!(
+            interface_type,
+            InterfaceType::Parameter(_)
+                | InterfaceType::Bool
+                | InterfaceType::UInt8
+                | InterfaceType::Int8
+                | InterfaceType::UInt16
+                | InterfaceType::Int16
+                | InterfaceType::Int32
+                | InterfaceType::UInt32
+                | InterfaceType::Int64(_)
+                | InterfaceType::UInt64(_)
+                | InterfaceType::Int32Pointer
+                | InterfaceType::UInt8Pointer
+                | InterfaceType::UInt16Pointer
+                | InterfaceType::UInt32Pointer
+        ) {
+            return Err(format!(
+                "symbolic struct field `{field}` has unsupported type"
+            ));
+        }
+        Ok(())
+    }
+
+    fn insert_symbolic_field(
+        &mut self,
+        field: String,
+        interface_type: InterfaceType,
+        struct_name: Option<String>,
+        offset: crate::kernel::LayoutOffset,
+    ) -> Result<(), String> {
+        let record_field = RecordField {
+            interface_type,
+            long_double: false,
+            pointee_constant: false,
+            struct_name,
+            enum_name: None,
+            union_name: None,
+            function_pointer_signature: None,
+            array_element_width: None,
+            array_shape: None,
+            offset,
+            byte_width: crate::kernel::AccessExtent::of_type(interface_type.to_kernel_type())
+                .bytes()
+                .unwrap_or(0),
+            boxed: None,
+        };
+        if self.fields.insert(field.clone(), record_field).is_some() {
+            return Err(format!("duplicate symbolic struct field `{field}`"));
+        }
+        self.aggregate_fields.push(RecordScalarField {
+            pointee_constant: false,
+            name: field,
+            offset,
+            interface_type,
+        });
+        Ok(())
     }
 
     /// A class template instance's layout in a language that places fields
@@ -1650,27 +1656,7 @@ impl RecordLayout {
             })
             .collect::<Vec<_>>();
         for (field, interface_type, _) in &suffix {
-            if !matches!(
-                interface_type,
-                InterfaceType::Parameter(_)
-                    | InterfaceType::Bool
-                    | InterfaceType::UInt8
-                    | InterfaceType::Int8
-                    | InterfaceType::UInt16
-                    | InterfaceType::Int16
-                    | InterfaceType::Int32
-                    | InterfaceType::UInt32
-                    | InterfaceType::Int64(_)
-                    | InterfaceType::UInt64(_)
-                    | InterfaceType::Int32Pointer
-                    | InterfaceType::UInt8Pointer
-                    | InterfaceType::UInt16Pointer
-                    | InterfaceType::UInt32Pointer
-            ) {
-                return Err(format!(
-                    "symbolic struct field `{field}` has unsupported type"
-                ));
-            }
+            Self::validate_symbolic_field(field, *interface_type)?;
             fields.push(crate::kernel::SymbolicField::placed(
                 field.clone(),
                 interface_type.to_kernel_type(),
@@ -1681,31 +1667,7 @@ impl RecordLayout {
         let first = prefix.len();
         for (index, (field, interface_type, struct_name)) in suffix.into_iter().enumerate() {
             let offset = crate::kernel::LayoutOffset::Field(symbolic, (first + index) as u32);
-            let record_field = RecordField {
-                interface_type,
-                long_double: false,
-                pointee_constant: false,
-                struct_name,
-                enum_name: None,
-                union_name: None,
-                function_pointer_signature: None,
-                array_element_width: None,
-                array_shape: None,
-                offset,
-                byte_width: crate::kernel::AccessExtent::of_type(interface_type.to_kernel_type())
-                    .bytes()
-                    .unwrap_or(0),
-                boxed: None,
-            };
-            if layout.fields.insert(field.clone(), record_field).is_some() {
-                return Err(format!("duplicate symbolic struct field `{field}`"));
-            }
-            layout.aggregate_fields.push(RecordScalarField {
-                pointee_constant: false,
-                name: field,
-                offset,
-                interface_type,
-            });
+            layout.insert_symbolic_field(field, interface_type, struct_name, offset)?;
         }
         layout.size = crate::kernel::LayoutSize::Of(symbolic);
         Ok(layout)

@@ -693,55 +693,10 @@ fn atomic_replace(path: &Path, contents: &[u8]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::claim_support::{claim, claim_location};
     use click::surface::c_tactic_source_position;
     use std::env;
     use std::time::Duration;
-
-    /// The line and column of `text`, which must occur exactly once in
-    /// `source`.
-    #[track_caller]
-    fn unique_position(source: &str, text: &str) -> (usize, usize) {
-        let mut found = source.match_indices(text);
-        let (offset, _) = found
-            .next()
-            .unwrap_or_else(|| panic!("`{text}` does not occur in the source"));
-        assert!(
-            found.next().is_none(),
-            "`{text}` occurs more than once in the source; point at unique text"
-        );
-        let prefix = &source[..offset];
-        let line = prefix.matches('\n').count() + 1;
-        let column = prefix.rsplit('\n').next().unwrap().chars().count() + 1;
-        (line, column)
-    }
-
-    /// `FILE:LINE:COLUMN` at `text`, unique in the file at `path`: the
-    /// `--claim` argument that selects the claim written there.
-    #[track_caller]
-    pub(super) fn claim_location(path: &Path, text: &str) -> String {
-        let source = fs::read_to_string(path).unwrap();
-        let (line, column) = unique_position(&source, text);
-        format!("{}:{line}:{column}", path.display())
-    }
-
-    /// The claim written at `text`, unique in `source`, selected as
-    /// `--claim FILE:LINE:COLUMN` selects it.
-    #[track_caller]
-    fn claim(source: &str, c_sources: &[(&str, &str)], text: &str) -> String {
-        let (line, column) = unique_position(source, text);
-        click::surface::claim_at(
-            None,
-            source,
-            &click::surface::ProgramInputs::Bundle(c_sources.to_vec()),
-            line,
-            Some(column),
-            click::surface::ClaimLocationScope::Innermost,
-        )
-        .unwrap_or_else(|error| panic!("`{text}`: {}", error.reason))
-        .label
-        .as_str()
-        .to_string()
-    }
 
     #[test]
     fn program_termination_claim_expands_and_rechecks() {
@@ -2388,8 +2343,8 @@ int32 identity(int32 x) {
 
 #[cfg(test)]
 mod output_context_tests {
-    use super::tests::claim_location;
     use super::*;
+    use crate::claim_support::claim_location;
     use click::cli::read_verification_inputs;
     use click::surface::verify_c_sources;
     use std::env;

@@ -1024,6 +1024,31 @@ impl std::fmt::Display for Token {
 }
 
 impl Token {
+    fn continues_expression(&self) -> bool {
+        matches!(
+            self,
+            Self::EqualEqual
+                | Self::BangEqual
+                | Self::LessThan
+                | Self::LessEqual
+                | Self::GreaterThan
+                | Self::GreaterEqual
+                | Self::Plus
+                | Self::Minus
+                | Self::Star
+                | Self::Slash
+                | Self::Percent
+                | Self::ShiftLeft
+                | Self::ShiftRight
+                | Self::Amp
+                | Self::Pipe
+                | Self::Caret
+                | Self::LBracket
+                | Self::Arrow
+                | Self::Dot
+        )
+    }
+
     /// A human-readable rendering for diagnostics, such as `` identifier `x` ``
     /// or `` `;` ``.
     fn describe(&self) -> String {
@@ -10591,31 +10616,9 @@ impl Parser {
                     })
                 });
             if proposition_at_program_point.is_ok()
-                && !matches!(
-                    self.peek(),
-                    Some(
-                        Token::EqualEqual
-                            | Token::BangEqual
-                            | Token::LessThan
-                            | Token::LessEqual
-                            | Token::GreaterThan
-                            | Token::GreaterEqual
-                            | Token::Plus
-                            | Token::Minus
-                            | Token::Star
-                            | Token::Slash
-                            | Token::Percent
-                            | Token::ShiftLeft
-                            | Token::ShiftRight
-                            | Token::Amp
-                            | Token::Pipe
-                            | Token::Caret
-                            | Token::LBracket
-                            | Token::Arrow
-                            | Token::Dot
-                            | Token::DotDot
-                    )
-                )
+                && !self.peek().is_some_and(|token| {
+                    token.continues_expression() || matches!(token, Token::DotDot)
+                })
                 && !matches!(self.peek_ident(), Some("as" | "in"))
             {
                 // Refuse only once the proposition reading is chosen, so the
@@ -16204,6 +16207,10 @@ impl Parser {
 
     fn contract_expression_struct_name(&self, expression: &SyntaxTerm) -> Option<String> {
         crate::instrumentation::record_deterministic_work(1);
+        self.resolve_struct_name(expression)
+    }
+
+    fn resolve_struct_name(&self, expression: &SyntaxTerm) -> Option<String> {
         match expression {
             SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                 binding @ (crate::kernel::BindingName::ReferenceCarrier(_)
@@ -17209,38 +17216,10 @@ impl Parser {
             return self.parse_region_parameter_suffix(expression);
         }
         expression = self.resolve_reference_parameter(expression)?;
+        // Only field bases need a separate indexed lookup at this postfix step.
         let mut struct_name = match &expression {
             SyntaxTerm::Field { .. } => self.contract_expression_struct_name(&expression),
-            SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-                binding @ (crate::kernel::BindingName::ReferenceCarrier(_)
-                | crate::kernel::BindingName::Local(_)
-                | crate::kernel::BindingName::Static(_)),
-            )) => self.binding_struct_name(binding).cloned(),
-            SyntaxTerm::CUnary {
-                op: CUnaryOp::Cast(CastShape { pointee_struct, .. }),
-                ..
-            }
-            | SyntaxTerm::ProgramExpression(ProgramExpression::Cast { pointee_struct, .. }) => {
-                pointee_struct.clone()
-            }
-            SyntaxTerm::QualifiedC { name, .. } => self
-                .qualified_object(name)
-                .and_then(|object| object.struct_name.clone()),
-            SyntaxTerm::Binding(name)
-            | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-                crate::kernel::BindingName::Named(name),
-            )) => self
-                .names
-                .struct_params
-                .get(name)
-                .or_else(|| self.names.aggregate_objects.get(name))
-                .cloned(),
-            SyntaxTerm::Old(inner)
-            | SyntaxTerm::Exact(inner)
-            | SyntaxTerm::At {
-                expression: inner, ..
-            } => self.contract_expression_struct_name(inner),
-            _ => None,
+            _ => self.resolve_struct_name(&expression),
         };
         // A struct double pointer indexes pointer slots, not struct objects.
         if let SyntaxTerm::Binding(name)
@@ -20241,31 +20220,10 @@ impl Parser {
         else {
             return false;
         };
-        matches!(
-            self.tokens.get(close + 1),
-            Some(
-                Token::LParen
-                    | Token::EqualEqual
-                    | Token::BangEqual
-                    | Token::LessThan
-                    | Token::LessEqual
-                    | Token::GreaterThan
-                    | Token::GreaterEqual
-                    | Token::Plus
-                    | Token::Minus
-                    | Token::Star
-                    | Token::Slash
-                    | Token::Percent
-                    | Token::ShiftLeft
-                    | Token::ShiftRight
-                    | Token::Amp
-                    | Token::Pipe
-                    | Token::Caret
-                    | Token::LBracket
-                    | Token::Arrow
-                    | Token::Dot
-            )
-        ) || self.starts_cast_at(close + 1)
+        let next = self.tokens.get(close + 1);
+        matches!(next, Some(Token::LParen))
+            || next.is_some_and(Token::continues_expression)
+            || self.starts_cast_at(close + 1)
     }
 
     /// Whether `as` at `index` begins a cast: `as` and a numeric type name,

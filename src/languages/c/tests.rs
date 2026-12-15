@@ -12816,6 +12816,21 @@ fn c_struct_pointer_indirection_rejects_incompatible_struct_pointers() {
 }
 
 #[test]
+fn array_parameter_adjustment_keeps_its_pointer_restrictions() {
+    for ty in ["float", "double", "void"] {
+        syntax::parse_function(&format!("int f({ty} **p) {{ return 0; }}"))
+            .expect("an explicit double pointer is supported");
+        let error = syntax::parse_function(&format!("int f({ty} *p[]) {{ return 0; }}"))
+            .expect_err("array adjustment excludes this element type");
+        assert!(
+            error
+                .message()
+                .contains("only scalar and pointer array parameters are supported")
+        );
+    }
+}
+
+#[test]
 fn c_struct_pointer_globals_and_returns_retain_struct_identity() {
     let functions = syntax::parse_functions(
         r#"
