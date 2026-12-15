@@ -350,6 +350,24 @@ impl ProofNode {
         })
     }
 
+    /// A path that leaves the loop separately spells C branch entry with
+    /// explicit steps. A joined certificate already contains the branch,
+    /// so only the path lineage carries those steps.
+    pub(super) fn maintenance_entry(parent: &Arc<Self>, goal: BranchId, count: usize) -> Arc<Self> {
+        let mut path = parent.lineage_steps(goal);
+        for _ in 0..count {
+            path = PathSteps::extended(&Arc::new(ProofStep::Step), &path);
+        }
+        Arc::new(Self {
+            parent: Some(parent.clone()),
+            step: None,
+            focused_branch: goal,
+            depth: parent.depth,
+            split_branches: vec![goal],
+            path_memo: std::sync::Mutex::new(vec![(goal, path)]),
+        })
+    }
+
     fn memoized_path(&self, goal: BranchId) -> Option<Arc<PathSteps>> {
         self.path_memo
             .lock()

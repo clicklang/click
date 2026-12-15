@@ -140,18 +140,6 @@ fn ends_after_split(continuation: &InternalProofNode) -> bool {
     }
 }
 
-fn ends_maintenance_after_split(mut continuation: &InternalProofNode) -> bool {
-    while let InternalProofNode::Linear { tactics, continuation: rest } = continuation
-        && tactics.iter().all(|indexed| matches!(
-            &indexed.tactic,
-            ProofTactic::Synthetic(operation) if matches!(operation.as_ref(), ProofTactic::FoldResource(_))
-        ))
-    {
-        continuation = rest;
-    }
-    ends_after_split(continuation)
-}
-
 /// A fact interface on an unchanged return state is a single proposition
 /// proof by cases. The continuation stays on the incoming outcome and the
 /// checked arm fact deltas supply additional common facts.
@@ -321,56 +309,6 @@ fn return_fact_assertions(
         return None;
     }
     Some(assertions)
-}
-
-fn preservation_join_prefix(body: &InternalProofNode) -> bool {
-    if let Some(tactics) = linear_execution_tactics(body) {
-        return tactics.iter().all(|step| {
-            SourceContext::ExecutionFrontier.admits(&step.tactic)
-                && !matches!(step.tactic, ProofTactic::Loop(_) | ProofTactic::Finish)
-        });
-    }
-    preservation_fact_join_prefix(body)
-}
-
-/// A nested logical proof can rejoin without crossing a loop edge when all
-/// its tactics stay at the current frontier. Nested bodies that run C use
-/// the preservation driver, which retains individual break and continue leaves.
-fn preservation_fact_join_prefix(mut body: &InternalProofNode) -> bool {
-    loop {
-        body = match body {
-            InternalProofNode::Done => return true,
-            InternalProofNode::Linear {
-                tactics,
-                continuation,
-            } if tactics
-                .iter()
-                .all(|step| bridges_without_executing(&step.tactic)) =>
-            {
-                continuation
-            }
-            InternalProofNode::If {
-                then_branch,
-                else_branch,
-                continuation,
-                ..
-            }
-            | InternalProofNode::Cases {
-                then_branch,
-                else_branch,
-                continuation,
-                ..
-            } if preservation_fact_join_prefix(then_branch)
-                && preservation_fact_join_prefix(else_branch) =>
-            {
-                continuation
-            }
-            InternalProofNode::Match {
-                arms, continuation, ..
-            } if arms.iter().all(preservation_fact_join_prefix) => continuation,
-            _ => return false,
-        };
-    }
 }
 
 fn return_fact_join(split: ProofTactic, assertions: &[ProofAssertion]) -> PostExecutionTactic {
@@ -1029,26 +967,6 @@ pub(in crate::surface::proof) fn terminal_cases_continuation_error() -> ClickErr
     .with_proof_refusal(ProofRefusal::Tactic)
 }
 
-fn check_preservation_split_continuation(
-    proof: &Proof<'_>,
-    source_index: usize,
-    continuation: &InternalProofNode,
-    disjunction: bool,
-) -> Result<(), ClickError> {
-    if !ends_after_split(continuation) {
-        let error = if disjunction {
-            terminal_cases_continuation_error()
-        } else {
-            terminal_if_continuation_error()
-        };
-        return Err(proof
-            .clone()
-            .at_source_tactic(source_index)
-            .attach_step_diagnostic(error));
-    }
-    Ok(())
-}
-
 /// A terminal match owns the end of its region, regardless of its live cases.
 fn check_match_continuation(
     proof: &Proof<'_>,
@@ -1531,11 +1449,6 @@ fn flat_post_execution_tactic(tactic: &ProofTactic) -> Option<PostExecutionTacti
         return Some(PostExecutionTactic::Leaf(tactic.clone()));
     }
     match tactic {
-        ProofTactic::Synthetic(operation)
-            if matches!(operation.as_ref(), ProofTactic::FoldResource(_)) =>
-        {
-            Some(PostExecutionTactic::Leaf(tactic.clone()))
-        }
         ProofTactic::StepProved { step, .. }
             if matches!(
                 step.as_ref(),
@@ -2501,52 +2414,6 @@ fn edit_direct_finish(
         region = region
             .continuation_mut()
             .expect("the arm owns this finish marker");
-    }
-}
-
-/// Whether no path through `arm` reaches its split's join: it writes
-/// `finish()`, or it ends in a split with nothing after it whose arms all
-/// finish in turn.
-fn every_path_finishes(arm: &InternalProofNode) -> bool {
-    if direct_finish_site(arm).is_some() {
-        return true;
-    }
-    let mut node = arm;
-    loop {
-        node = match node {
-            InternalProofNode::Linear { continuation, .. }
-            | InternalProofNode::Open { continuation, .. } => continuation,
-            InternalProofNode::If {
-                then_branch,
-                else_branch,
-                continuation,
-                ..
-            }
-            | InternalProofNode::Cases {
-                then_branch,
-                else_branch,
-                continuation,
-                ..
-            }
-            | InternalProofNode::Branch {
-                then_branch,
-                else_branch,
-                continuation,
-                ..
-            } => {
-                return ends_after_split(continuation)
-                    && every_path_finishes(then_branch)
-                    && every_path_finishes(else_branch);
-            }
-            InternalProofNode::Match {
-                arms, continuation, ..
-            } => {
-                return ends_after_split(continuation) && arms.iter().all(every_path_finishes);
-            }
-            InternalProofNode::Done
-            | InternalProofNode::CallOutcomes { .. }
-            | InternalProofNode::SwitchBranch { .. } => return false,
-        };
     }
 }
 
@@ -3684,321 +3551,28 @@ pub(in crate::surface::proof) fn preservation_smart_step<'a>(
     }
 }
 
-thread_local! {
-    /// The continuation nodes the preservation proof under way has entered
-    /// from a finished arm, by address, each with the program points paths
-    /// entered it at. See [`enter_preservation_continuation`].
-    static PRESERVATION_CONTINUATIONS: std::cell::RefCell<
-        Vec<(usize, crate::kernel::proof::ExecutionFrontier)>,
-    > = const { std::cell::RefCell::new(Vec::new()) };
+/// At the end of a logical arm, stop at its current frontier. A written
+/// finish switches that arm to proving the iteration, including its implicit
+/// tail. A completed or refuted path has no frontier to offer its parent.
+#[derive(Default)]
+pub(in crate::surface::proof) enum MaintenanceRoute<'a> {
+    #[default]
+    Iteration,
+    Arm {
+        interface: bool,
+    },
+    Branch(ExecutionSplit<'a>),
+    Scope,
+    Rejoin(Option<(usize, &'static str)>),
 }
 
-/// Records that a path which finished a split's arm is entering the tactics
-/// written after the split at `frontier`, and returns whether it is the
-/// first to enter them at that program point.
-///
-/// Paths that reach those tactics at different program points are different
-/// paths of the C: one arm stepped to a `break` and another to the body's
-/// end, say, and each has to be finished its own way. Two that reach them at
-/// one program point are one path of the C split in two by the proof, which
-/// is the case that would check the rest of the body twice. The record holds
-/// one entry per path of the body, so the scan is over the body's own paths.
-fn enter_preservation_continuation(
-    node: &InternalProofNode,
-    frontier: &crate::kernel::proof::ExecutionFrontier,
-) -> bool {
-    let node = std::ptr::from_ref(node) as usize;
-    PRESERVATION_CONTINUATIONS.with(|entered| {
-        let mut entered = entered.borrow_mut();
-        if entered
-            .iter()
-            .any(|(other, at)| *other == node && at.at_same_program_point(frontier))
-        {
-            return false;
-        }
-        entered.push((node, frontier.clone()));
-        true
-    })
-}
-
-/// Runs one loop's preservation proof with its own record of the
-/// continuations its paths enter, so a loop proved inside another loop's
-/// body neither sees nor disturbs the outer record.
-pub(in crate::surface::proof) fn with_preservation_continuation_record<R>(
-    operation: impl FnOnce() -> R,
-) -> R {
-    let outer =
-        PRESERVATION_CONTINUATIONS.with(|entered| std::mem::take(&mut *entered.borrow_mut()));
-    let result = operation();
-    PRESERVATION_CONTINUATIONS.with(|entered| *entered.borrow_mut() = outer);
-    result
-}
-
-/// Runs the feasible arms of a terminal split to their separate loop boundaries.
+/// Run a maintenance block once. Nested arms return their live frontier
+/// to the split that owns them. Only the parent runs the shared suffix.
 #[allow(clippy::too_many_arguments)]
-fn advance_terminal_preservation_arms<'a>(
+pub(in crate::surface::proof) fn advance_preservation_region<'a>(
     mut proof: Proof<'a>,
-    arms: [&InternalProofNode; 2],
-    joining: Option<(Option<&[ProofAssertion]>, &InternalProofNode)>,
-    split_tactic: (usize, &'static str),
-    focus: impl Fn(&Proof<'a>, bool) -> Result<Option<Proof<'a>>, ClickError>,
-    mut expansion_capture: Option<&mut ExpansionCapture>,
-    proof_site: Option<&ProofSite>,
-    owning_source_index: usize,
-    claim_label: &crate::surface::ClaimId,
-    leaves: &mut Vec<Proof<'a>>,
-    refuted_case_paths: &mut Vec<(ExecutionProofState, ProofCertificate)>,
-    unfinished: &mut Vec<UnfinishedPreservationPath<'a>>,
-) -> Result<Proof<'a>, ClickError> {
-    let parent = proof.clone();
-    for (value, arm) in [true, false].into_iter().zip(arms) {
-        let Some(focused) = focus(&proof, value)? else {
-            continue;
-        };
-        proof = advance_preservation_arm(
-            focused.restore_branch_local_scope_from(&parent),
-            arm,
-            &[],
-            joining,
-            |proof| Ok(proof.restore_branch_local_scope_from(&parent)),
-            expansion_capture.as_deref_mut(),
-            proof_site,
-            owning_source_index,
-            claim_label,
-            leaves,
-            refuted_case_paths,
-            unfinished,
-            Some(split_tactic),
-        )?;
-    }
-    Ok(proof)
-}
-
-/// Check one split arm against the enclosing iteration. An explicitly
-/// finishing arm takes its own path to the boundary. The continuing arm
-/// drops its lexical bindings before checking the interface and suffix.
-#[allow(clippy::too_many_arguments)]
-fn advance_preservation_arm<'a>(
-    mut proof: Proof<'a>,
-    arm: &InternalProofNode,
-    pending: &[&InternalProofNode],
-    joining: Option<(Option<&[ProofAssertion]>, &InternalProofNode)>,
-    leave_arm: impl FnOnce(Proof<'a>) -> Result<Proof<'a>, ClickError>,
-    mut expansion_capture: Option<&mut ExpansionCapture>,
-    proof_site: Option<&ProofSite>,
-    owning_source_index: usize,
-    claim_label: &crate::surface::ClaimId,
-    leaves: &mut Vec<Proof<'a>>,
-    refuted_case_paths: &mut Vec<(ExecutionProofState, ProofCertificate)>,
-    unfinished: &mut Vec<UnfinishedPreservationPath<'a>>,
-    last_tactic: Option<(usize, &'static str)>,
-) -> Result<Proof<'a>, ClickError> {
-    let finish_site = direct_finish_site(arm);
-    let (region, pending) = if let Some((ensuring, continuation)) =
-        joining.filter(|_| finish_site.is_none() && !every_path_finishes(arm))
-    {
-        let Ok(advanced) = advance_focused_execution_region(
-            proof,
-            None,
-            arm,
-            expansion_capture.as_deref_mut(),
-            proof_site,
-            owning_source_index,
-            0,
-        )?
-        else {
-            return Err(ClickError::new(format!(
-                "`{claim_label}`: the continuing arm did not reach the join",
-            )));
-        };
-        if advanced.is_at_function_exit() {
-            leaves.push(advanced.clone());
-            return Ok(advanced);
-        }
-        proof = leave_arm(advanced)?;
-        if let Some(assertions) = ensuring {
-            proof = proof.check_sole_arm_interface(assertions)?;
-        }
-        (continuation, pending)
-    } else {
-        (arm, pending)
-    };
-    advance_preservation_region(
-        proof,
-        region,
-        pending,
-        finish_site,
-        expansion_capture,
-        proof_site,
-        owning_source_index,
-        claim_label,
-        leaves,
-        refuted_case_paths,
-        unfinished,
-        last_tactic,
-    )
-}
-
-/// Expose a resource scope at the split and restore it on every arm that
-/// explicitly leaves it, as well as on the path through its normal end.
-/// The resulting certificate uses the ordinary checked unfold and fold
-/// operations, so preservation leaves need no extra scope interpreter.
-pub(in crate::surface::proof) fn expand_finishing_maintenance_scopes(
-    mut node: &mut InternalProofNode,
-) {
-    fn append(node: &mut InternalProofNode, tail: InternalProofNode) {
-        let mut end = node;
-        while !matches!(end, InternalProofNode::Done) {
-            end = end.continuation_mut().expect("nonterminal node");
-        }
-        *end = tail;
-    }
-
-    fn operation(tactic: ProofTactic, continuation: InternalProofNode) -> InternalProofNode {
-        InternalProofNode::Linear {
-            tactics: vec![IndexedTactic {
-                index: 0,
-                source_index: usize::MAX,
-                tactic: ProofTactic::Synthetic(Box::new(tactic)),
-            }],
-            continuation: Box::new(continuation),
-        }
-    }
-
-    fn arms(node: &mut InternalProofNode) -> &mut [InternalProofNode] {
-        match node {
-            InternalProofNode::Match { arms, .. } => arms,
-            _ => &mut [],
-        }
-    }
-
-    fn restore_finishing_arms(mut node: &mut InternalProofNode, resource: &ResourceClause) -> bool {
-        let mut finishes = false;
-        let mut restore = |arm: &mut InternalProofNode| {
-            if direct_finish_site(arm).is_some() {
-                append(
-                    arm,
-                    operation(
-                        ProofTactic::FoldResource(resource.clone()),
-                        InternalProofNode::Done,
-                    ),
-                );
-                finishes = true;
-            }
-            finishes |= restore_finishing_arms(arm, resource);
-        };
-        loop {
-            match node {
-                InternalProofNode::If {
-                    then_branch,
-                    else_branch,
-                    ..
-                }
-                | InternalProofNode::Cases {
-                    then_branch,
-                    else_branch,
-                    ..
-                }
-                | InternalProofNode::Branch {
-                    then_branch,
-                    else_branch,
-                    ..
-                } => {
-                    restore(then_branch);
-                    restore(else_branch);
-                }
-                InternalProofNode::CallOutcomes {
-                    returned_branch,
-                    threw_branch,
-                    ..
-                } => {
-                    restore(returned_branch);
-                    restore(threw_branch);
-                }
-                _ => arms(node).iter_mut().for_each(&mut restore),
-            }
-            if matches!(node, InternalProofNode::Done) {
-                return finishes;
-            }
-            node = node.continuation_mut().expect("nonterminal node");
-        }
-    }
-
-    loop {
-        match node {
-            InternalProofNode::Open {
-                resource,
-                body,
-                continuation,
-                ..
-            } => {
-                expand_finishing_maintenance_scopes(body);
-                if let OpenTarget::Composite(resource) = resource
-                    && restore_finishing_arms(body, resource)
-                {
-                    let mut body = std::mem::replace(body.as_mut(), InternalProofNode::Done);
-                    let continuation =
-                        std::mem::replace(continuation.as_mut(), InternalProofNode::Done);
-                    append(
-                        &mut body,
-                        operation(ProofTactic::FoldResource(resource.clone()), continuation),
-                    );
-                    *node = operation(ProofTactic::UnfoldResource(resource.clone()), body);
-                }
-            }
-            InternalProofNode::If {
-                then_branch,
-                else_branch,
-                ..
-            }
-            | InternalProofNode::Cases {
-                then_branch,
-                else_branch,
-                ..
-            }
-            | InternalProofNode::Branch {
-                then_branch,
-                else_branch,
-                ..
-            } => {
-                expand_finishing_maintenance_scopes(then_branch);
-                expand_finishing_maintenance_scopes(else_branch);
-            }
-            InternalProofNode::CallOutcomes {
-                returned_branch,
-                threw_branch,
-                ..
-            } => {
-                expand_finishing_maintenance_scopes(returned_branch);
-                expand_finishing_maintenance_scopes(threw_branch);
-            }
-            _ => arms(node)
-                .iter_mut()
-                .for_each(expand_finishing_maintenance_scopes),
-        }
-        if matches!(node, InternalProofNode::Done) {
-            return;
-        }
-        node = node.continuation_mut().expect("nonterminal node");
-    }
-}
-
-/// Drives one preservation program region on the typed boundary `Proof`.
-/// `pending` is the stack of continuation nodes still owed to the current
-/// path, innermost first. A proof-level split without `ensuring` keeps its
-/// arms separate to the loop's typed boundary, where every leaf is collected
-/// for the caller's per-path bundle, certificate, and effect processing.
-/// That is allowed only while at most one of its arms goes on into the
-/// tactics written after it: a second arm reaching them is refused, because
-/// it would check the rest of the body once per arm. There is no
-/// secondary interpreter: a tactic outside the checked operations is a
-/// prompt failure naming the tactic.
-#[allow(clippy::too_many_arguments)]
-pub(in crate::surface::proof) fn advance_preservation_region<'a, 'node>(
-    mut proof: Proof<'a>,
-    mut node: &'node InternalProofNode,
-    mut pending: &[&'node InternalProofNode],
-    finish_site: Option<usize>,
+    mut node: &InternalProofNode,
+    route: &mut MaintenanceRoute<'a>,
     mut expansion_capture: Option<&mut ExpansionCapture>,
     proof_site: Option<&ProofSite>,
     owning_source_index: usize,
@@ -4038,13 +3612,6 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a, 'node>(
                 }
             })?;
             for deferred in Arc::unwrap_or_clone(tactics) {
-                if let PostExecutionTactic::Leaf(ProofTactic::Synthetic(operation)) =
-                    &deferred.tactic
-                    && let ProofTactic::FoldResource(resource) = operation.as_ref()
-                {
-                    proof = proof.leave_maintenance_resource_scope(Some(resource))?;
-                    continue;
-                }
                 proof = proof.defer_post_execution_source_tactic(
                     deferred.tactic_index,
                     deferred.source_index,
@@ -4062,7 +3629,7 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a, 'node>(
             node,
             proof.execution_frontier_index().unwrap_or_default(),
         );
-        return match node {
+        match node {
             InternalProofNode::Match {
                 index,
                 source_index,
@@ -4072,164 +3639,79 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a, 'node>(
                 ..
             } => {
                 proof = proof.with_execution_tactic_index(*index)?;
-                if arms.iter().any(|arm| direct_finish_site(arm).is_some()) {
-                    let mut terminal_source = (**proof_match).clone();
-                    terminal_source.ensuring = None;
-                    let plan = proof.plan_execution_match(&Arc::new(terminal_source))?;
-                    let live = plan.live_cases();
-                    let (continuing, finishing): (Vec<_>, Vec<_>) = live
-                        .iter()
-                        .copied()
-                        .partition(|&arm| direct_finish_site(&arms[arm]).is_none());
-                    if !finishing.is_empty() {
-                        if continuing.len() > 1 {
-                            let plan = proof.plan_execution_match(proof_match)?;
-                            let (split, record) =
-                                proof.split_execution_match_group(plan.condition(&finishing))?;
-                            let checked = advance_preservation_match_group(
-                                split.focus_execution_if_arm(&record, true)?,
-                                &plan,
-                                arms,
-                                &finishing,
-                                &[],
-                                None,
-                                expansion_capture.as_deref_mut(),
-                                proof_site,
-                                owning_source_index,
-                                claim_label,
-                                leaves,
-                                refuted_case_paths,
-                                unfinished,
-                                1,
-                                Some((*index, "match")),
-                            )?;
-                            let mut certificates = vec![None; arms.len()];
-                            let joined = advance_execution_match_group(
-                                checked.focus_execution_if_arm(&record, false)?,
-                                &plan,
-                                arms,
-                                &continuing,
-                                &mut certificates,
-                                expansion_capture.as_deref_mut(),
-                                proof_site,
-                                owning_source_index,
-                                0,
-                                1,
-                                proof_match.ensuring.as_deref(),
-                                false,
-                                true,
-                            )?;
-                            let Ok(joined) = joined else {
-                                return Err(proof.step_error(
-                                    "continuing match constructors must reach a shared live loop frontier",
-                                ));
-                            };
-                            proof = joined.retain_preservation_match_continuation(
-                                &record,
-                                &plan,
-                                &continuing,
-                                certificates,
-                                *source_index,
-                            )?;
-                            node = continuation;
-                            last_tactic = Some((*index, "match"));
-                            continue;
-                        }
-                        if continuing.is_empty() && !ends_maintenance_after_split(continuation) {
-                            return Err(proof.step_error(
-                                "every live `match` arm finishes this iteration; move the following tactics into the arms",
-                            ));
-                        }
-                        return advance_preservation_match_group(
-                            proof,
-                            &plan,
-                            arms,
-                            &live,
-                            &[],
-                            Some((proof_match.ensuring.as_deref(), continuation)),
-                            expansion_capture,
-                            proof_site,
-                            owning_source_index,
-                            claim_label,
-                            leaves,
-                            refuted_case_paths,
-                            unfinished,
-                            0,
-                            Some((*index, "match")),
-                        );
-                    }
-                }
-                let explicit = proof_match.ensuring.is_some();
-                // A final empty arm owns its unfinished path, so report that
-                // arm's frontier instead of joining it into the match frontier.
-                let empty_final_arm = ends_maintenance_after_split(continuation)
-                    && arms
-                        .iter()
-                        .any(|arm| matches!(arm, InternalProofNode::Done));
-                let has_continuation = !ends_after_split(continuation)
-                    || pending.iter().any(|tail| !ends_after_split(tail));
-                // Only rejoin bare `match` arms when a continuation follows; a
-                // terminal `match` drives each arm directly to its boundary
-                // without speculatively running every arm twice.
-                if explicit
-                    || (!empty_final_arm
-                        && has_continuation
-                        && arms.iter().all(preservation_join_prefix))
-                {
-                    let mut captured = expansion_capture.as_deref().cloned();
-                    let joined = advance_execution_match(
-                        proof.clone(),
-                        proof_match,
-                        *source_index,
+                proof =
+                    proof.prepare_execution_match(proof_match.ensuring.is_some(), *source_index)?;
+                let marker = proof.checkpoint();
+                let plan = proof.plan_execution_match(proof_match)?;
+                let live = plan.live_cases();
+                let mut certificates = (0..arms.len())
+                    .map(|i| plan.excluded_certificate(i).cloned())
+                    .collect::<Vec<_>>();
+                let mut continuing = Vec::new();
+                if live.is_empty() {
+                    proof = proof.finish_refuted_execution_match(&plan)?;
+                } else {
+                    proof = advance_preservation_match_group(
+                        proof,
+                        &plan,
                         arms,
-                        None,
-                        !explicit,
-                        captured.as_mut(),
+                        &live,
+                        &mut certificates,
+                        &mut continuing,
+                        proof_match.ensuring.as_deref(),
+                        expansion_capture.as_deref_mut(),
                         proof_site,
                         owning_source_index,
+                        claim_label,
+                        leaves,
+                        refuted_case_paths,
+                        unfinished,
                         0,
+                        *index,
                     )?;
-                    if let Ok((joined, refuted)) = joined {
-                        if let (Some(capture), Some(updated)) =
-                            (expansion_capture.as_deref_mut(), captured)
-                        {
-                            *capture = updated;
-                        }
-                        if refuted {
-                            let execution = joined.execution_view()?.execution.clone();
-                            refuted_case_paths.push((execution, joined.path_certificate()?));
-                            return Ok(joined);
-                        }
-                        proof = joined;
-                        node = continuation;
-                        last_tactic = Some((*index, "match"));
-                        continue;
-                    }
-                    if explicit {
-                        return Err(ClickError::new(format!(
-                            "`{claim_label}` tactic {index}: proof `match` did not rejoin as a checked preservation operation"
-                        )));
-                    }
                 }
-                check_match_continuation(&proof, proof_match, *source_index, continuation)?;
-                let plan = proof.plan_execution_match(proof_match)?;
-                advance_preservation_match_group(
-                    proof,
-                    &plan,
-                    arms,
-                    &plan.live_cases(),
-                    &[],
-                    None,
-                    expansion_capture,
-                    proof_site,
-                    owning_source_index,
-                    claim_label,
-                    leaves,
-                    refuted_case_paths,
-                    unfinished,
-                    0,
-                    Some((*index, "match")),
-                )
+                if continuing.is_empty() {
+                    if !ends_after_split(continuation) {
+                        return Err(proof.step_error("every live `match` arm finishes this iteration; move the following tactics into the arms"));
+                    }
+                    return Ok(proof);
+                }
+                if continuing.len() == 1
+                    && let Some(assertions) = &proof_match.ensuring
+                {
+                    proof = proof.check_sole_arm_interface(assertions)?;
+                }
+                if continuing.len() == live.len() {
+                    let proofs = certificates
+                        .into_iter()
+                        .collect::<Option<Vec<_>>>()
+                        .ok_or_else(|| proof.step_error("match lost a checked constructor arm"))?;
+                    proof = proof.finish_execution_match(
+                        &marker,
+                        proof_match,
+                        proofs,
+                        plan.take_trace(),
+                    )?;
+                } else if continuing.len() > 1 {
+                    proof = proof.retain_preservation_match_continuation(
+                        &marker,
+                        &plan,
+                        &continuing,
+                        certificates,
+                        *source_index,
+                    )?;
+                }
+                node = continuation;
+                let description = if continuing
+                    .iter()
+                    .all(|&i| matches!(arms[i], InternalProofNode::Done))
+                {
+                    "match, inside an arm with no tactics"
+                } else {
+                    "match"
+                };
+                last_tactic = Some((*index, description));
+                continue;
             }
             InternalProofNode::Done => {
                 // A `return` completes this preservation path immediately.  The
@@ -4244,73 +3726,54 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a, 'node>(
                     leaves.push(proof.clone());
                     return Ok(proof);
                 }
-                let Some((next, rest)) = pending.split_first() else {
-                    if !proof.is_at_region_boundary() {
-                        // One certified iteration is a path that reaches the
-                        // body's end, a `continue`, or a `break`. A path that
-                        // stops anywhere else has not been proved at all. A
-                        // script still being written stops inside the body; it
-                        // is set aside so the region's other paths still run
-                        // and the finished ones still close their back edges,
-                        // and the frontier it reached is reported after that
-                        // (`describe_unfinished_preservation`). Anything else is
-                        // a complete-but-wrong body.
-                        if proof.execution_view().is_ok_and(|view| {
-                            matches!(
-                                view.frontier.position,
-                                FrontierPosition::StatementEntry { .. }
-                            )
-                        }) {
-                            // The script ran out before the body did: the rest
-                            // of the body runs as the automatic closer runs a
-                            // whole one, and each path it reaches closes its
-                            // back edge like a written one. A rest that does not
-                            // run reports the frontier the script reached.
-                            match walk_loop_body(proof.clone()) {
-                                Ok(completed) => leaves.extend(completed),
-                                Err(error) => unfinished.push(UnfinishedPreservationPath {
-                                    proof: proof.clone(),
-                                    last_tactic,
-                                    walk_failure: Some(error.raw_summary().to_string()),
-                                }),
-                            }
-                            return Ok(proof);
-                        }
-                        return Err(ClickError::new(format!(
-                            "`{claim_label}` must execute exactly one complete loop-body iteration, ending at the body's end, a `continue`, a `break`, or the loop's test when it is false"
-                        )));
-                    }
-                    leaves.push(proof.clone());
-                    return Ok(proof);
-                };
-                // The tactics after a split belong to one path. A second path
-                // reaching them means two arms of that split, or of a split
-                // nested in one of its arms, are both still live: running them
-                // again would check the rest of the body once per arm.
-                //
-                // Tactics a smart tactic generated are not held to this. The
-                // automatic closer walks each path of the C on its own and its
-                // search has its own budget; its certificate writes each path's
-                // tail inside the arm that reaches it, which is the shape this
-                // rule asks a written proof for.
-                let generated = execution_region_leading_tactic(next)
-                    .is_some_and(|tactic| tactic.source_index == usize::MAX);
-                if !matches!(next, InternalProofNode::Done)
-                    && !generated
-                    && proof
-                        .execution_view()
-                        .is_ok_and(|view| !enter_preservation_continuation(next, view.frontier))
+                if matches!(route, MaintenanceRoute::Branch(_) | MaintenanceRoute::Scope)
+                    || (matches!(route, MaintenanceRoute::Arm { .. })
+                        && (!proof.is_at_region_boundary()
+                            || (matches!(route, MaintenanceRoute::Arm { interface: true })
+                                && proof.execution_view()?.frontier.loop_control
+                                    == LoopControlExit::BodyEnd)))
                 {
-                    let after = execution_region_leading_tactic(next)
-                        .map(|tactic| format!(" (tactic {})", tactic.index))
-                        .unwrap_or_default();
-                    return Err(ClickError::new(format!(
-                        "`{claim_label}`: the tactics after a proof split in this loop body{after} are reached by more than one of its arms at the same program point, so they would be checked once per arm. Rejoin the arms where they end with `match value ensuring {{ ... }} {{ ... }}` or `if P ensuring {{ ... }} then {{ ... }} else {{ ... }}`, or move those tactics into each arm"
-                    )).with_proof_refusal(ProofRefusal::Tactic));
+                    *route = MaintenanceRoute::Rejoin(last_tactic);
+                    return Ok(proof);
                 }
-                node = next;
-                pending = rest;
-                continue;
+                if !proof.is_at_region_boundary() {
+                    // One certified iteration is a path that reaches the
+                    // body's end, a `continue`, or a `break`. A path that
+                    // stops anywhere else has not been proved at all. A
+                    // script still being written stops inside the body; it
+                    // is set aside so the region's other paths still run
+                    // and the finished ones still close their back edges,
+                    // and the frontier it reached is reported after that
+                    // (`describe_unfinished_preservation`). Anything else is
+                    // a complete-but-wrong body.
+                    if proof.execution_view().is_ok_and(|view| {
+                        matches!(
+                            view.frontier.position,
+                            FrontierPosition::StatementEntry { .. }
+                        )
+                    }) {
+                        // The script ran out before the body did: the rest
+                        // of the body runs as the automatic closer runs a
+                        // whole one, and each path it reaches closes its
+                        // back edge like a written one. A rest that does not
+                        // run reports the frontier the script reached.
+                        proof = proof.restore_maintenance_scopes()?;
+                        match walk_loop_body(proof.clone()) {
+                            Ok(completed) => leaves.extend(completed),
+                            Err(error) => unfinished.push(UnfinishedPreservationPath {
+                                proof: proof.clone(),
+                                last_tactic,
+                                walk_failure: Some(error.raw_summary().to_string()),
+                            }),
+                        }
+                        return Ok(proof);
+                    }
+                    return Err(ClickError::new(format!(
+                        "`{claim_label}` must execute exactly one complete loop-body iteration, ending at the body's end, a `continue`, a `break`, or the loop's test when it is false"
+                    )));
+                }
+                leaves.push(proof.clone());
+                return Ok(proof);
             }
             InternalProofNode::Linear {
                 tactics,
@@ -4318,27 +3781,18 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a, 'node>(
             } => {
                 for (offset, indexed) in tactics.iter().enumerate() {
                     if matches!(indexed.tactic, ProofTactic::Finish) {
-                        if finish_site != Some(indexed.source_index) {
+                        if let MaintenanceRoute::Branch(record) = route {
+                            proof = proof
+                                .at_source_tactic(indexed.source_index)
+                                .finish_source_branch_arm(record)?;
+                        } else if !matches!(route, MaintenanceRoute::Arm { .. }) {
                             return Err(proof
                                 .at_source_tactic(indexed.source_index)
                                 .step_error("`finish()` requires a split arm")
                                 .with_failed_tactic("finish"));
                         }
-                        pending = &[];
+                        *route = MaintenanceRoute::Iteration;
                         continue;
-                    }
-                    if let ProofTactic::Synthetic(operation) = &indexed.tactic {
-                        match operation.as_ref() {
-                            ProofTactic::UnfoldResource(resource) => {
-                                proof = proof.enter_maintenance_resource_scope(resource.clone())?;
-                                continue;
-                            }
-                            ProofTactic::FoldResource(resource) => {
-                                proof = proof.leave_maintenance_resource_scope(Some(resource))?;
-                                continue;
-                            }
-                            _ => {}
-                        }
                     }
                     // A refuted path owes no invariant or measure and contributes
                     // no back edge or exit. Retain its terminal step for replay.
@@ -4503,6 +3957,17 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a, 'node>(
                             }
                         }
                         ProofTactic::Loop(clause) => {
+                            if let MaintenanceRoute::Branch(record) = route {
+                                proof = proof.apply_frontier_local_loop_in_branch(
+                                    expansion_capture.as_deref_mut(),
+                                    clause,
+                                    indexed.index,
+                                    indexed.source_index,
+                                    record,
+                                )?;
+                                last_tactic = Some((indexed.index, "loop"));
+                                continue;
+                            }
                             let (next, guard) = proof.apply_maintenance_loop(
                                 expansion_capture.as_deref_mut(),
                                 clause,
@@ -4514,7 +3979,7 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a, 'node>(
                                 if !guard.continues
                                     && (tactics[offset + 1..].iter().any(|step| {
                                         !matches!(step.tactic, ProofTactic::ImplicitSolve)
-                                    }) || !ends_maintenance_after_split(continuation))
+                                    }) || !ends_after_split(continuation))
                                 {
                                     return Err(proof.step_error(
                                         "the loop's finishing guard leaves no continuation for this tactic",
@@ -4528,8 +3993,7 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a, 'node>(
                                 let finished = advance_preservation_region(
                                     guard.proof,
                                     &region,
-                                    &[],
-                                    None,
+                                    &mut MaintenanceRoute::Iteration,
                                     expansion_capture.as_deref_mut(),
                                     proof_site,
                                     owning_source_index,
@@ -4609,172 +4073,37 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a, 'node>(
                 proof = proof
                     .with_execution_tactic_index(*index)?
                     .at_source_tactic(*source_index);
-                let finishes = [then_branch.as_ref(), else_branch.as_ref()]
-                    .map(|arm| direct_finish_site(arm).is_some());
-                if finishes == [true, true] && !ends_maintenance_after_split(continuation) {
-                    return Err(proof.step_error(
-                        "every live arm finishes this iteration; move the following tactics into the arms",
-                    ));
-                }
-                if finishes == [false, false] && ensuring.is_some() {
-                    let alone = if disjunction {
-                        InternalProofNode::Cases {
-                            index: *index,
-                            source_index: *source_index,
-                            disjunction: condition.clone(),
-                            ensuring: ensuring.clone(),
-                            then_branch: then_branch.clone(),
-                            else_branch: else_branch.clone(),
-                            continuation: Box::new(InternalProofNode::Done),
-                        }
-                    } else {
-                        InternalProofNode::If {
-                            index: *index,
-                            source_index: *source_index,
-                            condition: condition.clone(),
-                            ensuring: ensuring.clone(),
-                            then_branch: then_branch.clone(),
-                            else_branch: else_branch.clone(),
-                            continuation: Box::new(InternalProofNode::Done),
-                        }
-                    };
-                    let Ok(joined) = advance_focused_execution_region(
-                        proof,
-                        None,
-                        &alone,
-                        expansion_capture.as_deref_mut(),
-                        proof_site,
-                        owning_source_index,
-                        0,
-                    )?
-                    else {
-                        return Err(ClickError::new(format!(
-                            "`{claim_label}` tactic {index}: proof `{tactic}` did not rejoin as a checked preservation operation"
-                        )));
-                    };
-                    proof = joined;
-                    if disjunction {
-                        crate::surface::proof::note_preservation_cases_rejoined(*index);
-                    }
-                    node = continuation;
-                    last_tactic = Some((*index, tactic));
-                    continue;
-                }
-                let driver = proof.driver();
-                let has_continuation = !ends_after_split(continuation)
-                    || pending.iter().any(|tail| !ends_after_split(tail));
-                // With no shared proof suffix, each written path can
-                // finish its own iteration (including break or continue).
-                // Leave those paths to the preservation split below.
-                // An empty arm still needs the C split to establish
-                // infeasibility, even at the end of maintenance.
-                if !disjunction
-                    && let Some((then_steps, else_steps)) =
-                        expanded_execution_if_steps(then_branch, else_branch).map_err(|_| {
-                            ClickError::new(format!(
-                                "`{claim_label}` tactic {index}: proof `if` nests past the checked execution region depth"
-                            ))
-                            .with_context(format!(
-                                "the checked execution region nesting limit is {MAX_CHECKED_EXECUTION_REGION_DEPTH}",
-                            ))
-                            .with_failed_tactic(tactic)
-                            .with_kind(ClickErrorKind::Unsupported)
-                        })?
-                    && (has_continuation || then_steps.is_empty() || else_steps.is_empty())
-                    && proof.frontier_is_execution_branch(condition)?
-                {
-                    proof =
-                        driver.apply_expanded_execution_if(condition, &then_steps, &else_steps)?;
-                    node = continuation;
-                    last_tactic = Some((*index, tactic));
-                    continue;
-                }
-                if finishes == [false, false]
-                    && has_continuation
-                    && preservation_join_prefix(then_branch)
-                    && preservation_join_prefix(else_branch)
-                {
-                    let prepared = if disjunction {
-                        driver.prove_cases_disjunction(condition)?
-                    } else {
-                        proof.clone()
-                    };
-                    let (split, record) = if disjunction {
-                        prepared.split_preservation_disjunction(condition.clone(), *source_index)?
-                    } else {
-                        prepared.split_focused_execution_if(condition.clone())?
-                    };
-                    let mut captured = expansion_capture.as_deref().cloned();
-                    if let Ok((joined, _)) = advance_case_split_arms(
-                        split,
-                        &record,
-                        None,
-                        then_branch,
-                        else_branch,
-                        false,
-                        None,
-                        true,
-                        None,
-                        captured.as_mut(),
-                        proof_site,
-                        owning_source_index,
-                        0,
-                    )? {
-                        if let (Some(capture), Some(updated)) =
-                            (expansion_capture.as_deref_mut(), captured)
-                        {
-                            *capture = updated;
-                        }
-                        proof = joined;
-                        if disjunction {
-                            crate::surface::proof::note_preservation_cases_rejoined(*index);
-                        }
-                        node = continuation;
-                        last_tactic = Some((*index, tactic));
-                        continue;
-                    }
-                }
-                let joining = if finishes == [false, false] {
-                    check_preservation_split_continuation(
-                        &proof,
-                        *source_index,
-                        continuation,
-                        disjunction,
-                    )?;
-                    None
-                } else {
-                    Some((ensuring.as_deref(), continuation.as_ref()))
-                };
-                if disjunction {
-                    let prepared = driver.prove_cases_disjunction(condition)?;
+                let (mut fork, record, feasible) = if disjunction {
+                    let prepared = proof.driver().prove_cases_disjunction(condition)?;
                     let (split, record) = prepared
                         .split_preservation_disjunction(condition.clone(), *source_index)?;
-                    advance_terminal_preservation_arms(
-                        split,
-                        [then_branch, else_branch],
-                        joining,
-                        (*index, tactic),
-                        |proof, value| proof.focus_execution_if_arm(&record, value).map(Some),
-                        expansion_capture.as_deref_mut(),
-                        proof_site,
-                        owning_source_index,
-                        claim_label,
-                        leaves,
-                        refuted_case_paths,
-                        unfinished,
-                    )
+                    (split, Some(record), [true, true])
                 } else {
-                    let (split, ids) = proof.split_preservation_case(condition, *index)?;
-                    advance_terminal_preservation_arms(
-                        split,
-                        [then_branch, else_branch],
-                        joining,
-                        (*index, tactic),
-                        |proof, value| {
-                            ids[usize::from(!value)]
-                                .map(|id| proof.focus_branch(id))
-                                .transpose()
-                        },
+                    proof.split_maintenance_if(condition, *index)?
+                };
+                let mut live = [None, None];
+                for (side, body) in [then_branch.as_ref(), else_branch.as_ref()]
+                    .into_iter()
+                    .enumerate()
+                {
+                    if !feasible[side] {
+                        note_dropped_execution_region(
+                            expansion_capture.as_deref_mut(),
+                            proof_site,
+                            body,
+                        );
+                        continue;
+                    }
+                    if let Some(record) = &record {
+                        fork = fork.focus_execution_if_arm(record, side == 0)?;
+                    }
+                    let mut arm = MaintenanceRoute::Arm {
+                        interface: ensuring.is_some(),
+                    };
+                    fork = advance_preservation_region(
+                        fork,
+                        body,
+                        &mut arm,
                         expansion_capture.as_deref_mut(),
                         proof_site,
                         owning_source_index,
@@ -4782,8 +4111,48 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a, 'node>(
                         leaves,
                         refuted_case_paths,
                         unfinished,
-                    )
+                        Some((*index, tactic)),
+                    )?;
+                    if let MaintenanceRoute::Rejoin(at) = arm {
+                        live[side] = Some((fork.clone(), at));
+                    }
                 }
+                proof = match live {
+                    [None, None] => {
+                        if !ends_after_split(continuation) {
+                            return Err(proof.step_error("every live arm finishes this iteration; move the following tactics into the arms"));
+                        }
+                        return Ok(fork);
+                    }
+                    [Some((only, at)), None] | [None, Some((only, at))] => {
+                        last_tactic = at;
+                        let only = match &record {
+                            Some(record) => only.resume_maintenance_arm(record)?,
+                            None => only,
+                        }
+                        .restore_branch_local_scope_from(&proof);
+                        if let Some(assertions) = ensuring {
+                            only.check_sole_arm_interface(assertions)?
+                        } else {
+                            only
+                        }
+                    }
+                    [Some((left, _)), Some((right, _))] => {
+                        last_tactic = Some((*index, tactic));
+                        if !same_live_execution_point(&left, &right) {
+                            return Err(proof.step_error(format!("the arms of this proof `{tactic}` end at different program points, so they cannot rejoin")));
+                        }
+                        right.join_focused_execution_if_interface(
+                            record.as_ref().expect("two feasible arms have a split"),
+                            ensuring.clone().unwrap_or_default(),
+                        )?
+                    }
+                };
+                if disjunction {
+                    crate::surface::proof::note_preservation_cases_rejoined(*index);
+                }
+                node = continuation;
+                continue;
             }
             InternalProofNode::SwitchBranch {
                 index,
@@ -4827,60 +4196,31 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a, 'node>(
                 proof = proof
                     .with_execution_tactic_index(*index)?
                     .at_source_tactic(*source_index);
-                let arms = [then_branch.as_ref(), else_branch.as_ref()];
-                if !arms.iter().any(|arm| direct_finish_site(arm).is_some()) {
-                    let mut captured = expansion_capture.as_deref().cloned();
-                    match try_advance_checked_execution_branch(
-                        proof.clone(),
-                        *index,
-                        ensuring,
-                        then_branch,
-                        else_branch,
-                        continuation,
-                        captured.as_mut(),
-                        proof_site,
-                        owning_source_index,
-                        0,
-                    )? {
-                        Ok((advanced, _, _, consumed_continuation)) => {
-                            if let (Some(capture), Some(updated)) =
-                                (expansion_capture.as_deref_mut(), captured)
-                            {
-                                *capture = updated;
-                            }
-                            proof = advanced;
-                            node = if consumed_continuation {
-                                &DONE_PROOF
-                            } else {
-                                continuation
-                            };
-                            last_tactic = Some((*index, "branch"));
-                            continue;
-                        }
-                        Err(Decline::LoopArmTransfer) => {}
-                        Err(_) => {
-                            return Err(ClickError::new(format!(
-                                "`{claim_label}` tactic {index}: `branch` did not verify as a checked preservation operation"
-                            )));
-                        }
-                    }
-                }
-                return advance_detached_maintenance_branch(
+                let (advanced, continuing) = advance_maintenance_branch(
                     proof,
-                    *index,
                     *source_index,
                     ensuring.as_deref(),
-                    arms,
-                    continuation,
-                    pending,
-                    expansion_capture,
+                    [then_branch, else_branch],
+                    expansion_capture.as_deref_mut(),
                     proof_site,
                     owning_source_index,
                     claim_label,
                     leaves,
                     refuted_case_paths,
                     unfinished,
-                );
+                )?;
+                if !continuing {
+                    if !ends_after_split(continuation) {
+                        return Err(advanced.step_error(
+                            "every live `branch` arm leaves this iteration; move the following tactics into the arms",
+                        ));
+                    }
+                    return Ok(advanced);
+                }
+                proof = advanced;
+                node = continuation;
+                last_tactic = Some((*index, "branch"));
+                continue;
             }
             InternalProofNode::CallOutcomes {
                 index,
@@ -4947,7 +4287,7 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a, 'node>(
                         .retain_preservation_outcomes(&record, ensuring.clone(), !returned_exit)?
                         .restore_branch_local_scope_from(&owner);
                     if live == ContinuingArms::Neither {
-                        if !ends_maintenance_after_split(continuation) {
+                        if !ends_after_split(continuation) {
                             return Err(owner.no_split_continuation("outcomes"));
                         }
                         proof = proof
@@ -4990,6 +4330,34 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a, 'node>(
                 continuation,
             } => {
                 proof = proof.with_execution_tactic_index(*index)?;
+                if let OpenTarget::Composite(resource) = resource {
+                    let mut scope = MaintenanceRoute::Scope;
+                    proof = advance_preservation_region(
+                        proof.enter_maintenance_resource_scope(resource.clone())?,
+                        body,
+                        &mut scope,
+                        expansion_capture.as_deref_mut(),
+                        proof_site,
+                        owning_source_index,
+                        claim_label,
+                        leaves,
+                        refuted_case_paths,
+                        unfinished,
+                        Some((*index, "with")),
+                    )?;
+                    if !matches!(scope, MaintenanceRoute::Rejoin(_)) {
+                        if !ends_after_split(continuation) {
+                            return Err(proof.step_error(
+                                "no path leaves this `with` block at a live frontier",
+                            ));
+                        }
+                        return Ok(proof);
+                    }
+                    proof = proof.leave_maintenance_resource_scope(Some(resource))?;
+                    node = continuation;
+                    last_tactic = Some((*index, "with"));
+                    continue;
+                }
                 let scope = proof.begin_open(resource.clone(), *source_index)?;
                 let Ok(scope) = advance_checked_open_scope(
                     scope,
@@ -5012,17 +4380,15 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a, 'node>(
     }
 }
 
-/// Retain a separate certificate for each path of a C branch whose arms
-/// leave through different loop-rule or function destinations.
+/// C arms start at their own bounded frontiers. Only a written finish
+/// transfers the rest of the iteration to an arm. Break, continue and
+/// return have already selected a destination outside the join.
 #[allow(clippy::too_many_arguments)]
-fn advance_detached_maintenance_branch<'a>(
+fn advance_maintenance_branch<'a>(
     proof: Proof<'a>,
-    index: usize,
     source_index: usize,
     ensuring: Option<&[ProofAssertion]>,
     arms: [&InternalProofNode; 2],
-    continuation: &InternalProofNode,
-    pending: &[&InternalProofNode],
     mut expansion_capture: Option<&mut ExpansionCapture>,
     proof_site: Option<&ProofSite>,
     owning_source_index: usize,
@@ -5030,79 +4396,26 @@ fn advance_detached_maintenance_branch<'a>(
     leaves: &mut Vec<Proof<'a>>,
     refuted_case_paths: &mut Vec<(ExecutionProofState, ProofCertificate)>,
     unfinished: &mut Vec<UnfinishedPreservationPath<'a>>,
-) -> Result<Proof<'a>, ClickError> {
+) -> Result<(Proof<'a>, bool), ClickError> {
     let (mut fork, record) = proof.split_focused_execution_branch()?;
-    let mut any_continuing = false;
-    for (take_then, arm) in [true, false].into_iter().zip(arms) {
+    let mut live = [None, None];
+    for (side, arm) in arms.into_iter().enumerate() {
+        let take_then = side == 0;
         if record.arm_id(take_then).is_none() {
             note_dropped_execution_region(expansion_capture.as_deref_mut(), proof_site, arm);
             continue;
         }
-        let focused = fork
+        let mut focused = fork
             .focus_split_arm(&record, take_then)?
-            .restore_branch_local_scope_from(&proof)
-            .retain_preservation_branch_entry(&record, take_then, source_index)?;
-        let finishing;
-        let (prefix, region, finish_site) = if let Some(site) = direct_finish_site(arm) {
-            let (before, after) = split_direct_finish(arm, site, 0);
-            finishing = after;
-            let prefix = advance_focused_execution_region(
-                focused,
-                Some(&record),
-                &before,
-                expansion_capture.as_deref_mut(),
-                proof_site,
-                owning_source_index,
-                0,
-            )?;
-            (prefix, &finishing, Some(site))
-        } else {
-            let prefix = advance_focused_execution_region(
-                focused,
-                Some(&record),
-                arm,
-                expansion_capture.as_deref_mut(),
-                proof_site,
-                owning_source_index,
-                0,
-            )?;
-            (prefix, continuation, None)
-        };
-        let Ok(mut prefix) = prefix else {
-            return Err(proof.step_error("a `branch` arm did not complete its checked body"));
-        };
-        if let Some(site) = finish_site {
-            prefix = prefix
-                .at_source_tactic(site)
-                .finish_source_branch_arm(&record)?;
-        } else if prefix.is_at_function_exit()
-            || prefix.execution_view()?.frontier.loop_control != LoopControlExit::BodyEnd
-        {
-            prefix = prefix.finish_source_branch_arm(&record)?;
-        } else if prefix.is_at_region_boundary() {
-            prefix = prefix.continue_arm_into_parent_frontier(&record)?;
-        } else {
-            return Err(prefix.step_error("`branch` arm must reach its boundary before continuing"));
+            .restore_branch_local_scope_from(&proof);
+        if record.is_direct_loop_body_branch() {
+            focused = focused.retain_preservation_branch_entry(&record, take_then, source_index)?;
         }
-        if finish_site.is_none() {
-            prefix = prefix.restore_branch_local_scope_from(&proof);
-            if prefix.is_at_function_exit()
-                || prefix.execution_view()?.frontier.loop_control != LoopControlExit::BodyEnd
-            {
-                leaves.push(prefix.clone());
-                fork = prefix;
-                continue;
-            }
-            any_continuing = true;
-            if let Some(assertions) = ensuring {
-                prefix = prefix.check_sole_arm_interface(assertions)?;
-            }
-        }
+        let mut route = MaintenanceRoute::Branch(record.clone());
         fork = advance_preservation_region(
-            prefix,
-            region,
-            if finish_site.is_some() { &[] } else { pending },
-            None,
+            focused,
+            arm,
+            &mut route,
             expansion_capture.as_deref_mut(),
             proof_site,
             owning_source_index,
@@ -5110,15 +4423,43 @@ fn advance_detached_maintenance_branch<'a>(
             leaves,
             refuted_case_paths,
             unfinished,
-            Some((index, "branch")),
+            Some((source_index, "branch")),
         )?;
+        if !matches!(route, MaintenanceRoute::Rejoin(_)) {
+            continue;
+        }
+        if fork.execution_view()?.frontier.loop_control != LoopControlExit::BodyEnd {
+            fork = fork.finish_source_branch_arm(&record)?;
+            leaves.push(fork.clone());
+        } else {
+            live[side] = Some(fork.clone());
+        }
     }
-    if !any_continuing && !ends_maintenance_after_split(continuation) {
-        return Err(proof.step_error(
-            "every live `branch` arm leaves this iteration; move the following tactics into the arms",
-        ));
-    }
-    Ok(fork)
+    let next = match live {
+        [None, None] => return Ok((fork, false)),
+        [Some(arm), None] | [None, Some(arm)] if record.sole_feasible_arm().is_none() => {
+            if !arm.is_at_region_boundary() {
+                return Err(
+                    arm.step_error("`branch` arm must reach its boundary before continuing")
+                );
+            }
+            let next = arm
+                .continue_arm_into_parent_frontier(&record)?
+                .restore_branch_local_scope_from(&proof);
+            if let Some(assertions) = ensuring {
+                next.check_sole_arm_interface(assertions)?
+            } else {
+                next
+            }
+        }
+        _ => fork.join_focused_execution_split(
+            &record,
+            arms.iter()
+                .all(|arm| checked_execution_region_is_empty(arm)),
+            ensuring.map(<[_]>::to_vec),
+        )?,
+    };
+    Ok((next.restore_execution_tactic_attribution(&proof)?, true))
 }
 
 /// A `maintain` path that stopped inside the loop body because its script
@@ -5315,18 +4656,18 @@ fn join_list(items: &[String]) -> String {
 /// the group with the same frontier split the entry-time driver uses until a
 /// single arm remains.
 ///
-/// Nothing joins: each arm's path reaches the loop's typed boundary as its own
-/// leaf, keeping the resource state that arm folded before the back edge. The
-/// certificate is reassembled from those leaves by path-aligned merging, which
-/// rebuilds this `match` from the arm case each leaf recorded.
+/// Each finished arm contributes a separate iteration leaf. Join the
+/// continuing subgroups at their shared frontier and keep their source
+/// certificates in constructor order for the enclosing match.
 #[allow(clippy::too_many_arguments)]
 fn advance_preservation_match_group<'a>(
     proof: Proof<'a>,
     plan: &super::super::proof_object::ExecutionMatchPlan,
     arms: &[InternalProofNode],
     live: &[usize],
-    pending: &[&InternalProofNode],
-    joining: Option<(Option<&[ProofAssertion]>, &InternalProofNode)>,
+    certificates: &mut [Option<ProofCertificate>],
+    continuing: &mut Vec<usize>,
+    ensuring: Option<&[ProofAssertion]>,
     mut expansion_capture: Option<&mut ExpansionCapture>,
     proof_site: Option<&ProofSite>,
     owning_source_index: usize,
@@ -5335,68 +4676,77 @@ fn advance_preservation_match_group<'a>(
     refuted_case_paths: &mut Vec<(ExecutionProofState, ProofCertificate)>,
     unfinished: &mut Vec<UnfinishedPreservationPath<'a>>,
     split_depth: usize,
-    last_tactic: Option<(usize, &'static str)>,
+    index: usize,
 ) -> Result<Proof<'a>, ClickError> {
     if split_depth >= MAX_CHECKED_EXECUTION_SPLIT_DEPTH {
         return Err(ClickError::new(format!(
             "`{claim_label}`: proof `match` splits deeper than the checked split bound of {MAX_CHECKED_EXECUTION_SPLIT_DEPTH}"
         )));
     }
-    let [index] = live else {
-        let (left, right) = live.split_at(live.len() / 2);
-        if left.is_empty() {
-            return Err(ClickError::new(format!(
-                "`{claim_label}`: proof `match` needs at least one live constructor arm"
-            )));
+    if let &[case] = live {
+        let proof = proof.enter_execution_match_arm(plan, case)?;
+        let marker = proof.checkpoint();
+        let mut route = MaintenanceRoute::Arm {
+            interface: ensuring.is_some(),
+        };
+        let proof = advance_preservation_region(
+            proof,
+            &arms[case],
+            &mut route,
+            expansion_capture,
+            proof_site,
+            owning_source_index,
+            claim_label,
+            leaves,
+            refuted_case_paths,
+            unfinished,
+            Some((index, "match")),
+        )?;
+        if !matches!(route, MaintenanceRoute::Rejoin(_)) {
+            return Ok(proof);
         }
-        let (mut proof, record) = proof.split_execution_match_group(plan.condition(left))?;
-        for (take_left, group) in [(true, left), (false, right)] {
-            let focused = proof.focus_execution_if_arm(&record, take_left)?;
-            proof = advance_preservation_match_group(
-                focused,
-                plan,
-                arms,
-                group,
-                pending,
-                joining,
-                expansion_capture.as_deref_mut(),
-                proof_site,
-                owning_source_index,
-                claim_label,
-                leaves,
-                refuted_case_paths,
-                unfinished,
-                split_depth + 1,
-                last_tactic,
-            )?;
+        certificates[case] = Some(proof.execution_match_arm_certificate(&marker)?);
+        proof.record_execution_match_arm_trace(plan, case, &marker);
+        continuing.push(case);
+        return proof.leave_execution_match_arm(plan);
+    }
+    let (left, right) = live.split_at(live.len() / 2);
+    let (mut fork, record) = proof.split_execution_match_group(plan.condition(left))?;
+    let mut survivor = None;
+    for (side, group) in [(true, left), (false, right)] {
+        let before = continuing.len();
+        fork = advance_preservation_match_group(
+            fork.focus_execution_if_arm(&record, side)?,
+            plan,
+            arms,
+            group,
+            certificates,
+            continuing,
+            ensuring,
+            expansion_capture.as_deref_mut(),
+            proof_site,
+            owning_source_index,
+            claim_label,
+            leaves,
+            refuted_case_paths,
+            unfinished,
+            split_depth + 1,
+            index,
+        )?;
+        if continuing.len() != before {
+            if survivor.is_some() {
+                return fork.join_focused_execution_if_interface(
+                    &record,
+                    ensuring.unwrap_or_default().to_vec(),
+                );
+            }
+            survivor = Some(fork.clone());
         }
-        return Ok(proof);
-    };
-    let index = *index;
-    let proof = proof.enter_execution_match_arm(plan, index)?;
-    // An arm with no tactics reaches the region's end at once. Say so in a
-    // frontier report, rather than "after tactic N `match`", which reads as
-    // if the `match` itself were the last thing that ran.
-    let last_tactic = if matches!(arms[index], InternalProofNode::Done) {
-        last_tactic.map(|(tactic_index, _)| (tactic_index, "match, inside an arm with no tactics"))
-    } else {
-        last_tactic
-    };
-    advance_preservation_arm(
-        proof,
-        &arms[index],
-        pending,
-        joining,
-        |proof| proof.leave_execution_match_arm(plan),
-        expansion_capture,
-        proof_site,
-        owning_source_index,
-        claim_label,
-        leaves,
-        refuted_case_paths,
-        unfinished,
-        last_tactic,
-    )
+    }
+    match survivor {
+        Some(arm) => arm.resume_maintenance_arm(&record),
+        None => Ok(fork),
+    }
 }
 
 /// Advances one sibling arm of an in-`Proof` execution split through its

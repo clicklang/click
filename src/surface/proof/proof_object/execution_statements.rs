@@ -1896,13 +1896,37 @@ impl<'a> Proof<'a> {
     /// case-assumption law, so lowered spellings, recorded surface
     /// propositions, and feasibility match the checked form exactly.
     /// Infeasible arms are omitted; the returned slots align `[then, else]`.
-    /// Sibling arms stay separate — a preservation path never rejoins across
-    /// the back edge — so no join consumes this split.
     pub(in crate::surface::proof) fn split_preservation_case(
         &self,
         condition: &SyntaxProposition,
         tactic_index: usize,
     ) -> Result<(Self, [Option<BranchId>; 2]), ClickError> {
+        let (proof, ids, _) = self.preservation_case_arms(condition, tactic_index, false)?;
+        Ok((proof, ids))
+    }
+
+    pub(in crate::surface::proof) fn split_maintenance_if(
+        &self,
+        condition: &SyntaxProposition,
+        tactic_index: usize,
+    ) -> Result<(Self, Option<ExecutionProofCaseSplit<'a>>, [bool; 2]), ClickError> {
+        let (proof, ids, record) = self.preservation_case_arms(condition, tactic_index, true)?;
+        Ok((proof, record, ids.map(|id| id.is_some())))
+    }
+
+    fn preservation_case_arms(
+        &self,
+        condition: &SyntaxProposition,
+        tactic_index: usize,
+        joining: bool,
+    ) -> Result<
+        (
+            Self,
+            [Option<BranchId>; 2],
+            Option<ExecutionProofCaseSplit<'a>>,
+        ),
+        ClickError,
+    > {
         let ProofContext::Execution(context) = self.context.as_ref() else {
             return Err(self.step_error("a preservation `if` requires an execution proof"));
         };
@@ -1994,6 +2018,26 @@ impl<'a> Proof<'a> {
                 Some((then_facts, then_execution, then_added)),
                 Some((else_facts, else_execution, else_added)),
             ] => {
+                if joining {
+                    let ([yes], [no]) = (then_added.as_slice(), else_added.as_slice()) else {
+                        return Err(self.step_error("a live loop split needs a checked condition"));
+                    };
+                    let route = new_terminal_execution_route()?;
+                    let mut presentations =
+                        [then_execution.presentation, else_execution.presentation];
+                    for (presentation, value) in presentations.iter_mut().zip([true, false]) {
+                        presentation.branch_decisions.record_route(route, value);
+                    }
+                    let (proof, record) = self.split_presented_cases(
+                        condition.clone(),
+                        [yes.clone(), no.clone()],
+                        presentations,
+                        ProofCaseCondition::If(condition.clone()),
+                        "proof `if`",
+                        route,
+                    )?;
+                    return Ok((proof, record.arm_branches.map(Some), Some(record)));
+                }
                 let split = self
                     .state
                     .publish_checked_frontier_split(
@@ -2009,7 +2053,7 @@ impl<'a> Proof<'a> {
                     state,
                     node: ProofNode::marker(&self.node, self.focused_branch_id(), ids.to_vec()),
                 };
-                Ok((successor, [Some(ids[0]), Some(ids[1])]))
+                Ok((successor, ids.map(Some), None))
             }
             [then_arm, else_arm] => {
                 let (value, (facts, execution, added)) = if let Some(arm) = then_arm {
@@ -2033,7 +2077,7 @@ impl<'a> Proof<'a> {
                 };
                 let mut ids = [None, None];
                 ids[usize::from(!value)] = Some(successor.focused_branch_id());
-                Ok((successor, ids))
+                Ok((successor, ids, None))
             }
         }
     }
