@@ -7944,10 +7944,10 @@ pub fn integer_range_fold_predecessor_application(
                     MachineOperandView::Shared(&KernelTerm::int32_literal(1)),
                 ],
             );
-            PureFunctionArgument::Value(ProgramValue::Int32(
-                crate::kernel::RetainedInt32::from_exact_root(&previous)
-                    .expect("an int32 endpoint's predecessor is an int32 producer"),
-            ))
+            PureFunctionArgument::SharedMachine(SharedMachineIntegerTerm::from_shared(
+                MachineIntegerType::Int32,
+                previous,
+            )?)
         }
         PureFunctionArgument::Value(ProgramValue::UInt64(endpoint)) => {
             let one = KernelTerm::machine_word(MachineIntegerType::UInt64, 1);
@@ -7955,7 +7955,10 @@ pub fn integer_range_fold_predecessor_application(
                 .clone()
                 .operator_binary(MachineBinaryOp::Subtract, one)
                 .ok()?;
-            PureFunctionArgument::Value(ProgramValue::UInt64(previous))
+            PureFunctionArgument::SharedMachine(SharedMachineIntegerTerm::from_shared(
+                MachineIntegerType::UInt64,
+                previous.into_operator_root(),
+            )?)
         }
         PureFunctionArgument::Integer(endpoint) => {
             PureFunctionArgument::Integer(integer_fold_predecessor(endpoint.as_ref()).into())
@@ -7969,6 +7972,55 @@ pub fn integer_range_fold_predecessor_application(
             applied.declared().clone(),
         ),
     ))
+}
+
+#[test]
+fn fold_predecessors_keep_the_written_machine_producer_for_both_argument_forms() {
+    use crate::kernel::test_terms::{int32_literal, int32_value, uint64_value, uint64_var};
+    use MachineIntegerType::{Int32, UInt64};
+
+    let variable = uint64_var(Variable(45));
+    let difference = KernelTerm::machine_binary_shared(
+        UInt64,
+        MachineBinaryOp::Subtract,
+        [variable.clone(), KernelTerm::machine_word(UInt64, 1)],
+    );
+    for (format, root, boxed, expected) in [
+        (
+            Int32,
+            int32_literal(0),
+            int32_value(int32_literal(0)),
+            int32_literal(u32::MAX),
+        ),
+        (UInt64, variable.clone(), uint64_value(variable), difference),
+    ] {
+        for endpoint in [
+            PureFunctionArgument::Value(boxed),
+            PureFunctionArgument::SharedMachine(
+                SharedMachineIntegerTerm::from_shared(format, root).unwrap(),
+            ),
+        ] {
+            let other = PureFunctionArgument::Value(ProgramValue::bool_constant(true));
+            let whole = IntegerTerm::PureFunctionApplication(SharedPureApplication::intern(
+                "prefix".into(),
+                vec![other.clone(), endpoint],
+            ));
+            let prior = integer_range_fold_predecessor_application(&whole, 1).unwrap();
+            let IntegerTerm::PureFunctionApplication(call) = prior else {
+                panic!()
+            };
+            assert_eq!(call.name(), "prefix");
+            assert_eq!(call.arity(), 2);
+            assert_eq!(call.argument(0), &other);
+            let PureFunctionArgument::SharedMachine(word) = call.argument(1) else {
+                panic!()
+            };
+            assert_eq!(word.ty(), format);
+            assert_eq!(word.producer_root().as_ref(), &expected);
+            assert!(integer_range_fold_predecessor_application(&whole, 0).is_none());
+            assert!(integer_range_fold_predecessor_application(&whole, 2).is_none());
+        }
+    }
 }
 
 /// A range-fold law restated over the terms a pure function's defining
