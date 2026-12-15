@@ -982,6 +982,22 @@ predicate docs_use_bytes_all_equal(bytes: uint8[], lo: uint64, hi: uint64, value
     bytes::all_equal(bytes, lo, hi, value)
 }
 
+theorem ascii_spaces() {
+    ensures bytes::ascii_whitespace(9u8) by { reveal(bytes::ascii_whitespace(9u8)); close(); }
+    ensures bytes::ascii_whitespace(10u8) by { reveal(bytes::ascii_whitespace(10u8)); close(); }
+    ensures bytes::ascii_whitespace(12u8) by { reveal(bytes::ascii_whitespace(12u8)); close(); }
+    ensures bytes::ascii_whitespace(13u8) by { reveal(bytes::ascii_whitespace(13u8)); close(); }
+    ensures bytes::ascii_whitespace(32u8) by { reveal(bytes::ascii_whitespace(32u8)); close(); }
+    ensures not bytes::ascii_whitespace(11u8) by {
+        reveal(bytes::ascii_whitespace(11u8));
+        close();
+    }
+    ensures not bytes::ascii_whitespace(160u8) by {
+        reveal(bytes::ascii_whitespace(160u8));
+        close();
+    }
+}
+
 predicate docs_use_bytes_contains(bytes: uint8[], lo: uint64, hi: uint64, value: uint8) {
     bytes::contains(bytes, lo, hi, value)
 }

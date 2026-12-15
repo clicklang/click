@@ -33,7 +33,10 @@ fn concrete_type(ty: &syn::Type) -> Option<Type> {
                 Some(Type::ByteSlice { mutable: false })
             }
             inner if simple(inner)?.as_str() == "str" => Some(Type::StrSlice),
-            _ => None,
+            inner => Some(Type::Reference {
+                mutable: false,
+                pointee: Box::new(scalar(&simple(inner)?)?),
+            }),
         },
         syn::Type::Tuple(tuple) if tuple.elems.len() >= 2 => Some(Type::Tuple {
             components: tuple
@@ -86,7 +89,12 @@ fn parse(contract: &str) -> Option<Method<'_>> {
     } else {
         scalar(owner)?
     };
-    if parameters.first()?.1 != receiver {
+    // Keep &self intact so calls still require read access to the receiver.
+    let actual = &parameters.first()?.1;
+    if actual != &receiver
+        && !matches!(actual, Type::Reference { mutable: false, pointee }
+            if receiver.is_integer() && **pointee == receiver)
+    {
         return None;
     }
     let syn::ReturnType::Type(_, result) = signature.output else {
@@ -150,7 +158,13 @@ mod tests {
         );
         assert!(registry([method.contract, method.contract]).is_err());
         assert!(lookup(&method.name).is_none());
+        let borrowed = parse("fn u8::example(b: &u8) -> bool { ensures true; }").unwrap();
+        assert!(
+            matches!(&borrowed.parameters[0].1, Type::Reference { mutable: false, pointee } if **pointee == Type::U8)
+        );
         for invalid in [
+            "fn u8::example(b: &u16) -> bool { ensures true; }",
+            "fn u8::example(b: &mut u8) -> bool { ensures true; }",
             "fn str::example(s: &[u8]) -> bool { ensures true; }",
             "fn str::example(s: &mut str) -> bool { ensures true; }",
             "fn u32::example<T>(word: u32) -> bool { ensures true; }",

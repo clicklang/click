@@ -4719,6 +4719,57 @@ fn cut() -> &str { ensures result.len() == 1u64; }"#;
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 2.6s for byte classification and refusal checks"]
+fn charon_byte_ascii_whitespace() {
+    let p = Project::new(
+        "pub fn space(b: u8) -> bool { b.is_ascii_whitespace() }
+         pub fn first(data: &[u8]) -> bool { data[0].is_ascii_whitespace() }",
+    );
+    let sidecar = r#"import click::bytes;
+verifying "borrow.rs";
+
+fn space(b: u8) -> bool {
+    ensures result implies bytes::ascii_whitespace(b);
+    ensures not result implies not bytes::ascii_whitespace(b);
+}
+
+fn first(data: &[u8]) -> bool {
+    requires 0u64 < data.len();
+    views data[0..data.len()];
+    ensures result implies bytes::ascii_whitespace(data[0]);
+    ensures not result implies not bytes::ascii_whitespace(data[0]);
+}"#;
+    fs::write(p.root.join("borrow.click"), sidecar).unwrap();
+    p.refresh().unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(sidecar, &prepared)
+        .unwrap_or_else(|error| panic!("{error:?}"));
+    for (name, wrong) in [
+        (
+            "space",
+            sidecar.replacen("result implies", "result implies not", 1),
+        ),
+        (
+            "first",
+            sidecar.replace("    requires 0u64 < data.len();", ""),
+        ),
+        (
+            "first",
+            sidecar.replace("views data[0..data.len()]", "views data[0..0u64]"),
+        ),
+    ] {
+        assert_ne!(wrong, sidecar);
+        let error = verify_rust_function(&wrong, &prepared, name).unwrap_err();
+        assert_eq!(
+            error.kind(),
+            click::surface::ClickErrorKind::Proof,
+            "{error}"
+        );
+    }
+}
+
+#[test]
 fn charon_str_ascii_uses_declared_interface() {
     let p = Project::new("pub fn ascii(s: &str) -> bool { s.is_ascii() }");
     let sidecar = r#"import click::utf8;

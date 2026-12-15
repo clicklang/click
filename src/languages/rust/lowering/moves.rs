@@ -202,6 +202,13 @@ pub(super) fn lower(
             _ => None,
         })
         .collect();
+    // A scalar parameter has an entry binding rather than a local
+    // declaration. Taking its address uses the same storage as &local.
+    for parameter in &f.parameters {
+        if parameter.value_type.is_scalar() && borrowed.contains(&parameter.name) {
+            cx.addressable_locals.insert(parameter.name.clone());
+        }
+    }
     let drop_operands = super::super::charon::moved_drop_operands(mir);
     for (&local, &site) in &drop_operands {
         cx.bindings.insert(

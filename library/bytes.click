@@ -112,3 +112,9 @@ theorem same_content_byte(left: uint8[], n: uint64, right: uint8[], m: uint64, i
         close();
     }
 }
+
+// The five ASCII whitespace bytes used by Rust and the Infra standard.
+// Vertical tab (11) is deliberately excluded.
+predicate ascii_whitespace(b: uint8) {
+    b == 9u8 or b == 10u8 or b == 12u8 or b == 13u8 or b == 32u8
+}

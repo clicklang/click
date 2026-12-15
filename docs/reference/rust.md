@@ -1144,6 +1144,11 @@ a sidecar writes the same function after importing its module: after
 `import click::rust::u32;`, `fn smaller(a: u32, b: u32) -> u32` calling
 `a.min(b)` verifies `ensures result == u32::min(a, b);`.
 
+For a byte `b`, `b.is_ascii_whitespace()` reads a shared reference and tests
+[`bytes::ascii_whitespace`](library/index.md#bytesascii_whitespace).
+This includes tab, line feed, form feed, carriage return and space.
+Vertical tab (11) is excluded.
+
 The importer recognizes `min` and `max` of `Ord` and the inherent
 `wrapping_add`, `wrapping_sub`, `wrapping_mul`, `saturating_add`,
 `saturating_sub`, `checked_add`, `checked_sub` and `abs_diff` of every

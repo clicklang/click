@@ -5250,6 +5250,19 @@ predicate all_equal(bytes: uint8[], lo: uint64, hi: uint64, value: uint8) {
 
 **Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate. Use `reveal(bytes::all_equal(args))` when a proof needs the predicate body.
 
+### `bytes::ascii_whitespace`
+
+```click
+predicate ascii_whitespace(b: uint8) {
+    b == 9u8 or b == 10u8 or b == 12u8 or b == 13u8 or b == 32u8
+}
+```
+
+The ASCII whitespace set used by Rust and the Infra standard includes tab,
+line feed, form feed, carriage return and space. It excludes vertical tab.
+
+**Verified use:** `mdtests/stdlib_every_symbol.md`.
+
 ### `bytes::contains`
 
 ```click
@@ -10203,10 +10216,21 @@ Source: `library/rust/integers.interface.click`, one contract per Rust integer c
 method and type, each on one line. This file is not a module: the Rust
 importer appends to a sidecar the line of each method an import calls, and
 only those, so a contract at a type no call names, `Option<i8>`, is never
-read. Each states its result with the specification function of the same
+read. Arithmetic methods state their results with the specification function of the same
 path in [`click::rust::i8` through `click::rust::usize`](#clickrusti8-through-clickrustusize);
 the `extern`'s own path, `u32::min`, names the program's function, never the
 library function ([core library methods](../rust.md#core-library-methods)).
+
+### ASCII whitespace
+
+```click
+fn u8::is_ascii_whitespace(b: &u8) -> bool { views *b; ensures result implies click::bytes::ascii_whitespace(*b); ensures not result implies not click::bytes::ascii_whitespace(*b); }
+```
+
+The method reads a shared byte and reports whether it satisfies
+[`bytes::ascii_whitespace`](#bytesascii_whitespace).
+
+**Verified use:** `charon_byte_ascii_whitespace` in [`tests/rust_import.rs`](https://github.com/clicklang/click/blob/master/tests/rust_import.rs).
 
 ### Integer `min` and `max`
 
