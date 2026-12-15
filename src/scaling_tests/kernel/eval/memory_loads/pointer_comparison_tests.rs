@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::test_terms as roots;
 
 #[test]
 fn exact_pointer_read_reuses_the_indexed_store_across_local_history() {
@@ -18,12 +19,10 @@ fn exact_pointer_read_reuses_the_indexed_store_across_local_history() {
                 .store(slot.clone(), ProgramValue::Pointer(target.clone())),
         );
         for index in 0..count {
-            let memory = state.memory().clone().store(
-                unrelated.clone(),
-                ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(
-                    index.into(),
-                )),
-            );
+            let memory = state
+                .memory()
+                .clone()
+                .store(unrelated.clone(), roots::int32_literal_value(index));
             state = state.with_memory(memory);
         }
         let read = |state: &ExecutionState| {
@@ -34,10 +33,10 @@ fn exact_pointer_read_reuses_the_indexed_store_across_local_history() {
             pointer_read_over_write_program_value(exact.address())
         });
         assert_eq!(stored, Some(target));
-        let memory = state.memory().clone().store(
-            slot.clone(),
-            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(0u32.into())),
-        );
+        let memory = state
+            .memory()
+            .clone()
+            .store(slot.clone(), roots::int32_literal_value(0u32));
         assert_eq!(
             pointer_read_over_write_program_value(read(&state.with_memory(memory)).address()),
             None
@@ -54,24 +53,19 @@ fn structural_read_comparison_forms_scale_with_selected_observations() {
         let address = |index| Address::new(AddressBase::Heap(index), AddressOffset::constant(0));
         let mut memory = SymbolicMemory::new();
         for index in 0..selected + unrelated {
-            memory = memory.store(
-                address(index),
-                ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(
-                    37u32.into(),
-                )),
-            );
+            memory = memory.store(address(index), roots::int32_literal_value(37u32));
         }
         let memory = intern_memory(memory);
         let goals: Vec<_> = (0..selected)
             .map(|index| {
-                let read = OldMachineTerm::read_named(
+                let read = roots::read_word(
                     ProgramPoint::at(&memory),
                     Box::new(address(index)),
                     LoadKind::Int32,
                 );
                 let observed = IntegerTerm::from_machine(
                     MachineIntegerType::Int32,
-                    crate::kernel::MachineOperandView::Old(&read),
+                    crate::kernel::MachineOperandView::Shared(&read),
                 )
                 .unwrap();
                 Proposition::condition_is(
@@ -258,7 +252,12 @@ fn slice_count_read_over_write_keeps_the_producer_after_written_output() {
             .with_block("stored_slice_count", crate::kernel::WIDE_POINTER_BYTE_WIDTH)
             .store_retained(cell.clone(), value.clone());
         let point = ExecutionState::new().with_memory(memory).program_point();
-        let read = OldMachineTerm::read_named(point, cell, LoadKind::SliceCount);
+        let read = roots::read_root(
+            MachineIntegerType::UInt64,
+            point,
+            cell,
+            LoadKind::SliceCount,
+        );
         let inspect = |operand: MachineOperandView<'_>| {
             let MachineOperandView::Shared(selected) = operand else {
                 panic!("retained slice count");
@@ -274,11 +273,7 @@ fn slice_count_read_over_write_keeps_the_producer_after_written_output() {
         });
         assert_eq!(result, Some(()));
         assert_eq!(value.slice_length().unwrap().shared(), Some(&count));
-        let root = KernelTerm::from_owned_machine_read(
-            MachineIntegerType::UInt64,
-            crate::kernel::WrittenMachineRead::from_word(read).unwrap(),
-        );
-        let retained = crate::kernel::RetainedUInt64::from_slice_count_root(&root)
+        let retained = crate::kernel::RetainedUInt64::from_slice_count_root(&read)
             .expect("registered slice count");
         let value = read_over_write_execution_value(ProgramValue::UInt64(retained).into());
         assert_eq!(value.shared(), Some(&count));

@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::test_terms as roots;
 use crate::kernel::{KernelMatch, KernelMatchArm, KernelTermExport, KernelTermImport};
 
 fn symbolic_heap_argument(format: MachineIntegerType, depth: usize) -> KernelTerm {
@@ -31,12 +32,12 @@ fn unsigned_match_lower_bounds_file_facts_without_written_arms() {
         (
             MachineIntegerType::Int32,
             MachineIntegerType::UInt32,
-            OldMachineTerm::constant(7),
+            roots::int32_literal(7),
         ),
         (
             MachineIntegerType::UInt64,
             MachineIntegerType::UInt64,
-            OldMachineTerm::uint64_constant(7),
+            roots::uint64_literal(7),
         ),
     ] {
         let _session = crate::kernel::VerificationSession::enter();
@@ -49,7 +50,7 @@ fn unsigned_match_lower_bounds_file_facts_without_written_arms() {
                 format,
                 relation,
                 [
-                    MachineOperandView::Old(&minimum),
+                    MachineOperandView::Shared(&minimum),
                     MachineOperandView::Shared(&word),
                 ],
             );
@@ -76,7 +77,7 @@ fn heap_object_extent_checks_keep_machine_match_bytes() {
     ] {
         let _session = crate::kernel::VerificationSession::enter();
         let word = symbolic_heap_argument(carrier, 4);
-        let size = AllocationSize::from_value(ExecutionValue::Shared(word)).unwrap();
+        let size = AllocationSize::from_value(ExecutionValue::Shared(word.clone())).unwrap();
         let exports = KernelTermExport::machine_export_count();
         let outputs = KernelMatch::scalar_output_count();
         let condition = size.contains_at_least(7);
@@ -107,17 +108,17 @@ fn heap_object_extent_checks_keep_machine_match_bytes() {
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         assert_eq!(KernelMatch::scalar_output_count(), outputs);
 
-        let written = size.bytes().clone();
-        let legacy = match carrier {
-            MachineIntegerType::Int32 => {
-                StoredConditionTerm::unsigned_less_equal(OldMachineTerm::constant(7), written)
-            }
-            MachineIntegerType::UInt64 => {
-                StoredConditionTerm::uint64_less_equal(OldMachineTerm::uint64_constant(7), written)
-            }
-            _ => unreachable!("heap byte count carrier"),
-        };
-        assert_eq!(condition, legacy);
+        let expected = StoredConditionTerm::from_written_machine_comparison(
+            comparison_format,
+            CompareRelation::LessEqual,
+            [
+                roots::view(&roots::machine_literal(carrier, 7)),
+                roots::view(&word),
+            ],
+        );
+        assert_eq!(condition, expected);
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert_eq!(KernelMatch::scalar_output_count(), outputs);
     }
 }
 

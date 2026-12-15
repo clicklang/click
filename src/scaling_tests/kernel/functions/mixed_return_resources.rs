@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::test_terms as roots;
 
 fn executed_body_return_axis(axis: &str) {
     use crate::kernel::test_terms as t;
@@ -1838,7 +1839,7 @@ fn recursive_return_frontiers_ignore_depth_aliases_and_retained_state() {
                 let state = ExecutionState::new().with_resource_context(frame.clone());
                 let evaluated = recursive_output(
                     pointer,
-                    OldMachineTerm::constant(if axis == "depth" { count } else { 2 }),
+                    roots::int32_literal(if axis == "depth" { count } else { 2 }),
                     &facts,
                 );
                 let source = evaluated.occurrences[0].source;
@@ -1906,7 +1907,7 @@ fn recursive_call_preparation_does_not_deepen_a_decided_tail() {
         )
         .with_resource_summary(vec![clause.clone()], vec![clause])
         .with_composite_resource_definitions(vec![recursive_definition()]);
-        let evaluated = recursive_output(pointer.clone(), OldMachineTerm::constant(depth), &facts);
+        let evaluated = recursive_output(pointer.clone(), roots::int32_literal(depth), &facts);
         let (transfer, work) = crate::instrumentation::measure_deterministic_work(|| {
             super::tests::prepare_scalar_transfer(&function, pointer, evaluated.resources, &facts)
         });

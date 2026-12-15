@@ -112,15 +112,24 @@ fn filing_a_load_condition_in_a_fork_shares_every_other_load() {
         )
     };
     let load_condition = |id: u64| {
-        crate::kernel::KernelFloatType::Float64.comparison(
-            OldMachineTerm::read_named(
-                ProgramPoint::at(&(crate::kernel::intern_memory(SymbolicMemory::new()))),
-                Box::new(pointer(id)),
-                crate::kernel::LoadKind::Float64,
-            ),
-            old_word(&var(id)),
-            crate::kernel::ComparisonOperator::Equal,
+        use crate::kernel::{KernelFloatType, KernelTerm, KernelType, StoredConditionTerm};
+        let format = KernelFloatType::Float64;
+        let read = KernelTerm::float_read(
+            format,
+            ProgramPoint::at(&crate::kernel::intern_memory(SymbolicMemory::new())),
+            pointer(id).shared().clone(),
+        );
+        let variable =
+            KernelTerm::variable(KernelType::Program(format.program_type()), Variable(id));
+        StoredConditionTerm::from_root(
+            KernelTerm::float_compare(
+                format,
+                crate::kernel::ComparisonOperator::Equal,
+                [read, variable],
+            )
+            .unwrap(),
         )
+        .unwrap()
     };
     let key = |id: u64| {
         let pointer = pointer(id);

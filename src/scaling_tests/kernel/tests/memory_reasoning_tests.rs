@@ -3,8 +3,8 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
+use crate::kernel::test_terms as roots;
 #[cfg(not(feature = "fast-gate"))]
-use crate::kernel::binary_node;
 use crate::kernel::{CompareRelation, MachineIntegerType};
 
 #[test]
@@ -55,7 +55,7 @@ fn checked_loadability_ignores_unrelated_free_history() {
                     point: Default::default(),
                     memory: before.clone(),
                     base: target.clone(),
-                    bytes: 8u32.into(),
+                    bytes: roots::stored(roots::int32_literal(8)),
                     wide: false,
                 });
             let proves = |memory: &SymbolicMemory| {
@@ -63,7 +63,7 @@ fn checked_loadability_ignores_unrelated_free_history() {
                     memory,
                     &Default::default(),
                     &target,
-                    &4u32.into(),
+                    &roots::stored(roots::int32_literal(4)),
                 )
             };
             SymbolicMemory::take_heap_containment_checks();
@@ -423,7 +423,7 @@ fn load_equality_resolves_through_stored_cell_chains_of_any_length() {
     let base = Address::new("chain".into(), AddressOffset::constant(0));
     let cell = |index: usize| {
         base.offset_by_elements(
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(index as u32)),
+            crate::kernel::MachineOperandView::Shared(&roots::int32_literal(index as u32)),
             4,
         )
     };
@@ -434,22 +434,22 @@ fn load_equality_resolves_through_stored_cell_chains_of_any_length() {
             crate::kernel::test_terms::int32_literal_value(42),
         );
         for index in (0..length).rev() {
-            let next = OldMachineTerm::read_named(
+            let next = roots::read_word(
                 ProgramPoint::at(&(crate::kernel::intern_memory(memory))),
                 Box::new(cell(index + 1)),
                 crate::kernel::LoadKind::Int32,
             );
-            memory = SymbolicMemory::new().store(cell(index), crate::kernel::int32(next));
+            memory = SymbolicMemory::new().store(cell(index), roots::int32_value(next));
         }
-        let load = OldMachineTerm::read_named(
+        let load = roots::read_word(
             ProgramPoint::at(&(crate::kernel::intern_memory(memory))),
             Box::new(cell(0)),
             crate::kernel::LoadKind::Int32,
         );
         let (proven, work) = crate::instrumentation::measure_deterministic_work(|| {
             crate::kernel::reasoning::bitvector_operands_proven_equal_for_memory_resolution(
-                crate::kernel::MachineOperandView::Old(&load),
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(42)),
+                crate::kernel::MachineOperandView::Shared(&load),
+                crate::kernel::MachineOperandView::Shared(&roots::int32_literal(42)),
                 &PureFactContext::new(),
             )
         });
@@ -474,30 +474,25 @@ fn shifted_constant_view_spans_match_without_ambient_search() {
     let _session = crate::kernel::VerificationSession::enter();
     let memory = SymbolicMemory::new();
     let base = Address::symbolic(Variable(9_319_000));
-    let index = OldMachineTerm::var(Variable(9_319_001));
+    let index = roots::int32_var(Variable(9_319_001));
     let count = |length| {
-        binary_node!(
-            Int32,
-            Subtract,
-            binary_node!(Int32, Add, index.clone(), OldMachineTerm::constant(length),),
+        roots::int32_subtract(
+            roots::int32_add(index.clone(), roots::int32_literal(length)),
             index.clone(),
         )
     };
-    let source = |bytes: OldMachineTerm| Proposition::MemoryLoadable {
+    let source = |bytes: crate::kernel::KernelTerm| Proposition::MemoryLoadable {
         point: Default::default(),
         memory: memory.clone(),
         base: base.clone(),
-        bytes: crate::kernel::StoredMachineTerm::from_written_word(
-            crate::kernel::MachineIntegerType::Int32,
-            bytes,
-        ),
+        bytes: roots::stored(bytes),
         wide: false,
     };
     for width in [1, 2, 4, 8, 16] {
         let bytes = if width == 1 {
             count(4)
         } else {
-            binary_node!(Int32, Multiply, count(4), OldMachineTerm::constant(width),)
+            roots::int32_multiply(count(4), roots::int32_literal(width))
         };
         let mut costs = Vec::new();
         for size in [0, 16, 64, 256, 1024] {
@@ -516,7 +511,7 @@ fn shifted_constant_view_spans_match_without_ambient_search() {
                     &memory,
                     &Default::default(),
                     &base,
-                    &(4 * width).into(),
+                    &roots::stored(roots::int32_literal(4 * width)),
                 )
             });
             assert!(proved);
@@ -528,31 +523,31 @@ fn shifted_constant_view_spans_match_without_ambient_search() {
             &memory,
             &Default::default(),
             &base,
-            &(4 * width + 1).into(),
+            &roots::stored(roots::int32_literal(4 * width + 1)),
         ));
         assert!(!context.proves_memory_loadable(
             &memory,
             &Default::default(),
             &Address::symbolic(Variable(9_319_002)),
-            &(4 * width).into(),
+            &roots::stored(roots::int32_literal(4 * width)),
         ));
     }
     assert!(!PureFactContext::new().proves_memory_loadable(
         &memory,
         &Default::default(),
         &base,
-        &(4).into(),
+        &roots::stored(roots::int32_literal(4)),
     ));
-    let wrapped = binary_node!(
-        Int32,
-        Multiply,
-        count(0x4000_0000),
-        OldMachineTerm::constant(4),
-    );
+    let wrapped = roots::int32_multiply(count(0x4000_0000), roots::int32_literal(4));
     assert!(
         !PureFactContext::new()
             .assume_proposition(source(wrapped))
-            .proves_memory_loadable(&memory, &Default::default(), &base, &(4).into())
+            .proves_memory_loadable(
+                &memory,
+                &Default::default(),
+                &base,
+                &roots::stored(roots::int32_literal(4))
+            )
     );
 }
 
@@ -1053,9 +1048,9 @@ fn one_owned_member_does_not_trigger_store_alias_reasoning() {
         AddressBase::ExternalArgument,
         crate::kernel::test_terms::int32_var_offset(Variable(99_700), 4),
     );
-    let index = OldMachineTerm::var(Variable(99_701));
+    let index = roots::int32_var(Variable(99_701));
     let write = base.offset_by_bytes(12);
-    let read = base.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(&index));
+    let read = base.offset_by_int32_elements(crate::kernel::MachineOperandView::Shared(&index));
     let mut samples = Vec::new();
     for size in [4, 16, 64] {
         let resources =
@@ -1067,8 +1062,8 @@ fn one_owned_member_does_not_trigger_store_alias_reasoning() {
                     MachineIntegerType::Int32,
                     CompareRelation::LessEqual,
                     [
-                        crate::kernel::MachineOperandView::Old(&0.into()),
-                        crate::kernel::MachineOperandView::Old(&index),
+                        crate::kernel::MachineOperandView::Shared(&roots::int32_literal(0)),
+                        crate::kernel::MachineOperandView::Shared(&index),
                     ],
                 ),
                 true,
@@ -1078,8 +1073,8 @@ fn one_owned_member_does_not_trigger_store_alias_reasoning() {
                     MachineIntegerType::Int32,
                     CompareRelation::LessThan,
                     [
-                        crate::kernel::MachineOperandView::Old(&index),
-                        crate::kernel::MachineOperandView::Old(&64.into()),
+                        crate::kernel::MachineOperandView::Shared(&index),
+                        crate::kernel::MachineOperandView::Shared(&roots::int32_literal(64)),
                     ],
                 ),
                 true,
@@ -1090,10 +1085,10 @@ fn one_owned_member_does_not_trigger_store_alias_reasoning() {
                     MachineIntegerType::Int32,
                     CompareRelation::LessThan,
                     [
-                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(
+                        crate::kernel::MachineOperandView::Shared(&roots::int32_var(Variable(
                             100_000 + unrelated,
                         ))),
-                        crate::kernel::MachineOperandView::Old(&1000.into()),
+                        crate::kernel::MachineOperandView::Shared(&roots::int32_literal(1000)),
                     ],
                 ),
                 true,

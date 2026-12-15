@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::test_terms as roots;
 #[test]
 fn common_call_numeric_consumers_keep_growing_arguments_shared() {
     let mut work = Vec::new();
@@ -95,21 +96,22 @@ fn casting_a_descriptor_only_call_keeps_its_first_read_independent_of_arity() {
             .program_point()
             .for_exact_read();
         let cell = Address::symbolic(Variable(995842));
-        let read = SharedMachineIntegerTerm::intern(
+        let read = roots::shared_machine(
             MachineIntegerType::UInt16,
-            OldMachineTerm::read_named(point.clone(), cell.clone(), LoadKind::UInt16),
+            roots::read_word(point.clone(), cell.clone(), LoadKind::UInt16),
         );
         let mut arguments = (1..arity)
             .map(|n| PureFunctionArgument::Integer(IntegerTerm::constant_i64(n).into()))
             .collect::<Vec<_>>();
         arguments.push(PureFunctionArgument::SharedMachine(read));
         let name = "cast_observed_call".to_string();
-        let original = OldMachineTerm::ClickFunctionApplication {
+        let original = crate::kernel::SharedPureApplication::intern_carried(
             name,
             arguments,
-            declared: crate::kernel::DeclaredResultType::int32(),
-        };
-        let value = SharedMachineIntegerTerm::intern(source, original.clone());
+            crate::kernel::DeclaredResultType::int32(),
+        );
+        let root = crate::kernel::KernelTermImport::click_call_root(source, &original);
+        let value = SharedMachineIntegerTerm::from_shared(source, root.clone()).unwrap();
         let application = value.captured_machine_application().unwrap();
         let exports = KernelTermExport::machine_export_count();
         let (cast, measured) =
@@ -151,7 +153,16 @@ fn casting_a_descriptor_only_call_keeps_its_first_read_independent_of_arity() {
         assert_eq!(numeric.value_read(), &IntegerTerm::Machine(value.clone()));
         assert!(!application.has_native_call_output());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
-        assert_eq!(cast.value(), &OldMachineTerm::int64_from_32(original));
+        let (spelling, from, to, inner) = MachineOperandView::from(cast.value()).cast().unwrap();
+        assert_eq!(
+            (spelling, from, to),
+            (
+                crate::kernel::MachineCastSpelling::Int64From32,
+                source,
+                destination
+            )
+        );
+        assert!(matches!(inner, MachineOperandView::Old(word) if word == original.native_call()));
     }
     assert!(work.iter().all(|measured| *measured == work[0]), "{work:?}");
 }

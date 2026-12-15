@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::test_terms as roots;
 
 #[test]
 fn signedness_casts_retain_growing_prefixes_without_exports() {
@@ -6,8 +7,7 @@ fn signedness_casts_retain_growing_prefixes_without_exports() {
         let mut previous = None;
         for size in [16, 64, 256] {
             let _session = VerificationSession::enter();
-            let mut root =
-                KernelTermImport::default().machine(signed, &OldMachineTerm::var(Variable(995425)));
+            let mut root = roots::machine_variable(signed, Variable(995425));
             let exports = KernelTermExport::machine_export_count();
             let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
                 for _ in 0..size {
@@ -21,16 +21,10 @@ fn signedness_casts_retain_growing_prefixes_without_exports() {
                         signed.program_type(),
                     )
                     .unwrap();
-                    let one =
-                        crate::kernel::machine_integer::range::constant_word(signed, &1.into())
-                            .unwrap();
                     root = KernelTerm::machine_binary_shared(
                         signed,
                         MachineBinaryOp::Add,
-                        [
-                            root.clone(),
-                            KernelTermImport::default().machine(signed, &one),
-                        ],
+                        [root.clone(), roots::machine_literal(signed, 1)],
                     );
                 }
             });
@@ -52,11 +46,13 @@ fn opaque_signedness_cast_chains_keep_shared_parents() {
         let mut previous = None;
         for size in [16, 64, 256] {
             let _session = VerificationSession::enter();
-            let leaf = OldMachineTerm::opaque_conversion(
-                "opaque_cast_scaling",
-                OldMachineTerm::var(Variable(995426)),
-            );
-            let mut root = KernelTerm::retained_native_machine_operand(signed, &leaf);
+            let slot = crate::kernel::WrittenWordSlot::rewritten_argument(roots::machine_variable(
+                signed,
+                Variable(995426),
+            ))
+            .unwrap();
+            let mut root =
+                KernelTerm::written_word_call(signed, "opaque_cast_scaling".into(), [slot]);
             let exports = KernelTermExport::machine_export_count();
             let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
                 for _ in 0..size {

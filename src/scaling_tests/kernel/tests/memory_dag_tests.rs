@@ -3,6 +3,7 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
+use crate::kernel::test_terms as roots;
 
 /// The justification the step rule gives for crossing `edge`'s own derivation
 /// with a `bytes`-wide read at `pointer`, which the edge must not write.
@@ -862,10 +863,7 @@ fn numeric_byte_geometry_ignores_unrelated_address_classes() {
     };
     let numeric_alias = |p: Address, q: Address| {
         Proposition::condition_is(
-            StoredConditionTerm::uint64_equal(
-                OldMachineTerm::integer_address(p),
-                OldMachineTerm::integer_address(q),
-            ),
+            roots::conditions::uint64_equal(roots::integer_address(&p), roots::integer_address(&q)),
             true,
         )
     };
@@ -913,9 +911,7 @@ fn an_unrelated_view_does_not_walk_pointer_read_history() {
         for index in 0..size {
             memory = memory.store(
                 SymbolicMemory::local_pointer("empty-frame-counter").offset_by_bytes(index * 4),
-                ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(
-                    index.into(),
-                )),
+                roots::int32_literal_value(index),
             );
         }
         let retained_state = crate::kernel::intern_memory_ref(&memory);
@@ -926,7 +922,8 @@ fn an_unrelated_view_does_not_walk_pointer_read_history() {
             C_POINTER_BYTE_WIDTH,
             &crate::kernel::ProgramPoint::starting_at(retained_state.memory()),
         );
-        let pointer = Address::loaded(&OldMachineTerm::var(variable)).unwrap();
+        let pointer =
+            Address::loaded_from_operand(roots::view(&roots::uint64_var(variable))).unwrap();
         context.register_pointer_read(&pointer, &retained_state, &field);
         let ranges = ResourceContext::new_with_equalities(&context).unchecked_with_facts(
             (0..size).map(|index| view_memory_fact(field.clone(), index, index + 1)),

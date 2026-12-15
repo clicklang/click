@@ -105,6 +105,7 @@ fn call_argument_paths_retain_shared_prefixes_without_exporting() {
 
 #[test]
 fn retained_constant_call_arguments_keep_existing_decision_identity() {
+    use crate::kernel::test_terms as roots;
     let _session = crate::kernel::VerificationSession::enter();
     let state = ExecutionState::new();
     let scope = SpecScope::unbound(&state, None);
@@ -131,25 +132,26 @@ fn retained_constant_call_arguments_keep_existing_decision_identity() {
     let SpecValue::Shared(root) = &calls[0].value else {
         panic!("scalar call");
     };
-    let produced = root.machine_conversion_leaf().unwrap();
-    let native = OldMachineTerm::ClickFunctionApplication {
-        name: "retained_steps".into(),
-        arguments: vec![PureFunctionArgument::Value(
-            crate::kernel::test_terms::int32_literal_value(1),
-        )],
-        declared: crate::kernel::DeclaredResultType::int32(),
+    let expected = PureFunctionArgument::Value(roots::int32_literal_value(1));
+    let crate::kernel::KernelTermNode::Call { name, arguments } = root.node() else {
+        panic!("scalar call root")
     };
-    let OldMachineTerm::ClickFunctionApplication { arguments, .. } = produced else {
-        panic!("call");
+    assert_eq!(name.as_str(), "retained_steps");
+    let [slot] = &arguments[..] else {
+        panic!("one argument")
     };
-    let expected = PureFunctionArgument::Value(crate::kernel::test_terms::int32_literal_value(1));
-    assert_eq!(
-        arguments[0].machine_identity(),
-        expected.machine_identity(),
-        "produced: {arguments:?}"
+    let actual = crate::kernel::SharedMachineIntegerTerm::from_shared(
+        crate::kernel::MachineIntegerType::Int32,
+        slot.clone(),
     );
-    let known = StoredConditionTerm::int32_equal(native, OldMachineTerm::constant(0));
-    let required = StoredConditionTerm::int32_equal(produced.clone(), OldMachineTerm::constant(0));
+    assert_eq!(actual, expected.machine_identity());
+    let known_root = roots::click_call(
+        "retained_steps",
+        vec![expected],
+        crate::kernel::DeclaredResultType::int32(),
+    );
+    let known = roots::conditions::int32_equal(known_root, roots::int32_literal(0));
+    let required = roots::conditions::int32_equal(root.clone(), roots::int32_literal(0));
     let proof_facts =
         crate::kernel::proof::PureFactStore::from_ordered(&[Proposition::condition_is(
             known.clone(),
