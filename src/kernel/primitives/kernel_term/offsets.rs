@@ -445,7 +445,9 @@ impl KernelAddressOffset {
         Ok(SharedAddressOffset::intern(self, index, charge))
     }
 
-    /// The native offset index contract, shared by explicit output and storage keys.
+    /// Keep the producer and its carrier in the index key. The offset's
+    /// signedness controls interpretation independently. Numeric comparisons
+    /// select a read identity separately in `numeric_index`.
     pub(in crate::kernel) fn index_key(
         value: &KernelTerm,
     ) -> Result<SharedMachineIntegerTerm, &'static str> {
@@ -454,15 +456,8 @@ impl KernelAddressOffset {
         };
         let format =
             MachineIntegerType::from_program_type(*ty).ok_or("expected machine offset index")?;
-        if let Some(native) = value.retained_machine_input() {
-            return Ok(SharedMachineIntegerTerm::index(format, native.clone()));
-        }
-        if let Some(value) = SharedMachineIntegerTerm::from_shared(format, value.clone()) {
-            return Ok(value);
-        }
-        // Preserve the existing selected native reader for an opaque index.
-        KernelTermExport::machine(value)
-            .map(|native| SharedMachineIntegerTerm::index(format, native))
+        SharedMachineIntegerTerm::from_shared(format, value.clone())
+            .ok_or("expected shared machine offset index")
     }
 }
 
@@ -630,8 +625,11 @@ mod tests {
             MachineIntegerType::Int64,
             MachineIntegerType::UInt64,
         ] {
-            let value =
-                SharedMachineIntegerTerm::index(format, OldMachineTerm::var(Variable(994006)));
+            let value = SharedMachineIntegerTerm::from_shared(
+                format,
+                crate::kernel::test_terms::machine_variable(format, Variable(994006)),
+            )
+            .unwrap();
             let source = if format.format().bits() == 32 {
                 AddressOffset::int32_scaled(value.clone(), 4)
             } else {
@@ -673,7 +671,11 @@ mod tests {
         for id in [994103, 994104] {
             for width in [1, 4, -8] {
                 let index = |format| {
-                    SharedMachineIntegerTerm::index(format, OldMachineTerm::var(Variable(id)))
+                    SharedMachineIntegerTerm::from_shared(
+                        format,
+                        crate::kernel::test_terms::machine_variable(format, Variable(id)),
+                    )
+                    .unwrap()
                 };
                 values.push(Reference::Int32Scaled {
                     value: index(MachineIntegerType::Int32),
@@ -817,8 +819,13 @@ mod tests {
     #[test]
     fn offset_constructors_build_the_same_handle_in_both_views() {
         let _session = crate::kernel::VerificationSession::enter();
-        let index =
-            |format, id| SharedMachineIntegerTerm::index(format, OldMachineTerm::var(Variable(id)));
+        let index = |format, id| {
+            SharedMachineIntegerTerm::from_shared(
+                format,
+                crate::kernel::test_terms::machine_variable(format, Variable(id)),
+            )
+            .unwrap()
+        };
         let indices = [
             index(MachineIntegerType::Int32, 994201),
             index(MachineIntegerType::UInt32, 994202),

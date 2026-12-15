@@ -2,8 +2,7 @@
 //! Each selected read keeps its own point, address and access kind.
 use super::*;
 use crate::kernel::{
-    KernelTerm, KernelTermNode, KernelType, MachineBinaryOp, MachineOperandView,
-    SharedMachineIntegerTerm,
+    KernelTerm, KernelTermNode, KernelType, MachineOperandView, SharedMachineIntegerTerm,
 };
 use std::collections::HashMap;
 
@@ -527,9 +526,8 @@ fn walk_machine_root(
     }
     results.get(&root.id()).cloned()
 }
-// Preserve scale_int32/scale_int64's literal and signed-extension rules.
-// The destination already accepts a retained operand; it is not a native
-// output boundary.
+/// Rebuild the displacement at the selected read site. Fold signed
+/// extensions and checked literal strides without spelling a machine word.
 pub(in crate::kernel) fn transported_scaled_index(
     value: SharedMachineIntegerTerm,
     byte_width: i64,
@@ -550,67 +548,28 @@ pub(in crate::kernel) fn transported_scaled_index(
     if let Some(offset) = AddressOffset::fold_retained_literal_index(view, byte_width, wide) {
         return offset;
     }
-    if let Some(native) = view
-        .literal()
-        .map(std::borrow::Cow::Owned)
-        .or_else(|| match view {
-            MachineOperandView::Shared(root)
-                if match root.node() {
-                    KernelTermNode::Call { .. }
-                    | KernelTermNode::MachineWordCall { .. }
-                    | KernelTermNode::MemoryLoad { .. } => true,
-                    KernelTermNode::MachineObservationInput { observation, .. } => {
-                        observation.written_call_parts().is_some()
-                            || observation.captured_machine_application().is_some()
-                    }
-                    node => node.written_word_slots().is_some(),
-                } =>
-            {
-                None
-            }
-            _ => view.read_source(),
-        })
-    {
-        return match wide {
-            None => AddressOffset::scale_int32(native.into_owned(), byte_width),
-            Some(unsigned) => AddressOffset::scale_int64(native.into_owned(), byte_width, unsigned),
-        };
+    if let MachineOperandView::Old(_) = view {
+        return crate::kernel::primitives::scaled_index_offset(
+            view,
+            byte_width,
+            wide == Some(true),
+            wide.is_some(),
+        );
     }
-    if wide == Some(false) {
-        let widened = |v: MachineOperandView<'_>| match v.cast() {
-            Some((MachineCastSpelling::Int64From32, _, _, child)) => {
-                Some(child.retain(MachineIntegerType::Int32))
-            }
-            _ => None,
-        };
-        if u32::try_from(byte_width).is_ok()
-            && let Some(child) = widened(view)
-        {
-            return transported_scaled_index(child, byte_width, None);
-        }
-        if let Some((MachineIntegerType::Int64, MachineBinaryOp::Multiply, [left, right])) =
-            view.binary()
-        {
-            for (index, stride) in [(left, right), (right, left)] {
-                if let (Some(index), Some(stride)) = (
-                    widened(index),
-                    stride.literal().and_then(|v| match v {
-                        literal_word
-                            if let Some((crate::kernel::MachineIntegerType::Int64, v)) =
-                                literal_word.written_literal_bits() =>
-                        {
-                            Some(crate::kernel::constant_i64(v))
-                        }
-                        _ => None,
-                    }),
-                ) && let Ok(stride) = u32::try_from(stride)
-                    && let Some(width) = i64::from(stride).checked_mul(byte_width)
-                    && u32::try_from(width).is_ok()
-                {
-                    return transported_scaled_index(index, width, None);
-                }
-            }
-        }
+    if let MachineOperandView::Shared(root) = view
+        && let KernelTermNode::Variable(name) = root.node()
+        && crate::kernel::eval::is_load_variable(name)
+    {
+        let read = crate::kernel::eval::registered_scalar_read_term(name, offset_format)
+            .expect("a registered offset read");
+        let index = SharedMachineIntegerTerm::from_shared(offset_format, read)
+            .expect("a selected machine read");
+        return scaled_index(index, byte_width, wide);
+    }
+    if wide == Some(false)
+        && let Some((index, width)) = view.widened_index_scale(byte_width)
+    {
+        return transported_scaled_index(index.retain(MachineIntegerType::Int32), width, None);
     }
     if wide.is_none()
         && let Some(v) = view.word32_constant()
@@ -643,7 +602,7 @@ fn scaled_index(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kernel::{KernelTermExport, VerificationSession};
+    use crate::kernel::{KernelTermExport, MachineBinaryOp, VerificationSession};
 
     #[test]
     fn held_index_comparison_and_scaling_match_written_reads_without_opening_words() {
@@ -944,6 +903,10 @@ mod tests {
             let root = KernelTerm::machine_observation_leaf(format, producer);
             let value = SharedMachineIntegerTerm::from_shared(format, root.clone()).unwrap();
             let exports = KernelTermExport::machine_export_count();
+            let exact = crate::kernel::SharedAddressOffset::exact_index(&root);
+            assert_eq!(exact, value);
+            assert_eq!(exact.written_root(), Some(&root));
+            assert!(!root.node().written_call_has_native_output());
             let normalized = normalize_exact_index(&value, &PureFactContext::new()).unwrap();
             assert_eq!(normalized.written_root(), Some(&root));
             assert!(!root.node().written_call_has_native_output());

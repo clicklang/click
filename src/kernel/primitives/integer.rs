@@ -1483,6 +1483,7 @@ impl SharedMachineIntegerTerm {
     /// directly: a cached native input may still contain a reserved name,
     /// and native state equality is not a cross-arena structural key.
     /// Every index is a machine root: [`AddressOffset`] stores the root.
+    #[cfg(test)]
     pub(crate) fn index(ty: MachineIntegerType, value: OldMachineTerm) -> Self {
         if let Some(call) = Self::click_call(ty, &value) {
             return call;
@@ -1572,19 +1573,6 @@ impl SharedMachineIntegerTerm {
             producer: spelled,
             _identity: call,
         }))
-    }
-
-    /// Use the same structural index key as a native arithmetic import
-    /// without reconstructing the written word at the boundary.
-    pub(in crate::kernel) fn plain_arithmetic_index(
-        ty: MachineIntegerType,
-        operand: MachineOperandView<'_>,
-    ) -> Option<Self> {
-        let MachineOperandView::Shared(root) = operand else {
-            return None;
-        };
-        let term = KernelTermImport::default().plain_index_operator(ty, root)?;
-        Self::from_shared(ty, term)
     }
 
     fn with_exact_word(identity: Self, value: OldMachineTerm) -> Self {
@@ -4392,7 +4380,7 @@ mod tests {
         let stored_call = SharedMachineIntegerTerm::intern_native_identity(ty, &word);
         for stored in [
             stored_call.clone(),
-            SharedMachineIntegerTerm::index(ty, word.clone()),
+            crate::kernel::SharedAddressOffset::exact_index(expected.shared_operand().unwrap()),
             SharedMachineIntegerTerm::intern_native_identity(ty, &word),
         ] {
             assert_eq!(stored.id(), stored_call.id());
@@ -4450,10 +4438,13 @@ mod tests {
             "rebuild_mixed_slots".into(),
             vec![
                 PureFunctionArgument::Value(crate::kernel::int32(read)),
-                PureFunctionArgument::SharedMachine(SharedMachineIntegerTerm::index(
-                    MachineIntegerType::UInt64,
-                    OldMachineTerm::uint64_constant(1 << 63),
-                )),
+                PureFunctionArgument::SharedMachine(
+                    SharedMachineIntegerTerm::from_shared(
+                        MachineIntegerType::UInt64,
+                        crate::kernel::test_terms::uint64_literal(1 << 63),
+                    )
+                    .unwrap(),
+                ),
                 PureFunctionArgument::Value(crate::kernel::test_terms::int32_literal_value(5)),
             ],
         );
@@ -6275,7 +6266,16 @@ mod explicit_input_after_lookup_tests {
             OldMachineTerm::var(Variable(993273)),
             OldMachineTerm::var(Variable(993274)),
         );
-        let observation = SharedMachineIntegerTerm::index(ty, native.clone());
+        let observation = SharedMachineIntegerTerm::from_shared(
+            ty,
+            crate::kernel::test_terms::binary(
+                ty,
+                MachineBinaryOp::Multiply,
+                crate::kernel::test_terms::int32_variable(993273),
+                crate::kernel::test_terms::int32_variable(993274),
+            ),
+        )
+        .unwrap();
         let structural = observation.structural_value();
         assert_eq!(structural, &native);
         assert!(std::ptr::eq(structural, observation.value()));

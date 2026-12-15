@@ -222,15 +222,7 @@ impl SharedAddressOffset {
     }
 
     pub(crate) fn exact_index(root: &KernelTerm) -> SharedMachineIntegerTerm {
-        let KernelType::Program(ty) = root.ty() else {
-            unreachable!("typed offset index")
-        };
-        let format = MachineIntegerType::from_program_type(*ty).expect("numeric offset index");
-        if let Some(native) = root.retained_machine_input() {
-            return SharedMachineIntegerTerm::index(format, native.clone());
-        }
-        SharedMachineIntegerTerm::from_shared(format, root.clone())
-            .expect("typed shared offset index")
+        KernelAddressOffset::index_key(root).expect("typed shared offset index")
     }
 
     /// Both constructors use the constants of their own operand view.

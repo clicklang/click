@@ -5405,23 +5405,23 @@ void child_release(struct child* obj) {
         let base = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
         let memory = SymbolicMemory::new();
         let index = Variable(2_000_000);
-        let index_term = || Box::new(OldMachineTerm::var(index));
+        let index_term = || crate::kernel::test_terms::int32_var(index);
         let below = |end: u32| {
             Proposition::condition_is(
-                crate::surface::tests::raw_machine_comparison(
+                crate::surface::tests::raw_root_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::LessThan,
                     &index_term(),
-                    &OldMachineTerm::constant(end),
+                    &crate::kernel::test_terms::int32_literal(end),
                 ),
                 true,
             )
         };
         let at_least_zero = Proposition::condition_is(
-            crate::surface::tests::raw_machine_comparison(
+            crate::surface::tests::raw_root_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::LessEqual,
-                &OldMachineTerm::constant(0),
+                &crate::kernel::test_terms::int32_literal(0),
                 &index_term(),
             ),
             true,
@@ -5440,10 +5440,7 @@ void child_release(struct child* obj) {
                         pointer: Address::new(
                             AddressBase::ExternalArgument,
                             AddressOffset::int32_scaled(
-                                crate::kernel::SharedMachineIntegerTerm::index(
-                                    crate::kernel::MachineIntegerType::Int32,
-                                    *index_term(),
-                                ),
+                                crate::kernel::test_terms::int32_index(index_term()),
                                 4,
                             ),
                         ),

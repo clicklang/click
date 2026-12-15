@@ -309,6 +309,7 @@ impl AddressOffset {
 
     /// Preserve the written index node, including a zero scale; the smart
     /// `scale_int32` constructor may separately fold literal displacements.
+    #[cfg(test)]
     pub(crate) fn scaled_int32_node(value: OldMachineTerm, byte_width: i64) -> Self {
         Self::int32_scaled(
             SharedMachineIntegerTerm::index(MachineIntegerType::Int32, value),
@@ -316,6 +317,7 @@ impl AddressOffset {
         )
     }
 
+    #[cfg(test)]
     pub(crate) fn scaled_int64_node(
         value: OldMachineTerm,
         byte_width: i64,
@@ -358,6 +360,7 @@ impl AddressOffset {
 
     /// The smart scaled index, which folds a literal index into a constant
     /// displacement.
+    #[cfg(test)]
     pub(crate) fn scale_int32(value: OldMachineTerm, byte_width: i64) -> Self {
         match value.as_const() {
             Some(value) => Self::constant((value as i32 as i64) * byte_width),
@@ -367,6 +370,7 @@ impl AddressOffset {
 
     /// The smart 64-bit scaled index. Like [`Self::scale_int32`], it folds a
     /// literal index, and it recovers a widened `int32` index's exact scale.
+    #[cfg(test)]
     pub(crate) fn scale_int64(value: OldMachineTerm, byte_width: i64, unsigned: bool) -> Self {
         // A widened int32 index times a u32 stride fits in signed int64.
         // Recover its exact pointer scale without interpreting a modular
