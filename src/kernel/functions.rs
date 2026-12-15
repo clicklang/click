@@ -11870,14 +11870,11 @@ fn candidate_planning_resources(
                         definition.name() == name && !definition.is_recursive()
                     }))
             })
-            .cloned()
-            .collect::<Vec<_>>()
-            .into_iter()
             .find_map(|composite| {
                 crate::instrumentation::record_deterministic_work(1);
-                expand_composite_resource_fact(&resources, &composite, definitions, at, assumptions)
+                expand_composite_resource_fact(&resources, composite, definitions, at, assumptions)
                     .filter(|expanded| supported(expanded, requirement))
-                    .map(|expanded| (expanded, composite))
+                    .map(|expanded| (expanded, composite.clone()))
             });
         if let Some((opened, selected)) = opened {
             call_supplier_selection::record(selected);
