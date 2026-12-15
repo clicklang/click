@@ -1464,6 +1464,10 @@ and byte 3 is out of range. Only byte 2 of those three returns true.
 See `tests/fixtures/rust-verification/str-boundary/checks.click` for
 the symbolic contract and all three literal examples.
 
+Rust's `s.starts_with(p)` with `p: &str` tests the exact UTF-8 byte prefix
+using [`str::starts_with`](library/index.md#strstarts_with). The empty
+pattern matches every input. Character and closure patterns are unsupported.
+
 ### String splitting and indexing
 
 In Rust source, `s.split_at(mid)` returns a pair of borrowed strings.

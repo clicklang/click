@@ -4771,6 +4771,65 @@ fn first(data: &[u8]) -> bool {
 
 #[test]
 #[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: capture string patterns and reject the inverted comparison"]
+fn charon_str_starts_with() {
+    let chars = Project::new("pub fn ch(s: &str) -> bool { s.starts_with('x') }");
+    let error = chars.refresh().unwrap_err();
+    assert!(error.contains("requires a shared &str pattern"), "{error}");
+
+    let p = Project::new(
+        r#"pub fn check(s: &str, p: &str) -> bool { s.starts_with(p) }
+         pub fn empty(s: &str) -> bool { let p = ""; s.starts_with(p) }
+         pub fn unicode() -> bool { let s = "éxyz"; let p = "é"; s.starts_with(p) }"#,
+    );
+    let sidecar = r#"import click::bytes;
+verifying "borrow.rs";
+
+fn check(s: &str, p: &str) -> bool {
+    ensures result implies click::rust::str::starts_with(s, p);
+    ensures not result implies not click::rust::str::starts_with(s, p);
+    ensures result implies p.len() <= s.len();
+}
+
+fn empty(s: &str) -> bool {
+    ensures result;
+} by {
+    step_until(statement(1).call(str::starts_with, 0).entry);
+    step();
+    have bytes::starts_with(s.as_ptr(), s.len(), p.as_ptr(), 0u64) by {
+        reveal(bytes::starts_with(s.as_ptr(), s.len(), p.as_ptr(), 0u64));
+        reveal(bytes::equal(s.as_ptr(), 0u64, p.as_ptr(), 0u64, 0u64));
+        close();
+    }
+}
+fn unicode() -> bool {
+    ensures result;
+} by {
+    step_until(statement(2).call(str::starts_with, 0).entry);
+    step();
+    have bytes::starts_with(s.as_ptr(), 5u64, p.as_ptr(), 2u64) by {
+        reveal(bytes::starts_with(s.as_ptr(), 5u64, p.as_ptr(), 2u64));
+        reveal(bytes::equal(s.as_ptr(), 0u64, p.as_ptr(), 0u64, 2u64));
+        close();
+    }
+}"#;
+    fs::write(p.root.join("borrow.click"), sidecar).unwrap();
+    p.refresh().unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(sidecar, &prepared)
+        .unwrap_or_else(|error| panic!("{error:?}"));
+    let wrong = sidecar.replacen("result implies", "result implies not", 1);
+    assert_ne!(wrong, sidecar);
+    let error = verify_rust_function(&wrong, &prepared, "check").unwrap_err();
+    assert_eq!(
+        error.kind(),
+        click::surface::ClickErrorKind::Proof,
+        "{error}"
+    );
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: capture trim_ascii and reject a length-preserving contract"]
 fn charon_str_trim_ascii() {
     let p = Project::new(

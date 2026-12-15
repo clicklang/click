@@ -972,6 +972,15 @@ theorem docs_use_bytes_content(left: uint8[], n: uint64, right: uint8[], m: uint
     }
 }
 
+theorem docs_use_starts_with(s: Str, p: Str) {
+    requires str::starts_with(s, p);
+    ensures str::len(p) <= str::len(s) by {
+        reveal(str::starts_with(s, p));
+        reveal(bytes::starts_with(str::as_ptr(s), str::len(s), str::as_ptr(p), str::len(p)));
+        close();
+    }
+}
+
 predicate docs_use_str_equal(a: Str, b: Str) {
     str::equal(a, b)
 }
