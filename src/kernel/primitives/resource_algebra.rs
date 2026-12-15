@@ -1561,10 +1561,7 @@ fn memory_footprint_for_fact(fact: &ResourceFact) -> ResourceMemoryFootprint {
         );
         let (start, end) = range.retained_bounds();
         collect_memory_load_work(
-            [start, end].map(|bound| match bound.operand_view() {
-                MachineOperandView::Shared(root) => MemoryLoadFootprintWork::Shared(root, 0),
-                MachineOperandView::Old(word) => MemoryLoadFootprintWork::Term(word, 0),
-            }),
+            [start, end].map(|bound| MemoryLoadFootprintWork::Shared(bound.operand_root(), 0)),
             &mut ranges,
             &mut uncertain,
             &mut source_memory_state,
@@ -1614,7 +1611,19 @@ enum MemoryLoadFootprintWork<'a> {
     Offset(&'a AddressOffset, usize),
     /// A scaled index, held by value because an offset view owns it.
     Index(SharedMachineIntegerTerm, usize),
-    Term(&'a OldMachineTerm, usize),
+    Slot(&'a WrittenWordSlot, usize),
+    Read(&'a ProgramPoint, &'a SharedAddress, LoadKind, usize),
+}
+
+impl<'a> MemoryLoadFootprintWork<'a> {
+    // Follow the selected read or address, including its source state. The
+    // comparison identity of a scaled index need not retain that selection.
+    fn observation(index: &'a SharedMachineIntegerTerm, depth: usize) -> Self {
+        match index.written_slot() {
+            Some(slot) => Self::Slot(slot, depth),
+            None => Self::Shared(index.written_root().expect("selected index"), depth),
+        }
+    }
 }
 
 fn collect_memory_load_work<'a>(
@@ -1642,19 +1651,18 @@ fn collect_memory_load_work_with<'a>(
     uncertain: &mut bool,
     source_memory_state: &mut Option<MemoryStateIdentity>,
 ) {
+    use crate::kernel::KernelTermNode as Node;
+    use MemoryLoadFootprintWork as Work;
+    use WrittenCompoundPart as Part;
+    use WrittenWordSlot as Slot;
+
     let mut work = initial.into_iter().collect::<Vec<_>>();
     while let Some(item) = work.pop() {
         match item {
-            MemoryLoadFootprintWork::Index(index, depth) => {
+            Work::Index(index, depth) => {
                 // The index's operand borrows from the owned index, so it is
                 // walked by a nested walk over the same seen set.
-                let operand = match index.shared_operand() {
-                    Some(node) => MemoryLoadFootprintWork::Shared(node, depth),
-                    None => MemoryLoadFootprintWork::Term(
-                        index.retained_written_operand().expect("native index"),
-                        depth,
-                    ),
-                };
+                let operand = Work::observation(&index, depth);
                 collect_memory_load_work_with(
                     [operand],
                     shared_seen,
@@ -1663,7 +1671,7 @@ fn collect_memory_load_work_with<'a>(
                     source_memory_state,
                 );
             }
-            MemoryLoadFootprintWork::Shared(node, depth) => {
+            Work::Shared(node, depth) => {
                 // Footprints are unions. Repeated DAG occurrences at the same
                 // depth add no range or uncertainty; different depths retain
                 // the native depth refusal.
@@ -1675,86 +1683,71 @@ fn collect_memory_load_work_with<'a>(
                     *uncertain = true;
                     continue;
                 }
-                // A written machine read slot names its read without its
-                // written word. An imported scalar stays opaque, as before.
-                if matches!(
-                    node.node(),
-                    crate::kernel::KernelTermNode::WrittenMachine(_)
-                ) && let Some(crate::kernel::IntegerReadForm::Slot(read, _)) =
-                    node.integer_read_form()
-                {
-                    let (point, address, kind) = read.written_read_parts();
-                    if let Some(range) = memory_load_cell_footprint(
-                        point,
-                        address,
-                        kind,
-                        uncertain,
-                        source_memory_state,
-                    ) {
-                        ranges.push(range);
-                        work.push(MemoryLoadFootprintWork::Offset(&address.offset, depth + 1));
-                    }
-                    continue;
-                }
-                // TODO(M5-delete): X — a legacy observation or written-machine
-                // node still holds its input as a written word.
-                if let Some(leaf) = node.retained_machine_input() {
-                    work.push(MemoryLoadFootprintWork::Term(leaf, depth));
-                    continue;
-                }
                 match node.node() {
-                    crate::kernel::KernelTermNode::MemoryLoad {
+                    Node::MachineObservationInput { observation, .. } => {
+                        work.push(Work::observation(observation, depth));
+                    }
+                    Node::WrittenMachine(_) => match node.node().written_word_slot() {
+                        Some(slot) => work.push(Work::Slot(slot, depth)),
+                        None => *uncertain = true, // A written call is opaque.
+                    },
+                    Node::MemoryLoad {
                         point,
                         address,
                         kind,
                         ..
                     } => {
-                        let Some(range) = memory_load_footprint(
-                            point,
-                            address,
-                            *kind,
-                            uncertain,
-                            source_memory_state,
-                        ) else {
-                            continue;
-                        };
-                        ranges.push(range);
-                        walk_address_offset(
-                            &mut work,
-                            address,
-                            depth + 1,
-                            shared_seen,
-                            ranges,
-                            uncertain,
-                            source_memory_state,
-                        );
+                        work.push(Work::Read(point, address, *kind, depth));
                     }
-                    crate::kernel::KernelTermNode::IntegerAddress { address, .. } => {
-                        walk_address_offset(
-                            &mut work,
-                            address,
-                            depth + 1,
-                            shared_seen,
-                            ranges,
-                            uncertain,
-                            source_memory_state,
-                        );
+                    Node::FloatRead(read) => {
+                        let (point, address) = read.parts();
+                        let format = crate::kernel::FloatOperandView::from_shared(node)
+                            .expect("float read")
+                            .format();
+                        work.push(Work::Read(point, address, format.load_kind(), depth));
                     }
-                    crate::kernel::KernelTermNode::MachineBinary { arguments, .. } => {
+                    Node::IntegerAddress { address, .. } => match address.written() {
+                        Ok(base) => work.push(Work::Offset(&base.offset, depth + 1)),
+                        Err(_) => *uncertain = true,
+                    },
+                    Node::MachineBinary { arguments, .. } | Node::FloatBinary { arguments, .. } => {
                         for child in arguments {
-                            work.push(MemoryLoadFootprintWork::Shared(child, depth + 1));
+                            work.push(Work::Shared(child, depth + 1));
                         }
                     }
-                    crate::kernel::KernelTermNode::MachineUnary { operand, .. }
-                    | crate::kernel::KernelTermNode::MachineCast { operand, .. } => {
-                        work.push(MemoryLoadFootprintWork::Shared(operand, depth + 1));
+                    Node::MachineUnary { operand, .. }
+                    | Node::FloatNegate { operand }
+                    | Node::MachineCast { operand, .. } => {
+                        work.push(Work::Shared(operand, depth + 1));
                     }
-                    crate::kernel::KernelTermNode::MachineLiteral(_)
-                    | crate::kernel::KernelTermNode::Variable(_) => {}
+                    Node::MachineLiteral(_) | Node::FloatLiteral { .. } | Node::Variable(_) => {}
+                    // Imported scalars, calls and operations with hidden inputs
+                    // provide no checked evidence about all of their reads.
                     _ => *uncertain = true,
                 }
             }
-            MemoryLoadFootprintWork::Offset(offset, depth) => {
+            Work::Read(point, address, kind, depth) => {
+                let Ok(base) = address.written() else {
+                    *uncertain = true;
+                    continue;
+                };
+                // The checked cell needs the exported block identity. Its
+                // offset is unchanged, so traverse it on the original handle.
+                let exported;
+                let cell = if address.export_keeps_handle() {
+                    base
+                } else {
+                    exported = address.export().expect("written address");
+                    &exported
+                };
+                if let Some(range) =
+                    memory_load_cell_footprint(point, cell, kind, uncertain, source_memory_state)
+                {
+                    ranges.push(range);
+                    work.push(Work::Offset(&base.offset, depth + 1));
+                }
+            }
+            Work::Offset(offset, depth) => {
                 if depth > MAX_MEMORY_LOAD_FOOTPRINT_DEPTH {
                     *uncertain = true;
                     continue;
@@ -1762,64 +1755,68 @@ fn collect_memory_load_work_with<'a>(
                 match offset.view() {
                     OffsetView::Constant(_) | OffsetView::Variable(_) => {}
                     OffsetView::Add(left, right) => {
-                        work.push(MemoryLoadFootprintWork::Offset(left, depth + 1));
-                        work.push(MemoryLoadFootprintWork::Offset(right, depth + 1));
+                        work.push(Work::Offset(left, depth + 1));
+                        work.push(Work::Offset(right, depth + 1));
                     }
                     OffsetView::Int32Scaled { index, .. }
                     | OffsetView::Int64Scaled { index, .. } => {
-                        work.push(MemoryLoadFootprintWork::Index(index, depth + 1));
+                        work.push(Work::Index(index, depth + 1));
                     }
                 }
             }
-            MemoryLoadFootprintWork::Term(term, depth) => {
+            Work::Slot(slot, mut depth) => {
                 if depth > MAX_MEMORY_LOAD_FOOTPRINT_DEPTH {
                     *uncertain = true;
                     continue;
                 }
-                match term {
-                    OldMachineTerm::SharedLeaf(_) => {}
-                    OldMachineTerm::MemoryLoad(memory, pointer, kind) => {
-                        let Some(range) = memory_load_cell_footprint(
-                            memory,
-                            pointer,
-                            *kind,
+                match slot {
+                    Slot::Leaf(..) => {}
+                    Slot::Produced(word) => work.push(Work::Shared(word.operand_root(), depth)),
+                    Slot::Float(root) => work.push(Work::Shared(root, depth)),
+                    Slot::Read(read, _) => {
+                        let (point, address, kind) = read.written_read_parts();
+                        if let Some(range) = memory_load_cell_footprint(
+                            point,
+                            address,
+                            kind,
                             uncertain,
                             source_memory_state,
-                        ) else {
-                            continue;
-                        };
-                        ranges.push(range);
-                        work.push(MemoryLoadFootprintWork::Offset(&pointer.offset, depth + 1));
+                        ) {
+                            ranges.push(range);
+                            work.push(Work::Offset(&address.offset, depth + 1));
+                        }
                     }
-                    OldMachineTerm::IntegerAddress(pointer, _) => {
-                        work.push(MemoryLoadFootprintWork::Offset(&pointer.offset, depth + 1));
+                    Slot::Address(address, ..) => {
+                        work.push(Work::Offset(&address.offset, depth + 1));
                     }
-                    OldMachineTerm::FloatArithmetic(operation) => work.extend(
-                        operation
-                            .written_operands()
-                            .map(|operand| MemoryLoadFootprintWork::Term(operand, depth + 1)),
-                    ),
-                    crate::kernel::binary_machine_term!(left, right) => {
-                        work.push(MemoryLoadFootprintWork::Term(left, depth + 1));
-                        work.push(MemoryLoadFootprintWork::Term(right, depth + 1));
+                    Slot::Compound(compound) => {
+                        // Only a chain of casts ending at a single operand is
+                        // transparent. Its casts each count towards the limit.
+                        for part in compound.parts() {
+                            crate::instrumentation::record_deterministic_work(1);
+                            match part {
+                                Part::Cast(..) if depth < MAX_MEMORY_LOAD_FOOTPRINT_DEPTH => {
+                                    depth += 1;
+                                }
+                                Part::Leaf(child) => {
+                                    work.push(Work::Slot(child, depth));
+                                    break;
+                                }
+                                Part::Atom(_) => break,
+                                Part::Cast(..)
+                                | Part::Choice(_)
+                                | Part::Fold(..)
+                                | Part::Match(..) => {
+                                    *uncertain = true;
+                                    break;
+                                }
+                            }
+                        }
                     }
-                    term @ (crate::kernel::OldMachineTerm::Cast { .. }
-                    | crate::kernel::OldMachineTerm::RetainedUnary(_)) => {
-                        let (_, value) = term.as_unary().expect("unary word operand");
-                        work.push(MemoryLoadFootprintWork::Term(value, depth + 1));
-                    }
-                    OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::RetainedVariable(_) => {}
-                    // These forms can hide load-bearing children behind a
-                    // separate semantic object. Until checked read evidence
-                    // is exposed for that object, invalidate conservatively.
-                    OldMachineTerm::If { .. }
-                    | OldMachineTerm::BoolCast { .. }
-                    | OldMachineTerm::RangeFold { .. }
-                    | OldMachineTerm::PureFunctionApplication { .. }
-                    | OldMachineTerm::ClickFunctionApplication { .. }
-                    | OldMachineTerm::PureApplicationCount(_)
-                    | OldMachineTerm::AlgebraicMatch { .. }
-                    | OldMachineTerm::IntegerToMachine { .. } => *uncertain = true,
+                    Slot::Call(_)
+                    | Slot::MixedCall(_)
+                    | Slot::BoolCast(..)
+                    | Slot::IntegerConversion(..) => *uncertain = true,
                 }
             }
         }
@@ -1861,53 +1858,6 @@ fn memory_load_cell_footprint(
 }
 
 /// [`memory_load_cell_footprint`] for a read descriptor's shared address.
-fn memory_load_footprint(
-    point: &ProgramPoint,
-    address: &SharedAddress,
-    kind: LoadKind,
-    uncertain: &mut bool,
-    source_memory_state: &mut Option<MemoryStateIdentity>,
-) -> Option<MemoryRange> {
-    let exported;
-    let address = match address.borrow_written_address() {
-        Some(address) => address,
-        None => {
-            exported = address.export().expect("retained read address");
-            &exported
-        }
-    };
-    memory_load_cell_footprint(point, address, kind, uncertain, source_memory_state)
-}
-
-/// Walk the offset of a descriptor's address: borrowed in place when the
-/// handle is its own written address, else exported once and walked by a
-/// nested walk over the same seen set.
-fn walk_address_offset<'a>(
-    work: &mut Vec<MemoryLoadFootprintWork<'a>>,
-    address: &'a SharedAddress,
-    depth: usize,
-    shared_seen: &mut std::collections::HashSet<(u64, usize)>,
-    ranges: &mut Vec<MemoryRange>,
-    uncertain: &mut bool,
-    source_memory_state: &mut Option<MemoryStateIdentity>,
-) {
-    if let Some(address) = address.borrow_written_address() {
-        work.push(MemoryLoadFootprintWork::Offset(&address.offset, depth));
-        return;
-    }
-    let Ok(address) = address.export() else {
-        *uncertain = true;
-        return;
-    };
-    collect_memory_load_work_with(
-        [MemoryLoadFootprintWork::Offset(&address.offset, depth)],
-        shared_seen,
-        ranges,
-        uncertain,
-        source_memory_state,
-    );
-}
-
 impl MemorySplitOrigins {
     /// One indexed lookup, including after arbitrarily many successive splits.
     pub(crate) fn origin_of(&self, occurrence: ResourceOccurrenceId) -> ResourceOccurrenceId {
@@ -15117,6 +15067,51 @@ mod support_removal_tests {
                 .iter()
                 .any(|range| range.base() == &wide_pointer && range.element_width() == 8)
         );
+    }
+
+    #[test]
+    fn observed_bounds_keep_the_selected_load_and_refuse_opaque_call_footprints() {
+        use crate::kernel::{KernelTermExport, test_terms as t};
+        let _session = crate::kernel::VerificationSession::enter();
+        let cell = Address::new("selected-index".into(), AddressOffset::constant(0));
+        let memory = SymbolicMemory::new()
+            .with_block("selected-index", 8)
+            .store(cell.clone(), t::int32_literal_value(7));
+        let load = t::int32_read(ProgramPoint::at(&intern_memory_ref(&memory)), cell.clone());
+        let format = MachineIntegerType::Int32;
+        let index = SharedMachineIntegerTerm::from_shared(
+            format,
+            t::int32_sum(load.clone(), t::int32_literal(1)),
+        )
+        .unwrap();
+        let observed = KernelTerm::machine_observation_leaf(format, index.clone());
+        let call = t::written_word_call(format, "opaque_bound", [load]);
+        let fact = |upper| {
+            ResourceFact::view_memory(t::int32_range(
+                Address::symbolic(Variable(1_081_403)),
+                t::int32_literal(0),
+                upper,
+            ))
+        };
+        let exact = fact(observed);
+        let opaque = fact(call.clone());
+        let exports = KernelTermExport::machine_export_count();
+        let ResourceMemoryFootprint::Exact(ranges) = memory_footprint_for_fact(&exact) else {
+            panic!("the selected index has one known read");
+        };
+        assert_eq!(ranges.len(), 2);
+        assert!(
+            ranges
+                .iter()
+                .any(|range| range.base() == &cell && range.element_width() == 4)
+        );
+        assert_eq!(
+            memory_footprint_for_fact(&opaque),
+            ResourceMemoryFootprint::Unknown
+        );
+        assert!(!index.has_boxed_operand());
+        assert!(!call.node().written_call_has_native_output());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]
