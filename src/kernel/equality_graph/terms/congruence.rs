@@ -451,7 +451,6 @@ impl TermClasses {
         mut right: u64,
         pending: &mut Vec<(u64, u64)>,
     ) -> u64 {
-        use crate::kernel::BitvectorBinaryOp as B;
         use MachineBinaryOp::{Add, Multiply, Subtract};
         let mut visited = Vec::new();
         let result = loop {
@@ -463,7 +462,7 @@ impl TermClasses {
                 Node::Int32Add(left, right)
             } else {
                 Node::Int32Binary(
-                    Int32Binary::Other(B::Machine(MachineIntegerType::Int32, op)),
+                    Int32Binary::Other(MachineIntegerType::Int32, op),
                     left,
                     right,
                 )
@@ -495,7 +494,7 @@ impl TermClasses {
             };
             let subtraction = |id| match self.applications.get(&id) {
                 Some(Application::Int32Binary(
-                    Int32Binary::Other(B::Machine(MachineIntegerType::Int32, Subtract)),
+                    Int32Binary::Other(MachineIntegerType::Int32, Subtract),
                     a,
                     b,
                 )) => Some((*a, *b)),
@@ -603,7 +602,7 @@ impl TermClasses {
                 Node::Int32Add(left, right)
             } else {
                 Node::Int32Binary(
-                    Int32Binary::Other(B::Machine(MachineIntegerType::Int32, op)),
+                    Int32Binary::Other(MachineIntegerType::Int32, op),
                     left,
                     right,
                 )
@@ -996,11 +995,12 @@ impl TermClasses {
                     continue;
                 }
                 Work::OpaqueCount(term) => {
-                    values.push(
-                        self.intern_node(Node::OpaqueMachineCount(MachineAtom::uint64(
-                            term.clone(),
-                        ))),
-                    );
+                    values.push(self.intern_node(Node::OpaqueMachineCount(
+                        MachineAtom::from_operand(
+                            MachineIntegerType::UInt64,
+                            crate::kernel::MachineOperandView::Old(term),
+                        ),
+                    )));
                     continue;
                 }
                 Work::RememberInteger(term) => {
@@ -1526,12 +1526,16 @@ impl TermClasses {
                                 a.as_ref(),
                                 b.as_ref(),
                             )),
-                            _ => term
-                                .as_binary()
-                                .filter(|(op, _, _)| op.is_bitvector32())
-                                .map(|(op, a, b)| {
-                                    (Binary::Int32(Int32Binary::Other(word_operator(op))), a, b)
-                                }),
+                            _ => match term.as_binary() {
+                                Some((
+                                    crate::kernel::BitvectorBinaryOp::Machine(format, op),
+                                    a,
+                                    b,
+                                )) if format.format().bits() == 32 => {
+                                    Some((Binary::Int32(Int32Binary::other(format, op)), a, b))
+                                }
+                                _ => None,
+                            },
                         }
                     } else {
                         None
@@ -1740,10 +1744,11 @@ impl TermClasses {
                     }
                     // Legacy applications carry no argument sorts. Keep
                     // them opaque instead of guessing a machine width.
+                    let operand = crate::kernel::MachineOperandView::Old(term);
                     if width == W::Bits128 {
-                        Node::Machine128(MachineAtom::new(
-                            crate::kernel::MachineIntegerType::UInt128,
-                            term.clone(),
+                        Node::Machine128(MachineAtom::from_operand(
+                            MachineIntegerType::UInt128,
+                            operand,
                         ))
                     } else if matches!(width, W::Bits8 | W::Bits16) {
                         // A native narrow value, by its bits: both
@@ -1755,27 +1760,21 @@ impl TermClasses {
                         } else {
                             crate::kernel::MachineIntegerType::UInt16
                         };
-                        let atom = match term {
-                            literal_word
-                                if let Some((
-                                    crate::kernel::MachineIntegerType::Int8
-                                    | crate::kernel::MachineIntegerType::UInt8
-                                    | crate::kernel::MachineIntegerType::Int16
-                                    | crate::kernel::MachineIntegerType::UInt16
-                                    | crate::kernel::MachineIntegerType::Int128
-                                    | crate::kernel::MachineIntegerType::UInt128,
-                                    bits,
-                                )) = &literal_word.written_literal_bits() =>
-                            {
-                                T::narrow_constant(canonical, *bits)
-                            }
-                            _ => term.clone(),
+                        let atom = match operand.written_literal_bits() {
+                            Some((
+                                MachineIntegerType::Int8
+                                | MachineIntegerType::UInt8
+                                | MachineIntegerType::Int16
+                                | MachineIntegerType::UInt16
+                                | MachineIntegerType::Int128
+                                | MachineIntegerType::UInt128,
+                                bits,
+                            )) => MachineAtom::literal(canonical, bits & canonical.format().mask()),
+                            _ => MachineAtom::from_operand(canonical, operand),
                         };
-                        Node::MachineNarrow(MachineAtom::new(canonical, atom))
+                        Node::MachineNarrow(atom)
                     } else if wide {
-                        if let Some((point, pointer)) =
-                            uint64_read(crate::kernel::MachineOperandView::Old(term))
-                        {
+                        if let Some((point, pointer)) = uint64_read(operand) {
                             // Values enter through explicit equations, never cell-cache lookups.
                             let node = self.uint64_read_node(&point, &pointer);
                             uint64_read_cell = Some((point, pointer));
@@ -1784,11 +1783,13 @@ impl TermClasses {
                             values.push(self.numeric_address(pointer));
                             continue;
                         } else {
-                            Node::UInt64(MachineAtom::uint64(term.clone()))
+                            Node::UInt64(MachineAtom::from_operand(
+                                MachineIntegerType::UInt64,
+                                operand,
+                            ))
                         }
                     } else {
-                        let value = term.clone();
-                        Node::Int32(MachineAtom::int32(value))
+                        Node::Int32(MachineAtom::int32(operand))
                     }
                 }
                 Work::CallArgument(argument) => {
@@ -2264,7 +2265,6 @@ impl TermClasses {
         value: u64,
         inverse: bool,
     ) -> (u64, [(u64, u64); 1]) {
-        use crate::kernel::BitvectorBinaryOp as B;
         crate::instrumentation::record_deterministic_work(1);
         let (mask, sign) = representation::narrow_carrier_mask(destination)
             .expect("a narrow destination has a carrier mask");
@@ -2321,10 +2321,10 @@ impl TermClasses {
         };
         let mask = self.narrow_cast_constant(mask);
         let mut carrier = self.intern_node(Node::Int32Binary(
-            Int32Binary::Other(B::Machine(
+            Int32Binary::Other(
                 crate::kernel::MachineIntegerType::Int32,
                 crate::kernel::MachineBinaryOp::BitwiseAnd,
-            )),
+            ),
             word,
             mask,
         ));
@@ -2334,10 +2334,10 @@ impl TermClasses {
             let flipped =
                 self.intern_node(Node::Int32Binary(Int32Binary::BitwiseXor, sign, carrier));
             carrier = self.intern_node(Node::Int32Binary(
-                Int32Binary::Other(B::Machine(
+                Int32Binary::Other(
                     crate::kernel::MachineIntegerType::Int32,
                     crate::kernel::MachineBinaryOp::Subtract,
-                )),
+                ),
                 flipped,
                 sign,
             ));
@@ -3843,22 +3843,15 @@ impl TermClasses {
 #[cfg(test)]
 mod root_bool_call_tests {
     use super::*;
+    use crate::kernel::test_terms::{folded_add, int32_literal, int32_value, int32_variable};
     use crate::kernel::{
         Address, BooleanOperandView, KernelTerm, KernelTermExport, KernelTermImport, KernelType,
-        OldMachineTerm, Pointer, ProgramType, Variable,
+        MachineOperandView::Shared, Pointer, ProgramType, Variable,
     };
 
     /// A machine root, a pointer and an array over that pointer.
     pub(super) fn root_call_arguments(base: u64) -> Vec<KernelTerm> {
-        let machine = KernelTermImport::default()
-            .machine_arithmetic(
-                MachineIntegerType::Int32,
-                &OldMachineTerm::add(
-                    OldMachineTerm::var(Variable(base)),
-                    OldMachineTerm::var(Variable(base + 1)),
-                ),
-            )
-            .unwrap();
+        let machine = folded_add(int32_variable(base), int32_variable(base + 1));
         let pointer = KernelTerm::shared_pointer_value(
             Pointer::new(
                 Address::symbolic(Variable(base + 2)),
@@ -3960,9 +3953,9 @@ mod root_bool_call_tests {
                 node: AlgebraicTermNode::Constructor {
                     variant: "Node".into(),
                     fields: vec![
-                        AlgebraicValue::Program(crate::kernel::int32(OldMachineTerm::add(
-                            OldMachineTerm::var(Variable(at)),
-                            OldMachineTerm::constant(1),
+                        AlgebraicValue::Program(int32_value(folded_add(
+                            int32_variable(at),
+                            int32_literal(1),
                         ))),
                         AlgebraicValue::Program(ProgramValue::UInt64(
                             crate::kernel::RetainedUInt64::from_declared_variable(Variable(at + 1))
@@ -4024,22 +4017,20 @@ mod root_bool_call_tests {
             name: "grow".into(),
             arguments: vec![
                 PureFunctionArgument::algebraic(variable(base)),
-                PureFunctionArgument::SharedMachine(SharedMachineIntegerTerm::intern(
-                    MachineIntegerType::Int32,
-                    OldMachineTerm::var(Variable(base + 1)),
-                )),
+                PureFunctionArgument::SharedMachine(
+                    SharedMachineIntegerTerm::observe_shared(
+                        MachineIntegerType::Int32,
+                        int32_variable(base + 1),
+                    )
+                    .expect("declared int32 variable"),
+                ),
             ],
         });
         let conditional = term(AlgebraicTermNode::If {
             condition: crate::kernel::StoredConditionTerm::machine_compare(
                 MachineIntegerType::Int32,
                 crate::kernel::CompareRelation::Equal,
-                [
-                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(
-                        base + 2,
-                    ))),
-                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
-                ],
+                [Shared(&int32_variable(base + 2)), Shared(&int32_literal(0))],
             ),
             then_term: Box::new(variable(base + 3)),
             else_term: Box::new(leaf.clone()),

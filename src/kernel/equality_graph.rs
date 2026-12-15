@@ -182,9 +182,6 @@ impl BitvectorComparisonOp {
 }
 
 impl MachineAtom {
-    fn new(ty: crate::kernel::MachineIntegerType, value: OldMachineTerm) -> Self {
-        Self(crate::kernel::SharedMachineIntegerTerm::intern(ty, value))
-    }
     fn literal(ty: crate::kernel::MachineIntegerType, bits: u128) -> Self {
         Self(crate::kernel::SharedMachineIntegerTerm::literal(ty, bits))
     }
@@ -202,7 +199,7 @@ impl MachineAtom {
         value: crate::kernel::MachineOperandView<'_>,
     ) -> Self {
         match value {
-            crate::kernel::MachineOperandView::Old(value) => Self::new(ty, value.clone()),
+            crate::kernel::MachineOperandView::Old(_) => Self::from_operand(ty, value),
             crate::kernel::MachineOperandView::Shared(root) => Self(
                 crate::kernel::SharedMachineIntegerTerm::observe_shared_same_width(ty, root)
                     .or_else(|| {
@@ -215,17 +212,21 @@ impl MachineAtom {
             ),
         }
     }
-    pub(in crate::kernel) fn uint64(value: OldMachineTerm) -> Self {
-        Self::new(crate::kernel::MachineIntegerType::UInt64, value)
+    /// K1 gives an unsigned 32-bit literal the same class as the signed
+    /// spelling of its low word.
+    fn int32(value: crate::kernel::MachineOperandView<'_>) -> Self {
+        use crate::kernel::MachineIntegerType::{Int32, UInt32};
+        if let Some((UInt32, bits)) = value.written_literal_bits() {
+            use crate::kernel::machine_integer::format_audit::{self, WordIdentity};
+            format_audit::record(
+                WordIdentity::UInt32ConstantPeeled,
+                std::panic::Location::caller(),
+            );
+            return Self::literal(Int32, u128::from(crate::kernel::constant_u32(bits)));
+        }
+        Self::from_operand(Int32, value)
     }
-    /// A 32-bit atom, interned by its word: a `uint32` constant is its
-    /// word's `Constant` (rule K1), so the two are one class.
-    pub(in crate::kernel) fn int32(value: OldMachineTerm) -> Self {
-        Self::new(
-            crate::kernel::MachineIntegerType::Int32,
-            value.constant_word32(),
-        )
-    }
+
     pub(in crate::kernel) fn operand_view(&self) -> crate::kernel::MachineOperandView<'_> {
         self.0.operand_view_preserving_casts()
     }

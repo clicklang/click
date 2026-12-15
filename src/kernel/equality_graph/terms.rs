@@ -116,30 +116,6 @@ impl PointerFactSources {
 pub(super) type PointerFactBucket =
     PersistentMap<String, PersistentMap<(bool, usize), Arc<dyn PointerFactSource>>>;
 
-/// The word operator a 32-bit operator computes: a sign-free `uint32`
-/// operator is the `int32` one of the same words; division, remainder and
-/// the right shift keep their format, which reads the words. A deliberate
-/// equivalence in reasoning, not a construction shortcut: the terms keep
-/// their formats (`design/machine-integers.md`, Stage 3).
-pub(super) fn word_operator(
-    op: crate::kernel::BitvectorBinaryOp,
-) -> crate::kernel::BitvectorBinaryOp {
-    use crate::kernel::BitvectorBinaryOp as B;
-    match op {
-        B::Machine(
-            MachineIntegerType::UInt32,
-            op @ (MachineBinaryOp::Add
-            | MachineBinaryOp::Subtract
-            | MachineBinaryOp::Multiply
-            | MachineBinaryOp::ShiftLeft
-            | MachineBinaryOp::BitwiseAnd
-            | MachineBinaryOp::BitwiseOr
-            | MachineBinaryOp::BitwiseXor),
-        ) => B::Machine(MachineIntegerType::Int32, op),
-        op => op,
-    }
-}
-
 /// These tags keep signed division and wider integer operations distinct.
 /// Congruence does not establish C/Rust arithmetic definedness.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -147,7 +123,33 @@ enum Int32Binary {
     UnsignedDivide,
     UnsignedRemainder,
     BitwiseXor,
-    Other(crate::kernel::BitvectorBinaryOp),
+    Other(MachineIntegerType, MachineBinaryOp),
+}
+
+impl Int32Binary {
+    /// Sign-free operations on 32-bit words share a graph node. Division,
+    /// remainder and right shift still read the source signedness.
+    fn other(format: MachineIntegerType, op: MachineBinaryOp) -> Self {
+        use MachineBinaryOp::*;
+        debug_assert_eq!(format.format().bits(), 32);
+        let format = match op {
+            Add | Subtract | Multiply | ShiftLeft | BitwiseAnd | BitwiseOr | BitwiseXor => {
+                MachineIntegerType::Int32
+            }
+            Divide | Remainder | ShiftRight => format,
+        };
+        Self::Other(format, op)
+    }
+
+    fn parts(self) -> (MachineIntegerType, MachineBinaryOp) {
+        use MachineBinaryOp as Op;
+        match self {
+            Self::UnsignedDivide => (MachineIntegerType::UInt32, Op::Divide),
+            Self::UnsignedRemainder => (MachineIntegerType::UInt32, Op::Remainder),
+            Self::BitwiseXor => (MachineIntegerType::Int32, Op::BitwiseXor),
+            Self::Other(format, op) => (format, op),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -987,8 +989,9 @@ impl TermClasses {
         if let Some((base, bytes)) = self.numeric_shifts.get(&address).copied() {
             self.numeric_shifts = self.numeric_shifts.without_key(&address);
             let numeric_base = self.read_address(base);
-            let displacement = self.intern_node(Node::UInt64(MachineAtom::uint64(
-                crate::kernel::OldMachineTerm::uint64_constant(bytes as u64),
+            let displacement = self.intern_node(Node::UInt64(MachineAtom::literal(
+                crate::kernel::MachineIntegerType::UInt64,
+                u128::from(bytes as u64),
             )));
             let sum = self.intern_node(Node::UInt64Binary(
                 UInt64Binary::Add,
@@ -2291,7 +2294,7 @@ impl TermClasses {
         &self,
         root: &crate::kernel::KernelTerm,
     ) -> Option<Option<u64>> {
-        use crate::kernel::{BitvectorBinaryOp, MachineCastSpelling, MachineOperandView};
+        use crate::kernel::{MachineCastSpelling, MachineOperandView};
         let term = MachineOperandView::Shared(root);
         if let Some(existing) = self.existing_scalar_atom(term) {
             return Some(existing);
@@ -2325,14 +2328,14 @@ impl TermClasses {
         {
             return None;
         }
-        let op = word_operator(BitvectorBinaryOp::Machine(format, op));
+        let op = Int32Binary::other(format, op);
         let left = self.existing_scalar_atom(left)?;
         let right = self.existing_scalar_atom(right)?;
-        Some(left.zip(right).and_then(|(left, right)| {
-            self.nodes
-                .get(&Node::Int32Binary(Int32Binary::Other(op), left, right))
-                .copied()
-        }))
+        Some(
+            left.zip(right).and_then(|(left, right)| {
+                self.nodes.get(&Node::Int32Binary(op, left, right)).copied()
+            }),
+        )
     }
 
     pub(super) fn existing_int32_atom_equality(
@@ -2715,31 +2718,30 @@ impl TermClasses {
         self.close(unions);
     }
 
-    /// The node of the constant `term` folds to at `ty`'s width: an 8- or
-    /// 16-bit constant by its bits, or a 32-bit word. `None` when the term
-    /// is not a constant of that width.
-    fn machine_literal_node(
-        &mut self,
-        ty: crate::kernel::MachineIntegerType,
-        term: &crate::kernel::OldMachineTerm,
-    ) -> Option<u64> {
+    /// A class stores a narrow constant by its low bits. Interpret those bits
+    /// at the cast's source format before selecting the destination class.
+    fn unary_constant(&self, op: Int32Unary, operand: u64) -> Option<Node> {
         use crate::kernel::MachineIntegerType as M;
-        let width = ty.format().bits();
-        if width < 32 {
-            let bits = term.narrow_constant_bits(ty)?;
-            let canonical = if width == 8 { M::UInt8 } else { M::UInt16 };
-            return Some(
-                self.intern_node(Node::MachineNarrow(MachineAtom::literal(canonical, bits))),
-            );
-        }
-        if width == 32 {
-            let value = term.as_const()?;
-            return Some(self.intern_node(Node::Int32(MachineAtom::literal(
-                MachineIntegerType::Int32,
-                value.into(),
-            ))));
-        }
-        None
+        let word = |bits| Node::Int32(MachineAtom::literal(M::Int32, bits));
+        let Int32Unary::Cast(source, destination) = op else {
+            return Some(word(u128::from(
+                !(*self.int32_constants.get(&operand)? as u32),
+            )));
+        };
+        let bits = if source.format().bits() < 32 {
+            u128::from(*self.narrow_constants.get(&operand)?) & source.format().mask()
+        } else {
+            u128::from(*self.int32_constants.get(&operand)? as u32)
+        };
+        let value = crate::kernel::MachineIntegerConstant::from_bits(source.format(), bits)
+            .expect("the selected bits fit their source width");
+        let bits = value.convert_modulo(destination.format()).bits();
+        Some(match destination {
+            M::Int8 | M::UInt8 => Node::MachineNarrow(MachineAtom::literal(M::UInt8, bits)),
+            M::Int16 | M::UInt16 => Node::MachineNarrow(MachineAtom::literal(M::UInt16, bits)),
+            M::Int32 | M::UInt32 => word(bits),
+            _ => unreachable!("a word cast produces at most 32 bits"),
+        })
     }
 
     /// Whether `application` widens a 32-bit operand to a 64-bit word, so
@@ -2877,9 +2879,8 @@ impl TermClasses {
                 pending.push((id, left));
             }
         }
-        // Kernel int32 values are bitvectors. Folding their sum wraps at 32
-        // bits, just like OldMachineTerm::as_const; C signed definedness is a
-        // separate obligation and is not established by equality congruence.
+        // Folding this sum wraps at 32 bits. C signed definedness remains
+        // a separate obligation.
         if let Application::Int32Add(left, right) = signature
             && let (Some(left), Some(right)) = (
                 self.int32_constants.get(&left),
@@ -2897,32 +2898,25 @@ impl TermClasses {
         // constructors. Each firing reads the two selected operand summaries;
         // class merges revisit only indexed parent applications.
         if let Application::Int32Binary(op, left, right) = signature {
-            use crate::kernel::{BitvectorBinaryOp as B, MachineBinaryOp as M};
-            let operation = match op {
-                Int32Binary::UnsignedDivide => Some(M::Divide),
-                Int32Binary::BitwiseXor => Some(M::BitwiseXor),
-                Int32Binary::Other(B::Machine(format, op)) if format.format().bits() == 32 => {
-                    Some(op)
-                }
-                _ => None,
-            };
+            use MachineBinaryOp as M;
+            let (format, operation) = op.parts();
             let a = self.int32_constants.get(&left).copied().map(|v| v as u32);
             let b = self.int32_constants.get(&right).copied().map(|v| v as u32);
             let identity = match operation {
-                Some(M::Subtract) if b == Some(0) => Some(left),
-                Some(M::Multiply) if a == Some(1) => Some(right),
-                Some(M::Multiply | M::Divide) if b == Some(1) => Some(left),
-                Some(M::BitwiseAnd) if a == Some(u32::MAX) => Some(right),
-                Some(M::BitwiseAnd) if b == Some(u32::MAX) => Some(left),
-                Some(M::BitwiseOr | M::BitwiseXor) if a == Some(0) => Some(right),
-                Some(M::BitwiseOr | M::BitwiseXor | M::ShiftRight) if b == Some(0) => Some(left),
-                Some(M::BitwiseAnd | M::BitwiseOr) if left == right => Some(left),
+                M::Subtract if b == Some(0) => Some(left),
+                M::Multiply if a == Some(1) => Some(right),
+                M::Multiply | M::Divide if b == Some(1) => Some(left),
+                M::BitwiseAnd if a == Some(u32::MAX) => Some(right),
+                M::BitwiseAnd if b == Some(u32::MAX) => Some(left),
+                M::BitwiseOr | M::BitwiseXor if a == Some(0) => Some(right),
+                M::BitwiseOr | M::BitwiseXor | M::ShiftRight if b == Some(0) => Some(left),
+                M::BitwiseAnd | M::BitwiseOr if left == right => Some(left),
                 _ => None,
             };
             let constant = match operation {
-                Some(M::Subtract | M::BitwiseXor) if left == right => Some(0),
-                Some(M::Multiply | M::BitwiseAnd) if a == Some(0) || b == Some(0) => Some(0),
-                Some(M::BitwiseOr) if a == Some(u32::MAX) || b == Some(u32::MAX) => Some(u32::MAX),
+                M::Subtract | M::BitwiseXor if left == right => Some(0),
+                M::Multiply | M::BitwiseAnd if a == Some(0) || b == Some(0) => Some(0),
+                M::BitwiseOr if a == Some(u32::MAX) || b == Some(u32::MAX) => Some(u32::MAX),
                 _ => None,
             };
             if let Some(other) = identity {
@@ -2934,34 +2928,9 @@ impl TermClasses {
                 )));
                 pending.push((id, other));
             }
-        }
-        if let Application::Int32Binary(op, left, right) = signature
-            && let (Some(a), Some(b)) = (
-                self.int32_constants.get(&left).copied(),
-                self.int32_constants.get(&right).copied(),
-            )
-        {
-            use crate::kernel::{BitvectorBinaryOp as O, MachineBinaryOp as M};
-            let op = match op {
-                Int32Binary::UnsignedDivide => O::Machine(MachineIntegerType::UInt32, M::Divide),
-                Int32Binary::UnsignedRemainder => {
-                    O::Machine(MachineIntegerType::UInt32, M::Remainder)
-                }
-                Int32Binary::BitwiseXor => O::Machine(MachineIntegerType::Int32, M::BitwiseXor),
-                Int32Binary::Other(op) => op,
-            };
-            let result = match op {
-                O::Machine(format, operator) if format.format().bits() == 32 => {
-                    operator.evaluate_word32(format, a as u32, b as u32)
-                }
-                _ => op
-                    .build(
-                        crate::kernel::OldMachineTerm::constant(a as u32),
-                        crate::kernel::OldMachineTerm::constant(b as u32),
-                    )
-                    .as_const(),
-            };
-            if let Some(value) = result {
+            if let (Some(a), Some(b)) = (a, b)
+                && let Some(value) = operation.evaluate_word32(format, a, b)
+            {
                 let literal = self.intern_node(Node::Int32(MachineAtom::literal(
                     MachineIntegerType::Int32,
                     value.into(),
@@ -2969,46 +2938,11 @@ impl TermClasses {
                 pending.push((id, literal));
             }
         }
-        // A conversion of a narrow constant, or a conversion into a narrow
-        // format of a constant, is that constant converted: a node of the
-        // destination's width. One lookup per firing.
-        if let Application::Int32Unary(Int32Unary::Cast(source, destination), value) = signature
-            && (source.format().bits() < 32 || destination.format().bits() < 32)
+        if let Application::Int32Unary(op, value) = signature
+            && let Some(node) = self.unary_constant(op, value)
         {
-            use crate::kernel::OldMachineTerm as T;
-            let operand = if source.format().bits() < 32 {
-                self.narrow_constants
-                    .get(&value)
-                    .map(|bits| T::narrow_constant(source, u128::from(*bits)))
-            } else {
-                self.int32_constants
-                    .get(&value)
-                    .map(|value| T::constant(*value as u32))
-            };
-            if let Some(operand) = operand {
-                let converted = T::machine_integer_cast(source, destination, operand);
-                if let Some(literal) = self.machine_literal_node(destination, &converted) {
-                    pending.push((id, literal));
-                }
-            }
-        } else if let Application::Int32Unary(op, value) = signature
-            && let Some(value) = self.int32_constants.get(&value).copied()
-        {
-            use crate::kernel::OldMachineTerm as T;
-            let result = match op {
-                Int32Unary::Not => Some(!(value as u32)),
-                Int32Unary::Cast(source, destination) => {
-                    T::machine_integer_cast(source, destination, T::constant(value as u32))
-                        .as_const()
-                }
-            };
-            if let Some(value) = result {
-                let literal = self.intern_node(Node::Int32(MachineAtom::literal(
-                    MachineIntegerType::Int32,
-                    value.into(),
-                )));
-                pending.push((id, literal));
-            }
+            let literal = self.intern_node(node);
+            pending.push((id, literal));
         }
         if let Application::UInt64Binary(op, left, right) = signature
             && let (Some(a), Some(b)) = (
@@ -3423,7 +3357,9 @@ fn function_contract_group(name: &str, values: &[crate::kernel::Term]) -> String
 mod tests {
     use super::super::EqualityGraph;
     use super::*;
-    use crate::kernel::{Address, OldMachineTerm, PureFactContext, StoredConditionTerm};
+    use crate::kernel::{
+        Address, CarrierWidth, MachineOperandView::Shared, PureFactContext, StoredConditionTerm,
+    };
 
     fn var(id: u64) -> AddressOffset {
         AddressOffset::variable(Variable(id))
@@ -3438,28 +3374,69 @@ mod tests {
     }
 
     #[test]
+    fn a_late_constant_folds_the_cast_at_its_written_width_and_sign() {
+        use crate::kernel::MachineIntegerType::*;
+        use crate::kernel::test_terms::{machine_literal, machine_variable};
+        let _session = crate::kernel::VerificationSession::enter();
+        for (source, destination, input, output) in [
+            (Int8, Int32, 0xff, 0xffff_ffff),
+            (UInt8, UInt32, 0xff, 0xff),
+            (Int16, UInt32, 0x8000, 0xffff_8000),
+            (UInt16, Int32, 0x8000, 0x8000),
+            (Int32, UInt8, 0xffff_ff80, 0x80),
+            (UInt32, Int16, 0x9876_abcd, 0xabcd),
+        ] {
+            let mut terms = TermClasses::default();
+            let x = machine_variable(source, Variable(991_304));
+            let cast = x.checking_machine_cast(source, destination);
+            let value = machine_literal(source, input);
+            let expected = machine_literal(destination, output);
+            let exports = crate::kernel::KernelTermExport::machine_export_count();
+            let [cast, expected] = terms.machine_classes(
+                CarrierWidth::native(destination),
+                [Shared(&cast), Shared(&expected)],
+            );
+            assert_ne!(terms.root(cast), terms.root(expected));
+            terms.add_machine_equality(CarrierWidth::native(source), [Shared(&x), Shared(&value)]);
+            assert_eq!(
+                terms.root(cast),
+                terms.root(expected),
+                "{source:?} to {destination:?}"
+            );
+            assert_eq!(
+                crate::kernel::KernelTermExport::machine_export_count(),
+                exports
+            );
+        }
+    }
+
+    #[test]
     fn reconstructed_pointer_coordinates_keep_the_original_word_cold() {
         for word_first in [false, true] {
             let _session = crate::kernel::VerificationSession::enter();
-            let bits = OldMachineTerm::uint64_add(
-                OldMachineTerm::var(Variable(991_303)),
-                OldMachineTerm::uint64_constant(8),
+            let bits = crate::kernel::test_terms::uint64_binary(
+                MachineBinaryOp::Add,
+                crate::kernel::test_terms::machine_variable(
+                    MachineIntegerType::UInt64,
+                    Variable(991_303),
+                ),
+                crate::kernel::test_terms::uint64_literal(8),
             );
-            let address =
-                Address::from_integer_address(crate::kernel::MachineOperandView::Old(&bits))
-                    .unwrap();
+            let address = Address::from_integer_address(Shared(&bits)).unwrap();
             let AddressBase::PureFunctionApplication(application) = &address.base else {
                 panic!("reconstructed address");
             };
             let slot = application.integer_address_operand().unwrap();
             let exports = crate::kernel::KernelTermExport::machine_export_count();
             let mut graph = TermClasses::default();
-            let expected = word_first.then(|| graph.intern_uint64(&bits));
+            let expected =
+                word_first.then(|| graph.intern_shared_machine(&bits, CarrierWidth::Bits64));
             let pointer = graph
                 .address(address.base.clone(), address.offset.clone())
                 .0;
             let numeric = graph.read_address(pointer);
-            let expected = expected.unwrap_or_else(|| graph.intern_uint64(&bits));
+            let expected = expected
+                .unwrap_or_else(|| graph.intern_shared_machine(&bits, CarrierWidth::Bits64));
             assert_eq!(graph.root(numeric), graph.root(expected));
             assert_ne!(graph.root(pointer), graph.root(expected));
             assert!(!slot.has_written_machine_output());

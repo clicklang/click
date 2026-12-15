@@ -295,7 +295,7 @@ impl TermClasses {
             Application::Int32Binary(Int32Binary::BitwiseXor, left, right) => {
                 operator(OperatorFormat::Word32, SignFree::Xor, left, Some(right))
             }
-            Application::Int32Binary(Int32Binary::Other(B::Machine(format, op)), left, right)
+            Application::Int32Binary(Int32Binary::Other(format, op), left, right)
                 if format.format().bits() == 32 =>
             {
                 operator(OperatorFormat::Word32, SignFree::of(op)?, left, Some(right))
@@ -908,7 +908,7 @@ impl TermClasses {
                 Node::Int32Binary(Int32Binary::BitwiseXor, left, right)
             }
             (OperatorFormat::Word32, op, Some(right)) => Node::Int32Binary(
-                Int32Binary::Other(B::Machine(MachineIntegerType::Int32, op.binary()?)),
+                Int32Binary::Other(MachineIntegerType::Int32, op.binary()?),
                 left,
                 right,
             ),
