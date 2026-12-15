@@ -535,7 +535,7 @@ fn definedness_is_the_range_of_the_exact_result_at_every_format() {
     }
 }
 
-/// A division node `word_division` reads at `ty`, with `operand` and
+/// A division node `view_division` reads at `ty`, with `operand` and
 /// `divisor`.
 fn division_word(
     ty: Ty,
