@@ -213,7 +213,8 @@ mod tests {
     fn shared_declarations_preserve_native_carriers_and_refusals() {
         let _session = crate::kernel::VerificationSession::enter();
         let variable = Variable(991951);
-        let word = OldMachineTerm::var(variable);
+        use crate::kernel::test_terms as t;
+        let word = t::int32_var(variable);
         let carrier = |value: Option<(BindingCarrier, Variable)>| {
             value.map(|(kind, variable)| {
                 (
@@ -227,7 +228,7 @@ mod tests {
             })
         };
         let mut values = vec![
-            crate::kernel::int32(word.clone()),
+            t::int32_value(word.clone()),
             crate::kernel::MachineIntegerType::Int128.symbolic_value(variable),
             crate::kernel::float32(variable),
             ProgramValue::Bool(crate::kernel::RetainedBool::byte_variable(variable)),
@@ -235,17 +236,14 @@ mod tests {
             crate::kernel::test_terms::int32_literal_value(0),
         ];
         for format in [MachineIntegerType::Int32, MachineIntegerType::UInt32] {
-            for zero in [
-                OldMachineTerm::constant(0),
-                OldMachineTerm::uint32_constant(0),
-            ] {
+            for zero in [t::int32_literal(0), t::uint32_literal(0)] {
                 values.push(ProgramValue::of_stored_bool(
                     crate::kernel::StoredConditionTerm::written_machine_comparison(
                         format,
                         CompareRelation::Equal,
                         [
-                            crate::kernel::MachineOperandView::Old(&word),
-                            crate::kernel::MachineOperandView::Old(&zero),
+                            crate::kernel::MachineOperandView::Shared(&word),
+                            crate::kernel::MachineOperandView::Shared(&zero),
                         ],
                     )
                     .negated(),
@@ -445,7 +443,7 @@ mod tests {
                 IntegerTerm::Variable(id).into(),
                 IntegerTerm::from_machine(
                     MachineIntegerType::Int32,
-                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(id)),
+                    (&crate::kernel::test_terms::int32_var(id)).into(),
                 )
                 .unwrap()
                 .into(),

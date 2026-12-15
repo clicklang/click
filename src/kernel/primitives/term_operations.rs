@@ -341,15 +341,6 @@ impl StoredConditionTerm {
         )
     }
 
-    #[cfg(test)]
-    pub(crate) fn uint32_equal(left: OldMachineTerm, right: OldMachineTerm) -> Self {
-        Self::word32_compare_views(
-            MachineIntegerType::UInt32,
-            CompareRelation::Equal,
-            [&left, &right].map(MachineOperandView::Old),
-        )
-    }
-
     pub(crate) fn unsigned_less_than(left: OldMachineTerm, right: OldMachineTerm) -> Self {
         Self::word32_compare_views(
             MachineIntegerType::UInt32,

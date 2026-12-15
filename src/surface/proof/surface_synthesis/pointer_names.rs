@@ -132,13 +132,7 @@ mod tests {
                 let arithmetic_root = crate::kernel::KernelTerm::shared_pointer_arithmetic(
                     crate::kernel::MachineBinaryOp::Add,
                     1,
-                    [
-                        formed_root,
-                        crate::kernel::KernelTerm::retained_native_machine_operand(
-                            crate::kernel::MachineIntegerType::UInt64,
-                            &crate::kernel::OldMachineTerm::uint64_constant(0),
-                        ),
-                    ],
+                    [formed_root, crate::kernel::test_terms::uint64_literal(0)],
                     retained.clone(),
                 );
                 assert_eq!(

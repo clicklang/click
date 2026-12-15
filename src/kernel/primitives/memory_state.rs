@@ -2491,8 +2491,10 @@ fn unindex_name<K: Ord + Clone>(
 fn recorded_integer_operand(value: &ProgramValue) -> Option<MachineOperandView<'_>> {
     let numeric = value.numeric_value();
     if let ProgramValue::Bool(term) = numeric {
-        // RecordedInteger uses native syntax to index compound Boolean words.
-        // TODO(M5-delete): B — a Boolean root has no recorded-integer key yet.
+        if term.cast_operand().is_some() || term.operand_view().written_leaf().is_some() {
+            return Some(term.operand_view());
+        }
+        // Raw Boolean reads and matches still use their written input key.
         Some(MachineOperandView::Old(term.old_form()))
     } else {
         numeric
@@ -2503,15 +2505,16 @@ fn recorded_integer_operand(value: &ProgramValue) -> Option<MachineOperandView<'
 
 /// Written identity of a recorded scalar. A counted application keeps its
 /// argument payload identity across recorded states.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub(crate) enum RecordedInteger<'a> {
     Leaf(WrittenMachineLeaf),
     /// The counted application's payload (equality) and its creation number
     /// (the fingerprint, which must not change between runs).
     ApplicationCount(usize, u64),
     Read(u64, LoadKind),
-    // TODO(M5-delete): B/U — compound Boolean words and surface raising of
-    // written words still key by syntax.
+    // A normalized Boolean keeps the destination as well as the guard.
+    // Stored condition equality also covers equivalent retained spellings.
+    BoolCast(MachineIntegerType, StoredConditionTerm),
     Compound(&'a OldMachineTerm),
 }
 
@@ -2533,6 +2536,20 @@ impl<'a> RecordedInteger<'a> {
             return Some(Self::Leaf(leaf));
         }
         match operand {
+            MachineOperandView::Old(OldMachineTerm::BoolCast { to, value }) => {
+                Some(Self::BoolCast(*to, value.clone()))
+            }
+            MachineOperandView::Shared(root)
+                if let KernelTermNode::BoolCast {
+                    destination,
+                    operand,
+                } = root.node() =>
+            {
+                Some(Self::BoolCast(
+                    *destination,
+                    StoredConditionTerm::from_root(operand.clone())?,
+                ))
+            }
             MachineOperandView::Old(OldMachineTerm::MemoryLoad(_, cell, kind)) => {
                 Some(Self::Read(cell.load().id(), *kind))
             }
@@ -2551,11 +2568,12 @@ impl<'a> RecordedInteger<'a> {
         }
     }
 
-    pub(crate) fn fingerprint(self) -> u64 {
+    pub(crate) fn fingerprint(&self) -> u64 {
         let mut hash = std::collections::hash_map::DefaultHasher::new();
         match self {
             Self::Compound(term) => return held_term_fingerprint(term),
-            Self::ApplicationCount(_, creation) => hash_held_count(creation, &mut hash),
+            Self::BoolCast(..) => HeldMachineShape::BoolCast.hash(&mut hash),
+            Self::ApplicationCount(_, creation) => hash_held_count(*creation, &mut hash),
             Self::Leaf(leaf) => leaf.hash(&mut hash),
             Self::Read(..) => return held_read_fingerprint(),
         }
@@ -2931,18 +2949,6 @@ fn held_value_is_kernel_integer(held: &StoredExecutionValue, term: &KernelTerm) 
                     || read.producer(format) == *term);
         }
         root.with_machine_observation_type(format) == *term
-    } else if let Some(ProgramValue::Bool(byte)) = held.native_payload()
-        && let Some((destination, guard)) = byte.cast_operand()
-        && let KernelTermNode::BoolCast {
-            destination: other,
-            operand,
-        } = term.node()
-    {
-        // Boolean holdings have the written guard's identity. Compare that
-        // guard directly, without rebuilding it for each candidate.
-        destination == *other
-            && StoredConditionTerm::from_root(guard.clone()).expect("held Boolean cast")
-                == StoredConditionTerm::from_root(operand.clone()).expect("requested Boolean cast")
     } else {
         held.native_payload()
             .and_then(recorded_integer_operand)
@@ -3255,7 +3261,7 @@ impl LocalEnvironment {
     ) -> impl Iterator<Item = &BindingName> + '_ {
         let leaf = RecordedInteger::Leaf(WrittenMachineLeaf::Variable(variable));
         self.names_holding_integer_matching(Some(leaf.fingerprint()), move |held| {
-            stored_value_integer(held) == Some(leaf)
+            stored_value_integer(held).as_ref() == Some(&leaf)
         })
     }
 
@@ -3266,7 +3272,7 @@ impl LocalEnvironment {
         recorded: RecordedInteger<'t>,
     ) -> impl Iterator<Item = &'a BindingName> + use<'a, 't> {
         self.names_holding_integer_matching(Some(recorded.fingerprint()), move |held| {
-            stored_value_integer(held) == Some(recorded)
+            stored_value_integer(held).as_ref() == Some(&recorded)
         })
     }
 
@@ -3285,7 +3291,7 @@ impl LocalEnvironment {
             let read = RecordedInteger::Read(load, kind);
             return Box::new(
                 self.names_holding_integer_matching(fingerprint, move |held| {
-                    stored_value_integer(held) == Some(read)
+                    stored_value_integer(held).as_ref() == Some(&read)
                 }),
             );
         }
@@ -3403,7 +3409,7 @@ impl LocalEnvironment {
                        now: Option<&'a LocalBinding>,
                        before: Option<&LocalBinding>| {
             let held = recorded_integer(now?)?;
-            (before.and_then(recorded_integer) != Some(held)).then_some((name, held))
+            (before.and_then(recorded_integer).as_ref() != Some(&held)).then_some((name, held))
         };
         match earlier {
             Some(earlier) => self
@@ -14567,7 +14573,7 @@ impl StepResults {
     ) -> impl Iterator<Item = (u32, &StoredExecutionValue)> + '_ {
         let leaf = RecordedInteger::Leaf(WrittenMachineLeaf::Variable(variable));
         self.bucket(Some(leaf.fingerprint()))
-            .filter(move |(_, held)| stored_value_integer(held) == Some(leaf))
+            .filter(move |(_, held)| stored_value_integer(held).as_ref() == Some(&leaf))
     }
 
     /// The call step whose result is the machine integer `term`: one keyed

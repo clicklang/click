@@ -1622,21 +1622,23 @@ impl AnnotationLowerer<'_> {
                     !unsigned64 || index == RangeFoldIndex::UInt64,
                     "a range fold's endpoints lower to `uint64` where elaboration found `int32`"
                 );
-                let item_term = OldMachineTerm::var(item_variable);
+                let (start, end) = (Box::new(start), Box::new(end));
+                let (format, range) = if index == RangeFoldIndex::UInt64 {
+                    (
+                        crate::kernel::MachineIntegerType::UInt64,
+                        crate::kernel::SpecIntegerRangeFoldIndex::UInt64 { start, end },
+                    )
+                } else {
+                    (
+                        crate::kernel::MachineIntegerType::Int32,
+                        crate::kernel::SpecIntegerRangeFoldIndex::Int32 { start, end },
+                    )
+                };
                 body_environment.values.insert(
                     item.clone(),
-                    SpecExpression::value(if index == RangeFoldIndex::UInt64 {
-                        crate::kernel::MachineIntegerType::UInt64.symbolic_value(item_variable)
-                    } else {
-                        crate::kernel::int32(item_term)
-                    }),
+                    SpecExpression::value(format.symbolic_value(item_variable)),
                 );
-                let (start, end) = (Box::new(start), Box::new(end));
-                if index == RangeFoldIndex::UInt64 {
-                    crate::kernel::SpecIntegerRangeFoldIndex::UInt64 { start, end }
-                } else {
-                    crate::kernel::SpecIntegerRangeFoldIndex::Int32 { start, end }
-                }
+                range
             }
         };
         let body = self.lower_surface_integer(body, &body_environment)?;

@@ -3776,19 +3776,14 @@ fn synthesize_load_defining_equation(
         // local cell, a field, or the pointer/load fallback. It receives the
         // state-specific load above, so the selected source cannot drift
         // to another epoch while the defining equation is presented.
-        let left = raise_old_word(
-            None,
-            &OldMachineTerm::var(*variable),
+        let loaded = load.integer_operand()?;
+        let left = raise_kernel_term(
+            &KernelTerm::variable(loaded.ty().clone(), *variable),
             parameter_binding,
             retained_state,
             bound_variables,
         )?;
-        let right = raise_kernel_term(
-            &load.integer_operand()?,
-            parameter_binding,
-            retained_state,
-            bound_variables,
-        )?;
+        let right = raise_kernel_term(&loaded, parameter_binding, retained_state, bound_variables)?;
         Some(SyntaxProposition::Comparison {
             left,
             operator: ComparisonOperator::Equal,
@@ -3951,6 +3946,23 @@ fn synthesize_surface_bool(
     )
 }
 
+/// An unbound Boolean needs a name for its byte. Raising the cast itself
+/// would ask for the very same Boolean. A recorded cell retries the lookup
+/// with the recorded points out of scope, so it can only retry once.
+fn synthesize_boolean_byte_holding(
+    byte: &KernelTerm,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+) -> Option<SyntaxTerm> {
+    synthesize_bitvector_holding(
+        MachineOperandView::Shared(byte),
+        parameter_binding,
+        state,
+        |cell_state| synthesize_boolean_byte_holding(byte, parameter_binding, cell_state),
+    )
+    .flatten()
+}
+
 fn synthesize_surface_bool_unaudited(
     view: crate::kernel::BooleanOperandView<'_>,
     parameter_binding: ParameterBinding<'_>,
@@ -4000,28 +4012,12 @@ fn synthesize_surface_bool_unaudited(
         {
             return Some(name.reference());
         }
-        // An unbound boolean variable is spelled by the holding that names
-        // its byte. Its kernel term is the cast of this same variable, which
-        // raises back through this branch, so it is never imported here.
-        let byte = OldMachineTerm::bool_cast_stored(
+        let byte = KernelTerm::bool_cast(
             MachineIntegerType::UInt8,
-            crate::kernel::StoredConditionTerm::variable(*variable),
-        );
-        return synthesize_bitvector_holding(
-            MachineOperandView::Old(&byte),
-            parameter_binding,
-            state,
-            |cell_state| {
-                raise_old_word(
-                    Some(MachineIntegerType::UInt8),
-                    &byte,
-                    parameter_binding,
-                    cell_state,
-                    bound_variables,
-                )
-            },
+            crate::kernel::StoredConditionTerm::variable(*variable).kernel_operand(),
         )
-        .flatten();
+        .expect("a logical variable");
+        return synthesize_boolean_byte_holding(&byte, parameter_binding, state);
     }
     if let Some((format, operation, operands)) = view.overflow() {
         return synthesize_written_overflow_bool(
@@ -6832,9 +6828,9 @@ fn raise_constructor_field(
     let ProgramValue::Bool(word) = term.old_boolean_value()? else {
         return None;
     };
-    raise_old_word(
-        None,
-        &OldMachineTerm::var(*word.written_variable()?),
+    word.written_variable()?;
+    raise_written_word(
+        word.operand_view(),
         parameter_binding,
         state,
         bound_variables,

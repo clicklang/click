@@ -891,12 +891,12 @@ mod tests {
 
     #[test]
     fn trace_context_retains_a_refined_integer_goal_without_a_source_spelling() {
-        use crate::kernel::{IntegerTerm, MachineIntegerType, OldMachineTerm, Variable};
+        use crate::kernel::{IntegerTerm, MachineIntegerType};
         let goal = Proposition::condition_is(
             crate::kernel::IntegerComparisonOperator::Equal.condition(
                 IntegerTerm::from_machine(
                     MachineIntegerType::Int32,
-                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(981_701))),
+                    (&crate::kernel::test_terms::int32_variable(981_701)).into(),
                 )
                 .unwrap(),
                 IntegerTerm::constant_i64(7),
@@ -1132,16 +1132,13 @@ mod tests {
         assert!(report.contains("goal: true"));
     }
     fn unspelled_test_fact(variable: crate::kernel::Variable) -> Proposition {
-        use crate::kernel::{
-            CompareRelation, MachineIntegerType, MachineOperandView, OldMachineTerm,
-            StoredConditionTerm,
-        };
+        use crate::kernel::{CompareRelation, MachineIntegerType, test_terms as t};
         Proposition::condition_is(
-            StoredConditionTerm::written_machine_comparison(
+            crate::surface::tests::raw_root_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                [&OldMachineTerm::var(variable), &OldMachineTerm::constant(0)]
-                    .map(MachineOperandView::Old),
+                &t::int32_var(variable),
+                &t::int32_literal(0),
             ),
             true,
         )

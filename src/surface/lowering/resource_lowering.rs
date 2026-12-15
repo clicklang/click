@@ -4276,14 +4276,15 @@ mod entry_cell_tests {
                 ExpressionOutcome::Value(value) => value,
                 other => panic!("expected a seeded {ty:?} cell, got {other:?}"),
             };
-            let operand = crate::kernel::FloatOperandView::from_value(&value).unwrap();
-            let Some(OldMachineTerm::MemoryLoad(point, address, kind)) = operand.written_operand()
+            let Some(crate::kernel::FloatOperandView::Shared(root)) =
+                crate::kernel::FloatOperandView::from_value(&value)
             else {
-                panic!("expected a symbolic float read");
+                panic!("expected a retained float");
             };
+            let (point, address, kind) = root.float_read_parts().expect("a symbolic float read");
             assert_eq!(point.read_version_id(), source.id());
-            assert_eq!(**address, cell);
-            assert_eq!(*kind, crate::kernel::LoadKind::of_type(ty).unwrap());
+            assert_eq!(*address, cell);
+            assert_eq!(kind, crate::kernel::LoadKind::of_type(ty).unwrap());
         }
     }
 
