@@ -3288,22 +3288,29 @@ impl StoredConditionTerm {
     /// Recover a Rust narrow comparison from the exact operands of its signed
     /// int32 promotion. K8 narrows only when both operands admit the same format.
     pub(in crate::kernel) fn native_narrow_comparison(&self) -> Option<Self> {
-        let (MachineIntegerType::Int32, relation, _) = self.producer_view().comparison()? else {
+        use crate::kernel::machine_integer::comparison::{FactOperand, fact_operand_identity_with};
+        let (MachineIntegerType::Int32, relation, operands) = self.producer_view().comparison()?
+        else {
             return None;
         };
-        let (_, [left, right]) = self.written_machine_predicate_operands()?;
-        let (format, left, right) =
-            comparison_identity(MachineIntegerType::Int32, relation, left, right);
-        (format.format().bits() < 32).then(|| {
-            Self::machine_compare(
-                format,
-                relation,
-                [
-                    crate::kernel::MachineOperandView::Old(&left.term(format)),
-                    crate::kernel::MachineOperandView::Old(&right.term(format)),
-                ],
-            )
-        })
+        let (format, sides) = fact_operand_identity_with(
+            MachineIntegerType::Int32,
+            relation,
+            operands,
+            MachineOperandView::written_word32,
+        );
+        if format.format().bits() >= 32 {
+            return None;
+        }
+        // The fact identity admits a literal only in the promoted source's
+        // range. Encode its low bits there, including negative signed values.
+        let arguments = sides.map(|side| match side {
+            FactOperand::Term(operand) => KernelTerm::retained_machine_operand(format, operand),
+            FactOperand::Value(value) => KernelTerm::machine_word(format, value as u128),
+        });
+        Some(Self(KernelTerm::boolean_comparison(
+            format, relation, arguments,
+        )))
     }
 
     /// Stable across clones while the premise-selection walk holds the fact.
@@ -3952,6 +3959,51 @@ mod protocol_value_tests {
                 let facts = ConditionFacts::default().with_inserted(expected.clone(), truth);
                 assert_eq!(pair.reversed_exact_value(&facts), Some(truth));
             }
+        }
+    }
+
+    #[test]
+    fn narrowing_a_promoted_guard_keeps_the_operand_and_requires_an_in_range_bound() {
+        use crate::kernel::{MachineIntegerType as T, test_terms as t};
+        let _session = crate::kernel::VerificationSession::enter();
+        for (source, bound, outside) in [(T::Int8, -128i32, -129i32), (T::UInt16, 65_535, 65_536)] {
+            let word = t::machine_variable(source, Variable(982881));
+            let promotion = t::machine_cast(source, T::Int32, word.clone());
+            let compare = |left: &KernelTerm, right: &KernelTerm| {
+                StoredConditionTerm::written_machine_comparison(
+                    T::Int32,
+                    CompareRelation::LessEqual,
+                    [left, right].map(MachineOperandView::Shared),
+                )
+            };
+            let exports = KernelTermExport::machine_export_count();
+            let guard = compare(&t::int32_literal(bound as u32), &promotion);
+            let narrow = guard.native_narrow_comparison().unwrap();
+            let (format, relation, [limit, retained]) =
+                narrow.producer_view().comparison().unwrap();
+            assert_eq!(format, source);
+            assert_eq!(relation, CompareRelation::LessEqual);
+            assert_eq!(
+                limit
+                    .written_literal()
+                    .unwrap()
+                    .constant_at(source)
+                    .unwrap()
+                    .to_i128(),
+                Some(i128::from(bound))
+            );
+            assert!(matches!(retained, MachineOperandView::Shared(root) if root == &word));
+            assert!(guard.root().unwrap().cached_predicate_operands().is_none());
+            let invalid = compare(&promotion, &t::int32_literal(outside as u32));
+            assert!(invalid.native_narrow_comparison().is_none());
+            assert!(
+                invalid
+                    .root()
+                    .unwrap()
+                    .cached_predicate_operands()
+                    .is_none()
+            );
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
         }
     }
 

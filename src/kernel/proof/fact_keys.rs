@@ -463,45 +463,46 @@ pub(super) fn state_observation_key(
     view: crate::kernel::machine_integer::comparison::NativeComparisonView<'_>,
 ) -> MemoryErasedPropositionKey {
     use crate::kernel::CompareRelation as R;
-    use crate::kernel::machine_integer::{
-        Relation,
-        comparison::{FactOperand, fact_operand_identity},
-    };
+    use crate::kernel::machine_integer::Relation;
     let (relation, truth) = match view.relation {
         Relation::Equal => (R::Equal, true),
         Relation::NotEqual => (R::Equal, false),
         Relation::Less => (R::LessThan, true),
         Relation::LessEqual => (R::LessEqual, true),
     };
-    let (format, sides) = fact_operand_identity(
-        view.format,
-        relation,
-        view.operands
-            .each_ref()
-            .map(|operand| operand.operand_view()),
-    );
-    let [left, right] = sides.map(|side| match side {
-        FactOperand::Term(view) => memory_operands::operand(view),
-        FactOperand::Value(value) => {
-            memory_operands::operand(crate::kernel::MachineOperandView::Shared(
-                &KernelTerm::written_machine_literal(format, value as u128),
-            ))
-        }
-    });
     MemoryErasedPropositionKey::Condition(
-        MemoryErasedConditionKey::Comparison(
-            BitvectorComparisonOp::Compare(format, relation),
-            left,
-            right,
+        memory_erased_comparison_key(
+            view.format,
+            relation,
+            view.operands
+                .each_ref()
+                .map(|operand| operand.operand_view()),
         ),
         truth,
+    )
+}
+
+fn memory_erased_comparison_key(
+    format: MachineIntegerType,
+    relation: crate::kernel::CompareRelation,
+    operands: [crate::kernel::MachineOperandView<'_>; 2],
+) -> MemoryErasedConditionKey {
+    use crate::kernel::machine_integer::comparison::{FactOperand, fact_operand_identity};
+    let (format, operands) = fact_operand_identity(format, relation, operands);
+    let [left, right] = operands.map(|operand| match operand {
+        FactOperand::Term(term) => memory_operands::operand(term),
+        FactOperand::Value(value) => memory_operands::fact_literal(format, value),
+    });
+    MemoryErasedConditionKey::Comparison(
+        BitvectorComparisonOp::Compare(format, relation),
+        left,
+        right,
     )
 }
 
 fn memory_erased_boolean_operand_key(
     condition: crate::kernel::BooleanOperandView<'_>,
 ) -> MemoryErasedConditionKey {
-    use crate::kernel::machine_integer::comparison::{FactOperand, fact_operand_identity};
     if let Some(value) = condition.constant() {
         return MemoryErasedConditionKey::Constant(value);
     }
@@ -517,18 +518,7 @@ fn memory_erased_boolean_operand_key(
             }
             _ => operand,
         });
-        let (format, operands) = fact_operand_identity(format, relation, operands);
-        let [left, right] = operands.map(|operand| match operand {
-            FactOperand::Term(term) => memory_operands::operand(term),
-            FactOperand::Value(value) => memory_erased_bitvector_key(
-                &crate::kernel::ComparisonSide::Value(value).term(format),
-            ),
-        });
-        return MemoryErasedConditionKey::Comparison(
-            BitvectorComparisonOp::Compare(format, relation),
-            left,
-            right,
-        );
+        return memory_erased_comparison_key(format, relation, operands);
     }
     if let Some((format, operation, [a, b])) = condition.overflow() {
         return MemoryErasedConditionKey::Comparison(

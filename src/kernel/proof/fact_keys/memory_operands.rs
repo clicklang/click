@@ -119,6 +119,15 @@ fn intern(node: Node) -> MemoryErasedBitvectorKey {
     MemoryErasedBitvectorKey(record)
 }
 
+/// The fact identity holds the signed value of a 32-bit equality, even
+/// for an unsigned spelling. The index stores just the bits at that width.
+pub(super) fn fact_literal(format: MachineIntegerType, value: i128) -> MemoryErasedBitvectorKey {
+    let bits = value as u128 & format.format().mask();
+    intern(Node::Leaf(crate::kernel::WrittenMachineLeaf::Literal(
+        format, bits,
+    )))
+}
+
 fn leaf_key(leaf: crate::kernel::WrittenMachineLeaf) -> MemoryErasedBitvectorKey {
     if let crate::kernel::WrittenMachineLeaf::Variable(variable) = leaf
         && crate::kernel::is_load_variable(&variable)
@@ -523,6 +532,42 @@ mod tests {
                 assert_eq!(stored.root(), Some(&root));
                 assert_eq!(polarity, truth);
             }
+        }
+    }
+
+    #[test]
+    fn state_comparison_keys_encode_negative_bounds_at_the_fact_width() {
+        use crate::kernel::MachineIntegerType as T;
+        use crate::kernel::machine_integer::comparison::comparison_field_view;
+        let _session = crate::kernel::VerificationSession::enter();
+        for (source, format, bits) in [
+            (T::Int8, T::Int8, 0x80u128),
+            (T::Int16, T::Int16, 0xffff),
+            (T::Int32, T::Int32, 0x8000_0000),
+            (T::UInt32, T::Int32, 0xffff_ffff),
+        ] {
+            let variable = machine_variable(source, Variable(998260));
+            let bound = KernelTerm::machine_word(source, bits);
+            let equality = root_condition::written_comparison(
+                source,
+                CompareRelation::Equal,
+                [&variable, &bound],
+            );
+            let expected = MemoryErasedConditionKey::Comparison(
+                BitvectorComparisonOp::Compare(format, CompareRelation::Equal),
+                operand(V::Shared(&variable)),
+                operand(V::Shared(&KernelTerm::machine_word(format, bits))),
+            );
+            let exports = KernelTermExport::machine_export_count();
+            assert_stored_proposition_keys(equality.root().unwrap(), &expected);
+            for truth in [true, false] {
+                let view = comparison_field_view(equality.producer_view(), truth).unwrap();
+                assert_eq!(
+                    state_observation_key(view),
+                    MemoryErasedPropositionKey::Condition(expected.clone(), truth)
+                );
+            }
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
         }
     }
 
