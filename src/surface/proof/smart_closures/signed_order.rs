@@ -270,8 +270,8 @@ impl Bounds {
     ) -> Self {
         let signed = |p: &Proposition| {
             matches!(
-                p.written_machine_comparison(),
-                Some((MachineIntegerType::Int32, _, _, true))
+                p.machine_comparison_kind(),
+                Some((MachineIntegerType::Int32, _, true))
             )
         };
         let Some(cited) = cited else {

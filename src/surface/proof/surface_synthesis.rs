@@ -7516,7 +7516,7 @@ fn raise_conditional(
         term.ty() == &KernelType::Program(ProgramType::Int64)
             && !bound_variables.contains_key(variable)
             && folds::binder_name(false, *variable).is_none()
-            && variable_spells_uint64(*variable, parameter_binding, state)
+            && variable_spells_uint64(term, parameter_binding, state)
     };
     // Whether an arm of a sign-agnostic conditional is spelled signed: a
     // literal written `int64`, a conditional with such an arm, or another
@@ -8796,7 +8796,7 @@ fn wide_kernel_term_sign(
                 Some(_) => WideOperandSign::Signed,
             }
         }
-        Node::Variable(variable) if variable_spells_uint64(*variable, parameter_binding, state) => {
+        Node::Variable(_) if variable_spells_uint64(term, parameter_binding, state) => {
             WideOperandSign::Unsigned
         }
         Node::If { arguments } => {
@@ -11770,18 +11770,24 @@ fn synthesize_int32_operand(expression: SyntaxTerm) -> Option<SyntaxTerm> {
 }
 
 fn variable_spells_uint64(
-    variable: Variable,
+    term: &KernelTerm,
     parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,
 ) -> bool {
-    let term = OldMachineTerm::var(variable);
-    if let Some(name) = state.locals().names_holding_variable(variable).next() {
+    let crate::kernel::KernelTermNode::Variable(variable) = term.node() else {
+        return false;
+    };
+    if let Some(name) = state.locals().names_holding_variable(*variable).next() {
         return state
             .locals()
             .get(name)
             .is_some_and(|value| value.program_type() == ProgramType::UInt64);
     }
-    describe_parameter_bitvector(&term, parameter_binding).is_some_and(|name| {
+    crate::surface::diagnostics::describe_parameter_machine_operand(
+        MachineOperandView::Shared(term),
+        parameter_binding,
+    )
+    .is_some_and(|name| {
         parameter_binding.parameters.iter().any(|parameter| {
             parameter.name() == name
                 && parameter.interface_type().to_kernel_type() == ProgramType::UInt64

@@ -828,9 +828,9 @@ impl<'a> Proof<'a> {
         if let SyntaxProposition::Loadable { segment } = &body_surface
             && let Some((_, start, end)) = segment.surface_range()
             && let Some((MachineIntegerType::UInt64, CompareRelation::LessEqual, [_, limit], true)) =
-                kernel.written_machine_comparison()
+                kernel.machine_comparison_operands()
             && let Some((crate::kernel::MachineIntegerType::UInt64, limit)) =
-                &limit.written_literal_bits()
+                limit.written_literal_bits()
         {
             // A zero-based span is stored as its end. Its spelling must
             // name that term, rather than introduce a new subtraction node.
@@ -846,7 +846,7 @@ impl<'a> Proof<'a> {
                 },
                 operator: ComparisonOperator::LessEqual,
                 right: SyntaxTerm::ProgramExpression(
-                    crate::kernel::program_expression::uint64_literal(constant_u64(*limit)),
+                    crate::kernel::program_expression::uint64_literal(constant_u64(limit)),
                 ),
             };
             if self

@@ -245,6 +245,22 @@ pub(crate) fn click_call(
     )
 }
 
+/// Exercise a written argument independently of a surrounding application.
+pub(crate) fn written_slot(format: MachineIntegerType, argument: KernelTerm) -> KernelTerm {
+    let slot = crate::kernel::WrittenWordSlot::rewritten_argument(argument)
+        .expect("a written machine argument");
+    KernelTerm::from_written_word_slot(format, slot)
+}
+
+pub(crate) fn written_mixed_call(
+    format: MachineIntegerType,
+    name: &str,
+    arguments: Vec<crate::kernel::PureFunctionArgument>,
+    declared: crate::kernel::DeclaredResultType,
+) -> KernelTerm {
+    KernelTerm::written_mixed_call(format, name.into(), arguments, declared)
+}
+
 /// An opaque call whose single argument has its own declared result and
 /// ordered arguments of potentially different sorts.
 pub(crate) fn word_call_with_mixed_argument(

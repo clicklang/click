@@ -9773,13 +9773,6 @@ fn describe_machine_variable(variable: Variable, binding: ParameterBinding<'_>) 
         .unwrap_or_else(|| lowering_only_variable("v", variable.0))
 }
 
-pub(super) fn describe_parameter_bitvector(
-    term: &OldMachineTerm,
-    parameter_binding: ParameterBinding<'_>,
-) -> Option<String> {
-    describe_parameter_machine_operand(term.into(), parameter_binding)
-}
-
 pub(super) fn describe_parameter_machine_operand(
     term: MachineOperandView<'_>,
     parameter_binding: ParameterBinding<'_>,

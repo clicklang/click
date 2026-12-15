@@ -377,6 +377,45 @@ impl KernelTerm {
         WrittenMachineRead::from_word(word.clone()).ok()
     }
 
+    /// Inspect just the operand selected by a comparison. A raw descriptor can
+    /// name a read even when it has no read-site identity. Never resolve a
+    /// variable here, since name equality is checked separately by the caller.
+    pub(in crate::kernel) fn comparison_read(
+        &self,
+    ) -> Option<std::borrow::Cow<'_, WrittenMachineRead>> {
+        use std::borrow::Cow;
+
+        let mut root = self;
+        let word = loop {
+            if let Some(argument) = root.captured_machine_argument() {
+                if let Some(producer) = argument.written_root() {
+                    root = producer;
+                    continue;
+                }
+                break argument.retained_written_operand()?;
+            }
+            if let Some(read) = root.held_written_machine_read() {
+                return Some(read);
+            }
+            match root.node() {
+                KernelTermNode::MemoryLoad { .. } => return root.read_for_output().map(Cow::Owned),
+                KernelTermNode::MachineObservationInput { .. } => {
+                    break root.retained_non_call_input()?;
+                }
+                KernelTermNode::ObservedArgument(_) | KernelTermNode::CallArgument(_) => {
+                    break root.written_machine_input()?;
+                }
+                _ => return None,
+            }
+        };
+        let OldMachineTerm::MemoryLoad(..) = word else {
+            return None;
+        };
+        WrittenMachineRead::from_word(word.clone())
+            .ok()
+            .map(Cow::Owned)
+    }
+
     /// An output read keeps its selected producer. A cold descriptor
     /// supplies the load at its own point without acquiring read-site
     /// ownership or populating the compatibility leaf.

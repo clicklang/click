@@ -4471,19 +4471,8 @@ fn load_definition(proposition: &Proposition) -> Option<(&Variable, LoadDefiniti
     if let Some(other_name) = operand.variable() {
         return Some((name, LoadDefinitionOperand::Name(other_name)));
     }
-    if let Some((load, kind)) = operand.held_read_identity() {
-        return Some((name, LoadDefinitionOperand::Read(load, kind)));
-    }
-    // Earlier predicates can hold unregistered raw descriptors. Asking for
-    // their old syntax preserves the existing structural admission rule.
-    let [_, OldMachineTerm::MemoryLoad(_, cell, kind)] = proposition.written_machine_equality()?
-    else {
-        return None;
-    };
-    Some((
-        name,
-        LoadDefinitionOperand::Read(cell.load().clone(), *kind),
-    ))
+    let (load, kind) = right.comparison_read()?.identity();
+    Some((name, LoadDefinitionOperand::Read(load, kind)))
 }
 
 /// A reserved load name equated to itself or to a written read. This

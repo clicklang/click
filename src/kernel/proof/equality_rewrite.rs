@@ -1072,9 +1072,7 @@ fn equality_is_vacuous(equality: &Proposition) -> bool {
         {
             match format {
                 MachineIntegerType::Int32 | MachineIntegerType::UInt32 => {
-                    left.same_predicate_operand(right)
-                        || view_is_sign_cast32_of(left, right)
-                        || view_is_sign_cast32_of(right, left)
+                    left.same_predicate_operand(right) || left.is_sign_cast32_pair(right)
                 }
                 MachineIntegerType::Int64 => left.same_predicate_operand(right),
                 _ => false,
@@ -1082,16 +1080,6 @@ fn equality_is_vacuous(equality: &Proposition) -> bool {
         }
         _ => false,
     }
-}
-
-/// Whether `cast` is a generic sign cast of the selected 32-bit operand.
-fn view_is_sign_cast32_of(cast: MachineOperandView<'_>, operand: MachineOperandView<'_>) -> bool {
-    cast.cast()
-        .is_some_and(|(encoding, source, destination, child)| {
-            encoding == MachineCastSpelling::Generic
-                && is_sign_cast32(source, destination)
-                && child.same_predicate_operand(operand)
-        })
 }
 
 /// Use the observation's origin when the address changes. A projected
