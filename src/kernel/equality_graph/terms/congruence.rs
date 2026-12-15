@@ -2643,13 +2643,19 @@ impl TermClasses {
 
     pub(super) fn retain_pointer_value(&mut self, node: u64, value: crate::kernel::Pointer) {
         let root = self.root(node);
-        let value = self
-            .pointer_values
-            .get(&root)
-            .map_or(value.clone(), |previous| {
-                crate::kernel::pointer_provenance::prefer_pointer(previous, &value)
-            });
-        self.pointer_values.insert(root, value);
+        Self::retain_pointer(&mut self.pointer_values, root, Cow::Owned(value));
+    }
+
+    pub(super) fn retain_pointer(
+        values: &mut PersistentMap<u64, crate::kernel::Pointer>,
+        root: u64,
+        value: Cow<'_, crate::kernel::Pointer>,
+    ) {
+        let witness = match values.get(&root) {
+            Some(previous) => crate::kernel::pointer_provenance::prefer_pointer(previous, &value),
+            None => value.into_owned(),
+        };
+        values.insert(root, witness);
     }
 
     pub(in crate::kernel::equality_graph) fn pointer_value_representative(
@@ -2689,13 +2695,7 @@ impl TermClasses {
             self.bounds_owner_node(value.bounds_owner().unwrap_or(value.provenance()))
         };
         let root = self.root(node);
-        let witness = self
-            .bounds_values
-            .get(&root)
-            .map_or(value.clone(), |previous| {
-                crate::kernel::pointer_provenance::prefer_pointer(previous, value)
-            });
-        self.bounds_values.insert(root, witness);
+        Self::retain_pointer(&mut self.bounds_values, root, Cow::Borrowed(value));
         node
     }
 
