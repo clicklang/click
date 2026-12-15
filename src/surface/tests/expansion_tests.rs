@@ -28,7 +28,13 @@ void test(int32 *p, int32 flag) {
 "#;
     let claim = crate::surface::claim_labels::claim(source, &sources, "loop {");
     let expanded = expand_c_claim_source_by_label(source, &sources, &claim).unwrap();
-    assert!(expanded.contains("if at("), "{expanded}");
+    // The true arm takes the first break. Only the false arm reaches
+    // the second break in the continuation. Keep the original C split.
+    let compact = expanded.split_whitespace().collect::<String>();
+    assert!(
+        compact.contains("maintainby{branch{true=>{step();}false=>{}}step();}"),
+        "{expanded}"
+    );
     verify_c_sources(&expanded, &sources)
         .unwrap_or_else(|error| panic!("{}\n{expanded}", error.report()));
 }

@@ -323,11 +323,14 @@ the checked evidence for every path that left. Only the parent runs the
 shared continuation. For example, in a loop body that decrements a positive
 `n`, two paths can prove their own back edges inside the same outer arm.
 
+<!-- verified-example: mdtests/partial_join_double.md -->
 ```click
 if flag == 0 {
     if n == 1 { finish(); step(); } else {}
     if n == 2 { finish(); step(); } else {}
-} else {}
+} else {
+}
+have flag == flag;
 step();
 ```
 
