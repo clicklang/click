@@ -443,7 +443,6 @@ mod tests {
     use super::*;
     use crate::kernel::{
         IntegerRangeFoldIndex, IntegerTerm, MachineIntegerType, SharedIntegerRangeEndpoint,
-        SharedMachineIntegerTerm,
     };
     use crate::surface::tests::raw_machine_comparison;
 
@@ -2187,21 +2186,23 @@ mod tests {
 
     #[test]
     fn integer_range_fold_rewrite_changes_only_int32_endpoints() {
-        let from = OldMachineTerm::var(Variable(71));
-        let to = OldMachineTerm::var(Variable(72));
+        let from = crate::kernel::test_terms::int32_var(Variable(71));
+        let to = crate::kernel::test_terms::int32_var(Variable(72));
         let memory = crate::kernel::intern_memory(SymbolicMemory::new().with_block("fold", 4));
-        let body = IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
+        let body = crate::kernel::test_terms::integer_observation(
             MachineIntegerType::Int32,
-            crate::kernel::OldMachineTerm::read_named(
+            crate::kernel::test_terms::read_root(
+                MachineIntegerType::Int32,
                 crate::kernel::ProgramPoint::at(&memory),
                 Address::new("fold".into(), AddressOffset::constant(0)),
                 crate::kernel::LoadKind::Int32,
             ),
-        ));
+        )
+        .unwrap();
         let fold = IntegerTerm::range_fold(
             IntegerRangeFoldIndex::Int32 {
-                start: SharedIntegerRangeEndpoint::intern(OldMachineTerm::constant(0)),
-                end: SharedIntegerRangeEndpoint::intern(from.clone()),
+                start: crate::kernel::test_terms::int32_fold_endpoint(0),
+                end: SharedIntegerRangeEndpoint::from_shared(from.clone()).unwrap(),
             },
             IntegerTerm::constant_i64(0),
             Variable(73),
@@ -2214,7 +2215,7 @@ mod tests {
             true,
         );
         let equality = Proposition::condition_is(
-            raw_machine_comparison(
+            crate::surface::tests::raw_root_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
                 &from,
@@ -2230,8 +2231,8 @@ mod tests {
         .expect("a checked endpoint equality should rewrite the Int32 fold bound");
         let expected = IntegerTerm::range_fold(
             IntegerRangeFoldIndex::Int32 {
-                start: SharedIntegerRangeEndpoint::intern(OldMachineTerm::constant(0)),
-                end: SharedIntegerRangeEndpoint::intern(to),
+                start: crate::kernel::test_terms::int32_fold_endpoint(0),
+                end: SharedIntegerRangeEndpoint::from_shared(to).unwrap(),
             },
             IntegerTerm::constant_i64(0),
             Variable(73),

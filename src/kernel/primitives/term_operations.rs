@@ -3273,10 +3273,13 @@ impl AddressOffset {
                     unsigned: true,
                 } if byte_width == width => Some(index),
                 OffsetView::Constant(value) if value >= 0 && value % width == 0 => {
-                    Some(SharedMachineIntegerTerm::index(
-                        MachineIntegerType::Int64,
-                        OldMachineTerm::uint64_constant((value / width) as u64),
-                    ))
+                    // The offset carries the signed reading of the unsigned literal.
+                    let literal = KernelTerm::machine_word(
+                        MachineIntegerType::UInt64,
+                        (value / width) as u128,
+                    )
+                    .with_machine_observation_type(MachineIntegerType::Int64);
+                    Some(SharedAddressOffset::exact_index(&literal))
                 }
                 _ => None,
             }
@@ -3355,10 +3358,7 @@ impl AddressOffset {
                 OffsetView::Int32Scaled { index, byte_width } if byte_width == width => Some(index),
                 OffsetView::Constant(value) if value % width == 0 => {
                     i32::try_from(value / width).ok().map(|value| {
-                        SharedMachineIntegerTerm::index(
-                            MachineIntegerType::Int32,
-                            OldMachineTerm::constant(value as u32),
-                        )
+                        SharedAddressOffset::exact_index(&KernelTerm::int32_literal(value as u32))
                     })
                 }
                 _ => None,

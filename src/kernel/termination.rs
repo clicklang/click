@@ -796,7 +796,13 @@ fn call_passes_witness_child(
                 Address::new(
                     AddressBase::ExternalArgument,
                     // TODO(M5-delete): scaled offsets have no root constructor yet.
-                    AddressOffset::scale_int32(OldMachineTerm::var(variable), 1),
+                    AddressOffset::int32_scaled(
+                        SharedAddressOffset::exact_index(&KernelTerm::variable(
+                            KernelType::Program(ProgramType::Int32),
+                            variable,
+                        )),
+                        1,
+                    ),
                 ),
                 parameter.program_type(),
             )

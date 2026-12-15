@@ -3832,7 +3832,7 @@ mod tests {
         };
         use crate::kernel::{
             Address, AddressOffset, ExecutionState, IntegerRangeFoldIndex, IntegerTerm,
-            MachineIntegerType, SharedIntegerRangeEndpoint, SymbolicMemory,
+            MachineIntegerType, SymbolicMemory,
         };
         type TestProof = ProofObject<
             (),
@@ -3932,8 +3932,8 @@ mod tests {
         let fold = |accumulator, item| {
             IntegerTerm::range_fold(
                 IntegerRangeFoldIndex::Int32 {
-                    start: SharedIntegerRangeEndpoint::intern(OldMachineTerm::constant(0)),
-                    end: SharedIntegerRangeEndpoint::intern(OldMachineTerm::constant(2)),
+                    start: crate::kernel::test_terms::int32_fold_endpoint(0),
+                    end: crate::kernel::test_terms::int32_fold_endpoint(2),
                 },
                 IntegerTerm::constant_i64(0),
                 accumulator,

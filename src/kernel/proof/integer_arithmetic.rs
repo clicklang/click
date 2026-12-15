@@ -1015,15 +1015,11 @@ mod tests {
         item: u64,
         body: IntegerTerm,
     ) -> IntegerTerm {
-        use crate::kernel::{IntegerRangeFoldIndex, SharedIntegerRangeEndpoint};
+        use crate::kernel::IntegerRangeFoldIndex;
         IntegerTerm::range_fold(
             IntegerRangeFoldIndex::Int32 {
-                start: SharedIntegerRangeEndpoint::intern(crate::kernel::OldMachineTerm::constant(
-                    start,
-                )),
-                end: SharedIntegerRangeEndpoint::intern(crate::kernel::OldMachineTerm::constant(
-                    end,
-                )),
+                start: crate::kernel::test_terms::int32_fold_endpoint(start),
+                end: crate::kernel::test_terms::int32_fold_endpoint(end),
             },
             IntegerTerm::constant_i64(0),
             Variable(accumulator),
@@ -1098,7 +1094,7 @@ mod tests {
     fn fold_atom_identity_retains_the_exact_memory_state() {
         use crate::kernel::{
             Address, AddressOffset, IntegerRangeFoldIndex, MachineIntegerType, OldMachineTerm,
-            SharedIntegerRangeEndpoint, SharedMachineIntegerTerm, SymbolicMemory,
+            SharedMachineIntegerTerm, SymbolicMemory,
         };
         let pointer = Address::new(
             "affine-fold-retained_state".into(),
@@ -1115,8 +1111,8 @@ mod tests {
             |memory: &crate::kernel::SharedMemory, accumulator: u64, item: u64| -> IntegerTerm {
                 IntegerTerm::range_fold(
                     IntegerRangeFoldIndex::Int32 {
-                        start: SharedIntegerRangeEndpoint::intern(OldMachineTerm::constant(0)),
-                        end: SharedIntegerRangeEndpoint::intern(OldMachineTerm::constant(2)),
+                        start: crate::kernel::test_terms::int32_fold_endpoint(0),
+                        end: crate::kernel::test_terms::int32_fold_endpoint(2),
                     },
                     IntegerTerm::constant_i64(0),
                     Variable(accumulator),

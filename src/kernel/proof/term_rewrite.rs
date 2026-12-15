@@ -2786,11 +2786,12 @@ fn exhausted_argument(argument: &PureFunctionArgument) -> PureFunctionArgument {
             PureFunctionArgument::Value(exhausted_program_value(value))
         }
         PureFunctionArgument::SharedMachine(value) => {
-            PureFunctionArgument::SharedMachine(SharedMachineIntegerTerm::index(
-                value.ty(),
-                crate::kernel::machine_integer::range::constant_word(value.ty(), &0.into())
-                    .unwrap(),
-            ))
+            let ty = value.ty();
+            let zero = KernelTerm::written_machine_literal(ty, 0);
+            PureFunctionArgument::SharedMachine(
+                SharedMachineIntegerTerm::from_shared(ty, zero)
+                    .expect("a literal of the argument type"),
+            )
         }
         PureFunctionArgument::Integer(value) => {
             PureFunctionArgument::Integer(exhausted_integer(value.as_ref()).into())
@@ -13919,10 +13920,8 @@ mod tests {
         ));
         let fold = IntegerTerm::range_fold(
             crate::kernel::IntegerRangeFoldIndex::Int32 {
-                start: crate::kernel::SharedIntegerRangeEndpoint::intern(OldMachineTerm::constant(
-                    0,
-                )),
-                end: crate::kernel::SharedIntegerRangeEndpoint::intern(OldMachineTerm::constant(2)),
+                start: crate::kernel::test_terms::int32_fold_endpoint(0),
+                end: crate::kernel::test_terms::int32_fold_endpoint(2),
             },
             IntegerTerm::constant_i64(0),
             Variable(991),
@@ -13954,12 +13953,14 @@ mod tests {
         ));
         let fold = IntegerTerm::range_fold(
             crate::kernel::IntegerRangeFoldIndex::Int32 {
-                start: crate::kernel::SharedIntegerRangeEndpoint::intern(OldMachineTerm::var(
-                    Variable(993),
-                )),
-                end: crate::kernel::SharedIntegerRangeEndpoint::intern(OldMachineTerm::var(
-                    Variable(994),
-                )),
+                start: crate::kernel::SharedIntegerRangeEndpoint::from_shared(
+                    crate::kernel::test_terms::int32_var(Variable(993)),
+                )
+                .unwrap(),
+                end: crate::kernel::SharedIntegerRangeEndpoint::from_shared(
+                    crate::kernel::test_terms::int32_var(Variable(994)),
+                )
+                .unwrap(),
             },
             IntegerTerm::constant_i64(0),
             Variable(995),
@@ -13994,10 +13995,8 @@ mod tests {
         );
         let fold = IntegerTerm::range_fold(
             crate::kernel::IntegerRangeFoldIndex::Int32 {
-                start: crate::kernel::SharedIntegerRangeEndpoint::intern(OldMachineTerm::constant(
-                    0,
-                )),
-                end: crate::kernel::SharedIntegerRangeEndpoint::intern(OldMachineTerm::constant(1)),
+                start: crate::kernel::test_terms::int32_fold_endpoint(0),
+                end: crate::kernel::test_terms::int32_fold_endpoint(1),
             },
             IntegerTerm::constant_i64(0),
             Variable(1_021),
@@ -14131,10 +14130,8 @@ mod tests {
         ));
         let nested = IntegerTerm::range_fold(
             crate::kernel::IntegerRangeFoldIndex::Int32 {
-                start: crate::kernel::SharedIntegerRangeEndpoint::intern(OldMachineTerm::constant(
-                    0,
-                )),
-                end: crate::kernel::SharedIntegerRangeEndpoint::intern(OldMachineTerm::constant(1)),
+                start: crate::kernel::test_terms::int32_fold_endpoint(0),
+                end: crate::kernel::test_terms::int32_fold_endpoint(1),
             },
             IntegerTerm::constant_i64(0),
             nested_accumulator,
@@ -14143,10 +14140,8 @@ mod tests {
         );
         let fold = IntegerTerm::range_fold(
             crate::kernel::IntegerRangeFoldIndex::Int32 {
-                start: crate::kernel::SharedIntegerRangeEndpoint::intern(OldMachineTerm::constant(
-                    0,
-                )),
-                end: crate::kernel::SharedIntegerRangeEndpoint::intern(OldMachineTerm::constant(1)),
+                start: crate::kernel::test_terms::int32_fold_endpoint(0),
+                end: crate::kernel::test_terms::int32_fold_endpoint(1),
             },
             IntegerTerm::constant_i64(0),
             Variable(1_104),
@@ -14378,10 +14373,8 @@ mod tests {
         // scope must freshen independently before walking the nested body.
         let fold_with_match = IntegerTerm::range_fold(
             crate::kernel::IntegerRangeFoldIndex::Int32 {
-                start: crate::kernel::SharedIntegerRangeEndpoint::intern(OldMachineTerm::constant(
-                    0,
-                )),
-                end: crate::kernel::SharedIntegerRangeEndpoint::intern(OldMachineTerm::constant(1)),
+                start: crate::kernel::test_terms::int32_fold_endpoint(0),
+                end: crate::kernel::test_terms::int32_fold_endpoint(1),
             },
             IntegerTerm::constant_i64(0),
             collision_integer,
@@ -14427,12 +14420,8 @@ mod tests {
         crate::kernel::prelude::collect_integer_free_variables(
             &IntegerTerm::RangeFold {
                 index: crate::kernel::IntegerRangeFoldIndex::Int32 {
-                    start: crate::kernel::SharedIntegerRangeEndpoint::intern(
-                        OldMachineTerm::constant(0),
-                    ),
-                    end: crate::kernel::SharedIntegerRangeEndpoint::intern(
-                        OldMachineTerm::constant(1),
-                    ),
+                    start: crate::kernel::test_terms::int32_fold_endpoint(0),
+                    end: crate::kernel::test_terms::int32_fold_endpoint(1),
                 },
                 initial: IntegerTerm::constant_i64(0).into(),
                 accumulator: *accumulator,
@@ -14446,12 +14435,8 @@ mod tests {
         crate::kernel::prelude::collect_integer_capture_bitvector_variables(
             &IntegerTerm::RangeFold {
                 index: crate::kernel::IntegerRangeFoldIndex::Int32 {
-                    start: crate::kernel::SharedIntegerRangeEndpoint::intern(
-                        OldMachineTerm::constant(0),
-                    ),
-                    end: crate::kernel::SharedIntegerRangeEndpoint::intern(
-                        OldMachineTerm::constant(1),
-                    ),
+                    start: crate::kernel::test_terms::int32_fold_endpoint(0),
+                    end: crate::kernel::test_terms::int32_fold_endpoint(1),
                 },
                 initial: IntegerTerm::constant_i64(0).into(),
                 accumulator: *accumulator,
@@ -14744,14 +14729,8 @@ mod tests {
         );
         let fold = IntegerTerm::range_fold(
             crate::kernel::IntegerRangeFoldIndex::Int32 {
-                start: crate::kernel::SharedIntegerRangeEndpoint::from_shared(
-                    crate::kernel::test_terms::int32_literal(0),
-                )
-                .unwrap(),
-                end: crate::kernel::SharedIntegerRangeEndpoint::from_shared(
-                    crate::kernel::test_terms::int32_literal(1),
-                )
-                .unwrap(),
+                start: crate::kernel::test_terms::int32_fold_endpoint(0),
+                end: crate::kernel::test_terms::int32_fold_endpoint(1),
             },
             IntegerTerm::constant_i64(0),
             Variable(3_104_002),
@@ -14778,14 +14757,8 @@ mod tests {
         );
         let fold = IntegerTerm::range_fold(
             crate::kernel::IntegerRangeFoldIndex::Int32 {
-                start: crate::kernel::SharedIntegerRangeEndpoint::from_shared(
-                    crate::kernel::test_terms::int32_literal(0),
-                )
-                .unwrap(),
-                end: crate::kernel::SharedIntegerRangeEndpoint::from_shared(
-                    crate::kernel::test_terms::int32_literal(1),
-                )
-                .unwrap(),
+                start: crate::kernel::test_terms::int32_fold_endpoint(0),
+                end: crate::kernel::test_terms::int32_fold_endpoint(1),
             },
             IntegerTerm::constant_i64(0),
             Variable(3_103_002),

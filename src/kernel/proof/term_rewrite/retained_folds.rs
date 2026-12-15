@@ -302,7 +302,7 @@ mod tests {
             )
             .unwrap();
             let native = fold
-                .export_integer(&mut KernelTermExport::default())
+                .integer_compatibility(&mut KernelTermExport::default())
                 .unwrap();
             let replacement = IntegerTerm::Variable(Variable(41));
             let renamings = BTreeMap::new();
@@ -315,7 +315,7 @@ mod tests {
             let actual = new.retained_fold(&fold).unwrap();
             assert_eq!(
                 actual
-                    .export_integer(&mut KernelTermExport::default())
+                    .integer_compatibility(&mut KernelTermExport::default())
                     .unwrap(),
                 expected
             );

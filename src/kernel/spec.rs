@@ -12141,8 +12141,7 @@ mod assumed_arithmetic_domain_tests {
 mod shared_fold_operand_tests {
     use super::*;
     use crate::kernel::{
-        KernelTerm, KernelTermExport, KernelTermImport, KernelType, MachineBinaryOp,
-        VerificationSession,
+        KernelTerm, KernelTermExport, KernelType, MachineBinaryOp, VerificationSession,
     };
 
     #[test]
@@ -12155,15 +12154,8 @@ mod shared_fold_operand_tests {
             (MachineIntegerType::UInt64, 1, 2, false),
         ] {
             let endpoint = |value| {
-                let literal = if format == MachineIntegerType::UInt64 {
-                    OldMachineTerm::uint64_constant(value)
-                } else {
-                    OldMachineTerm::constant(value as u32)
-                };
-                let root = KernelTermImport::default().machine(MachineIntegerType::Int32, &literal);
-                SharedIntegerRangeEndpoint::intern(OldMachineTerm::var(Variable(998000)))
-                    .with_shared_operand(root)
-                    .unwrap()
+                let root = crate::kernel::test_terms::machine_literal(format, value);
+                SharedIntegerRangeEndpoint::from_shared(root).unwrap()
             };
             let (start, end) = (endpoint(start), endpoint(end));
             let index = if format == MachineIntegerType::UInt64 {

@@ -1082,11 +1082,6 @@ impl SharedIntegerRangeEndpoint {
         SharedMachineIntegerTerm::from_shared(self.node.ty(), root).map(|node| Self { node })
     }
 
-    pub fn intern(value: OldMachineTerm) -> Self {
-        Self {
-            node: SharedMachineIntegerTerm::intern(MachineIntegerType::Int32, value),
-        }
-    }
     pub fn id(&self) -> u64 {
         self.node.id()
     }
@@ -5295,8 +5290,8 @@ mod tests {
         let initial = IntegerTerm::constant_i64(4);
         for index in [
             IntegerRangeFoldIndex::Int32 {
-                start: SharedIntegerRangeEndpoint::intern(OldMachineTerm::constant(3)),
-                end: SharedIntegerRangeEndpoint::intern(OldMachineTerm::constant(3)),
+                start: crate::kernel::test_terms::int32_fold_endpoint(3),
+                end: crate::kernel::test_terms::int32_fold_endpoint(3),
             },
             IntegerRangeFoldIndex::Integer {
                 start: SharedIntegerTerm::from(IntegerTerm::constant_i64(3)),
@@ -5322,8 +5317,11 @@ mod tests {
             ))
         );
         let reversed = IntegerRangeFoldIndex::Int32 {
-            start: SharedIntegerRangeEndpoint::intern(OldMachineTerm::constant(4)),
-            end: SharedIntegerRangeEndpoint::intern(OldMachineTerm::constant(3)),
+            start: crate::kernel::test_terms::int32_fold_endpoint(4),
+            end: SharedIntegerRangeEndpoint::from_shared(crate::kernel::test_terms::int32_literal(
+                3,
+            ))
+            .unwrap(),
         };
         assert_eq!(
             IntegerTerm::range_fold_empty_or_step(&reversed, &initial, accumulator, item, &body,)
@@ -5411,8 +5409,12 @@ mod tests {
         let start = Variable(31_102);
         let end = Variable(31_103);
         let index = IntegerRangeFoldIndex::Int32 {
-            start: SharedIntegerRangeEndpoint::intern(OldMachineTerm::var(start)),
-            end: SharedIntegerRangeEndpoint::intern(OldMachineTerm::var(end)),
+            start: SharedIntegerRangeEndpoint::from_shared(crate::kernel::test_terms::int32_var(
+                start,
+            ))
+            .unwrap(),
+            end: SharedIntegerRangeEndpoint::from_shared(crate::kernel::test_terms::int32_var(end))
+                .unwrap(),
         };
         let initial = IntegerTerm::constant_i64(0);
         let body = IntegerTerm::var(accumulator);
@@ -5676,12 +5678,8 @@ mod tests {
         for start in [-2_i64, 0, 2] {
             let end = start + 2;
             let index = IntegerRangeFoldIndex::Int32 {
-                start: SharedIntegerRangeEndpoint::intern(OldMachineTerm::constant(
-                    start as i32 as u32,
-                )),
-                end: SharedIntegerRangeEndpoint::intern(OldMachineTerm::constant(
-                    end as i32 as u32,
-                )),
+                start: crate::kernel::test_terms::int32_fold_endpoint(start as i32 as u32),
+                end: crate::kernel::test_terms::int32_fold_endpoint(end as i32 as u32),
             };
             let body = IntegerTerm::add(
                 IntegerTerm::var(accumulator),
@@ -5896,12 +5894,12 @@ mod tests {
 
     #[test]
     fn range_endpoints_retain_machine_interner_identity_while_live() {
-        let first = SharedIntegerRangeEndpoint::intern(OldMachineTerm::constant(17));
+        let first = crate::kernel::test_terms::int32_fold_endpoint(17);
         let first_id = first.id();
         for value in 0..32 {
-            let _ = SharedIntegerRangeEndpoint::intern(OldMachineTerm::constant(value));
+            let _ = crate::kernel::test_terms::int32_fold_endpoint(value);
         }
-        let second = SharedIntegerRangeEndpoint::intern(OldMachineTerm::constant(17));
+        let second = crate::kernel::test_terms::int32_fold_endpoint(17);
         assert_eq!(first_id, second.id());
         assert_eq!(first.value(), second.value());
     }

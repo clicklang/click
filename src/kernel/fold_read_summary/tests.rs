@@ -655,6 +655,39 @@ fn an_alias_needs_a_stated_separation_with_checked_membership() {
 }
 
 #[test]
+fn fold_interval_resolves_a_named_bound_at_its_selected_site_without_export() {
+    let _session = enter_fold_read_test();
+    let summary = check(unmarked_body()).unwrap();
+    let memory = SymbolicMemory::new();
+    let pointer = Address::symbolic(Variable(3_200_017));
+    let read = read_root(
+        MachineIntegerType::Int32,
+        ProgramPoint::of_memory(&memory),
+        pointer.clone(),
+        LoadKind::Int32,
+    );
+    let (name, definition) = name_integer_read(&read);
+    let lower = int32_sum(bv(LO), int32_literal(1));
+    let call = application(&memory, &parameter_base(V), lower.clone(), int32_var(name));
+    let exports = crate::kernel::KernelTermExport::machine_export_count();
+    let interval = summary.instantiate(&call).unwrap();
+    assert_eq!(interval.start.shared_operand(), Some(&lower));
+    let (point, address, kind) = interval.end.operand_view().read_point().unwrap();
+    let (expected, _, _) = MachineOperandView::Shared(&definition)
+        .read_point()
+        .unwrap();
+    assert!(point.written_read_key() == expected.written_read_key());
+    assert_eq!(address, &pointer);
+    assert_eq!(kind, LoadKind::Int32);
+    assert!(!definition.has_cached_machine_leaf());
+    assert!(!read.has_cached_machine_leaf());
+    assert_eq!(
+        crate::kernel::KernelTermExport::machine_export_count(),
+        exports
+    );
+}
+
+#[test]
 fn changed_endpoints_or_base_pointers_are_not_framed() {
     let _session = enter_fold_read_test();
     register_unmarked();
@@ -1061,8 +1094,8 @@ fn wide_ranges_refuse_signed_fold_framing_rules() {
     let interval = FoldReadInterval {
         memory: SymbolicMemory::new(),
         base: base.clone(),
-        start: SharedMachineIntegerTerm::index(MachineIntegerType::Int32, 0u32.into()),
-        end: SharedMachineIntegerTerm::index(MachineIntegerType::Int32, 1u32.into()),
+        start: int32_index(int32_literal(0)),
+        end: int32_index(int32_literal(1)),
         element_width: 4,
     };
     let facts = PureFactContext::new();
