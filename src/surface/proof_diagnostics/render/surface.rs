@@ -170,17 +170,7 @@ impl Hint {
 
 fn cast(type_name: &str, value: Spelled) -> Spelled {
     if crate::surface::diagnostics::rust_spelling() {
-        let rust_name = match type_name {
-            "int8" => "i8",
-            "int16" => "i16",
-            "int32" => "i32",
-            "int64" => "i64",
-            "uint8" => "u8",
-            "uint16" => "u16",
-            "uint32" => "u32",
-            "uint64" => "u64",
-            other => other,
-        };
+        let rust_name = crate::surface::diagnostics::rust_integer_name(type_name);
         return atom(format!("({} as {rust_name})", value.text));
     }
     let target = crate::surface::diagnostics::click_cast_target(type_name);

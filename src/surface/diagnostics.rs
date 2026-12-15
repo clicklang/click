@@ -5120,39 +5120,44 @@ pub(in crate::surface) fn diagnostic_source_pointer_cell(
     {
         return Some(base_point.map_or(field.clone(), |point| format!("at({point}, {field})")));
     }
-    for (parameter, argument) in parameter_binding
+    let (parameter, name, _) =
+        matching_parameter_fields(pointer, parameter_binding).find(|(_, _, ty)| ty.is_pointer())?;
+    let base = base_point.map_or_else(
+        || parameter.to_owned(),
+        |point| format!("at({point}, {parameter})"),
+    );
+    Some(describe_field_place(&base, name))
+}
+
+/// Only an unambiguous field within each parameter can name the cell.
+fn matching_parameter_fields<'a>(
+    pointer: &Address,
+    parameter_binding: ParameterBinding<'a>,
+) -> impl Iterator<Item = (&'a str, &'a str, InterfaceType)> {
+    parameter_binding
         .parameters
         .iter()
         .zip(parameter_binding.arguments)
-    {
-        let Some(base) = argument.pointer_literal() else {
-            continue;
-        };
-        let Some(layout) = parameter
-            .pointee_struct_layout()
-            .or_else(|| parameter.struct_layout())
-        else {
-            continue;
-        };
-        let mut fields = layout.fields().iter().filter(|(_, field)| {
-            let expected = base.address().offset_by_layout(field.offset());
-            expected.base == pointer.base
-                && crate::kernel::offsets_have_same_canonical_form(
-                    &expected.offset,
-                    &pointer.offset,
-                )
-        });
-        if let (Some((name, field)), None) = (fields.next(), fields.next())
-            && field.interface_type().is_pointer()
-        {
-            let base = base_point.map_or_else(
-                || parameter.name().to_string(),
-                |point| format!("at({point}, {})", parameter.name()),
-            );
-            return Some(describe_field_place(&base, name));
-        }
-    }
-    None
+        .filter_map(move |(parameter, argument)| {
+            let base = argument.pointer_literal()?;
+            let layout = parameter
+                .pointee_struct_layout()
+                .or_else(|| parameter.struct_layout())?;
+            let mut fields = layout.fields().iter().filter(|(_, field)| {
+                let expected = base.address().offset_by_layout(field.offset());
+                expected.base == pointer.base
+                    && crate::kernel::offsets_have_same_canonical_form(
+                        &expected.offset,
+                        &pointer.offset,
+                    )
+            });
+            match (fields.next(), fields.next()) {
+                (Some((name, field)), None) => {
+                    Some((parameter.name(), name.as_str(), field.interface_type()))
+                }
+                _ => None,
+            }
+        })
 }
 
 /// Whether the one struct field a named pointer parameter declares at exactly
@@ -5163,32 +5168,7 @@ pub(in crate::surface) fn diagnostic_source_field_is_not_pointer(
     pointer: &Address,
     parameter_binding: ParameterBinding<'_>,
 ) -> bool {
-    parameter_binding
-        .parameters
-        .iter()
-        .zip(parameter_binding.arguments)
-        .any(|(parameter, argument)| {
-            let (Some(base), Some(layout)) = (
-                argument.pointer_literal(),
-                parameter
-                    .pointee_struct_layout()
-                    .or_else(|| parameter.struct_layout()),
-            ) else {
-                return false;
-            };
-            let mut fields = layout.fields().iter().filter(|(_, field)| {
-                let expected = base.address().offset_by_layout(field.offset());
-                expected.base == pointer.base
-                    && crate::kernel::offsets_have_same_canonical_form(
-                        &expected.offset,
-                        &pointer.offset,
-                    )
-            });
-            matches!(
-                (fields.next(), fields.next()),
-                (Some((_, field)), None) if !field.interface_type().is_pointer()
-            )
-        })
+    matching_parameter_fields(pointer, parameter_binding).any(|(_, _, ty)| !ty.is_pointer())
 }
 
 /// The source spelling [`describe_source_cell`] gives an address, for the
@@ -5901,33 +5881,13 @@ pub(in crate::surface) fn describe_mutex_pointer(
 /// scalar type, the only shape a byte count can be read back as an element
 /// count for.
 fn scalar_element_width(interface_type: InterfaceType) -> Option<i64> {
-    match interface_type {
-        InterfaceType::CharPointer(_)
-        | InterfaceType::CharArray(_, _)
-        | InterfaceType::Int8Pointer
-        | InterfaceType::Int8Array(_)
-        | InterfaceType::UInt8Pointer
-        | InterfaceType::UInt8Array(_) => Some(1),
-        InterfaceType::Int16Pointer
-        | InterfaceType::Int16Array(_)
-        | InterfaceType::UInt16Pointer
-        | InterfaceType::UInt16Array(_) => Some(2),
-        InterfaceType::Int32Pointer
-        | InterfaceType::Int32Array(_)
-        | InterfaceType::UInt32Pointer
-        | InterfaceType::UInt32Array(_)
-        | InterfaceType::Float32Pointer
-        | InterfaceType::Float32Array(_) => Some(4),
-        InterfaceType::Int64Pointer(_)
-        | InterfaceType::Int64Array(_, _)
-        | InterfaceType::UInt64Pointer(_)
-        | InterfaceType::UInt64Array(_, _)
-        | InterfaceType::Float64Pointer
-        | InterfaceType::Float64Array(_) => Some(8),
-        InterfaceType::Int128Pointer
-        | InterfaceType::UInt128Pointer
-        | InterfaceType::Int128Array(_)
-        | InterfaceType::UInt128Array(_) => Some(16),
+    use InterfaceType::*;
+    let element = interface_type.pointee_type()?;
+    match element {
+        Char(_) | Int8 | UInt8 | Int16 | UInt16 | Int32 | UInt32 | Int64(_) | UInt64(_)
+        | Int128 | UInt128 | Float32 | Float64 => {
+            Some(i64::from(element.to_kernel_type().byte_width()))
+        }
         _ => None,
     }
 }
@@ -9215,13 +9175,8 @@ fn describe_additive_contract_expression(expression: &SyntaxTerm) -> String {
     output
 }
 
-/// A `let` annotation as the file's language spells it.
-fn describe_let_type(click_type: &ClickType) -> String {
-    let name = describe_click_type(click_type);
-    if !rust_spelling() {
-        return name;
-    }
-    match name.as_str() {
+pub(in crate::surface) fn rust_integer_name(type_name: &str) -> &str {
+    match type_name {
         "int8" => "i8",
         "int16" => "i16",
         "int32" => "i32",
@@ -9230,9 +9185,20 @@ fn describe_let_type(click_type: &ClickType) -> String {
         "uint16" => "u16",
         "uint32" => "u32",
         "uint64" => "u64",
+        other => other,
+    }
+}
+
+/// A `let` annotation as the file's language spells it.
+fn describe_let_type(click_type: &ClickType) -> String {
+    let name = describe_click_type(click_type);
+    if !rust_spelling() {
+        return name;
+    }
+    match name.as_str() {
         "int128" => "i128",
         "uint128" => "u128",
-        other => other,
+        other => rust_integer_name(other),
     }
     .to_string()
 }

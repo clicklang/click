@@ -836,153 +836,43 @@ impl PureFactStore {
         reservations: Option<&Self>,
         assumptions: PureFactContext,
     ) -> Self {
-        let mut ordered = PersistentSequence::default();
-        // A local statement scope may reserve more names than its own facts
-        // mention. Sharing the enclosing scope's freshness indexes avoids
-        // enumerating variables of already-retained memory states again.
-        let reserved_variables = reservations.map_or_else(PersistentSet::default, |base| {
-            base.reserved_variables.clone()
-        });
-        let mut highest_reserved_witness =
-            reservations.and_then(|base| base.highest_reserved_witness);
-        let mut reserved_states = reservations.map_or_else(
-            crate::kernel::reasoning::variable_collection::ReservedStates::default,
-            |base| base.reserved_states.clone(),
-        );
-        let mut top_level_exact = PersistentSet::default();
-        let mut presentation = FactPresentation::default();
-        let mut exact = PersistentSet::default();
-        let mut call_payloads = PersistentSet::default();
-        let mut proper_conjuncts = PersistentSet::default();
-        let mut quantified_proper_conjuncts = PersistentMap::default();
-        let mut by_memory_erased = PersistentMap::default();
-        let mut by_integer_condition_alpha = PersistentMap::default();
-        let mut bitvector_equalities_by_atom = PersistentMap::default();
-        let mut guarded_implications_by_atom = PersistentMap::default();
-        let mut finite_classifications_by_key = PersistentMap::default();
-        let mut algebraic_equalities_by_term = PersistentMap::default();
-        let mut by_quantified_equivalence = PersistentMap::default();
-        let mut by_quantified_identity = PersistentMap::default();
-        let mut quantified_conjunct_projections = PersistentMap::default();
-        let mut implications_by_consequent = PersistentMap::default();
-        let mut implications_by_quantified_consequent = PersistentMap::default();
-        let mut implicit_transport_assumptions = PureFactContext::new();
-        let mut by_predicate = PersistentMap::default();
+        // A local statement scope also reserves names from its enclosing scope.
+        let mut result = Self {
+            reserved_variables: reservations
+                .map(|base| base.reserved_variables.clone())
+                .unwrap_or_default(),
+            highest_reserved_witness: reservations.and_then(|base| base.highest_reserved_witness),
+            reserved_states: reservations
+                .map(|base| base.reserved_states.clone())
+                .unwrap_or_default(),
+            assumptions,
+            ..Self::default()
+        };
         // Many facts read one entry memory: its variables are reserved once,
         // and the facts' variables are committed together after the loop.
         let mut pending_variables = BTreeSet::new();
         for fact in facts.propositions() {
             reserve_fact_variables(
                 fact,
-                &reserved_variables,
+                &result.reserved_variables,
                 &mut pending_variables,
-                &mut reserved_states,
+                &mut result.reserved_states,
             );
-            if let Some(shared) = top_level_exact.get(fact) {
-                presentation.append(Arc::clone(shared));
+            if let Some(shared) = result.top_level_exact.get(fact) {
+                result.presentation.append(Arc::clone(shared));
                 continue;
             }
-            #[cfg(test)]
-            INDEXED_FACT_ENTRIES.with(|count| count.set(count.get() + 1));
-            // The one copy of this fact. Every index below shares it.
-            let fact = &assumptions
+            let fact = result
+                .assumptions
                 .shared_assumed_proposition(fact)
                 .unwrap_or_else(|| Arc::new(crate::kernel::clone_proposition_iteratively(fact)));
-            presentation.append(Arc::clone(fact));
-            ordered.push(Arc::clone(fact));
-            top_level_exact = top_level_exact.with_value(Arc::clone(fact));
-            by_quantified_equivalence = index_quantified_fact(by_quantified_equivalence, fact);
-            by_quantified_identity = index_quantified_identity(by_quantified_identity, fact);
-            quantified_conjunct_projections =
-                index_quantified_conjunct_projections(quantified_conjunct_projections, fact);
-            (
-                implications_by_consequent,
-                implications_by_quantified_consequent,
-            ) = index_implication_consequents(
-                implications_by_consequent,
-                implications_by_quantified_consequent,
-                fact,
-            );
-            by_predicate = index_predicate_fact(by_predicate, fact);
-            if matches!(**fact, Proposition::And(_, _)) {
-                proper_conjuncts = index_proper_conjuncts(proper_conjuncts, fact);
-                for conjunct in atomic_conjuncts(fact) {
-                    let conjunct = Arc::new(conjunct.clone());
-                    quantified_proper_conjuncts =
-                        index_quantified_fact(quantified_proper_conjuncts, &conjunct);
-                    by_quantified_identity =
-                        index_quantified_identity(by_quantified_identity, &conjunct);
-                    quantified_conjunct_projections = index_quantified_conjunct_projections(
-                        quantified_conjunct_projections,
-                        &conjunct,
-                    );
-                    by_memory_erased = index_state_fact(by_memory_erased, &conjunct);
-                    by_integer_condition_alpha =
-                        index_integer_condition_fact(by_integer_condition_alpha, conjunct.as_ref());
-                    bitvector_equalities_by_atom =
-                        index_bitvector_equality_fact(bitvector_equalities_by_atom, &conjunct);
-                    finite_classifications_by_key =
-                        index_finite_classification_fact(finite_classifications_by_key, &conjunct);
-                    algebraic_equalities_by_term =
-                        index_algebraic_equality_fact(algebraic_equalities_by_term, &conjunct);
-                    call_payloads = index_call_payload(call_payloads, &conjunct);
-                    if let Some(key) = spatial_separation_key(&conjunct) {
-                        exact = exact.with_value(Arc::new(key));
-                    }
-                    exact = exact.with_value(conjunct);
-                }
-            }
-            guarded_implications_by_atom =
-                index_guarded_implication_fact(guarded_implications_by_atom, fact);
-            by_memory_erased = index_state_fact(by_memory_erased, fact);
-            by_integer_condition_alpha =
-                index_integer_condition_fact(by_integer_condition_alpha, fact.as_ref());
-            bitvector_equalities_by_atom =
-                index_bitvector_equality_fact(bitvector_equalities_by_atom, fact);
-            finite_classifications_by_key =
-                index_finite_classification_fact(finite_classifications_by_key, fact);
-            algebraic_equalities_by_term =
-                index_algebraic_equality_fact(algebraic_equalities_by_term, fact);
-            call_payloads = index_call_payload(call_payloads, fact);
-            if let Some(key) = spatial_separation_key(fact) {
-                exact = exact.with_value(Arc::new(key));
-            }
-            exact = exact.with_value(Arc::clone(fact));
-            implicit_transport_assumptions =
-                index_implicit_transport_context(implicit_transport_assumptions, fact.as_ref());
+            result.index_new_fact(fact);
         }
-        let reserved_variables = commit_reserved_variables(
-            reserved_variables,
+        result.reserved_variables = commit_reserved_variables(
+            result.reserved_variables,
             pending_variables,
-            &mut highest_reserved_witness,
+            &mut result.highest_reserved_witness,
         );
-        let mut result = Self {
-            ordered,
-            reserved_variables,
-            highest_reserved_witness,
-            reserved_states,
-            statement_batches: None,
-            top_level_exact,
-            presentation,
-            exact,
-            call_payloads,
-            proper_conjuncts,
-            quantified_proper_conjuncts,
-            by_memory_erased,
-            by_integer_condition_alpha,
-            bitvector_equalities_by_atom,
-            guarded_implications_by_atom,
-            finite_classifications_by_key,
-            algebraic_equalities_by_term,
-            by_quantified_equivalence,
-            by_quantified_identity,
-            quantified_conjunct_projections,
-            implications_by_consequent,
-            implications_by_quantified_consequent,
-            assumptions,
-            implicit_transport_assumptions,
-            by_predicate,
-        };
         let consequences = result
             .assumptions
             .propagation_consequences_since(&PureFactContext::new());
@@ -1236,133 +1126,98 @@ impl PureFactStore {
         if self.top_level_exact.contains(&fact) {
             return self.clone();
         }
+        let mut result = Self {
+            assumptions,
+            ..self.clone()
+        };
+        let mut pending_variables = BTreeSet::new();
+        reserve_fact_variables(
+            &fact,
+            &result.reserved_variables,
+            &mut pending_variables,
+            &mut result.reserved_states,
+        );
+        result.reserved_variables = commit_reserved_variables(
+            result.reserved_variables,
+            pending_variables,
+            &mut result.highest_reserved_witness,
+        );
+        let comparison = crate::kernel::comparison_form(&fact);
+        result.index_new_fact(fact);
+        // Incremental admission also makes the comparison form available.
+        if let Some(comparison) = comparison {
+            result.exact = result.exact.with_value(Arc::new(comparison));
+        }
+        result
+    }
+
+    /// Index one distinct top-level judgment. The caller handles reservations
+    /// and repeated occurrences, which differ for bulk and incremental input.
+    fn index_new_fact(&mut self, fact: Arc<Proposition>) {
+        use std::mem::take;
         #[cfg(test)]
         INDEXED_FACT_ENTRIES.with(|count| count.set(count.get() + 1));
-        // Index the checked judgment, including when the reasoning context
-        // received its definitional form.
-        let mut exact = self.exact.clone();
-        let mut call_payloads = self.call_payloads.clone();
-        let mut proper_conjuncts = self.proper_conjuncts.clone();
-        let mut quantified_proper_conjuncts = self.quantified_proper_conjuncts.clone();
-        let mut by_memory_erased = self.by_memory_erased.clone();
-        let mut by_integer_condition_alpha = self.by_integer_condition_alpha.clone();
-        let mut bitvector_equalities_by_atom = self.bitvector_equalities_by_atom.clone();
-        let mut finite_classifications_by_key = self.finite_classifications_by_key.clone();
-        let mut algebraic_equalities_by_term = self.algebraic_equalities_by_term.clone();
-        let by_quantified_equivalence =
-            index_quantified_fact(self.by_quantified_equivalence.clone(), &fact);
-        let mut by_quantified_identity =
-            index_quantified_identity(self.by_quantified_identity.clone(), &fact);
-        let mut quantified_conjunct_projections = index_quantified_conjunct_projections(
-            self.quantified_conjunct_projections.clone(),
+        self.presentation.append(Arc::clone(&fact));
+        self.ordered.push(Arc::clone(&fact));
+        self.top_level_exact = self.top_level_exact.with_value(Arc::clone(&fact));
+        self.by_quantified_equivalence =
+            index_quantified_fact(take(&mut self.by_quantified_equivalence), &fact);
+        self.index_quantified_keys(&fact);
+        (
+            self.implications_by_consequent,
+            self.implications_by_quantified_consequent,
+        ) = index_implication_consequents(
+            take(&mut self.implications_by_consequent),
+            take(&mut self.implications_by_quantified_consequent),
             &fact,
         );
-        let (implications_by_consequent, implications_by_quantified_consequent) =
-            index_implication_consequents(
-                self.implications_by_consequent.clone(),
-                self.implications_by_quantified_consequent.clone(),
-                &fact,
-            );
+        self.by_predicate = index_predicate_fact(take(&mut self.by_predicate), &fact);
         if matches!(*fact, Proposition::And(_, _)) {
-            proper_conjuncts = index_proper_conjuncts(proper_conjuncts, &fact);
+            self.proper_conjuncts = index_proper_conjuncts(take(&mut self.proper_conjuncts), &fact);
             for conjunct in atomic_conjuncts(&fact) {
                 let conjunct = Arc::new(conjunct.clone());
-                quantified_proper_conjuncts =
-                    index_quantified_fact(quantified_proper_conjuncts, &conjunct);
-                by_quantified_identity =
-                    index_quantified_identity(by_quantified_identity, &conjunct);
-                quantified_conjunct_projections = index_quantified_conjunct_projections(
-                    quantified_conjunct_projections,
-                    &conjunct,
-                );
-                by_memory_erased = index_state_fact(by_memory_erased, &conjunct);
-                by_integer_condition_alpha =
-                    index_integer_condition_fact(by_integer_condition_alpha, conjunct.as_ref());
-                bitvector_equalities_by_atom =
-                    index_bitvector_equality_fact(bitvector_equalities_by_atom, &conjunct);
-                finite_classifications_by_key =
-                    index_finite_classification_fact(finite_classifications_by_key, &conjunct);
-                algebraic_equalities_by_term =
-                    index_algebraic_equality_fact(algebraic_equalities_by_term, &conjunct);
-                call_payloads = index_call_payload(call_payloads, &conjunct);
-                if let Some(key) = spatial_separation_key(&conjunct) {
-                    exact = exact.with_value(Arc::new(key));
-                }
-                exact = exact.with_value(conjunct);
+                self.quantified_proper_conjuncts =
+                    index_quantified_fact(take(&mut self.quantified_proper_conjuncts), &conjunct);
+                self.index_quantified_keys(&conjunct);
+                self.index_fact_or_conjunct(conjunct);
             }
         }
-        let guarded_implications_by_atom =
-            index_guarded_implication_fact(self.guarded_implications_by_atom.clone(), &fact);
-        by_memory_erased = index_state_fact(by_memory_erased, &fact);
-        by_integer_condition_alpha =
-            index_integer_condition_fact(by_integer_condition_alpha, fact.as_ref());
-        bitvector_equalities_by_atom =
-            index_bitvector_equality_fact(bitvector_equalities_by_atom, &fact);
-        finite_classifications_by_key =
-            index_finite_classification_fact(finite_classifications_by_key, &fact);
-        algebraic_equalities_by_term =
-            index_algebraic_equality_fact(algebraic_equalities_by_term, &fact);
-        call_payloads = index_call_payload(call_payloads, &fact);
+        self.guarded_implications_by_atom =
+            index_guarded_implication_fact(take(&mut self.guarded_implications_by_atom), &fact);
+        self.index_fact_or_conjunct(fact);
+    }
+
+    fn index_quantified_keys(&mut self, fact: &Arc<Proposition>) {
+        use std::mem::take;
+        self.by_quantified_identity =
+            index_quantified_identity(take(&mut self.by_quantified_identity), fact);
+        self.quantified_conjunct_projections = index_quantified_conjunct_projections(
+            take(&mut self.quantified_conjunct_projections),
+            fact,
+        );
+    }
+
+    fn index_fact_or_conjunct(&mut self, fact: Arc<Proposition>) {
+        use std::mem::take;
+        // The atomic conjuncts already arrive in left-to-right order.
+        if is_implicit_fact_transport_context(&fact) {
+            self.implicit_transport_assumptions = take(&mut self.implicit_transport_assumptions)
+                .assume_proposition(fact.as_ref().clone());
+        }
+        self.by_memory_erased = index_state_fact(take(&mut self.by_memory_erased), &fact);
+        self.by_integer_condition_alpha =
+            index_integer_condition_fact(take(&mut self.by_integer_condition_alpha), &fact);
+        self.bitvector_equalities_by_atom =
+            index_bitvector_equality_fact(take(&mut self.bitvector_equalities_by_atom), &fact);
+        self.finite_classifications_by_key =
+            index_finite_classification_fact(take(&mut self.finite_classifications_by_key), &fact);
+        self.algebraic_equalities_by_term =
+            index_algebraic_equality_fact(take(&mut self.algebraic_equalities_by_term), &fact);
+        self.call_payloads = index_call_payload(take(&mut self.call_payloads), &fact);
         if let Some(key) = spatial_separation_key(&fact) {
-            exact = exact.with_value(Arc::new(key));
+            self.exact = self.exact.with_value(Arc::new(key));
         }
-        exact = exact.with_value(Arc::clone(&fact));
-        // Filed under its comparison form too, so a lookup of either form,
-        // or of another proposition with that comparison form, finds it.
-        if let Some(comparison) = crate::kernel::comparison_form(&fact) {
-            exact = exact.with_value(Arc::new(comparison));
-        }
-        let mut ordered = self.ordered.clone();
-        ordered.push(Arc::clone(&fact));
-        let implicit_transport_assumptions = index_implicit_transport_context(
-            self.implicit_transport_assumptions.clone(),
-            fact.as_ref(),
-        );
-        let mut pending_variables = BTreeSet::new();
-        let mut reserved_states = self.reserved_states.clone();
-        reserve_fact_variables(
-            fact.as_ref(),
-            &self.reserved_variables,
-            &mut pending_variables,
-            &mut reserved_states,
-        );
-        let mut highest_reserved_witness = self.highest_reserved_witness;
-        let reserved_variables = commit_reserved_variables(
-            self.reserved_variables.clone(),
-            pending_variables,
-            &mut highest_reserved_witness,
-        );
-        Self {
-            ordered,
-            reserved_variables,
-            highest_reserved_witness,
-            reserved_states,
-            statement_batches: self.statement_batches.clone(),
-            top_level_exact: self.top_level_exact.with_value(Arc::clone(&fact)),
-            presentation: {
-                let mut presentation = self.presentation.clone();
-                presentation.append(fact.clone());
-                presentation
-            },
-            exact,
-            call_payloads,
-            proper_conjuncts,
-            quantified_proper_conjuncts,
-            by_memory_erased,
-            by_integer_condition_alpha,
-            bitvector_equalities_by_atom,
-            guarded_implications_by_atom,
-            finite_classifications_by_key,
-            algebraic_equalities_by_term,
-            by_quantified_equivalence,
-            by_quantified_identity,
-            quantified_conjunct_projections,
-            implications_by_consequent,
-            implications_by_quantified_consequent,
-            assumptions,
-            implicit_transport_assumptions,
-            by_predicate: index_predicate_fact(self.by_predicate.clone(), &fact),
-        }
+        self.exact = self.exact.with_value(fact);
     }
 
     /// A free logical-witness identity, of the witness origin no other
@@ -3752,20 +3607,6 @@ fn stored_value_condition(fact: &Proposition) -> Option<Proposition> {
     }
 }
 
-fn index_implicit_transport_context(
-    mut implicit: PureFactContext,
-    fact: &Proposition,
-) -> PureFactContext {
-    if let Proposition::And(left, right) = fact {
-        let implicit = index_implicit_transport_context(implicit, left);
-        return index_implicit_transport_context(implicit, right);
-    }
-    if is_implicit_fact_transport_context(fact) {
-        implicit = implicit.assume_proposition(fact.clone());
-    }
-    implicit
-}
-
 fn directly_conflicts_with_normalized_index(
     exact: &PersistentSet<Arc<Proposition>>,
     fact: &Proposition,
@@ -5400,11 +5241,16 @@ mod quantified_conjunct_projection_tests {
     #[test]
     fn a_conjunct_of_a_conjunction_fact_is_indexed_too() {
         let source = guarded(1, 4, |k| and(at_most(k, 9), equals(k, 7)));
-        let facts = PureFactStore::from_ordered(&[]).with_fact(and(equals(60, 1), source.clone()));
-        assert_eq!(
-            facts.quantified_conjunct_projection_source(&guarded(2, 4, |k| equals(k, 7))),
-            Some(&source)
-        );
+        let conjunction = and(equals(60, 1), source.clone());
+        for facts in [
+            PureFactStore::from_ordered(std::slice::from_ref(&conjunction)),
+            PureFactStore::from_ordered(&[]).with_fact(conjunction),
+        ] {
+            assert_eq!(
+                facts.quantified_conjunct_projection_source(&guarded(2, 4, |k| equals(k, 7))),
+                Some(&source)
+            );
+        }
     }
 
     #[cfg(test)]

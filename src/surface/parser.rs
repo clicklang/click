@@ -10410,37 +10410,30 @@ impl Parser {
     }
 
     fn parse_proposition_or(&mut self) -> Result<PropositionOrCall, ClickError> {
-        let mut proposition = self.parse_proposition_and()?;
-        let mut operands = 1;
-        while self.peek_ident() == Some("or") {
-            if operands >= EXPRESSION_CHAIN_LIMIT {
-                return Err(self.error(format!(
-                    "proposition operator nesting exceeds Click's supported depth of {EXPRESSION_CHAIN_LIMIT}"
-                )));
-            }
-            self.position += 1;
-            let right = self.parse_proposition_and()?;
-            proposition = PropositionOrCall::Proposition(SyntaxProposition::Or(
-                Box::new(proposition.into_proposition(self)),
-                Box::new(right.into_proposition(self)),
-            ));
-            operands += 1;
-        }
-        Ok(proposition)
+        self.parse_proposition_chain("or", Self::parse_proposition_and, SyntaxProposition::Or)
     }
 
     fn parse_proposition_and(&mut self) -> Result<PropositionOrCall, ClickError> {
-        let mut proposition = self.parse_proposition_not()?;
+        self.parse_proposition_chain("and", Self::parse_proposition_not, SyntaxProposition::And)
+    }
+
+    fn parse_proposition_chain(
+        &mut self,
+        operator: &str,
+        operand: fn(&mut Self) -> Result<PropositionOrCall, ClickError>,
+        combine: fn(Box<SyntaxProposition>, Box<SyntaxProposition>) -> SyntaxProposition,
+    ) -> Result<PropositionOrCall, ClickError> {
+        let mut proposition = operand(self)?;
         let mut operands = 1;
-        while self.peek_ident() == Some("and") {
+        while self.peek_ident() == Some(operator) {
             if operands >= EXPRESSION_CHAIN_LIMIT {
                 return Err(self.error(format!(
                     "proposition operator nesting exceeds Click's supported depth of {EXPRESSION_CHAIN_LIMIT}"
                 )));
             }
             self.position += 1;
-            let right = self.parse_proposition_not()?;
-            proposition = PropositionOrCall::Proposition(SyntaxProposition::And(
+            let right = operand(self)?;
+            proposition = PropositionOrCall::Proposition(combine(
                 Box::new(proposition.into_proposition(self)),
                 Box::new(right.into_proposition(self)),
             ));

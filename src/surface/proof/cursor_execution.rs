@@ -3564,66 +3564,45 @@ fn apply_certified_statement_successor(
             .source_layout
             .automatic_exits(statement_index, abrupt)
     };
-    match &mut outcome {
-        StatementOutcome::Normal(state)
-        | StatementOutcome::LoopTestFalse(state)
-        | StatementOutcome::Break(state)
-        | StatementOutcome::Continue(state)
-        | StatementOutcome::Return { state, .. }
-        | StatementOutcome::Throw { state, .. }
-        | StatementOutcome::Jump { state, .. } => {
-            **state = execution
-                .core
-                .record_automatic_lifetime_end(state, ended)
-                .map_err(|error| {
-                    ClickError::new(format!(
-                        "{}{}",
-                        crate::surface::diagnostics::describe_runtime_error_over_locals(
-                            &error, state
-                        ),
-                        crate::surface::diagnostics::describe_execution_statement_site(),
-                    ))
-                    .with_kind(runtime_refusal_kind(&error))
-                    .with_proof_refusal(crate::surface::diagnostics::runtime_proof_refusal(&error))
-                })?;
-            if loop_index.is_none() {
-                execution.core.last_footprint =
-                    match (&statement_footprint, &execution.core.last_footprint) {
-                        (Some(statement), Some(cleanup)) => Some(
-                            crate::kernel::RegionFootprint::with_scope_cleanup(statement, cleanup),
-                        ),
-                        (Some(statement), None) => Some(statement.clone()),
-                        (_, cleanup) => cleanup.clone(),
-                    };
-            }
+    if let Some(state) = outcome.state_mut() {
+        *state = execution
+            .core
+            .record_automatic_lifetime_end(state, ended)
+            .map_err(|error| {
+                ClickError::new(format!(
+                    "{}{}",
+                    crate::surface::diagnostics::describe_runtime_error_over_locals(&error, state),
+                    crate::surface::diagnostics::describe_execution_statement_site(),
+                ))
+                .with_kind(runtime_refusal_kind(&error))
+                .with_proof_refusal(crate::surface::diagnostics::runtime_proof_refusal(&error))
+            })?;
+        if loop_index.is_none() {
+            execution.core.last_footprint =
+                match (&statement_footprint, &execution.core.last_footprint) {
+                    (Some(statement), Some(cleanup)) => Some(
+                        crate::kernel::RegionFootprint::with_scope_cleanup(statement, cleanup),
+                    ),
+                    (Some(statement), None) => Some(statement.clone()),
+                    (_, cleanup) => cleanup.clone(),
+                };
         }
-        _ => {}
     }
     execution
         .presentation
         .recorded_states
         .record_effect(execution.core.last_footprint.as_ref());
-    if let Some(statement_exit_state) = match &outcome {
-        StatementOutcome::Normal(state)
-        | StatementOutcome::LoopTestFalse(state)
-        | StatementOutcome::Break(state)
-        | StatementOutcome::Continue(state)
-        | StatementOutcome::Jump { state, .. }
-        | StatementOutcome::Return { state, .. }
-        | StatementOutcome::Throw { state, .. } => Some(state.clone()),
-        StatementOutcome::UndefinedBehavior(_) | StatementOutcome::RuntimeError(_) => None,
-        StatementOutcome::VerificationDiverges => None,
-    } {
+    if let Some(statement_exit_state) = outcome.state() {
         execution
             .presentation
             .recorded_states
-            .record_resolved_pthread_create_effect(&current_state, &statement_exit_state);
+            .record_resolved_pthread_create_effect(&current_state, statement_exit_state);
         record_statement_program_state(
             &mut execution.presentation.recorded_states,
             function_block,
             statement_index,
             ProgramPointKind::Exit,
-            *statement_exit_state,
+            statement_exit_state.clone(),
         );
         execution
             .presentation
@@ -3645,18 +3624,7 @@ fn apply_certified_statement_successor(
                 function_block,
                 loop_index,
                 ProgramPointKind::Exit,
-                match &outcome {
-                    StatementOutcome::Normal(state)
-                    | StatementOutcome::LoopTestFalse(state)
-                    | StatementOutcome::Break(state)
-                    | StatementOutcome::Continue(state)
-                    | StatementOutcome::Jump { state, .. }
-                    | StatementOutcome::Return { state, .. }
-                    | StatementOutcome::Throw { state, .. } => *state.clone(),
-                    StatementOutcome::UndefinedBehavior(_)
-                    | StatementOutcome::RuntimeError(_)
-                    | StatementOutcome::VerificationDiverges => unreachable!(),
-                },
+                statement_exit_state.clone(),
             );
         }
     }

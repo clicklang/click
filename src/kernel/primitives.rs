@@ -9647,6 +9647,20 @@ pub enum StatementOutcome {
 
 impl StatementOutcome {
     /// The state this outcome continues from, when it has one.
+    pub(crate) fn state(&self) -> Option<&ExecutionState> {
+        match self {
+            Self::Normal(state)
+            | Self::Break(state)
+            | Self::LoopTestFalse(state)
+            | Self::Continue(state)
+            | Self::Jump { state, .. }
+            | Self::Return { state, .. }
+            | Self::Throw { state, .. } => Some(state),
+            Self::VerificationDiverges | Self::UndefinedBehavior(_) | Self::RuntimeError(_) => None,
+        }
+    }
+
+    /// The state this outcome continues from, when it has one.
     pub(crate) fn state_mut(&mut self) -> Option<&mut ExecutionState> {
         match self {
             Self::Normal(state)

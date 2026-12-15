@@ -6263,18 +6263,10 @@ fn statement_call_havoc_views(theorem: &Theorem) -> Vec<crate::kernel::SharedMem
         Proposition::ProgramStatementVerifies { state, outcome, .. } => (state.memory(), outcome),
         _ => return Vec::new(),
     };
-    let after = match outcome {
-        StatementOutcome::Normal(state)
-        | StatementOutcome::LoopTestFalse(state)
-        | StatementOutcome::Break(state)
-        | StatementOutcome::Continue(state)
-        | StatementOutcome::Jump { state, .. }
-        | StatementOutcome::Return { state, .. }
-        | StatementOutcome::Throw { state, .. } => state.memory(),
-        StatementOutcome::VerificationDiverges
-        | StatementOutcome::UndefinedBehavior(_)
-        | StatementOutcome::RuntimeError(_) => return Vec::new(),
+    let Some(state) = outcome.state() else {
+        return Vec::new();
     };
+    let after = state.memory();
     let before = crate::kernel::intern_memory_ref(before);
     let mut current = crate::kernel::intern_memory_ref(after);
     let mut calls = Vec::new();
@@ -7884,16 +7876,7 @@ impl ExecutionProofCore {
             } => Some((state.as_ref(), statement.as_ref())),
             _ => None,
         };
-        let after = match &outcome {
-            StatementOutcome::Normal(state)
-            | StatementOutcome::Return { state, .. }
-            | StatementOutcome::LoopTestFalse(state)
-            | StatementOutcome::Break(state)
-            | StatementOutcome::Continue(state)
-            | StatementOutcome::Jump { state, .. }
-            | StatementOutcome::Throw { state, .. } => Some(state.as_ref()),
-            _ => None,
-        };
+        let after = outcome.state();
         self.last_footprint = before.zip(after).map(|((before, statement), after)| {
             crate::kernel::RegionFootprint::statement_transition(
                 format!("region({}).footprint", self.frontier.next_statement_index),

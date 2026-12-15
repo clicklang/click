@@ -17,6 +17,7 @@ use crate::kernel::program_point::ReadKey;
 use crate::kernel::{MachineBinaryOp, MachineIntegerType, ProgramPoint};
 use crate::kernel::{OffsetTree, OffsetView};
 use crate::persistent::{PersistentMap, PersistentSet};
+use std::borrow::Cow;
 use std::sync::Arc;
 
 mod class_links;
@@ -3097,13 +3098,7 @@ impl TermClasses {
             }
             if let Some(value) = self.bounds_values.get(&moved).cloned() {
                 self.bounds_values.remove(&moved);
-                let witness = self
-                    .bounds_values
-                    .get(&kept)
-                    .map_or(value.clone(), |previous| {
-                        crate::kernel::pointer_provenance::prefer_pointer(previous, &value)
-                    });
-                self.bounds_values.insert(kept, witness);
+                Self::retain_pointer(&mut self.bounds_values, kept, Cow::Owned(value));
             }
             self.merge_affine_applications(moved, kept);
             let weight = self.weight(kept) + self.weight(moved);
