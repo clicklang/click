@@ -107,10 +107,8 @@ impl PureFactContext {
         operation: OverflowOperation,
         operands: [MachineOperandView<'_>; 2],
     ) -> Option<bool> {
-        use crate::kernel::machine_integer::{Operation, representation};
-        if let Some(operation) = Operation::from_overflow(operation)
-            && representation::has_overflow_test(format)
-        {
+        use crate::kernel::machine_integer::Operation;
+        if let Some(operation) = Operation::from_overflow(operation) {
             return self.decide_ring_overflow(format, operation, operands);
         }
         match (format, operation) {

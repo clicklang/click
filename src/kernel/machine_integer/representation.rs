@@ -248,12 +248,6 @@ pub(crate) fn comparison_readings(
     }
 }
 
-/// Whether `ty` has an overflow test for `+`, `-` and `*`
-/// at its written width. All machine integer formats have an overflow test.
-pub(crate) fn has_overflow_test(_ty: MachineIntegerType) -> bool {
-    true
-}
-
 /// Whether C arithmetic at `ty` can overflow its own range, so that its
 /// overflow is undefined behavior a definedness fact is filed for: the
 /// signed formats C computes at, `int32` and `int64`. Narrow operands are
@@ -271,7 +265,7 @@ pub(crate) fn overflow_operation(
 ) -> Option<(MachineIntegerType, Operation, [MachineOperandView<'_>; 2])> {
     let (format, op, operands) = condition.overflow()?;
     let operation = Operation::from_overflow(op)?;
-    has_overflow_test(format).then_some((format, operation, operands))
+    Some((format, operation, operands))
 }
 
 /// A truncating quotient, floor right shift or remainder.

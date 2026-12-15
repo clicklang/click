@@ -12423,11 +12423,8 @@ fn aliased_overflow_operands(
     operation: OverflowOperation,
     [a, b]: [MachineOperandView<'_>; 2],
 ) -> Option<bool> {
-    use super::machine_integer::{Operation, representation};
+    use super::machine_integer::Operation;
     let operation = Operation::from_overflow(operation)?;
-    if !representation::has_overflow_test(ty) {
-        return None;
-    }
     let (left, right) = (a.variable()?, b.variable()?);
     if left == right
         || !crate::kernel::eval::is_load_variable(left)

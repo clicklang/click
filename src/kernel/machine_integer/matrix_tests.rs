@@ -29,8 +29,6 @@ const COMPARISON_GAPS: &[Ty] = &[];
 const INTEGER_SPELLED_COMPARISONS: &[Ty] = &[Ty::Int128, Ty::UInt128];
 /// No 128-bit operator exists (Stage 3 adds `Binary`).
 const OPERATION_GAPS: &[Ty] = &[Ty::Int128, Ty::UInt128];
-/// Every format has an overflow test (`Overflows`, Stage 2).
-const DEFINEDNESS_GAPS: &[Ty] = &[];
 /// A narrow quotient is computed on promoted `int` words and so is never a
 /// narrow observation; there are no 128-bit operators (Stage 3).
 const DIVISION_GAPS: &[Ty] = &[
@@ -453,11 +451,6 @@ fn folded_overflow(
 fn definedness_is_the_range_of_the_exact_result_at_every_format() {
     for ty in FORMATS {
         let (a, b) = (value(ty, 172_031), value(ty, 172_032));
-        assert_eq!(
-            representation::has_overflow_test(ty),
-            !in_gaps(DEFINEDNESS_GAPS, ty),
-            "{ty:?}"
-        );
         // Definedness facts are filed only where C's overflow is undefined
         // behavior; an unsigned overflow is a wrap, and its test is
         // kernel-internal (`design/machine-integers.md`, "Decisions").
@@ -467,19 +460,11 @@ fn definedness_is_the_range_of_the_exact_result_at_every_format() {
             "{ty:?}"
         );
         for operation in Operation::ALL {
-            let condition = representation::has_overflow_test(ty).then(|| {
-                StoredConditionTerm::written_overflow(
-                    ty,
-                    operation.overflow_kind(),
-                    [&a, &b].map(View::Shared),
-                )
-            });
-            if in_gaps(DEFINEDNESS_GAPS, ty) {
-                assert_eq!(condition, None, "{ty:?} {operation:?} has no overflow test");
-                continue;
-            }
-            let condition =
-                condition.unwrap_or_else(|| panic!("{ty:?} {operation:?} has an overflow test"));
+            let condition = StoredConditionTerm::written_overflow(
+                ty,
+                operation.overflow_kind(),
+                [&a, &b].map(View::Shared),
+            );
             assert!(
                 representation::overflow_operation(condition.producer_view())
                     .is_some_and(|(found, op, _)| found == ty && op == operation),
