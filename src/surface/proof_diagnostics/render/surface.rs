@@ -4009,8 +4009,16 @@ impl Printer<'_> {
         let (start, end) = match &index {
             IntegerRangeFoldIndex::Int32 { start, end }
             | IntegerRangeFoldIndex::UInt64 { start, end } => (
-                self.bitvector(start.value(), None, depth)?,
-                self.bitvector(end.value(), None, depth)?,
+                self.bitvector_operand(
+                    MachineOperandView::Shared(&start.machine_operand().producer_root()),
+                    None,
+                    depth,
+                )?,
+                self.bitvector_operand(
+                    MachineOperandView::Shared(&end.machine_operand().producer_root()),
+                    None,
+                    depth,
+                )?,
             ),
             IntegerRangeFoldIndex::Integer { start, end } => {
                 (self.integer(start, depth)?, self.integer(end, depth)?)

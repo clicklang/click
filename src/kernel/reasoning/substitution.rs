@@ -9926,9 +9926,11 @@ mod integer_match_substitution_scope_tests {
             assert_eq!(KernelMatch::scalar_output_count(), arm_outputs);
         };
         check_walk(&typed, collect_shared_bound_variables);
+        let setup_exports = KernelTermExport::machine_export_count();
+        let setup_arm_outputs = KernelMatch::scalar_output_count();
         let boxed = t::written_word_call(format, "boxed_word", [matched.clone()]);
         let declared = crate::kernel::DeclaredResultType::int32();
-        for word in [matched, boxed] {
+        for word in [matched, boxed.clone()] {
             let arguments = vec![
                 PureFunctionArgument::Value(t::int32_value(word)),
                 PureFunctionArgument::Integer(IntegerTerm::constant_i64(13).into()),
@@ -9959,6 +9961,9 @@ mod integer_match_substitution_scope_tests {
             assert!(!application.has_native_call_output());
             assert!(!application.has_written_scalar_argument_output(0));
         }
+        assert!(!boxed.node().written_call_has_native_output());
+        assert_eq!(KernelTermExport::machine_export_count(), setup_exports);
+        assert_eq!(KernelMatch::scalar_output_count(), setup_arm_outputs);
     }
 
     fn symbolic_match(body: IntegerTerm, binding: Variable) -> IntegerTerm {

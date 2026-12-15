@@ -1059,8 +1059,7 @@ impl fmt::Debug for SharedIntegerRangeEndpoint {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_tuple("SharedIntegerRangeEndpoint")
-            .field(&self.id())
-            .field(self.value())
+            .field(self.machine_operand())
             .finish()
     }
 }
@@ -1106,7 +1105,7 @@ impl SharedIntegerRangeEndpoint {
             .map(|node| Self { node })
     }
 
-    pub(crate) fn machine_operand(&self) -> &SharedMachineIntegerTerm {
+    pub fn machine_operand(&self) -> &SharedMachineIntegerTerm {
         &self.node
     }
 
@@ -1120,7 +1119,10 @@ impl SharedIntegerRangeEndpoint {
     pub(crate) fn fingerprint(&self) -> u64 {
         self.node.fingerprint()
     }
-    pub fn value(&self) -> &OldMachineTerm {
+    // TODO(M5-delete): the opaque endpoint import test in kernel_term::folds checks
+    // that compatibility output is borrowed from this same observation.
+    #[cfg(test)]
+    pub(crate) fn value(&self) -> &OldMachineTerm {
         self.node.value()
     }
 }
@@ -1711,14 +1713,46 @@ impl SharedMachineIntegerTerm {
             return None;
         }
         let (name, slots) = root.node().written_word_slots()?;
-        // The arithmetic importer requires an argument format. Selected reads
-        // and nested word calls in these slots lack one.
-        if !slots.iter().any(|slot| {
-            matches!(slot, WrittenWordSlot::Read(..))
-                || (word32 && matches!(slot, WrittenWordSlot::Call(_)))
-        }) || crate::kernel::primitives::float_conversion::numeric_float_conversion_types(name)
-            .is_some()
+        use crate::kernel::WrittenCompoundPart as Part;
+
+        if !matches!(root.node(), KernelTermNode::WrittenMachine(_))
+            || crate::kernel::primitives::float_conversion::numeric_float_conversion_types(name)
+                .is_some()
         {
+            return None;
+        }
+        // The arithmetic importer requires a format on every written argument.
+        // Matches, folds and choices have no such format. Their scalar keys
+        // already retain the branches and binders, even when the call cannot
+        // supply an exact key for a narrow producer.
+        let mut read_or_call = false;
+        for slot in slots {
+            crate::instrumentation::record_deterministic_work(1);
+            match slot {
+                WrittenWordSlot::Produced(value)
+                    if matches!(
+                        value.operand_root().node(),
+                        KernelTermNode::Match(_)
+                            | KernelTermNode::Fold(_)
+                            | KernelTermNode::If { .. }
+                    ) =>
+                {
+                    return Some(Self::word_call_identity(ty, root));
+                }
+                WrittenWordSlot::Compound(word)
+                    if matches!(
+                        word.parts().first(),
+                        Some(Part::Match(..) | Part::Fold(..) | Part::Choice(_))
+                    ) =>
+                {
+                    return Some(Self::word_call_identity(ty, root));
+                }
+                WrittenWordSlot::Read(..) => read_or_call = true,
+                WrittenWordSlot::Call(_) if word32 => read_or_call = true,
+                _ => {}
+            }
+        }
+        if !read_or_call {
             return None;
         }
         root.node().exact_written_call_key()?;
@@ -3583,26 +3617,20 @@ impl IntegerTerm {
             return Err(crate::kernel::reasoning::IntegerPureSubstitutionError::UnsupportedCarrier);
         }
         let (start, end) = match index {
-            IntegerRangeFoldIndex::Int32 { start, end } => (
-                match start.value() {
-                    literal_word if let Some(value) = &literal_word.written_word32_bits() => {
-                        Some(i64::from(constant_u32(*value) as i32))
-                    }
-                    _ => None,
-                },
-                match end.value() {
-                    literal_word if let Some(value) = &literal_word.written_word32_bits() => {
-                        Some(i64::from(constant_u32(*value) as i32))
-                    }
-                    _ => None,
-                },
-            ),
+            IntegerRangeFoldIndex::Int32 { start, end } => {
+                let literal = |endpoint: &SharedIntegerRangeEndpoint| {
+                    let root = endpoint.machine_operand().written_root()?;
+                    MachineOperandView::Shared(root)
+                        .written_word32()
+                        .map(|bits| i64::from(bits as i32))
+                };
+                (literal(start), literal(end))
+            }
             IntegerRangeFoldIndex::UInt64 { start, end } => {
                 let constant = |endpoint: &SharedIntegerRangeEndpoint| {
-                    endpoint
-                        .value()
-                        .uint64_as_const()
-                        .and_then(|value| i64::try_from(value).ok())
+                    let root = endpoint.machine_operand().written_root()?;
+                    i64::try_from(MachineOperandView::Shared(root).written_unsigned64_constant()?)
+                        .ok()
                 };
                 (constant(start), constant(end))
             }
@@ -4969,6 +4997,55 @@ mod tests {
     }
 
     #[test]
+    fn machine_fold_bounds_use_signed_literals_and_checked_wide_constants_without_export() {
+        use crate::kernel::test_terms as t;
+        use MachineIntegerType::UInt64;
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let wide = |root| {
+            let word = SharedMachineIntegerTerm::from_shared(UInt64, root).unwrap();
+            SharedIntegerRangeEndpoint::from_shared(KernelTerm::machine_observation_leaf(
+                UInt64, word,
+            ))
+            .unwrap()
+        };
+        let single = IntegerRangeFoldIndex::Int32 {
+            start: t::int32_fold_endpoint(u32::MAX),
+            end: t::int32_fold_endpoint(0),
+        };
+        let empty = IntegerRangeFoldIndex::UInt64 {
+            start: wide(t::binary(
+                UInt64,
+                MachineBinaryOp::Add,
+                t::uint64_literal(1),
+                t::uint64_literal(2),
+            )),
+            end: wide(t::uint64_literal(3)),
+        };
+        let oversized = IntegerRangeFoldIndex::UInt64 {
+            start: wide(t::uint64_literal(u64::MAX)),
+            end: wide(t::uint64_literal(0)),
+        };
+        let initial = IntegerTerm::constant_i64(4);
+        let body = IntegerTerm::constant_i64(7);
+        let exports = KernelTermExport::machine_export_count();
+        let reduce = |index| {
+            IntegerTerm::range_fold_empty_or_step(
+                index,
+                &initial,
+                Variable(30_007),
+                Variable(30_008),
+                &body,
+            )
+            .unwrap()
+        };
+        assert_eq!(reduce(&single), Some(body.clone()));
+        assert_eq!(reduce(&empty), Some(initial.clone()));
+        assert_eq!(reduce(&oversized), None);
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
     fn range_fold_rejects_duplicate_integer_binders_for_checked_steps() {
         let binder = Variable(30_010);
         let index = IntegerRangeFoldIndex::Integer {
@@ -5200,21 +5277,21 @@ mod tests {
 
     #[test]
     fn range_fold_append_theorem_evaluates_both_sides_for_both_carriers() {
-        fn eval_bits(term: &OldMachineTerm, bits: &BTreeMap<Variable, i64>) -> i64 {
-            match term {
-                literal_word if let Some(value) = &literal_word.written_word32_bits() => {
-                    constant_u32(*value) as i32 as i64
-                }
-                OldMachineTerm::RetainedVariable(variable) => {
-                    let variable = variable.variable();
-                    bits[variable]
-                }
-                binary_term!(Int32, Add, left, right) => {
-                    eval_bits(left, bits) + eval_bits(right, bits)
-                }
-                _ => panic!("test evaluator only needs signed constants, variables, and add"),
+        fn eval_bits(term: MachineOperandView<'_>, bits: &BTreeMap<Variable, i64>) -> i64 {
+            if let Some(word) = term.written_word32() {
+                return i64::from(word as i32);
             }
+            if let Some(variable) = term.variable() {
+                return bits[variable];
+            }
+            let Some((MachineIntegerType::Int32, MachineBinaryOp::Add, [left, right])) =
+                term.binary()
+            else {
+                panic!("test evaluator only needs signed constants, variables, and add")
+            };
+            eval_bits(left, bits) + eval_bits(right, bits)
         }
+
         fn eval_integer(
             term: &IntegerTerm,
             integers: &mut BTreeMap<Variable, BigInt>,
@@ -5223,7 +5300,9 @@ mod tests {
             match term {
                 IntegerTerm::Constant(value) => value.clone(),
                 IntegerTerm::Variable(variable) => integers[variable].clone(),
-                IntegerTerm::Machine(machine) => BigInt::from(eval_bits(machine.value(), bits)),
+                IntegerTerm::Machine(machine) => {
+                    BigInt::from(eval_bits(machine.operand_view(), bits))
+                }
                 IntegerTerm::Add(left, right) => {
                     eval_integer(left, integers, bits) + eval_integer(right, integers, bits)
                 }
@@ -5258,8 +5337,8 @@ mod tests {
                 } => {
                     let (start, end) = match index {
                         IntegerRangeFoldIndex::Int32 { start, end } => (
-                            BigInt::from(eval_bits(start.value(), bits)),
-                            BigInt::from(eval_bits(end.value(), bits)),
+                            BigInt::from(eval_bits(start.machine_operand().operand_view(), bits)),
+                            BigInt::from(eval_bits(end.machine_operand().operand_view(), bits)),
                         ),
                         IntegerRangeFoldIndex::UInt64 { .. } => {
                             unreachable!("the range-fold law test evaluator has no uint64 model")

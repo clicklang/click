@@ -15,8 +15,8 @@
 
 use super::{Operation, Relation};
 use crate::kernel::MachineBinaryOp;
+use crate::kernel::MachineIntegerType;
 use crate::kernel::{BooleanOperandView, CompareRelation, MachineOperandView};
-use crate::kernel::{MachineIntegerType, OldMachineTerm};
 
 /// The word a format's values ride in, which decides its nodes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -72,80 +72,40 @@ pub(super) fn operator_format(ty: MachineIntegerType) -> Option<MachineIntegerTy
     }
 }
 
-/// The machine operation `left op right` at `ty`, as the node the term
-/// arena spells it with, unsimplified. `None` where `ty` has no such node.
-pub(crate) fn operation_word(
-    ty: MachineIntegerType,
-    operation: Operation,
-    left: Box<OldMachineTerm>,
-    right: Box<OldMachineTerm>,
-) -> Option<OldMachineTerm> {
-    let format = operator_format(ty)?;
-    let (left, right) = if word(ty) == Word::Bits32 {
-        (
-            Box::new(OldMachineTerm::operand32(format, *left)),
-            Box::new(OldMachineTerm::operand32(format, *right)),
-        )
-    } else {
-        (left, right)
-    };
-    Some(OldMachineTerm::written_binary(
-        format,
-        machine_binary_op_of(operation),
-        *(left),
-        *(right),
-    ))
-}
-
-/// Construct an observation while retaining arithmetic operands already stored
-/// in the shared arena. A native operand beside a shared one becomes an exact
-/// retained leaf; neither conversion rules nor the operation's spelling change.
+/// Build the unsimplified operation over its two selected producers. The
+/// 32-bit operators have signed syntax even for unsigned observations.
 pub(crate) fn operation_observation(
     ty: MachineIntegerType,
     operation: Operation,
     left: &crate::kernel::SharedMachineIntegerTerm,
     right: &crate::kernel::SharedMachineIntegerTerm,
 ) -> Option<crate::kernel::IntegerTerm> {
-    use crate::kernel::{IntegerTerm, KernelTerm, KernelTermImport, SharedMachineIntegerTerm};
+    use crate::kernel::{IntegerTerm, KernelTerm, KernelTermNode, SharedMachineIntegerTerm};
     let format = operator_format(ty)?;
-    if left.shared_operand().is_some() || right.shared_operand().is_some() {
-        let operand = |value: &SharedMachineIntegerTerm| {
-            let term = value.shared_operand().cloned().unwrap_or_else(|| {
-                // This branch receives an explicitly native operand. Retain
-                // opaque composites whole so their observation identity survives.
-                KernelTerm::retained_native_machine_operand(format, value.value())
-            });
-            // operation_word uses the legacy word spelling for 32-bit literal
-            // operands. Only the root literal needs adapting; no child is read.
-            if word(ty) == Word::Bits32
-                && let crate::kernel::KernelTermNode::MachineLiteral(literal) = term.node()
-            {
-                let literal = OldMachineTerm::operand32(format, literal.old_term());
-                return KernelTermImport::default()
-                    .machine_arithmetic(format, &literal)
-                    .expect("literal arithmetic operand");
-            }
-            term.with_machine_observation_type(format)
-        };
-        let root = KernelTerm::machine_binary_shared(
-            format,
-            machine_binary_op_of(operation),
-            [operand(left), operand(right)],
-        )
-        .with_machine_observation_type(ty);
-        return Some(IntegerTerm::Machine(SharedMachineIntegerTerm::from_shared(
-            ty, root,
-        )?));
-    }
-    IntegerTerm::from_machine(
+    let operand = |value: &SharedMachineIntegerTerm| {
+        let term = value.producer_root();
+        if format == MachineIntegerType::Int32
+            && let KernelTermNode::MachineLiteral(literal) = term.node()
+            && let (MachineIntegerType::UInt32, bits) = literal.written_bits()
+        {
+            use super::format_audit::{self, WordIdentity};
+            format_audit::record(
+                WordIdentity::UInt32ConstantPeeled,
+                std::panic::Location::caller(),
+            );
+            return KernelTerm::int32_literal(bits as u32);
+        }
+        term.with_machine_observation_type(format)
+    };
+    let root = KernelTerm::machine_binary_shared_as(
         ty,
-        crate::kernel::MachineOperandView::Old(&operation_word(
-            ty,
-            operation,
-            Box::new(left.value().clone()),
-            Box::new(right.value().clone()),
-        )?),
-    )
+        format,
+        machine_binary_op_of(operation),
+        [operand(left), operand(right)],
+    );
+    Some(IntegerTerm::Machine(SharedMachineIntegerTerm::from_shared(
+        ty, root,
+    )?))
 }
 
 /// The operation and ordered operands of a machine addition, subtraction
@@ -408,10 +368,22 @@ mod mixed_observation_tests {
         }
     }
 
+    fn assert_opaque(child: MachineOperandView<'_>) {
+        let (name, arguments) = child.word_call().expect("opaque word call");
+        assert_eq!(name, "mixed_observation_opaque");
+        assert_eq!(arguments.len(), 1);
+        assert_eq!(
+            arguments.get(0).unwrap().variable(),
+            Some(&Variable(1007001))
+        );
+    }
+
     #[test]
     fn mixed_operations_preserve_native_formats_and_operand_order_without_export() {
-        let _session = VerificationSession::enter();
+        use crate::kernel::test_terms as t;
+        use MachineBinaryOp as Op;
         use MachineIntegerType as T;
+        let _session = VerificationSession::enter();
         for ty in [
             T::Int8,
             T::UInt8,
@@ -422,46 +394,51 @@ mod mixed_observation_tests {
             T::Int64,
             T::UInt64,
         ] {
-            let native = opaque();
-            let legacy = SharedMachineIntegerTerm::intern(ty, native.clone());
-            assert!(legacy.shared_operand().is_none());
-            for source in [
-                OldMachineTerm::literal_word(ty, 3),
-                OldMachineTerm::written_binary(
-                    ty,
-                    MachineBinaryOp::Add,
-                    OldMachineTerm::var(Variable(1007003)),
-                    OldMachineTerm::var(Variable(1007004)),
-                ),
-            ] {
-                let shared = SharedMachineIntegerTerm::from_shared(
-                    ty,
-                    KernelTermImport::default()
-                        .machine_arithmetic(ty, &source)
-                        .unwrap(),
-                )
-                .unwrap();
+            let format = if ty == T::UInt32 { T::Int32 } else { ty };
+            let opaque = SharedMachineIntegerTerm::intern(ty, opaque());
+            assert!(opaque.shared_operand().is_none());
+            let sum = t::binary(
+                ty,
+                Op::Add,
+                t::machine_variable(ty, Variable(1007003)),
+                t::machine_variable(ty, Variable(1007004)),
+            );
+            for (literal, source) in [(true, t::machine_literal(ty, 3)), (false, sum)] {
+                let shared = SharedMachineIntegerTerm::from_shared(ty, source).unwrap();
                 for reverse in [false, true] {
-                    let (left, right, a, b) = if reverse {
-                        (&legacy, &shared, &native, &source)
+                    let (left, right) = if reverse {
+                        (&opaque, &shared)
                     } else {
-                        (&shared, &legacy, &source, &native)
+                        (&shared, &opaque)
                     };
-                    for op in Operation::ALL {
-                        let expected =
-                            operation_word(ty, op, a.clone().into(), b.clone().into()).unwrap();
+                    for (operation, op) in [
+                        (Operation::Add, Op::Add),
+                        (Operation::Subtract, Op::Subtract),
+                        (Operation::Multiply, Op::Multiply),
+                    ] {
                         let exports = KernelTermExport::machine_export_count();
-                        let result = operation_observation(ty, op, left, right).unwrap();
-                        assert_eq!(KernelTermExport::machine_export_count(), exports);
-                        let IntegerTerm::Machine(result) = result else {
-                            panic!("observation")
+                        let Some(IntegerTerm::Machine(result)) =
+                            operation_observation(ty, operation, left, right)
+                        else {
+                            panic!("machine observation")
                         };
+                        assert_eq!(result.ty(), ty);
+                        let (actual, operator, children) = result.operand_view().binary().unwrap();
+                        assert_eq!((actual, operator), (format, op));
+                        let index = usize::from(reverse);
+                        assert_opaque(children[1 - index]);
+                        let child = children[index];
+                        if literal {
+                            assert_eq!(child.written_literal_bits(), Some((format, 3)));
+                        } else {
+                            let (written, add, [a, b]) = child.binary().unwrap();
+                            assert_eq!((written, add), (ty, Op::Add));
+                            assert_eq!(a.variable(), Some(&Variable(1007003)));
+                            assert_eq!(b.variable(), Some(&Variable(1007004)));
+                        }
                         assert!(result.shared_operand().is_some());
-                        assert_eq!(
-                            result.value(),
-                            &expected,
-                            "{ty:?}, {op:?}, reverse={reverse}"
-                        );
+                        assert!(!result.has_boxed_operand());
+                        assert_eq!(KernelTermExport::machine_export_count(), exports);
                     }
                 }
             }
@@ -480,6 +457,31 @@ mod mixed_observation_tests {
             }
             assert_eq!(KernelTermExport::machine_export_count(), exports);
         }
+    }
+
+    #[test]
+    fn two_opaque_operands_keep_the_unsigned_observation_and_signed_operator() {
+        let _session = VerificationSession::enter();
+        let ty = MachineIntegerType::UInt32;
+        let operand = SharedMachineIntegerTerm::intern(ty, opaque());
+        assert!(operand.shared_operand().is_none());
+        let exports = KernelTermExport::machine_export_count();
+        let Some(IntegerTerm::Machine(result)) =
+            operation_observation(ty, Operation::Subtract, &operand, &operand)
+        else {
+            panic!("a retained subtraction")
+        };
+        assert_eq!(result.ty(), ty);
+        let (format, op, children) = result.operand_view().binary().unwrap();
+        assert_eq!(
+            (format, op),
+            (MachineIntegerType::Int32, MachineBinaryOp::Subtract)
+        );
+        for child in children {
+            assert_opaque(child);
+        }
+        assert!(!result.has_boxed_operand());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]
@@ -502,12 +504,17 @@ mod mixed_observation_tests {
                 IntegerTerm::Machine(legacy),
             );
             let exports = KernelTermExport::machine_export_count();
+            use super::super::identity;
+            let exact_root = exact.clone().into();
             let (observed, bounds) =
-                super::super::identity::machine_operation_of_integer_value(&exact, ty).unwrap();
+                identity::machine_operation_of_integer_value_shared(&exact_root, ty).unwrap();
             assert_eq!(bounds.len(), 2);
-            let (format, reading) = super::super::identity::mathematical(&observed).unwrap();
+            let (format, reading) = identity::mathematical_shared(&observed).unwrap();
             assert_eq!(format, ty);
-            assert!(super::super::identity::same_exact_value(&reading, &exact));
+            assert!(identity::same_exact_value_shared(
+                &reading.into(),
+                &exact_root
+            ));
             assert_eq!(KernelTermExport::machine_export_count(), exports);
             let goal = Proposition::condition_is(
                 crate::kernel::IntegerComparisonOperator::LessThan
