@@ -735,15 +735,12 @@ pub(in crate::kernel) fn plan_iterated_guard_store(
                 iterated.owner()
             )
         };
-        // TODO(M5-delete): `Address::element_index_from_base_with_width`
-        // still returns a written word; its 75 callers move with the
-        // address lane.
         let Some(index) = pointer
-            .element_index_from_base_with_width(
+            .shared_element_index_from_base_with_width(
                 iterated.guard().base(),
                 iterated.guard().cell_width,
             )
-            .map(|index| StoredMachineTerm::from_written_word(MachineIntegerType::Int32, index))
+            .and_then(|index| StoredMachineTerm::from_root(index.producer_root().into_owned()))
         else {
             return Err(refusal(
                 "the stored address is not a guard cell Click can index",

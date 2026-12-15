@@ -13439,7 +13439,7 @@ fn constant_spans_contain(available: (i64, i64), delta: i64, required: (i64, i64
 /// The delta from `available`'s base to `required`'s, as an exact number of
 /// elements.
 ///
-/// `Address::element_index_from_base_with_width` answers with one modular
+/// `Address::shared_element_index_from_base_with_width` answers with one modular
 /// term, which names the delta only modulo `2^32`; a containment conclusion
 /// reads the delta as a number, so it takes
 /// [`Address::exact_element_delta_from_base`] instead. That keeps the constant
