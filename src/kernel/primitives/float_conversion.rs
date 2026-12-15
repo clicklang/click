@@ -401,6 +401,7 @@ fn folded_numeric_conversion(
     }
 }
 
+// TODO(M5-delete): kernel/api.rs and term_operations.rs rebuild native calls.
 impl OldMachineTerm {
     /// Rebuild an existing native application. Only recognized numeric float
     /// conversions with literal operands simplify; ordinary calls keep identity.
@@ -475,38 +476,37 @@ mod tests {
     }
 
     #[test]
-    fn conversion_rebuild_preserves_unknown_calls_and_undefined_constants() {
-        for (name, arguments) in [
-            ("ordinary_call", vec![OldMachineTerm::constant(1)]),
-            ("c_int128_to_float32", vec![OldMachineTerm::constant(1)]),
-            ("c_bool_to_float32", vec![OldMachineTerm::constant(1)]),
-            ("c_int32_to_float32", vec![]),
-            (
-                "c_int32_to_float32",
-                vec![OldMachineTerm::constant(1), OldMachineTerm::constant(2)],
-            ),
-            (
-                "c_float32_to_int32",
-                vec![OldMachineTerm::constant(0x7fc00001)],
-            ),
-            (
-                "c_float64_to_uint64",
-                vec![OldMachineTerm::uint64_constant(0xbff0000000000000)],
-            ),
-            (
-                "c_float64_to_int64",
-                vec![OldMachineTerm::uint64_constant(0x7ff0000000000000)],
-            ),
+    fn undefined_conversions_preserve_the_source_bits_and_destination() {
+        use ProgramType::*;
+        let _session = crate::kernel::VerificationSession::enter();
+        let exports = KernelTermExport::machine_export_count();
+        for (format, bits, target) in [
+            (KernelFloatType::Float32, 0x7fc00001, Int32),
+            (KernelFloatType::Float64, 0xbff0000000000000, UInt64),
+            (KernelFloatType::Float64, 0x7ff0000000000000, Int64),
         ] {
-            let expected = OldMachineTerm::PureFunctionApplication {
-                name: name.into(),
-                arguments: arguments.clone(),
+            let operand = format.literal_from_bits(bits);
+            let result = KernelTerm::numeric_conversion_folded(
+                format.program_type(),
+                target,
+                operand.clone(),
+            )
+            .unwrap();
+            let KernelTermNode::FloatConvert {
+                source,
+                destination,
+                operand: input,
+            } = result.node()
+            else {
+                panic!("undefined conversion must remain symbolic")
             };
             assert_eq!(
-                OldMachineTerm::rebuild_pure_application(name.into(), arguments),
-                expected
+                (*source, *destination, input),
+                (format.program_type(), target, &operand)
             );
+            assert!(!operand.has_cached_machine_leaf());
         }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]

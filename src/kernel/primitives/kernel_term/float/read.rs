@@ -103,15 +103,29 @@ mod tests {
                 assert_eq!(KernelTermImport::default().float(format, &source), root);
             }
         }
-        // A malformed native carrier is preserved at its existing boundary,
-        // rather than silently changing the written load kind during import.
-        let mismatch = OldMachineTerm::read_named(
-            ProgramPoint::at(&second),
-            Box::new(pointer),
+        // The supplied read keeps its integer load kind at a float position.
+        let point = ProgramPoint::at(&second).for_exact_read();
+        let read = crate::kernel::WrittenMachineRead::named(
+            point.clone(),
+            Box::new(pointer.clone()),
             LoadKind::Int32,
         );
-        let root = KernelTermImport::default().float(KernelFloatType::Float32, &mismatch);
+        let root = WrittenWordSlot::Read(read, Default::default())
+            .into_numeric_operand(ProgramType::Float32);
         assert!(matches!(root.node(), KernelTermNode::ImportedScalar(_)));
-        assert_eq!(KernelTermExport::float_machine(&root).unwrap(), mismatch);
+        assert!(root.float_read_parts().is_none());
+        let slot = root.node().written_word_slot().unwrap();
+        let WrittenWordSlot::Read(original, _) = slot else {
+            panic!("integer read")
+        };
+        assert_eq!(
+            original.written_read_parts(),
+            (&point, &pointer, LoadKind::Int32)
+        );
+        let output = KernelTermExport::float_machine(&root).unwrap();
+        assert_eq!(
+            MachineOperandView::from(&output).written_read_parts(),
+            Some((&point, &pointer, LoadKind::Int32))
+        );
     }
 }
