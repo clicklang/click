@@ -7,6 +7,15 @@ use crate::kernel::{
     MachineOperandView, ProgramValue, RetainedInt32, RetainedInt64, RetainedUInt32, RetainedUInt64,
 };
 
+/// An integer literal whose bit pattern fits the declared format.
+pub(crate) fn machine_literal_value(format: MachineIntegerType, bits: u128) -> ProgramValue {
+    let literal = crate::kernel::MachineIntegerConstant::from_bits(format.format(), bits)
+        .expect("literal fits its declared format");
+    format
+        .constant_value(literal)
+        .expect("matching literal format")
+}
+
 /// A literal in a C Boolean byte, keeping the spelling even for a
 /// noncanonical value or a different integer format.
 pub(crate) fn bool_literal_value(format: MachineIntegerType, bits: u128) -> ProgramValue {

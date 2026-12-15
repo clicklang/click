@@ -4276,15 +4276,11 @@ mod tests {
             let bits = format.format().mask();
             for (value, expected) in [
                 (
-                    format
-                        .value_from_term(OldMachineTerm::literal_word(format, bits))
-                        .expect("written test value"),
+                    crate::kernel::test_terms::machine_literal_value(format, bits),
                     WrittenMachineLeaf::Literal(format, bits),
                 ),
                 (
-                    format
-                        .value_from_term(OldMachineTerm::var(variable))
-                        .expect("written test value"),
+                    format.symbolic_value(variable),
                     WrittenMachineLeaf::Variable(variable),
                 ),
             ] {
@@ -4439,9 +4435,7 @@ mod tests {
         use MachineIntegerType::*;
         let _session = crate::kernel::VerificationSession::enter();
         for format in [Int8, UInt16, Int32, UInt32, Int64, UInt64] {
-            let value = format
-                .value_from_term(OldMachineTerm::var(Variable(991109)))
-                .expect("written test value");
+            let value = format.symbolic_value(Variable(991109));
             let expression =
                 ProgramExpression::BitwiseNot(Box::new(ProgramExpression::value(value.clone())));
             let expected = apply_program_bitwise_not(value, ExecutionFacts::new(), vec![]);
@@ -4791,11 +4785,7 @@ mod tests {
                             if *destination == format)
                 )));
 
-                let [left, right] = variables.map(|variable| {
-                    format
-                        .value_from_term(OldMachineTerm::var(variable))
-                        .unwrap()
-                });
+                let [left, right] = variables.map(|variable| format.symbolic_value(variable));
                 let native = if remainder {
                     super::super::operators::apply_program_remainder
                 } else {
@@ -5139,15 +5129,8 @@ mod tests {
             (T::Int64, T::UInt64, T::UInt64),
             (T::Int32, T::UInt32, T::UInt32),
         ] {
-            let a = ProgramExpression::value(
-                left.value_from_term(OldMachineTerm::var(Variable(998380)))
-                    .expect("written test value"),
-            );
-            let b = ProgramExpression::value(
-                right
-                    .value_from_term(OldMachineTerm::var(Variable(998381)))
-                    .expect("written test value"),
-            );
+            let a = ProgramExpression::value(left.symbolic_value(Variable(998380)));
+            let b = ProgramExpression::value(right.symbolic_value(Variable(998381)));
             for build in [
                 ProgramExpression::Add,
                 ProgramExpression::Subtract,
@@ -5250,13 +5233,7 @@ mod tests {
                     ExecutionValue::Shared(KernelTerm::machine_word(format, bits)).into(),
                 )
             };
-            let variable = |id| {
-                ProgramExpression::value(
-                    format
-                        .value_from_term(OldMachineTerm::var(Variable(id)))
-                        .expect("written test value"),
-                )
-            };
+            let variable = |id| ProgramExpression::value(format.symbolic_value(Variable(id)));
             let bits = format.format().bits();
             for (left, right) in [
                 (word(1 << (bits - 1)), word((1 << bits) - 1)),
@@ -5295,11 +5272,7 @@ mod tests {
     fn c_shift_paths_check_the_full_count_before_forming_the_retained_word() {
         use MachineIntegerType as T;
         let _session = crate::kernel::VerificationSession::enter();
-        let variable = |format: MachineIntegerType, id| {
-            format
-                .value_from_term(OldMachineTerm::var(Variable(id)))
-                .expect("written test value")
-        };
+        let variable = |format: MachineIntegerType, id| format.symbolic_value(Variable(id));
         for left in [
             variable(T::Int32, 998350),
             variable(T::UInt64, 998351),
@@ -5408,9 +5381,7 @@ mod tests {
             Variable(998326),
         );
         for format in [T::Int8, T::UInt8, T::Int16, T::UInt16] {
-            let narrow = format
-                .value_from_term(OldMachineTerm::narrow_constant(format, 0x81))
-                .expect("written test value");
+            let narrow = crate::kernel::test_terms::machine_literal_value(format, 0x81);
             for right in [
                 ExecutionValue::Shared(count.clone()),
                 crate::kernel::test_terms::int32_literal_value(1).into(),
@@ -5473,11 +5444,7 @@ mod tests {
             MachineIntegerType::Int64,
             MachineIntegerType::UInt64,
         ] {
-            let left = ProgramExpression::value(
-                format
-                    .value_from_term(OldMachineTerm::var(Variable(998300)))
-                    .expect("written test value"),
-            );
+            let left = ProgramExpression::value(format.symbolic_value(Variable(998300)));
             for count in [-1i32, 0, 1, 7, 8, 16, 32, 64] {
                 let right = ProgramExpression::value(
                     crate::kernel::test_terms::int32_literal_value(count as u32),
@@ -5520,9 +5487,7 @@ mod tests {
             MachineIntegerType::UInt16,
         ] {
             for right in [
-                format
-                    .value_from_term(OldMachineTerm::var(Variable(998301)))
-                    .expect("written test value"),
+                format.symbolic_value(Variable(998301)),
                 crate::kernel::test_terms::int32_literal_value(3),
                 crate::kernel::test_terms::int32_literal_value(70000),
                 ProgramValue::uint64_literal(3),
@@ -5530,9 +5495,7 @@ mod tests {
                 let expression = narrow_expression(
                     ProgramExpression::Add(
                         Box::new(ProgramExpression::value(
-                            format
-                                .value_from_term(OldMachineTerm::var(Variable(998300)))
-                                .expect("written test value"),
+                            format.symbolic_value(Variable(998300)),
                         )),
                         Box::new(ProgramExpression::value(right)),
                     ),
@@ -5618,17 +5581,8 @@ mod tests {
         } else {
             MachineIntegerType::UInt32
         };
-        let zero = if rust {
-            OldMachineTerm::narrow_constant(format, 0)
-        } else {
-            OldMachineTerm::uint32_constant(0)
-        };
-        ExecutionState::new().with_local(
-            "received",
-            format
-                .value_from_term(zero)
-                .expect("test value admits its written operand"),
-        )
+        let zero = crate::kernel::test_terms::machine_literal_value(format, 0);
+        ExecutionState::new().with_local("received", zero)
     }
 
     fn complete_machine_handoff_program(
@@ -5642,16 +5596,10 @@ mod tests {
             MachineIntegerType::UInt32
         };
         let program_type = format.program_type();
-        let three = if rust {
-            OldMachineTerm::narrow_constant(format, 3)
-        } else {
-            OldMachineTerm::uint32_constant(3)
-        };
+        let three = crate::kernel::test_terms::machine_literal_value(format, 3);
         let multiply = ProgramExpression::Multiply(
             Box::new(crate::kernel::program_expression::variable("held")),
-            Box::new(ProgramExpression::value(
-                format.value_from_term(three).expect("written test value"),
-            )),
+            Box::new(ProgramExpression::value(three)),
         );
         let expression = if rust {
             narrow_expression(multiply, program_type)
@@ -5685,9 +5633,7 @@ mod tests {
             0,
             "machine_handoff",
             vec![ProgramExpression::value(
-                format
-                    .value_from_term(OldMachineTerm::var(Variable(998341)))
-                    .expect("written test value"),
+                format.symbolic_value(Variable(998341)),
             )],
         );
         if !rust && let ProgramStatement::CallResult { result_type, .. } = &mut call {
@@ -6096,16 +6042,10 @@ mod tests {
         ];
         for source in formats {
             let sign_bit = 1u128 << (source.format().bits() - 1);
-            for word in [
-                OldMachineTerm::var(Variable(998328)),
-                source
-                    .constant_term(crate::kernel::MachineIntegerConstant::from_term_bits(
-                        source.format(),
-                        sign_bit,
-                    ))
-                    .unwrap(),
+            for input in [
+                source.symbolic_value(Variable(998328)),
+                crate::kernel::test_terms::machine_literal_value(source, sign_bit),
             ] {
-                let input = source.value_from_term(word).expect("written test value");
                 for destination in formats {
                     for mode in [
                         IntegerCastMode::Modulo,
@@ -6936,10 +6876,7 @@ mod promoted_integer_comparison_tests {
             ExecutionValue::Shared(literal.clone()),
             ExecutionValue::Native(ExecutionValue::Shared(variable).into_native()),
             ExecutionValue::Native(ExecutionValue::Shared(literal).into_native()),
-            ExecutionValue::Shared(KernelTerm::owned_written_machine_operand(
-                format,
-                read.into_word(),
-            )),
+            ExecutionValue::Shared(KernelTerm::from_owned_machine_read(format, read)),
         ]
     }
 
@@ -7040,25 +6977,30 @@ mod promoted_integer_comparison_tests {
     /// written conversion term it replaced.
     #[test]
     fn a_converted_narrow_read_compares_as_its_written_conversion() {
-        use crate::kernel::KernelTermExport;
-        use crate::kernel::machine_integer::conversion::{convert_term, convert_value};
+        use crate::kernel::machine_integer::conversion::convert_value;
+        use crate::kernel::{KernelTermExport, MachineCastSpelling};
         let _session = crate::kernel::VerificationSession::enter();
         let state = ExecutionState::new();
         let context = PureFactContext::new();
         let narrow = [T::Int8, T::Int16, T::Int32, T::UInt8, T::UInt16, T::UInt32];
         for (index, source) in narrow.into_iter().enumerate() {
-            let read = operands(source, 996_700 + index as u64)[4].clone();
-            let word = KernelTermExport::machine(read.shared().unwrap()).unwrap();
+            let inputs = operands(source, 996_700 + index as u64);
+            let read = inputs[4].shared().unwrap();
+            let exports = KernelTermExport::machine_export_count();
+            let input = crate::kernel::wrap_machine_root(source, read).unwrap();
             for destination in narrow {
                 if destination == source {
                     continue;
                 }
-                let converted = convert_value(read.clone().into_native(), destination).unwrap();
-                let written = destination
-                    .value_from_term(convert_term(source, destination, word.clone()))
-                    .unwrap();
-                let literal =
-                    ExecutionValue::Shared(KernelTerm::machine_word(destination, 48)).into_native();
+                let converted = convert_value(input.clone(), destination).unwrap();
+                let cast = KernelTerm::machine_cast_shared(
+                    MachineCastSpelling::Generic,
+                    source,
+                    destination,
+                    read.clone(),
+                );
+                let written = crate::kernel::wrap_machine_root(destination, &cast).unwrap();
+                let literal = crate::kernel::test_terms::machine_literal_value(destination, 48);
                 let compare = |value: ProgramValue| {
                     super::super::operators::apply_program_comparison(
                         &state,
@@ -7072,24 +7014,14 @@ mod promoted_integer_comparison_tests {
                         &context,
                     )
                 };
-                // Term ids differ only by interning order, including the
-                // root ids that key the guard bound index.
-                let shape = |value: ProgramValue| {
-                    let mut text = format!("{:?}", compare(value));
-                    while let Some(start) = text.find("guard_upper_bounds: {") {
-                        let end = start + text[start..].find('}').unwrap_or(0);
-                        text.replace_range(start..=end, "guard_upper_bounds");
-                    }
-                    let mut parts = text.split("id: ");
-                    let mut shape = parts.next().unwrap_or_default().to_string();
-                    for part in parts {
-                        shape.push_str(part.trim_start_matches(|c: char| c.is_ascii_digit()));
-                    }
-                    shape
-                };
                 assert_eq!(
-                    shape(converted),
-                    shape(written),
+                    compare(converted),
+                    compare(written),
+                    "{source:?} to {destination:?}"
+                );
+                assert_eq!(
+                    KernelTermExport::machine_export_count(),
+                    exports,
                     "{source:?} to {destination:?}"
                 );
             }

@@ -451,7 +451,7 @@ mod tests {
     }
 
     #[test]
-    fn normalization_borrows_written_reads_before_they_have_a_shared_result() {
+    fn normalization_borrows_selected_reads_without_opening_their_written_outputs() {
         use crate::kernel::{AddressBase, AddressOffset, ExecutionState, LoadKind};
 
         let _session = crate::kernel::VerificationSession::enter();
@@ -469,12 +469,15 @@ mod tests {
             assert_ne!(points[0].read_version_id(), points[1].read_version_id());
             for point in points {
                 assert!(point.read_version_id().is_some());
-                let word = OldMachineTerm::read_named(point.clone(), Box::new(cell.clone()), kind);
-                let bits = StoredMachineTerm::from_written_word(format, word.clone());
-                let value: crate::kernel::StoredProgramValue = format
-                    .value_from_term(word)
-                    .expect("written test value")
-                    .into();
+                let read = crate::kernel::test_terms::machine_read(
+                    format,
+                    point.clone(),
+                    cell.clone(),
+                    kind,
+                );
+                let bits = StoredMachineTerm::from_root(read.clone()).unwrap();
+                let value: StoredProgramValue =
+                    crate::kernel::test_terms::machine_value(format, read).into();
                 let normalized_bits = normalize_stored_bitvector(&bits);
                 let Term::ProgramValue(normalized_value) =
                     normalize_term(&Term::ProgramValue(value.clone()))

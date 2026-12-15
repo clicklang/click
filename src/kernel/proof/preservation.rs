@@ -927,19 +927,20 @@ mod tests {
     }
 
     pub(super) fn resource_fixture(size: u64) -> (Preservation, Proposition) {
+        let format = MachineIntegerType::Int32;
         resource_fixture_with_values(
             size,
-            MachineIntegerType::Int32,
-            OldMachineTerm::var(Variable(8_390_901)),
-            OldMachineTerm::var(Variable(8_390_902)),
+            format,
+            format.symbolic_value(Variable(8_390_901)),
+            format.symbolic_value(Variable(8_390_902)),
         )
     }
 
     pub(super) fn resource_fixture_with_values(
         size: u64,
         format: MachineIntegerType,
-        before_value: OldMachineTerm,
-        after_value: OldMachineTerm,
+        before_value: ProgramValue,
+        after_value: ProgramValue,
     ) -> (Preservation, Proposition) {
         let schema = ResourceFieldSchema::new(vec![(
             "value".into(),
@@ -952,21 +953,18 @@ mod tests {
                 "model".into(),
                 vec![].into(),
                 schema.clone(),
-                vec![AlgebraicValue::Program(
-                    format
-                        .value_from_term(value)
-                        .expect("test value admits its written operand"),
-                )]
-                .into(),
+                vec![AlgebraicValue::Program(value)].into(),
             )
             .unwrap()
         };
         let kept = instance(8_390_900, before_value.clone());
         let mut resources = ResourceContext::new();
         for i in 0..size {
-            resources = resources.unchecked_with_fact(ResourceFact::own(Resource::Instance(
-                instance(9_000_000 + i, OldMachineTerm::var(Variable(10_000_000 + i))),
-            )));
+            resources =
+                resources.unchecked_with_fact(ResourceFact::own(Resource::Instance(instance(
+                    9_000_000 + i,
+                    format.symbolic_value(Variable(10_000_000 + i)),
+                ))));
         }
         let before = ExecutionState::new().with_resource_context(
             resources
@@ -985,22 +983,26 @@ mod tests {
             left: Box::new(Resource::Footprint(footprint)),
             right: Box::new(Resource::Instance(kept)),
         };
-        let goal = Proposition::condition_is(
-            match format {
-                MachineIntegerType::Int64 | MachineIntegerType::UInt64 => {
-                    crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-                        MachineIntegerType::Int64,
-                        CompareRelation::Equal,
-                        [
-                            crate::kernel::MachineOperandView::Old(&after_value),
-                            crate::kernel::MachineOperandView::Old(&before_value),
-                        ],
-                    )
-                }
-                _ => StoredConditionTerm::int32_equal(after_value, before_value),
-            },
-            true,
-        );
+        let endpoints = [&after_value, &before_value].map(|value| {
+            let (ty, operand) = value.written_integer_operand().expect("integer field");
+            assert_eq!(ty, format);
+            operand
+        });
+        let equality = match format {
+            MachineIntegerType::Int64 | MachineIntegerType::UInt64 => {
+                StoredConditionTerm::from_written_machine_comparison(
+                    MachineIntegerType::Int64,
+                    CompareRelation::Equal,
+                    endpoints,
+                )
+            }
+            _ => StoredConditionTerm::word32_compare_views(
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                endpoints,
+            ),
+        };
+        let goal = Proposition::condition_is(equality, true);
         (
             Preservation {
                 separation,
@@ -1018,16 +1020,15 @@ mod tests {
     fn wide_resource_field_equalities_retain_their_selected_endpoints() {
         for format in [MachineIntegerType::Int64, MachineIntegerType::UInt64] {
             let _session = crate::kernel::VerificationSession::enter();
-            let variable = OldMachineTerm::var(Variable(8_390_901));
-            let literal = if format == MachineIntegerType::Int64 {
-                OldMachineTerm::int64_constant(7)
-            } else {
-                OldMachineTerm::uint64_constant(7)
-            };
+            let variable = format.symbolic_value(Variable(8_390_901));
+            let literal = crate::kernel::test_terms::machine_value(
+                format,
+                crate::kernel::test_terms::machine_literal(format, 7),
+            );
             for (before, after) in [
                 (variable.clone(), variable.clone()),
                 (literal.clone(), literal.clone()),
-                (variable.clone(), OldMachineTerm::var(Variable(8_390_902))),
+                (variable.clone(), format.symbolic_value(Variable(8_390_902))),
                 (literal, variable),
             ] {
                 let (mut preservation, goal) =
@@ -1037,16 +1038,18 @@ mod tests {
                 assert!(preservation.apply(|_| false).is_err());
                 let (written_format, relation, [_, right], truth) = preservation
                     .result
-                    .written_machine_comparison()
+                    .machine_comparison_operands()
                     .expect("wide equality");
+                let replacement = crate::kernel::test_terms::machine_variable(
+                    written_format,
+                    Variable(8_390_999),
+                );
                 let changed = StoredConditionTerm::from_written_machine_comparison(
                     written_format,
                     relation,
                     [
-                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(
-                            8_390_999,
-                        ))),
-                        crate::kernel::MachineOperandView::Old(right),
+                        crate::kernel::MachineOperandView::Shared(&replacement),
+                        right,
                     ],
                 );
                 preservation.result = Proposition::condition_is(changed, truth);
