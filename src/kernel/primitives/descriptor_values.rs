@@ -1687,7 +1687,10 @@ impl StoredMachineTerm {
 }
 impl std::fmt::Debug for StoredMachineTerm {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.old_form().fmt(f)
+        match self.0.written_machine_leaf() {
+            Some(leaf) => leaf.fmt_word(f),
+            None => self.old_form().fmt(f),
+        }
     }
 }
 impl PartialEq for StoredMachineTerm {
@@ -1777,35 +1780,42 @@ mod tests {
                     point.clone().for_indexed_cell_read()
                 }
             });
-            let words = [
-                OldMachineTerm::read_named(points[0].clone(), cell.clone(), LoadKind::Bits64),
-                OldMachineTerm::read_named(points[1].clone(), cell.clone(), LoadKind::Bits64),
-                OldMachineTerm::uint32_constant(7),
-                OldMachineTerm::uint64_constant(7),
-                OldMachineTerm::var(Variable(997_575)),
-                OldMachineTerm::SharedLeaf(SharedMachineLeaf(KernelTerm::thread_handle(
-                    ThreadHandleId(7),
-                ))),
-            ];
-            let retained = words.each_ref().map(|word| {
-                RetainedUInt64::from_exact_word(word.clone()).expect("retained test producer")
+            use crate::kernel::execution_value::storage_keys::ScalarAtom;
+            use crate::kernel::{MachineIntegerType as T, test_terms as t};
+            let reads = points.each_ref().map(|at| {
+                WrittenMachineRead::named(at.clone(), Box::new(cell.clone()), LoadKind::Bits64)
             });
+            let id = Variable(997_575);
+            let handle = ThreadHandleId(7);
+            let roots = [
+                KernelTerm::from_owned_machine_read(T::UInt64, reads[0].clone()),
+                KernelTerm::from_owned_machine_read(T::UInt64, reads[1].clone()),
+                t::uint32_literal(7).with_machine_observation_type(T::UInt64),
+                t::uint64_literal(7),
+                t::machine_variable(T::UInt64, id),
+                KernelTerm::thread_handle(handle),
+            ];
+            let atoms = [
+                ScalarAtom::Read(reads[0].identity().0, LoadKind::Bits64),
+                ScalarAtom::Read(reads[1].identity().0, LoadKind::Bits64),
+                ScalarAtom::Constant(T::UInt32, 7),
+                ScalarAtom::Constant(T::UInt64, 7),
+                ScalarAtom::Variable(id),
+                ScalarAtom::ThreadHandle(handle),
+            ];
+            let retained = roots
+                .each_ref()
+                .map(|root| RetainedUInt64::from_exact_root(root).expect("retained test producer"));
             for (i, value) in retained.iter().enumerate() {
-                assert_eq!(hash_writes(value), hash_writes(&words[i]));
+                assert_eq!(hash_writes(value), hash_writes(&atoms[i]));
                 for (j, other) in retained.iter().enumerate() {
-                    assert_eq!(value == other, words[i] == words[j]);
-                    assert_eq!(value.cmp(other), words[i].cmp(&words[j]));
+                    assert_eq!(value == other, atoms[i] == atoms[j]);
+                    assert_eq!(value.cmp(other), atoms[i].cmp(&atoms[j]));
                 }
             }
-
-            let stored = words.each_ref().map(|word| {
-                StoredMachineTerm::from_value(
-                    ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
-                        word.clone(),
-                    ))
-                    .into(),
-                )
-                .expect("admitted descriptor")
+            let stored = retained.each_ref().map(|value| {
+                StoredMachineTerm::from_value(ProgramValue::UInt64(value.clone()).into())
+                    .expect("admitted descriptor")
             });
             assert!(
                 stored
@@ -1832,7 +1842,7 @@ mod tests {
                     (&cell, LoadKind::Bits64, 8)
                 );
                 assert!(!root.has_cached_machine_leaf());
-                assert_eq!(hash_writes(&stored[index]), hash_writes(&words[index]));
+                assert_eq!(hash_writes(&stored[index]), hash_writes(&atoms[index]));
                 assert!(
                     StoredProgramValue::from(stored[index].clone())
                         .machine_literal()
@@ -1841,11 +1851,6 @@ mod tests {
                 assert!(!stored[index].has_written_output());
             }
             assert_eq!(KernelTermExport::machine_export_count(), exports);
-
-            for (index, value) in stored[..2].iter().enumerate() {
-                assert_eq!(value.old_form(), &words[index]);
-                assert!(value.has_written_output());
-            }
         }
 
         let retained = RetainedUInt64::literal(7);
@@ -1857,18 +1862,21 @@ mod tests {
             signed.written_integer_operand(),
             Some((MachineIntegerType::Int64, _))
         ));
-        let address_word = OldMachineTerm::object_pointer_address(cell.clone(), None);
-        let ProgramValue::UInt64(projected) = crate::kernel::api::uint64(
-            StoredMachineTerm::from_written_word(MachineIntegerType::UInt64, address_word.clone()),
-        )
-        .expect("explicit numeric address") else {
+        let address_word = KernelTerm::integer_pointer_word(&cell);
+        let ProgramValue::UInt64(projected) =
+            crate::kernel::api::uint64(StoredMachineTerm::from_root(address_word.clone()).unwrap())
+                .expect("explicit numeric address")
+        else {
             panic!("numeric address must remain a plain word");
         };
-        assert_eq!(projected.export_written_word(), Some(address_word));
+        assert_eq!(projected.operand_root(), &address_word);
         for kind in [LoadKind::Int32, LoadKind::SliceCount] {
-            let word =
-                OldMachineTerm::read_named(point.clone().for_exact_read(), cell.clone(), kind);
-            assert!(RetainedUInt64::from_exact_word(word).is_none());
+            let read = WrittenMachineRead::named(
+                point.clone().for_exact_read(),
+                Box::new(cell.clone()),
+                kind,
+            );
+            assert!(RetainedUInt64::from_read(read).is_err());
         }
     }
 
@@ -1912,25 +1920,24 @@ mod tests {
     }
 
     #[test]
-    fn retained_uint64_variable_and_literal_roots_match_written_words() {
+    fn retained_uint64_variable_and_literal_roots_keep_their_written_leaf() {
+        use crate::kernel::{MachineIntegerType as T, test_terms as t};
         let _session = crate::kernel::VerificationSession::enter();
-        for (word, root) in [
+        let id = Variable(996_301);
+        let bits = u64::MAX - 7;
+        for (root, leaf) in [
             (
-                OldMachineTerm::var(crate::kernel::Variable(996_301)),
-                crate::kernel::test_terms::machine_variable(
-                    MachineIntegerType::UInt64,
-                    crate::kernel::Variable(996_301),
-                ),
+                t::machine_variable(T::UInt64, id),
+                WrittenMachineLeaf::Variable(id),
             ),
             (
-                OldMachineTerm::uint64_constant(u64::MAX - 7),
-                crate::kernel::test_terms::uint64_literal(u64::MAX - 7),
+                t::uint64_literal(bits),
+                WrittenMachineLeaf::Literal(T::UInt64, bits.into()),
             ),
         ] {
-            let from_word = RetainedUInt64::from_exact_word(word).unwrap();
-            let from_root = RetainedUInt64::from_exact_root(&root).unwrap();
-            assert_eq!(from_word, from_root);
-            assert_eq!(from_word.operand_root(), &root);
+            let value = RetainedUInt64::from_exact_root(&root).unwrap();
+            assert_eq!(value.operand_root(), &root);
+            assert_eq!(value.written_leaf(), Some(leaf));
         }
     }
 
@@ -1938,12 +1945,9 @@ mod tests {
     fn retained_uint64_slice_count_keeps_application_identity_and_its_own_read() {
         let _session = crate::kernel::VerificationSession::enter();
         let application = SharedPureApplication::intern("unsigned_slice".into(), vec![]);
-        let native = OldMachineTerm::PureApplicationCount(application.clone());
         let root = KernelTerm::application_count(&application);
         let exports = KernelTermExport::machine_export_count();
-        let from_word = RetainedUInt64::from_exact_word(native.clone()).unwrap();
         let from_root = RetainedUInt64::from_exact_root(&root).unwrap();
-        assert_eq!(from_word, from_root);
         assert_eq!(from_root.operand_root(), &root);
         let incremented = from_root
             .clone()
@@ -1958,15 +1962,10 @@ mod tests {
         };
         assert_eq!(arguments[0], root);
 
-        let hash = |value: &dyn Fn(&mut std::collections::hash_map::DefaultHasher)| {
-            let mut hasher = std::collections::hash_map::DefaultHasher::new();
-            value(&mut hasher);
-            std::hash::Hasher::finish(&hasher)
-        };
-        assert_eq!(
-            hash(&|hasher| std::hash::Hash::hash(&native, hasher)),
-            hash(&|hasher| std::hash::Hash::hash(&from_root, hasher)),
+        let atom = crate::kernel::execution_value::storage_keys::ScalarAtom::ApplicationCount(
+            application.identity(),
         );
+        assert_eq!(word_hash(&from_root), word_hash(&atom));
 
         let point = crate::kernel::ExecutionState::new()
             .program_point()
@@ -2056,26 +2055,18 @@ mod tests {
                 } else {
                     point.clone().for_indexed_cell_read()
                 };
-                let native = OldMachineTerm::read_named(at, addr.clone(), LoadKind::Bits64);
-                let stored = StoredMachineTerm::from_written_word(
-                    MachineIntegerType::UInt64,
-                    native.clone(),
-                );
+                let read = WrittenMachineRead::named(at, Box::new(addr.clone()), LoadKind::Bits64);
+                let (load, kind) = read.identity();
+                let atom =
+                    crate::kernel::execution_value::storage_keys::ScalarAtom::Read(load, kind);
+                let stored = StoredMachineTerm::from_uint64_read(read.clone());
                 let wrapped = StoredMachineTerm::from_value(
-                    ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
-                        native.clone(),
-                    ))
-                    .into(),
+                    ProgramValue::UInt64(RetainedUInt64::from_read(read).unwrap()).into(),
                 )
                 .unwrap();
-                fn hash(value: &impl Hash) -> u64 {
-                    let mut state = std::collections::hash_map::DefaultHasher::new();
-                    value.hash(&mut state);
-                    state.finish()
-                }
-                assert_eq!(hash(&native), hash(&stored));
+                assert_eq!(word_hash(&atom), word_hash(&stored));
                 assert_eq!(stored, wrapped);
-                assert_eq!(hash(&stored), hash(&wrapped));
+                assert_eq!(word_hash(&stored), word_hash(&wrapped));
                 assert_eq!(stored.producer_root(), wrapped.producer_root());
                 assert!(!wrapped.has_written_output());
                 stored
@@ -2084,10 +2075,12 @@ mod tests {
             assert!(!first.0.has_written_machine_output());
             assert!(!second.0.has_written_machine_output());
             for (stored, exact) in [(second, !exact_first), (first, exact_first)] {
-                let OldMachineTerm::MemoryLoad(at, _, _) = stored.old_form() else {
-                    panic!("stored read")
-                };
+                let (carrier, read) = stored.exact_written_read().unwrap();
+                let (at, address, kind) = read.written_read_parts();
+                assert_eq!(carrier, MachineIntegerType::UInt64);
+                assert_eq!((address, kind), (&addr, LoadKind::Bits64));
                 assert_eq!(at.is_exact_read(), exact);
+                assert!(!stored.has_written_output());
             }
         }
     }
@@ -2141,120 +2134,122 @@ mod tests {
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
+    // The written binary discriminant is part of the memory content hash.
+    const BINARY: isize = 2;
+
+    fn word_hash(word: &impl Hash) -> u64 {
+        let mut state = std::hash::DefaultHasher::new();
+        word.hash(&mut state);
+        state.finish()
+    }
+
     #[test]
     fn hashing_a_quantity_addition_keeps_both_written_leaves_on_their_roots() {
+        use crate::kernel::execution_value::storage_keys::ScalarAtom;
+        use crate::kernel::test_terms as t;
+
         let _session = crate::kernel::VerificationSession::enter();
-        fn hash(word: &impl Hash) -> u64 {
-            let mut h = std::collections::hash_map::DefaultHasher::new();
-            word.hash(&mut h);
-            h.finish()
-        }
         let format = MachineIntegerType::Int32;
-        let variable = OldMachineTerm::var(Variable(10994061));
-        let literal = OldMachineTerm::uint32_constant(u32::MAX);
-        for (left, right) in [(variable.clone(), literal.clone()), (literal, variable)] {
-            let native = OldMachineTerm::written_binary(
-                format,
-                MachineBinaryOp::Add,
-                left.clone(),
-                right.clone(),
-            );
+        let variable = Variable(10994061);
+        let leaves = [
+            (t::int32_var(variable), ScalarAtom::Variable(variable)),
+            (
+                t::uint32_literal(u32::MAX).with_machine_observation_type(format),
+                ScalarAtom::Constant(MachineIntegerType::UInt32, u32::MAX.into()),
+            ),
+        ];
+        for [left, right] in [[0, 1], [1, 0]] {
             let root = KernelTerm::machine_binary_shared(
                 format,
                 MachineBinaryOp::Add,
-                [
-                    KernelTerm::from_written_machine_leaf(format, &left).unwrap(),
-                    KernelTerm::from_written_machine_leaf(format, &right).unwrap(),
-                ],
+                [left, right].map(|i| leaves[i].0.clone()),
             );
             let field = StoredMachineTerm::from_root(root.clone()).unwrap();
             let before = KernelTermExport::machine_export_count();
-            assert_eq!(hash(&field), hash(&native));
+            let expected = (
+                BINARY,
+                MachineBinaryOp::Add,
+                format,
+                &leaves[left].1,
+                &leaves[right].1,
+            );
+            assert_eq!(word_hash(&field), word_hash(&expected));
             assert_eq!(KernelTermExport::machine_export_count(), before);
             assert!(!root.has_cached_native_argument());
+            assert!(!field.has_written_output());
         }
     }
 
     #[test]
     fn hashing_a_compound_descriptor_keeps_its_written_output_cold() {
+        use crate::kernel::execution_value::storage_keys::ScalarAtom;
+        use crate::kernel::test_terms as t;
+
         let _session = crate::kernel::VerificationSession::enter();
         let format = MachineIntegerType::Int32;
-        let native = OldMachineTerm::written_binary(
+        let negated = KernelTerm::machine_unary_shared(
+            format,
+            MachineUnaryOp::BitwiseNot,
+            t::int32_variable(10994062),
+        );
+        let root = KernelTerm::machine_binary_shared(
             format,
             MachineBinaryOp::Add,
-            OldMachineTerm::written_unary(
-                format,
-                MachineUnaryOp::BitwiseNot,
-                OldMachineTerm::var(Variable(10994062)),
-            ),
-            OldMachineTerm::constant(7),
+            [negated.clone(), t::int32_literal(7)],
         );
-        let descriptor = StoredMachineTerm::from_written_word(format, native.clone());
-        fn hash(word: &impl Hash) -> u64 {
-            let mut state = std::hash::DefaultHasher::new();
-            word.hash(&mut state);
-            state.finish()
-        }
-        assert_eq!(hash(&descriptor), hash(&native));
-        assert!(!descriptor.0.has_written_machine_output());
-        assert_eq!(descriptor.old_form(), &native);
+        let descriptor = StoredMachineTerm::from_root(root.clone()).unwrap();
+        let expected = (
+            BINARY,
+            MachineBinaryOp::Add,
+            format,
+            negated.scalar_storage_key(),
+            ScalarAtom::Constant(format, 7),
+        );
+        assert_eq!(word_hash(&descriptor), word_hash(&expected));
+        assert!(!descriptor.has_written_output());
+        assert_eq!(descriptor.operand_root(), &root);
     }
 
     #[test]
     fn native_descriptor_machine_inputs_keep_exact_syntax_and_hash() {
+        use crate::kernel::execution_value::storage_keys::ScalarAtom;
+        use crate::kernel::{MachineIntegerType as T, test_terms as t};
+        use WrittenMachineLeaf::{Literal, Variable as WordVariable};
+
         let _session = crate::kernel::VerificationSession::enter();
-        fn hash(v: &impl Hash) -> u64 {
-            let mut h = std::collections::hash_map::DefaultHasher::new();
-            v.hash(&mut h);
-            h.finish()
-        }
         let variable = Variable(10993613);
         let values = [
-            (OldMachineTerm::constant(7), KernelTerm::int32_literal(7)),
-            (
-                OldMachineTerm::uint32_constant(7),
-                KernelTerm::written_machine_literal(MachineIntegerType::UInt32, 7),
-            ),
-            (
-                OldMachineTerm::uint64_constant(7),
-                KernelTerm::written_machine_literal(MachineIntegerType::UInt64, 7),
-            ),
-            (
-                OldMachineTerm::var(variable),
-                crate::kernel::test_terms::int32_var(variable),
-            ),
+            (Literal(T::Int32, 7), t::int32_literal(7)),
+            (Literal(T::UInt32, 7), t::uint32_literal(7)),
+            (Literal(T::UInt64, 7), t::uint64_literal(7)),
+            (WordVariable(variable), t::int32_var(variable)),
         ];
-        for ty in [MachineIntegerType::Int32, MachineIntegerType::UInt64] {
-            for (value, leaf) in &values {
-                let stored = StoredMachineTerm::from_written_word(ty, value.clone());
-                let input = leaf.with_machine_observation_type(ty);
-                // An exact field can carry a wider literal than its observation.
+        for ty in [T::Int32, T::UInt64] {
+            let stored = values
+                .each_ref()
+                .map(|(_, root)| StoredMachineTerm::new(ty, root.clone()));
+            for ((leaf, root), field) in values.iter().zip(&stored) {
+                let input = root.with_machine_observation_type(ty);
                 let native = match ty {
-                    MachineIntegerType::Int32 => {
-                        ProgramValue::Int32(RetainedInt32::from_admitted_root(input))
-                    }
-                    MachineIntegerType::UInt64 => {
+                    T::Int32 => ProgramValue::Int32(RetainedInt32::from_admitted_root(input)),
+                    T::UInt64 => {
                         ProgramValue::UInt64(RetainedUInt64::from_exact_root(&input).unwrap())
                     }
                     _ => unreachable!(),
                 };
                 let wrapped = StoredMachineTerm::from_value(native.into()).unwrap();
-                assert_eq!(stored, wrapped);
-                let root = stored.root().expect("typed descriptor leaf");
+                assert_eq!(*field, wrapped);
+                let root = field.root().expect("typed descriptor leaf");
                 assert_eq!(root.ty(), &KernelType::Program(ty.program_type()));
-                assert_eq!(
-                    stored.operand_view().written_leaf(),
-                    MachineOperandView::from(value).written_leaf()
-                );
-                assert_eq!(hash(&stored), hash(value));
-                assert!(!root.has_cached_native_argument());
-                assert_eq!(stored.old_form(), value);
-                assert_eq!(format!("{stored:?}"), format!("{value:?}"));
-                for (other, _) in &values {
-                    let other_stored = StoredMachineTerm::from_written_word(ty, other.clone());
-                    assert_eq!(stored == other_stored, value == other);
-                    assert_eq!(stored.cmp(&other_stored), value.cmp(other));
+                assert_eq!(field.operand_view().written_leaf(), Some(*leaf));
+                assert_eq!(word_hash(field), word_hash(&ScalarAtom::written(*leaf)));
+                assert_eq!(format!("{field:?}"), format!("{wrapped:?}"));
+                for ((other, _), other_field) in values.iter().zip(&stored) {
+                    assert_eq!(field == other_field, leaf == other);
+                    assert_eq!(field.cmp(other_field), leaf.cmp(other));
                 }
+                assert!(!root.has_cached_native_argument());
+                assert!(!field.has_written_output());
             }
         }
     }
@@ -3782,13 +3777,11 @@ mod protocol_value_tests {
                 assert_eq!(stored.cmp(&other_stored), value.cmp(other));
             }
         }
-        let comparison = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+        use crate::kernel::test_terms as t;
+        let comparison = t::root_condition::written_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
-            [
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(10993643))),
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(1)),
-            ],
+            [&t::int32_var(Variable(10993643)), &t::int32_literal(1)],
         );
         let binder = StoredConditionTerm::variable(Variable(10993642));
         assert_eq!(binder.operand_view().variable(), Some(&Variable(10993642)));
@@ -3803,15 +3796,10 @@ mod protocol_value_tests {
         assert!(binder < comparison);
 
         let equality = crate::kernel::StoredConditionTerm::boolean_equal_raw(
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            t::root_condition::written_comparison(
                 MachineIntegerType::UInt32,
                 CompareRelation::LessThan,
-                [
-                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(
-                        10993644,
-                    ))),
-                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint32_constant(1)),
-                ],
+                [&t::uint32_var(Variable(10993644)), &t::uint32_literal(1)],
             ),
             crate::kernel::StoredConditionTerm::constant(false),
         );
@@ -3845,16 +3833,16 @@ mod protocol_value_tests {
         assert!(!left.root().unwrap().has_cached_native_argument());
         assert!(!right.root().unwrap().has_cached_native_argument());
 
-        let floats = [0x3f800000, 0x40000000].map(|bits| {
-            crate::kernel::KernelFloatType::Float32
-                .written_negate(&OldMachineTerm::uint32_constant(bits))
-        });
-        let [left, right] = floats.each_ref().map(|term| {
-            let root = KernelTermImport::default().float(KernelFloatType::Float32, term);
+        let format = KernelFloatType::Float32;
+        let [left, right] = [0x3f800000, 0x40000000].map(|bits| {
+            let operand =
+                crate::kernel::test_terms::float_literal(format, MachineIntegerType::UInt32, bits);
+            let root = KernelTerm::float_negate(format, operand).unwrap();
             StoredProgramValue::from(ExecutionValue::Shared(root))
         });
         assert!(left != right);
-        assert_eq!(left.cmp(&right), floats[0].cmp(&floats[1]));
+        // The negation nodes compare their written inputs in bit order.
+        assert_eq!(left.cmp(&right), std::cmp::Ordering::Less);
         assert!(!left.root().unwrap().has_cached_native_argument());
         assert!(!right.root().unwrap().has_cached_native_argument());
     }
@@ -3981,28 +3969,20 @@ mod protocol_value_tests {
     #[test]
     fn exact_membership_reads_shared_comparison_identity() {
         let _session = crate::kernel::VerificationSession::enter();
-        let variable = OldMachineTerm::var(Variable(982869));
-        let comparison = |format, left, right| {
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-                format,
-                CompareRelation::Equal,
-                [
-                    crate::kernel::MachineOperandView::Old(&left),
-                    crate::kernel::MachineOperandView::Old(&right),
-                ],
-            )
+        use crate::kernel::test_terms as t;
+        let id = Variable(982869);
+        let comparison = |format, left: &KernelTerm, right: &KernelTerm| {
+            t::root_condition::written_comparison(format, CompareRelation::Equal, [left, right])
         };
         let stated = comparison(
             MachineIntegerType::Int32,
-            variable.clone(),
-            OldMachineTerm::constant(u32::MAX),
+            &t::int32_var(id),
+            &t::int32_literal(u32::MAX),
         );
         let facts = ConditionFacts::default().with_inserted(stated.clone(), false);
-        let bits = OldMachineTerm::uint32_constant(u32::MAX);
-        for (left, right, expected) in [
-            (variable.clone(), bits.clone(), Some(false)),
-            (bits, variable, None),
-        ] {
+        let variable = t::uint32_var(id);
+        let bits = t::uint32_literal(u32::MAX);
+        for (left, right, expected) in [(&variable, &bits, Some(false)), (&bits, &variable, None)] {
             let query = comparison(MachineIntegerType::UInt32, left, right);
             let root = KernelTermImport::for_exact_field_inputs().stored_condition(&query);
             let stored = StoredConditionTerm::from_root(root.clone()).unwrap();
@@ -4020,45 +4000,39 @@ mod protocol_value_tests {
         let _session = crate::kernel::VerificationSession::enter();
         let format = MachineIntegerType::Int32;
         let op = OverflowOperation::Subtract;
-        let word = OldMachineTerm::var(Variable(982870));
-        let mask = OldMachineTerm::written_unary(
+        let id = Variable(982870);
+        let word = crate::kernel::test_terms::int32_var(id);
+        let mask = KernelTerm::machine_unary_shared(
             MachineIntegerType::UInt32,
             MachineUnaryOp::BitwiseNot,
-            word.clone(),
-        );
+            crate::kernel::test_terms::uint32_var(id),
+        )
+        .with_machine_observation_type(format);
         let written = StoredConditionTerm::written_overflow(
             format,
             op,
-            [&mask, &word].map(MachineOperandView::Old),
+            [&mask, &word].map(MachineOperandView::Shared),
         );
-        let facts = ConditionFacts::default().with_inserted(written, false);
-        let root = KernelTerm::boolean_overflow_raw(
+        let facts = ConditionFacts::default().with_inserted(written.clone(), false);
+        let root = KernelTerm::boolean_overflow_raw(format, op, [mask.clone(), word.clone()]);
+        let stored = StoredConditionTerm::from_root(root).unwrap();
+        let reversed = StoredConditionTerm::written_overflow(
             format,
             op,
-            [
-                KernelTerm::written_machine_operand(format, &mask),
-                KernelTerm::variable(KernelType::Program(format.program_type()), Variable(982870)),
-            ],
+            [&word, &mask].map(MachineOperandView::Shared),
         );
-        let stored = StoredConditionTerm::from_root(root).unwrap();
+        let signed_mask =
+            KernelTerm::machine_unary_shared(format, MachineUnaryOp::BitwiseNot, word.clone());
+        let other = StoredConditionTerm::written_overflow(
+            format,
+            op,
+            [&signed_mask, &word].map(MachineOperandView::Shared),
+        );
         for (condition, expected) in [
             (stored, Some(false)),
-            (
-                StoredConditionTerm::written_overflow(
-                    format,
-                    op,
-                    [&mask, &word].map(MachineOperandView::Old),
-                ),
-                Some(false),
-            ),
-            (
-                StoredConditionTerm::written_overflow(
-                    format,
-                    op,
-                    [&word, &mask].map(MachineOperandView::Old),
-                ),
-                None,
-            ),
+            (written, Some(false)),
+            (reversed, None),
+            (other, None),
         ] {
             assert_eq!(facts.stored_value(&condition), expected);
         }
@@ -4167,7 +4141,7 @@ mod protocol_value_tests {
     #[test]
     fn nested_overflow_keys_follow_the_written_format_operation_and_operands() {
         let _session = crate::kernel::VerificationSession::enter();
-        let [a, b] = [Variable(10994010), Variable(10994011)].map(OldMachineTerm::var);
+        let [a, b] = [Variable(10994010), Variable(10994011)];
         let fields = [
             (MachineIntegerType::Int32, OverflowOperation::Add, &a, &b),
             (MachineIntegerType::Int32, OverflowOperation::Add, &b, &a),
@@ -4180,14 +4154,14 @@ mod protocol_value_tests {
             (MachineIntegerType::Int64, OverflowOperation::Add, &a, &b),
         ];
         let guards = fields.map(|(format, op, left, right)| {
+            let operands = [*left, *right]
+                .map(|name| crate::kernel::test_terms::machine_variable(format, name));
             StoredConditionTerm::written_overflow(
                 format,
                 op,
-                [left, right].map(MachineOperandView::Old),
+                operands.each_ref().map(MachineOperandView::Shared),
             )
-            .root()
-            .unwrap()
-            .clone()
+            .kernel_operand()
         });
         let nested = guards.each_ref().map(|guard| {
             KernelTerm::boolean_if_raw([
@@ -4221,21 +4195,20 @@ mod protocol_value_tests {
     #[test]
     fn nested_boolean_comparison_keeps_the_overflow_operands() {
         let _session = crate::kernel::VerificationSession::enter();
-        let value = OldMachineTerm::var(Variable(10994006));
-        let cast = OldMachineTerm::cast_node(
-            MachineCastSpelling::Generic,
+        use crate::kernel::test_terms as t;
+        let id = Variable(10994006);
+        let value = t::machine_variable(MachineIntegerType::UInt8, id);
+        let cast = t::machine_cast(
             MachineIntegerType::UInt8,
             MachineIntegerType::Int32,
             value.clone(),
         );
-        let compare = |left| {
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+        let bound = t::int32_literal(8);
+        let compare = |left: &KernelTerm| {
+            t::root_condition::written_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::LessThan,
-                [
-                    crate::kernel::MachineOperandView::Old(&left),
-                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(8)),
-                ],
+                [left, &bound],
             )
         };
         let nested = |condition: &StoredConditionTerm| {
@@ -4247,26 +4220,34 @@ mod protocol_value_tests {
             ]))
             .unwrap()
         };
-        let written = compare(cast);
+        let written = compare(&cast);
         let stored = nested(&written);
         let root = stored.root().unwrap();
         assert_eq!(root.children()[0], root.children()[1].children()[0]);
         assert_eq!(
-            StoredConditionTerm::from_root(root.children()[0].clone())
-                .unwrap()
-                .written_comparison_operands(),
-            written.written_comparison_operands()
+            BooleanOperandView::Shared(&root.children()[0]).comparison_roots(),
+            Some((
+                MachineIntegerType::Int32,
+                CompareRelation::LessThan,
+                [&cast, &bound]
+            )),
         );
         let facts = ConditionFacts::default().with_inserted(stored.clone(), false);
         assert_eq!(facts.stored_value(&stored), Some(false));
-        assert_eq!(facts.stored_value(&nested(&compare(value.clone()))), None);
+        assert_eq!(
+            facts.stored_value(&nested(&compare(&t::int32_var(id)))),
+            None
+        );
         assert!(!root.has_cached_native_argument());
-        let unusual = compare(OldMachineTerm::Cast {
-            spelling: MachineCastSpelling::UInt32From64,
-            from: MachineIntegerType::UInt8,
-            to: MachineIntegerType::UInt32,
-            value: Box::new(value),
-        });
+        let unusual = compare(
+            &KernelTerm::machine_cast_shared(
+                MachineCastSpelling::UInt32From64,
+                MachineIntegerType::UInt8,
+                MachineIntegerType::UInt32,
+                value,
+            )
+            .with_machine_observation_type(MachineIntegerType::Int32),
+        );
         let nested = nested(&unusual);
         let guard = &nested.root().unwrap().children()[0];
         assert_eq!(
@@ -4283,26 +4264,23 @@ mod protocol_value_tests {
         use MachineIntegerType as T;
         let _session = crate::kernel::VerificationSession::enter();
         for (word, count) in [(T::Int32, T::UInt64), (T::UInt64, T::Int32)] {
-            let variable = OldMachineTerm::var(Variable(87654127));
-            let count_expression = OldMachineTerm::written_binary(
+            let id = Variable(87654127);
+            let variable = crate::kernel::test_terms::machine_variable(word, id);
+            let amount = crate::kernel::test_terms::machine_variable(count, id);
+            let count_expression = KernelTerm::machine_binary_shared(
                 count,
                 MachineBinaryOp::Add,
-                variable.clone(),
-                variable.clone(),
+                [amount.clone(), amount],
             );
-            let shift = OldMachineTerm::written_binary(
+            let shift = KernelTerm::machine_binary_shared(
                 word,
                 MachineBinaryOp::ShiftRight,
-                variable.clone(),
-                count_expression,
+                [variable.clone(), count_expression.clone()],
             );
-            let comparison = StoredConditionTerm::from_written_machine_comparison(
+            let comparison = crate::kernel::test_terms::root_condition::written_comparison(
                 word,
                 CompareRelation::LessThan,
-                [
-                    crate::kernel::MachineOperandView::Old(&shift),
-                    crate::kernel::MachineOperandView::Old(&variable),
-                ],
+                [&shift, &variable],
             );
             let root = comparison.kernel_operand();
             let retained = &root.children()[0];
@@ -4312,55 +4290,60 @@ mod protocol_value_tests {
                 panic!("expected a retained shift");
             };
             assert_eq!(right.ty(), &KernelType::Program(count.program_type()));
+            assert_eq!(right, &count_expression);
             assert_eq!(
-                comparison.written_comparison_operands(),
+                comparison.producer_view().comparison_roots(),
                 Some((word, CompareRelation::LessThan, [&shift, &variable])),
             );
+            assert!(root.cached_predicate_operands().is_none());
         }
     }
 
     #[test]
     fn nested_machine_comparison_reuses_the_exact_arithmetic_root() {
         let _session = crate::kernel::VerificationSession::enter();
+        use crate::kernel::test_terms as t;
         for (signed, unsigned, initial, atom) in [
             (
                 MachineIntegerType::Int32,
                 MachineIntegerType::UInt32,
-                OldMachineTerm::uint32_constant(0xf1234567),
-                OldMachineTerm::uint32_constant(42),
+                t::uint32_literal(0xf1234567),
+                t::uint32_literal(42),
             ),
             (
                 MachineIntegerType::Int64,
                 MachineIntegerType::UInt64,
-                OldMachineTerm::uint64_constant(0xf123456789abcdef),
-                OldMachineTerm::uint64_constant(42),
+                t::uint64_literal(0xf123456789abcdef),
+                t::uint64_literal(42),
             ),
             (
                 MachineIntegerType::Int64,
                 MachineIntegerType::UInt64,
-                crate::kernel::KernelTerm::thread_handle(ThreadHandleId(10994003))
-                    .retained_machine_leaf()
-                    .unwrap(),
-                crate::kernel::KernelTerm::thread_handle(ThreadHandleId(10994004))
-                    .retained_machine_leaf()
-                    .unwrap(),
+                KernelTerm::thread_handle(ThreadHandleId(10994003))
+                    .with_machine_observation_type(MachineIntegerType::UInt64),
+                KernelTerm::thread_handle(ThreadHandleId(10994004))
+                    .with_machine_observation_type(MachineIntegerType::UInt64),
             ),
         ] {
             let mut operand = initial;
             for index in 0..24 {
-                operand = OldMachineTerm::written_unary(
+                let shift = KernelTerm::machine_binary_shared(
+                    unsigned,
+                    MachineBinaryOp::ShiftRight,
+                    [
+                        operand,
+                        t::machine_variable(unsigned, Variable(10993900 + index)),
+                    ],
+                );
+                operand = KernelTerm::machine_unary_shared(
                     signed,
                     MachineUnaryOp::BitwiseNot,
-                    OldMachineTerm::written_binary(
-                        unsigned,
-                        MachineBinaryOp::ShiftRight,
-                        operand,
-                        OldMachineTerm::var(Variable(10993900 + index)),
-                    ),
-                );
+                    shift.with_machine_observation_type(signed),
+                )
+                .with_machine_observation_type(unsigned);
             }
-
-            let variable = OldMachineTerm::var(Variable(10993999));
+            let variable = t::machine_variable(unsigned, Variable(10993999));
+            let exports = KernelTermExport::machine_export_count();
             for (relation, left, right) in [
                 (CompareRelation::GreaterThan, &atom, &operand),
                 (CompareRelation::Equal, &variable, &operand),
@@ -4369,19 +4352,21 @@ mod protocol_value_tests {
                 (CompareRelation::Equal, &atom, &operand),
                 (CompareRelation::Equal, &operand, &atom),
             ] {
-                let written = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-                    unsigned,
-                    relation,
-                    [
-                        crate::kernel::MachineOperandView::Old(left),
-                        crate::kernel::MachineOperandView::Old(right),
-                    ],
-                );
+                let written =
+                    t::root_condition::written_comparison(unsigned, relation, [left, right]);
                 assert_eq!(
-                    written.written_comparison_operands(),
+                    written.producer_view().comparison_roots(),
                     Some((unsigned, relation, [left, right]))
                 );
+                assert!(
+                    written
+                        .root()
+                        .unwrap()
+                        .cached_predicate_operands()
+                        .is_none()
+                );
             }
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
         }
     }
 
@@ -4434,44 +4419,42 @@ mod protocol_value_tests {
             S::UInt64FromInt64,
         ] {
             let (from, to) = spelling.legacy_formats().unwrap_or((T::Int8, T::UInt32));
-            let operand = OldMachineTerm::cast_node(
+            use crate::kernel::test_terms as t;
+            let operand = KernelTerm::machine_cast_shared(
                 spelling,
                 from,
                 to,
-                OldMachineTerm::var(Variable(10994005)),
+                t::machine_variable(from, Variable(10994005)),
             );
-            let condition = |value| {
-                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            let bound = t::int64_literal(3);
+            let check = |value: KernelTerm| {
+                let left = value.with_machine_observation_type(T::Int64);
+                let written = t::root_condition::written_comparison(
                     T::Int64,
                     CompareRelation::Equal,
-                    [
-                        crate::kernel::MachineOperandView::Old(&value),
-                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::int64_constant(3)),
-                    ],
-                )
-            };
-            for value in [
-                operand.clone(),
-                OldMachineTerm::cast_node(S::Generic, to, T::UInt64, operand),
-            ] {
-                let written = condition(value.clone());
-                let stored = written.clone();
-                let root = stored.root().expect("shared cast comparison");
+                    [&left, &bound],
+                );
+                let root = written.root().expect("shared cast comparison");
                 assert_eq!(
                     root,
                     &KernelTermImport::for_exact_field_inputs().stored_condition(&written)
                 );
-                assert_eq!(written.written_comparison_operands().unwrap().2[0], &value);
-            }
+                assert_eq!(
+                    written.producer_view().comparison_roots(),
+                    Some((T::Int64, CompareRelation::Equal, [&left, &bound]))
+                );
+                assert!(root.cached_predicate_operands().is_none());
+            };
+            check(operand.clone());
+            check(t::machine_cast(to, T::UInt64, operand));
             if spelling.legacy_formats().is_some() {
-                let cast = OldMachineTerm::Cast {
+                // A spelling alone cannot supply the source or the literal's tag.
+                check(KernelTerm::machine_cast_shared(
                     spelling,
-                    from: T::UInt8,
+                    T::UInt8,
                     to,
-                    value: Box::new(OldMachineTerm::constant(3)),
-                };
-                let written = condition(cast.clone());
-                assert_eq!(written.written_comparison_operands().unwrap().2[0], &cast);
+                    t::int32_literal(3).with_machine_observation_type(T::UInt8),
+                ));
             }
         }
     }
@@ -4479,153 +4462,134 @@ mod protocol_value_tests {
     #[test]
     fn nested_machine_equality_preserves_registered_load_names() {
         let _session = crate::kernel::VerificationSession::enter();
-        for (format, kind, one) in [
-            (
-                MachineIntegerType::Int32,
-                LoadKind::Int32,
-                OldMachineTerm::constant(1),
-            ),
-            (
-                MachineIntegerType::Int64,
-                LoadKind::Bits64,
-                OldMachineTerm::int64_constant(1),
-            ),
+        use crate::kernel::test_terms as t;
+        for (format, kind) in [
+            (MachineIntegerType::Int32, LoadKind::Int32),
+            (MachineIntegerType::Int64, LoadKind::Bits64),
         ] {
-            let read = crate::kernel::test_terms::read_word(
+            let read = t::read_word(
                 ProgramPoint::at(&intern_memory(SymbolicMemory::new())),
                 Address::symbolic(Variable(10994000)),
                 kind,
             );
-            let (name, _) = crate::kernel::test_terms::name_integer_read(&read);
-            let operand = OldMachineTerm::written_binary(
+            let (name, _) = t::name_integer_read(&read);
+            let complement = KernelTerm::machine_unary_shared(
+                format,
+                MachineUnaryOp::BitwiseNot,
+                t::machine_variable(format, name),
+            );
+            let operand = KernelTerm::machine_binary_shared(
                 format,
                 MachineBinaryOp::Add,
-                OldMachineTerm::written_unary(
-                    format,
-                    MachineUnaryOp::BitwiseNot,
-                    OldMachineTerm::var(name),
-                ),
-                one,
+                [complement, t::machine_literal(format, 1)],
             );
-            let written = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            let other = t::machine_variable(format, Variable(10994001));
+            let written = t::root_condition::written_comparison(
                 format,
                 CompareRelation::Equal,
-                [
-                    crate::kernel::MachineOperandView::Old(&operand),
-                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(
-                        10994001,
-                    ))),
-                ],
+                [&operand, &other],
             );
-            let stored = written.clone();
-            let _root = stored.root().expect("shared equality");
-            assert_eq!(stored.written_comparison_operands().unwrap().2[0], &operand);
-
-            let numeric = SharedMachineIntegerTerm::import_arithmetic(format, &operand).unwrap();
-            assert!(numeric.shared_operand().unwrap().has_machine_reads());
+            let (_, _, [left, right]) = written.producer_view().comparison_roots().unwrap();
+            assert_eq!((left, right), (&operand, &other));
+            assert_eq!(
+                MachineOperandView::Shared(&left.children()[0].children()[0]).variable(),
+                Some(&name)
+            );
+            assert!(!left.has_machine_reads());
+            assert!(crate::kernel::eval::canonical_root(left).has_machine_reads());
+            assert!(
+                written
+                    .root()
+                    .unwrap()
+                    .cached_predicate_operands()
+                    .is_none()
+            );
         }
     }
 
     #[test]
     fn stored_shallow_machine_comparisons_preserve_written_format_relation_and_operands() {
         let _session = crate::kernel::VerificationSession::enter();
-        let signed = OldMachineTerm::constant(1);
-        let unsigned = OldMachineTerm::uint32_constant(u32::MAX);
-        let wide = OldMachineTerm::uint64_constant(u64::MAX);
+        use crate::kernel::test_terms as t;
+        use MachineIntegerType as T;
+        let signed = t::int32_literal(1);
+        let unsigned = t::uint32_literal(u32::MAX);
+        let wide = t::uint64_literal(u64::MAX);
+        let mask = KernelTerm::machine_unary_shared(
+            T::Int32,
+            MachineUnaryOp::BitwiseNot,
+            unsigned.with_machine_observation_type(T::Int32),
+        );
+        let quotient = KernelTerm::machine_binary_shared(
+            T::UInt32,
+            MachineBinaryOp::Divide,
+            [
+                t::uint32_var(Variable(10993895)),
+                signed.with_machine_observation_type(T::UInt32),
+            ],
+        );
+        let exports = KernelTermExport::machine_export_count();
         for (format, relation, left, right) in [
+            (T::Int32, CompareRelation::GreaterEqual, mask, quotient),
             (
-                MachineIntegerType::Int32,
-                CompareRelation::GreaterEqual,
-                OldMachineTerm::written_unary(
-                    MachineIntegerType::Int32,
-                    MachineUnaryOp::BitwiseNot,
-                    unsigned.clone(),
-                ),
-                OldMachineTerm::written_binary(
-                    MachineIntegerType::UInt32,
-                    MachineBinaryOp::Divide,
-                    OldMachineTerm::var(Variable(10993895)),
-                    signed.clone(),
-                ),
-            ),
-            (
-                MachineIntegerType::UInt32,
+                T::UInt32,
                 CompareRelation::Equal,
                 unsigned.clone(),
-                OldMachineTerm::var(Variable(10993893)),
+                t::uint32_var(Variable(10993893)),
             ),
             (
-                MachineIntegerType::UInt64,
+                T::UInt64,
                 CompareRelation::GreaterThan,
-                OldMachineTerm::var(Variable(10993894)),
+                t::uint64_var(Variable(10993894)),
                 wide.clone(),
             ),
             (
-                MachineIntegerType::UInt64,
+                T::UInt64,
                 CompareRelation::LessEqual,
-                OldMachineTerm::var(Variable(10993892)),
-                OldMachineTerm::var(Variable(10993891)),
+                t::uint64_var(Variable(10993892)),
+                t::uint64_var(Variable(10993891)),
             ),
+            (T::UInt64, CompareRelation::Equal, wide.clone(), wide),
             (
-                MachineIntegerType::UInt64,
-                CompareRelation::Equal,
-                wide.clone(),
-                wide,
-            ),
-            (
-                MachineIntegerType::Int32,
+                T::Int32,
                 CompareRelation::GreaterThan,
                 unsigned.clone(),
                 signed.clone(),
             ),
-            (
-                MachineIntegerType::Int32,
-                CompareRelation::LessThan,
-                signed,
-                unsigned,
-            ),
+            (T::Int32, CompareRelation::LessThan, signed, unsigned),
         ] {
-            let written = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-                format,
-                relation,
-                [
-                    crate::kernel::MachineOperandView::Old(&left),
-                    crate::kernel::MachineOperandView::Old(&right),
-                ],
+            let left = left.with_machine_observation_type(format);
+            let right = right.with_machine_observation_type(format);
+            let written = t::root_condition::written_comparison(format, relation, [&left, &right]);
+            let root =
+                KernelTerm::boolean_comparison_raw(format, relation, [left.clone(), right.clone()]);
+            let stored = StoredConditionTerm::from_root(root).unwrap();
+            assert_eq!(
+                written.producer_view().comparison_roots(),
+                Some((format, relation, [&left, &right]))
             );
-            let fresh = StoredConditionTerm::written_machine_comparison(
-                format,
-                relation,
-                [&left, &right].map(MachineOperandView::Old),
-            );
-            for field in [&fresh, &written] {
-                assert_eq!(
-                    field.written_comparison_operands(),
-                    Some((format, relation, [&left, &right]))
-                );
-                let root = field.root().unwrap();
-
-                assert!(!root.has_cached_native_argument());
-            }
-            assert_eq!(hash(&fresh), hash(&written));
+            assert_eq!(hash(&stored), hash(&written));
+            assert_eq!(stored, written);
+            let root = written.root().unwrap();
+            assert!(!root.has_cached_native_argument());
+            assert!(root.cached_predicate_operands().is_none());
         }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]
     fn a_stored_comparison_reuses_its_conditional_operand_without_exports() {
         let _session = crate::kernel::VerificationSession::enter();
-        let value = OldMachineTerm::if_then_else_stored(
-            crate::kernel::StoredConditionTerm::variable(Variable(10993740)),
-            OldMachineTerm::var(Variable(10993741)),
-            OldMachineTerm::constant(3),
+        use crate::kernel::test_terms as t;
+        let value = t::machine_if(
+            &StoredConditionTerm::variable(Variable(10993740)),
+            t::int32_variable(10993741),
+            t::int32_literal(3),
         );
-        let native = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+        let native = t::root_condition::written_comparison(
             MachineIntegerType::Int32,
             CompareRelation::LessEqual,
-            [
-                crate::kernel::MachineOperandView::Old(&value),
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(9)),
-            ],
+            [&value, &t::int32_literal(9)],
         );
         let exports = KernelTermExport::machine_export_count();
         let (format, relation, [left, right]) = native.producer_view().comparison().unwrap();
@@ -4642,18 +4606,14 @@ mod protocol_value_tests {
     #[test]
     fn condition_proposition_storage_keeps_roots_and_native_fact_identity() {
         let _session = crate::kernel::VerificationSession::enter();
+        use crate::kernel::test_terms as t;
         for condition in [
-            crate::kernel::StoredConditionTerm::constant(false),
-            crate::kernel::StoredConditionTerm::constant(true),
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            StoredConditionTerm::constant(false),
+            StoredConditionTerm::constant(true),
+            t::root_condition::written_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::LessThan,
-                [
-                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(
-                        10993712,
-                    ))),
-                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(9)),
-                ],
+                [&t::int32_variable(10993712), &t::int32_literal(9)],
             ),
             StoredConditionTerm::variable(Variable(10993711)),
         ] {
@@ -4680,50 +4640,27 @@ mod protocol_value_tests {
     #[test]
     fn condition_proposition_visitors_keep_shared_substitution_and_native_scope() {
         let _session = crate::kernel::VerificationSession::enter();
+        use crate::kernel::test_terms as t;
         let variable = Variable(10993713);
-        let condition = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-            MachineIntegerType::Int32,
-            CompareRelation::Equal,
-            [
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(variable)),
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(3)),
-            ],
-        );
-        let root = KernelTermImport::for_exact_field_inputs().stored_condition(&condition);
-        let native = Proposition::condition_is(condition, false);
+        let equals_three = |word: &KernelTerm| {
+            t::root_condition::written_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                [word, &t::int32_literal(3)],
+            )
+        };
+        let root = equals_three(&t::int32_variable(10993713)).kernel_operand();
         let shared =
             Proposition::condition_is(StoredConditionTerm::from_root(root).unwrap(), false);
-        for capture in [false, true] {
-            let mut expected = Default::default();
-            let mut actual = Default::default();
-            if capture {
-                crate::kernel::reasoning::collect_proposition_capture_variables(
-                    &native,
-                    &mut expected,
-                );
-                crate::kernel::reasoning::collect_proposition_capture_variables(
-                    &shared,
-                    &mut actual,
-                );
-            } else {
-                crate::kernel::reasoning::collect_proposition_bitvector_variables(
-                    &native,
-                    &mut expected,
-                );
-                crate::kernel::reasoning::collect_proposition_bitvector_variables(
-                    &shared,
-                    &mut actual,
-                );
-            }
-            assert_eq!(actual, expected);
-            assert!(actual.contains(&variable));
-        }
-        let replacement = crate::kernel::test_terms::int32_variable(10993714);
-        let expected = crate::kernel::reasoning::substitute_bitvector_variable_in_proposition(
-            &native,
-            variable,
-            &replacement,
-        );
+        let mut captures = Default::default();
+        crate::kernel::reasoning::collect_proposition_capture_variables(&shared, &mut captures);
+        let mut bits = Default::default();
+        crate::kernel::reasoning::collect_proposition_bitvector_variables(&shared, &mut bits);
+        let expected = std::collections::BTreeSet::from([variable]);
+        assert_eq!(captures, expected);
+        assert_eq!(bits, expected);
+        let replacement = t::int32_variable(10993714);
+        let expected = Proposition::condition_is(equals_three(&replacement), false);
         let actual = crate::kernel::reasoning::substitute_bitvector_variable_in_proposition(
             &shared,
             variable,
@@ -4785,22 +4722,35 @@ mod loadable_count_tests {
     #[test]
     fn loadable_count_inputs_keep_exact_native_format_and_hash() {
         let _session = crate::kernel::VerificationSession::enter();
-        let debug = |value: &dyn std::fmt::Debug| format!("{value:?}");
-        for wide in [false, true] {
-            for bytes in [
-                OldMachineTerm::constant(7),
-                OldMachineTerm::uint32_constant(7),
-                OldMachineTerm::uint64_constant(7),
-                OldMachineTerm::var(Variable(10993681)),
+        use crate::kernel::execution_value::storage_keys::ScalarAtom;
+        use crate::kernel::{MachineIntegerType as T, test_terms as t};
+        use WrittenMachineLeaf::{Literal, Variable as WordVariable};
+
+        let id = Variable(10993681);
+        for (wide, carrier) in [(false, T::Int32), (true, T::UInt64)] {
+            for (bytes, leaf, spelling) in [
+                (
+                    t::int32_literal(7),
+                    Literal(T::Int32, 7),
+                    "Constant(7)".to_owned(),
+                ),
+                (
+                    t::uint32_literal(7),
+                    Literal(T::UInt32, 7),
+                    "UInt32Constant(7)".to_owned(),
+                ),
+                (
+                    t::uint64_literal(7),
+                    Literal(T::UInt64, 7),
+                    "UInt64Constant(7)".to_owned(),
+                ),
+                (
+                    t::machine_variable(carrier, id),
+                    WordVariable(id),
+                    format!("Variable({id:?})"),
+                ),
             ] {
-                let stored = StoredMachineTerm::from_written_word(
-                    if wide {
-                        MachineIntegerType::UInt64
-                    } else {
-                        MachineIntegerType::Int32
-                    },
-                    bytes.clone(),
-                );
+                let stored = StoredMachineTerm::new(carrier, bytes);
                 let fact = Proposition::MemoryLoadable {
                     point: Default::default(),
                     memory: SymbolicMemory::new(),
@@ -4817,13 +4767,15 @@ mod loadable_count_tests {
                     unreachable!()
                 };
                 assert_eq!(*actual, wide);
-                assert_eq!(stored.old_form(), &bytes);
-                assert_eq!(debug(stored), debug(&bytes));
+                assert_eq!(stored.format(), carrier);
+                assert_eq!(stored.operand_view().written_leaf(), Some(leaf));
+                assert_eq!(format!("{stored:?}"), spelling);
                 let mut a = std::collections::hash_map::DefaultHasher::new();
                 let mut b = std::collections::hash_map::DefaultHasher::new();
                 stored.hash(&mut a);
-                bytes.hash(&mut b);
+                ScalarAtom::written(leaf).hash(&mut b);
                 assert_eq!(a.finish(), b.finish());
+                assert!(!stored.has_written_output());
             }
         }
     }
