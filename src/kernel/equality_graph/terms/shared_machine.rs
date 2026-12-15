@@ -266,11 +266,7 @@ impl TermClasses {
                             (MachineIntegerType::UInt32, MachineBinaryOp::Remainder) => {
                                 Node::Int32Binary(Int32Binary::UnsignedRemainder, a, b)
                             }
-                            _ => Node::Int32Binary(
-                                Int32Binary::Other(word_operator(B::Machine(*format, *operator))),
-                                a,
-                                b,
-                            ),
+                            _ => Node::Int32Binary(Int32Binary::other(*format, *operator), a, b),
                         }
                     } else if *format == MachineIntegerType::UInt64 && !opaque_count {
                         let op = match operator {
