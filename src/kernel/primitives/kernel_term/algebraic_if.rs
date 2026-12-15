@@ -15,6 +15,7 @@ impl KernelTerm {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::kernel::test_terms as roots;
 
     #[test]
     fn algebraic_conditionals_preserve_raw_structure_and_native_reductions() {
@@ -48,15 +49,15 @@ mod tests {
             a
         );
         assert_eq!(call.boolean_call_application().unwrap(), application);
-        let word = OldMachineTerm::var(Variable(999724));
-        let limit = OldMachineTerm::uint32_constant(0x8000_0000);
-        let shifted = OldMachineTerm::written_binary(
+        let word = roots::uint32_var(Variable(999724));
+        let limit = roots::uint32_literal(0x8000_0000);
+        let shifted = roots::binary(
             MachineIntegerType::UInt32,
             MachineBinaryOp::ShiftRight,
             limit.clone(),
             word.clone(),
         );
-        let inverted = OldMachineTerm::written_unary(
+        let inverted = KernelTerm::machine_unary_shared(
             MachineIntegerType::UInt32,
             MachineUnaryOp::BitwiseNot,
             word.clone(),
@@ -67,13 +68,13 @@ mod tests {
                     MachineIntegerType::Int64,
                     CompareRelation::LessThan,
                     [
-                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::cast_node(
+                        crate::kernel::MachineOperandView::Shared(&roots::machine_cast_spelled(
                             MachineCastSpelling::Int64FromUInt32,
                             MachineIntegerType::UInt32,
                             MachineIntegerType::Int64,
                             shifted.clone(),
                         )),
-                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::cast_node(
+                        crate::kernel::MachineOperandView::Shared(&roots::machine_cast_spelled(
                             MachineCastSpelling::Generic,
                             MachineIntegerType::UInt32,
                             MachineIntegerType::Int64,
@@ -88,8 +89,8 @@ mod tests {
                     MachineIntegerType::Int32,
                     CompareRelation::LessThan,
                     [
-                        crate::kernel::MachineOperandView::Old(&shifted),
-                        crate::kernel::MachineOperandView::Old(&inverted),
+                        crate::kernel::MachineOperandView::Shared(&shifted),
+                        crate::kernel::MachineOperandView::Shared(&inverted),
                     ],
                 ),
                 right.clone(),
@@ -98,7 +99,7 @@ mod tests {
                 StoredConditionTerm::written_overflow(
                     MachineIntegerType::Int32,
                     OverflowOperation::Subtract,
-                    [&inverted, &shifted].map(MachineOperandView::Old),
+                    [&inverted, &shifted].map(MachineOperandView::Shared),
                 ),
                 right.clone(),
             ),
@@ -107,8 +108,8 @@ mod tests {
                     MachineIntegerType::Int32,
                     CompareRelation::LessThan,
                     [
-                        crate::kernel::MachineOperandView::Old(&word),
-                        crate::kernel::MachineOperandView::Old(&limit),
+                        crate::kernel::MachineOperandView::Shared(&word),
+                        crate::kernel::MachineOperandView::Shared(&limit),
                     ],
                 ),
                 right.clone(),
@@ -117,7 +118,7 @@ mod tests {
                 StoredConditionTerm::written_overflow(
                     MachineIntegerType::Int32,
                     OverflowOperation::Subtract,
-                    [&limit, &word].map(MachineOperandView::Old),
+                    [&limit, &word].map(MachineOperandView::Shared),
                 ),
                 right.clone(),
             ),
@@ -214,27 +215,17 @@ mod tests {
         let format = MachineIntegerType::Int32;
         let native_condition =
             crate::kernel::StoredConditionTerm::algebraic_equal(&native, &variable);
-        let a = OldMachineTerm::constant(1);
-        let b = OldMachineTerm::constant(2);
-        let common = KernelTerm::machine_if_shared(
-            format,
-            [
-                condition,
-                KernelTermImport::default().machine(format, &a),
-                KernelTermImport::default().machine(format, &b),
-            ],
-        );
+        let a = roots::int32_literal(1);
+        let b = roots::int32_literal(2);
+        let common = KernelTerm::machine_if_shared(format, [condition, a.clone(), b.clone()]);
         let exports = KernelTermExport::machine_export_count();
         let observed = SharedMachineIntegerTerm::observe_shared(format, common).unwrap();
         assert_eq!(KernelTermExport::machine_export_count(), exports);
-        let expected = SharedMachineIntegerTerm::intern(
+        let expected = SharedMachineIntegerTerm::observe_shared(
             format,
-            OldMachineTerm::If {
-                condition: native_condition,
-                then_term: Box::new(a),
-                else_term: Box::new(b),
-            },
-        );
+            roots::machine_if(&native_condition, a, b),
+        )
+        .unwrap();
         assert_eq!(observed, expected);
     }
     #[test]
@@ -242,13 +233,13 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let ty = KernelMatch::test_scrutinee(vec![]).algebraic_type;
         let format = MachineIntegerType::Int32;
-        let argument = SharedMachineIntegerTerm::intern(
+        let argument = roots::shared_machine(
             format,
-            OldMachineTerm::ClickFunctionApplication {
-                name: "word_result".into(),
-                arguments: vec![],
-                declared: crate::kernel::DeclaredResultType::int32(),
-            },
+            roots::click_call(
+                "word_result",
+                vec![],
+                crate::kernel::DeclaredResultType::int32(),
+            ),
         );
         let source = AlgebraicTerm {
             algebraic_type: ty,

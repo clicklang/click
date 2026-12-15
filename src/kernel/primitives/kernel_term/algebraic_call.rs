@@ -40,22 +40,20 @@ impl KernelTerm {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::kernel::test_terms as roots;
 
     #[test]
     fn algebraic_calls_over_either_word_argument_form_are_one_value_with_exact_payloads() {
         let _session = crate::kernel::VerificationSession::enter();
         let ty = KernelMatch::test_scrutinee(vec![]).algebraic_type;
-        let word = OldMachineTerm::add(
-            OldMachineTerm::var(Variable(999701)),
-            OldMachineTerm::constant(1),
-        );
+        let word = roots::folded_add(roots::int32_var(Variable(999701)), roots::int32_literal(1));
         let pointer = Pointer::new(
             Address::symbolic(Variable(999702)),
             ProgramType::Int32Pointer,
         );
         let arguments = [
-            PureFunctionArgument::Value(crate::kernel::int32(word.clone())),
-            PureFunctionArgument::SharedMachine(SharedMachineIntegerTerm::intern(
+            PureFunctionArgument::Value(roots::int32_value(word.clone())),
+            PureFunctionArgument::SharedMachine(roots::shared_machine(
                 MachineIntegerType::Int32,
                 word,
             )),
@@ -110,9 +108,15 @@ mod tests {
                 7,
             ),
             ProgramValue::Bool(crate::kernel::RetainedBool::byte_variable(Variable(999713))),
-            ProgramValue::UInt16(crate::kernel::RetainedUInt16::from_written_word(
-                OldMachineTerm::constant(0xffff),
-            )),
+            ProgramValue::UInt16(
+                crate::kernel::RetainedUInt16::from_built_root(
+                    &KernelTerm::from_owned_machine_leaf(
+                        MachineIntegerType::UInt16,
+                        roots::int32_literal(0xffff).written_operand_leaf().unwrap(),
+                    ),
+                )
+                .unwrap(),
+            ),
             crate::kernel::MachineIntegerType::Int128.symbolic_value(Variable(999712)),
             crate::kernel::float32(crate::kernel::FloatWord::uint32_bits(0x7fc01234)),
             crate::kernel::float64(crate::kernel::FloatWord::uint64_bits(1 << 63)),
@@ -289,24 +293,17 @@ mod tests {
             &export.algebraic(right).unwrap(),
         );
         let format = MachineIntegerType::Int32;
-        let branches = [OldMachineTerm::constant(1), OldMachineTerm::constant(2)];
+        let branches = [roots::int32_literal(1), roots::int32_literal(2)];
         let root = KernelTerm::machine_if_shared(
             format,
-            [
-                guard,
-                KernelTermImport::default().machine(format, &branches[0]),
-                KernelTermImport::default().machine(format, &branches[1]),
-            ],
+            [guard, branches[0].clone(), branches[1].clone()],
         );
         let observed = SharedMachineIntegerTerm::observe_shared(format, root).unwrap();
-        let expected = SharedMachineIntegerTerm::intern(
+        let expected = SharedMachineIntegerTerm::observe_shared(
             format,
-            OldMachineTerm::If {
-                condition: expected_guard,
-                then_term: Box::new(branches[0].clone()),
-                else_term: Box::new(branches[1].clone()),
-            },
-        );
+            roots::machine_if(&expected_guard, branches[0].clone(), branches[1].clone()),
+        )
+        .unwrap();
         assert_eq!(observed, expected);
     }
 }

@@ -200,6 +200,7 @@ fn same_carriers(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::kernel::test_terms as roots;
 
     fn constructor(pointer: Pointer) -> AlgebraicTerm {
         let mut value = KernelMatch::test_scrutinee(vec![
@@ -210,9 +211,9 @@ mod tests {
             variant: "Arm".into(),
             fields: vec![
                 AlgebraicValue::Program(ProgramValue::Pointer(pointer)),
-                AlgebraicValue::Program(crate::kernel::int32(OldMachineTerm::add(
-                    OldMachineTerm::var(Variable(999671)),
-                    OldMachineTerm::constant(1),
+                AlgebraicValue::Program(roots::int32_value(roots::folded_add(
+                    roots::int32_var(Variable(999671)),
+                    roots::int32_literal(1),
                 ))),
             ],
         };
@@ -272,10 +273,10 @@ mod tests {
     #[test]
     fn stored_constructor_equality_keeps_boolean_call_argument_spelling() {
         let _session = crate::kernel::VerificationSession::enter();
-        let word = OldMachineTerm::var(Variable(999674));
+        let word = roots::int32_var(Variable(999674));
         let arguments = [
-            PureFunctionArgument::Value(crate::kernel::int32(word.clone())),
-            PureFunctionArgument::SharedMachine(SharedMachineIntegerTerm::intern(
+            PureFunctionArgument::Value(roots::int32_value(word.clone())),
+            PureFunctionArgument::SharedMachine(roots::shared_machine(
                 MachineIntegerType::Int32,
                 word,
             )),
@@ -473,25 +474,18 @@ mod tests {
         );
         let condition = native.kernel_operand();
         let format = MachineIntegerType::Int32;
-        let branches = [OldMachineTerm::constant(1), OldMachineTerm::constant(2)];
+        let branches = [roots::int32_literal(1), roots::int32_literal(2)];
         let common = KernelTerm::machine_if_shared(
             format,
-            [
-                condition,
-                KernelTermImport::default().machine(format, &branches[0]),
-                KernelTermImport::default().machine(format, &branches[1]),
-            ],
+            [condition, branches[0].clone(), branches[1].clone()],
         );
         let exports = KernelTermExport::machine_export_count();
         let observed = SharedMachineIntegerTerm::observe_shared(format, common).unwrap();
-        let native = SharedMachineIntegerTerm::intern(
+        let native = SharedMachineIntegerTerm::observe_shared(
             format,
-            OldMachineTerm::If {
-                condition: native,
-                then_term: Box::new(branches[0].clone()),
-                else_term: Box::new(branches[1].clone()),
-            },
-        );
+            roots::machine_if(&native, branches[0].clone(), branches[1].clone()),
+        )
+        .unwrap();
         assert_eq!(observed, native);
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
