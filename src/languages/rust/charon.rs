@@ -3242,17 +3242,31 @@ impl BodyAdapter<'_, '_> {
                         return Err(unsupported("projected call destination"));
                     };
                     // `expect`'s message is not passed on.
-                    let passed = self.adapter.core_methods.borrow()[&function]
-                        .parameters
-                        .len();
+                    let core_methods = self.adapter.core_methods.borrow();
+                    let parameters = &core_methods[&function].parameters;
+                    let arguments = call
+                        .args
+                        .iter()
+                        .zip(parameters)
+                        .map(|(arg, parameter)| {
+                            let value = self.operand(arg)?;
+                            // A shared reference to a shared slice supplies the
+                            // slice value to a by-value parameter. Temporary
+                            // folding cancels the compiler's matching auto-borrow.
+                            if parameter.value_type == Type::StrSlice
+                                && str_methods::shared_str_reference(arg.ty())
+                            {
+                                return Ok(E::Deref {
+                                    reference: Box::new(value),
+                                    value_type: Type::ByteSlice { mutable: false },
+                                });
+                            }
+                            Ok(value)
+                        })
+                        .collect::<Result<_, String>>()?;
                     return Ok(T::Call {
                         function: function.into(),
-                        arguments: call
-                            .args
-                            .iter()
-                            .take(passed)
-                            .map(|argument| self.operand(argument))
-                            .collect::<Result<_, _>>()?,
+                        arguments,
                         owned_arguments: Vec::new(),
                         destination: Some(self.local(destination)?),
                         target: target.index(),

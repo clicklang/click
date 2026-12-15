@@ -1927,25 +1927,27 @@ impl ProgramLayouts {
         literals: &[crate::languages::c::syntax::CStringLiteral],
     ) {
         for literal in literals {
-            let literal = literal.to_kernel();
-            let id = literal.identity().clone();
-            std::sync::Arc::make_mut(&mut self.string_literal_owners)
-                .entry(id.function().to_owned())
-                .or_default()
-                .insert(id.source().map(str::to_owned));
-            let pointer =
-                crate::kernel::SymbolicMemory::string_literal_pointer(&id, literal.bytes());
-            std::sync::Arc::make_mut(&mut self.string_literal_values).insert(
-                id,
-                ProgramValue::typed_pointer(
-                    pointer,
-                    literal
-                        .element_type()
-                        .pointer_to()
-                        .expect("character pointer"),
-                ),
-            );
+            self.register_literal(&literal.to_kernel());
         }
+    }
+
+    pub(in crate::surface) fn register_literal(&mut self, literal: &crate::kernel::StringLiteral) {
+        let id = literal.identity().clone();
+        std::sync::Arc::make_mut(&mut self.string_literal_owners)
+            .entry(id.function().to_owned())
+            .or_default()
+            .insert(id.source().map(str::to_owned));
+        let pointer = crate::kernel::SymbolicMemory::string_literal_pointer(&id, literal.bytes());
+        std::sync::Arc::make_mut(&mut self.string_literal_values).insert(
+            id,
+            ProgramValue::typed_pointer(
+                pointer,
+                literal
+                    .element_type()
+                    .pointer_to()
+                    .expect("character pointer"),
+            ),
+        );
     }
 }
 

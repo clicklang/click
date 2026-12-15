@@ -1428,8 +1428,22 @@ byte read through the result is the string's byte, so
 `ensures result == click::rust::str::as_bytes(s)[0];` is proved. A
 contract spells the byte view of a `fn`'s `&str` parameter that way: the
 parameter's methods there are `s.len()` and `s.as_ptr()`. `&mut str`,
-`String`, `==` and the other `str` methods are refused with
+`String` and the other `str` methods are refused with
 their names. The UTF-8 validity of a `&str`'s bytes is not modeled.
+
+### String equality
+
+Rust source `a == b` and `a != b` on two shared `&str` values call the
+standard `PartialEq` implementation. Click imports the corresponding
+`str::eq` or `str::ne` contract. The specification predicate
+`click::rust::str::equal(a, b)` compares the lengths and every byte,
+including embedded zeros. It performs no Unicode normalization.
+A proof of inequality can instantiate byte equality at a differing index,
+as `eq::nul` does in the fixture below.
+
+In a Click proof, `a == b` still means the same data pointer and byte
+length. Two separate buffers can contain equal text. See
+`tests/fixtures/rust-verification/str-equality/eq.click`.
 
 ### String literals
 

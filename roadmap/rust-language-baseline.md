@@ -32,8 +32,8 @@ The standard comparison and cloning operations in requirement 2 remain open.
 
 [String slices](../docs/reference/rust.md#string-slices) work as parameters
 and return values. The contracts in `library/rust/str.interface.click`
-cover `len`, `is_empty` and `as_bytes`. The remaining string work includes
-UTF-8 validity, character boundaries, equality and owned `String`. String
+cover `len`, `is_empty`, `as_bytes` and shared string equality. The remaining string work includes
+UTF-8 validity, character boundaries and owned `String`. String
 literals already provide their exact UTF-8 bytes.
 
 ## Requirements

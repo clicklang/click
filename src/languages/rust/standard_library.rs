@@ -125,6 +125,8 @@ const STR_LIBRARY: &str = include_str!("../../../library/rust/str.interface.clic
 
 /// The `str` core methods [`STR_LIBRARY`] states, with each one's result.
 const STR_METHODS: &[(&str, super::schema::Type)] = &[
+    ("eq", super::schema::Type::Bool),
+    ("ne", super::schema::Type::Bool),
     ("len", super::schema::Type::Usize),
     ("is_empty", super::schema::Type::Bool),
     (

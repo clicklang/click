@@ -4963,6 +4963,11 @@ impl parser::ProgramLayouts {
             }
             tables.register_local_bindings(function);
             tables.register_string_literals(function.string_literals());
+            if let Some(kernel) = function.prelowered_kernel_function() {
+                for literal in kernel.string_literals() {
+                    tables.register_literal(literal);
+                }
+            }
             let captures = function.closure_captures();
             if !captures.is_empty() {
                 tables.closure_captures.insert(
