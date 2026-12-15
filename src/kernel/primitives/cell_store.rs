@@ -63,6 +63,7 @@ use super::{
 };
 use crate::kernel::equality_graph::{NumericAddressConnectivity, NumericAddressOwners};
 use crate::kernel::primitives::LoadKind;
+#[cfg(test)]
 use crate::kernel::primitives::OldMachineTerm;
 use crate::kernel::{AddressBlock, ExecutionValue, PureFactContext, StoredMemoryValue, Variable};
 use crate::kernel::{OffsetTree, OffsetView};
@@ -572,8 +573,8 @@ impl CellRun {
     pub(crate) fn range(&self) -> super::MemoryRange {
         super::MemoryRange::new_with_element_width(
             self.base.clone(),
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(self.count)),
+            &crate::kernel::KernelTerm::int32_literal(0),
+            &crate::kernel::KernelTerm::int32_literal(self.count),
             self.element_width,
         )
     }

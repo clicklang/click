@@ -1773,12 +1773,8 @@ impl ResourceContext {
         };
         let envelope = ResourceFact::own_memory(MemoryRange::new_with_element_width(
             range.base().clone(),
-            crate::kernel::MachineOperandView::Shared(&crate::kernel::KernelTerm::int32_literal(
-                start as u32,
-            )),
-            crate::kernel::MachineOperandView::Shared(&crate::kernel::KernelTerm::int32_literal(
-                end as u32,
-            )),
+            &crate::kernel::KernelTerm::int32_literal(start as u32),
+            &crate::kernel::KernelTerm::int32_literal(end as u32),
             range.element_width(),
         ));
         match self.constant_owned_overlap(&envelope, assumptions) {

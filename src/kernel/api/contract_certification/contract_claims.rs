@@ -988,8 +988,6 @@ fn memory_range_lists_definitionally_equal(
                         right.base(),
                         assumptions,
                     )
-                    // TODO(M5-delete): range endpoints are written words
-                    // until `MemoryRange` exposes operand views.
                     && int32_operand_values_equal_for_memory_resolution(
                         left.start_operand(),
                         right.start_operand(),
@@ -1040,13 +1038,7 @@ mod range_list_equality_graph_tests {
         ));
         let base = Address::symbolic(Variable(9100));
         let sum = |value| int32_sum(value, int32_literal(1));
-        let range = |start| {
-            MemoryRange::new(
-                base.clone(),
-                crate::kernel::MachineOperandView::Shared(&start),
-                crate::kernel::MachineOperandView::Shared(&int32_literal(16)),
-            )
-        };
+        let range = |start| MemoryRange::new(base.clone(), &start, &int32_literal(16));
         let left = range(sum(load(&before, a.clone())));
         let right = range(sum(load(&before, b.clone())));
         let later = range(sum(load(&after, b.clone())));
@@ -1066,14 +1058,10 @@ mod range_list_equality_graph_tests {
         assert_eq!(PureFactContext::bitvector_equality_index_fact_visits(), 0);
         assert!(!matches(&branch, &later));
         assert!(!matches(&parent, &right));
+        let [start, end] = right.int32_stored_bounds().unwrap();
         assert!(!matches(
             &branch,
-            &MemoryRange::new_with_element_width(
-                base,
-                right.start_operand(),
-                right.end_operand(),
-                1
-            ),
+            &MemoryRange::new_with_element_width(base, start.operand_root(), end.operand_root(), 1),
         ));
     }
 
@@ -3263,12 +3251,8 @@ mod wide_range_reader_tests {
         let base = Address::symbolic(Variable(984_400));
         let wide = MemoryRange::new_wide(
             base.clone(),
-            crate::kernel::MachineOperandView::Shared(&crate::kernel::test_terms::uint64_literal(
-                0,
-            )),
-            crate::kernel::MachineOperandView::Shared(&crate::kernel::test_terms::uint64_literal(
-                1 << 33,
-            )),
+            &crate::kernel::test_terms::uint64_literal(0),
+            &crate::kernel::test_terms::uint64_literal(1 << 33),
             1,
         );
         let narrow = crate::kernel::test_terms::int32_width_range(base, 0, 1, 1);

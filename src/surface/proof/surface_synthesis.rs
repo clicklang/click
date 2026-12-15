@@ -9950,8 +9950,7 @@ pub(super) fn synthesize_surface_resource_subject(
                 .pointee_type()
                 .map(ProgramType::byte_width)
                 == Some(width)
-                && crate::kernel::MemoryRange::from_pointer_value(result, start, end, width)
-                    == *range
+                && range.matches_int32_range_at(result)
         }) {
             return Some(ResourceSubject::SavedMemory {
                 base,
@@ -10188,15 +10187,7 @@ pub(super) fn synthesize_surface_resource_subject(
                 if owner.base != semantic_base || owner.layout.size().bytes() != Some(width) {
                     return None;
                 }
-                // TODO(M5-delete): `MemoryRange::from_pointer_value` takes written bounds.
-                let [start, end] = range.stored_bounds().map(|bound| bound.operand_view());
-                let named_range = crate::kernel::MemoryRange::from_pointer_value(
-                    &owner.pointer,
-                    start,
-                    end,
-                    width,
-                );
-                (named_range == *range).then_some(())?;
+                range.matches_int32_range_at(&owner.pointer).then_some(())?;
                 Some(std::sync::Arc::new(StructRangeLayout {
                     name: owner.layout.class()?.tag().to_owned(),
                     layout: owner.layout,
@@ -10275,8 +10266,7 @@ fn synthesize_record_field_slot(
                 crate::instrumentation::record_deterministic_work(1);
                 if !has_surface_iterator_binding(name)
                     || name.local_id().is_some_and(|id| id.is_temporary())
-                    || crate::kernel::MemoryRange::from_pointer_value(pointer, start, end, width)
-                        != *range
+                    || !range.matches_int32_range_at(pointer)
                 {
                     return None;
                 }
@@ -10339,7 +10329,6 @@ fn synthesize_named_member_range_base(
         return None;
     }
     range.member_carrier_within()?;
-    let [start, end] = range.stored_bounds().map(|bound| bound.operand_view());
     state
         .locals()
         .pointer_objects_at(range.base())
@@ -10354,13 +10343,7 @@ fn synthesize_named_member_range_base(
             {
                 return None;
             }
-            let named = crate::kernel::MemoryRange::from_pointer_value(
-                pointer,
-                start,
-                end,
-                range.element_width(),
-            );
-            (&named == range).then_some(())?;
+            range.matches_int32_range_at(pointer).then_some(())?;
             let base = program_operand(ProgramExpression::Variable(surface_local_name(name)));
             // A struct pointer also has the kernel type Int32Pointer. A bare
             // range on its name parses in records, even when the joined

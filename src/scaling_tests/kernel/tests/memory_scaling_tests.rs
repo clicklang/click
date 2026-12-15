@@ -538,12 +538,7 @@ fn wide_allocation_size(count: &KernelTerm) -> AllocationSize {
 
 /// The wide owned range `base[0..count]` of `uint32` elements.
 fn wide_heap_range(identity: u64, count: &KernelTerm) -> MemoryRange {
-    MemoryRange::new_wide(
-        heap_cell(identity, 0),
-        crate::kernel::MachineOperandView::Shared(&uint64_literal(0)),
-        crate::kernel::MachineOperandView::Shared(count),
-        4,
-    )
+    MemoryRange::new_wide(heap_cell(identity, 0), &uint64_literal(0), count, 4)
 }
 
 /// [`one_heap_store_is_logarithmic_in_unrelated_allocations`] over 64-bit
@@ -690,8 +685,8 @@ fn one_field_store_into_a_64_bit_struct_array_block_is_logarithmic_in_unrelated_
             let resources =
                 resources.unchecked_with_fact(ResourceFact::own_memory(MemoryRange::new_wide(
                     heap_cell(identity, 0),
-                    crate::kernel::MachineOperandView::Shared(&uint64_literal(0)),
-                    crate::kernel::MachineOperandView::Shared(&bytes(identity)),
+                    &uint64_literal(0),
+                    &bytes(identity),
                     1,
                 )));
             (memory, resources)
@@ -843,8 +838,8 @@ fn one_classed_heap_store_and_read_are_logarithmic_in_recorded_effective_types()
 fn target_range() -> MemoryRange {
     MemoryRange::new_with_element_width(
         heap_cell(TARGET_HEAP, 0),
-        crate::kernel::MachineOperandView::Shared(&int32_literal(0)),
-        crate::kernel::MachineOperandView::Shared(&int32_literal(16)),
+        &int32_literal(0),
+        &int32_literal(16),
         1,
     )
 }
@@ -1014,11 +1009,7 @@ fn owned_parameter_objects_and_a_region_store(
         .map(|object| ResourceFact::own_memory(object_range(object, 2)))
         .chain([
             ResourceFact::own_memory(object_range(&region, 3)),
-            ResourceFact::own_memory(MemoryRange::new(
-                data.clone(),
-                crate::kernel::MachineOperandView::Shared(&int32_literal(0)),
-                crate::kernel::MachineOperandView::Shared(&length),
-            )),
+            ResourceFact::own_memory(MemoryRange::new(data.clone(), &int32_literal(0), &length)),
         ])
         .fold(ResourceContext::new(), ResourceContext::unchecked_with_fact);
     let assumptions = PureFactContext::new()
@@ -1796,12 +1787,7 @@ fn wide_range_membership_ignores_unrelated_index_bounds() {
         let base = Address::symbolic(Variable(96_100));
         let index = uint64_var(Variable(96_101));
         let end = uint64_var(Variable(96_102));
-        let range = MemoryRange::new_wide(
-            base.clone(),
-            crate::kernel::MachineOperandView::Shared(&uint64_literal(0)),
-            crate::kernel::MachineOperandView::Shared(&end),
-            4,
-        );
+        let range = MemoryRange::new_wide(base.clone(), &uint64_literal(0), &end, 4);
         let at = |index: KernelTerm| {
             base.offset_by_typed_elements(
                 crate::kernel::MachineOperandView::Shared(&index),
@@ -2059,12 +2045,7 @@ fn wide_shifted_suffix_coverage_ignores_unrelated_bounds() {
         let base = Address::symbolic(Variable(983_300));
         let n = uint64_var(Variable(983_301));
         let count = uint64_var(Variable(983_302));
-        let available = MemoryRange::new_wide(
-            base.clone(),
-            crate::kernel::MachineOperandView::Shared(&uint64_literal(0)),
-            crate::kernel::MachineOperandView::Shared(&n),
-            4,
-        );
+        let available = MemoryRange::new_wide(base.clone(), &uint64_literal(0), &n, 4);
         let required = MemoryRange::new_wide(
             base.offset_by_typed_elements(
                 crate::kernel::MachineOperandView::Shared(&machine_arithmetic(
@@ -2077,8 +2058,8 @@ fn wide_shifted_suffix_coverage_ignores_unrelated_bounds() {
                 true,
                 true,
             ),
-            crate::kernel::MachineOperandView::Shared(&uint64_literal(0)),
-            crate::kernel::MachineOperandView::Shared(&count),
+            &uint64_literal(0),
+            &count,
             4,
         );
         let mut facts = PureFactContext::new()
@@ -2097,13 +2078,13 @@ fn wide_shifted_suffix_coverage_ignores_unrelated_bounds() {
                 true,
                 true,
             ),
-            crate::kernel::MachineOperandView::Shared(&uint64_literal(0)),
-            crate::kernel::MachineOperandView::Shared(&machine_arithmetic(
+            &uint64_literal(0),
+            &machine_arithmetic(
                 MachineIntegerType::UInt64,
                 MachineBinaryOp::Subtract,
                 n.clone(),
                 count,
-            )),
+            ),
             4,
         );
         for i in 0..size {
@@ -3062,14 +3043,14 @@ fn cold_pointer_frame_refusals_do_not_scan_history() {
             let facts = PureFactContext::new().assume_proposition(Proposition::ResourceSeparate {
                 left: Box::new(Resource::Memory(MemoryRange::new_with_element_width(
                     field.clone(),
-                    crate::kernel::MachineOperandView::Shared(&int32_literal(0)),
-                    crate::kernel::MachineOperandView::Shared(&int32_literal(8)),
+                    &int32_literal(0),
+                    &int32_literal(8),
                     1,
                 ))),
                 right: Box::new(Resource::Memory(MemoryRange::new_with_element_width(
                     write,
-                    crate::kernel::MachineOperandView::Shared(&int32_literal(0)),
-                    crate::kernel::MachineOperandView::Shared(&int32_literal(4)),
+                    &int32_literal(0),
+                    &int32_literal(4),
                     1,
                 ))),
             });
@@ -3392,8 +3373,8 @@ fn compact_run_store_declines_crowded_anchor_buckets() {
         let separate = |count| Proposition::ResourceSeparate {
             left: Box::new(Resource::Memory(MemoryRange::new(
                 base.clone(),
-                crate::kernel::MachineOperandView::Shared(&int32_literal(0)),
-                crate::kernel::MachineOperandView::Shared(&count),
+                &int32_literal(0),
+                &count,
             ))),
             right: Box::new(Resource::Memory(
                 crate::kernel::test_terms::int32_literal_range(write.clone(), 0, 1),

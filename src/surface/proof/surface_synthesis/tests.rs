@@ -125,8 +125,8 @@ fn separation_names_loaded_pointer_fields_at_their_declared_type() {
         let range = |pointer| {
             Resource::Memory(MemoryRange::from_pointer_value(
                 &Pointer::new(pointer, ProgramType::UInt8Pointer),
-                crate::kernel::MachineOperandView::Shared(&int32_literal(0)),
-                crate::kernel::MachineOperandView::Shared(&int32_literal(4)),
+                &int32_literal(0),
+                &int32_literal(4),
                 1,
             ))
         };
@@ -467,34 +467,14 @@ fn separate_round_trips_without_generating_span_obligations() {
             int32_literal(0)
         };
         let range = if wide {
-            MemoryRange::from_pointer_value_wide(
-                &pointer,
-                crate::kernel::MachineOperandView::Shared(&zero.clone()),
-                crate::kernel::MachineOperandView::Shared(&end.clone()),
-                4,
-            )
+            MemoryRange::from_pointer_value_wide(&pointer, &zero.clone(), &end.clone(), 4)
         } else {
-            MemoryRange::from_pointer_value(
-                &pointer,
-                crate::kernel::MachineOperandView::Shared(&zero.clone()),
-                crate::kernel::MachineOperandView::Shared(&end.clone()),
-                4,
-            )
+            MemoryRange::from_pointer_value(&pointer, &zero.clone(), &end.clone(), 4)
         };
         let empty = if wide {
-            MemoryRange::from_pointer_value_wide(
-                &pointer,
-                crate::kernel::MachineOperandView::Shared(&zero.clone()),
-                crate::kernel::MachineOperandView::Shared(&zero),
-                4,
-            )
+            MemoryRange::from_pointer_value_wide(&pointer, &zero.clone(), &zero, 4)
         } else {
-            MemoryRange::from_pointer_value(
-                &pointer,
-                crate::kernel::MachineOperandView::Shared(&zero.clone()),
-                crate::kernel::MachineOperandView::Shared(&zero),
-                4,
-            )
+            MemoryRange::from_pointer_value(&pointer, &zero.clone(), &zero, 4)
         };
         let expected = Proposition::ResourceSeparate {
             left: Box::new(Resource::Memory(range)),

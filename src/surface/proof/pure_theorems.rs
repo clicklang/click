@@ -2483,7 +2483,7 @@ fn verify_kernel_standard_theorem_axiom(
             context
                 .values
                 .get(theorem.parameters()[index].name())
-                .and_then(ProgramValue::written_integer_operand)
+                .and_then(ProgramValue::written_integer_root)
                 .filter(|(format, _)| {
                     matches!(
                         format,

@@ -74,8 +74,8 @@ fn loop_binding_carryover_ignores_ambient_observations() {
             );
             let view = ResourceFact::view_memory(MemoryRange::from_pointer_value(
                 &pointer,
-                crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(0)),
-                crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(8)),
+                &crate::kernel::test_terms::int32_literal(0),
+                &crate::kernel::test_terms::int32_literal(8),
                 4,
             ));
             let spec = ResourceSpec::viewed_memory(MemorySegment::new(
@@ -284,8 +284,8 @@ fn explicit_loop_frame_ignores_rejected_heap_owners() {
         );
         let view = ResourceFact::view_memory(MemoryRange::from_pointer_value(
             &viewed,
-            crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(0)),
-            crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(1)),
+            &crate::kernel::test_terms::int32_literal(0),
+            &crate::kernel::test_terms::int32_literal(1),
             4,
         ));
         let spec = ResourceSpec::viewed_memory(MemorySegment::new(

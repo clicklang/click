@@ -23,8 +23,8 @@ fn interval(
     base: &Pointer,
     width: u32,
     format: MachineIntegerType,
-    start: MachineOperandView<'_>,
-    end: MachineOperandView<'_>,
+    start: &KernelTerm,
+    end: &KernelTerm,
 ) -> MemoryRange {
     match format {
         MachineIntegerType::Int32 => MemoryRange::from_pointer_value(base, start, end, width),
@@ -35,7 +35,7 @@ fn interval(
 
 fn under_ordered_bounds<'a, const N: usize>(
     format: MachineIntegerType,
-    bounds: [(MachineOperandView<'a>, MachineOperandView<'a>); N],
+    bounds: [(&'a KernelTerm, &'a KernelTerm); N],
     conclusion: Proposition,
 ) -> Theorem {
     Theorem::new(
@@ -48,7 +48,7 @@ fn under_ordered_bounds<'a, const N: usize>(
                         StoredConditionTerm::machine_compare(
                             format,
                             CompareRelation::LessEqual,
-                            [left, right],
+                            [left, right].map(MachineOperandView::Shared),
                         ),
                         true,
                     )),
@@ -81,8 +81,8 @@ pub(crate) fn prove_separation_elements(
             .offset_by_typed_elements(index, width, unsigned, wide);
         Resource::Memory(MemoryRange::from_pointer_value(
             &base.clone().with_address(address),
-            MachineOperandView::Shared(&KernelTerm::int32_literal(0)),
-            MachineOperandView::Shared(&KernelTerm::int32_literal(1)),
+            &KernelTerm::int32_literal(0),
+            &KernelTerm::int32_literal(1),
             width,
         ))
     };
@@ -167,10 +167,10 @@ pub(crate) fn prove_separation_subrange(
     base: Pointer,
     width: u32,
     format: MachineIntegerType,
-    lo: MachineOperandView<'_>,
-    hi: MachineOperandView<'_>,
-    inner_lo: MachineOperandView<'_>,
-    inner_hi: MachineOperandView<'_>,
+    lo: &KernelTerm,
+    hi: &KernelTerm,
+    inner_lo: &KernelTerm,
+    inner_hi: &KernelTerm,
 ) -> Theorem {
     assert!(matches!(
         format,
@@ -195,9 +195,9 @@ pub(crate) fn prove_separation_adjacent_ranges(
     base: Pointer,
     width: u32,
     format: MachineIntegerType,
-    lo: MachineOperandView<'_>,
-    mid: MachineOperandView<'_>,
-    hi: MachineOperandView<'_>,
+    lo: &KernelTerm,
+    mid: &KernelTerm,
+    hi: &KernelTerm,
     join: bool,
 ) -> Theorem {
     assert!(width > 0);
@@ -230,8 +230,8 @@ pub(crate) fn prove_separation_rebase(
     base: Pointer,
     width: u32,
     format: MachineIntegerType,
-    lo: MachineOperandView<'_>,
-    hi: MachineOperandView<'_>,
+    lo: &KernelTerm,
+    hi: &KernelTerm,
 ) -> Theorem {
     assert!(width > 0);
     assert!(matches!(
@@ -244,31 +244,33 @@ pub(crate) fn prove_separation_rebase(
     let length = TermRewrite::machine_binary_reading(
         format,
         MachineBinaryOp::Subtract,
-        KernelTerm::retained_machine_operand(format, hi),
-        KernelTerm::retained_machine_operand(format, lo),
+        hi.with_machine_observation_type(format),
+        lo.with_machine_observation_type(format),
     );
-    let shifted = base.clone().with_address(
-        base.address()
-            .offset_by_typed_elements(lo, width, wide, wide),
-    );
+    let shifted = base
+        .clone()
+        .with_address(
+            base.address()
+                .offset_by_typed_elements(lo.into(), width, wide, wide),
+        );
     let conclusion = Proposition::ResourceContains {
         parent: Box::new(Resource::Memory(interval(&base, width, format, lo, hi))),
         child: Box::new(Resource::Memory(interval(
-            &shifted,
-            width,
-            format,
-            MachineOperandView::Shared(&zero),
-            MachineOperandView::Shared(&length),
+            &shifted, width, format, &zero, &length,
         ))),
     };
     let nonnegative = IntegerComparisonOperator::LessEqual.written_lookup(
         &IntegerTerm::constant_i64(0).into(),
-        &lo.observe(format)
+        &MachineOperandView::Shared(lo)
+            .observe(format)
             .expect("rebase admits machine integer bounds")
             .into(),
     );
-    let ordered =
-        StoredConditionTerm::machine_compare(format, CompareRelation::LessEqual, [lo, hi]);
+    let ordered = StoredConditionTerm::machine_compare(
+        format,
+        CompareRelation::LessEqual,
+        [lo, hi].map(MachineOperandView::Shared),
+    );
     Theorem::new(
         [nonnegative, ordered]
             .into_iter()
@@ -288,9 +290,9 @@ pub(crate) fn prove_separation_contains_element(
     base: Pointer,
     width: u32,
     format: MachineIntegerType,
-    lo: MachineOperandView<'_>,
-    hi: MachineOperandView<'_>,
-    index: MachineOperandView<'_>,
+    lo: &KernelTerm,
+    hi: &KernelTerm,
+    index: &KernelTerm,
 ) -> Theorem {
     assert!(width > 0);
     assert!(matches!(
@@ -302,11 +304,11 @@ pub(crate) fn prove_separation_contains_element(
     let parent = interval(&base, width, format, lo, hi);
     let address = base
         .address()
-        .offset_by_typed_elements(index, width, wide, wide);
+        .offset_by_typed_elements(index.into(), width, wide, wide);
     let child = MemoryRange::from_pointer_value(
         &base.with_address(address),
-        MachineOperandView::Shared(&KernelTerm::int32_literal(0)),
-        MachineOperandView::Shared(&KernelTerm::int32_literal(1)),
+        &KernelTerm::int32_literal(0),
+        &KernelTerm::int32_literal(1),
         width,
     );
     let conclusion = Proposition::ResourceContains {
@@ -323,7 +325,11 @@ pub(crate) fn prove_separation_contains_element(
         .fold(conclusion, |body, (relation, left, right)| {
             Proposition::Implies(
                 Box::new(Proposition::condition_is(
-                    StoredConditionTerm::machine_compare(format, relation, [left, right]),
+                    StoredConditionTerm::machine_compare(
+                        format,
+                        relation,
+                        [left, right].map(MachineOperandView::Shared),
+                    ),
                     true,
                 )),
                 Box::new(body),
@@ -478,15 +484,7 @@ fn subrange_preserves_the_three_ordered_premises_and_selected_read() {
             Proposition::condition_is(condition, true)
         });
         let exports = crate::kernel::KernelTermExport::machine_export_count();
-        let law = prove_separation_subrange(
-            base.clone(),
-            4,
-            format,
-            t::view(&lo),
-            t::view(&hi),
-            t::view(&start),
-            t::view(&end),
-        );
+        let law = prove_separation_subrange(base.clone(), 4, format, &lo, &hi, &start, &end);
         let mut result = law.proposition();
         for premise in expected {
             let Proposition::Implies(required, body) = result else {
@@ -524,13 +522,7 @@ fn rebasing_keeps_the_full_unsigned_length_and_the_shifted_base() {
     );
     let lo = t::uint64_literal(3);
     let hi = t::uint64_literal(u64::MAX);
-    let law = prove_separation_rebase(
-        base.clone(),
-        4,
-        MachineIntegerType::UInt64,
-        t::view(&lo),
-        t::view(&hi),
-    );
+    let law = prove_separation_rebase(base.clone(), 4, MachineIntegerType::UInt64, &lo, &hi);
     let Proposition::Implies(_, ordered) = law.proposition() else {
         panic!("nonnegative lower bound")
     };

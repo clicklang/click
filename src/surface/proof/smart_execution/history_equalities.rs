@@ -345,8 +345,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         };
         let view_range = Resource::Memory(crate::kernel::MemoryRange::new_with_element_width(
             current_read.defining_address,
-            crate::kernel::MachineOperandView::Shared(&crate::kernel::KernelTerm::int32_literal(0)),
-            crate::kernel::MachineOperandView::Shared(&crate::kernel::KernelTerm::int32_literal(1)),
+            &crate::kernel::KernelTerm::int32_literal(0),
+            &crate::kernel::KernelTerm::int32_literal(1),
             field_type.byte_width(),
         ));
         let Some(field_cell) = synthesize_surface_resource_subject(
@@ -826,8 +826,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         }
         let observation = Resource::Memory(crate::kernel::MemoryRange::new_with_element_width(
             address.clone(),
-            crate::kernel::MachineOperandView::Shared(&crate::kernel::KernelTerm::int32_literal(0)),
-            crate::kernel::MachineOperandView::Shared(&crate::kernel::KernelTerm::int32_literal(1)),
+            &crate::kernel::KernelTerm::int32_literal(0),
+            &crate::kernel::KernelTerm::int32_literal(1),
             4,
         ));
         let Some(kept) = super::super::surface_synthesis::synthesize_surface_resource_subject(

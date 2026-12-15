@@ -458,10 +458,8 @@ impl ResourceContext {
         .map(|end| {
             MemoryRange::new_with_element_width(
                 required.base().clone(),
-                crate::kernel::MachineOperandView::Shared(
-                    &crate::kernel::KernelTerm::int32_literal(0),
-                ),
-                crate::kernel::MachineOperandView::Shared(&end),
+                &crate::kernel::KernelTerm::int32_literal(0),
+                &end,
                 available.element_width(),
             )
         });

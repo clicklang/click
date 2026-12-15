@@ -953,12 +953,8 @@ mod wide_range_reader_tests {
         let base = Address::symbolic(Variable(984_300));
         let wide = MemoryRange::new_wide(
             base.clone(),
-            crate::kernel::MachineOperandView::Shared(&crate::kernel::test_terms::uint64_literal(
-                0,
-            )),
-            crate::kernel::MachineOperandView::Shared(&crate::kernel::test_terms::uint64_literal(
-                1 << 33,
-            )),
+            &crate::kernel::test_terms::uint64_literal(0),
+            &crate::kernel::test_terms::uint64_literal(1 << 33),
             4,
         );
         let facts = PureFactContext::new();
@@ -1019,11 +1015,7 @@ mod separated_range_frame_tests {
             AddressBase::ExternalArgument,
             crate::kernel::test_terms::scaled_int32_node(word(9_941_005), 4),
         );
-        let backing = MemoryRange::new(
-            data.clone(),
-            crate::kernel::MachineOperandView::Shared(&start),
-            crate::kernel::MachineOperandView::Shared(&end),
-        );
+        let backing = MemoryRange::new(data.clone(), &start, &end);
         let descriptor = crate::kernel::test_terms::int32_literal_range(field.clone(), 0, 4);
         let facts = vec![
             Proposition::ResourceSeparate {
@@ -1276,28 +1268,15 @@ mod empty_range_frame_tests {
         let wide_bound = crate::kernel::test_terms::uint64_var(Variable(9_951_001));
         let context = PureFactContext::new();
         let ranges = [
-            MemoryRange::new(
-                base.clone(),
-                crate::kernel::MachineOperandView::Shared(&bound),
-                crate::kernel::MachineOperandView::Shared(&bound),
-            ),
-            MemoryRange::new_wide(
-                base.clone(),
-                crate::kernel::MachineOperandView::Shared(&wide_bound),
-                crate::kernel::MachineOperandView::Shared(&wide_bound),
-                4,
-            ),
+            MemoryRange::new(base.clone(), &bound, &bound),
+            MemoryRange::new_wide(base.clone(), &wide_bound, &wide_bound, 4),
         ];
         let nonempty = [
             crate::kernel::test_terms::int32_literal_range(base.clone(), 0, 1),
             MemoryRange::new_wide(
                 base.clone(),
-                crate::kernel::MachineOperandView::Shared(
-                    &crate::kernel::test_terms::uint64_literal(0),
-                ),
-                crate::kernel::MachineOperandView::Shared(
-                    &crate::kernel::test_terms::uint64_literal(1),
-                ),
+                &crate::kernel::test_terms::uint64_literal(0),
+                &crate::kernel::test_terms::uint64_literal(1),
                 4,
             ),
         ];

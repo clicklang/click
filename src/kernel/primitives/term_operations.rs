@@ -4170,9 +4170,7 @@ impl ProgramValue {
 
     /// Borrow the written operand of an ordinary machine integer.
     /// A complete pointer word requires an explicit numeric projection.
-    pub(in crate::kernel) fn written_integer_root(
-        &self,
-    ) -> Option<(MachineIntegerType, &KernelTerm)> {
+    pub(crate) fn written_integer_root(&self) -> Option<(MachineIntegerType, &KernelTerm)> {
         let (format, root) = match self {
             Self::UInt64(word) => (MachineIntegerType::UInt64, word.operand_root()),
             Self::Int64(word) => (MachineIntegerType::Int64, word.operand_root()),

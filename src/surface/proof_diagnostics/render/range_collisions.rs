@@ -143,8 +143,8 @@ mod tests {
         .with_address(base);
         MemoryRange::from_pointer_value(
             &value,
-            crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(0)),
-            crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(1)),
+            &crate::kernel::test_terms::int32_literal(0),
+            &crate::kernel::test_terms::int32_literal(1),
             4,
         )
     }
@@ -265,8 +265,8 @@ mod tests {
         );
         let range = MemoryRange::from_pointer_value(
             &value,
-            crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(0)),
-            crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(1)),
+            &crate::kernel::test_terms::int32_literal(0),
+            &crate::kernel::test_terms::int32_literal(1),
             4,
         );
         assert!(range.diagnostic_pointer_metadata().2);

@@ -208,8 +208,8 @@ fn resource_object_provenance_does_not_scan_same_raw_block() {
             resources = resources.unchecked_with_fact(ResourceFact::view_memory(
                 MemoryRange::new_with_element_width(
                     pointer(id),
-                    view(&int32_literal(0)),
-                    view(&int32_literal(4)),
+                    &int32_literal(0),
+                    &int32_literal(4),
                     1,
                 ),
             ));
@@ -217,8 +217,8 @@ fn resource_object_provenance_does_not_scan_same_raw_block() {
         resources = resources.unchecked_with_fact(ResourceFact::view_memory(
             MemoryRange::new_with_element_width(
                 target.clone(),
-                view(&int32_literal(0)),
-                view(&int32_literal(4)),
+                &int32_literal(0),
+                &int32_literal(4),
                 1,
             ),
         ));

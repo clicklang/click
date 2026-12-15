@@ -789,8 +789,8 @@ fn sole_symbolic_write_owner_preserves_bounds_authority_and_forks() {
     // unknown rather than trying owners until one happens to cover the query.
     let second = ResourceFact::own_memory(MemoryRange::new_with_element_width(
         alias,
-        crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(0)),
-        range.end_operand(),
+        &crate::kernel::test_terms::int32_literal(0),
+        range.int32_stored_bounds().unwrap()[1].operand_root(),
         1,
     ));
     let ambiguous = resources.clone().unchecked_with_fact(second.clone());

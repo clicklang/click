@@ -623,7 +623,7 @@ mod tests {
         );
         let memory = intern_memory(SymbolicMemory::new().with_block(pointer.base.clone(), 4));
         use crate::kernel::test_terms::{
-            int32_add, int32_literal, int32_read, int32_var, root_condition, view,
+            int32_add, int32_literal, int32_read, int32_var, root_condition,
         };
         let read = int32_read(ProgramPoint::at(&memory), pointer.clone());
         let bound = Variable(998_800 + index);
@@ -631,8 +631,8 @@ mod tests {
         let end = int32_add(read.clone(), int32_var(bound));
         let range = MemoryRange::new_with_element_width(
             Address::new("frame-target".into(), AddressOffset::constant(0)),
-            view(&zero),
-            view(&end),
+            &zero,
+            &end,
             4,
         );
         let origin = intern_memory(memory.memory().clone().with_call_memory_havoc(

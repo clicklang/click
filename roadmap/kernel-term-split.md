@@ -34,6 +34,8 @@ Metric: `git grep -c OldMachineTerm <revision> -- src`, summed.
 | 2026-12-14, #7064 (`c78019bc60`) | 7,197 | 445 |
 | 2026-12-14, #7076 (`c6dfab0be2`) | 6,845 | 433 |
 | 2026-12-14, #7081 (`eecbacfce7`) | 6,766 | 432 |
+| 2026-12-14, #7093 (`5d7d84e75a`) | 6,586 | 430 |
+| 2026-12-14, #7095 (`0c83f27b3c`) | 6,545 | 429 |
 
 Other counters on `3a8b47f934`: 313 `TODO(M5-delete)` markers;
 `collect_bitvector_carriers` 36 references; `TermRewrite::bits` at
@@ -430,11 +432,11 @@ shared guard and arm once. Keep
 
 Remaining consumers include
 
-- `memory_history.rs` and its submodules, including
-  `transport_framed_atomic_bitvector`, `normalize_exact_memory_loads_in_bitvector`,
-  `collect_bitvector_read_points` and `atomic_memory_load_equality_evidence`.
-  These concern framed transport, exact normalization, dependency tracking
-  and evidence. Preserve their separate obligations.
+- `memory_history.rs` and its submodules. Framed transport and exact
+  normalization use retained terms. Keep dependency collection separate from
+  equality evidence. In particular, `atomic_memory_load_equality_evidence`
+  consumes operand views and checks both address and load kind before
+  citing equality of the two read points.
 - `eval/memory_loads.rs`, `memory_state.rs`, `memory_reasoning.rs` and
   `resource_algebra.rs`. Resource arguments can still store a
   `ProgramValue` in `AlgebraicValue::Program`. Follow it through matching,
@@ -445,26 +447,27 @@ Remaining consumers include
 See the [pointer regression checks](../design/pointer-cleanup.md#regression-checks-to-keep-together)
 when changing offset reconstruction. The broader pointer cleanup is deferred.
 
-- `exact_pointer_offset_i64_with_guards` (`eval/operators.rs`): callers use
-  `.structural_value()`, an `OldMachineTerm`. Produce a root directly.
-  Unblocked now that #6967 is in.
-- `object_pointer_address` must produce an access-class-annotated root
-  (built at construction, fact-stable). Waiting test:
-  `annotated_alignment_premise_tests::alignment_certificates_cite_the_exact_annotated_premise`
-  (`condition_reasoning/order_paths.rs` ~3700).
-- `MemoryRange` constructors (`new`, `new_with_element_width`, `new_wide`,
-  `from_pointer_value`, `from_pointer_value_wide`) take views through
-  `range_bound(format, view)` (`eval/primitives/contracts.rs`). About 617
-  callers are wrapped `Old(&x)`. Convert production callers first, then
-  delete `range_bound`'s Old arm. The same applies to `SubobjectBounds::new(_, Old(..))`.
-- `with_element_count` / `with_replaced_element_count` already take a view
-  and split only in `MachineComponent::element_count`. Delete the Old arms
-  once callers pass `Shared` (grep `with_element_count(Old(`).
-- `checked_narrowing_identity_readings` can now use the view form of
-  `IntegerTerm::from_machine`.
-- `AllocationSize::bytes`, `MemoryBlock::size` and about 20 `block_size`
-  callers: branch `claude/omt-b-blocksize` has root forms for these and the
-  derivation `bytes` fields. It is unfinished and may not compile.
+The five `MemoryRange` constructors take borrowed roots. Each endpoint
+is observed at the range's index type, signed 32-bit or unsigned 64-bit.
+`range_bound` and the old endpoint accessors are gone. When raising a
+range on a named pointer, `matches_int32_range_at` checks the complete
+reconstructed range, including origin, carrier and holes. Keep
+`spelling_a_range_preserves_the_selected_bound_and_exact_pointer`.
+
+`exact_pointer_offset_i64_with_guards` returns a retained index. Pointer
+element counts use roots. Local storage keeps the original allocation
+size and projects the signed byte endpoint at `local_storage_range`.
+`MemoryBlock::size` and `SymbolicMemory::block_size` are gone. Keep
+`retiring_symbolic_local_storage_keeps_the_layout_query_and_its_index_width`.
+
+Remaining work includes
+
+- Convert `SubobjectBounds::new` and its callers to root widths.
+- Preserve the access class when removing `written_object_pointer_word`
+  and its remaining consumers. Keep
+  `alignment_certificates_cite_the_exact_annotated_premise`.
+- Inspect the retained cast in `checked_narrowing_identity_readings`
+  without reconstructing its written operand.
 
 ### Condition reasoning
 

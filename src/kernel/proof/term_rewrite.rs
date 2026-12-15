@@ -13215,11 +13215,7 @@ mod tests {
                 ),
                 word(end),
             ),
-            MemoryRange::new(
-                base.address().clone(),
-                MachineOperandView::Shared(&int32_literal(0)),
-                MachineOperandView::Shared(&int32_var(end)),
-            ),
+            MemoryRange::new(base.address().clone(), &int32_literal(0), &int32_var(end)),
         ];
         let expected = [
             BTreeSet::from([offset, end]),

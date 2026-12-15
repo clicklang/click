@@ -228,12 +228,8 @@ pub(super) fn bind(
         } else {
             MemoryRange::new_wide(
                 pointer.clone(),
-                crate::kernel::MachineOperandView::Shared(
-                    &crate::kernel::KernelTerm::int32_literal(0),
-                ),
-                crate::kernel::MachineOperandView::Shared(
-                    &crate::kernel::KernelTerm::int32_literal(bytes),
-                ),
+                &crate::kernel::KernelTerm::int32_literal(0),
+                &crate::kernel::KernelTerm::int32_literal(bytes),
                 1,
             )
         };

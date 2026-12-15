@@ -3556,8 +3556,8 @@ mod owned_anchor_tests {
             pointers.iter().map(|pointer| {
                 ResourceFact::own_memory(MemoryRange::new_with_element_width(
                     pointer.clone(),
-                    MachineOperandView::Shared(&crate::kernel::test_terms::int32_literal(0)),
-                    MachineOperandView::Shared(&crate::kernel::test_terms::int32_literal(1)),
+                    &crate::kernel::test_terms::int32_literal(0),
+                    &crate::kernel::test_terms::int32_literal(1),
                     8,
                 ))
             }),

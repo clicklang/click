@@ -7107,7 +7107,7 @@ mod shared_range_index_tests {
         let pointer = base.offset_by_shared_elements(index.clone(), 4);
         let zero = t::int32_literal(0);
         let end = t::int32_literal(8);
-        let range = MemoryRange::new(base.clone(), t::view(&zero), t::view(&end));
+        let range = MemoryRange::new(base.clone(), &zero, &end);
         let lower = index_comparison(
             CompareRelation::LessEqual,
             t::view(&zero),
@@ -7150,7 +7150,7 @@ mod shared_range_index_tests {
             crate::kernel::test_terms::int32_var_offset(Variable(1018323), 4),
         );
         let pointer = base.offset_by_int32_elements(t::view(&absolute));
-        let range = MemoryRange::new(base.clone(), t::view(&start), t::view(&end));
+        let range = MemoryRange::new(base.clone(), &start, &end);
         let lower = t::root_condition::signed_less_equal(start.clone(), absolute.clone());
         let upper = t::root_condition::signed_less_than(absolute, end.clone());
         let lower_only = PureFactContext::new().assume_condition_field(lower, true);

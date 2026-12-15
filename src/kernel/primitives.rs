@@ -10663,8 +10663,8 @@ impl AllocationSize {
     pub(in crate::kernel) fn local_storage_range(&self, base: Address) -> MemoryRange {
         MemoryRange::new_with_element_width(
             base,
-            MachineOperandView::Shared(&KernelTerm::int32_literal(0)),
-            self.byte_operand(),
+            &KernelTerm::int32_literal(0),
+            self.bytes.operand_root(),
             1,
         )
     }
