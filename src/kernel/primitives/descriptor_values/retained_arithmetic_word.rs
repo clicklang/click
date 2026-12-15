@@ -580,7 +580,8 @@ mod tests {
                 assert_eq!(KernelTermExport::machine(&retained).unwrap(), native);
             }
         }
-        let native = OldMachineTerm::uint64_bitwise_not(KernelTermExport::machine(&x).unwrap());
+        let expected =
+            KernelTerm::machine_unary_shared(FORMAT, MachineUnaryOp::BitwiseNot, x.clone());
         let exports = KernelTermExport::machine_export_count();
         let complement = RetainedUInt64::from_operator_result(x)
             .unwrap()
@@ -588,6 +589,6 @@ mod tests {
             .unwrap()
             .into_operator_root();
         assert_eq!(KernelTermExport::machine_export_count(), exports);
-        assert_eq!(KernelTermExport::machine(&complement).unwrap(), native);
+        assert_eq!(complement, expected);
     }
 }
