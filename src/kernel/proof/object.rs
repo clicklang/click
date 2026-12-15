@@ -3322,7 +3322,6 @@ impl<P: Clone, O: Clone, E: Clone> ProofBranches<ProofBranch<ProofObligation<P, 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kernel::StoredConditionTerm;
     use crate::kernel::proof::PropositionObligation;
     use crate::kernel::{OldMachineTerm, Sort, Term, Variable};
 

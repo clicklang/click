@@ -227,10 +227,6 @@ impl KernelFloatType {
         .expect("binary width");
         OldMachineTerm::FloatArithmetic(StoredFloatArithmetic::from_root(&root))
     }
-    pub(crate) fn evaluated_machine_negate(self, value: OldMachineTerm) -> OldMachineTerm {
-        let root = FloatOperandView::Native(self, &value).evaluated_negate();
-        KernelTermExport::float_machine(&root).expect("evaluated float")
-    }
 
     pub(crate) fn evaluated_machine_binary(
         self,

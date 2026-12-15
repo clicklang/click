@@ -10,8 +10,6 @@ pub(crate) use return_producer::CheckedReturnSeed;
 use super::{PersistentOrderedSet, PersistentSequence, PureFactStore, SharedValue};
 #[cfg(test)]
 use crate::kernel::LoadKind;
-#[cfg(test)]
-use crate::kernel::MemoryRange;
 use crate::kernel::population_authority::storage_creation::{
     CheckedPopulationAuthorityExchange, CheckedPopulationMemberExchange,
 };

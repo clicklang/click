@@ -24,7 +24,6 @@ fn returning_case(value: Option<u32>, result: u32) -> SwitchCase {
 
 #[test]
 fn switch_cases_use_the_promoted_value_of_signed_unsigned_and_boolean_selectors() {
-    use MachineIntegerType as T;
     for (value, label) in [
         (
             ProgramValue::Int8(crate::kernel::RetainedInt8::literal(0xff)),

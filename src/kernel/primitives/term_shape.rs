@@ -31,34 +31,7 @@ pub(crate) enum BitvectorUnaryOp {
     Float64Negate,
 }
 
-/// The operator and format of a machine operator node, or the spelling of a
-/// conversion, which its variant alone does not name
-/// ([`OldMachineTerm::machine_operator`]).
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
-pub(crate) enum MachineOperator {
-    Binary(MachineBinaryOp, MachineIntegerType),
-    Unary(MachineUnaryOp, MachineIntegerType),
-    Cast(MachineCastSpelling),
-}
-
 impl OldMachineTerm {
-    /// The operator and format of a `Binary` or `Unary` node and the
-    /// spelling of a `Cast`, `None` for any other. Code that compares nodes
-    /// by variant (a discriminant test, a shape hash) compares this too,
-    /// since one variant spells every machine operator and every
-    /// conversion.
-    pub(crate) fn machine_operator(&self) -> Option<MachineOperator> {
-        match self {
-            Self::RetainedBinary { op, format, .. } => Some(MachineOperator::Binary(*op, *format)),
-            Self::RetainedUnary(unary) => {
-                let (format, op, _) = unary.parts();
-                Some(MachineOperator::Unary(op, format))
-            }
-            Self::Cast { spelling, .. } => Some(MachineOperator::Cast(*spelling)),
-            _ => None,
-        }
-    }
-
     /// The operator and operands of a two-operand arithmetic node, or `None`
     /// for every other variant.
     pub(crate) fn as_binary(&self) -> Option<(BitvectorBinaryOp, &Self, &Self)> {
@@ -508,32 +481,6 @@ impl BitvectorComparisonOp {
             Self::Overflows(format, operation) => {
                 StoredConditionTerm::written_overflow(format, operation, operands)
             }
-        }
-    }
-
-    /// Applies the comparison through its smart constructor.
-    pub(crate) fn build(
-        self,
-        left: OldMachineTerm,
-        right: OldMachineTerm,
-    ) -> crate::kernel::StoredConditionTerm {
-        match self {
-            Self::Compare(format, relation) => StoredConditionTerm::machine_compare(
-                format,
-                relation,
-                [
-                    crate::kernel::MachineOperandView::Old(&left),
-                    crate::kernel::MachineOperandView::Old(&right),
-                ],
-            ),
-            Self::Overflows(format, op) => StoredConditionTerm::machine_overflows(
-                format,
-                op,
-                [
-                    crate::kernel::MachineOperandView::Old(&left),
-                    crate::kernel::MachineOperandView::Old(&right),
-                ],
-            ),
         }
     }
 }

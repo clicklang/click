@@ -15,8 +15,6 @@
 
 use super::{Operation, Relation};
 use crate::kernel::MachineBinaryOp;
-#[cfg(test)]
-use crate::kernel::StoredConditionTerm;
 use crate::kernel::{BooleanOperandView, CompareRelation, MachineOperandView};
 use crate::kernel::{MachineIntegerType, OldMachineTerm};
 

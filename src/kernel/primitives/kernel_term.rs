@@ -48,8 +48,6 @@ mod pointers;
 pub use addresses::{Address, AddressParts};
 pub(crate) use addresses::{AddressBlock, SharedAddress, SharedAddressBase};
 pub use machine::KernelMachineLiteral;
-#[cfg(test)]
-pub(in crate::kernel) use machine::wrap_exact as wrap_exact_machine_value;
 pub(super) use machine::wrap_read;
 pub(in crate::kernel) use machine::wrap_root as wrap_machine_root;
 use num_bigint::BigInt;

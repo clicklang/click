@@ -186,44 +186,22 @@ impl StoredConditionTerm {
             .expect("machine comparison is Boolean")
     }
 
-    fn signed_word64_order(
-        relation: CompareRelation,
-        left: OldMachineTerm,
-        right: OldMachineTerm,
-    ) -> Self {
-        if let Some(value) = int64_signed_order_by_width(&left, &right, |a, b| relation.holds(a, b))
-        {
-            return Self::constant(value);
-        }
-        Self::written_word_comparison(MachineIntegerType::Int64, relation, &left, &right)
-    }
-
-    /// [`Self::signed_word64_order`] over operand views: a written pair takes
-    /// the written constructor; otherwise the same width fold reads the views
-    /// and a remaining comparison keeps both roots.
+    /// Fold an order decided by the operands' ranges. A written pair keeps
+    /// its original read spelling when the comparison survives.
     pub(in crate::kernel) fn signed_word64_order_views(
         relation: CompareRelation,
         left: MachineOperandView<'_>,
         right: MachineOperandView<'_>,
     ) -> Self {
-        if let (MachineOperandView::Old(left), MachineOperandView::Old(right)) = (left, right) {
-            return Self::signed_word64_order(relation, left.clone(), right.clone());
-        }
         if let Some(value) =
             int64_signed_order_by_width_views(left, right, |a, b| relation.holds(a, b))
         {
             return Self::constant(value);
         }
+        if let (MachineOperandView::Old(left), MachineOperandView::Old(right)) = (left, right) {
+            return Self::written_word_comparison(MachineIntegerType::Int64, relation, left, right);
+        }
         Self::written_machine_comparison(MachineIntegerType::Int64, relation, [left, right])
-    }
-
-    #[cfg(test)]
-    pub(crate) fn int64_signed_less_than(left: OldMachineTerm, right: OldMachineTerm) -> Self {
-        Self::signed_word64_order(CompareRelation::LessThan, left, right)
-    }
-
-    pub(crate) fn int64_signed_less_equal(left: OldMachineTerm, right: OldMachineTerm) -> Self {
-        Self::signed_word64_order(CompareRelation::LessEqual, left, right)
     }
 
     /// Fold at the observed signedness, preserving the direction of raw equalities
@@ -672,18 +650,6 @@ pub(in crate::kernel) fn int64_subtract_interval_fits(
 /// every pair of values in those ranges gives the same answer: `cast64(x) >
 /// 9223372036854775807` is false for an `int` `x`, as is `t > INT64_MAX` for
 /// any `t`. A root without a narrower range has the whole `int64` range.
-fn int64_signed_order_by_width(
-    left: &OldMachineTerm,
-    right: &OldMachineTerm,
-    holds: impl Fn(i64, i64) -> bool,
-) -> Option<bool> {
-    int64_signed_order_by_width_views(
-        MachineOperandView::Old(left),
-        MachineOperandView::Old(right),
-        holds,
-    )
-}
-
 pub(in crate::kernel) fn int64_signed_order_by_width_views(
     left: MachineOperandView<'_>,
     right: MachineOperandView<'_>,

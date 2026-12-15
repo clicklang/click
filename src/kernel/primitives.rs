@@ -296,8 +296,6 @@ impl TrailingLiterals {
     }
 }
 
-#[cfg(test)]
-pub(in crate::kernel) use kernel_term::wrap_exact_machine_value;
 pub(crate) use kernel_term::{
     BooleanOperandView, ErasedRoot, FloatOperandView, KernelConstructor, KernelFold,
     KernelFoldIndex, KernelMatch, KernelTermExport, KernelTermImport,
