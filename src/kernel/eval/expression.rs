@@ -2442,19 +2442,20 @@ pub(super) fn evaluate_cast_value_paths(
                 } else if integer_mode == IntegerCastMode::UInt64BitsToInt64 {
                     let numeric = value.numeric_value();
                     match (target_type, numeric) {
-                        (ProgramType::Int64, ProgramValue::UInt64(_)) => {
+                        (ProgramType::Int64, ProgramValue::UInt64(bits)) => {
                             let format = MachineIntegerType::Int64;
                             let retained = ExecutionValue::Native(numeric.clone());
-                            crate::kernel::spec::execution_machine_cast(&retained, format, integer_mode)
-                                .and_then(|root| crate::kernel::RetainedInt64::from_operator_result(root).ok())
-                                .or_else(|| {
-                                    let written = crate::kernel::spec::program_value_bitvector_term(numeric)?;
-                                    crate::kernel::RetainedInt64::from_exact_word(
-                                        crate::kernel::machine_integer::conversion::reinterpret_uint64_as_signed(written),
-                                    )
-                                })
-                                .map(ProgramValue::Int64)
-                                .ok_or(RuntimeError::TypeMismatch)
+                            crate::kernel::spec::execution_machine_cast(
+                                &retained,
+                                format,
+                                integer_mode,
+                            )
+                            .and_then(|root| {
+                                crate::kernel::RetainedInt64::from_operator_result(root).ok()
+                            })
+                            .or_else(|| bits.reinterpret_as_signed())
+                            .map(ProgramValue::Int64)
+                            .ok_or(RuntimeError::TypeMismatch)
                         }
                         _ => Err(RuntimeError::TypeMismatch),
                     }
@@ -2522,29 +2523,10 @@ pub(super) fn evaluate_cast_value_paths(
                     else {
                         return Ok(value);
                     };
-                    let written;
-                    let bits = match word.numeric_value() {
-                        ProgramValue::UInt64(word)
-                            if word.written_read().is_some()
-                                || matches!(
-                                    word.written_leaf(),
-                                    Some(WrittenMachineLeaf::Literal(
-                                        MachineIntegerType::UInt64,
-                                        _
-                                    ))
-                                ) =>
-                        {
-                            MachineOperandView::Shared(word.operand_root())
-                        }
-                        _ => {
-                            let Some(bits) =
-                                crate::kernel::spec::program_value_bitvector_term(word)
-                            else {
-                                return Ok(value);
-                            };
-                            written = bits;
-                            MachineOperandView::Old(&written)
-                        }
+                    let Some(bits) =
+                        crate::kernel::spec::program_value_bitvector_input(word.numeric_value())
+                    else {
+                        return Ok(value);
                     };
                     if effective_assumptions.decide_boolean_operand(
                         StoredConditionTerm::pointer_word_is_zero(bits).producer_view(),

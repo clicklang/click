@@ -486,9 +486,19 @@ mod shared_query_tests {
             if root == &KernelTerm::machine_word(format, 1)));
         let cold = query.stored_condition();
         assert_eq!(KernelTermExport::machine_export_count(), exports);
-        for operand in &query.operands {
-            operand.boxed_value();
-        }
+        let [
+            ComparisonOperand::Observation(machine),
+            ComparisonOperand::Literal(literal),
+        ] = &query.operands
+        else {
+            panic!("expected an observation and its literal bound");
+        };
+        // TODO(M5-delete): remove this warm-cache check when the two
+        // descriptor output caches disappear.
+        machine.value();
+        literal.old_form();
+        assert!(machine.has_boxed_operand());
+        assert!(literal.has_written_output());
         let exports = KernelTermExport::machine_export_count();
         assert!(
             query

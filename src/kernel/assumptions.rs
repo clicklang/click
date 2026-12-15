@@ -2349,22 +2349,35 @@ fn stored_read_equality_keeps_its_anchored_premise() {
 
 #[test]
 fn rebuilding_order_bounds_indexes_a_cold_narrow_comparison() {
-    use crate::kernel::machine_integer::comparison::widen_written_narrow_comparison;
+    use crate::kernel::{KernelTerm, MachineCastSpelling, test_terms as t};
 
     let _session = crate::kernel::VerificationSession::enter();
     let format = MachineIntegerType::UInt16;
     let relation = CompareRelation::LessThan;
-    let left = OldMachineTerm::var(Variable(982_901));
-    let right = OldMachineTerm::narrow_constant(format, 495);
+    let left = t::machine_variable(format, Variable(982_901));
+    let right = t::machine_literal(format, 495);
     let fact = StoredConditionTerm::written_machine_comparison_with_raw_reads(
         format,
         relation,
-        [&left, &right].map(MachineOperandView::Old),
+        [&left, &right].map(MachineOperandView::Shared),
     );
     let mut context = PureFactContext::new();
     context.condition_facts = context.condition_facts.with_inserted(fact.clone(), true);
     context.rebuild_signed_order_bounds();
-    let widened = widen_written_narrow_comparison(format, relation, [&left, &right]);
+    let widened = StoredConditionTerm::from_root(KernelTerm::boolean_comparison_raw(
+        MachineIntegerType::Int32,
+        relation,
+        [
+            KernelTerm::machine_cast_shared(
+                MachineCastSpelling::Generic,
+                format,
+                MachineIntegerType::Int32,
+                left,
+            ),
+            KernelTerm::int32_literal(495),
+        ],
+    ))
+    .unwrap();
     let (format, relation, [lower, upper]) = widened.producer_view().comparison().unwrap();
     let source = context
         .signed_order_bounds
