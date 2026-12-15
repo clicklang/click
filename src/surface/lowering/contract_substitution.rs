@@ -526,59 +526,6 @@ fn binder_spelling(
     }
 }
 
-fn typed_quantifier(
-    all: bool,
-    click_type: ClickType,
-    name: SurfaceBinder,
-    written_name: Option<String>,
-    body: SyntaxProposition,
-) -> SyntaxProposition {
-    let body = Box::new(body);
-    if all {
-        SyntaxProposition::ForAll {
-            click_type,
-            name,
-            written_name,
-            body,
-        }
-    } else {
-        SyntaxProposition::Exists {
-            click_type,
-            name,
-            written_name,
-            body,
-        }
-    }
-}
-
-fn range_quantifier(
-    all: bool,
-    start: SyntaxTerm,
-    end: SyntaxTerm,
-    item: SurfaceBinder,
-    written_item: Option<String>,
-    body: SyntaxProposition,
-) -> SyntaxProposition {
-    let body = Box::new(body);
-    if all {
-        SyntaxProposition::RangeAll {
-            start,
-            end,
-            item,
-            written_item,
-            body,
-        }
-    } else {
-        SyntaxProposition::RangeAny {
-            start,
-            end,
-            item,
-            written_item,
-            body,
-        }
-    }
-}
-
 fn prepare_click_proposition_binding_body(
     binder: &SurfaceBinder,
     body: &SyntaxProposition,

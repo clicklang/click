@@ -2878,214 +2878,149 @@ pub(crate) fn proposition_bool_value(proposition: SyntaxProposition) -> Result<S
     }
 }
 
+fn typed_quantifier(
+    all: bool,
+    click_type: ClickType,
+    name: SurfaceBinder,
+    written_name: Option<String>,
+    body: SyntaxProposition,
+) -> SyntaxProposition {
+    let body = Box::new(body);
+    if all {
+        SyntaxProposition::ForAll {
+            click_type,
+            name,
+            written_name,
+            body,
+        }
+    } else {
+        SyntaxProposition::Exists {
+            click_type,
+            name,
+            written_name,
+            body,
+        }
+    }
+}
+
+fn range_quantifier(
+    all: bool,
+    start: SyntaxTerm,
+    end: SyntaxTerm,
+    item: SurfaceBinder,
+    written_item: Option<String>,
+    body: SyntaxProposition,
+) -> SyntaxProposition {
+    let body = Box::new(body);
+    if all {
+        SyntaxProposition::RangeAll {
+            start,
+            end,
+            item,
+            written_item,
+            body,
+        }
+    } else {
+        SyntaxProposition::RangeAny {
+            start,
+            end,
+            item,
+            written_item,
+            body,
+        }
+    }
+}
+
 pub(crate) fn clone_click_proposition_iteratively(
     proposition: &SyntaxProposition,
 ) -> SyntaxProposition {
+    use SyntaxProposition::*;
     enum Frame<'a> {
         Visit(&'a SyntaxProposition),
-        BuildAt(ProgramPointSelector),
-        BuildAnd,
-        BuildOr,
-        BuildNot,
-        BuildImplies,
-        BuildForAll {
-            click_type: ClickType,
-            name: SurfaceBinder,
-            written_name: Option<String>,
-        },
-        BuildExists {
-            click_type: ClickType,
-            name: SurfaceBinder,
-            written_name: Option<String>,
-        },
-        BuildRangeAll {
-            start: SyntaxTerm,
-            end: SyntaxTerm,
-            item: SurfaceBinder,
-            written_item: Option<String>,
-        },
-        BuildRangeAny {
-            start: SyntaxTerm,
-            end: SyntaxTerm,
-            item: SurfaceBinder,
-            written_item: Option<String>,
-        },
+        Build(&'a SyntaxProposition),
     }
 
     let mut frames = vec![Frame::Visit(proposition)];
     let mut values = Vec::new();
     while let Some(frame) = frames.pop() {
         match frame {
-            Frame::Visit(proposition) => {
+            Frame::Visit(node) => {
                 #[cfg(test)]
                 CLICK_PROPOSITION_NODES_COPIED.with(|copied| copied.set(copied.get() + 1));
-                match proposition {
-                    SyntaxProposition::At {
-                        selector,
-                        proposition,
-                    } => {
-                        frames.push(Frame::BuildAt(selector.clone()));
-                        frames.push(Frame::Visit(proposition));
-                    }
-                    SyntaxProposition::And(left, right) => {
-                        frames.push(Frame::BuildAnd);
+                match node {
+                    And(left, right) | Or(left, right) | Implies(left, right) => {
+                        frames.push(Frame::Build(node));
                         frames.push(Frame::Visit(right));
                         frames.push(Frame::Visit(left));
                     }
-                    SyntaxProposition::Or(left, right) => {
-                        frames.push(Frame::BuildOr);
-                        frames.push(Frame::Visit(right));
-                        frames.push(Frame::Visit(left));
+                    At {
+                        proposition: body, ..
                     }
-                    SyntaxProposition::Not(body) => {
-                        frames.push(Frame::BuildNot);
+                    | Not(body)
+                    | ForAll { body, .. }
+                    | Exists { body, .. }
+                    | RangeAll { body, .. }
+                    | RangeAny { body, .. } => {
+                        frames.push(Frame::Build(node));
                         frames.push(Frame::Visit(body));
                     }
-                    SyntaxProposition::Implies(left, right) => {
-                        frames.push(Frame::BuildImplies);
-                        frames.push(Frame::Visit(right));
-                        frames.push(Frame::Visit(left));
-                    }
-                    SyntaxProposition::ForAll {
-                        click_type,
-                        name,
-                        written_name,
-                        body,
-                    } => {
-                        frames.push(Frame::BuildForAll {
-                            click_type: click_type.clone(),
-                            name: name.clone(),
-                            written_name: written_name.clone(),
-                        });
-                        frames.push(Frame::Visit(body));
-                    }
-                    SyntaxProposition::Exists {
-                        click_type,
-                        name,
-                        written_name,
-                        body,
-                    } => {
-                        frames.push(Frame::BuildExists {
-                            click_type: click_type.clone(),
-                            name: name.clone(),
-                            written_name: written_name.clone(),
-                        });
-                        frames.push(Frame::Visit(body));
-                    }
-                    SyntaxProposition::RangeAll {
-                        start,
-                        end,
-                        item,
-                        written_item,
-                        body,
-                    } => {
-                        frames.push(Frame::BuildRangeAll {
-                            start: start.clone(),
-                            end: end.clone(),
-                            item: item.clone(),
-                            written_item: written_item.clone(),
-                        });
-                        frames.push(Frame::Visit(body));
-                    }
-                    SyntaxProposition::RangeAny {
-                        start,
-                        end,
-                        item,
-                        written_item,
-                        body,
-                    } => {
-                        frames.push(Frame::BuildRangeAny {
-                            start: start.clone(),
-                            end: end.clone(),
-                            item: item.clone(),
-                            written_item: written_item.clone(),
-                        });
-                        frames.push(Frame::Visit(body));
-                    }
-                    atomic => values.push(clone_click_proposition_atom(atomic)),
+                    atom => values.push(clone_click_proposition_atom(atom)),
                 }
             }
-            Frame::BuildAt(selector) => {
-                let proposition = values.pop().expect("the anchored proposition is cloned");
-                values.push(SyntaxProposition::At {
-                    selector,
-                    proposition: Box::new(proposition),
-                });
-            }
-            Frame::BuildAnd => {
-                let right = values.pop().expect("the right proposition is cloned");
-                let left = values.pop().expect("the left proposition is cloned");
-                values.push(SyntaxProposition::And(Box::new(left), Box::new(right)));
-            }
-            Frame::BuildOr => {
-                let right = values.pop().expect("the right proposition is cloned");
-                let left = values.pop().expect("the left proposition is cloned");
-                values.push(SyntaxProposition::Or(Box::new(left), Box::new(right)));
-            }
-            Frame::BuildNot => {
-                let body = values.pop().expect("the proposition body is cloned");
-                values.push(SyntaxProposition::Not(Box::new(body)));
-            }
-            Frame::BuildImplies => {
-                let right = values.pop().expect("the implication consequent is cloned");
-                let left = values.pop().expect("the implication antecedent is cloned");
-                values.push(SyntaxProposition::Implies(Box::new(left), Box::new(right)));
-            }
-            Frame::BuildForAll {
-                click_type,
-                name,
-                written_name,
-            } => {
-                let body = values.pop().expect("the forall body is cloned");
-                values.push(SyntaxProposition::ForAll {
-                    click_type,
-                    name,
-                    written_name,
-                    body: Box::new(body),
-                });
-            }
-            Frame::BuildExists {
-                click_type,
-                name,
-                written_name,
-            } => {
-                let body = values.pop().expect("the exists body is cloned");
-                values.push(SyntaxProposition::Exists {
-                    click_type,
-                    name,
-                    written_name,
-                    body: Box::new(body),
-                });
-            }
-            Frame::BuildRangeAll {
-                start,
-                end,
-                item,
-                written_item,
-            } => {
-                let body = values.pop().expect("the range-all body is cloned");
-                values.push(SyntaxProposition::RangeAll {
-                    start,
-                    end,
-                    item,
-                    written_item,
-                    body: Box::new(body),
-                });
-            }
-            Frame::BuildRangeAny {
-                start,
-                end,
-                item,
-                written_item,
-            } => {
-                let body = values.pop().expect("the range-any body is cloned");
-                values.push(SyntaxProposition::RangeAny {
-                    start,
-                    end,
-                    item,
-                    written_item,
-                    body: Box::new(body),
-                });
+            Frame::Build(node) => {
+                let child = values.pop().expect("the last child is cloned");
+                let mut left = || Box::new(values.pop().expect("the left child is cloned"));
+                let rebuilt = match node {
+                    At { selector, .. } => At {
+                        selector: selector.clone(),
+                        proposition: Box::new(child),
+                    },
+                    Not(_) => Not(Box::new(child)),
+                    And(..) => And(left(), Box::new(child)),
+                    Or(..) => Or(left(), Box::new(child)),
+                    Implies(..) => Implies(left(), Box::new(child)),
+                    ForAll {
+                        click_type,
+                        name,
+                        written_name,
+                        ..
+                    }
+                    | Exists {
+                        click_type,
+                        name,
+                        written_name,
+                        ..
+                    } => typed_quantifier(
+                        matches!(node, ForAll { .. }),
+                        click_type.clone(),
+                        name.clone(),
+                        written_name.clone(),
+                        child,
+                    ),
+                    RangeAll {
+                        start,
+                        end,
+                        item,
+                        written_item,
+                        ..
+                    }
+                    | RangeAny {
+                        start,
+                        end,
+                        item,
+                        written_item,
+                        ..
+                    } => range_quantifier(
+                        matches!(node, RangeAll { .. }),
+                        start.clone(),
+                        end.clone(),
+                        item.clone(),
+                        written_item.clone(),
+                        child,
+                    ),
+                    _ => unreachable!("atoms are cloned on visit"),
+                };
+                values.push(rebuilt);
             }
         }
     }

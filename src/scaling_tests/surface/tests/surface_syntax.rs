@@ -285,3 +285,35 @@ fn requirement_spelling_selects_one_recorded_enclosing_clause() {
     }
     assert!(work.iter().all(|cost| *cost == work[0]), "{work:?}");
 }
+
+#[test]
+fn cloning_nested_anchors_copies_each_node_once() {
+    use crate::surface::{CLICK_PROPOSITION_NODES_COPIED, ProgramPointSelector, bool_literal};
+    for depth in [64, 256, 1024] {
+        let mut root = SyntaxProposition::Value(bool_literal(true));
+        for i in 0..depth {
+            root = SyntaxProposition::At {
+                selector: ProgramPointSelector::test_entry(i.to_string()),
+                proposition: Box::new(root),
+            };
+        }
+        let before = CLICK_PROPOSITION_NODES_COPIED.get();
+        let copy = root.clone();
+        assert_eq!(CLICK_PROPOSITION_NODES_COPIED.get() - before, depth + 1);
+        // Unwrap iteratively so the test does not depend on recursive drop or equality.
+        for mut node in [root, copy] {
+            for i in (0..depth).rev() {
+                let SyntaxProposition::At {
+                    selector,
+                    proposition,
+                } = node
+                else {
+                    panic!("missing anchor")
+                };
+                assert_eq!(selector, ProgramPointSelector::test_entry(i.to_string()));
+                node = *proposition;
+            }
+            assert_eq!(node, SyntaxProposition::Value(bool_literal(true)));
+        }
+    }
+}
