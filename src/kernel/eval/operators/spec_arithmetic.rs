@@ -465,14 +465,17 @@ fn retained_uint64_spec_shift(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::kernel::test_terms as t;
 
     #[test]
     fn rust_shift_carrier_discharges_only_established_count_domains() {
         let left = ProgramValue::Int8(crate::kernel::RetainedInt8::variable(Variable(991_500)));
-        let count = OldMachineTerm::var(Variable(991_501));
-        let right = uint32(count.clone());
-        let bound =
-            StoredConditionTerm::unsigned_less_than(count, OldMachineTerm::uint32_constant(8));
+        let count = t::uint32_var(Variable(991_501));
+        let right = t::uint32_value(count.clone());
+        let bound = t::root_condition::unsigned_less_than(
+            count,
+            t::machine_literal(MachineIntegerType::UInt32, 8),
+        );
         let empty = PureFactContext::new();
         let defined = empty.clone().assume_condition_field(bound.clone(), true);
         let invalid = empty.clone().assume_condition_field(bound, false);
@@ -621,21 +624,9 @@ mod tests {
                 MachineBinaryOp::ShiftLeft,
                 MachineBinaryOp::ShiftRight,
             ] {
-                let wrap = |term| match format {
-                    MachineIntegerType::Int32 => crate::kernel::int32(term),
-                    MachineIntegerType::UInt32 => {
-                        ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(term))
-                    }
-                    MachineIntegerType::Int64 => {
-                        ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(term))
-                    }
-                    MachineIntegerType::UInt64 => {
-                        ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(term))
-                    }
-                    _ => unreachable!(),
-                };
-                let left = OldMachineTerm::var(Variable(991_000));
-                let right = OldMachineTerm::var(Variable(991_001));
+                let wrap = |root| t::machine_value(format, root);
+                let left = t::machine_variable(format, Variable(991_000));
+                let right = t::machine_variable(format, Variable(991_001));
                 for mode in [SpecDivision::Total, SpecDivision::CDefined] {
                     let path = apply_spec_machine_arithmetic(
                         op,
@@ -648,7 +639,7 @@ mod tests {
                     .unwrap();
                     assert_eq!(
                         path.outcome,
-                        ExpressionOutcome::Value(wrap(OldMachineTerm::machine_binary(
+                        ExpressionOutcome::Value(wrap(t::binary(
                             format,
                             op,
                             left.clone(),
@@ -680,37 +671,28 @@ mod tests {
 
     #[test]
     fn symbolic_arithmetic_retains_cancellation_and_identity_nodes() {
-        let x = OldMachineTerm::var(Variable(991_100));
-        let one = OldMachineTerm::constant(1);
-        let sum = OldMachineTerm::logical_machine_binary(
-            MachineIntegerType::Int32,
-            MachineBinaryOp::Add,
-            x.clone(),
-            one.clone(),
-        );
+        let x = t::int32_variable(991_100);
+        let one = t::int32_literal(1);
+        let sum = t::int32_add(x.clone(), one.clone());
         for (op, left, right) in [
             (MachineBinaryOp::Subtract, sum, x.clone()),
             (MachineBinaryOp::Subtract, x.clone(), x.clone()),
-            (MachineBinaryOp::Add, x.clone(), OldMachineTerm::constant(0)),
-            (
-                MachineBinaryOp::Multiply,
-                x.clone(),
-                OldMachineTerm::constant(0),
-            ),
+            (MachineBinaryOp::Add, x.clone(), t::int32_literal(0)),
+            (MachineBinaryOp::Multiply, x.clone(), t::int32_literal(0)),
             (MachineBinaryOp::Divide, x, one),
         ] {
             let path = apply_spec_machine_arithmetic(
                 op,
                 SpecDivision::Total,
-                &crate::kernel::int32(left.clone()),
-                &crate::kernel::int32(right.clone()),
+                &t::int32_value(left.clone()),
+                &t::int32_value(right.clone()),
                 &ExecutionFacts::default(),
                 &[],
             )
             .unwrap();
             assert_eq!(
                 path.outcome,
-                ExpressionOutcome::Value(crate::kernel::int32(OldMachineTerm::written_binary(
+                ExpressionOutcome::Value(t::int32_value(t::machine_binary(
                     MachineIntegerType::Int32,
                     op,
                     left,
@@ -755,22 +737,8 @@ mod tests {
             MachineIntegerType::Int64,
             MachineIntegerType::UInt64,
         ] {
-            let word = |value: i64| {
-                crate::kernel::machine_integer::range::constant_word(format, &value.into()).unwrap()
-            };
-            let wrap = |term| match format {
-                MachineIntegerType::Int32 => crate::kernel::int32(term),
-                MachineIntegerType::UInt32 => {
-                    ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(term))
-                }
-                MachineIntegerType::Int64 => {
-                    ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(term))
-                }
-                MachineIntegerType::UInt64 => {
-                    ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(term))
-                }
-                _ => unreachable!(),
-            };
+            let word = |value| t::machine_literal(format, value);
+            let wrap = |root| t::machine_value(format, root);
             for op in [MachineBinaryOp::Divide, MachineBinaryOp::Remainder] {
                 let (left, right) = (word(7), word(0));
                 let total = apply_spec_machine_arithmetic(
@@ -785,7 +753,7 @@ mod tests {
                 // No value is chosen: the quotient stays an operation node.
                 assert_eq!(
                     total.outcome,
-                    ExpressionOutcome::Value(wrap(OldMachineTerm::written_binary(
+                    ExpressionOutcome::Value(wrap(t::machine_binary(
                         format,
                         op,
                         left.clone(),

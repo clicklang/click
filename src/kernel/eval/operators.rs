@@ -1,5 +1,4 @@
 use super::*;
-use crate::kernel::OldMachineTerm;
 use crate::kernel::machine_integer::comparison::condition_for_operand_views;
 use crate::kernel::reasoning::path_facts::element_count_from_byte_operand;
 use crate::kernel::{IntegerCastMode, OffsetTree, OffsetView, RetainedInt64, RetainedUInt64};
@@ -271,16 +270,14 @@ fn conditional_signed_overflow_requirement(
 #[cfg(test)]
 #[test]
 fn conditional_overflow_obligations_keep_the_shared_arithmetic_operands() {
-    use crate::kernel::{KernelTerm, KernelTermExport, KernelTermImport, MachineOperandView};
+    use crate::kernel::{KernelTerm, KernelTermExport, MachineOperandView, test_terms as t};
     let _session = crate::kernel::VerificationSession::enter();
     let format = MachineIntegerType::Int32;
-    let x = OldMachineTerm::var(Variable(994732));
-    let product = OldMachineTerm::multiply(x.clone(), x.clone());
-    let roots = [&product, &x].map(|term| {
-        KernelTermImport::default()
-            .machine_arithmetic(format, term)
-            .unwrap()
-    });
+    let x = t::int32_variable(994732);
+    let roots = [
+        t::machine_binary(format, MachineBinaryOp::Multiply, x.clone(), x.clone()),
+        x,
+    ];
     for (operation, op) in [
         (OverflowOperation::Add, MachineBinaryOp::Add),
         (OverflowOperation::Multiply, MachineBinaryOp::Multiply),
@@ -1353,10 +1350,7 @@ fn apply_program_int128_multiply(
             ty => MachineIntegerType::from_program_type(ty)?,
         };
         let observed = match crate::kernel::spec::program_value_bitvector_input(&value)? {
-            MachineOperandView::Old(term) => IntegerTerm::from_machine(
-                ty,
-                crate::kernel::MachineOperandView::Old(&term.clone()),
-            )?,
+            operand @ MachineOperandView::Old(_) => operand.observe(ty)?,
             MachineOperandView::Shared(root) => {
                 IntegerTerm::Machine(SharedMachineIntegerTerm::observe_shared(ty, root.clone())?)
             }
@@ -1380,10 +1374,7 @@ pub(super) fn retained_wide_multiply_operands(
     right: (MachineIntegerType, MachineOperandView<'_>),
 ) -> Option<[IntegerTerm; 2]> {
     let observe = |(format, operand): (MachineIntegerType, MachineOperandView<'_>)| match operand {
-        MachineOperandView::Old(word) => IntegerTerm::from_machine(
-            format,
-            crate::kernel::MachineOperandView::Old(&word.clone()),
-        ),
+        MachineOperandView::Old(_) => operand.observe(format),
         MachineOperandView::Shared(root)
             if format != MachineIntegerType::Int128 || format.accepts_wide_operand(operand) =>
         {
@@ -1603,10 +1594,7 @@ pub(super) fn matching_wide_integer_operands(
         return None;
     }
     let observe = |operand: MachineOperandView<'_>| match operand {
-        MachineOperandView::Old(word) => IntegerTerm::from_machine(
-            format,
-            crate::kernel::MachineOperandView::Old(&word.clone()),
-        ),
+        MachineOperandView::Old(_) => operand.observe(format),
         MachineOperandView::Shared(_) if format.accepts_wide_operand(operand) => {
             operand.observe(format)
         }
@@ -4261,10 +4249,7 @@ fn address_base_bounds(
     ) {
         if offset < 0 || offset > i64::from(size) {
             return Some(vec![PointerFormationGuard {
-                condition: StoredConditionTerm::signed_less_equal(
-                    OldMachineTerm::constant(1),
-                    OldMachineTerm::constant(0),
-                ),
+                condition: StoredConditionTerm::constant(false),
                 value: true,
             }]);
         }
@@ -6298,19 +6283,18 @@ fn bounded_shift_count(
     if let Some((operation_format, MachineBinaryOp::Remainder, [_, divisor])) = count.binary()
         && operation_format == format
         && let Some(divisor) = divisor
-            .literal()
-            .and_then(|term| format.constant_from_term(&term))
+            .written_literal()
+            .and_then(|term| term.constant_at(format))
         && let Some(divisor) = divisor.to_i128()
         && (1..=u128::from(limit)).contains(&divisor.unsigned_abs())
     {
         return true;
     }
-    let endpoint = crate::kernel::machine_integer::range::constant_word(format, &limit.into())
-        .expect("shift count limit fits word");
+    let endpoint = KernelTerm::machine_word(format, u128::from(limit));
     let condition = condition_for_operand_views(
         format,
         CompareRelation::LessThan,
-        [count, MachineOperandView::Old(&endpoint)],
+        [count, MachineOperandView::Shared(&endpoint)],
     );
     if indexed_condition_value(assumptions, facts, &condition) == Some(true) {
         return true;
@@ -7220,14 +7204,14 @@ fn subobject_access_refusal_of(
     let required = Proposition::ResourceContains {
         parent: Box::new(Resource::Memory(MemoryRange::new_with_element_width(
             bounds.start().clone(),
-            crate::kernel::MachineOperandView::Old(&0u32.into()),
+            MachineOperandView::Shared(&int32_literal(0u32)),
             MachineOperandView::Shared(bounds.width()),
             1,
         ))),
         child: Box::new(Resource::Memory(MemoryRange::new_with_element_width(
             pointer.clone(),
-            crate::kernel::MachineOperandView::Old(&0u32.into()),
-            crate::kernel::MachineOperandView::Old(&bytes.into()),
+            MachineOperandView::Shared(&int32_literal(0u32)),
+            MachineOperandView::Shared(&int32_literal(bytes)),
             1,
         ))),
     };
@@ -7373,8 +7357,8 @@ pub(in crate::kernel) fn subobject_paths(
             if let Some(coverage) =
                 pointer.opaque_coverage_fact(&MemoryRange::new_with_element_width(
                     pointer.address().clone(),
-                    crate::kernel::MachineOperandView::Old(&0u32.into()),
-                    crate::kernel::MachineOperandView::Old(&width.into()),
+                    MachineOperandView::Shared(&int32_literal(0u32)),
+                    MachineOperandView::Shared(&int32_literal(width)),
                     1,
                 ))
             {
@@ -7400,8 +7384,8 @@ pub(in crate::kernel) fn subobject_paths(
                                 pointer
                                     .opaque_coverage_fact(&MemoryRange::new_with_element_width(
                                         pointer.address().clone(),
-                                        crate::kernel::MachineOperandView::Old(&0u32.into()),
-                                        crate::kernel::MachineOperandView::Old(&width.into()),
+                                        MachineOperandView::Shared(&int32_literal(0u32)),
+                                        MachineOperandView::Shared(&int32_literal(width)),
                                         1,
                                     ))
                                     .expect("the refused pointer has a bounds owner"),
@@ -7473,7 +7457,9 @@ mod wide_range_reader_tests {
         let limit = wide_allocation_element_limit(&wide, 8, T::Int64);
         assert_eq!(V::Shared(&limit).int64_constant(), Some(1_i64 << 32));
 
-        let narrow = AllocationSize::int32(OldMachineTerm::var(Variable(985_111)));
+        let narrow = crate::kernel::test_terms::int32_allocation_size(
+            crate::kernel::test_terms::int32_variable(985_111),
+        );
         let signed = narrow.wide_byte_operand(T::Int64);
         assert!(matches!(
             V::Shared(&signed).cast(),
@@ -7534,10 +7520,10 @@ mod wide_range_reader_tests {
     #[test]
     fn wide_nonempty_owned_range_supplies_object_provenance() {
         let base = Address::symbolic(Variable(985_100));
-        let wide = MemoryRange::new_wide(
+        let wide = crate::kernel::test_terms::uint64_range(
             base.clone(),
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(1 << 33)),
+            uint64_literal(0),
+            uint64_literal(1 << 33),
             4,
         );
         let state = ExecutionState::new().with_resource_context(
@@ -7804,8 +7790,8 @@ mod held_range_scaling_tests {
         Proposition::ResourceComposition(ResourceContext::new().unchecked_with_fact(
             ResourceFact::own_memory(MemoryRange::new_with_element_width(
                 base.clone(),
-                crate::kernel::MachineOperandView::Old(&0u32.into()),
-                crate::kernel::MachineOperandView::Old(&2u32.into()),
+                MachineOperandView::Shared(&int32_literal(0u32)),
+                MachineOperandView::Shared(&int32_literal(2u32)),
                 4,
             )),
         ))
@@ -7829,9 +7815,8 @@ mod held_range_scaling_tests {
                         .assume_proposition(owner_of(&Address::symbolic(Variable(992_100 + index))))
                 })
                 .assume_proposition(owner_of(&base));
-            let pointer = base.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(
-                &OldMachineTerm::constant(1),
-            ));
+            let pointer =
+                base.offset_by_int32_elements(MachineOperandView::Shared(&int32_literal(1)));
             HELD_RANGE_COMPOSITIONS.with(|visits| visits.set(0));
             let (inside, work) = crate::instrumentation::measure_deterministic_work(|| {
                 matches!(
@@ -7882,7 +7867,7 @@ mod pointer_domain_tests {
         );
         let selected = value.clone().with_bounds(Some(SubobjectBounds::new(
             value.address().clone(),
-            crate::kernel::MachineOperandView::Old(&4u32.into()),
+            MachineOperandView::Shared(&int32_literal(4u32)),
         )));
         let facts = PureFactContext::new().assume_condition_field(
             StoredConditionTerm::reduced_pointer_equal(&value.clone(), &selected.clone()),
