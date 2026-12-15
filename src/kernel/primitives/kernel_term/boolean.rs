@@ -1435,14 +1435,13 @@ mod tests {
 
     #[test]
     fn boolean_bridge_preserves_structure_and_comparison_format() {
+        let x = crate::kernel::test_terms::int32_variable(961_001);
+        let zero = crate::kernel::test_terms::int32_literal(0);
         let comparison = |format| {
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            StoredConditionTerm::from_written_machine_comparison(
                 format,
                 CompareRelation::Equal,
-                [
-                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(961_001))),
-                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
-                ],
+                [&x, &zero].map(crate::kernel::MachineOperandView::Shared),
             )
         };
         let signed = comparison(MachineIntegerType::Int32);
@@ -1490,15 +1489,10 @@ mod tests {
                 MachineIntegerType::UInt64,
                 MachineIntegerType::UInt128,
             ] {
+                let root = KernelTerm::bool_cast(destination, condition.kernel_operand()).unwrap();
                 let source = PureFunctionArgument::Value(
-                    super::super::machine::wrap_exact(
-                        destination,
-                        OldMachineTerm::BoolCast {
-                            to: destination,
-                            value: condition.clone(),
-                        },
-                    )
-                    .expect("written test value"),
+                    super::super::machine::wrap_root(destination, &root)
+                        .expect("Boolean conversion"),
                 );
                 let term = KernelTermImport::default().argument(&source);
                 assert!(matches!(term.node(), KernelTermNode::BoolCast { .. }));

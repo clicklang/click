@@ -226,16 +226,12 @@ and both mixed-call Surface raising tests.
 Constants use their own format, including for narrow and wide readers.
 Printing a retained literal must use its written spelling.
 
-Remaining sites include:
-
-- `machine::wrap_exact` is also exported as `wrap_exact_machine_value`
-  (46 call sites on `f39f2de536`). Include those callers along with
-  `KernelTerm::imported_scalar_as_native`
-  and the direct test callers in machine.rs and boolean.rs. Then delete
-  `wrap_exact`. A probe importing all words before `wrap_root` failed 14
-  library tests. Preserve refusal of a UInt128 literal at UInt64, selected
-  read spelling, deferred call arguments, float conversions and constant
-  cell-store lookup costs. Migrate each producer with its own root.
+The last `machine::wrap_exact` callers now pass typed producer roots to
+`wrap_root`, including tests for Integer and Boolean conversions, binary
+operators and specialized casts. The written wrapper and `value_from_term`
+are gone. Keep refusing a UInt128 literal at UInt64. Preserve selected read
+spelling, deferred call arguments, float conversions and constant cell-store
+lookup costs.
 
 ### Step 5: float conditionals are typed roots
 
@@ -388,7 +384,7 @@ rootless inputs. Keep it until stored program values always carry roots.
   `scaled_index_offset`. Keep an explicit scaled node when the caller
   needs the original syntax. Integer folds use shared endpoints directly.
 - Remaining conversions include `SharedMachineIntegerTerm::intern(ty, Old)`,
-  `value_from_term`, `OldMachineTerm::sign_cast32` and
+  `OldMachineTerm::sign_cast32` and
   `term_width` taking `&OldMachineTerm` (two `TODO(M5-delete)` sites in
   `equality_graph/narrow_tests.rs` wait on it).
 - `IntegerTerm::from_machine(ty, MachineOperandView)` is `view.observe(ty)`

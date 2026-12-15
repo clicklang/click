@@ -3370,14 +3370,7 @@ fn collect_term_bound_variables(term: &Term, variables: &mut BTreeSet<Variable>)
             });
         }
         Term::ProgramValue(value) => {
-            if let Some(root) = value.root()
-                && root.is_shared_machine_operand()
-                && value.value().machine().is_some()
-            {
-                collect_shared_bound_variables(root, variables);
-            } else {
-                collect_program_value_bound_variables(value.old_form(), variables);
-            }
+            collect_expression_value_bound_variables(value.value(), variables)
         }
         Term::Sequence(sequence) => collect_sequence_bound_variables(sequence, variables),
         Term::Algebraic(term) => match term.root() {
@@ -3417,18 +3410,13 @@ fn collect_resource_field_bound_variables(
     variables: &mut BTreeSet<Variable>,
 ) {
     for index in 0..fields.len() {
-        match fields
-            .retained_program(index)
-            .and_then(ExecutionValue::machine)
-        {
-            Some((_, operand)) => collect_machine_bound_variables(operand.into(), variables),
-            None => match fields.pointer(index) {
-                Some(pointer) => collect_written_pointer_bound_variables(pointer, variables),
-                None => collect_algebraic_value_bound_variables(
-                    fields.get(index).expect("field index"),
-                    variables,
-                ),
-            },
+        if let Some(value) = fields.retained_program(index) {
+            collect_expression_value_bound_variables(value, variables);
+        } else {
+            collect_algebraic_value_bound_variables(
+                fields.get(index).expect("field index"),
+                variables,
+            );
         }
     }
 }
@@ -3437,10 +3425,18 @@ fn collect_expression_value_bound_variables(
     value: &ExecutionValue,
     variables: &mut BTreeSet<Variable>,
 ) {
-    if let Some((_, operand)) = value.machine() {
-        collect_machine_bound_variables(operand.into(), variables);
-    } else {
-        collect_program_value_bound_variables(&value.native(), variables);
+    match value {
+        ExecutionValue::Native(value) => collect_program_value_bound_variables(value, variables),
+        ExecutionValue::Shared(root) if matches!(root.ty(), KernelType::Program(ty) if ty.is_pointer() || ty.is_slice_pointer()) =>
+        {
+            // An address variable is reserved together with its pointer's
+            // provenance, offsets and metadata. A word variable is free.
+            collect_written_pointer_bound_variables(
+                value.pointer().expect("pointer value"),
+                variables,
+            );
+        }
+        ExecutionValue::Shared(root) => collect_shared_bound_variables(root, variables),
     }
 }
 
@@ -3458,18 +3454,13 @@ fn collect_program_value_bound_variables(value: &ProgramValue, variables: &mut B
     match value {
         ProgramValue::PointerInteger(record) => {
             collect_program_value_bound_variables(&record.numeric, variables);
-            collect_program_value_bound_variables(
-                &ProgramValue::Pointer(*record.pointer.clone()),
-                variables,
-            );
+            collect_written_pointer_bound_variables(&record.pointer, variables);
         }
-        ProgramValue::Bool(bits) => collect_bitvector_bound_variables(bits.old_form(), variables),
-        ProgramValue::Float32(bits) => {
-            collect_bitvector_bound_variables(bits.old_form(), variables)
+        ProgramValue::Bool(value) => {
+            collect_machine_bound_variables(value.operand_view(), variables)
         }
-        ProgramValue::Float64(bits) => {
-            collect_bitvector_bound_variables(bits.old_form(), variables)
-        }
+        ProgramValue::Float32(value) => collect_shared_bound_variables(value.root(), variables),
+        ProgramValue::Float64(value) => collect_shared_bound_variables(value.root(), variables),
         value @ (ProgramValue::Int8(_)
         | ProgramValue::UInt8(_)
         | ProgramValue::Int16(_)
@@ -3512,11 +3503,7 @@ fn collect_program_expression_bound_variables(
 ) {
     match expression {
         ProgramExpression::Value(value) => {
-            if let Some((_, word)) = value.value().written_machine() {
-                collect_machine_bound_variables(word, variables);
-            } else {
-                collect_program_value_bound_variables(value.old_form(), variables);
-            }
+            collect_expression_value_bound_variables(value.value(), variables)
         }
         _ => crate::kernel::program_expression::for_each_child(expression, |child| {
             collect_program_expression_bound_variables(child, variables)
@@ -4091,7 +4078,10 @@ fn collect_written_call_bound_variables(
                             if let Some(root) = slot.retained_compound_machine_argument() {
                                 collect_shared_bound_variables(root, variables);
                             } else {
-                                collect_scalar_producer_bound_variables(producer, variables);
+                                collect_expression_value_bound_variables(
+                                    producer.value(),
+                                    variables,
+                                );
                             }
                         }
                         ApplicationSlot::Input(argument) => {
@@ -4179,16 +4169,6 @@ fn collect_call_argument_bound_variables(
 
 /// A scalar call argument's bound variables, read from its retained value
 /// without exporting a shared root to its native form.
-fn collect_scalar_producer_bound_variables(
-    producer: &crate::kernel::RetainedProgramValue,
-    variables: &mut BTreeSet<Variable>,
-) {
-    match producer.value() {
-        ExecutionValue::Native(value) => collect_program_value_bound_variables(value, variables),
-        ExecutionValue::Shared(root) => collect_shared_bound_variables(root, variables),
-    }
-}
-
 /// A typed call argument's bound variables, read from its root: an Integer
 /// argument binds nothing, a machine integer is its own operand, and any
 /// other root is walked by [`collect_shared_bound_variables`].
@@ -4401,6 +4381,7 @@ fn collect_shared_bound_variables(root: &KernelTerm, variables: &mut BTreeSet<Va
                 );
             }
             KernelTermNode::IntegerToMachine { operand, .. }
+            | KernelTermNode::FloatConvert { operand, .. }
             | KernelTermNode::FloatNegate { operand } => pending.push(operand),
             KernelTermNode::FloatBinary { arguments, .. } => pending.extend(arguments),
             KernelTermNode::Call { arguments, .. } => pending.extend(arguments),
@@ -4416,12 +4397,6 @@ fn collect_shared_bound_variables(root: &KernelTerm, variables: &mut BTreeSet<Va
                 if let Some(argument) = root.written_argument() {
                     collect_call_argument_bound_variables(argument, variables);
                 }
-            }
-            KernelTermNode::FloatConvert { .. } => {
-                collect_bitvector_bound_variables(
-                    &crate::kernel::KernelTermExport::machine(root).expect("machine payload"),
-                    variables,
-                );
             }
             _ => {
                 // A retained native input is its own selected payload.
@@ -4619,12 +4594,7 @@ fn collect_condition_view_bound_variables(
             }
         }
         ConditionInput::PointerEquality(root) => collect_shared_bound_variables(root, variables),
-        ConditionInput::FloatOperand(root) => collect_bitvector_bound_variables(
-            crate::kernel::FloatOperandView::Shared(root)
-                .written_operand()
-                .expect("float operand"),
-            variables,
-        ),
+        ConditionInput::FloatOperand(root) => collect_shared_bound_variables(root, variables),
         ConditionInput::AlgebraicOperand(value) => value.for_each_machine_operand(|operand| {
             collect_machine_bound_variables(operand, variables)
         }),
@@ -12077,28 +12047,59 @@ mod float_conversion_freshness_tests {
     #[test]
     fn retained_float_conversion_freshness_preserves_nested_binders() {
         let _session = crate::kernel::VerificationSession::enter();
-        let native = OldMachineTerm::opaque_conversion(
-            "c_float32_to_int32",
-            OldMachineTerm::opaque_conversion(
-                "c_int32_to_float32",
-                OldMachineTerm::RangeFold {
-                    start: Box::new(OldMachineTerm::constant(0)),
-                    end: Box::new(OldMachineTerm::var(Variable(999982))),
-                    initial: Box::new(OldMachineTerm::constant(0)),
-                    accumulator: Variable(999983),
-                    item: Variable(999984),
-                    body: Box::new(OldMachineTerm::var(Variable(999983))),
-                },
-            ),
+        use crate::kernel::{
+            FloatClassification, KernelFloatType, KernelTermExport, ProgramType, test_terms as t,
+        };
+        let fold = t::int32_fold_node(
+            t::int32_literal(0),
+            t::int32_variable(999982),
+            t::int32_literal(0),
+            Variable(999983),
+            Variable(999984),
+            t::int32_variable(999983),
         );
-        let root =
-            crate::kernel::KernelTermImport::default().machine(MachineIntegerType::Int32, &native);
-        let mut expected = BTreeSet::new();
-        collect_bitvector_bound_variables(&native, &mut expected);
-        let mut actual = BTreeSet::new();
-        collect_machine_bound_variables(MachineOperandView::Shared(&root), &mut actual);
-        assert!(expected.contains(&Variable(999983)) && expected.contains(&Variable(999984)));
-        assert_eq!(actual, expected);
+        let expected = BTreeSet::from([Variable(999983), Variable(999984)]);
+        for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
+            let converted =
+                KernelTerm::float_convert(format, ProgramType::Int32, fold.clone()).unwrap();
+            let root = KernelTerm::numeric_float_convert(
+                ProgramType::Int32,
+                format.program_type(),
+                converted.clone(),
+            )
+            .unwrap();
+            let classification =
+                KernelTerm::float_classify(format, FloatClassification::Finite, converted.clone())
+                    .unwrap();
+            let field = StoredConditionTerm::from_root(classification).unwrap();
+            let retained = StoredProgramValue::from(ExecutionValue::Shared(converted.clone()));
+            let float = format.retain(converted);
+            let boolean = ProgramValue::of_stored_bool(field.clone());
+            let words = KernelTermExport::machine_export_count();
+            let floats = KernelTermExport::float_export_count();
+            let mut actual = BTreeSet::new();
+            collect_machine_bound_variables(t::view(&root), &mut actual);
+            assert_eq!(actual, expected);
+            actual.clear();
+            collect_term_bound_variables(&Term::ProgramValue(retained.clone()), &mut actual);
+            assert_eq!(actual, expected);
+            actual.clear();
+            collect_program_expression_bound_variables(
+                &ProgramExpression::Value(retained),
+                &mut actual,
+            );
+            assert_eq!(actual, expected);
+            for value in [&float, &boolean] {
+                actual.clear();
+                collect_program_value_bound_variables(value, &mut actual);
+                assert_eq!(actual, expected);
+            }
+            actual.clear();
+            collect_condition_view_bound_variables(field.producer_view(), &mut actual);
+            assert_eq!(actual, expected);
+            assert_eq!(KernelTermExport::machine_export_count(), words);
+            assert_eq!(KernelTermExport::float_export_count(), floats);
+        }
     }
 }
 
@@ -12106,28 +12107,23 @@ mod float_conversion_freshness_tests {
 #[test]
 fn stored_machine_freshness_collects_binders_in_guards_and_arms() {
     let _session = crate::kernel::VerificationSession::enter();
-    let fold = |id| OldMachineTerm::RangeFold {
-        start: Box::new(OldMachineTerm::constant(0)),
-        end: Box::new(OldMachineTerm::var(Variable(999970))),
-        initial: Box::new(OldMachineTerm::constant(0)),
-        accumulator: Variable(id),
-        item: Variable(id + 1),
-        body: Box::new(OldMachineTerm::var(Variable(id))),
+    use crate::kernel::test_terms as t;
+    let fold = |id| {
+        t::int32_fold_node(
+            t::int32_literal(0),
+            t::int32_variable(999970),
+            t::int32_literal(0),
+            Variable(id),
+            Variable(id + 1),
+            t::int32_variable(id),
+        )
     };
-    let native = OldMachineTerm::If {
-        condition: crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-            MachineIntegerType::Int32,
-            CompareRelation::LessThan,
-            [
-                crate::kernel::MachineOperandView::Old(&fold(999971)),
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(1)),
-            ],
-        ),
-        then_term: Box::new(fold(999973)),
-        else_term: Box::new(fold(999975)),
-    };
-    let root =
-        crate::kernel::KernelTermImport::default().machine(MachineIntegerType::Int32, &native);
+    let guard = t::root_condition::written_comparison(
+        MachineIntegerType::Int32,
+        CompareRelation::LessThan,
+        [&fold(999971), &t::int32_literal(1)],
+    );
+    let root = t::machine_if(&guard, fold(999973), fold(999975));
     let value = ExecutionValue::Shared(root.clone());
     let expected = (999971..=999976).map(Variable).collect::<BTreeSet<_>>();
     let KernelTermNode::If { arguments } = root.node() else {
@@ -12563,7 +12559,7 @@ mod scalar_producer_bound_variable_tests {
             );
             shared += usize::from(producer.value().shared().is_some());
             let mut retained = BTreeSet::new();
-            collect_scalar_producer_bound_variables(producer, &mut retained);
+            collect_expression_value_bound_variables(producer.value(), &mut retained);
             let mut exported = BTreeSet::new();
             collect_program_value_bound_variables(producer.old_form(), &mut exported);
             assert_eq!(retained, exported, "{value:?}");

@@ -2371,18 +2371,6 @@ impl TermClasses {
         })
     }
 
-    #[cfg(test)]
-    pub(super) fn add_int32_equality(
-        &mut self,
-        left: &crate::kernel::OldMachineTerm,
-        right: &crate::kernel::OldMachineTerm,
-    ) -> bool {
-        self.add_machine_equality(
-            crate::kernel::CarrierWidth::Bits32,
-            [left, right].map(crate::kernel::MachineOperandView::Old),
-        )
-    }
-
     /// Retain a root-local word identity established by the comparison form.
     /// Keeping its result makes a later shared prefix reuse the earlier step.
     pub(super) fn add_shared_word_identity(

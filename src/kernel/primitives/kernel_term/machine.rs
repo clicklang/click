@@ -1332,47 +1332,6 @@ pub(in crate::kernel::primitives) fn wrap_read(
     })
 }
 
-#[cfg(test)]
-pub(in crate::kernel) fn wrap_exact(
-    format: MachineIntegerType,
-    term: OldMachineTerm,
-) -> Option<ProgramValue> {
-    // value_from_term applies the word-format convention. This adapter must
-    // preserve the payload exactly, including constants inside operations.
-    Some(match format {
-        MachineIntegerType::Int8 => {
-            ProgramValue::Int8(crate::kernel::RetainedInt8::from_written_word(term))
-        }
-        MachineIntegerType::UInt8 => {
-            ProgramValue::UInt8(crate::kernel::RetainedUInt8::from_written_word(term))
-        }
-        MachineIntegerType::Int16 => {
-            ProgramValue::Int16(crate::kernel::RetainedInt16::from_written_word(term))
-        }
-        MachineIntegerType::UInt16 => {
-            ProgramValue::UInt16(crate::kernel::RetainedUInt16::from_written_word(term))
-        }
-        MachineIntegerType::Int32 => {
-            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(term))
-        }
-        MachineIntegerType::UInt32 => {
-            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(term))
-        }
-        MachineIntegerType::Int64 => {
-            ProgramValue::Int64(super::super::RetainedInt64::from_exact_word(term)?)
-        }
-        MachineIntegerType::UInt64 => {
-            ProgramValue::UInt64(super::super::RetainedUInt64::from_exact_word(term)?)
-        }
-        MachineIntegerType::Int128 => {
-            ProgramValue::Int128(super::super::RetainedInt128::from_written_word(term))
-        }
-        MachineIntegerType::UInt128 => {
-            ProgramValue::UInt128(super::super::RetainedUInt128::from_written_word(term))
-        }
-    })
-}
-
 impl KernelTermImport {
     /// Old bitvector calls carry no signature. Only import a generic call
     /// structurally when every operand supplies its own machine format.
@@ -2041,15 +2000,9 @@ mod tests {
                 IntegerTerm::constant_i64(2).into(),
             )
             .into();
+            let root = crate::kernel::test_terms::integer_to_machine(destination, operand);
             let source = PureFunctionArgument::Value(
-                wrap_exact(
-                    destination,
-                    OldMachineTerm::IntegerToMachine {
-                        value: operand,
-                        destination,
-                    },
-                )
-                .expect("written test value"),
+                wrap_root(destination, &root).expect("integer conversion"),
             );
             let common = KernelTermImport::default().argument(&source);
             assert!(
@@ -2105,12 +2058,13 @@ mod tests {
             MachineIntegerType::Int64,
             MachineIntegerType::UInt64,
         ] {
-            let constant = match format {
-                MachineIntegerType::Int32 => OldMachineTerm::constant(u32::MAX),
-                MachineIntegerType::UInt32 => OldMachineTerm::uint32_constant(u32::MAX),
-                MachineIntegerType::Int64 => OldMachineTerm::int64_constant(i64::MIN),
-                _ => OldMachineTerm::uint64_constant(u64::MAX),
+            let bits = match format {
+                MachineIntegerType::Int32 | MachineIntegerType::UInt32 => u128::from(u32::MAX),
+                MachineIntegerType::Int64 => 1_u128 << 63,
+                _ => u128::from(u64::MAX),
             };
+            let constant = KernelTerm::written_machine_literal(format, bits);
+            let variable = crate::kernel::test_terms::machine_variable(format, Variable(991100));
             for operator in [
                 MachineBinaryOp::Add,
                 MachineBinaryOp::Subtract,
@@ -2123,16 +2077,16 @@ mod tests {
                 MachineBinaryOp::BitwiseOr,
                 MachineBinaryOp::BitwiseXor,
             ] {
-                let bits = OldMachineTerm::written_binary(
+                let root = KernelTerm::machine_binary_shared(
                     format,
                     operator,
-                    OldMachineTerm::var(Variable(991100)),
-                    constant.clone(),
+                    [variable.clone(), constant.clone()],
                 );
                 let source = PureFunctionArgument::Value(
-                    wrap_exact(format, bits).expect("written test value"),
+                    wrap_root(format, &root).expect("machine operation"),
                 );
                 let common = KernelTermImport::default().argument(&source);
+                assert_eq!(common, root);
                 assert_eq!(common.ty(), &KernelType::Program(format.program_type()));
                 assert_eq!(common.children().len(), 2);
                 assert_eq!(
@@ -2144,24 +2098,30 @@ mod tests {
         }
         // The result's unsigned type does not retag a sign-free word node,
         // or change the exact constant representation used by its operand.
-        let source = PureFunctionArgument::Value(ProgramValue::UInt32(
-            crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::written_binary(
-                MachineIntegerType::Int32,
-                MachineBinaryOp::Add,
-                OldMachineTerm::constant(1),
-                OldMachineTerm::uint32_constant(1),
-            )),
-        ));
+        let root = KernelTerm::machine_binary_shared_as(
+            MachineIntegerType::UInt32,
+            MachineIntegerType::Int32,
+            MachineBinaryOp::Add,
+            [
+                KernelTerm::written_machine_literal(MachineIntegerType::Int32, 1),
+                KernelTerm::written_machine_literal(MachineIntegerType::UInt32, 1),
+            ],
+        );
+        let source = PureFunctionArgument::Value(
+            wrap_root(MachineIntegerType::UInt32, &root)
+                .expect("unsigned result of int32 addition"),
+        );
         let term = KernelTermImport::default().argument(&source);
+        assert_eq!(term, root);
         assert_ne!(term.children()[0], term.children()[1]);
         assert_eq!(KernelTermExport::default().argument(&term).unwrap(), source);
     }
 
     #[test]
     fn specialized_casts_share_typed_nodes_without_losing_their_encoding() {
+        use crate::kernel::test_terms as t;
         use MachineCastSpelling as S;
         use MachineIntegerType as Ty;
-        use OldMachineTerm as Old;
         let casts = [
             (S::Int64From32, Ty::Int32, Ty::Int64),
             (S::UInt64From32, Ty::UInt32, Ty::UInt64),
@@ -2171,11 +2131,10 @@ mod tests {
             (S::UInt64FromInt64, Ty::Int64, Ty::UInt64),
         ];
         for (spelling, source, destination) in casts {
-            let constructor = |value| Old::legacy_cast(spelling, value);
-            let operand = Old::var(Variable(991103));
+            let operand = t::machine_variable(source, Variable(991103));
+            let cast = t::legacy_cast(spelling, operand.clone());
             let value = PureFunctionArgument::Value(
-                wrap_exact(destination, constructor(Box::new(operand.clone())))
-                    .expect("written test value"),
+                wrap_root(destination, &cast).expect("specialized cast"),
             );
             let common = KernelTermImport::default().argument(&value);
             assert!(matches!(common.node(), KernelTermNode::MachineCast { .. }));
@@ -2196,17 +2155,9 @@ mod tests {
                 value
             );
             assert_eq!(KernelTermImport::default().argument(&value), common);
+            let generic = t::machine_cast(source, destination, operand);
             let generic = PureFunctionArgument::Value(
-                wrap_exact(
-                    destination,
-                    Old::Cast {
-                        spelling: MachineCastSpelling::Generic,
-                        from: source,
-                        to: destination,
-                        value: Box::new(operand),
-                    },
-                )
-                .expect("written test value"),
+                wrap_root(destination, &generic).expect("generic cast"),
             );
             assert_ne!(KernelTermImport::default().argument(&generic), common);
         }
