@@ -48,6 +48,7 @@ mod pointers;
 pub use addresses::{Address, AddressParts};
 pub(crate) use addresses::{AddressBlock, SharedAddress, SharedAddressBase};
 pub use machine::KernelMachineLiteral;
+#[cfg(test)]
 pub(in crate::kernel) use machine::wrap_exact as wrap_exact_machine_value;
 pub(super) use machine::wrap_read;
 pub(in crate::kernel) use machine::wrap_root as wrap_machine_root;
@@ -328,23 +329,24 @@ pub struct KernelImportedScalar {
 
 #[derive(Clone, Debug)]
 enum ImportedScalarSource {
-    Exact(Arc<ExactWordInput>),
-    Observed(Arc<ExactWordInput>),
+    Exact(ExactWordInput),
+    Observed(ExactWordInput),
 }
 
 /// An exact imported word and its creation number
 /// ([`crate::kernel::creation_sequence`]). Equality compares the allocation;
 /// hashing writes the creation number, which does not change between runs.
+#[derive(Clone)]
 struct ExactWordInput {
     creation: u64,
-    input: WrittenWordInput,
+    input: Arc<WrittenWordInput>,
 }
 
 impl ExactWordInput {
     fn new(input: WrittenWordInput) -> Self {
         Self {
             creation: crate::kernel::creation_sequence::next(),
-            input,
+            input: Arc::new(input),
         }
     }
 }
@@ -385,7 +387,7 @@ impl KernelImportedScalar {
         let ImportedScalarSource::Exact(input) = &self.source else {
             return None;
         };
-        let WrittenWordInput::Word(WrittenWordSlot::Read(read, _)) = &input.input else {
+        let WrittenWordInput::Word(WrittenWordSlot::Read(read, _)) = input.input.as_ref() else {
             return None;
         };
         Some((MachineIntegerType::from_program_type(self.carrier)?, read))
@@ -394,12 +396,34 @@ impl KernelImportedScalar {
     #[cfg(test)]
     pub(in crate::kernel) fn has_cached_exact_read_word(&self) -> bool {
         matches!(&self.source, ImportedScalarSource::Exact(input)
-            if matches!(&input.input, WrittenWordInput::Word(WrittenWordSlot::Read(_, word))
+            if matches!(input.input.as_ref(), WrittenWordInput::Word(WrittenWordSlot::Read(_, word))
                 if word.get().is_some()))
     }
 
+    /// Open a typed operand, retaining the original argument slots of a
+    /// call. Its numerical value can be read without materializing the
+    /// imported word or changing the identity of the exact input.
+    pub(in crate::kernel) fn machine_value(&self) -> Option<ProgramValue> {
+        let format = MachineIntegerType::from_program_type(self.carrier)?;
+        let input = &self.input().input;
+        let root = match input.as_ref() {
+            WrittenWordInput::Call(_)
+            | WrittenWordInput::Word(WrittenWordSlot::MixedCall(_) | WrittenWordSlot::Call(_)) => {
+                KernelTerm::intern(
+                    KernelType::Program(self.carrier),
+                    KernelTermNode::WrittenMachine(KernelWrittenMachine {
+                        format,
+                        source: input.clone(),
+                    }),
+                )
+            }
+            WrittenWordInput::Word(slot) => slot.opened(format),
+        };
+        machine::wrap_root(format, &root)
+    }
+
     pub(in crate::kernel) fn stored_word_key(&self) -> ScalarStorageKey {
-        match &self.input().input {
+        match self.input().input.as_ref() {
             WrittenWordInput::Word(slot) => ScalarStorageKey::for_written_slot(slot),
             WrittenWordInput::Call(call) => {
                 let (name, slots) = call.parts();
@@ -424,7 +448,9 @@ impl PartialEq for KernelImportedScalar {
             _ => return false,
         }
         match (&self.source, &other.source) {
-            (ImportedScalarSource::Exact(a), ImportedScalarSource::Exact(b)) => Arc::ptr_eq(a, b),
+            (ImportedScalarSource::Exact(a), ImportedScalarSource::Exact(b)) => {
+                Arc::ptr_eq(&a.input, &b.input)
+            }
             (ImportedScalarSource::Observed(_), ImportedScalarSource::Observed(_)) => {
                 self.value() == other.value()
             }
@@ -1668,7 +1694,7 @@ impl KernelTerm {
                 KernelTermNode::MachineObservationInput { format, .. } => {
                     machine::wrap_root(*format, self)?
                 }
-                KernelTermNode::ImportedScalar(input) => Self::imported_machine_as_native(input)?,
+                KernelTermNode::ImportedScalar(input) => input.machine_value()?,
                 KernelTermNode::WrittenMachine(input) => machine::wrap_root(input.format(), self)?,
                 _ => crate::kernel::ExecutionValue::Shared(self.clone()).into_native(),
             };
@@ -2776,7 +2802,7 @@ impl KernelTerm {
             KernelTermNode::ImportedScalar(KernelImportedScalar {
                 carrier: ty,
                 machine_key: None,
-                source: ImportedScalarSource::Exact(Arc::new(ExactWordInput::new(input))),
+                source: ImportedScalarSource::Exact(ExactWordInput::new(input)),
             }),
         )
     }
@@ -2795,11 +2821,6 @@ impl KernelTerm {
                 source,
             }),
         )
-    }
-
-    fn imported_machine_as_native(input: &KernelImportedScalar) -> Option<ProgramValue> {
-        let format = MachineIntegerType::from_program_type(input.carrier)?;
-        machine::wrap_exact(format, input.value().clone())
     }
 
     pub(crate) fn requires_native_argument_input(&self) -> bool {
@@ -3928,7 +3949,8 @@ impl KernelTermExport {
             return Self::float(term).map(PureFunctionArgument::Value);
         }
         if let KernelTermNode::ImportedScalar(input) = term.node() {
-            return KernelTerm::imported_machine_as_native(input)
+            return input
+                .machine_value()
                 .map(PureFunctionArgument::Value)
                 .ok_or("unsupported imported scalar argument");
         }

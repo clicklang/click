@@ -1182,6 +1182,22 @@ fn storing_imported_exact_reads_reuses_the_selected_load_without_export() {
     };
     let (_, original) = input.exact_machine_read().expect("written read descriptor");
     let exports = KernelTermExport::machine_export_count();
+    let read = input.machine_value().expect("registered 64-bit read");
+    let (_, operand) = read.written_integer_operand().unwrap();
+    assert_eq!(
+        operand
+            .held_read_identity()
+            .as_ref()
+            .map(|(load, kind)| (load, *kind)),
+        Some(original.borrowed_identity())
+    );
+    assert!(
+        ExecutionValue::Shared(root.clone())
+            .program_truth_claim()
+            .is_ok()
+    );
+    assert!(!input.has_cached_exact_read_word());
+    assert!(!root.has_cached_native_argument());
     for (registry, loads, has_observation) in [
         (&empty, &empty_loads, false),
         (&registered, &registered_loads, true),

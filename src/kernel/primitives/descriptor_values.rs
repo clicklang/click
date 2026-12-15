@@ -35,6 +35,39 @@ pub type RetainedInt128 = RetainedWord128<true>;
 pub type RetainedUInt128 = RetainedWord128<false>;
 
 impl ProgramValue {
+    /// A call that has already produced a machine result keeps its declared
+    /// root. The signed 64-bit descriptor also needs the exact argument key.
+    /// Keep UInt64 on its stricter output path, including its refusal cases.
+    pub(in crate::kernel) fn from_wide_call_result(root: &KernelTerm) -> Option<Self> {
+        let KernelTermNode::Call { name, arguments } = root.node() else {
+            return None;
+        };
+        match root.ty() {
+            KernelType::Program(ProgramType::Int128) => Some(Self::Int128(
+                RetainedInt128::from_admitted_root(root.clone()),
+            )),
+            KernelType::Program(ProgramType::UInt128) => Some(Self::UInt128(
+                RetainedUInt128::from_admitted_root(root.clone()),
+            )),
+            KernelType::Program(ProgramType::Int64) => {
+                crate::instrumentation::record_deterministic_work(name.len() + arguments.len() + 1);
+                let selected;
+                let arguments = if let Some(application) = root.captured_machine_application() {
+                    application.arguments()
+                } else {
+                    selected = KernelTermExport::default().machine_call_arguments(arguments);
+                    &selected
+                };
+                let key = ExactWrittenKey::mixed_call(name, arguments)?;
+                Some(Self::Int64(RetainedInt64::from_keyed_mixed_call(
+                    root.clone(),
+                    key,
+                )))
+            }
+            _ => None,
+        }
+    }
+
     /// Box a call with already selected argument descriptors. Its declared
     /// width is independent of every argument's observation width.
     pub(in crate::kernel) fn machine_call(
@@ -1019,6 +1052,11 @@ impl<const SIGNED: bool> RetainedWord64<SIGNED> {
                 return Self::from_exact_word(argument.retained_written_operand()?.clone());
             };
             root = producer;
+        }
+        if let KernelTermNode::MachineLiteral(literal) = root.node()
+            && literal.written_bits().0.format().bits() > 64
+        {
+            return None;
         }
         if matches!(root.node(), KernelTermNode::MemoryLoad { .. }) {
             return Self::from_read(root.owned_integer_read()?.into_owned()).ok();
@@ -5324,6 +5362,15 @@ mod checked_uint64_constructor_tests {
         assert!(
             super::super::kernel_term::wrap_exact_machine_value(format, wide.clone()).is_none()
         );
+        let input = KernelTerm::owned_imported_scalar(ProgramType::UInt64, wide.clone());
+        let KernelTermNode::ImportedScalar(imported) = input.node() else {
+            unreachable!()
+        };
+        assert!(imported.machine_value().is_none());
+        assert!(ExecutionValue::Shared(input).program_truth_claim().is_err());
+        let overwide = KernelTerm::machine_word(MachineIntegerType::UInt128, 19)
+            .with_machine_observation_type(format);
+        assert!(RetainedUInt64::from_exact_root(&overwide).is_none());
         assert!(format.value_from_term(wide).is_none());
     }
 

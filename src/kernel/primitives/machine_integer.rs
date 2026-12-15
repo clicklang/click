@@ -632,6 +632,7 @@ impl MachineIntegerType {
     }
 
     /// Apply the scalar root-format conventions before admitting the word.
+    #[cfg(test)]
     pub(crate) fn value_from_term(self, term: OldMachineTerm) -> Option<ProgramValue> {
         super::kernel_term::wrap_exact_machine_value(
             self,

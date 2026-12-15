@@ -21,6 +21,15 @@ impl SpecValue {
                 .expect("logical float classification");
             return Ok(Proposition::condition_is(zero, false));
         }
+        if let Self::Shared(root) = self
+            && let KernelTermNode::ImportedScalar(input) = root.node()
+        {
+            let value = input.machine_value().ok_or(ExecutionLimit::Paths)?;
+            return Ok(StoredConditionTerm::nonzero_test(&value)
+                .ok_or(ExecutionLimit::Paths)?
+                .producer_view()
+                .truth_claim(true));
+        }
         if let Some((format, MachineOperandView::Shared(word))) = self.written_machine() {
             let view = MachineOperandView::Shared(word);
             let bits = format.format().bits();
@@ -64,17 +73,6 @@ impl SpecValue {
                 )
             };
             return Ok(is_zero.negated().producer_view().truth_claim(true));
-        }
-        if let Some((format, MachineOperandView::Old(word))) = self.written_machine()
-            && self.shared().is_some()
-        {
-            let value = format
-                .value_from_term(word.clone())
-                .ok_or(ExecutionLimit::Paths)?;
-            return Ok(StoredConditionTerm::nonzero_test(&value)
-                .ok_or(ExecutionLimit::Paths)?
-                .producer_view()
-                .truth_claim(true));
         }
         Ok(
             StoredConditionTerm::nonzero_test(self.native().numeric_value())

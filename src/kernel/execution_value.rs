@@ -690,24 +690,8 @@ impl ExecutionValue {
                     FloatOperandView::from_shared(&term).is_none(),
                     "into_native",
                 );
-                if term.ty() != &KernelType::Program(ProgramType::UInt64)
-                    && matches!(term.node(), KernelTermNode::Call { .. })
-                {
-                    let KernelType::Program(ty) = term.ty() else {
-                        unreachable!()
-                    };
-                    let format = MachineIntegerType::from_program_type(*ty)
-                        .expect("machine call result type");
-                    // The native result carrier needs only this call root.
-                    // Keep numeric argument DAGs shared across the handoff;
-                    // explicit KernelTermExport remains the structural export.
-                    return Ok(format
-                        .value_from_term(
-                            term.machine_conversion_leaf()
-                                .expect("machine call root")
-                                .clone(),
-                        )
-                        .expect("call result carrier outside retained UInt64"));
+                if let Some(value) = ProgramValue::from_wide_call_result(&term) {
+                    return Ok(value);
                 }
                 let PureFunctionArgument::Value(value) =
                     KernelTermExport::default().argument(&term)?
@@ -1728,6 +1712,47 @@ mod tests {
         let cell = StoredMemoryValue::from(raw.clone());
         assert_eq!(cell.native(), &raw);
         assert!(cell.value().shared().is_none());
+    }
+
+    #[test]
+    fn integer_call_outputs_keep_the_declared_root_and_its_argument_producers() {
+        let _session = crate::kernel::VerificationSession::enter();
+        use MachineIntegerType as T;
+        let first = crate::kernel::test_terms::int32_var(Variable(998319));
+        let second = KernelTerm::machine_cast_shared(
+            crate::kernel::MachineCastSpelling::Generic,
+            T::Int32,
+            T::UInt16,
+            first.clone(),
+        );
+        for format in [
+            T::Int8,
+            T::UInt8,
+            T::Int16,
+            T::UInt16,
+            T::Int32,
+            T::UInt32,
+            T::Int64,
+            T::Int128,
+            T::UInt128,
+        ] {
+            let ty = KernelType::Program(format.program_type());
+            let call = KernelTerm::declared_call(
+                ty.clone(),
+                "selected_result".into(),
+                vec![first.clone(), second.clone()],
+                ty.clone(),
+            );
+            let exports = KernelTermExport::machine_export_count();
+            let native = ExecutionValue::Shared(call.clone())
+                .try_into_native()
+                .unwrap();
+            assert_eq!(native.written_integer_root(), Some((format, &call)));
+            assert_eq!(call.declared_result().get(), Some(&ty));
+            assert!(!call.has_cached_machine_leaf());
+            assert!(!second.has_cached_machine_leaf());
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+        }
     }
 
     /// Calls over the two forms of one word argument are one native value
