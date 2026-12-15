@@ -355,8 +355,45 @@ fn legacy_numeric(root: &KernelTerm) -> &OldMachineTerm {
 }
 
 #[cfg(test)]
+fn conversion_fingerprints(root: &KernelTerm) -> [u64; 3] {
+    [
+        OperandFingerprintPolicy::MemoryBlind,
+        OperandFingerprintPolicy::MemoryState(false),
+        OperandFingerprintPolicy::MemoryState(true),
+    ]
+    .map(|policy| operand_fingerprint(MachineOperandView::Shared(root), policy))
+}
+
+// Check the compatibility reader only after measuring the cold typed path.
+#[cfg(test)]
+fn check_written_fingerprints(root: &KernelTerm, actual: [u64; 3]) {
+    let written = crate::kernel::KernelTermExport::machine(root).unwrap();
+    let expected = [
+        OperandFingerprintPolicy::MemoryBlind,
+        OperandFingerprintPolicy::MemoryState(false),
+        OperandFingerprintPolicy::MemoryState(true),
+    ]
+    .map(|policy| operand_fingerprint(MachineOperandView::Old(&written), policy));
+    assert_eq!(actual, expected);
+}
+
+#[cfg(test)]
+fn to_int32(source: KernelTerm) -> KernelTerm {
+    KernelTerm::numeric_float_convert(ProgramType::Int32, ProgramType::Float32, source).unwrap()
+}
+
+#[cfg(test)]
+fn float_variable(id: u64) -> KernelTerm {
+    KernelTerm::variable(
+        crate::kernel::KernelType::Program(ProgramType::Float32),
+        Variable(id),
+    )
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
+    use crate::kernel::test_terms as roots;
 
     #[test]
     fn transport_read_collection_keeps_pure_and_mixed_call_outputs_cold() {
@@ -370,17 +407,19 @@ mod tests {
         let point = ProgramPoint::starting_at(&SymbolicMemory::new()).for_exact_read();
         let selected = Address::symbolic(Variable(996_113));
         let opaque = Address::symbolic(Variable(996_114));
-        let read = |address, kind| OldMachineTerm::read_named(point.clone(), address, kind);
-        let written = OldMachineTerm::PureFunctionApplication {
-            name: "transport_word".into(),
-            arguments: vec![OldMachineTerm::PureFunctionApplication {
-                name: "nested_transport_word".into(),
-                arguments: vec![
-                    OldMachineTerm::var(Variable(996_115)),
-                    read(selected.clone(), LoadKind::Float32),
-                ],
-            }],
-        };
+        let read = crate::kernel::WrittenMachineRead::named(
+            point.clone(),
+            Box::new(selected.clone()),
+            LoadKind::Float32,
+        );
+        let nested = WrittenWordSlot::untyped_call(
+            "nested_transport_word".into(),
+            [
+                WrittenWordSlot::rewritten_argument(roots::int32_variable(996_115)).unwrap(),
+                WrittenWordSlot::Read(read, Default::default()),
+            ],
+        );
+        let written = KernelTerm::written_word_call(format, "transport_word".into(), [nested]);
         let mixed_name = "opaque_transport_argument";
         let mixed_arguments = vec![
             PureFunctionArgument::Integer(IntegerTerm::constant_i64(7).into()),
@@ -405,13 +444,13 @@ mod tests {
         let captured_application = captured.captured_machine_application().unwrap().clone();
         for (word, mixed) in [
             (
-                KernelTerm::owned_written_machine_operand(format, written.clone()),
+                written.clone(),
                 KernelTermImport::default().machine_call(format, &application),
             ),
             (
                 KernelTerm::machine_observation_leaf(
                     format,
-                    SharedMachineIntegerTerm::intern(format, written),
+                    SharedMachineIntegerTerm::from_selected_word_call(format, &written).unwrap(),
                 ),
                 KernelTerm::machine_observation_leaf(format, captured),
             ),
@@ -454,42 +493,17 @@ mod tests {
             crate::kernel::FloatBinaryOperator::Add,
             crate::kernel::FloatBinaryOperator::Multiply,
         ] {
-            let native = OldMachineTerm::opaque_conversion(
-                "c_float32_to_int32",
-                crate::kernel::KernelFloatType::Float32.written_binary(
+            let root = to_int32(
+                KernelTerm::float_binary(
+                    KernelFloatType::Float32,
                     operator,
-                    [
-                        &OldMachineTerm::var(Variable(999990)),
-                        &OldMachineTerm::var(Variable(999991)),
-                    ],
-                ),
-            );
-            let root = crate::kernel::KernelTermImport::default()
-                .machine(MachineIntegerType::Int32, &native);
-            let pair = (
-                operand_fingerprint(
-                    MachineOperandView::Shared(&root),
-                    OperandFingerprintPolicy::MemoryBlind,
-                ),
-                operand_fingerprint(
-                    MachineOperandView::Shared(&root),
-                    OperandFingerprintPolicy::MemoryState(false),
-                ),
-            );
-            assert_eq!(
-                pair.0,
-                operand_fingerprint(
-                    MachineOperandView::Old(&native),
-                    OperandFingerprintPolicy::MemoryBlind
+                    [float_variable(999990), float_variable(999991)],
                 )
+                .unwrap(),
             );
-            assert_eq!(
-                pair.1,
-                operand_fingerprint(
-                    MachineOperandView::Old(&native),
-                    OperandFingerprintPolicy::MemoryState(false)
-                )
-            );
+            let hashes = conversion_fingerprints(&root);
+            check_written_fingerprints(&root, hashes);
+            let pair = (hashes[0], hashes[1]);
             fingerprints.push(pair);
         }
         assert_eq!(fingerprints[0].0, fingerprints[1].0);
@@ -499,63 +513,52 @@ mod tests {
     #[test]
     fn conversion_index_fingerprints_preserve_integer_source_forms() {
         let _session = crate::kernel::VerificationSession::enter();
-        let variable = OldMachineTerm::var(Variable(999986));
+        let variable = roots::int32_variable(999986);
         for (source, scoped) in [
             (variable.clone(), false),
             (
-                OldMachineTerm::PureFunctionApplication {
-                    name: "integer_source".into(),
-                    // A typed `int32` argument: C call arguments have formats.
-                    arguments: vec![OldMachineTerm::add(
-                        variable.clone(),
-                        OldMachineTerm::constant(1),
-                    )],
-                },
+                roots::word_call(
+                    MachineIntegerType::Int32,
+                    "integer_source",
+                    vec![roots::int32_add(variable.clone(), roots::int32_literal(1))],
+                ),
                 false,
             ),
             (
-                OldMachineTerm::If {
-                    condition: crate::kernel::StoredConditionTerm::variable(Variable(999987)),
-                    then_term: Box::new(variable.clone()),
-                    else_term: Box::new(OldMachineTerm::constant(0)),
-                },
+                roots::machine_if(
+                    &crate::kernel::StoredConditionTerm::variable(Variable(999987)),
+                    variable.clone(),
+                    roots::int32_literal(0),
+                ),
                 true,
             ),
             (
-                OldMachineTerm::RangeFold {
-                    start: Box::new(OldMachineTerm::constant(0)),
-                    end: Box::new(variable.clone()),
-                    initial: Box::new(OldMachineTerm::constant(0)),
-                    accumulator: Variable(999988),
-                    item: Variable(999989),
-                    body: Box::new(variable),
-                },
+                roots::int32_range_fold(
+                    Variable(999988),
+                    Variable(999989),
+                    [
+                        roots::int32_literal(0),
+                        variable.clone(),
+                        roots::int32_literal(0),
+                        variable,
+                    ],
+                ),
                 true,
             ),
         ] {
-            let native = OldMachineTerm::opaque_conversion(
-                "c_float32_to_int32",
-                OldMachineTerm::opaque_conversion("c_int32_to_float32", source),
+            let root = to_int32(
+                KernelTerm::float_convert(KernelFloatType::Float32, ProgramType::Int32, source)
+                    .unwrap(),
             );
-            let root = crate::kernel::KernelTermImport::default()
-                .machine(MachineIntegerType::Int32, &native);
             let exports = crate::kernel::KernelTermExport::machine_export_count();
-            for policy in [
-                OperandFingerprintPolicy::MemoryBlind,
-                OperandFingerprintPolicy::MemoryState(false),
-                OperandFingerprintPolicy::MemoryState(true),
-            ] {
-                assert_eq!(
-                    operand_fingerprint(MachineOperandView::Shared(&root), policy),
-                    operand_fingerprint(MachineOperandView::Old(&native), policy)
-                );
-            }
+            let hashes = conversion_fingerprints(&root);
             if !scoped {
                 assert_eq!(
                     crate::kernel::KernelTermExport::machine_export_count(),
                     exports
                 );
             }
+            check_written_fingerprints(&root, hashes);
         }
     }
 
@@ -571,25 +574,16 @@ mod tests {
                 ),
             ))],
         );
-        let native = OldMachineTerm::opaque_conversion(
-            "c_float32_to_int32",
-            OldMachineTerm::opaque_conversion(
-                "c_uint64_to_float32",
-                OldMachineTerm::PureApplicationCount(call),
-            ),
+        let root = to_int32(
+            KernelTerm::float_convert(
+                KernelFloatType::Float32,
+                ProgramType::UInt64,
+                KernelTerm::application_count(&call),
+            )
+            .unwrap(),
         );
-        let root = KernelTermImport::default().machine(MachineIntegerType::Int32, &native);
         let exports = crate::kernel::KernelTermExport::machine_export_count();
-        for policy in [
-            OperandFingerprintPolicy::MemoryBlind,
-            OperandFingerprintPolicy::MemoryState(false),
-            OperandFingerprintPolicy::MemoryState(true),
-        ] {
-            assert_eq!(
-                operand_fingerprint(MachineOperandView::Shared(&root), policy),
-                operand_fingerprint(MachineOperandView::Old(&native), policy)
-            );
-        }
+        let hashes = conversion_fingerprints(&root);
         let mut keys = BTreeSet::new();
         collect_load_keys(&root, &mut keys);
         assert!(keys.is_empty());
@@ -597,6 +591,7 @@ mod tests {
             crate::kernel::KernelTermExport::machine_export_count(),
             exports
         );
+        check_written_fingerprints(&root, hashes);
     }
 
     #[test]
@@ -670,40 +665,21 @@ mod tests {
             SymbolicMemory::new(),
             SymbolicMemory::new().with_block("different", 4),
         ] {
-            let source = crate::kernel::KernelFloatType::Float32.written_binary(
-                crate::kernel::FloatBinaryOperator::Add,
-                [
-                    &OldMachineTerm::read_named(
-                        ProgramPoint::at(&(crate::kernel::intern_memory(memory))),
-                        Box::new(pointer.clone()),
-                        LoadKind::Float32,
-                    ),
-                    &OldMachineTerm::var(Variable(999980)),
-                ],
+            let read = KernelTerm::float_read(
+                KernelFloatType::Float32,
+                ProgramPoint::at(&crate::kernel::intern_memory(memory)),
+                pointer.shared().clone(),
             );
-            let native = OldMachineTerm::opaque_conversion("c_float32_to_int32", source);
-            let root = crate::kernel::KernelTermImport::default()
-                .machine(MachineIntegerType::Int32, &native);
-            for policy in [
-                OperandFingerprintPolicy::MemoryBlind,
-                OperandFingerprintPolicy::MemoryState(false),
-                OperandFingerprintPolicy::MemoryState(true),
-            ] {
-                assert_eq!(
-                    operand_fingerprint(MachineOperandView::Shared(&root), policy),
-                    operand_fingerprint(MachineOperandView::Old(&native), policy)
-                );
-            }
-            policies.push((
-                operand_fingerprint(
-                    MachineOperandView::Shared(&root),
-                    OperandFingerprintPolicy::MemoryBlind,
-                ),
-                operand_fingerprint(
-                    MachineOperandView::Shared(&root),
-                    OperandFingerprintPolicy::MemoryState(false),
-                ),
-            ));
+            let root = to_int32(
+                KernelTerm::float_binary(
+                    KernelFloatType::Float32,
+                    crate::kernel::FloatBinaryOperator::Add,
+                    [read, float_variable(999980)],
+                )
+                .unwrap(),
+            );
+            let hashes = conversion_fingerprints(&root);
+            policies.push((hashes[0], hashes[1]));
             let expected = BTreeSet::from([(
                 pointer.base.clone(),
                 memory_blind_pointer_fingerprint(&pointer),
@@ -711,6 +687,7 @@ mod tests {
             let mut actual = BTreeSet::new();
             collect_load_keys(&root, &mut actual);
             assert_eq!(actual, expected);
+            check_written_fingerprints(&root, hashes);
         }
         assert_eq!(policies[0].0, policies[1].0);
         assert_ne!(policies[0].1, policies[1].1);
@@ -723,31 +700,16 @@ mod float_call_tests {
     #[test]
     fn float_call_index_fingerprints_and_load_policies_match_native() {
         let _session = crate::kernel::VerificationSession::enter();
-        let native = OldMachineTerm::opaque_conversion(
-            "c_float32_to_int32",
-            OldMachineTerm::ClickFunctionApplication {
-                name: "float_index".into(),
-                arguments: vec![PureFunctionArgument::Value(crate::kernel::float32(
-                    Variable(1008209),
-                ))],
-                declared: crate::kernel::DeclaredResultType::int32(),
-            },
-        );
-        let root =
-            crate::kernel::KernelTermImport::default().machine(MachineIntegerType::Int32, &native);
-        for policy in [
-            OperandFingerprintPolicy::MemoryBlind,
-            OperandFingerprintPolicy::MemoryState(false),
-            OperandFingerprintPolicy::MemoryState(true),
-        ] {
-            assert_eq!(
-                operand_fingerprint(MachineOperandView::Shared(&root), policy),
-                operand_fingerprint(MachineOperandView::Old(&native), policy)
-            );
-        }
+        let root = to_int32(KernelTerm::float_call(
+            KernelFloatType::Float32,
+            "float_index".into(),
+            vec![(float_variable(1008209), None)],
+        ));
+        let hashes = conversion_fingerprints(&root);
         let mut actual = BTreeSet::new();
         collect_load_keys(&root, &mut actual);
         assert!(actual.is_empty());
+        check_written_fingerprints(&root, hashes);
     }
 }
 
@@ -756,35 +718,18 @@ mod float_call_identity_tests {
     use super::*;
     #[test]
     fn float_call_fingerprints_are_session_independent_and_keep_argument_operators() {
-        let native = |operator| {
-            OldMachineTerm::opaque_conversion(
-                "c_float32_to_int32",
-                OldMachineTerm::ClickFunctionApplication {
-                    name: "float_identity".into(),
-                    arguments: vec![PureFunctionArgument::Value(crate::kernel::float32(
-                        crate::kernel::KernelTerm::float_binary(
-                            crate::kernel::KernelFloatType::Float32,
-                            operator,
-                            [
-                                crate::kernel::KernelTerm::variable(
-                                    crate::kernel::KernelType::Program(
-                                        crate::kernel::KernelFloatType::Float32.program_type(),
-                                    ),
-                                    Variable(1008213),
-                                ),
-                                crate::kernel::KernelTerm::variable(
-                                    crate::kernel::KernelType::Program(
-                                        crate::kernel::KernelFloatType::Float32.program_type(),
-                                    ),
-                                    Variable(1008214),
-                                ),
-                            ],
-                        )
-                        .unwrap(),
-                    ))],
-                    declared: crate::kernel::DeclaredResultType::int32(),
-                },
+        let conversion = |operator| {
+            let argument = KernelTerm::float_binary(
+                KernelFloatType::Float32,
+                operator,
+                [float_variable(1008213), float_variable(1008214)],
             )
+            .unwrap();
+            to_int32(KernelTerm::float_call(
+                KernelFloatType::Float32,
+                "float_identity".into(),
+                vec![(argument, None)],
+            ))
         };
         let mut sessions = Vec::new();
         for _ in 0..2 {
@@ -794,25 +739,15 @@ mod float_call_identity_tests {
                 crate::kernel::FloatBinaryOperator::Add,
                 crate::kernel::FloatBinaryOperator::Multiply,
             ] {
-                let source = native(operator);
-                let root = crate::kernel::KernelTermImport::default()
-                    .machine(MachineIntegerType::Int32, &source);
+                let root = conversion(operator);
                 let exports = crate::kernel::KernelTermExport::float_export_count();
-                for policy in [
-                    OperandFingerprintPolicy::MemoryBlind,
-                    OperandFingerprintPolicy::MemoryState(false),
-                ] {
-                    let hash = operand_fingerprint(MachineOperandView::Shared(&root), policy);
-                    assert_eq!(
-                        hash,
-                        operand_fingerprint(MachineOperandView::Old(&source), policy)
-                    );
-                    hashes.push(hash);
-                }
+                let actual = conversion_fingerprints(&root);
+                hashes.extend([actual[0], actual[1]]);
                 assert_eq!(
                     crate::kernel::KernelTermExport::float_export_count(),
                     exports
                 );
+                check_written_fingerprints(&root, actual);
             }
             assert_ne!(hashes[0], hashes[2]);
             assert_ne!(hashes[1], hashes[3]);

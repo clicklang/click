@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::test_terms as roots;
 use crate::kernel::{
     IntegerTerm, KernelTerm, KernelType, MachineBinaryOp, SharedMachineIntegerTerm,
 };
@@ -72,9 +73,9 @@ fn shared_scalar_sources_keep_identity_and_branch_locality() {
 
 #[test]
 fn scalar_sources_preserve_truth_and_format() {
-    let term = OldMachineTerm::var(Variable(991702));
-    let view = MachineOperandView::Old(&term);
-    let observed = IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
+    let term = roots::int32_var(Variable(991702));
+    let view = MachineOperandView::Shared(&term);
+    let observed = IntegerTerm::Machine(roots::shared_machine(
         MachineIntegerType::Int32,
         term.clone(),
     ));
@@ -86,7 +87,10 @@ fn scalar_sources_preserve_truth_and_format() {
         index.literal_equality(view),
         Some(&(ordinary.clone(), false))
     );
-    let wide = StoredConditionTerm::int64_equal(term, OldMachineTerm::int64_constant(7));
+    let wide = roots::root_condition::int64_equal(
+        roots::int64_var(Variable(991702)),
+        roots::int64_literal(7),
+    );
     let mut index = CheckedScalarFacts::default();
     index.adjust(&wide, true);
     assert!(index.literals.is_empty());
@@ -94,11 +98,8 @@ fn scalar_sources_preserve_truth_and_format() {
 
 #[test]
 fn shared_scalar_premise_selection_keeps_written_truth() {
-    let x = OldMachineTerm::var(Variable(991703));
-    let observed = IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
-        MachineIntegerType::Int32,
-        x,
-    ));
+    let x = roots::int32_var(Variable(991703));
+    let observed = IntegerTerm::Machine(roots::shared_machine(MachineIntegerType::Int32, x));
     let source = Proposition::condition_is(
         crate::kernel::IntegerComparisonOperator::NotEqual.written(
             observed.clone().into(),
@@ -129,15 +130,15 @@ fn promoted_call_endpoint_keys_preserve_typed_argument_identity() {
         KernelTermExport, ProgramValue, PureFunctionArgument, VerificationSession,
     };
     let _session = VerificationSession::enter();
-    let argument = OldMachineTerm::uint64_constant(7);
-    let shared = SharedMachineIntegerTerm::intern(MachineIntegerType::UInt64, argument.clone());
+    let argument = roots::uint64_literal(7);
+    let shared = roots::shared_machine(MachineIntegerType::UInt64, argument.clone());
     let call = |argument| OldMachineTerm::ClickFunctionApplication {
         name: "promoted_digit".into(),
         arguments: vec![argument],
         declared: crate::kernel::DeclaredResultType::int32(),
     };
     let native = call(PureFunctionArgument::Value(ProgramValue::UInt64(
-        crate::kernel::RetainedUInt64::from_test_word(argument),
+        roots::retained_uint64(argument),
     )));
     let retained = call(PureFunctionArgument::SharedMachine(shared));
     let promote = |value| {
@@ -185,9 +186,9 @@ fn arithmetic_call_endpoint_keys_preserve_argument_identity_and_opaque_refusal()
     let call = |shared| OldMachineTerm::ClickFunctionApplication {
         name: "arithmetic_digit".into(),
         arguments: vec![if shared {
-            PureFunctionArgument::SharedMachine(SharedMachineIntegerTerm::intern(
+            PureFunctionArgument::SharedMachine(roots::shared_machine(
                 MachineIntegerType::UInt64,
-                OldMachineTerm::uint64_constant(7),
+                roots::uint64_literal(7),
             ))
         } else {
             PureFunctionArgument::Value(ProgramValue::uint64_literal(7))
@@ -229,12 +230,13 @@ fn arithmetic_call_endpoint_keys_preserve_argument_identity_and_opaque_refusal()
         );
     }
     assert_eq!(KernelTermExport::machine_export_count(), exports);
-    let read = OldMachineTerm::read_named(
+    let read = roots::read_root(
+        MachineIntegerType::Int32,
         ProgramPoint::at(&(crate::kernel::intern_memory_ref(&SymbolicMemory::new()))),
         Box::new(Address::null()),
         LoadKind::Int32,
     );
-    let mixed = add(call(false), read);
+    let mixed = add(call(false), roots::stored(read).old_form().clone());
     assert!(!selected_call_expression(MachineOperandView::Old(&mixed)));
     // A Click call imports as its call root, so the mixed operand is keyed by
     // its shared import rather than refused as a written word.
@@ -256,13 +258,11 @@ fn opaque_call_endpoint_observation_is_linear_cold_and_constant_warm() {
     let mut samples = Vec::new();
     for depth in [8, 32, 96] {
         let _session = crate::kernel::VerificationSession::enter();
-        let call = OldMachineTerm::ClickFunctionApplication {
-            name: "shared_endpoint_leaf".into(),
-            arguments: vec![PureFunctionArgument::Value(crate::kernel::int32(7))],
-            declared: crate::kernel::DeclaredResultType::int32(),
-        };
-        let mut root =
-            KernelTerm::retained_native_machine_operand(MachineIntegerType::Int32, &call);
+        let mut root = roots::click_call(
+            "shared_endpoint_leaf",
+            vec![PureFunctionArgument::Value(roots::int32_literal_value(7))],
+            crate::kernel::DeclaredResultType::int32(),
+        );
         for _ in 0..depth {
             root = KernelTerm::machine_binary_shared(
                 MachineIntegerType::Int32,
