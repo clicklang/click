@@ -10750,11 +10750,11 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 .iter()
                 .zip(&binder_types)
                 .map(|(value, ty)| {
-                    let value = if *ty == MachineIntegerType::UInt64 {
-                        ProgramValue::uint64_literal(*value as u64)
-                    } else {
-                        ty.value_from_term(OldMachineTerm::constant(*value as u32))?
-                    };
+                    let value =
+                        ty.constant_value(crate::kernel::MachineIntegerConstant::from_term_bits(
+                            ty.format(),
+                            (*value as u128) & ty.format().mask(),
+                        ))?;
                     Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
                         value,
                     )))

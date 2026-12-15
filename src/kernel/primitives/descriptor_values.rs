@@ -632,15 +632,13 @@ impl<const SIGNED: bool> RetainedWord64<SIGNED> {
     /// Admit the written name of a declared scalar without resolving it through
     /// the load registry. Load names need their separately selected producer.
     pub(in crate::kernel) fn from_declared_variable(variable: Variable) -> Option<Self> {
-        if crate::kernel::is_load_variable(&variable) {
-            return None;
-        }
+        (!crate::kernel::is_load_variable(&variable)).then(|| Self::variable_atom(variable))
+    }
+
+    fn variable_atom(variable: Variable) -> Self {
         let root = KernelTerm::variable(KernelType::Program(Self::FORMAT.program_type()), variable);
         let leaf = WrittenOperandLeaf::Variable(RetainedMachineVariable(root.clone()));
-        Some(Self(WideWordProducer::Atom(
-            root,
-            ExactWrittenKey::Word(leaf),
-        )))
+        Self(WideWordProducer::Atom(root, ExactWrittenKey::Word(leaf)))
     }
 
     fn accepts_read(point: &ProgramPoint, kind: LoadKind) -> bool {
@@ -1290,6 +1288,11 @@ impl RetainedUInt64 {
     pub(in crate::kernel) fn from_numeric_address_word(
         word: MachineOperandView<'_>,
     ) -> Option<Self> {
+        // Numeric addresses may name a declaration in the load namespace.
+        // A bare name has no selected read, unlike a registered read descriptor.
+        if let Some(variable) = word.variable() {
+            return Some(Self::variable_atom(*variable));
+        }
         let root = match word {
             // TODO(M5-delete): a written word keeps its old admission.
             MachineOperandView::Old(word) => {
@@ -1316,17 +1319,6 @@ impl RetainedUInt64 {
     }
 
     fn from_numeric_address_old_word(word: OldMachineTerm) -> Option<Self> {
-        if let OldMachineTerm::RetainedVariable(variable) = &word
-            && crate::kernel::is_load_variable(variable.variable())
-        {
-            let leaf = WrittenOperandLeaf::Variable(variable.clone());
-            let root =
-                KernelTerm::from_owned_machine_leaf(MachineIntegerType::UInt64, leaf.clone());
-            return Some(Self(WideWordProducer::Atom(
-                root,
-                ExactWrittenKey::Word(leaf),
-            )));
-        }
         if matches!(
             &word,
             OldMachineTerm::RetainedBinary {
