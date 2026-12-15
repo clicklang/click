@@ -501,6 +501,8 @@ fn byte_product_key(
     }
 }
 
+type AdditiveSpellings<T> = PersistentMap<u64, (Option<Arc<T>>, Option<Arc<T>>)>;
+
 /// The position of the symbolic index and the positive stride of an `int32`
 /// product whose byte offset can name an element.
 pub(super) fn byte_product_stride(
@@ -657,11 +659,11 @@ pub(super) struct TermClasses {
     // One producer-registered additive spelling per index width and address
     // class. A narrow spelling must not discard the wide coordinate whose
     // bounds justify a borrow. Queries never enumerate class members.
-    additive_addresses: PersistentMap<u64, (Option<Arc<Address>>, Option<Arc<Address>>)>,
+    additive_addresses: AdditiveSpellings<Address>,
     // The offset views of same-block pointer equations. These checked
     // producer spellings carry no block identity and are applied only in the
     // query's own block.
-    additive_offsets: PersistentMap<u64, (Option<Arc<AddressOffset>>, Option<Arc<AddressOffset>>)>,
+    additive_offsets: AdditiveSpellings<AddressOffset>,
     alignment_witnesses: PersistentMap<u64, (u64, Address)>,
     // Byte products `x * K` whose `int32` multiplication the context knows
     // does not wrap, keyed by the id of the product's shared kernel term,
@@ -1356,13 +1358,14 @@ impl TermClasses {
         .map(|offset| (**offset).clone())
     }
 
-    fn merge_additive_offsets(&mut self, moved: u64, kept: u64) {
-        if let Some((narrow, wide)) = self.additive_offsets.get(&moved).cloned() {
-            let mut spellings = self
-                .additive_offsets
-                .get(&kept)
-                .cloned()
-                .unwrap_or_default();
+    fn merge_additive_spellings<T>(
+        map: &mut AdditiveSpellings<T>,
+        moved: u64,
+        kept: u64,
+        prefer_wide: fn(&T, &T) -> bool,
+    ) {
+        if let Some((narrow, wide)) = map.get(&moved).cloned() {
+            let mut spellings = map.get(&kept).cloned().unwrap_or_default();
             if spellings.0.is_none() {
                 spellings.0 = narrow;
             }
@@ -1370,13 +1373,13 @@ impl TermClasses {
                 && spellings
                     .1
                     .as_ref()
-                    .is_none_or(|prior| Self::prefer_wide_offset(&wide, prior))
+                    .is_none_or(|prior| prefer_wide(&wide, prior))
             {
                 spellings.1 = Some(wide);
             }
-            self.additive_offsets.insert(kept, spellings);
+            map.insert(kept, spellings);
         }
-        self.additive_offsets.remove(&moved);
+        map.remove(&moved);
     }
 
     pub(super) fn additive_address(&self, id: u64) -> Option<Address> {
@@ -1391,29 +1394,6 @@ impl TermClasses {
             .get(&self.root(id))
             .and_then(|(_, wide)| wide.as_ref())
             .map(|pointer| (**pointer).clone())
-    }
-
-    fn merge_additive_addresses(&mut self, moved: u64, kept: u64) {
-        if let Some((narrow, wide)) = self.additive_addresses.get(&moved).cloned() {
-            let mut spellings = self
-                .additive_addresses
-                .get(&kept)
-                .cloned()
-                .unwrap_or_default();
-            if spellings.0.is_none() {
-                spellings.0 = narrow;
-            }
-            if let Some(wide) = wide
-                && spellings
-                    .1
-                    .as_ref()
-                    .is_none_or(|prior| Self::prefer_wide_address(&wide, prior))
-            {
-                spellings.1 = Some(wide);
-            }
-            self.additive_addresses.insert(kept, spellings);
-        }
-        self.additive_addresses.remove(&moved);
     }
 
     pub(super) fn retain_alignment(&mut self, id: u64, alignment: u64, pointer: &Address) {
@@ -3247,8 +3227,18 @@ impl TermClasses {
                     }
                 }
             }
-            self.merge_additive_addresses(moved, kept);
-            self.merge_additive_offsets(moved, kept);
+            Self::merge_additive_spellings(
+                &mut self.additive_addresses,
+                moved,
+                kept,
+                Self::prefer_wide_address,
+            );
+            Self::merge_additive_spellings(
+                &mut self.additive_offsets,
+                moved,
+                kept,
+                Self::prefer_wide_offset,
+            );
             self.merge_alignment_witnesses(moved, kept);
             if let Some((lower, upper)) = self.signed_int32_intervals.get(&moved).copied() {
                 crate::instrumentation::record_deterministic_work(1);

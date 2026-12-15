@@ -1294,16 +1294,14 @@ pub(super) fn guard_path_disjunction(own_facts: &[Vec<Proposition>]) -> Option<P
     // value read back in the path that stored it) states nothing the exit
     // can use, and the path's read has no spelling there, so it is neither
     // a disjunct's conjunct nor counted in the order below.
-    let own_facts = own_facts
+    let mut ordered = own_facts
         .iter()
         .map(|own| {
             own.iter()
                 .filter(|fact| !crate::kernel::eval::holds_by_read_over_write(fact))
-                .cloned()
                 .collect::<Vec<_>>()
         })
         .collect::<Vec<_>>();
-    let mut ordered = own_facts.iter().collect::<Vec<_>>();
     ordered.sort_by_key(|own| own.len());
     let mut disjuncts = Vec::new();
     // What the earlier paths state, keyed so that "some earlier path states
@@ -1312,31 +1310,27 @@ pub(super) fn guard_path_disjunction(own_facts: &[Vec<Proposition>]) -> Option<P
     // a hundred exits of a long loop body spent most of the join here.
     let mut earlier: std::collections::HashSet<(&StoredConditionTerm, bool)> =
         std::collections::HashSet::new();
-    for own in &ordered {
+    let and = |left, right| Proposition::And(Box::new(left), Box::new(right));
+    for own in ordered {
         crate::instrumentation::record_deterministic_work(own.len());
-        let narrowed = own
+        let conjunction = own
             .iter()
+            .copied()
             .filter(|fact| match fact {
                 Proposition::ConditionIs(condition, value) => {
                     !earlier.contains(&(condition, !*value))
                 }
                 _ => true,
             })
-            .collect::<Vec<_>>();
-        for fact in own.iter() {
+            .cloned()
+            .reduce(and)
+            .or_else(|| own.iter().copied().cloned().reduce(and))?;
+        disjuncts.push(conjunction);
+        for fact in own {
             if let Proposition::ConditionIs(condition, value) = fact {
                 earlier.insert((condition, *value));
             }
         }
-        let mut own = if narrowed.is_empty() {
-            own.iter().collect::<Vec<_>>().into_iter()
-        } else {
-            narrowed.into_iter()
-        };
-        let first = own.next()?;
-        disjuncts.push(own.fold(first.clone(), |left, right| {
-            Proposition::And(Box::new(left), Box::new(right.clone()))
-        }));
     }
     let mut disjunction = disjuncts.pop()?;
     while let Some(disjunct) = disjuncts.pop() {
