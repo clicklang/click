@@ -292,18 +292,22 @@ fn retained_algebraic_match_transport_preserves_capture_and_arm_order() {
     let c = BTreeMap::new();
     let integer = BTreeMap::new();
     let algebraic = BTreeMap::from([(Variable(1), var(2))]);
-    let mut old = TermRewrite::for_typed_variables(&c, &integer, &algebraic);
-    let expected = old.algebraic(&native);
-    assert_eq!(old.refusal(), None);
-    let mut new = TermRewrite::for_typed_variables(&c, &integer, &algebraic);
-    let actual = new.retained_match(&common).unwrap();
-    assert_eq!(
-        KernelTermExport::default()
-            .algebraic(&actual.into_term())
-            .unwrap(),
-        expected
+    // The replacement leaves 2 free, so the Pair binder moves past
+    // the highest reserved variable (10). Its bound occurrence moves too.
+    let expected = select(var(10), 11, 3, pair(var(2), var(11)));
+    let mut written = TermRewrite::for_typed_variables(&c, &integer, &algebraic);
+    assert_eq!(written.algebraic(&native), expected);
+    assert_eq!(written.refusal(), None);
+
+    let mut import = KernelTermImport::default();
+    let mut rewrite = TermRewrite::for_typed_variable_roots(
+        &c,
+        &integer,
+        std::borrow::Cow::Owned(BTreeMap::from([(Variable(1), import.algebraic(&var(2)))])),
     );
-    assert!(new.scope.algebraic.is_empty());
+    let actual = rewrite.retained_match(&common).unwrap();
+    assert_eq!(actual.into_term(), import.algebraic(&expected));
+    assert!(rewrite.scope.algebraic.is_empty());
 }
 
 #[test]
@@ -318,26 +322,29 @@ fn common_match_constructor_reduction_preserves_typed_substitution_and_refusals(
         ),
         select(var(9), 1, 2, var(1)),
     ];
-    for native in cases {
-        let common =
-            KernelMatch::import_algebraic(&mut KernelTermImport::default(), &native).unwrap();
+    // Simultaneous substitution leaves the first field free. In the
+    // nested match the colliding binder 3 must be freshened past 8.
+    let results = [
+        Some(pair(var(2), empty())),
+        Some(select(var(8), 9, 4, pair(var(3), var(9)))),
+        None,
+    ];
+    for (native, expected) in cases.into_iter().zip(results) {
+        let mut import = KernelTermImport::default();
+        let common = KernelMatch::import_algebraic(&mut import, &native).unwrap();
         let AlgebraicTermNode::Match { scrutinee, arms } = &native.node else {
             unreachable!()
         };
-        let mut old = TermRewrite::empty();
-        let expected = old.rewrite_algebraic_match_iota(scrutinee, arms);
-        assert_eq!(old.refusal(), None);
+        let mut written = TermRewrite::empty();
+        assert_eq!(
+            written.rewrite_algebraic_match_iota(scrutinee, arms),
+            expected
+        );
+        assert_eq!(written.refusal(), None);
+
         let mut rewrite = TermRewrite::empty();
         let actual = rewrite.reduce_retained_match(&common).unwrap();
-        let actual = actual.map(|term| {
-            let PureFunctionArgument::Algebraic(value) =
-                KernelTermExport::default().argument(&term).unwrap()
-            else {
-                panic!("algebraic result")
-            };
-            value.into_old_form()
-        });
-        assert_eq!(actual, expected);
+        assert_eq!(actual, expected.as_ref().map(|term| import.algebraic(term)));
     }
     let mut invalid = select(pair(var(2), empty()), 1, 1, var(1));
     let common = KernelMatch::import_algebraic(&mut KernelTermImport::default(), &invalid).unwrap();
