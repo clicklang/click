@@ -340,7 +340,7 @@ struct ImplicationCandidate {
     /// that whole consequent. Such an entry serves only the search for a
     /// conjunct (`discharged_implication_containing`); the `extract` rule's
     /// own lookup reads the entries without one.
-    whole: Option<Proposition>,
+    whole: Option<Arc<Proposition>>,
 }
 
 #[derive(Clone)]
@@ -2148,7 +2148,7 @@ impl PureFactStore {
             .implications_by_consequent
             .get(&implication_consequent_key(required))?;
         bucket.iter().find_map(|candidate| {
-            let whole = candidate.whole.as_ref()?;
+            let whole = candidate.whole.as_deref()?;
             if &candidate.consequent != required
                 || !candidate
                     .antecedents
@@ -2195,7 +2195,7 @@ impl PureFactStore {
                 candidate.antecedents.iter().rev().fold(
                     candidate
                         .whole
-                        .as_ref()
+                        .as_deref()
                         .unwrap_or(&candidate.consequent)
                         .clone(),
                     |rest, antecedent| {
@@ -3775,6 +3775,7 @@ fn index_implication_consequents(
         // implication in one probe.
         if matches!(consequent.as_ref(), Proposition::And(..)) {
             let mut conjuncts = Vec::new();
+            let whole = Arc::new(consequent.as_ref().clone());
             collect_owned_atomic_conjuncts(consequent, &mut conjuncts);
             for conjunct in &conjuncts {
                 let key = implication_consequent_key(conjunct);
@@ -3782,7 +3783,7 @@ fn index_implication_consequents(
                 bucket.push(ImplicationCandidate {
                     antecedents: antecedents.clone(),
                     consequent: conjunct.clone(),
-                    whole: Some(consequent.as_ref().clone()),
+                    whole: Some(whole.clone()),
                 });
                 index = index.with_inserted(key, bucket);
             }

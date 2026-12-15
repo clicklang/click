@@ -624,3 +624,26 @@ fn exact_call_lookup_retains_shared_argument_prefixes() {
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 }
+
+#[test]
+fn implication_conjuncts_share_one_whole_consequent() {
+    let leaf = Proposition::condition_is(StoredConditionTerm::variable(Variable(17)), true);
+    for size in [4, 16, 64, 256] {
+        let body = (1..size).fold(leaf.clone(), |body, _| {
+            Proposition::And(Box::new(body), Box::new(leaf.clone()))
+        });
+        let fact = Proposition::Implies(Box::new(leaf.clone()), Box::new(body));
+        let (index, _) = index_implication_consequents(
+            PersistentMap::default(),
+            PersistentMap::default(),
+            &fact,
+        );
+        let bucket = index.get(&implication_consequent_key(&leaf)).unwrap();
+        let mut wholes = bucket.iter().filter_map(|entry| entry.whole.as_ref());
+        let first = wholes.next().unwrap();
+        for _ in 1..size {
+            assert!(Arc::ptr_eq(first, wholes.next().unwrap()));
+        }
+        assert!(wholes.next().is_none());
+    }
+}
