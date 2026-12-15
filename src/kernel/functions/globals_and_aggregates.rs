@@ -567,92 +567,32 @@ pub(super) fn aggregate_zero_fields(
 ) -> Vec<(u32, u32, u32, ProgramValue)> {
     let mut zero_fields = Vec::with_capacity(layout.fields().len());
     for field in layout.fields() {
-        let (element_type, element_count) = match field.program_type() {
-            ProgramType::Int8 => (field.program_type(), 1),
-            ProgramType::Int16
-            | ProgramType::Int32
-            | ProgramType::UInt8
-            | ProgramType::UInt16
-            | ProgramType::UInt32
-            | ProgramType::Int64
-                | ProgramType::Int128
-            | ProgramType::UInt64
-                | ProgramType::UInt128
-            | ProgramType::Float32
-            | ProgramType::Float64
-            | ProgramType::VoidPointer
-            | ProgramType::Int128Pointer
-            | ProgramType::UInt128Pointer
-            | ProgramType::Int128PointerPointer
-            | ProgramType::UInt128PointerPointer
-            | ProgramType::Int32Pointer
-            | ProgramType::UInt8Pointer
-            | ProgramType::UInt32Pointer
-            // A signed plain `char` pointer field is an `int8*` cell.
-            | ProgramType::Int8Pointer
-            | ProgramType::Float32Pointer
-            | ProgramType::Float64Pointer
-            | ProgramType::Int32PointerPointer
-            | ProgramType::UInt8PointerPointer
-            | ProgramType::Int8PointerPointer
-            | ProgramType::Float32PointerPointer
-            | ProgramType::Float64PointerPointer
-            // Static storage zero-initializes a callback field to a null
-            // function pointer, just like a data-pointer field.
-            | ProgramType::FunctionPointer(_) => (field.program_type(), 1),
-            ProgramType::Int32Array(length) => (ProgramType::Int32, length),
-            // A signed plain `char` array field holds `int8` cells.
-            ProgramType::Int8Array(length) => (ProgramType::Int8, length),
-            ProgramType::Int64Array(length) => (ProgramType::Int64, length),
-            ProgramType::Int128Array(length) => (ProgramType::Int128, length),
-            ProgramType::UInt64Array(length) => (ProgramType::UInt64, length),
-            ProgramType::UInt128Array(length) => (ProgramType::UInt128, length),
-            ProgramType::UInt8Array(length) => (ProgramType::UInt8, length),
-            ProgramType::Float32Array(length) => (ProgramType::Float32, length),
-            ProgramType::Float64Array(length) => (ProgramType::Float64, length),
-            ProgramType::PointerArray(element, length) => (element.pointer_type(), length),
-            _ => continue,
-        };
-        let zero = if matches!(field.program_type(), ProgramType::PointerArray(_, _)) {
-            ProgramValue::typed_pointer(Address::null(), element_type)
+        let ty = field.program_type();
+        // These inline arrays have no modeled zero, even though their
+        // element types have scalar zeros.
+        if matches!(
+            ty,
+            ProgramType::Int16Array(_) | ProgramType::UInt16Array(_) | ProgramType::UInt32Array(_)
+        ) {
+            continue;
+        }
+        let (element_type, element_count) = ty.array_elements().unwrap_or((ty, 1));
+        let zero = if let Some(integer) = MachineIntegerType::from_program_type(element_type) {
+            integer
+                .constant_value(MachineIntegerConstant::from_term_bits(integer.format(), 0))
+                .expect("zero has the element format")
         } else {
-            match element_type {
-                ProgramType::Parameter(_)
-                | ProgramType::ParameterPointer(_)
-                | ProgramType::SlicePointer(_) => {
-                    unreachable!("an array element is a machine type")
-                }
-                ProgramType::Bool => ProgramValue::bool_constant(false),
-                ProgramType::Int8 => int8(0),
-                ProgramType::Int16 => int16(0),
-                ProgramType::Int32 => int32(0),
-                ProgramType::UInt8 => uint8(0),
-                ProgramType::UInt16 => uint16(0),
-                ProgramType::UInt32 => uint32(0),
-                ProgramType::Int64 => ProgramValue::int64_literal(0),
-                ProgramType::UInt64 => ProgramValue::uint64_literal(0),
-                ProgramType::Int128 => MachineIntegerType::Int128
-                    .constant_value(
-                        MachineIntegerConstant::from_signed(MachineIntegerType::Int128.format(), 0)
-                            .unwrap(),
-                    )
-                    .unwrap(),
-                ProgramType::UInt128 => MachineIntegerType::UInt128
-                    .constant_value(
-                        MachineIntegerConstant::from_unsigned(
-                            MachineIntegerType::UInt128.format(),
-                            0,
-                        )
-                        .unwrap(),
-                    )
-                    .unwrap(),
-                ProgramType::Float32 => {
+            match ty {
+                ProgramType::Float32 | ProgramType::Float32Array(_) => {
                     crate::kernel::float32(crate::kernel::FloatWord::int32_bits(0))
                 }
-                ProgramType::Float64 => {
+                ProgramType::Float64 | ProgramType::Float64Array(_) => {
                     crate::kernel::float64(crate::kernel::FloatWord::uint64_bits(0))
                 }
-                ProgramType::Int128Pointer
+                // Every pointer array uses its element's typed null. Only
+                // the listed scalar pointer fields have modeled cells.
+                ProgramType::PointerArray(_, _)
+                | ProgramType::Int128Pointer
                 | ProgramType::UInt128Pointer
                 | ProgramType::Int128PointerPointer
                 | ProgramType::UInt128PointerPointer
@@ -667,39 +607,10 @@ pub(super) fn aggregate_zero_fields(
                 | ProgramType::Int8PointerPointer
                 | ProgramType::Float32PointerPointer
                 | ProgramType::Float64PointerPointer
-                | ProgramType::Pointer
                 | ProgramType::FunctionPointer(_) => {
                     ProgramValue::typed_pointer(Address::null(), element_type)
                 }
-                ProgramType::Int8Array(_) => {
-                    continue;
-                }
-                ProgramType::PointerArray(_, _) => continue,
-                ProgramType::Int16Array(_)
-                | ProgramType::Int32Array(_)
-                | ProgramType::UInt8Array(_)
-                | ProgramType::UInt16Array(_)
-                | ProgramType::UInt32Array(_)
-                | ProgramType::Int128Array(_)
-                | ProgramType::Int64Array(_)
-                | ProgramType::UInt128Array(_)
-                | ProgramType::UInt64Array(_)
-                | ProgramType::Float32Array(_)
-                | ProgramType::Float64Array(_)
-                | ProgramType::Void
-                | ProgramType::VoidPointer
-                | ProgramType::VoidPointerPointer => {
-                    continue;
-                }
-                ProgramType::Int16Pointer
-                | ProgramType::UInt16Pointer
-                | ProgramType::Int64Pointer
-                | ProgramType::UInt64Pointer
-                | ProgramType::Int16PointerPointer
-                | ProgramType::UInt16PointerPointer
-                | ProgramType::UInt32PointerPointer
-                | ProgramType::Int64PointerPointer
-                | ProgramType::UInt64PointerPointer => continue,
+                _ => continue,
             }
         };
         zero_fields.push((
