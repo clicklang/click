@@ -1630,7 +1630,7 @@ fn program_function_contract_entry_facts(
                     crate::kernel::MachineOperandView::Shared(
                         &KernelTerm::written_machine_literal(MachineIntegerType::UInt64, 0),
                     ),
-                    crate::kernel::MachineOperandView::Old(&bytes.term()),
+                    crate::kernel::MachineOperandView::Shared(&bytes.term()),
                     1,
                 )) {
                     assumptions =

@@ -19717,16 +19717,11 @@ impl TypeParameterName {
     }
 
     pub(crate) fn size_expression(self) -> ProgramExpression {
-        crate::kernel::ProgramExpression::value(super::program_expression::layout_query_value(
-            self.size_call_name(),
-        ))
+        ProgramExpression::value(crate::kernel::ExecutionValue::Shared(self.size_term()))
     }
 
-    pub fn size_term(self) -> OldMachineTerm {
-        OldMachineTerm::PureFunctionApplication {
-            name: self.size_call_name(),
-            arguments: Vec::new(),
-        }
+    pub fn size_term(self) -> KernelTerm {
+        super::program_expression::layout_query_root(self.size_call_name())
     }
 
     fn alignment_call_name(self) -> String {
@@ -19734,19 +19729,9 @@ impl TypeParameterName {
     }
 
     pub(crate) fn alignment_expression(self) -> ProgramExpression {
-        crate::kernel::ProgramExpression::value(super::program_expression::layout_query_value(
-            self.alignment_call_name(),
+        ProgramExpression::value(crate::kernel::ExecutionValue::Shared(
+            super::program_expression::layout_query_root(self.alignment_call_name()),
         ))
-    }
-
-    /// `alignof(T)`, the alignment of a value of a type of abstract size: a
-    /// term each instance reads as its own type's alignment, as
-    /// `sizeof(T)` is its size (`design/abstract-types.md`).
-    pub fn align_term(self) -> OldMachineTerm {
-        OldMachineTerm::PureFunctionApplication {
-            name: self.alignment_call_name(),
-            arguments: Vec::new(),
-        }
     }
 
     pub fn name(self) -> &'static str {

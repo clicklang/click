@@ -15631,13 +15631,13 @@ mod shared_wide_bound_tests {
             "SymbolicRangeWidth",
             vec![("byte".into(), ProgramType::UInt8)],
         );
-        let field = base.with_offset(AddressOffset::scale_int64(layout.offset_term(0), 1, true));
-        let [size, offset] = [layout.size_term(), layout.offset_term(0)].map(|word| {
-            let (name, _) = MachineOperandView::Old(&word)
-                .word_call()
-                .expect("layout call");
-            KernelTerm::machine_word_call(MachineIntegerType::UInt64, name.into(), vec![])
-        });
+        let offset = layout.offset_term(0);
+        let field = base.with_offset(crate::kernel::test_terms::scale_int64_root(
+            offset.clone(),
+            1,
+            true,
+        ));
+        let size = layout.size_term();
         let range = |start, end: &KernelTerm| {
             MemoryRange::from_bound_operands(
                 base.clone(),
@@ -15786,29 +15786,30 @@ mod shared_wide_bound_tests {
             RangeIndexKind::UInt64,
         );
         let required = MemoryRange::object(base.clone(), LayoutSize::Of(layout));
-        let legacy_required = MemoryRange::from_bound_operands(
+        let direct_query = MemoryRange::from_bound_operands(
             base.clone(),
             uint64_bound(0),
-            StoredMachineTerm::from_written_word(MachineIntegerType::UInt64, layout.size_term()),
+            StoredMachineTerm::from_root(layout.size_term()).expect("uint64 size query"),
             1,
             RangeIndexKind::UInt64,
         );
         let facts = PureFactContext::new();
         let exports = KernelTermExport::machine_export_count();
+        assert_eq!(
+            direct_query.retained_bounds().1.operand_root(),
+            &layout.size_term()
+        );
         assert!(wide_memory_range_covers(&available, &required, &facts));
         assert_eq!(
             split_memory_range(&available, &required, &facts),
             Some(vec![])
         );
-        assert!(wide_memory_range_covers(
-            &available,
-            &legacy_required,
-            &facts
-        ));
+        assert!(wide_memory_range_covers(&available, &direct_query, &facts));
         assert_eq!(
-            split_memory_range(&available, &legacy_required, &facts),
+            split_memory_range(&available, &direct_query, &facts),
             Some(vec![])
         );
+        assert!(!direct_query.retained_bounds().1.has_written_output());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 

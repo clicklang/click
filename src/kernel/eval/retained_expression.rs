@@ -387,13 +387,7 @@ pub(in crate::kernel) fn evaluate_expression_value_paths(
                 continue;
             };
             let pointer = pointer.clone();
-            let operands = [
-                value.common_operand(),
-                KernelTerm::retained_native_machine_operand(
-                    MachineIntegerType::UInt64,
-                    &bytes.term(),
-                ),
-            ];
+            let operands = [value.common_operand(), bytes.term()];
             paths.extend(
                 super::operators::pointer_offset_by_bytes_paths(
                     state,

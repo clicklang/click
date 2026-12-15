@@ -562,12 +562,7 @@ fn storage_range(pointer: &Address, bytes: crate::kernel::LayoutSize) -> MemoryR
             crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(1)),
             bytes,
         ),
-        None => MemoryRange::new_with_element_width(
-            pointer.clone(),
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
-            crate::kernel::MachineOperandView::Old(&bytes.term()),
-            1,
-        ),
+        None => AllocationSize::of_layout(bytes).local_storage_range(pointer.clone()),
     }
 }
 
@@ -1764,17 +1759,9 @@ fn execute_program_aggregate_copy_paths(
                         target_pointer.clone(),
                         ProgramType::UInt8Pointer,
                     );
-                    let range = MemoryRange::from_pointer_value(
-                        &byte_pointer,
-                        crate::kernel::MachineOperandView::Old(&0u32.into()),
-                        crate::kernel::MachineOperandView::Old(
-                            &layout
-                                .size()
-                                .bytes()
-                                .map_or_else(|| layout.size().term(), Into::into),
-                        ),
-                        1,
-                    );
+                    let range = AllocationSize::of_layout(layout.size())
+                        .local_storage_range(byte_pointer.address().clone())
+                        .with_pointer_carrier(&byte_pointer);
                     memory_region_write_obligation_outcome(
                         state,
                         target_pointer.address(),
