@@ -5,8 +5,9 @@
 use super::*;
 use crate::kernel::CompareRelation;
 use crate::kernel::MachineBinaryOp;
+use crate::kernel::MachineCastSpelling;
 use crate::kernel::MachineIntegerType;
-use crate::kernel::{MachineCastSpelling, OldMachineTerm};
+use crate::kernel::test_terms as roots;
 
 #[test]
 fn cast_identity_reads_interned_integer_operands_without_walking_their_dags() {
@@ -138,15 +139,11 @@ fn shared_tagged_word_certificates_preserve_bounds_without_exports() {
     for size in [8, 32, 96] {
         let _session = crate::kernel::VerificationSession::enter();
         let format = MachineIntegerType::UInt64;
-        let address = OldMachineTerm::IntegerAddress(
-            Box::new(pointer(AddressOffset::constant(0))),
+        let mut root = roots::numeric_address(
+            &pointer(AddressOffset::constant(0)),
             crate::kernel::AddressObjectClass::NONE,
         );
-        let mut root = KernelTerm::retained_machine_operand(format, View::Old(&address));
-        let one = KernelTerm::retained_machine_operand(
-            format,
-            View::Old(&OldMachineTerm::uint64_constant(1)),
-        );
+        let one = roots::uint64_literal(1);
         for _ in 0..size {
             root = KernelTerm::machine_binary_shared(
                 format,
@@ -276,12 +273,12 @@ fn symbolic_alignment_known_work_ignores_other_recorded_alignments() {
 #[test]
 fn signed_literal_sum_reads_only_the_base_extrema() {
     use crate::instrumentation::measure_deterministic_work;
-    use crate::kernel::{StoredConditionTerm, Variable, VerificationSession};
+    use crate::kernel::{Variable, VerificationSession};
     let _session = VerificationSession::enter();
-    let x = OldMachineTerm::var(Variable(895030));
-    let number = |n: i32| OldMachineTerm::constant(n as u32);
-    let le = |a, b| StoredConditionTerm::signed_less_equal(a, b);
-    let sum = OldMachineTerm::written_binary(
+    let x = roots::int32_var(Variable(895030));
+    let number = |n: i32| roots::int32_literal(n as u32);
+    let le = roots::conditions::signed_less_equal;
+    let sum = roots::binary(
         MachineIntegerType::Int32,
         MachineBinaryOp::Add,
         x.clone(),
@@ -293,7 +290,7 @@ fn signed_literal_sum_reads_only_the_base_extrema() {
     for size in [0, 32, 128] {
         let mut facts = PureFactContext::new().assume_condition(le(x.clone(), number(10)), true);
         for i in 0..size {
-            let unrelated = OldMachineTerm::var(Variable(896000 + i));
+            let unrelated = roots::int32_var(Variable(896000 + i));
             for term in [x.clone(), unrelated] {
                 facts = facts.assume_condition(le(term, number(20 + i as i32)), true);
             }
