@@ -164,6 +164,7 @@ fn clean(text: &str) -> String {
 #[cfg(all(test, debug_assertions))]
 mod tests {
     use super::*;
+    use crate::kernel::test_terms as roots;
     use crate::kernel::{IntegerTerm, MachineIntegerType, OldMachineTerm, ProgramValue, Variable};
 
     fn kinds(lines: &[String]) -> Vec<&str> {
@@ -230,18 +231,20 @@ mod tests {
     /// lookup (rule K6).
     #[test]
     fn a_uint32_value_spelled_by_an_int32_sum_records_its_filing() {
-        let (a, b) = (
-            OldMachineTerm::var(Variable(1)),
-            OldMachineTerm::var(Variable(2)),
-        );
+        let (a, b) = (roots::int32_variable(1), roots::int32_variable(2));
+        let sum = roots::int32_add(a.clone(), b.clone());
         let signed = capture(|| {
-            let _ = crate::kernel::int32(OldMachineTerm::add(a.clone(), b.clone()));
-            let _ = crate::kernel::StoredConditionTerm::int32_equal(a.clone(), b.clone());
+            let _ = crate::kernel::int32(sum.written_operator().unwrap());
+            let _ = roots::root_condition::int32_equal(a.clone(), b.clone());
         });
         assert!(signed.is_empty(), "{signed:?}");
         let lines = capture(|| {
-            let _ = crate::kernel::uint32(OldMachineTerm::add(a.clone(), b.clone()));
-            let _ = crate::kernel::StoredConditionTerm::uint32_equal(a.clone(), b.clone());
+            let _ = crate::kernel::uint32(sum.written_operator().unwrap());
+            let _ = crate::kernel::StoredConditionTerm::written_machine_comparison(
+                MachineIntegerType::UInt32,
+                crate::kernel::CompareRelation::Equal,
+                [&a, &b].map(crate::kernel::MachineOperandView::Shared),
+            );
         });
         assert_eq!(kinds(&lines), vec!["uint32-operator-at-int32"], "{lines:?}");
     }
@@ -250,21 +253,20 @@ mod tests {
     /// observation of a variable does not.
     #[test]
     fn a_narrow_observation_of_a_word_sum_records_it() {
-        let a = OldMachineTerm::var(Variable(1));
+        let a = roots::int32_variable(1);
         let plain = capture(|| {
             let _ = IntegerTerm::from_machine(
                 MachineIntegerType::UInt8,
-                crate::kernel::MachineOperandView::Old(&a.clone()),
+                crate::kernel::MachineOperandView::Shared(&a),
             );
         });
         assert!(plain.is_empty(), "{plain:?}");
+        // The filing hook belongs to the written observation entry point.
+        let sum = roots::int32_add(a, roots::int32_literal(1));
         let lines = capture(|| {
-            let _ = IntegerTerm::from_machine(
+            let _ = IntegerTerm::from_written_machine(
                 MachineIntegerType::UInt8,
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::add(
-                    a.clone(),
-                    OldMachineTerm::constant(1),
-                )),
+                sum.written_operator().unwrap(),
             );
         });
         assert_eq!(kinds(&lines), vec!["narrow-value-as-word"], "{lines:?}");

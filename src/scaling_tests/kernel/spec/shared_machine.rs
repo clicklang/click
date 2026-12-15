@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::test_terms as roots;
 
 #[test]
 fn unsigned_production_and_single_export_are_linear_beside_unrelated_terms() {
@@ -66,18 +67,18 @@ fn signed_available_operand_production_is_linear_beside_unrelated_terms() {
             .map(|i| KernelTerm::variable(KernelType::Integer, Variable(984000 + i)))
             .collect::<Vec<_>>();
         for size in [16, 64, 256] {
-            let mut operand = OldMachineTerm::var(Variable(985000));
+            let mut operand = roots::int64_var(Variable(985000));
             for _ in 0..size {
-                operand = OldMachineTerm::written_binary(
+                operand = roots::binary(
                     MachineIntegerType::Int64,
                     MachineBinaryOp::Add,
                     operand,
-                    OldMachineTerm::int64_constant(1),
+                    roots::int64_literal(1),
                 );
             }
             let expression = SpecExpression::Add(
                 Box::new(SpecExpression::value(ProgramValue::Int64(
-                    crate::kernel::RetainedInt64::from_test_word(operand),
+                    roots::retained_int64(operand),
                 ))),
                 Box::new(SpecExpression::value(
                     crate::kernel::test_terms::int64_value(
@@ -285,15 +286,19 @@ fn opaque_results_observe_and_compare_without_expanding_prefixes() {
     for size in [16, 64, 256] {
         let _session = crate::kernel::VerificationSession::enter();
         let format = MachineIntegerType::UInt64;
-        let leaf = OldMachineTerm::opaque_conversion(
-            "retained_opaque",
-            OldMachineTerm::var(Variable(992230)),
-        );
-        let mut root = KernelTerm::retained_native_machine_operand(format, &leaf);
-        let one = KernelTerm::retained_native_machine_operand(
+        let leaf = KernelTerm::written_word_call(
             format,
-            &OldMachineTerm::uint64_constant(1),
+            "retained_opaque".into(),
+            [
+                crate::kernel::WrittenWordSlot::rewritten_argument(roots::machine_variable(
+                    format,
+                    Variable(992230),
+                ))
+                .unwrap(),
+            ],
         );
+        let mut root = leaf;
+        let one = roots::uint64_literal(1);
         let exports = KernelTermExport::machine_export_count();
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             for _ in 0..size {
@@ -331,12 +336,18 @@ fn deferred_opaque_shift_domains_keep_shared_prefixes() {
         for size in [16, 64, 256] {
             let _session = crate::kernel::VerificationSession::enter();
             let format = MachineIntegerType::UInt64;
-            let leaf = OldMachineTerm::opaque_conversion(
-                "deferred_domain",
-                OldMachineTerm::var(Variable(992240)),
+            let leaf = KernelTerm::written_word_call(
+                format,
+                "deferred_domain".into(),
+                [
+                    crate::kernel::WrittenWordSlot::rewritten_argument(roots::machine_variable(
+                        format,
+                        Variable(992240),
+                    ))
+                    .unwrap(),
+                ],
             );
-            let mut value =
-                SpecValue::Shared(KernelTerm::retained_native_machine_operand(format, &leaf));
+            let mut value = SpecValue::Shared(leaf);
             let right = SpecValue::Native(crate::kernel::test_terms::uint64_variable_value(992241));
             let mut execution = ExecutionBudget::new();
             let mut budget = SpecEvaluation::logical(&mut execution);
@@ -436,24 +447,15 @@ fn closed_order_lowering_ignores_unrelated_state_and_facts() {
                 ));
             }
             let value = |n| {
-                let word =
-                    crate::kernel::machine_integer::range::constant_word(format, &n).unwrap();
-                SpecExpression::value(match format {
-                    MachineIntegerType::Int32 => crate::kernel::int32(word),
-                    MachineIntegerType::UInt32 => crate::kernel::uint32(word),
-                    MachineIntegerType::Int64 => {
-                        ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(word))
-                    }
-                    MachineIntegerType::UInt64 => {
-                        ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(word))
-                    }
-                    _ => unreachable!(),
-                })
+                SpecExpression::value(roots::machine_value(
+                    format,
+                    roots::machine_literal(format, n),
+                ))
             };
             let proposition = SpecProposition::Comparison {
-                left: value(9.into()),
+                left: value(9),
                 operator: ComparisonOperator::LessEqual,
-                right: value(100.into()),
+                right: value(100),
             };
             let (lowered, work) = crate::instrumentation::measure_deterministic_work(|| {
                 crate::kernel::program_lower_spec_proposition_at_state(

@@ -1,6 +1,7 @@
 use super::signedness_cast_tests::check_native_parity;
 use super::*;
 use crate::kernel::VerificationSession;
+use crate::kernel::test_terms as roots;
 
 const FORMATS: [MachineIntegerType; 8] = [
     MachineIntegerType::Int8,
@@ -21,41 +22,45 @@ fn retained_widening_casts_match_native_terms_at_every_supported_width() {
             if source.format().bits() >= destination.format().bits() {
                 continue;
             }
-            let variable = OldMachineTerm::var(Variable(995430));
-            let one =
-                crate::kernel::machine_integer::range::constant_word(source, &1.into()).unwrap();
-            let high = num_bigint::BigInt::from(1u8)
-                << (source.format().bits() - u32::from(source.format().is_signed())) as usize;
+            let variable = roots::machine_variable(source, Variable(995430));
+            let maximum = source.format().mask() >> u32::from(source.format().is_signed());
             let mut operands = vec![
                 variable.clone(),
-                OldMachineTerm::opaque_conversion("widen_boundary", variable.clone()),
-                OldMachineTerm::written_binary(source, MachineBinaryOp::Add, variable.clone(), one),
+                KernelTerm::written_word_call(
+                    source,
+                    "widen_boundary".into(),
+                    [
+                        crate::kernel::WrittenWordSlot::rewritten_argument(variable.clone())
+                            .unwrap(),
+                    ],
+                ),
+                roots::binary(
+                    source,
+                    MachineBinaryOp::Add,
+                    variable,
+                    roots::machine_literal(source, 1),
+                ),
+                roots::machine_literal(source, 0),
+                roots::machine_literal(source, maximum),
+                roots::machine_literal(
+                    source,
+                    if source.format().is_signed() {
+                        maximum + 1
+                    } else {
+                        1
+                    },
+                ),
             ];
-            for value in [
-                0.into(),
-                &high - 1u8,
-                if source.format().is_signed() {
-                    -high
-                } else {
-                    1u8.into()
-                },
-            ] {
-                operands.push(
-                    crate::kernel::machine_integer::range::constant_word(source, &value).unwrap(),
-                );
-            }
             // Widen an existing conversion, including a narrowing or a sign
             // pair: preserve the native constructor's exact composition rule.
             for original in FORMATS {
-                operands.push(crate::kernel::machine_integer::conversion::convert_term(
+                operands.push(roots::convert(
                     original,
                     source,
-                    variable.clone(),
+                    roots::machine_variable(original, Variable(995430)),
                 ));
             }
-            for operand in operands {
-                let root =
-                    KernelTerm::retained_machine_operand(source, MachineOperandView::Old(&operand));
+            for root in operands {
                 check_native_parity(root, destination);
             }
         }
@@ -73,10 +78,7 @@ fn widening_producer_keeps_other_boundaries_outside_its_slice() {
     )
     .unwrap();
     assert_eq!(SpecValue::Shared(converted).into_native(), expected);
-    let root = KernelTermImport::default().machine(
-        MachineIntegerType::Int32,
-        &OldMachineTerm::var(Variable(995431)),
-    );
+    let root = roots::machine_variable(MachineIntegerType::Int32, Variable(995431));
     for target in [
         ProgramType::Int8,
         ProgramType::UInt16,

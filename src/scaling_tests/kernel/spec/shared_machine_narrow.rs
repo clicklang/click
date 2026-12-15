@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::test_terms as roots;
 
 #[test]
 fn annotated_narrow_chains_retain_operands_without_exports() {
@@ -8,9 +9,10 @@ fn annotated_narrow_chains_retain_operands_without_exports() {
             for size in [16, 64, 256] {
                 let _session = VerificationSession::enter();
                 let mut root = input(
-                    &format
-                        .value_from_term(OldMachineTerm::var(Variable(995465)))
-                        .expect("written test value"),
+                    &roots::machine_value(
+                        format,
+                        roots::machine_variable(format, Variable(995465)),
+                    ),
                     true,
                 );
                 let right = root.clone();

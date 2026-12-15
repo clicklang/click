@@ -1,5 +1,6 @@
 use super::*;
 use crate::kernel::VerificationSession;
+use crate::kernel::test_terms as roots;
 
 const PAIRS: [(MachineIntegerType, MachineIntegerType); 4] = [
     (MachineIntegerType::Int8, MachineIntegerType::UInt8),
@@ -43,31 +44,33 @@ fn retained_signedness_casts_match_native_terms_and_boundary_constants() {
     let _session = VerificationSession::enter();
     for (signed, unsigned) in PAIRS {
         for (source, destination) in [(signed, unsigned), (unsigned, signed)] {
-            let width = source.format().bits();
-            let high = num_bigint::BigInt::from(1u8)
-                << (width - u32::from(source.format().is_signed())) as usize;
-            let mut leaves = vec![
-                OldMachineTerm::var(Variable(995420)),
-                OldMachineTerm::opaque_conversion(
-                    "cast_boundary",
-                    OldMachineTerm::var(Variable(995421)),
+            let variable = roots::machine_variable(source, Variable(995420));
+            let opaque = KernelTerm::written_word_call(
+                source,
+                "cast_boundary".into(),
+                [
+                    crate::kernel::WrittenWordSlot::rewritten_argument(roots::machine_variable(
+                        source,
+                        Variable(995421),
+                    ))
+                    .unwrap(),
+                ],
+            );
+            let maximum = source.format().mask() >> u32::from(source.format().is_signed());
+            for root in [
+                variable,
+                opaque,
+                roots::machine_literal(source, 0),
+                roots::machine_literal(source, maximum),
+                roots::machine_literal(
+                    source,
+                    if source.format().is_signed() {
+                        maximum + 1
+                    } else {
+                        1
+                    },
                 ),
-            ];
-            for value in [
-                num_bigint::BigInt::from(0),
-                &high - 1u8,
-                if source.format().is_signed() {
-                    -high
-                } else {
-                    1u8.into()
-                },
             ] {
-                leaves.push(
-                    crate::kernel::machine_integer::range::constant_word(source, &value).unwrap(),
-                );
-            }
-            for leaf in leaves {
-                let root = KernelTerm::retained_native_machine_operand(source, &leaf);
                 check_native_parity(root.clone(), destination);
                 let intermediate = shared_machine::cast_signedness(
                     &SpecValue::Shared(root),
@@ -83,13 +86,9 @@ fn retained_signedness_casts_match_native_terms_and_boundary_constants() {
 #[test]
 fn signed_64_conversion_preserves_existing_extension_spellings() {
     let _session = VerificationSession::enter();
-    let variable = OldMachineTerm::var(Variable(995422));
-    for native in [
-        OldMachineTerm::uint64_from_32(variable.clone()),
-        OldMachineTerm::uint64_from_int32(variable.clone()),
-        OldMachineTerm::uint64_from_int64(variable),
-    ] {
-        let root = KernelTermImport::default().machine(MachineIntegerType::UInt64, &native);
+    use crate::kernel::MachineCastSpelling::*;
+    for spelling in [UInt64From32, UInt64FromInt32, UInt64FromInt64] {
+        let root = roots::legacy_cast(spelling, roots::int32_variable(995422));
         check_native_parity(root, MachineIntegerType::Int64);
     }
 }
@@ -112,10 +111,7 @@ fn signedness_producer_leaves_other_cast_boundaries_unchanged() {
     ));
     // A typed word call is a machine root, which the signedness producer casts.
     assert!(shared_machine::cast_signedness(&general_call, ProgramType::UInt32).is_some());
-    let root = KernelTermImport::default().machine(
-        MachineIntegerType::Int32,
-        &OldMachineTerm::var(Variable(995423)),
-    );
+    let root = roots::machine_variable(MachineIntegerType::Int32, Variable(995423));
     let value = SpecValue::Shared(root);
     for target in [
         ProgramType::Int32,
@@ -126,9 +122,9 @@ fn signedness_producer_leaves_other_cast_boundaries_unchanged() {
     ] {
         assert!(shared_machine::cast_signedness(&value, target).is_none());
     }
-    let wide = SpecValue::Shared(KernelTermImport::default().machine(
+    let wide = SpecValue::Shared(roots::machine_variable(
         MachineIntegerType::Int128,
-        &OldMachineTerm::var(Variable(995424)),
+        Variable(995424),
     ));
     assert!(shared_machine::cast_signedness(&wide, ProgramType::UInt128).is_none());
 }
@@ -143,21 +139,18 @@ fn cast_variable_guards_keep_native_spelling_without_exporting_arithmetic() {
     use crate::kernel::{CompareRelation, MachineOperandView as V};
     let _session = VerificationSession::enter();
     for (source, destination) in [PAIRS[2], (PAIRS[2].1, PAIRS[2].0)] {
-        let variable = OldMachineTerm::var(Variable(995427));
-        let root = KernelTermImport::default().machine(source, &variable);
+        let root = roots::machine_variable(source, Variable(995427));
+        let expected = roots::machine_cast(source, destination, root.clone());
         let cast =
             shared_machine::cast_signedness(&SpecValue::Shared(root), destination.program_type())
                 .unwrap();
-        let zero =
-            crate::kernel::machine_integer::range::constant_word(destination, &0.into()).unwrap();
-        let native =
-            crate::kernel::machine_integer::conversion::convert_term(source, destination, variable);
+        let zero = roots::machine_literal(destination, 0);
         for relation in [CompareRelation::LessThan, CompareRelation::LessEqual] {
             let exports = KernelTermExport::machine_export_count();
             let actual = condition_for_operand_views(
                 destination,
                 relation,
-                [V::Old(&zero), V::Shared(&cast)],
+                [V::Shared(&zero), V::Shared(&cast)],
             );
             assert_eq!(KernelTermExport::machine_export_count(), exports);
             assert_eq!(
@@ -166,8 +159,8 @@ fn cast_variable_guards_keep_native_spelling_without_exporting_arithmetic() {
                     destination,
                     relation,
                     [
-                        crate::kernel::MachineOperandView::Old(&zero),
-                        crate::kernel::MachineOperandView::Old(&native)
+                        crate::kernel::MachineOperandView::Shared(&zero),
+                        crate::kernel::MachineOperandView::Shared(&expected)
                     ]
                 )
             );
