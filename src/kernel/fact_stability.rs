@@ -444,7 +444,8 @@ fn bounded(proposition: &Proposition) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kernel::{OldMachineTerm, Variable};
+    use crate::kernel::Variable;
+    use crate::kernel::test_terms::{conditions, int32_literal, int32_variable};
 
     #[test]
     #[cfg(not(feature = "fast-gate"))]
@@ -643,13 +644,10 @@ int32 g(int32 x) {
         let decided =
             Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true);
         let written = Proposition::condition_is(
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            conditions::written_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                [
-                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(7))),
-                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
-                ],
+                [&int32_variable(7), &int32_literal(0)],
             ),
             true,
         );
@@ -680,13 +678,10 @@ int32 g(int32 x) {
         let decided =
             Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true);
         let written = Proposition::condition_is(
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            conditions::written_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                [
-                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(7))),
-                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
-                ],
+                [&int32_variable(7), &int32_literal(0)],
             ),
             true,
         );

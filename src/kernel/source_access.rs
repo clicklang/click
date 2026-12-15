@@ -312,6 +312,7 @@ impl SymbolicExecution {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::kernel::test_terms::{conditions, int32_literal};
     fn borrow_fact() -> ExecutionPureFact {
         let pointer = Address::new("birth".into(), AddressOffset::constant(0));
         let before = ExecutionState::new().with_local(
@@ -350,13 +351,10 @@ mod tests {
         assert!(
             !fact
                 .with_proposition(Proposition::condition_is(
-                    crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                    conditions::written_comparison(
                         MachineIntegerType::Int32,
                         CompareRelation::Equal,
-                        [
-                            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
-                            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0))
-                        ]
+                        [&int32_literal(0), &int32_literal(0)]
                     ),
                     true
                 ))
