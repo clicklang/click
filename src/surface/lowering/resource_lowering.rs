@@ -334,37 +334,9 @@ fn input_arguments(
                     scope,
                 ));
             }
-            InterfaceType::Int8Pointer | InterfaceType::Int8PointerPointer => {
-                let interface_type = parameter.interface_type();
-                // Struct array parameters are lowered to byte pointers in the
-                // kernel, so their symbolic external argument address uses
-                // byte-pointer identity. The struct stride is retained only
-                // when indexing the parameter and lowering its resource
-                // clauses.
-                let element_width = parameter.array_element_width().map_or_else(
-                    || {
-                        interface_type
-                            .pointee_type()
-                            .expect("pointer parameter has a pointee")
-                            .to_kernel_type()
-                            .byte_width()
-                    },
-                    |_| 1,
-                );
-                arguments.push(initial_pointer_argument(
-                    Address::new(
-                        AddressBase::ExternalArgument,
-                        scale_int32_variable(
-                            input_pointer_variable(scope, index)?,
-                            i64::from(element_width),
-                        ),
-                    ),
-                    parameter,
-                    index,
-                    scope,
-                ));
-            }
-            InterfaceType::Int16Pointer
+            InterfaceType::Int8Pointer
+            | InterfaceType::Int8PointerPointer
+            | InterfaceType::Int16Pointer
             | InterfaceType::UInt16Pointer
             | InterfaceType::Int32Pointer
             | InterfaceType::CharPointer(_)
