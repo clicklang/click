@@ -645,12 +645,9 @@ fn merge_modules(
         merged
             .resource_definitions
             .extend(local.resource_definitions.iter().cloned());
-        merged.theorem_definitions.extend(
-            local
-                .theorem_definitions
-                .iter()
-                .map(clone_theorem_definition_iteratively),
-        );
+        merged
+            .theorem_definitions
+            .extend(local.theorem_definitions.iter().cloned());
     }
     if let Some(missing) = requested.difference(&merged.verify_interfaces).next() {
         return Err(ClickError::new(format!(

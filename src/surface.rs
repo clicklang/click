@@ -3092,12 +3092,6 @@ pub(crate) fn clone_click_proposition_iteratively(
     values.pop().expect("the root proposition is cloned")
 }
 
-impl Clone for TheoremDefinition {
-    fn clone(&self) -> Self {
-        clone_theorem_definition_iteratively(self)
-    }
-}
-
 #[cfg(test)]
 thread_local! {
     static THEOREM_DEFINITION_COPIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -3108,58 +3102,22 @@ fn theorem_definition_copies() -> usize {
     THEOREM_DEFINITION_COPIES.with(std::cell::Cell::get)
 }
 
-pub(crate) fn clone_theorem_definition_iteratively(
-    theorem: &TheoremDefinition,
-) -> TheoremDefinition {
-    #[cfg(test)]
-    THEOREM_DEFINITION_COPIES.with(|copies| copies.set(copies.get() + 1));
-    TheoremDefinition {
-        kind: theorem.kind,
-        generic_pointer_parameters: theorem.generic_pointer_parameters.clone(),
-        body: theorem.body.clone(),
-        name: theorem.name.clone(),
-        type_parameters: theorem.type_parameters.clone(),
-        parameters: theorem.parameters.clone(),
-        executes: theorem.executes.clone(),
-        requires: theorem
-            .requires
-            .iter()
-            .map(clone_requirement_iteratively)
-            .collect(),
-        ensures: theorem
-            .ensures
-            .iter()
-            .map(clone_ensure_clause_iteratively)
-            .collect(),
-        ensure_source_clauses: theorem.ensure_source_clauses.clone(),
-    }
-}
-
-fn clone_requirement_iteratively(requirement: &Requirement) -> Requirement {
-    match requirement {
-        Requirement::Proposition(proposition) => {
-            Requirement::Proposition(clone_click_proposition_iteratively(proposition))
+impl Clone for TheoremDefinition {
+    fn clone(&self) -> Self {
+        #[cfg(test)]
+        THEOREM_DEFINITION_COPIES.with(|copies| copies.set(copies.get() + 1));
+        TheoremDefinition {
+            kind: self.kind,
+            generic_pointer_parameters: self.generic_pointer_parameters.clone(),
+            body: self.body.clone(),
+            name: self.name.clone(),
+            type_parameters: self.type_parameters.clone(),
+            parameters: self.parameters.clone(),
+            executes: self.executes.clone(),
+            requires: self.requires.clone(),
+            ensures: self.ensures.clone(),
+            ensure_source_clauses: self.ensure_source_clauses.clone(),
         }
-        requirement => requirement.clone(),
-    }
-}
-
-fn clone_ensure_clause_iteratively(clause: &EnsureClause) -> EnsureClause {
-    EnsureClause {
-        refinement: clause.refinement.clone(),
-        proof_bindings: clause.proof_bindings.clone(),
-        proof_goal: clause.proof_goal.clone(),
-        name: clause.name.clone(),
-        ensure: match &clause.ensure {
-            Ensure::Proposition(proposition) => {
-                Ensure::Proposition(clone_click_proposition_iteratively(proposition))
-            }
-            ensure => ensure.clone(),
-        },
-        proof: clause.proof.clone(),
-        borrowed: clause.borrowed,
-        view_source: clause.view_source,
-        condition: clause.condition.clone(),
     }
 }
 
@@ -11074,7 +11032,7 @@ impl TheoremEnvironment {
             definitions: BTreeMap::new(),
         };
         for definition in definitions {
-            environment.insert(clone_theorem_definition_iteratively(definition));
+            environment.insert(definition.clone());
         }
         environment
     }

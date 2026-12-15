@@ -56,7 +56,7 @@ pub(in crate::surface) fn verify_theorem_definitions<'a>(
     let mut theorem_environment = dependencies;
     for theorem in theorem_definitions {
         if theorem.is_interface_export() {
-            theorem_environment.insert(clone_theorem_definition_iteratively(theorem));
+            theorem_environment.insert(theorem.clone());
             continue;
         }
         crate::surface::enter_ambient_declaration(theorem.name());
@@ -74,7 +74,7 @@ pub(in crate::surface) fn verify_theorem_definitions<'a>(
                 )
                 .map_err(ClickError::located_by_ambient_source)?,
             );
-            theorem_environment.insert(clone_theorem_definition_iteratively(theorem));
+            theorem_environment.insert(theorem.clone());
             continue;
         }
         let started = std::time::Instant::now();
@@ -95,7 +95,7 @@ pub(in crate::surface) fn verify_theorem_definitions<'a>(
                 elapsed: started.elapsed(),
             },
         );
-        theorem_environment.insert(clone_theorem_definition_iteratively(theorem));
+        theorem_environment.insert(theorem.clone());
     }
     Ok(verified)
 }
@@ -1631,7 +1631,7 @@ fn verify_theorem_ensure(
         _ => None,
     };
     Ok(VerifiedPureTheorem {
-        theorem_definition: clone_theorem_definition_iteratively(theorem),
+        theorem_definition: theorem.clone(),
         ensure_index,
         ensure_clause: ensure_clause.clone(),
         proof_kind,
