@@ -715,6 +715,7 @@ fn path_int32(value: &ExecutionValue, facts: &ExecutionFacts) -> Option<i32> {
     let (MachineIntegerType::Int32, operand) = value.machine()? else {
         return None;
     };
+    let operand = MachineOperandView::Shared(operand);
     if let Some(bits) = operand.word32_constant() {
         return Some(bits as i32);
     }
@@ -881,9 +882,9 @@ fn finish_binary_paths(
                     |((left_format, left), (right_format, right))| {
                         crate::kernel::spec::ShiftOperands::new(
                             left_format,
-                            left,
+                            left.into(),
                             right_format,
-                            right,
+                            right.into(),
                         )
                     },
                 );
@@ -1119,7 +1120,7 @@ pub(super) fn retained_operator_result_paths(
     {
         return super::operators::division_domains::retained_paths(
             format,
-            [left, b.machine().expect("machine divisor").1],
+            [left, b.machine().expect("machine divisor").1].map(MachineOperandView::Shared),
             value,
             facts,
             obligations,
@@ -1135,7 +1136,7 @@ pub(super) fn retained_operator_result_paths(
             _ => None,
         }
     {
-        let operands = [a, b].map(|value| value.machine().expect("signed word").1);
+        let operands = [a, b].map(|value| value.machine().expect("signed word").1.into());
         if let Some(requirement) = super::operators::retained_signed_arithmetic_requirement(
             format,
             op,
@@ -1362,9 +1363,7 @@ fn apply_retained_machine_operator(
         && let Some((pointer, offset)) = [(left_value, &right_value), (&right_value, left_value)]
             .into_iter()
             .find_map(|(pointer, index)| {
-                let (MachineIntegerType::UInt64, MachineOperandView::Shared(root)) =
-                    index.machine()?
-                else {
+                let (MachineIntegerType::UInt64, root) = index.machine()? else {
                     return None;
                 };
                 // A complete pointer word must use its provenance-aware path.
@@ -1544,7 +1543,11 @@ fn retained_promoted_integer_comparison(
     let (Some((_, left)), Some((_, right))) = (left.machine(), right.machine()) else {
         return Err(facts);
     };
-    let condition = StoredConditionTerm::machine_compare_views(format, relation, [left, right]);
+    let condition = StoredConditionTerm::machine_compare_views(
+        format,
+        relation,
+        [left, right].map(MachineOperandView::Shared),
+    );
     Ok(condition_as_program_int32_paths_valued(
         condition,
         facts,
@@ -2138,10 +2141,9 @@ fn retained_wide_operands(
 fn wide_execution_operand(
     value: &ExecutionValue,
 ) -> Option<(MachineIntegerType, MachineOperandView<'_>)> {
-    match value {
-        ExecutionValue::Native(value) => value.written_integer_operand(),
-        ExecutionValue::Shared(_) => value.machine(),
-    }
+    value
+        .machine()
+        .map(|(ty, root)| (ty, MachineOperandView::Shared(root)))
 }
 
 fn retained_comparison(
@@ -2173,7 +2175,7 @@ fn retained_comparison(
         crate::kernel::machine_integer::comparison::condition_for_operand_views(
             format,
             relation,
-            [left, right],
+            [left, right].map(MachineOperandView::Shared),
         ),
     )
 }
@@ -3003,7 +3005,7 @@ pub(super) fn retained_binary(
     {
         return None;
     }
-    let mut children = [left, right].map(|word| KernelTerm::retained_machine_operand(format, word));
+    let mut children = [left, right].map(|word| word.with_machine_observation_type(format));
     let increment = format == MachineIntegerType::Int32 && op == Op::Add;
     if increment && let Some(merged) = combine_int32_increments(&children) {
         children = merged;
@@ -3146,8 +3148,9 @@ mod tests {
             };
             assert_eq!(value.shared(), Some(&root));
             let (actual_format, operand) = value.machine().expect("machine read");
-            let (selected_point, selected_cell, kind) =
-                operand.written_read_point().expect("written cell read");
+            let (selected_point, selected_cell, kind) = MachineOperandView::Shared(operand)
+                .written_read_point()
+                .expect("written cell read");
             assert_eq!(actual_format, format);
             assert_eq!(kind, LoadKind::UInt16);
             assert_eq!(selected_cell, source);
@@ -3506,7 +3509,10 @@ mod tests {
                 let ExpressionOutcome::Value(value) = &path.outcome else {
                     panic!("ternary result");
                 };
-                assert_eq!(value.machine().unwrap().1.word32_constant(), Some(expected));
+                assert_eq!(
+                    MachineOperandView::Shared(value.machine().unwrap().1).word32_constant(),
+                    Some(expected)
+                );
                 assert!(!path.facts.is_empty());
             }
             let literal = KernelTerm::machine_word(format, 7);
@@ -3538,7 +3544,10 @@ mod tests {
                     let ExpressionOutcome::Value(value) = &path.outcome else {
                         panic!("machine equality result");
                     };
-                    assert_eq!(value.machine().unwrap().1.word32_constant(), Some(bits));
+                    assert_eq!(
+                        MachineOperandView::Shared(value.machine().unwrap().1).word32_constant(),
+                        Some(bits)
+                    );
                     let premise = Proposition::condition_is(equality.clone(), truth);
                     assert!(path.facts.iter().any(|fact| fact.proposition() == &premise));
                 }
@@ -3552,7 +3561,7 @@ mod tests {
                 assert!(matches!(
                     paths.as_slice(),
                     [ExecutionValuePath { outcome: ExpressionOutcome::Value(value), .. }]
-                        if value.machine().unwrap().1.word32_constant() == Some(expected[0])
+                        if MachineOperandView::Shared(value.machine().unwrap().1).word32_constant() == Some(expected[0])
                 ));
             }
             let constant = |bits| Box::new(ProgramExpression::value(crate::kernel::int32(bits)));
@@ -3570,7 +3579,9 @@ mod tests {
                         let ExpressionOutcome::Value(value) = path.outcome else {
                             panic!("connective result");
                         };
-                        value.machine().unwrap().1.word32_constant().unwrap()
+                        MachineOperandView::Shared(value.machine().unwrap().1)
+                            .word32_constant()
+                            .unwrap()
                     })
                     .collect();
                 results.sort_unstable();
@@ -3582,7 +3593,7 @@ mod tests {
                 assert!(matches!(
                     paths.as_slice(),
                     [ExecutionValuePath { outcome: ExpressionOutcome::Value(value), .. }]
-                        if value.machine().unwrap().1.boolean_conversion().is_some()
+                        if MachineOperandView::Shared(value.machine().unwrap().1).boolean_conversion().is_some()
                 ));
             }
             assert_eq!(KernelTermExport::machine_export_count(), exports);
@@ -3659,7 +3670,10 @@ mod tests {
                 let ExpressionOutcome::Value(value) = &path.outcome else {
                     panic!("ternary result");
                 };
-                assert_eq!(value.machine().unwrap().1.word32_constant(), Some(expected));
+                assert_eq!(
+                    MachineOperandView::Shared(value.machine().unwrap().1).word32_constant(),
+                    Some(expected)
+                );
                 let condition = path
                     .facts
                     .iter()
@@ -3701,7 +3715,7 @@ mod tests {
             .unwrap();
             assert!(matches!(selected.as_slice(),
                 [ExecutionValuePath { outcome: ExpressionOutcome::Value(value), .. }]
-                    if value.machine().unwrap().1.word32_constant() == Some(8)));
+                    if MachineOperandView::Shared(value.machine().unwrap().1).word32_constant() == Some(8)));
             assert_eq!(KernelTermExport::machine_export_count(), exports);
             assert_eq!(KernelMatch::scalar_output_count(), arm_outputs);
         }
@@ -4280,7 +4294,10 @@ mod tests {
                 };
                 let root = result.shared().expect("machine leaf producer");
                 assert_eq!(root.ty(), &KernelType::Program(value.program_type()));
-                assert_eq!(result.machine().unwrap().1.written_leaf(), Some(expected));
+                assert_eq!(
+                    MachineOperandView::Shared(result.machine().unwrap().1).written_leaf(),
+                    Some(expected)
+                );
                 let exports = crate::kernel::KernelTermExport::machine_export_count();
                 assert_eq!(result.clone().into_native(), value);
                 assert_eq!(
@@ -4295,7 +4312,7 @@ mod tests {
         ));
         let result = ExecutionValue::retain_native(value.clone());
         assert_eq!(
-            result.machine().unwrap().1.written_leaf(),
+            MachineOperandView::Shared(result.machine().unwrap().1).written_leaf(),
             Some(WrittenMachineLeaf::Literal(Int32, u128::from(u32::MAX))),
         );
         assert_eq!(result.into_native(), value);
@@ -4473,7 +4490,9 @@ mod tests {
             panic!("expected one retained bitwise result");
         };
         let (MachineIntegerType::Int32, MachineUnaryOp::BitwiseNot, operand) =
-            value.machine().unwrap().1.unary().unwrap()
+            MachineOperandView::Shared(value.machine().unwrap().1)
+                .unary()
+                .unwrap()
         else {
             panic!("expected Int32 bitwise complement");
         };

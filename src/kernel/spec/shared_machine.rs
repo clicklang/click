@@ -23,7 +23,7 @@ pub(super) fn call_cast_refused(value: &SpecValue, target: ProgramType) -> bool 
     MachineIntegerType::from_program_type(target).is_some()
         && matches!(
             value.machine(),
-            Some((MachineIntegerType::Int128 | MachineIntegerType::UInt128, MachineOperandView::Shared(root)))
+            Some((MachineIntegerType::Int128 | MachineIntegerType::UInt128, root))
                 if matches!(root.node(), KernelTermNode::Call { .. })
                     || matches!(root.node().written_word_slot(), Some(crate::kernel::WrittenWordSlot::MixedCall(_)))
         )
@@ -136,7 +136,7 @@ pub(super) fn apply_values(
         return shifts::apply(operator, (a, left), (b, right));
     }
     if a.format().bits() == 128 || b.format().bits() == 128 {
-        return wide::apply(operator, a, left, b, right, budget);
+        return wide::apply(operator, a, left.into(), b, right.into(), budget);
     }
     let (format, [left, right]) = promoted_machine_operands((a, left), (b, right))?;
     Some(apply(
@@ -151,19 +151,27 @@ pub(super) fn apply_values(
 /// C's usual arithmetic conversions over written machine operands. Each source
 /// is read in its own format before both operands acquire the result type.
 pub(in crate::kernel) fn promoted_machine_operands(
-    (a, left): (MachineIntegerType, MachineOperandView<'_>),
-    (b, right): (MachineIntegerType, MachineOperandView<'_>),
+    (a, left): (MachineIntegerType, &KernelTerm),
+    (b, right): (MachineIntegerType, &KernelTerm),
 ) -> Option<(MachineIntegerType, [KernelTerm; 2])> {
     let format = crate::kernel::machine_integer::conversion::usual_arithmetic_format(a, b)?;
-    let promote = |source, word| {
-        let root = retained_operand(source, word);
-        if source == format {
-            Some(root)
-        } else {
-            cast(&SpecValue::Shared(root), format.program_type())
-        }
-    };
-    Some((format, [promote(a, left)?, promote(b, right)?]))
+    Some((
+        format,
+        [promote(a, left, format)?, promote(b, right, format)?],
+    ))
+}
+
+fn promote(
+    source: MachineIntegerType,
+    word: &KernelTerm,
+    target: MachineIntegerType,
+) -> Option<KernelTerm> {
+    let root = word.with_machine_observation_type(source);
+    if source == target {
+        Some(root)
+    } else {
+        cast(&SpecValue::Shared(root), target.program_type())
+    }
 }
 
 /// The execution producer uses the same retained tag-equation reader.
@@ -230,7 +238,7 @@ pub(super) fn prepare(
         Binary(MachineBinaryOp),
     }
     enum Prepared<'a> {
-        Value(MachineIntegerType, MachineOperandView<'a>),
+        Value(MachineIntegerType, &'a KernelTerm),
         Binary(MachineIntegerType, MachineBinaryOp),
     }
     // Select the fragment once before importing any legacy payload. A rejected
@@ -302,7 +310,7 @@ pub(super) fn prepare(
         budget.consume_expression_step()?;
         match step {
             Prepared::Value(format, value) => {
-                values.push(retained_operand(format, value));
+                values.push(value.with_machine_observation_type(format));
             }
             Prepared::Binary(format, op) => {
                 let right = values.pop().unwrap();
@@ -325,10 +333,8 @@ pub(in crate::kernel) fn logical_int64_binary(
     left: &ProgramValue,
     right: &ProgramValue,
 ) -> Option<(RetainedInt64, Vec<ProofObligation>)> {
-    let (format, [left, right]) = promoted_machine_operands(
-        left.written_integer_operand()?,
-        right.written_integer_operand()?,
-    )?;
+    let (format, [left, right]) =
+        promoted_machine_operands(left.written_integer_root()?, right.written_integer_root()?)?;
     debug_assert_eq!(format, MachineIntegerType::Int64);
     let result = apply(format, op, left, right, division);
     Some((

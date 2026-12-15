@@ -1938,8 +1938,8 @@ fn substitute_machine_root<S: VariableSubstitution + ?Sized>(
                 return Ok(None);
             }
             let value = substitution.expression_value(&ExecutionValue::Shared(node.clone()));
-            let (format, view) = value.machine().ok_or(())?;
-            Ok(Some(KernelTerm::retained_machine_operand(format, view)))
+            let (format, root) = value.machine().ok_or(())?;
+            Ok(Some(root.with_machine_observation_type(format)))
         },
         |guard| {
             let field = StoredConditionTerm::from_root(guard.clone())?;
@@ -3421,7 +3421,7 @@ fn collect_resource_field_bound_variables(
             .retained_program(index)
             .and_then(ExecutionValue::machine)
         {
-            Some((_, operand)) => collect_machine_bound_variables(operand, variables),
+            Some((_, operand)) => collect_machine_bound_variables(operand.into(), variables),
             None => match fields.pointer(index) {
                 Some(pointer) => collect_written_pointer_bound_variables(pointer, variables),
                 None => collect_algebraic_value_bound_variables(
@@ -3438,7 +3438,7 @@ fn collect_expression_value_bound_variables(
     variables: &mut BTreeSet<Variable>,
 ) {
     if let Some((_, operand)) = value.machine() {
-        collect_machine_bound_variables(operand, variables);
+        collect_machine_bound_variables(operand.into(), variables);
     } else {
         collect_program_value_bound_variables(&value.native(), variables);
     }

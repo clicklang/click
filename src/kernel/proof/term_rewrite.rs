@@ -4833,7 +4833,7 @@ impl<'a> TermRewrite<'a> {
     fn rewrite_predicate_argument(&mut self, argument: &Term) -> Term {
         let rewritten = self.term(argument);
         if let Term::ProgramValue(value) = &rewritten
-            && let Some((destination, MachineOperandView::Shared(root))) = value.value().machine()
+            && let Some((destination, root)) = value.value().machine()
             && let KernelTermNode::MachineBinary { format: source, .. } = root.node()
             && matches!(
                 (*source, destination),
@@ -4904,7 +4904,7 @@ impl<'a> TermRewrite<'a> {
             }
             Term::Integer(v) => Term::Integer(self.stored_integer(v)),
             Term::ProgramValue(v) => {
-                if let Some((_, MachineOperandView::Shared(root))) = v.value().machine()
+                if let Some((_, root)) = v.value().machine()
                     && let Some(rewritten) = self.shared_machine_operand(root)
                 {
                     Term::ProgramValue(ExecutionValue::Shared(rewritten).into())

@@ -54,7 +54,7 @@ pub(in crate::kernel) fn execution_machine_cast(
     }
     if mode == IntegerCastMode::UInt64BitsToInt64 {
         use MachineIntegerType as T;
-        let (T::UInt64, MachineOperandView::Shared(root)) = value.machine()? else {
+        let (T::UInt64, root) = value.machine()? else {
             return None;
         };
         if destination != T::Int64 || !root.is_shared_machine_operand() {
@@ -116,7 +116,7 @@ pub(in crate::kernel) fn execution_machine_cast(
     // Rust and C++20 fold a literal before applying the word conversion.
     // C applies the conversion table directly, including its literal spelling.
     if mode == IntegerCastMode::Modulo
-        && let Some(constant) = operand
+        && let Some(constant) = MachineOperandView::Shared(operand)
             .written_literal()
             .and_then(|literal| literal.constant_at(source))
     {
@@ -124,10 +124,7 @@ pub(in crate::kernel) fn execution_machine_cast(
         return Some(KernelTerm::machine_word(destination, bits));
     }
     if source == destination {
-        let MachineOperandView::Shared(root) = operand else {
-            return None;
-        };
-        return root.is_shared_machine_operand().then(|| root.clone());
+        return operand.is_shared_machine_operand().then(|| operand.clone());
     }
     cast_operand(operand, source, destination)
 }
@@ -202,32 +199,12 @@ pub(in crate::kernel::spec) fn cast_signedness(
     cast_operand(operand, source, destination)
 }
 
-/// Import ordinary machine operands once, preserving any registered read's
-/// written variable. Opaque inputs continue through the language conversion.
+/// A cast uses the supplied producer, including its exact read handle.
 fn cast_operand(
-    operand: MachineOperandView<'_>,
+    root: &KernelTerm,
     source: MachineIntegerType,
     destination: MachineIntegerType,
 ) -> Option<KernelTerm> {
-    let imported;
-    let root = match operand {
-        MachineOperandView::Shared(root) => root,
-        MachineOperandView::Old(word @ OldMachineTerm::MemoryLoad(point, cell, kind))
-            if (source.format().bits() == 64 || destination.format().bits() == 64)
-                && Some(*kind) == crate::kernel::LoadKind::of_type(source.program_type())
-                && point.point().read_version_id().is_some() =>
-        {
-            // At the owned cast boundary the written input already has its
-            // Load; importing only the descriptor would discard that handle.
-            imported = KernelTerm::owned_written_machine_operand(source, word.clone());
-            &imported
-        }
-        MachineOperandView::Old(word) => {
-            imported =
-                KernelTermImport::for_exact_field_inputs().machine_arithmetic(source, word)?;
-            &imported
-        }
-    };
     root.is_shared_machine_operand()
         .then(|| cast_root(root, source, destination))
 }

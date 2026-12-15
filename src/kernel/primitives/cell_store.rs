@@ -2509,7 +2509,9 @@ impl CellStore {
             value.written_integer_operand()?.1.variable().copied()
         }
         if let Some(value) = self.concrete.get(pointer) {
-            return value.value().machine()?.1.variable().copied();
+            return crate::kernel::MachineOperandView::Shared(value.value().machine()?.1)
+                .variable()
+                .copied();
         }
         let slot = self.live_run_slot(pointer)?;
         if let RunValueMode::Constant(value) = &slot.run.mode {

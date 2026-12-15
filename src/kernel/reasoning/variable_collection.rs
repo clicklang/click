@@ -593,12 +593,16 @@ fn local_binding_variable_bound(binding: &LocalBinding) -> Option<Variable> {
         return None;
     }
     let word = value.machine();
-    if word.is_some_and(|(_, view)| view.written_literal_bits().is_some()) {
+    if word.is_some_and(|(_, view)| {
+        MachineOperandView::Shared(view)
+            .written_literal_bits()
+            .is_some()
+    }) {
         return None;
     }
     conservative_execution_variable_bound(|variables| {
-        if let Some((_, view @ MachineOperandView::Shared(_))) = word {
-            collect_machine_operand_carrier_variables(view, true, variables);
+        if let Some((_, root)) = word {
+            collect_machine_operand_carrier_variables(root.into(), true, variables);
         } else {
             collect_expression_value_bitvector_variables(value, variables);
         }
@@ -7618,7 +7622,7 @@ fn collect_resource_field_bitvector_variables(
             .retained_program(index)
             .and_then(ExecutionValue::machine)
         {
-            Some((_, operand)) => collect_machine_term_variables(operand, false, variables),
+            Some((_, operand)) => collect_machine_term_variables(operand.into(), false, variables),
             None => match fields.pointer(index) {
                 Some(pointer) => collect_written_pointer_bitvector_variables(pointer, variables),
                 None => collect_algebraic_value_bitvector_variables(
@@ -7635,7 +7639,7 @@ fn collect_expression_value_bitvector_variables(
     variables: &mut BTreeSet<Variable>,
 ) {
     if let Some((_, operand)) = value.machine() {
-        collect_machine_term_variables(operand, false, variables);
+        collect_machine_term_variables(operand.into(), false, variables);
     } else if let Some(pointer) = value.pointer() {
         collect_written_pointer_bitvector_variables(pointer, variables);
     } else {

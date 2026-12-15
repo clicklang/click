@@ -5255,15 +5255,14 @@ pub(in crate::kernel) fn retained_program_truthiness_paths(
         return truthiness_from_zero(is_zero, facts, obligations, assumptions);
     }
     if !value.is_pointer_integer()
-        && let Some((MachineIntegerType::Int64, operand @ MachineOperandView::Shared(root))) =
-            value.machine()
+        && let Some((MachineIntegerType::Int64, root)) = value.machine()
         && matches!(root.node(), KernelTermNode::MemoryLoad { .. })
     {
         let zero = KernelTerm::machine_word(MachineIntegerType::Int64, 0);
         let is_zero = StoredConditionTerm::machine_compare_views(
             MachineIntegerType::Int64,
             CompareRelation::Equal,
-            [operand, MachineOperandView::Shared(&zero)],
+            [root, &zero].map(MachineOperandView::Shared),
         );
         return truthiness_from_zero(is_zero, facts, obligations, assumptions);
     }
@@ -5279,9 +5278,7 @@ pub(super) fn retained_program_nonzero_test(value: &ExecutionValue) -> Option<St
 
 fn retained_word_match_zero_test(value: &ExecutionValue) -> Option<StoredConditionTerm> {
     use MachineIntegerType as T;
-    let (carrier, operand @ MachineOperandView::Shared(root)) = value.machine()? else {
-        return None;
-    };
+    let (carrier, root) = value.machine()?;
     if !matches!(root.node(), KernelTermNode::Match(_)) {
         return None;
     }
@@ -5297,7 +5294,7 @@ fn retained_word_match_zero_test(value: &ExecutionValue) -> Option<StoredConditi
     Some(StoredConditionTerm::machine_compare_views(
         format,
         CompareRelation::Equal,
-        [operand, MachineOperandView::Shared(&zero)],
+        [root, &zero].map(MachineOperandView::Shared),
     ))
 }
 

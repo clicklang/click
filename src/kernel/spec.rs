@@ -7739,7 +7739,7 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                             value => value,
                         };
                         let body = if let Some((format, operand)) = value.machine() {
-                            KernelTerm::retained_machine_operand(format, operand)
+                            operand.with_machine_observation_type(format)
                         } else if let Some(float) = value.float() {
                             float.retained_operand()
                         } else if body_type == ProgramType::Bool {
@@ -9948,7 +9948,7 @@ fn evaluate_spec_scalar_unary_paths_retaining_type_in(
                 path.value.machine()
         {
             let outcome = crate::kernel::eval::cast_plain_lp64_operand_to_pointer(
-                word,
+                word.into(),
                 target,
                 &mut path.obligations,
                 assumptions,
@@ -11047,7 +11047,8 @@ fn evaluate_spec_range_fold_body_path_in(
     assumptions: &PureFactContext,
     budget: &mut SpecEvaluation<'_>,
 ) -> ExecutionResult<Option<SpecExpressionPath>> {
-    let constant = |value: &SpecValue| value.machine()?.1.written_word32();
+    let constant =
+        |value: &SpecValue| MachineOperandView::Shared(value.machine()?.1).written_word32();
     let endpoints = (constant(&start), constant(&end));
     let same_bound = || {
         int32_fold_operand(&start)
@@ -11256,8 +11257,7 @@ pub(super) fn spec_fold_bound_variable(name: &BindingName, salt: u64) -> Variabl
 
 fn int32_fold_operand(value: &SpecValue) -> Option<KernelTerm> {
     let (format, operand) = value.machine()?;
-    (format == MachineIntegerType::Int32)
-        .then(|| KernelTerm::retained_machine_operand(format, operand))
+    (format == MachineIntegerType::Int32).then(|| operand.with_machine_observation_type(format))
 }
 
 pub(super) fn symbolic_spec_range_fold_value(

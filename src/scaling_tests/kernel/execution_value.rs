@@ -24,9 +24,7 @@ fn retained_execution_handoffs_do_not_walk_the_value_dag() {
                 unreachable!()
             };
             assert_eq!(value.program_type(), ProgramType::UInt32);
-            let (_, MachineOperandView::Shared(selected)) = value.machine().unwrap() else {
-                panic!("shared operand")
-            };
+            let (_, selected) = value.machine().unwrap();
             assert_eq!(selected, &root);
             value
         });

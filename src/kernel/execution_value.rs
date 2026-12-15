@@ -377,6 +377,7 @@ impl ExecutionValue {
             }
         }
         self.machine()
+            .map(|(ty, root)| (ty, MachineOperandView::Shared(root)))
     }
 
     pub(in crate::kernel) fn same_written_value(&self, other: &Self) -> bool {
@@ -751,17 +752,15 @@ impl ExecutionValue {
         }
     }
 
-    pub(in crate::kernel) fn machine(
-        &self,
-    ) -> Option<(MachineIntegerType, MachineOperandView<'_>)> {
+    pub(in crate::kernel) fn machine(&self) -> Option<(MachineIntegerType, &KernelTerm)> {
         match self {
-            Self::Native(value) => value.written_integer_operand(),
+            Self::Native(value) => value.written_integer_root(),
             // A complete pointer-integer is no plain operand, retained or
             // native: its readers project its numeric word explicitly.
             Self::Shared(_) if self.is_pointer_integer() => None,
             Self::Shared(term) => Some((
                 MachineIntegerType::from_program_type(self.program_type())?,
-                MachineOperandView::Shared(term),
+                term,
             )),
         }
     }
@@ -1298,16 +1297,13 @@ impl StoredKey {
                 storage_keys::algebraic_for_root(&root),
             ));
         }
-        let Some((format, view)) = value.machine() else {
+        let Some((format, root)) = value.machine() else {
             return Self::Native(ProgramStorageKey::for_value(value));
         };
-        Self::Machine(match view {
-            MachineOperandView::Shared(root) => {
-                SharedMachineIntegerTerm::observe_shared(format, root.clone())
-                    .expect("retained machine storage")
-            }
-            MachineOperandView::Old(term) => SharedMachineIntegerTerm::intern(format, term.clone()),
-        })
+        Self::Machine(
+            SharedMachineIntegerTerm::observe_shared(format, root.clone())
+                .expect("retained machine storage"),
+        )
     }
 }
 
@@ -1516,7 +1512,7 @@ mod tests {
             ));
             let (outer, operand) = value.machine().unwrap();
             assert_eq!(outer, MachineIntegerType::Int64);
-            let (spelling, from, to, read) = operand.cast().unwrap();
+            let (spelling, from, to, read) = MachineOperandView::Shared(operand).cast().unwrap();
             assert_eq!(spelling, MachineCastSpelling::Generic);
             assert_eq!(from, MachineIntegerType::Int32);
             assert_eq!(to, MachineIntegerType::UInt64);
