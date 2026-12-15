@@ -1,6 +1,5 @@
 use super::*;
 use crate::kernel::MachineCastSpelling;
-use crate::kernel::binary_term;
 use crate::kernel::constant_u32;
 use crate::kernel::{CompareRelation, OverflowOperation};
 
@@ -3659,12 +3658,7 @@ impl PureFactContext {
                 if format != MachineIntegerType::Int32 || operation != OverflowOperation::Add {
                     return false;
                 }
-                let left = left.map(MachineOperandView::written_predicate_operand);
-                let right = right.map(MachineOperandView::written_predicate_operand);
-                return self.signed_add_overflow_operands_match(
-                    left.each_ref().map(|operand| operand.as_ref()),
-                    right.each_ref().map(|operand| operand.as_ref()),
-                );
+                return self.signed_add_overflow_operands_match(left, right);
             }
             (None, None) => {}
             _ => return false,
@@ -3849,13 +3843,13 @@ impl PureFactContext {
 
     fn signed_add_overflow_operands_match(
         &self,
-        [left_a, left_b]: [&OldMachineTerm; 2],
-        [right_a, right_b]: [&OldMachineTerm; 2],
+        [left_a, left_b]: [MachineOperandView<'_>; 2],
+        [right_a, right_b]: [MachineOperandView<'_>; 2],
     ) -> bool {
-        self.bitvector_terms_equal_for_transport(left_a, right_a)
-            && self.bitvector_terms_equal_for_transport(left_b, right_b)
-            || self.bitvector_terms_equal_for_transport(left_a, right_b)
-                && self.bitvector_terms_equal_for_transport(left_b, right_a)
+        let mut local = std::collections::HashMap::new();
+        let mut same = |left, right| self.transport_views_inner(left, right, &mut local);
+        same(left_a, right_a) && same(left_b, right_b)
+            || same(left_a, right_b) && same(left_b, right_a)
     }
 
     /// Broader expression reasoning, including conditionals, folds, and
@@ -3884,47 +3878,6 @@ impl PureFactContext {
     /// `false` computed after an exact cycle cut or an observed verification
     /// limit is incomplete and is not. Memoized
     /// only under an enclosing id scope, so no call pays a fact-set hash.
-    pub(in crate::kernel) fn bitvector_terms_equal_for_transport(
-        &self,
-        left: &OldMachineTerm,
-        right: &OldMachineTerm,
-    ) -> bool {
-        if left == right {
-            return true;
-        }
-        let memo_id = ambient_assumptions_memo_id(self);
-        let memo_key = memo_id.map(|memo_id| {
-            (
-                memo_id,
-                NumericWordKey::written(left),
-                NumericWordKey::written(right),
-            )
-        });
-        if let Some(memo_key) = &memo_key
-            && let Some(hit) =
-                TRANSPORT_EQUAL_MEMO.with(|memo| memo.borrow().get(memo_key).copied())
-        {
-            return hit;
-        }
-        let epoch_before = INCOMPLETE_REASONING_EPOCH.with(Cell::get);
-        let result = self.bitvector_terms_equal_for_transport_uncached(left, right);
-        if let Some(memo_key) = memo_key
-            && (result || INCOMPLETE_REASONING_EPOCH.with(Cell::get) == epoch_before)
-        {
-            TRANSPORT_EQUAL_MEMO.with(|memo| {
-                let mut memo = memo.borrow_mut();
-                if memo.len() >= DECIDE_MEMO_LIMIT {
-                    memo.clear();
-                }
-                memo.insert(memo_key, result);
-            });
-        }
-        result
-    }
-
-    /// The existing transport rules over retained operands. Explicit native
-    /// inputs keep their compatibility rules; shared arithmetic is inspected
-    /// through its children and fixed-size leaves, never exported.
     pub(in crate::kernel) fn bitvector_terms_equal_for_transport_views(
         &self,
         left: MachineOperandView<'_>,
@@ -3945,10 +3898,6 @@ impl PureFactContext {
             bool,
         >,
     ) -> bool {
-        use MachineOperandView as V;
-        if let (V::Old(a), V::Old(b)) = (left, right) {
-            return self.bitvector_terms_equal_for_transport(a, b);
-        }
         let keys = (
             condition_reasoning::retain_order_operand(left),
             condition_reasoning::retain_order_operand(right),
@@ -3998,22 +3947,32 @@ impl PureFactContext {
     ) -> bool {
         use crate::kernel::MachineBinaryOp as Op;
         use MachineOperandView as V;
-        fn leaf(view: V<'_>) -> Option<std::borrow::Cow<'_, OldMachineTerm>> {
+        fn is_atom(view: V<'_>) -> bool {
+            use crate::kernel::KernelTermNode as Node;
             match view {
-                V::Old(term) => Some(std::borrow::Cow::Borrowed(term)),
-                V::Shared(root) => root
-                    .machine_conversion_leaf()
-                    .or_else(|| root.machine_read_leaf())
-                    .map(std::borrow::Cow::Borrowed)
-                    .or_else(|| {
-                        view.literal()
-                            .or_else(|| view.variable().copied().map(OldMachineTerm::var))
-                            .map(std::borrow::Cow::Owned)
-                    }),
+                V::Old(_) => view.binary().is_none() && view.unary().is_none(),
+                V::Shared(root) => {
+                    matches!(
+                        root.node(),
+                        Node::Variable(_)
+                            | Node::MachineLiteral(_)
+                            | Node::MemoryLoad { .. }
+                            | Node::MachineObservationInput { .. }
+                            | Node::WrittenMachine(_)
+                            | Node::ApplicationCount(_)
+                            | Node::IntegerAddress { .. }
+                            | Node::Call { .. }
+                            | Node::BoolCast { .. }
+                            | Node::IntegerToMachine { .. }
+                    ) || view.written_leaf().is_some()
+                        || view.read_kind().is_some()
+                }
             }
         }
-        if let (Some(a), Some(b)) = (leaf(left), leaf(right)) {
-            return self.bitvector_terms_equal_for_transport(&a, &b);
+
+        if is_atom(left) && is_atom(right) {
+            return self.int32_values_known_equal_views(left, right)
+                || self.bitvector_terms_proven_equal(left, right);
         }
         if crate::kernel::proof::fact_keys::machine_folds_alpha_equivalent(left, right, |a, b| {
             self.transport_views_inner(a, b, local)
@@ -4058,7 +4017,7 @@ impl PureFactContext {
                         if *remaining == num_bigint::BigUint::default() {
                             continue;
                         }
-                        let equal = if leaf(a).is_some() && leaf(*b).is_some() {
+                        let equal = if is_atom(a) && is_atom(*b) {
                             self.bitvector_addend_terms_proven_equal(a, *b)
                         } else {
                             self.equality_graph.are_int32_equal(a, *b)
@@ -4096,53 +4055,6 @@ impl PureFactContext {
                 && self.transport_views_inner(a, b, local);
         }
         false
-    }
-
-    fn bitvector_terms_equal_for_transport_uncached(
-        &self,
-        left: &OldMachineTerm,
-        right: &OldMachineTerm,
-    ) -> bool {
-        // Transport compares int32 values, so wrapping equality from the
-        // trusted graph is sufficient here. Broader proof reasoning remains
-        // separate from this known-value query.
-        if self.int32_values_known_equal_views(
-            crate::kernel::MachineOperandView::Old(left),
-            crate::kernel::MachineOperandView::Old(right),
-        ) || self.bitvector_terms_proven_equal(left, right)
-        {
-            return true;
-        }
-
-        if let (Some((operator, left_a, left_b)), Some((other, right_a, right_b))) =
-            (left.as_binary(), right.as_binary())
-        {
-            return operator == other
-                && operator.is_bitvector32()
-                && !matches!(
-                    operator,
-                    crate::kernel::BitvectorBinaryOp::Machine(
-                        crate::kernel::MachineIntegerType::UInt32,
-                        crate::kernel::MachineBinaryOp::Divide
-                    ) | crate::kernel::BitvectorBinaryOp::Machine(
-                        crate::kernel::MachineIntegerType::UInt32,
-                        crate::kernel::MachineBinaryOp::Remainder
-                    )
-                )
-                && self.bitvector_terms_equal_for_transport(left_a, right_a)
-                && self.bitvector_terms_equal_for_transport(left_b, right_b);
-        }
-        match (left, right) {
-            (OldMachineTerm::RetainedUnary(left), OldMachineTerm::RetainedUnary(right))
-                if left.parts().0 == right.parts().0 && left.parts().0.format().bits() == 32 =>
-            {
-                self.bitvector_terms_equal_for_transport(
-                    left.written_child(),
-                    right.written_child(),
-                )
-            }
-            _ => false,
-        }
     }
 
     fn address_offsets_equal_for_transport(
@@ -4270,9 +4182,6 @@ impl PureFactContext {
         right: MachineOperandView<'_>,
     ) -> bool {
         use MachineOperandView as V;
-        if let (V::Old(left), V::Old(right)) = (left, right) {
-            return self.bitvector_terms_state_equivalent(left, right);
-        }
         let root = |value| {
             crate::kernel::KernelTerm::retained_machine_operand(MachineIntegerType::Int32, value)
         };
@@ -4287,41 +4196,6 @@ impl PureFactContext {
                 )
             })
         })
-    }
-
-    pub(super) fn bitvector_terms_state_equivalent(
-        &self,
-        left: &OldMachineTerm,
-        right: &OldMachineTerm,
-    ) -> bool {
-        if left == right {
-            return true;
-        }
-        match (left, right) {
-            (OldMachineTerm::MemoryLoad(_, _, _), OldMachineTerm::MemoryLoad(_, _, _)) => {
-                memory_operand_reads_equal_for_fact_transport(
-                    MachineOperandView::Old(left),
-                    MachineOperandView::Old(right),
-                    self,
-                )
-            }
-            (
-                binary_term!(Bits32 @ left_format, Add, left_a, left_b),
-                binary_term!(Bits32 @ right_format, Add, right_a, right_b),
-            )
-            | (
-                binary_term!(Bits32 @ left_format, Subtract, left_a, left_b),
-                binary_term!(Bits32 @ right_format, Subtract, right_a, right_b),
-            )
-            | (
-                binary_term!(Bits32 @ left_format, Multiply, left_a, left_b),
-                binary_term!(Bits32 @ right_format, Multiply, right_a, right_b),
-            ) if left_format == right_format => {
-                self.bitvector_terms_state_equivalent(left_a, right_a)
-                    && self.bitvector_terms_state_equivalent(left_b, right_b)
-            }
-            _ => false,
-        }
     }
 
     pub(in crate::kernel) fn bitvector_if_terms_proven_equal<'a>(
@@ -4933,6 +4807,44 @@ mod guided_condition_instantiation_tests {
                 assert_eq!(kind, LoadKind::Int32);
             }
         }
+    }
+
+    #[test]
+    fn signed_add_overflow_transport_rechecks_equal_operands_in_each_branch() {
+        use crate::kernel::{KernelTerm, KernelTermExport, MachineBinaryOp, test_terms as t};
+        let _session = crate::kernel::VerificationSession::enter();
+        let ty = MachineIntegerType::Int32;
+        let (x, y) = (variable(998_109), variable(998_110));
+        let read = array_read(variable(998_111), LoadKind::Int32);
+        let diff = |operand: &KernelTerm| {
+            KernelTerm::machine_binary_shared(
+                ty,
+                MachineBinaryOp::Subtract,
+                [read.clone(), operand.clone()],
+            )
+        };
+        let (a, b) = (diff(&x), diff(&y));
+        let one = t::int32_literal(1);
+        let field = |op, operands: [&KernelTerm; 2]| {
+            StoredConditionTerm::written_overflow(ty, op, operands.map(MachineOperandView::Shared))
+        };
+        let fact = field(OverflowOperation::Add, [&a, &one]);
+        let swapped = field(OverflowOperation::Add, [&one, &a]);
+        let target = field(OverflowOperation::Add, [&one, &b]);
+        let sub = field(OverflowOperation::Subtract, [&one, &b]);
+        let parent = PureFactContext::new();
+        let child = parent.clone().assume_condition_field(
+            t::root_condition::written_comparison(ty, CompareRelation::Equal, [&x, &y]),
+            true,
+        );
+        let exports = KernelTermExport::machine_export_count();
+        assert!(parent.stored_condition_matches(&fact, swapped.producer_view()));
+        assert!(!parent.stored_condition_matches(&fact, target.producer_view()));
+        assert!(child.stored_condition_matches(&fact, target.producer_view()));
+        assert!(!child.stored_condition_matches(&fact, sub.producer_view()));
+        assert!(!parent.stored_condition_matches(&fact, target.producer_view()));
+        assert!(!read.has_cached_machine_leaf());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]

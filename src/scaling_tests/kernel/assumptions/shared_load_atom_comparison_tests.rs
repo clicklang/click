@@ -101,3 +101,45 @@ fn growing_shared_state_comparisons_reuse_syntax_but_recheck_loads() {
         }
     }
 }
+
+#[test]
+fn written_bound_comparisons_visit_each_pair_once_and_recheck_authority() {
+    let mut samples = Vec::new();
+    for depth in [8, 32, 128] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let ty = MachineIntegerType::Int32;
+        let (left, right, _, _) = load_pair(ty);
+        let [left, right] = [left, right].map(|read| {
+            let mut root = read.producer(ty);
+            for _ in 0..depth {
+                root = KernelTerm::machine_binary_shared(
+                    ty,
+                    MachineBinaryOp::Add,
+                    [root.clone(), root],
+                );
+            }
+            root
+        });
+        let exports = KernelTermExport::machine_export_count();
+        let calls = std::cell::Cell::new(0);
+        let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+            for permitted in [true, false] {
+                assert_eq!(
+                    written_operands_equal_with_load_atoms(
+                        MachineOperandView::Shared(&left),
+                        MachineOperandView::Shared(&right),
+                        &|_, _| {
+                            calls.set(calls.get() + 1);
+                            permitted
+                        },
+                    ),
+                    permitted
+                );
+            }
+        });
+        assert_eq!(calls.get(), 2);
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        samples.push(work);
+    }
+    assert!(samples.windows(2).all(|p| p[1] <= 5 * p[0]), "{samples:?}");
+}

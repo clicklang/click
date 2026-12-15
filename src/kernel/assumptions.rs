@@ -296,56 +296,66 @@ fn offsets_equal_with_load_atoms(
     }
 }
 
-fn terms_equal_with_load_atoms(
-    left: &OldMachineTerm,
-    right: &OldMachineTerm,
+/// Compare written operators, including literal formats and cast spellings.
+/// A resource may disregard a read's memory, but never its kind or address.
+/// The load policy is local to this call, so a later check must ask it again.
+fn written_operands_equal_with_load_atoms(
+    left: MachineOperandView<'_>,
+    right: MachineOperandView<'_>,
     loads_match: LoadAtomsMatch<'_>,
 ) -> bool {
-    // Original object classes guide decoding, not numeric address equality.
-    // Compare the addresses through the same pointer/load-atom rule.
-    if let (Some(left), Some(right)) = (left.address_pointer(), right.address_pointer()) {
-        return pointers_equal_with_load_atoms(left, right, loads_match);
-    }
-    if let Some(equal) = compare_load_atoms(left.into(), right.into(), loads_match) {
-        return equal;
-    }
-    match (left, right) {
-        (
-            OldMachineTerm::If {
-                condition: left_condition,
-                then_term: left_then,
-                else_term: left_else,
-            },
-            OldMachineTerm::If {
-                condition: right_condition,
-                then_term: right_then,
-                else_term: right_else,
-            },
-        ) => {
-            boolean_operands_equal_with_load_atoms(
-                left_condition.producer_view(),
-                right_condition.producer_view(),
-                loads_match,
-            ) && terms_equal_with_load_atoms(left_then, right_then, loads_match)
-                && terms_equal_with_load_atoms(left_else, right_else, loads_match)
+    use MachineOperandView as V;
+    let mut pending = vec![(left, right)];
+    let mut seen = std::collections::HashSet::new();
+    while let Some((left, right)) = pending.pop() {
+        let (left, right) = (left.written_producer(), right.written_producer());
+        if let (V::Shared(a), V::Shared(b)) = (left, right)
+            && !seen.insert((a.id(), b.id()))
+        {
+            continue;
         }
-        _ => {
-            if let (Some((left_operator, ll, lr)), Some((right_operator, rl, rr))) =
-                (left.as_binary(), right.as_binary())
-            {
-                left_operator == right_operator
-                    && terms_equal_with_load_atoms(ll, rl, loads_match)
-                    && terms_equal_with_load_atoms(lr, rr, loads_match)
-            } else if let (Some((left_operator, left_value)), Some((right_operator, right_value))) =
-                (left.as_unary(), right.as_unary())
-            {
-                left_operator == right_operator
-                    && terms_equal_with_load_atoms(left_value, right_value, loads_match)
-            } else {
-                left == right
+        crate::instrumentation::record_deterministic_work(1);
+        if let (Some(a), Some(b)) = (
+            left.written_integer_address(),
+            right.written_integer_address(),
+        ) {
+            if !pointers_equal_with_load_atoms(a, b, loads_match) {
+                return false;
             }
+        } else if let Some(equal) = compare_load_atoms(left, right, loads_match) {
+            if !equal {
+                return false;
+            }
+        } else if let (Some(a), Some(b)) = (left.written_leaf(), right.written_leaf()) {
+            if a != b {
+                return false;
+            }
+        } else if let (Some((a, [al, ar])), Some((b, [bl, br]))) =
+            (left.conditional_view(), right.conditional_view())
+        {
+            if !boolean_operands_equal_with_load_atoms(a, b, loads_match) {
+                return false;
+            }
+            pending.extend([(ar, br), (al, bl)]);
+        } else if let (Some((a, [al, ar])), Some((b, [bl, br]))) =
+            (left.bitvector_binary(), right.bitvector_binary())
+        {
+            if a != b {
+                return false;
+            }
+            pending.extend([(ar, br), (al, bl)]);
+        } else if let (Some((a, av)), Some((b, bv))) =
+            (left.bitvector_unary(), right.bitvector_unary())
+        {
+            if a != b {
+                return false;
+            }
+            pending.push((av, bv));
+        } else if !left.same_predicate_operand(right) {
+            return false;
         }
     }
+    true
 }
 
 /// Pass a registered origin to a machine operand consumer without dropping
@@ -419,8 +429,8 @@ fn operands_equal_with_load_atoms(
     loads_match: LoadAtomsMatch<'_>,
 ) -> bool {
     use crate::kernel::MachineOperandView as V;
-    if let (V::Old(left), V::Old(right)) = (left, right) {
-        return terms_equal_with_load_atoms(left, right, loads_match);
+    if let (V::Old(_), V::Old(_)) = (left, right) {
+        return written_operands_equal_with_load_atoms(left, right, loads_match);
     }
     // Comparing two selected atoms needs no DAG correspondence summary.
     // Resolve registered load authority in this query, just as native atoms do.
@@ -449,8 +459,8 @@ fn operands_equal_with_load_atoms(
     let mut pending = vec![(format, left, right)];
     while let Some((format, left, right)) = pending.pop() {
         crate::instrumentation::record_deterministic_work(1);
-        if let (V::Old(a), V::Old(b)) = (left, right) {
-            if !terms_equal_with_load_atoms(a, b, loads_match) {
+        if let (V::Old(_), V::Old(_)) = (left, right) {
+            if !written_operands_equal_with_load_atoms(left, right, loads_match) {
                 return false;
             }
             continue;
@@ -1090,13 +1100,7 @@ fn resource_words_equal_ignoring_memories(
     if let (Some(left), Some(right)) = (left.written_leaf(), right.written_leaf()) {
         return left == right;
     }
-    let (Ok(left), Ok(right)) = (
-        left.try_written_predicate_operand(),
-        right.try_written_predicate_operand(),
-    ) else {
-        return false;
-    };
-    terms_equal_with_load_atoms(&left, &right, loads_match)
+    written_operands_equal_with_load_atoms(left, right, loads_match)
 }
 
 pub(super) fn resources_equal_ignoring_memories(left: &Resource, right: &Resource) -> bool {
@@ -9785,37 +9789,19 @@ fn mentions_pointer_address(term: MachineOperandView<'_>) -> bool {
     let mut pending = vec![term];
     let mut seen = std::collections::HashSet::new();
     while let Some(term) = pending.pop() {
-        match term {
-            MachineOperandView::Old(term) => {
-                if matches!(term, OldMachineTerm::IntegerAddress(..)) {
-                    return true;
-                }
-                if let Some((_, left, right)) = term.as_binary() {
-                    pending.extend([left, right].map(MachineOperandView::Old));
-                } else if let Some((_, value)) = term.as_unary() {
-                    pending.push(MachineOperandView::Old(value));
-                }
-            }
-            MachineOperandView::Shared(root) => {
-                if !seen.insert(root.id()) {
-                    continue;
-                }
-                match root.node() {
-                    KernelTermNode::IntegerAddress { .. } => return true,
-                    KernelTermNode::MachineBinary { arguments, .. } => {
-                        pending.extend(arguments.each_ref().map(MachineOperandView::Shared));
-                    }
-                    KernelTermNode::MachineUnary { operand, .. }
-                    | KernelTermNode::MachineCast { operand, .. } => {
-                        pending.push(MachineOperandView::Shared(operand))
-                    }
-                    _ => {
-                        if let Some(term) = root.retained_machine_input() {
-                            pending.push(MachineOperandView::Old(term));
-                        }
-                    }
-                }
-            }
+        let term = term.written_producer();
+        if let MachineOperandView::Shared(root) = term
+            && !seen.insert(root.id())
+        {
+            continue;
+        }
+        if term.is_written_integer_address() {
+            return true;
+        }
+        if let Some((_, children)) = term.bitvector_binary() {
+            pending.extend(children);
+        } else if let Some((_, operand)) = term.bitvector_unary() {
+            pending.push(operand);
         }
     }
     false
@@ -14918,6 +14904,107 @@ mod shared_load_atom_comparison_tests {
             );
             assert!(!root.has_cached_machine_leaf());
         }
+    }
+
+    #[test]
+    fn compound_resource_bounds_ignore_only_the_selected_read_memory() {
+        use crate::kernel::{MachineIntegerType as T, MachineUnaryOp, test_terms as t};
+        let _session = crate::kernel::VerificationSession::enter();
+        let cell = SymbolicMemory::global_pointer("resource-bound");
+        let before = SymbolicMemory::new().with_block("resource-bound", 8);
+        let after = before
+            .clone()
+            .store(cell.clone(), crate::kernel::int32(1u32));
+        let bound = |memory: &SymbolicMemory, address, guard, literal| {
+            let point = ProgramPoint::starting_at(memory).for_exact_read();
+            let read = t::read_root(T::Int32, point, address, LoadKind::Int32);
+            let negated =
+                KernelTerm::machine_unary_shared(T::Int32, MachineUnaryOp::BitwiseNot, read);
+            let sum = KernelTerm::machine_binary_shared(
+                T::Int32,
+                MachineBinaryOp::Add,
+                [negated, literal],
+            );
+            t::machine_if(
+                &StoredConditionTerm::variable(Variable(guard)),
+                sum,
+                t::int32_literal(0),
+            )
+        };
+        let first = bound(&before, cell.clone(), 998_620, t::int32_literal(1));
+        let later = bound(&after, cell.clone(), 998_620, t::int32_literal(1));
+        let moved = bound(
+            &after,
+            cell.offset_by_bytes(4),
+            998_620,
+            t::int32_literal(1),
+        );
+        let guard = bound(&after, cell.clone(), 998_621, t::int32_literal(1));
+        let unsigned = bound(
+            &after,
+            cell,
+            998_620,
+            t::uint32_literal(1).with_machine_observation_type(T::Int32),
+        );
+        assert_ne!(first, later);
+        let exports = KernelTermExport::machine_export_count();
+        let same = |right| {
+            resource_words_equal_ignoring_memories(
+                MachineOperandView::Shared(&first),
+                MachineOperandView::Shared(right),
+            )
+        };
+        assert!(same(&later));
+        assert!(!same(&moved));
+        assert!(!same(&guard));
+        assert!(!same(&unsigned));
+        let cast = |to, root| t::machine_cast(T::Int32, to, root);
+        let wide = cast(T::UInt64, first.clone());
+        let same_wide = cast(T::UInt64, later.clone());
+        let signed = cast(T::Int64, later);
+        for (right, expected) in [(&same_wide, true), (&signed, false)] {
+            assert_eq!(
+                resource_words_equal_ignoring_memories(
+                    MachineOperandView::Shared(&wide),
+                    MachineOperandView::Shared(right)
+                ),
+                expected
+            );
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
+    fn the_pointer_source_index_follows_arithmetic_but_does_not_select_branches() {
+        use crate::kernel::{MachineIntegerType as T, test_terms as t};
+        let _session = crate::kernel::VerificationSession::enter();
+        let pointer = t::integer_address(&Address::symbolic(Variable(998_622)));
+        let offset = t::uint64_literal(8);
+        let sum = KernelTerm::machine_binary_shared(
+            T::UInt64,
+            MachineBinaryOp::Add,
+            [offset.clone(), pointer.clone()],
+        );
+        let cast = t::machine_cast(T::UInt64, T::Int64, sum);
+        let choice = t::machine_if(
+            &StoredConditionTerm::variable(Variable(998_623)),
+            pointer.clone(),
+            offset.clone(),
+        );
+        let exports = KernelTermExport::machine_export_count();
+        for (term, expected) in [
+            (&pointer, true),
+            (&cast, true),
+            (&choice, false),
+            (&offset, false),
+        ] {
+            assert_eq!(
+                mentions_pointer_address(MachineOperandView::Shared(term)),
+                expected
+            );
+            assert!(!term.has_cached_machine_leaf());
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]
