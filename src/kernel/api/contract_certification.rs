@@ -3281,33 +3281,31 @@ pub(crate) fn condition_holds_by_memory_resolution(
     condition: &StoredConditionTerm,
     value: bool,
 ) -> bool {
-    if let Some((format, relation, [left, right])) = condition.written_comparison_operands() {
+    if let Some((format, relation, [left, right])) = condition.producer_view().comparison() {
         if relation == CompareRelation::Equal && value {
             match format {
                 MachineIntegerType::Int32 | MachineIntegerType::UInt32 => {
-                    return names_of_one_cell_framed(left.into(), right.into(), assumptions)
-                        // TODO(M5-delete): the comparison's operands are read as
-                        // written words by the other rules here.
+                    let signed_le = |a, b| {
+                        let bound = StoredConditionTerm::machine_compare(
+                            MachineIntegerType::Int32,
+                            CompareRelation::LessEqual,
+                            [a, b],
+                        );
+                        assumptions
+                            .proves_stored_order_condition_for_memory_resolution(&bound, true)
+                    };
+                    return names_of_one_cell_framed(left, right, assumptions)
                         || int32_operand_values_equal_for_memory_resolution(
-                            left.into(),
-                            right.into(),
+                            left,
+                            right,
                             assumptions,
                         )
                         || assumptions.has_anchored_bitvector_equality_fact_for_memory_resolution(
-                            left.into(),
-                            right.into(),
+                            left, right,
                         )
-                        || assumptions.proves_stored_order_condition_for_memory_resolution(
-                            &StoredConditionTerm::signed_less_equal(left.clone(), right.clone()),
-                            true,
-                        ) && assumptions.proves_stored_order_condition_for_memory_resolution(
-                            &StoredConditionTerm::signed_less_equal(right.clone(), left.clone()),
-                            true,
-                        );
+                        || (signed_le(left, right) && signed_le(right, left));
                 }
-                MachineIntegerType::Int64
-                    if names_of_one_cell_framed(left.into(), right.into(), assumptions) =>
-                {
+                MachineIntegerType::Int64 if names_of_one_cell_framed(left, right, assumptions) => {
                     return true;
                 }
                 _ => {}
@@ -3671,6 +3669,27 @@ mod shared_contract_operand_tests {
                 &assumptions
             )
         );
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
+    fn contract_index_equality_requires_both_signed_bounds_in_scope() {
+        use crate::kernel::test_terms::{conditions, int32_variable};
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let a = int32_variable(1_048_881);
+        let b = int32_variable(1_048_882);
+        let equal = conditions::int32_equal(a.clone(), b.clone());
+        let one = PureFactContext::new()
+            .assume_condition_field(conditions::signed_less_equal(a.clone(), b.clone()), true);
+        let both = one
+            .clone()
+            .assume_condition_field(conditions::signed_less_equal(b, a), true);
+        let exports = KernelTermExport::machine_export_count();
+        assert!(!condition_holds_by_memory_resolution(&one, &equal, true));
+        assert!(condition_holds_by_memory_resolution(&both, &equal, true));
+        assert!(!condition_holds_by_memory_resolution(&both, &equal, false));
+        assert!(!condition_holds_by_memory_resolution(&one, &equal, true));
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 

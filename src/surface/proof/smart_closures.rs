@@ -8,7 +8,6 @@ mod quotient_shifts;
 mod signed_intervals;
 mod signed_order;
 mod specialized;
-use crate::kernel::binary_term;
 use crate::kernel::constant_u32;
 use crate::kernel::{MachineCastSpelling, StoredConditionTerm};
 use crate::surface::planning::solve::{SolveEvidence, plan_solve_certificate};
@@ -28,7 +27,7 @@ use crate::kernel::proof::{
     PropositionIdentityKey, proposition_identity_key, propositions_are_alpha_equal,
 };
 use crate::kernel::{CompareRelation, OverflowOperation};
-use crate::kernel::{MachineBinaryOp, MachineIntegerType};
+use crate::kernel::{MachineBinaryOp, MachineIntegerType, MachineOperandView};
 use crate::surface::checking::{ArithmeticEngine, ArithmeticPlan, plan_arithmetic};
 use crate::surface::checking::{IntegerRefutation, machine_observations, refute_integer_goal};
 use num_bigint::BigInt;
@@ -99,6 +98,10 @@ fn indexed_constant_arithmetic_premises(
     selected.into_iter().collect()
 }
 
+fn is_zero_word64(operand: MachineOperandView<'_>) -> bool {
+    operand.uint64_constant() == Some(0) || operand.int64_constant() == Some(0)
+}
+
 /// Equality of mathematical observations requires equality modulo the word
 /// width, even if an operation wraps. This is only a search refusal hint;
 /// it creates neither a kernel equality nor a definedness fact.
@@ -107,7 +110,9 @@ fn incompatible_machine_offsets(
     right: &crate::kernel::SharedIntegerTerm,
 ) -> bool {
     use crate::kernel::{IntegerNode, IntegerTerm, KernelIntegerOperator as Op, SharedIntegerTerm};
-    fn offset(term: &SharedIntegerTerm) -> Option<(MachineIntegerType, OldMachineTerm, BigInt)> {
+    fn offset(
+        term: &SharedIntegerTerm,
+    ) -> Option<(MachineIntegerType, crate::kernel::ScalarStorageKey, BigInt)> {
         match term.node() {
             IntegerNode::Binary(op @ (Op::Add | Op::Subtract), base, delta)
                 if delta.as_constant().is_some() =>
@@ -130,35 +135,31 @@ fn incompatible_machine_offsets(
             }
             IntegerNode::Machine(machine) => {
                 let format = machine.ty();
-                let mut base = machine.value();
+                let producer = machine.producer_root();
+                let mut base = MachineOperandView::Shared(&producer);
                 let mut delta = BigInt::zero();
-                while let OldMachineTerm::RetainedBinary {
-                    format: operation_format,
-                    op,
-                    left,
-                    right,
-                } = base
+                while let Some((
+                    operation_format,
+                    op @ (MachineBinaryOp::Add | MachineBinaryOp::Subtract),
+                    [left, right],
+                )) = base.binary()
                 {
-                    if *operation_format != format
-                        || !matches!(op, MachineBinaryOp::Add | MachineBinaryOp::Subtract)
-                    {
+                    if operation_format != format {
                         break;
                     }
-                    let Some(value) = IntegerTerm::from_machine(
-                        format,
-                        crate::kernel::MachineOperandView::Old(&right.as_ref().clone()),
-                    )
-                    .and_then(|term| term.as_const().cloned()) else {
+                    let Some(value) = IntegerTerm::from_machine(format, right)
+                        .and_then(|term| term.as_const().cloned())
+                    else {
                         break;
                     };
-                    delta += if *op == MachineBinaryOp::Subtract {
+                    delta += if op == MachineBinaryOp::Subtract {
                         -value
                     } else {
                         value
                     };
                     base = left;
                 }
-                Some((format, base.clone(), delta))
+                Some((format, base.written_scalar_key(), delta))
             }
             _ => None,
         }
@@ -5885,9 +5886,9 @@ enum UnsignedOrder {
 /// A held `uint32` order and its operands.
 fn unsigned_order_parts(
     proposition: &Proposition,
-) -> Option<(UnsignedOrder, OldMachineTerm, OldMachineTerm)> {
-    let (MachineIntegerType::UInt32, relation, [left, right], true) =
-        proposition.written_machine_comparison()?
+) -> Option<(UnsignedOrder, [MachineOperandView<'_>; 2])> {
+    let (MachineIntegerType::UInt32, relation, operands, true) =
+        proposition.machine_comparison_operands()?
     else {
         return None;
     };
@@ -5898,7 +5899,7 @@ fn unsigned_order_parts(
         CompareRelation::GreaterEqual => UnsignedOrder::GreaterEqual,
         CompareRelation::Equal => return None,
     };
-    Some((order, left.clone(), right.clone()))
+    Some((order, operands))
 }
 
 /// A step requirement spelled in Surface syntax.
@@ -5968,42 +5969,43 @@ fn is_rewrite_literal(term: &OldMachineTerm) -> bool {
 
 #[test]
 fn machine_offset_refusal_respects_wraparound_and_word_width() {
-    use crate::kernel::IntegerTerm;
+    use crate::kernel::{
+        IntegerTerm, KernelTerm, KernelTermExport, SharedIntegerTerm, test_terms as t,
+    };
+
     for format in [
         MachineIntegerType::Int32,
         MachineIntegerType::UInt32,
         MachineIntegerType::Int64,
         MachineIntegerType::UInt64,
     ] {
-        let base = OldMachineTerm::var(Variable(981_772));
-        let observe = |value: crate::kernel::MachineOperandView<'_>| {
-            IntegerTerm::from_machine(format, value).unwrap()
+        let base = t::machine_variable(format, Variable(981_772));
+        let observe = |root: &KernelTerm| {
+            IntegerTerm::from_machine(format, MachineOperandView::Shared(root)).unwrap()
         };
-        let three =
-            crate::kernel::machine_integer::range::constant_word(format, &3.into()).unwrap();
-        let plus_three = observe(crate::kernel::MachineOperandView::Old(
-            &OldMachineTerm::logical_machine_binary(
+        let shifted = |op, bits| {
+            observe(&t::machine_binary(
                 format,
-                MachineBinaryOp::Add,
+                op,
                 base.clone(),
-                three,
-            ),
-        ));
-        let plus_three: crate::kernel::SharedIntegerTerm = plus_three.into();
-        let exact_three: crate::kernel::SharedIntegerTerm = IntegerTerm::add(
-            observe(crate::kernel::MachineOperandView::Old(&base.clone())),
-            IntegerTerm::constant(3.into()),
-        )
-        .into();
-        let exact_four: crate::kernel::SharedIntegerTerm = IntegerTerm::add(
-            observe(crate::kernel::MachineOperandView::Old(&base.clone())),
-            IntegerTerm::constant(4.into()),
-        )
-        .into();
+                KernelTerm::written_machine_literal(format, bits),
+            ))
+        };
+        let plus_three: SharedIntegerTerm = shifted(MachineBinaryOp::Add, 3).into();
+        let minus_three: SharedIntegerTerm = shifted(MachineBinaryOp::Subtract, 3).into();
+        let exports = KernelTermExport::machine_export_count();
+        let exact_three: SharedIntegerTerm =
+            IntegerTerm::add(observe(&base), IntegerTerm::constant(3.into())).into();
+        let exact_four: SharedIntegerTerm =
+            IntegerTerm::add(observe(&base), IntegerTerm::constant(4.into())).into();
         assert!(!incompatible_machine_offsets(&plus_three, &exact_three));
         assert!(incompatible_machine_offsets(&plus_three, &exact_four));
-        let modulo_three: crate::kernel::SharedIntegerTerm = IntegerTerm::add(
-            observe(crate::kernel::MachineOperandView::Old(&base)),
+        assert!(incompatible_machine_offsets(&minus_three, &plus_three));
+        let other: SharedIntegerTerm =
+            observe(&t::machine_variable(format, Variable(981_773))).into();
+        assert!(!incompatible_machine_offsets(&other, &plus_three));
+        let modulo_three: SharedIntegerTerm = IntegerTerm::add(
+            observe(&base),
             IntegerTerm::constant(BigInt::from(3) + (BigInt::one() << format.format().bits())),
         )
         .into();
@@ -6011,6 +6013,7 @@ fn machine_offset_refusal_respects_wraparound_and_word_width() {
             !incompatible_machine_offsets(&plus_three, &modulo_three),
             "congruence alone must not reject equal residues"
         );
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 }
 

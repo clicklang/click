@@ -392,19 +392,24 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             return Ok(None);
         };
         let Some((MachineIntegerType::Int64, CompareRelation::Equal, [left, right], true)) =
-            goal.written_machine_comparison()
+            goal.machine_comparison_operands()
         else {
             return Ok(None);
         };
-        let value = match (left.bitvector64_as_const(), right.bitvector64_as_const()) {
-            (_, Some(0)) => left,
-            (Some(0), _) => right,
-            _ => return Ok(None),
+        let value = if is_zero_word64(right) {
+            left
+        } else if is_zero_word64(left) {
+            right
+        } else {
+            return Ok(None);
         };
+        let zero =
+            crate::kernel::KernelTerm::written_machine_literal(MachineIntegerType::UInt64, 0);
         let upper = Proposition::condition_is(
-            StoredConditionTerm::uint64_less_equal(
-                value.clone(),
-                OldMachineTerm::uint64_constant(0),
+            StoredConditionTerm::machine_compare(
+                MachineIntegerType::UInt64,
+                CompareRelation::LessEqual,
+                [value, MachineOperandView::Shared(&zero)],
             ),
             true,
         );
