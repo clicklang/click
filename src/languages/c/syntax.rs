@@ -4066,49 +4066,22 @@ impl InterfaceType {
     }
 
     pub(in crate::languages) fn is_supported_static_scalar(self) -> bool {
-        matches!(
-            self,
-            Self::Bool
-                | Self::VoidPointer
-                | Self::VoidPointerPointer
-                | Self::Int8
-                | Self::Int16
-                | Self::Int32
-                | Self::Char(_)
-                | Self::UInt8
-                | Self::UInt16
-                | Self::UInt32
-                | Self::Int64(_)
-                | Self::UInt64(_)
-                | Self::Float32
-                | Self::Float64
-                | Self::Int8Pointer
-                | Self::Int16Pointer
-                | Self::UInt16Pointer
-                | Self::Int32Pointer
-                | Self::CharPointer(_)
-                | Self::UInt8Pointer
-                | Self::UInt32Pointer
-                | Self::Int128Pointer
-                | Self::Int64Pointer(_)
-                | Self::UInt128Pointer
-                | Self::UInt64Pointer(_)
-                | Self::Float32Pointer
-                | Self::Float64Pointer
-                | Self::Int8PointerPointer
-                | Self::Int16PointerPointer
-                | Self::UInt16PointerPointer
-                | Self::Int32PointerPointer
-                | Self::CharPointerPointer(_)
-                | Self::UInt8PointerPointer
-                | Self::UInt32PointerPointer
-                | Self::Int128PointerPointer
-                | Self::Int64PointerPointer(_)
-                | Self::UInt128PointerPointer
-                | Self::UInt64PointerPointer(_)
-                | Self::Float32PointerPointer
-                | Self::Float64PointerPointer
-        )
+        (self.is_object_pointer() && !matches!(self, Self::Pointer))
+            || matches!(
+                self,
+                Self::Bool
+                    | Self::Int8
+                    | Self::Int16
+                    | Self::Int32
+                    | Self::Char(_)
+                    | Self::UInt8
+                    | Self::UInt16
+                    | Self::UInt32
+                    | Self::Int64(_)
+                    | Self::UInt64(_)
+                    | Self::Float32
+                    | Self::Float64
+            )
     }
 }
 
