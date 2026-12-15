@@ -920,7 +920,6 @@ fn defer_post_execution_match<'a>(
         );
     }
     if arms.iter().any(|arm| arm.effect().nested)
-        && !arms.iter().any(|arm| arm.effect().direct)
         && return_fact_assertions(proof_match.ensuring.as_deref()).is_some()
         && let Some(scripts) = arms
             .iter()
@@ -1873,6 +1872,7 @@ fn deferred_post_execution_match(
     let tactic = PostExecutionTactic::Match {
         source: Arc::clone(proof_match),
         routes_finish,
+        exclusions: None,
         arms: arms
             .iter()
             .map(|arm| deferred_region_with_bindings(arm, bindings, in_open_scope))
@@ -2711,6 +2711,8 @@ fn try_check_structural_function_proof_inner<'a>(
                 let (next, used_continuation) = driven!(advance_prepared_execution_match(
                     proof.prepare_execution_match(*source_index)?,
                     proof_match,
+                    *index,
+                    *source_index,
                     arms,
                     Some(continuation),
                     false,
@@ -4892,6 +4894,7 @@ fn record_source_successor_smart_expansions(
 fn advance_execution_match<'a>(
     proof: Proof<'a>,
     source: &Arc<ProofMatch>,
+    index: usize,
     source_index: usize,
     arms: &[InternalProofNode],
     function_continuation: Option<&InternalProofNode>,
@@ -4905,6 +4908,8 @@ fn advance_execution_match<'a>(
     advance_prepared_execution_match(
         proof,
         source,
+        index,
+        source_index,
         arms,
         function_continuation,
         require_join,
@@ -4957,6 +4962,8 @@ fn refuting_arm_prefix(
 fn advance_prepared_execution_match<'a>(
     proof: Proof<'a>,
     source: &Arc<ProofMatch>,
+    tactic_index: usize,
+    source_index: usize,
     arms: &[InternalProofNode],
     function_continuation: Option<&InternalProofNode>,
     require_join: bool,
@@ -5037,6 +5044,38 @@ fn advance_prepared_execution_match<'a>(
         let proof =
             proof.finish_execution_match(&marker, source, certificates, plan.take_trace())?;
         return Ok(Ok((proof, true)));
+    }
+    // These arms share one returned state. Keep the checked exclusions
+    // and let the outcome checker join the remaining constructor proofs.
+    if starts_at_exit && live.len() > 1 && source.ensuring.is_some() {
+        let bindings = &proof
+            .execution()
+            .expect("returned match")
+            .presentation
+            .deferred_value_bindings;
+        let mut deferred = vec![Arc::new(Vec::new()); arms.len()];
+        for index in live {
+            deferred[index] = driven!(Ok::<_, ClickError>(deferred_region_with_bindings(
+                &arms[index],
+                bindings,
+                false,
+            )));
+        }
+        let tactic = PostExecutionTactic::Match {
+            source: Arc::clone(source),
+            arms: deferred,
+            routes_finish: false,
+            exclusions: Some(certificates.into()),
+        };
+        return Ok(Ok((
+            proof.defer_post_execution_source_tactic(
+                tactic_index,
+                source_index,
+                tactic,
+                expansion_capture,
+            )?,
+            false,
+        )));
     }
     if !starts_at_exit && !require_join {
         let mut checked = Vec::with_capacity(live.len());
@@ -5419,6 +5458,7 @@ fn advance_focused_execution_region_with_branch_continuation<'a>(
                 let (matched, consumed) = driven!(advance_execution_match(
                     at_match,
                     proof_match,
+                    *index,
                     *source_index,
                     arms,
                     function_continuation,
@@ -7481,6 +7521,8 @@ fn advance_checked_open_scope<'a>(
             let (proof, took_continuation) = driven!(advance_prepared_execution_match(
                 proof,
                 proof_match,
+                *index,
+                *source_index,
                 arms,
                 function_continuation,
                 false,

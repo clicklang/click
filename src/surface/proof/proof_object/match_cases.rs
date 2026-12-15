@@ -2,8 +2,8 @@
 //!
 //! The frontier may be a function entry, a point after checked C steps, or a
 //! loop body. Where the arms end is the caller's business: a function proof
-//! joins them at function exit, while a preservation region runs each to the
-//! loop's own boundary and never joins them.
+//! can split on a shared returned state, while maintenance arms can rejoin
+//! at the same body point or finish their iterations independently.
 
 use super::*;
 use crate::kernel::proof::CheckedProofCasePartition;
@@ -765,6 +765,7 @@ impl<'a> Proof<'a> {
     pub(in crate::surface::proof) fn try_join_balanced_return_match(
         &self,
         source: &ProofMatch,
+        exclusions: Option<&[Option<ProofCertificate>]>,
         mut check_arm: impl FnMut(Self, usize) -> Result<Self, ClickError>,
     ) -> Result<Option<ProofCertificate>, ClickError> {
         let data = self.focused_outcome_data().ok_or_else(|| {
@@ -778,19 +779,30 @@ impl<'a> Proof<'a> {
             },
         )?;
         let live = cases.partition.live_cases().collect::<Vec<_>>();
-        if live.len() < 2
-            || cases
-                .partition
-                .sole_case_at(self.facts(), &data.core.state)
-                .is_some()
+        if exclusions.is_none()
+            && (live.len() < 2
+                || cases
+                    .partition
+                    .sole_case_at(self.facts(), &data.core.state)
+                    .is_some())
         {
             return Ok(None);
         }
         let marker = self.checkpoint();
         let mut proofs =
             vec![ProofCertificate::from_validated_steps(Vec::new()); source.arms.len()];
+        if let Some(exclusions) = exclusions {
+            for (slot, certificate) in proofs.iter_mut().zip(exclusions) {
+                if let Some(certificate) = certificate {
+                    *slot = certificate.clone();
+                }
+            }
+        }
         for case in live {
             let arm = &cases.arms[case];
+            if exclusions.is_some_and(|excluded| excluded[arm.written].is_some()) {
+                continue;
+            }
             let facts = cases
                 .partition
                 .facts_for_case(case)

@@ -381,9 +381,10 @@ fn checked_balanced_return_match<'a>(
     root: &Proof<'a>,
     source: &ProofMatch,
     arms: &[DeferredArm],
+    exclusions: Option<&[Option<ProofCertificate>]>,
 ) -> Result<Option<(Proof<'a>, ProofCertificate)>, ClickError> {
     let mut common = super::smart_closures::ReturnJoinFacts::default();
-    let checked = root.try_join_balanced_return_match(source, |arm, written| {
+    let checked = root.try_join_balanced_return_match(source, exclusions, |arm, written| {
         checked_return_arm(
             root,
             arm,
@@ -664,50 +665,52 @@ fn next_checked_post_execution_tactic<'a>(
             source,
             arms,
             routes_finish,
+            exclusions,
         } = &deferred.tactic
         {
             let enclosing = deferred.lexical_bindings.as_ref().or(arm_scope.as_ref());
             let root = required_outcome(proof)?;
             let mut restore_scope = None;
             let mut restore_integers = None;
-            let (arm, bindings) =
-                if let Some(selected) = root.checked_outcome_match_arm(deferred.source_index) {
-                    if *routes_finish || !selected.integers.is_empty() {
-                        restore_scope = Some(
-                            enclosing
-                                .cloned()
-                                .unwrap_or_else(|| root.surface_local_scope()),
-                        );
-                    }
-                    if !selected.integers.is_empty() {
-                        restore_integers = Some(root.integer_local_scope());
-                        *proof = Some(root.with_integer_local_scope(selected.integers));
-                    }
-                    (selected.written, selected.values)
-                } else {
-                    // An unpartitioned match checks the state reached by
-                    // its preceding proof tactics.
-                    locals.enter(proof, deferred.source_index, enclosing);
-                    let root = required_outcome(proof)?
-                        .clone()
-                        .at_source_tactic(deferred.source_index);
-                    if !*routes_finish
-                        && let Some((joined, checked)) =
-                            checked_balanced_return_match(&root, source, arms)?
-                    {
-                        surface_tactics.extend(checked.to_proof_tactics());
-                        *proof = Some(joined);
-                        continue;
-                    }
-                    restore_scope = Some(root.surface_local_scope());
+            let (arm, bindings) = if let Some(selected) =
+                root.checked_outcome_match_arm(deferred.source_index)
+            {
+                if *routes_finish || !selected.integers.is_empty() {
+                    restore_scope = Some(
+                        enclosing
+                            .cloned()
+                            .unwrap_or_else(|| root.surface_local_scope()),
+                    );
+                }
+                if !selected.integers.is_empty() {
                     restore_integers = Some(root.integer_local_scope());
-                    let (entered, arm, bindings) =
-                        root.enter_decided_outcome_match(source).map_err(|error| {
-                            error.with_context(format!("post-execution path {path_index}"))
-                        })?;
-                    *proof = Some(entered);
-                    (arm, bindings)
-                };
+                    *proof = Some(root.with_integer_local_scope(selected.integers));
+                }
+                (selected.written, selected.values)
+            } else {
+                // An unpartitioned match checks the state reached by
+                // its preceding proof tactics.
+                locals.enter(proof, deferred.source_index, enclosing);
+                let root = required_outcome(proof)?
+                    .clone()
+                    .at_source_tactic(deferred.source_index);
+                if !*routes_finish
+                    && let Some((joined, checked)) =
+                        checked_balanced_return_match(&root, source, arms, exclusions.as_deref())?
+                {
+                    surface_tactics.extend(checked.to_proof_tactics());
+                    *proof = Some(joined);
+                    continue;
+                }
+                restore_scope = Some(root.surface_local_scope());
+                restore_integers = Some(root.integer_local_scope());
+                let (entered, arm, bindings) =
+                    root.enter_decided_outcome_match(source).map_err(|error| {
+                        error.with_context(format!("post-execution path {path_index}"))
+                    })?;
+                *proof = Some(entered);
+                (arm, bindings)
+            };
             if let Some(outer_scope) = restore_scope {
                 pending.push(PendingPostExecutionTactic::EndMatchArm {
                     choice: choices.len(),
