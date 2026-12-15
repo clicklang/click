@@ -258,6 +258,7 @@ impl KernelTerm {
 
 impl StoredConditionTerm {
     /// Borrow a machine comparison in its producer's written spelling.
+    #[cfg(test)]
     pub(crate) fn written_comparison_operands(
         &self,
     ) -> Option<(MachineIntegerType, CompareRelation, [&OldMachineTerm; 2])> {

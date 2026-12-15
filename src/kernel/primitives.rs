@@ -1917,6 +1917,7 @@ impl<'a> From<ComparisonSide<'a>> for PredicateSide<'a> {
     }
 }
 
+#[cfg(test)]
 impl<'a> ComparisonSide<'a> {
     /// The side as a term of its comparison's identity `format`: a term as
     /// itself, a value as that format's native constant.

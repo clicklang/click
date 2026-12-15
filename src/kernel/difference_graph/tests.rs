@@ -1705,11 +1705,17 @@ fn low_bits_from_alignment_survive_tagged_word_arithmetic() {
     // Bits above the known ones stay unknown.
     assert_eq!(graph.decide_stored(&equal(&and(&tagged, 15), &u(1))), None);
     let word = variable(5);
-    let stated = super::tests::graph(&[aligned(&p), (equal(&word, &tagged), true)]);
-    assert_eq!(
-        stated.decide_stored(&equal(&and(&word, 1), &u(1))),
-        Some(true)
-    );
+    let bit = equal(&and(&word, 1), &u(1));
+    for link in [equal(&word, &tagged), equal(&tagged, &word)] {
+        let facts = [aligned(&p), (link, true)];
+        let exports = crate::kernel::KernelTermExport::machine_export_count();
+        let stated = super::tests::graph(&facts);
+        assert_eq!(stated.decide_stored(&bit), Some(true));
+        assert_eq!(
+            crate::kernel::KernelTermExport::machine_export_count(),
+            exports
+        );
+    }
     let displaced = |offset| address(pointer(O::raw_add(scaled(0, 4), offset)));
     assert_eq!(
         graph.decide_stored(&equal(&and(&displaced(scaled(2, 16)), 7), &u(0))),
@@ -1964,6 +1970,51 @@ fn cached_context_graph_tracks_shared_order_addition() {
                 assert_eq!(KernelTermExport::machine_export_count(), exports);
             }
         }
+    }
+}
+
+#[test]
+fn read_equalities_keep_their_cells_and_polarity_without_writing_out_operands() {
+    use crate::kernel::{
+        KernelTermExport, LoadKind, MachineIntegerType as T, ProgramPoint, SymbolicMemory,
+        test_terms as t,
+    };
+    let _session = crate::kernel::VerificationSession::enter();
+    let point = ProgramPoint::starting_at(&SymbolicMemory::new());
+    for (format, kind) in [
+        (T::UInt32, LoadKind::Int32),
+        (T::Int64, LoadKind::Bits64),
+        (T::UInt64, LoadKind::Bits64),
+    ] {
+        let at_cell = |id| {
+            let read = t::read_root(format, point.clone(), Address::symbolic(Variable(id)), kind);
+            StoredConditionTerm::written_machine_comparison(
+                format,
+                CompareRelation::Equal,
+                [t::view(&read), t::view(&word(format, 7))],
+            )
+        };
+        let selected = at_cell(993291);
+        let other = at_cell(993292);
+        let parent = ContextDifferenceGraph::default();
+        assert_eq!(parent.graph(Vec::new).decide_stored(&selected), None);
+        let exports = KernelTermExport::machine_export_count();
+        for truth in [false, true] {
+            let mut child = parent.clone();
+            child.assume(&selected, truth);
+            let graph = child.built().unwrap();
+            assert_eq!(graph.decide_stored(&selected), Some(truth), "{format:?}");
+            assert_eq!(graph.decide_stored(&other), None, "{format:?}");
+            assert_eq!(parent.built().unwrap().decide_stored(&selected), None);
+        }
+        assert!(
+            selected
+                .root()
+                .unwrap()
+                .cached_predicate_operands()
+                .is_none()
+        );
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 }
 
