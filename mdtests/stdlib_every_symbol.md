@@ -5,7 +5,7 @@ declaration in the `library/` modules a checked use. The documentation
 inventory separately checks that the source registry and library reference
 remain complete.
 
-The shared UTF-8 operations `utf8::continuation`, `utf8::multibyte`, `utf8::valid_range`, `utf8::valid`, `utf8::ascii`, `utf8::boundary`, `utf8::ascii_valid`, `utf8::empty`, `utf8::endpoints`, `utf8::cover`, `utf8::single`, `utf8::interior`, `utf8::slice`, `utf8::concat` are exercised in
+The shared UTF-8 operations `utf8::continuation`, `utf8::multibyte`, `utf8::valid_range`, `utf8::valid`, `utf8::ascii`, `utf8::boundary`, `utf8::ascii_valid`, `utf8::empty`, `utf8::endpoints`, `utf8::cover`, `utf8::single`, `utf8::interior`, `utf8::ascii_boundaries`, `utf8::slice`, `utf8::concat` are exercised in
 [utf8_ranges.md](utf8_ranges.md).
 
 The C `strcmp` contract is exercised in [strcmp_content.md](strcmp_content.md).
