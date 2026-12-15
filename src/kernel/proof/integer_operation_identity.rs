@@ -5,8 +5,6 @@
 
 use super::arithmetic_special::ArithmeticRuleError as Error;
 use super::integer_interval_bounds::order;
-#[cfg(test)]
-use crate::kernel::binary_node;
 use crate::kernel::machine_integer::{identity::mathematical, range};
 use crate::kernel::{IntegerComparisonOperator, Proposition};
 
@@ -76,9 +74,9 @@ mod tests {
     }
 
     use super::*;
-    use crate::kernel::machine_integer::{Operation, representation};
+    use crate::kernel::{MachineBinaryOp as Operation, test_terms as roots};
 
-    use crate::kernel::{IntegerTerm, MachineIntegerType, OldMachineTerm, Variable};
+    use crate::kernel::{IntegerTerm, KernelTerm, MachineIntegerType, Variable};
     use MachineIntegerType as Ty;
     use num_bigint::BigInt;
 
@@ -95,19 +93,14 @@ mod tests {
         )
     }
 
-    fn operation(
-        ty: Ty,
-        subtract: bool,
-        left: OldMachineTerm,
-        right: OldMachineTerm,
-    ) -> OldMachineTerm {
+    fn operation(ty: Ty, subtract: bool, left: KernelTerm, right: KernelTerm) -> KernelTerm {
         let operation = if subtract {
             Operation::Subtract
         } else {
             Operation::Add
         };
-        representation::operation_word(ty, operation, Box::new(left), Box::new(right))
-            .expect("the format has ring operations")
+        let format = if ty == Ty::UInt32 { Ty::Int32 } else { ty };
+        roots::binary(format, operation, left, right)
     }
     /// Premises bounding the mathematical result by `[lo, hi]`, and the
     /// identity `to_integer(a op b) == to_integer(a) op to_integer(b)`.
@@ -117,10 +110,10 @@ mod tests {
         lo: BigInt,
         hi: BigInt,
     ) -> (Vec<Proposition>, Proposition, IntegerTerm) {
-        let left = OldMachineTerm::var(Variable(171_001));
-        let right = OldMachineTerm::var(Variable(171_002));
-        let observe = |value: &OldMachineTerm| {
-            IntegerTerm::from_machine(ty, crate::kernel::MachineOperandView::Old(&value.clone()))
+        let left = roots::int32_variable(171_001);
+        let right = roots::int32_variable(171_002);
+        let observe = |value: &KernelTerm| {
+            IntegerTerm::from_machine(ty, crate::kernel::MachineOperandView::Shared(&value))
                 .unwrap()
         };
         let value = if subtract {
@@ -130,7 +123,7 @@ mod tests {
         };
         let observed = IntegerTerm::from_machine(
             ty,
-            crate::kernel::MachineOperandView::Old(&operation(
+            crate::kernel::MachineOperandView::Shared(&operation(
                 ty,
                 subtract,
                 left.clone(),
@@ -228,8 +221,8 @@ mod tests {
 
     #[test]
     fn integer_operation_identity_refuses_mismatched_operations_types_and_polarity() {
-        let left = OldMachineTerm::var(Variable(171_001));
-        let right = OldMachineTerm::var(Variable(171_002));
+        let left = roots::int32_variable(171_001);
+        let right = roots::int32_variable(171_002);
         let (premises, goal, value) = inputs(
             Ty::Int32,
             false,
@@ -238,20 +231,14 @@ mod tests {
         );
         // The stated value must be the operation's own: a sum is not a difference.
         let difference = IntegerTerm::subtract(
-            IntegerTerm::from_machine(
-                Ty::Int32,
-                crate::kernel::MachineOperandView::Old(&left.clone()),
-            )
-            .unwrap(),
-            IntegerTerm::from_machine(
-                Ty::Int32,
-                crate::kernel::MachineOperandView::Old(&right.clone()),
-            )
-            .unwrap(),
+            IntegerTerm::from_machine(Ty::Int32, crate::kernel::MachineOperandView::Shared(&left))
+                .unwrap(),
+            IntegerTerm::from_machine(Ty::Int32, crate::kernel::MachineOperandView::Shared(&right))
+                .unwrap(),
         );
         let observed = IntegerTerm::from_machine(
             Ty::Int32,
-            crate::kernel::MachineOperandView::Old(&operation(
+            crate::kernel::MachineOperandView::Shared(&operation(
                 Ty::Int32,
                 false,
                 left.clone(),
@@ -269,7 +256,7 @@ mod tests {
         ] {
             let Some(observed) = IntegerTerm::from_machine(
                 ty,
-                crate::kernel::MachineOperandView::Old(&operation(
+                crate::kernel::MachineOperandView::Shared(&operation(
                     other,
                     false,
                     left.clone(),
@@ -287,7 +274,9 @@ mod tests {
         // A multiplication is not an addition.
         let product = IntegerTerm::from_machine(
             Ty::Int32,
-            crate::kernel::MachineOperandView::Old(&binary_node!(Int32, Multiply, left, right)),
+            crate::kernel::MachineOperandView::Shared(&roots::binary_root!(
+                Int32, Multiply, left, right
+            )),
         )
         .unwrap();
         let forged = equal(product, value);

@@ -485,6 +485,7 @@ impl TermRewrite<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::kernel::test_terms as roots;
 
     fn native(operator: KernelIntegerOperator, children: &[IntegerTerm]) -> IntegerTerm {
         let a = children[0].clone().into();
@@ -513,8 +514,7 @@ mod tests {
             crate::kernel::test_terms::int32_literal_value(7),
         ));
         let observe = |point| {
-            let read = OldMachineTerm::read_named(point, address.clone(), LoadKind::Int32);
-            let operand = KernelTermImport::default().machine(format, &read);
+            let operand = roots::read_root(format, point, address.clone(), LoadKind::Int32);
             let value: SharedIntegerTerm = IntegerTerm::Machine(
                 SharedMachineIntegerTerm::from_shared(format, operand).unwrap(),
             )
@@ -604,8 +604,9 @@ mod tests {
             4,
         );
         let replacements = [
-            OldMachineTerm::var(load),
-            OldMachineTerm::read_named(
+            roots::int32_var(load),
+            roots::read_root(
+                MachineIntegerType::Int32,
                 ProgramPoint::at(&memory),
                 Box::new(address),
                 LoadKind::Int32,
@@ -614,7 +615,7 @@ mod tests {
         .map(|machine| {
             IntegerTerm::from_machine(
                 MachineIntegerType::Int32,
-                crate::kernel::MachineOperandView::Old(&machine),
+                crate::kernel::MachineOperandView::Shared(&machine),
             )
             .unwrap()
         });
@@ -700,7 +701,8 @@ mod tests {
             crate::kernel::test_terms::int32_var_offset(from, 4),
         );
         let memory = intern_memory(SymbolicMemory::new());
-        let read = OldMachineTerm::read_named(
+        let read = roots::read_root(
+            MachineIntegerType::Int32,
             ProgramPoint::at(&memory),
             Box::new(address),
             LoadKind::Int32,
@@ -725,20 +727,19 @@ mod tests {
                 (1u128 << bits) - 1
             };
             cases.extend([
-                (format, OldMachineTerm::var(from)),
-                (format, OldMachineTerm::literal_word(format, 0)),
-                (format, OldMachineTerm::literal_word(format, mask)),
+                (format, roots::machine_variable(format, from)),
+                (format, roots::machine_literal(format, 0)),
+                (format, roots::machine_literal(format, mask)),
             ]);
         }
         // The observation may reject a numeric literal reading and retain its
         // original typed handle. Do not introduce a new signedness policy.
-        cases.push((
-            MachineIntegerType::Int64,
-            OldMachineTerm::uint64_constant(u64::MAX),
-        ));
+        cases.push((MachineIntegerType::Int64, roots::uint64_literal(u64::MAX)));
         cases.push((MachineIntegerType::Int32, read));
         for (format, machine) in cases {
-            let input = IntegerTerm::Machine(SharedMachineIntegerTerm::intern(format, machine));
+            let input = IntegerTerm::Machine(
+                crate::kernel::MachineOperandView::Shared(&machine).retain(format),
+            );
             let root = KernelTermImport::default().integer(&input.clone().into());
             assert!(matches!(
                 root.node(),

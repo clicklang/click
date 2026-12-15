@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::test_terms as roots;
 
 #[test]
 fn common_fold_rewrite_scales_with_shared_children_without_machine_exports() {
@@ -9,10 +10,7 @@ fn common_fold_rewrite_scales_with_shared_children_without_machine_exports() {
             let mut body = if integer {
                 KernelTerm::variable(KernelType::Integer, Variable(70))
             } else {
-                KernelTerm::retained_machine_operand(
-                    format,
-                    MachineOperandView::Old(&OldMachineTerm::var(Variable(70))),
-                )
+                roots::machine_variable(format, Variable(70))
             };
             for _ in 0..size {
                 body = if integer {
@@ -32,10 +30,7 @@ fn common_fold_rewrite_scales_with_shared_children_without_machine_exports() {
             let zero = if integer {
                 KernelTerm::integer_literal(0.into())
             } else {
-                KernelTerm::retained_machine_operand(
-                    format,
-                    MachineOperandView::Old(&OldMachineTerm::constant(0)),
-                )
+                roots::machine_literal(format, 0)
             };
             let fold = KernelFold::new(
                 if integer {
@@ -380,18 +375,18 @@ fn literal_machine_guards_in_integer_folds_keep_retained_arms() {
             MachineIntegerType::Int32,
             CompareRelation::LessThan,
             [
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(u32::MAX)),
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+                crate::kernel::MachineOperandView::Shared(&roots::int32_literal(u32::MAX)),
+                crate::kernel::MachineOperandView::Shared(&roots::int32_literal(0)),
             ],
         ),
         StoredConditionTerm::written_overflow(
             MachineIntegerType::Int32,
             OverflowOperation::Add,
             [
-                &OldMachineTerm::constant(i32::MAX as u32),
-                &OldMachineTerm::constant(1),
+                &roots::int32_literal(i32::MAX as u32),
+                &roots::int32_literal(1),
             ]
-            .map(MachineOperandView::Old),
+            .map(MachineOperandView::Shared),
         ),
     ];
     for depth in [16, 64, 256] {
@@ -444,9 +439,9 @@ fn mixed_integer_call_replay_scales_with_ordered_slots() {
     let mut work = Vec::new();
     for size in [16, 64, 256] {
         let _session = VerificationSession::enter();
-        let source = OldMachineTerm::var(Variable(229));
+        let source = roots::int32_variable(229);
         let mut arguments =
-            vec![PureFunctionArgument::Value(crate::kernel::int32(source.clone())); size];
+            vec![PureFunctionArgument::Value(roots::int32_value(source.clone())); size];
         arguments.push(PureFunctionArgument::Integer(
             IntegerTerm::constant_i64(3).into(),
         ));
