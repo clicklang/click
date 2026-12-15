@@ -17009,17 +17009,6 @@ impl KernelProposition {
         Some((format, relation, operands, *truth))
     }
 
-    pub(in crate::kernel) fn written_machine_equality(&self) -> Option<[&OldMachineTerm; 2]> {
-        let Self::ConditionIs(stored, true) = self else {
-            return None;
-        };
-        let (_, CompareRelation::Equal, _) = stored.producer_view().comparison()? else {
-            return None;
-        };
-        let (_, operands) = stored.written_machine_predicate_operands()?;
-        Some(operands)
-    }
-
     pub(crate) fn written_algebraic_sides(&self) -> Option<(&AlgebraicTerm, &AlgebraicTerm)> {
         match self {
             Self::Equal(Term::Algebraic(a), Term::Algebraic(b)) => {

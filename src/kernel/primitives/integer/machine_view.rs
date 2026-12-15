@@ -1121,17 +1121,20 @@ impl<'a> MachineOperandView<'a> {
     /// The exact written producer of a slice length.
     pub(crate) fn counted_application(self) -> Option<&'a SharedPureApplication> {
         let written = match self {
-            // Neither a read nor a written cast is a count, and neither
-            // exports its word to say so.
             Self::Shared(root) if root.owned_integer_read().is_some() => return None,
             Self::Shared(root) => match root.node() {
                 KernelTermNode::ApplicationCount(count) => return Some(&count.application),
                 node => {
-                    // Neither a read nor a written cast is a count, and
-                    // neither exports its word to say so.
-                    if let Some(WrittenWordSlot::Read(..) | WrittenWordSlot::BoolCast(..)) =
-                        node.written_word_slot()
-                    {
+                    // A count travels in a produced slot. A read, cast, or
+                    // compound cannot be a count, regardless of its children.
+                    if matches!(
+                        node.written_word_slot(),
+                        Some(
+                            WrittenWordSlot::Read(..)
+                                | WrittenWordSlot::BoolCast(..)
+                                | WrittenWordSlot::Compound(_)
+                        )
+                    ) {
                         return None;
                     }
                     root.written_machine_input()
@@ -1515,6 +1518,18 @@ impl<'a> MachineOperandView<'a> {
         }
     }
 
+    /// K6 makes `x == σ(x)` vacuous in either direction. Only compare the
+    /// written child of a generic 32-bit sign cast with the opposite endpoint.
+    pub(in crate::kernel) fn is_sign_cast32_pair(self, other: Self) -> bool {
+        let casts = |cast: Self, operand: Self| {
+            matches!(cast.cast(),
+                Some((MachineCastSpelling::Generic, source, destination, child))
+                    if crate::kernel::is_sign_cast32(source, destination)
+                        && child.same_predicate_operand(operand))
+        };
+        casts(self, other) || casts(other, self)
+    }
+
     pub(crate) fn cast(
         self,
     ) -> Option<(
@@ -1564,7 +1579,11 @@ impl<'a> MachineOperandView<'a> {
                         _ => None,
                     };
                 }
-                Some(WrittenWordSlot::Read(..)) => return None,
+                Some(
+                    WrittenWordSlot::Read(..)
+                    | WrittenWordSlot::BoolCast(..)
+                    | WrittenWordSlot::Compound(_),
+                ) => return None,
                 _ => {}
             }
         }

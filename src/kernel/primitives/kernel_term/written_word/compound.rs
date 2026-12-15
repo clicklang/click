@@ -409,6 +409,52 @@ impl WrittenCompound {
 }
 
 #[cfg(test)]
+impl KernelTerm {
+    /// A single written operation over atom slots, without a native tree.
+    fn written_atom_operation(
+        format: MachineIntegerType,
+        head: WrittenCompoundPart,
+        atoms: impl IntoIterator<Item = KernelTerm>,
+    ) -> Self {
+        let mut parts = vec![head];
+        parts.extend(atoms.into_iter().map(|root| {
+            WrittenCompoundPart::Atom(root.written_operand_leaf().expect("a written atom"))
+        }));
+        Self::from_written_word_slot(
+            format,
+            WrittenWordSlot::Compound(Arc::new(WrittenCompound::from_parts(parts))),
+        )
+    }
+
+    pub(crate) fn fixture_written_cast(
+        from: MachineIntegerType,
+        to: MachineIntegerType,
+        value: KernelTerm,
+    ) -> Self {
+        Self::written_atom_operation(
+            to,
+            WrittenCompoundPart::Cast(MachineCastSpelling::Generic, from, to),
+            [value],
+        )
+    }
+
+    pub(crate) fn fixture_written_choice(
+        format: MachineIntegerType,
+        guard: StoredConditionTerm,
+        arms: [KernelTerm; 2],
+    ) -> Self {
+        Self::written_atom_operation(format, WrittenCompoundPart::Choice(guard), arms)
+    }
+
+    pub(crate) fn written_compound_has_native_output(&self) -> bool {
+        let Some(WrittenWordSlot::Compound(compound)) = self.node().written_word_slot() else {
+            panic!("expected a written compound")
+        };
+        compound.has_native_output()
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::kernel::test_terms::{int32_literal, int32_variable};

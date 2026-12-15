@@ -11935,16 +11935,13 @@ fn generated_load_binding_matches_proposition(
                 && memory.read_version_id().is_none())
                 || expected_point == memory);
     }
-    // An older equation may contain a raw descriptor without a load
-    // identity. Preserve its existing exact compatibility check.
-    let Some([_, OldMachineTerm::MemoryLoad(memory, address, kind)]) =
-        proposition.written_machine_equality()
-    else {
+    let Some(read) = right.comparison_read() else {
         return false;
     };
+    let (memory, address, _) = read.written_read_parts();
     retained_state == &MemoryStateIdentity::of(memory.seen_memory().memory())
-        && address.as_ref() == pointer
-        && load.borrowed_identity() == (address.load(), *kind)
+        && address == pointer
+        && load.borrowed_identity() == read.borrowed_identity()
 }
 
 impl SymbolicExecution {
@@ -14861,6 +14858,75 @@ mod fold_lookup_scaling_tests {
 mod shared_load_atom_comparison_tests {
     use super::*;
     use crate::kernel::{KernelTerm, KernelTermExport, KernelType, MachineBinaryOp};
+
+    #[test]
+    fn load_definitions_check_a_raw_descriptor_without_exporting_the_equation() {
+        use crate::kernel::{KernelMemoryRead, eval, test_terms as t};
+        let _session = crate::kernel::VerificationSession::enter();
+        let memory = SymbolicMemory::new().with_block("raw-load-definition", 8);
+        let point = ProgramPoint::starting_at(&memory).for_exact_read();
+        let cell = SymbolicMemory::global_pointer("raw-load-definition");
+        let input = WrittenMachineRead::named(point, Box::new(cell), LoadKind::Int32);
+        let (variable, read) = eval::name_written_load(&input);
+        let (point, cell, kind) = read.written_read_parts();
+        let binding = GeneratedLoadBinding::Exact {
+            variable,
+            retained_state: MemoryStateIdentity::of(point.seen_memory().memory()),
+            pointer: cell.clone(),
+            load: read.clone(),
+            typed_pointer_value: None,
+            observed_pointer_read: None,
+        };
+        // A signed load compared at its unsigned carrier is a descriptor,
+        // even when the signed read site is registered.
+        let format = MachineIntegerType::UInt32;
+        let name = t::machine_variable(format, variable);
+        let raw = |point: &ProgramPoint, cell: &Address, kind| {
+            KernelMemoryRead::at(point.clone(), cell).scalar_operand(format, kind)
+        };
+        let same = raw(point, cell, kind);
+        assert!(same.owned_integer_read().is_none());
+        let later = ProgramPoint::starting_at(&memory.clone().store(cell.clone(), int32(5u32)))
+            .for_exact_read();
+        let check = |right: KernelTerm, truth: bool, defines: bool, verified: bool| {
+            let root = KernelTerm::boolean_comparison_raw(
+                format,
+                CompareRelation::Equal,
+                [name.clone(), right.clone()],
+            );
+            let field = StoredConditionTerm::from_root(root.clone()).unwrap();
+            let fact = Proposition::condition_is(field, truth);
+            let exports = KernelTermExport::machine_export_count();
+            assert_eq!(eval::is_load_variable_defining_fact(&fact), defines);
+            assert_eq!(
+                eval::is_verified_load_variable_defining_fact(&fact),
+                verified
+            );
+            assert_eq!(
+                generated_load_binding_matches_proposition(&binding, &fact),
+                verified
+            );
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            assert!(!root.has_cached_machine_leaf());
+            assert!(!right.has_cached_machine_leaf());
+        };
+        check(same.clone(), true, true, true);
+        check(same.clone(), false, false, false);
+        check(raw(&later, cell, kind), true, true, false);
+        check(
+            raw(point, &cell.offset_by_bytes(4), kind),
+            true,
+            true,
+            false,
+        );
+        check(raw(point, cell, LoadKind::UInt32), true, true, false);
+        check(
+            t::binary_root!(UInt32, Add, same, t::uint32_literal(1)),
+            true,
+            false,
+            false,
+        );
+    }
 
     #[test]
     fn resource_candidate_bounds_keep_selected_reads_without_exports() {

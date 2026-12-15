@@ -5488,11 +5488,10 @@ mod synthesized_literal_tests {
 
     #[test]
     fn mirrored_machine_candidates_keep_the_written_operands_and_polarity() {
-        use crate::kernel::MachineOperandView;
+        use crate::kernel::test_terms as t;
         let _session = crate::kernel::VerificationSession::enter();
-        let a = OldMachineTerm::var(Variable(71233));
-        let b = OldMachineTerm::var(Variable(71234));
         for format in [MachineIntegerType::UInt16, MachineIntegerType::UInt32] {
+            let [a, b] = [71233, 71234].map(|id| t::machine_variable(format, Variable(id)));
             for (relation, reversed, candidate_format) in [
                 (
                     CompareRelation::GreaterThan,
@@ -5508,7 +5507,7 @@ mod synthesized_literal_tests {
                 let condition = StoredConditionTerm::written_machine_comparison(
                     format,
                     relation,
-                    [&a, &b].map(MachineOperandView::Old),
+                    [&a, &b].map(MachineOperandView::Shared),
                 );
                 let fact = Proposition::condition_is(condition.clone(), false);
                 let candidate = if relation == CompareRelation::Equal {
@@ -5517,10 +5516,14 @@ mod synthesized_literal_tests {
                     mirrored_order_goal(&fact)
                 }
                 .unwrap();
-                assert_eq!(
-                    candidate.written_machine_comparison(),
-                    Some((candidate_format, reversed, [&b, &a], false))
-                );
+                let Some((ty, op, [left, right], false)) = candidate.machine_comparison_operands()
+                else {
+                    panic!("expected a mirrored negative comparison");
+                };
+                assert_eq!((ty, op), (candidate_format, reversed));
+                assert_eq!(left.variable(), Some(&Variable(71234)));
+                assert_eq!(right.variable(), Some(&Variable(71233)));
+                assert!(rewrite_equality_sides(&candidate).is_none());
             }
         }
     }
@@ -5947,9 +5950,11 @@ mod scaling_tests {
 /// The sides of a native machine equality fact a smart `rewrite` can cite:
 /// a 32- or 64-bit equality, or an 8- or 16-bit one, which is the same fact
 /// as the `int32` equality of its widenings (rule K8).
-fn rewrite_equality_sides(equality: &Proposition) -> Option<(&OldMachineTerm, &OldMachineTerm)> {
+fn rewrite_equality_sides(
+    equality: &Proposition,
+) -> Option<(MachineOperandView<'_>, MachineOperandView<'_>)> {
     let (format, CompareRelation::Equal, [left, right], true) =
-        equality.written_machine_comparison()?
+        equality.machine_comparison_operands()?
     else {
         return None;
     };
@@ -5963,7 +5968,7 @@ fn rewrite_equality_sides(equality: &Proposition) -> Option<(&OldMachineTerm, &O
 
 /// A machine literal: a smart `rewrite` reduces operands to literals and
 /// never expands one.
-fn is_rewrite_literal(term: &OldMachineTerm) -> bool {
+fn is_rewrite_literal(term: MachineOperandView<'_>) -> bool {
     term.written_literal_bits().is_some()
 }
 

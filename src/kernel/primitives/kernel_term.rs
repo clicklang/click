@@ -2594,7 +2594,7 @@ impl KernelTerm {
                 arguments.into_iter().map(WrittenWordSlot::from),
             );
         }
-        Self::from_written_word_input(format, WrittenWordInput::Word(value.into()))
+        Self::from_written_word_slot(format, value.into())
     }
 
     pub(in crate::kernel) fn written_mixed_call(
@@ -2604,7 +2604,7 @@ impl KernelTerm {
         declared: DeclaredResultType,
     ) -> Self {
         let slot = WrittenWordSlot::mixed_call(name, arguments, declared);
-        Self::from_written_word_input(format, WrittenWordInput::Word(slot))
+        Self::from_written_word_slot(format, slot)
     }
 
     /// The call result has its own format. Each slot brings its own producer or raw word.
@@ -2620,10 +2620,7 @@ impl KernelTerm {
         format: MachineIntegerType,
         leaf: WrittenOperandLeaf,
     ) -> Self {
-        Self::from_written_word_input(
-            format,
-            WrittenWordInput::Word(WrittenWordSlot::Leaf(leaf, OnceLock::new())),
-        )
+        Self::from_written_word_slot(format, WrittenWordSlot::Leaf(leaf, OnceLock::new()))
     }
 
     /// The formats whose owned reads are interned as typed descriptors, not
@@ -2653,10 +2650,7 @@ impl KernelTerm {
         if let Some(descriptor) = Self::owned_read_descriptor(format, &read) {
             return descriptor;
         }
-        Self::from_written_word_input(
-            format,
-            WrittenWordInput::Word(WrittenWordSlot::Read(read, OnceLock::new())),
-        )
+        Self::from_written_word_slot(format, WrittenWordSlot::Read(read, OnceLock::new()))
     }
 
     /// The typed descriptor of an owned read, when `format` owns its reads
@@ -2678,6 +2672,13 @@ impl KernelTerm {
         &self,
     ) -> Option<ExactWrittenKey<'static>> {
         written_word::exact_atom_from_root(self)
+    }
+
+    pub(in crate::kernel) fn from_written_word_slot(
+        format: MachineIntegerType,
+        slot: WrittenWordSlot,
+    ) -> Self {
+        Self::from_written_word_input(format, WrittenWordInput::Word(slot))
     }
 
     fn from_written_word_input(format: MachineIntegerType, value: WrittenWordInput) -> Self {

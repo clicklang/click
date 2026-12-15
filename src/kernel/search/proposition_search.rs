@@ -746,8 +746,8 @@ impl super::ProofSearch<PureFactContext> {
             proposition.written_integer_comparison().as_ref(),
             Some((crate::kernel::IntegerComparisonOperator::Equal, _, _))
         ) || matches!(
-            proposition.written_machine_comparison().as_ref(),
-            Some((_, crate::kernel::CompareRelation::Equal, _, _))
+            proposition.machine_comparison_kind(),
+            Some((_, crate::kernel::CompareRelation::Equal, _))
         );
         if !exclude_exact_goal
             && is_equality_comparison
@@ -1989,6 +1989,41 @@ mod condition_premise_tests {
     use super::*;
 
     #[test]
+    fn connected_equalities_exclude_only_the_sign_cast_of_the_same_word() {
+        use crate::kernel::{KernelTermExport, MachineIntegerType as T, test_terms as t};
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let x = t::int32_variable(919_461);
+        let y = t::int32_variable(919_462);
+        let cast = t::machine_cast(T::Int32, T::UInt32, x.clone());
+        let goal = Proposition::condition_is(
+            t::root_condition::int32_equal(x.clone(), t::int32_literal(7)),
+            true,
+        );
+        for reverse in [false, true] {
+            let equality = |operand| {
+                let [a, b] = if reverse {
+                    [operand, cast.clone()]
+                } else {
+                    [cast.clone(), operand]
+                };
+                Proposition::condition_is(t::root_condition::uint32_equal(a, b), true)
+            };
+            let redundant = equality(x.clone());
+            let alias = equality(y.clone());
+            let context = PureFactContext::new()
+                .assume_proposition(redundant.clone())
+                .assume_proposition(alias.clone());
+            let exports = KernelTermExport::machine_export_count();
+            assert_eq!(
+                connected_equalities(&context, &goal).unwrap(),
+                [alias.clone()]
+            );
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+        }
+    }
+
+    #[test]
     fn indexed_constant_selection_checks_only_its_cited_premises() {
         let equal = |left, right| {
             Proposition::condition_is(
@@ -2328,14 +2363,14 @@ pub(crate) fn connected_equalities(
             }
             continue;
         }
-        if let Some((format, relation, [left, right], truth)) = fact.written_machine_comparison() {
+        if let Some((format, relation, [left, right], truth)) = fact.machine_comparison_operands() {
             // Narrow equalities rewrite at their own width (K8). A 32-bit sign
             // cast of the same word is reflexive and provides no rewrite (K6).
             if truth
                 && relation == CompareRelation::Equal
                 && match format {
                     MachineIntegerType::Int32 | MachineIntegerType::UInt32 => {
-                        !left.is_sign_cast32_of(right)
+                        !left.is_sign_cast32_pair(right)
                     }
                     MachineIntegerType::Int8
                     | MachineIntegerType::UInt8

@@ -2876,18 +2876,26 @@ fn held_kernel_term_atom(term: &KernelTerm, hash: &mut impl Hasher) -> Option<()
             "application count".hash(hash);
             return Some(());
         }
-        // A written cast hashes the shape its word has, without exporting it.
-        N::WrittenMachine(_)
-            if matches!(
-                term.node().written_word_slot(),
-                Some(WrittenWordSlot::BoolCast(..))
-            ) =>
-        {
-            HeldMachineShape::BoolCast
-        }
         N::WrittenMachine(input) => {
-            held_term_atom(input.value(), hash);
-            return Some(());
+            // The head alone determines the holding bucket. Do not open
+            // children or request the written output to choose it.
+            let head = match term.node().written_word_slot() {
+                Some(WrittenWordSlot::BoolCast(..)) => Some(HeldMachineShape::BoolCast),
+                Some(WrittenWordSlot::Compound(compound)) => match compound.parts().first() {
+                    Some(WrittenCompoundPart::Cast(encoding, ..)) => {
+                        Some(HeldMachineShape::Cast(*encoding))
+                    }
+                    Some(WrittenCompoundPart::Choice(_)) => Some(HeldMachineShape::Conditional),
+                    Some(WrittenCompoundPart::Fold(..)) => Some(HeldMachineShape::Fold),
+                    _ => None,
+                },
+                _ => None,
+            };
+            let Some(shape) = head else {
+                held_term_atom(input.value(), hash);
+                return Some(());
+            };
+            shape
         }
         N::ImportedScalar(input)
             if MachineIntegerType::from_program_type(input.carrier()).is_some() =>
