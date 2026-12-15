@@ -6038,6 +6038,7 @@ pub(super) fn finish_ordered_proof<'a>(
                                 }
                                 if !closed_any {
                                     if is_close
+                                        && main_claim.is_some()
                                         && !crate::surface::proof::implicit_solve_scope::checked_only()
                                         && !failed_known.as_ref().is_some_and(ClickError::verification_stopped)
                                     {

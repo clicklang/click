@@ -1780,41 +1780,6 @@ pub(in crate::surface::proof) enum LinearScriptDecline {
     UnsuccessfulSearch(usize),
 }
 
-/// A branch continuation is checked in each selected arm. Borrow terminal
-/// arms unchanged; copied source is proportional to the explicit branch proof
-/// being checked and serialized, rather than to ambient semantic state.
-/// One `cases` arm as the driver runs it: its assumption, its tactics
-/// followed by the rest of the script, and the source sites of those tactics.
-struct CaseArmScript<'s> {
-    assumption: &'s SyntaxProposition,
-    tactics: std::borrow::Cow<'s, [ProofTactic]>,
-    sites: Vec<ProofStepSite>,
-}
-
-fn script_finish_position(arm: &[ProofTactic]) -> Option<usize> {
-    arm.iter()
-        .position(|tactic| matches!(tactic, ProofTactic::Finish))
-}
-
-fn script_arm_with_continuation<'a>(
-    arm: &'a [ProofTactic],
-    continuation: &[ProofTactic],
-) -> std::borrow::Cow<'a, [ProofTactic]> {
-    if let Some(finish) = script_finish_position(arm) {
-        std::borrow::Cow::Owned(
-            arm[..finish]
-                .iter()
-                .chain(&arm[finish + 1..])
-                .cloned()
-                .collect(),
-        )
-    } else if continuation.is_empty() {
-        std::borrow::Cow::Borrowed(arm)
-    } else {
-        std::borrow::Cow::Owned(arm.iter().chain(continuation).cloned().collect())
-    }
-}
-
 impl<'a> Proof<'a> {
     fn signed_surface_term(
         &self,

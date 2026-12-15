@@ -493,9 +493,7 @@ fn pure_match_and_payload_freshening_ignore_unrelated_facts() {
         );
         let (((), work), map_work) = crate::persistent::measure_persistent_work(|| {
             crate::instrumentation::measure_deterministic_work(|| {
-                let refined = root
-                    .refine_proposition_algebraic_match(&value, &[0])
-                    .unwrap();
+                let (refined, _) = root.split_proposition_match(&value, &[0], None).unwrap();
                 let field = refined.apply_intro(|_, _, _| ()).ok().unwrap();
                 let case = field.apply_intro(|_, _, _| ()).ok().unwrap();
                 assert_eq!(case.state.added_facts.len(), 1);
@@ -536,7 +534,7 @@ fn pure_match_constructor_obligation_work_is_linear_in_the_family() {
             ),
         );
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
-            root.refine_proposition_algebraic_match(&value, &(0..size).collect::<Vec<_>>())
+            root.split_proposition_match(&value, &(0..size).collect::<Vec<_>>(), None)
                 .unwrap()
         });
         costs.push(work);

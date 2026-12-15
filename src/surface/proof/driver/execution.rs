@@ -373,12 +373,6 @@ fn preservation_fact_join_prefix(mut body: &InternalProofNode) -> bool {
     }
 }
 
-fn return_fact_interface_arm(body: &InternalProofNode, explicit: bool) -> Option<Vec<ProofTactic>> {
-    let mut body = return_proposition_script(body, explicit)?;
-    body.push(ProofTactic::CloseByFact);
-    Some(body)
-}
-
 fn return_fact_join(split: ProofTactic, assertions: &[ProofAssertion]) -> PostExecutionTactic {
     PostExecutionTactic::ReturnJoin {
         have: ProofHave {
@@ -400,8 +394,8 @@ fn return_if_fact_join(
     let split = ProofTactic::If(ProofIf {
         condition: condition.clone(),
         ensuring: None,
-        then_tactics: return_fact_interface_arm(then_branch, ensuring.is_some())?,
-        else_tactics: return_fact_interface_arm(else_branch, ensuring.is_some())?,
+        then_tactics: return_proposition_script(then_branch, ensuring.is_some())?,
+        else_tactics: return_proposition_script(else_branch, ensuring.is_some())?,
     });
     Some(return_fact_join(split, assertions))
 }
@@ -424,7 +418,7 @@ fn return_cases_fact_arm(body: &InternalProofNode, explicit: bool) -> Option<Vec
             return_cases_fact_arm(else_branch, explicit)?,
         ))]);
     }
-    return_fact_interface_arm(body, explicit)
+    return_proposition_script(body, explicit)
 }
 
 fn cases_ensuring_after_exit_error() -> ClickError {
@@ -458,7 +452,7 @@ fn return_match_fact_join(
     let mut split = source.clone();
     split.ensuring = None;
     for (arm, body) in split.arms.iter_mut().zip(arms) {
-        arm.tactics = return_fact_interface_arm(body, source.ensuring.is_some())?;
+        arm.tactics = return_proposition_script(body, source.ensuring.is_some())?;
     }
     Some(return_fact_join(
         ProofTactic::Match(Arc::new(split)),

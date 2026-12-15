@@ -1,6 +1,5 @@
-# A tactic other than a closer after a closed goal names what closed it
+# A tactic after a closed goal names what closed it
 
-Only a closer may follow a tactic that has discharged a `have` goal.
 Here `close()` proves the refreshed goal after unfolding, and the next
 `rewrite` reports which tactic closed it.
 

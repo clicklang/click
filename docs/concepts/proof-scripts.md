@@ -248,12 +248,15 @@ match c.model {
 }
 ```
 
-Where the arms end depends on what is written after the `match`. With
-nothing after it, each arm runs to the end of its region, function exit or
-the loop's back edge, on its own path. With tactics after it, those tactics
-are checked once: the live arms rejoin where they end, on their own when they
-end in one state and through `ensuring { ... }` when they do not, and arms
-that cannot rejoin are refused instead of each running the rest. See
+In a proposition proof, `match`, `if` and `cases` check the continuation once.
+Arms that prove the goal leave the join. The remaining arms contribute the
+facts they share. With `ensuring`, each continuing arm must also establish the
+listed facts. An arm can use `finish()` to prove the enclosing goal instead.
+The same rules apply inside a `have` before and after a function returns
+(`mdtests/proposition_joins_before_return.md`).
+
+In an execution proof, continuing arms must reach the same program point.
+See
 [Opening a binder's model inside the body](loops-and-invariants.md#opening-a-binders-model-inside-the-body).
 
 The constructor equation is an entry assumption of the whole function only when
