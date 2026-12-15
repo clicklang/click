@@ -8239,54 +8239,6 @@ pub(in crate::kernel) fn symbolic_load_value(
         ProgramType::UInt64 => Some(site.symbolic_uint64_load(pointer)),
         ProgramType::Float32 => Some(site.symbolic_float32_load(pointer)),
         ProgramType::Float64 => Some(site.symbolic_float64_load(pointer)),
-        ProgramType::Int8Pointer | ProgramType::Int8PointerPointer => {
-            Some(site.symbolic_pointer_load(pointer, value_type))
-        }
-        ProgramType::VoidPointerPointer
-        | ProgramType::ParameterPointer(_)
-        | ProgramType::Int16Pointer
-        | ProgramType::UInt16Pointer
-        | ProgramType::Int32Pointer
-        | ProgramType::UInt8Pointer
-        | ProgramType::UInt32Pointer
-        | ProgramType::Int128Pointer
-        | ProgramType::Int64Pointer
-        | ProgramType::UInt128Pointer
-        | ProgramType::UInt64Pointer
-        | ProgramType::Int16PointerPointer
-        | ProgramType::UInt16PointerPointer
-        | ProgramType::Int32PointerPointer
-        | ProgramType::UInt8PointerPointer
-        | ProgramType::UInt32PointerPointer
-        | ProgramType::Int128PointerPointer
-        | ProgramType::Int64PointerPointer
-        | ProgramType::UInt128PointerPointer
-        | ProgramType::UInt64PointerPointer => {
-            Some(site.symbolic_pointer_load(pointer, value_type))
-        }
-        ProgramType::Float32Pointer
-        | ProgramType::Float64Pointer
-        | ProgramType::Float32PointerPointer
-        | ProgramType::Float64PointerPointer => {
-            Some(site.symbolic_pointer_load(pointer, value_type))
-        }
-        ProgramType::FunctionPointer(_) => Some(site.symbolic_pointer_load(pointer, value_type)),
-        // Click's untyped pointer reads a pointer-width cell as any pointer
-        // load does; only its type states no pointee.
-        ProgramType::Pointer => Some(site.symbolic_pointer_load(pointer, value_type)),
-        ProgramType::Int8Array(_) => None,
-        ProgramType::Int32Array(_)
-        | ProgramType::UInt8Array(_)
-        | ProgramType::Int16Array(_)
-        | ProgramType::UInt16Array(_)
-        | ProgramType::UInt32Array(_)
-        | ProgramType::Int128Array(_)
-        | ProgramType::Int64Array(_)
-        | ProgramType::UInt128Array(_)
-        | ProgramType::UInt64Array(_)
-        | ProgramType::Float32Array(_)
-        | ProgramType::Float64Array(_) => None,
-        ProgramType::PointerArray(_, _) => None,
         // A slice cell's read names its data pointer and its count, each its
         // own read of the one load (`design/rust-slice-values.md`, step
         // 2b-ii-b).
@@ -8295,6 +8247,10 @@ pub(in crate::kernel) fn symbolic_load_value(
             pointer,
             value_type,
         ))),
+        // Pointer arrays have a pointee but cannot be read as a single pointer.
+        ty if ty.array_elements().is_some() => None,
+        ty if ty.is_pointer() => Some(site.symbolic_pointer_load(pointer, ty)),
+        _ => unreachable!("remaining symbolic loads are pointers or arrays"),
     }
 }
 
