@@ -7196,15 +7196,14 @@ fn contains_aggregate_where(
     }
 }
 
-fn is_builtin_type_start(name: &str) -> bool {
+/// Type starts recognized by both the C and Click parsers.
+pub(crate) fn shared_type_keyword(name: &str) -> bool {
     matches!(
         name,
         "void"
             | "_Bool"
             | "bool"
             | "struct"
-            | "union"
-            | "enum"
             | "int8"
             | "int16"
             | "int32"
@@ -7225,7 +7224,6 @@ fn is_builtin_type_start(name: &str) -> bool {
             | "size_t"
             | "uintptr_t"
             | "ssize_t"
-            | "ptrdiff_t"
             | "int8_t"
             | "int16_t"
             | "int64_t"
@@ -7234,9 +7232,15 @@ fn is_builtin_type_start(name: &str) -> bool {
             | "float"
             | "double"
             | "volatile"
-            | "typeof"
-            | "__typeof__"
     )
+}
+
+fn is_builtin_type_start(name: &str) -> bool {
+    shared_type_keyword(name)
+        || matches!(
+            name,
+            "union" | "enum" | "ptrdiff_t" | "typeof" | "__typeof__"
+        )
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

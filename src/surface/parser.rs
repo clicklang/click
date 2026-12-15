@@ -1629,46 +1629,8 @@ pub(super) const SLICE_MODULE: &str = "library/rust/slice.click";
 pub(super) const STR_MODULE: &str = "library/rust/str.click";
 
 pub(super) fn is_c_type_keyword(name: &str) -> bool {
-    matches!(
-        name,
-        "void"
-            | "_Bool"
-            | "bool"
-            | "Bool"
-            | "Pointer"
-            | "struct"
-            | "int32"
-            | "int"
-            | "int32_t"
-            | "int8"
-            | "int16"
-            | "int64"
-            | "int128"
-            | "uint128"
-            | "uint8"
-            | "uint8_t"
-            | "uint32"
-            | "uint32_t"
-            | "uint16"
-            | "uint64"
-            | "unsigned"
-            | "signed"
-            | "char"
-            | "short"
-            | "long"
-            | "size_t"
-            | "uintptr_t"
-            | "ssize_t"
-            | "int8_t"
-            | "int16_t"
-            | "int64_t"
-            | "uint16_t"
-            | "uint64_t"
-            | "float"
-            | "double"
-            | "const"
-            | "volatile"
-    )
+    syntax::shared_type_keyword(name)
+        || matches!(name, "Bool" | "Pointer" | "int128" | "uint128" | "const")
 }
 
 pub(in crate::surface) fn algebraic_field_c_type_supported(interface_type: InterfaceType) -> bool {
