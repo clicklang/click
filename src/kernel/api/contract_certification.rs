@@ -502,7 +502,7 @@ pub fn execution_state_justifies_loadability_obligation(
                     None => crate::kernel::resource_context_has_symbolic_range_read(
                         state.resources(),
                         base,
-                        bytes.operand_view(),
+                        bytes.operand_root(),
                         assumptions,
                     ),
                 }
@@ -3445,7 +3445,7 @@ pub(super) fn resources_certify_loadability(
             || crate::kernel::resource_context_has_symbolic_range_read(
                 resources,
                 base,
-                bytes.operand_view(),
+                bytes.operand_root(),
                 assumptions,
             ))
 }

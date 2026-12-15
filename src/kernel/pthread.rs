@@ -648,8 +648,10 @@ fn create_paths(
                                     &current,
                                     budget,
                                 )?;
-                                let status =
-                                    OldMachineTerm::var(budget.allocate_kernel_variable()?);
+                                let status = crate::kernel::StoredMachineTerm::variable(
+                                    crate::kernel::MachineIntegerType::Int32,
+                                    budget.allocate_kernel_variable()?,
+                                );
                                 let result = int32(status.clone());
                                 call_result = Some(result.clone());
                                 let Some(call) = result_call else {
@@ -677,10 +679,7 @@ fn create_paths(
                                     )?;
                                     neutral.pending_thread_create =
                                         Some(super::threads::PendingThreadCreate::new(
-                                            crate::kernel::StoredMachineTerm::from_written_word(
-                                                crate::kernel::MachineIntegerType::Int32,
-                                                status,
-                                            ),
+                                            status,
                                             output_slot.clone(),
                                             handle,
                                             &success,

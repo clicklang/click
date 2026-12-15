@@ -210,7 +210,8 @@ impl<'a> RangeBound<'a> {
     pub(in crate::kernel) fn stored(self) -> StoredMachineTerm {
         match self {
             Self::Stored(bound) => bound.clone(),
-            Self::View(view) => stored_operand(view).expect("machine range bound"),
+            Self::View(view) => StoredMachineTerm::from_operand(MachineIntegerType::Int32, view)
+                .expect("machine range bound"),
         }
     }
 
@@ -257,21 +258,9 @@ fn element_count_operand(bytes: MachineOperandView<'_>, width: u32) -> Option<St
             .is_multiple_of(width)
             .then(|| (literal / width).into());
     };
-    stored_operand(count)
+    StoredMachineTerm::from_operand(MachineIntegerType::Int32, count)
 }
 
-/// Own the operand a view reads, as its producer retained it.
-fn stored_operand(view: MachineOperandView<'_>) -> Option<StoredMachineTerm> {
-    match view {
-        MachineOperandView::Shared(root) => StoredMachineTerm::from_root(root.clone()),
-        MachineOperandView::Old(word) => Some(crate::kernel::StoredMachineTerm::from_written_word(
-            crate::kernel::MachineIntegerType::Int32,
-            word.clone(),
-        )),
-    }
-}
-
-/// The provisional read range supplied by an entry loadability premise.
 pub(crate) fn entry_loadability_read_range(
     base: &Address,
     bytes: &StoredMachineTerm,

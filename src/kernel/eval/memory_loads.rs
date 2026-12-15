@@ -4737,25 +4737,20 @@ fn read_over_write_replacement(
     operand: MachineOperandView<'_>,
     kind: LoadKind,
 ) -> Option<StoredMachineTerm> {
-    match operand {
-        MachineOperandView::Shared(root) => Some(
-            StoredMachineTerm::from_root(root.clone())
-                .expect("a selected stored operand is a machine word"),
-        ),
-        // TODO(M5-delete): program_value_bitvector_input still exports a
-        // stored float. Keep the word at the read's own width.
-        MachineOperandView::Old(word) => {
-            let format = match kind.byte_width() {
-                1 => MachineIntegerType::UInt8,
-                2 => MachineIntegerType::UInt16,
-                4 => MachineIntegerType::UInt32,
-                8 => MachineIntegerType::UInt64,
-                16 => MachineIntegerType::UInt128,
-                _ => return None,
-            };
-            Some(StoredMachineTerm::from_written_word(format, word.clone()))
-        }
-    }
+    // Untyped bit patterns use the unsigned carrier of the load. An
+    // already typed replacement keeps its own signedness and producer.
+    let format = match kind.byte_width() {
+        1 => MachineIntegerType::UInt8,
+        2 => MachineIntegerType::UInt16,
+        4 => MachineIntegerType::UInt32,
+        8 => MachineIntegerType::UInt64,
+        16 => MachineIntegerType::UInt128,
+        _ => return None,
+    };
+    Some(
+        StoredMachineTerm::from_operand(format, operand)
+            .expect("a selected stored operand is a machine word"),
+    )
 }
 
 fn with_selected_read_over_write<T>(

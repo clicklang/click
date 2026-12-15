@@ -2733,7 +2733,6 @@ fn substituted_range_span(
 ) -> Option<StoredMachineTerm> {
     use MachineBinaryOp::{Multiply, Subtract};
     use MachineIntegerType::Int32;
-    use MachineOperandView::{Old, Shared};
 
     let (count, width) = match bytes.binary()? {
         (Int32, Multiply, [count, width]) => {
@@ -2747,17 +2746,10 @@ fn substituted_range_span(
         return None;
     };
     let endpoints = endpoints.map(|endpoint| {
-        let word = match endpoint {
-            // TODO(M5-delete): a rootless byte count's endpoints (S).
-            Old(term) => StoredMachineTerm::from_written_word(Int32, term.clone()),
-            Shared(root) => {
-                StoredMachineTerm::from_value(root.clone().into()).expect("range endpoint")
-            }
-        };
-        let word = crate::kernel::reasoning::substitute_bitvector_variable_in_word(&word, from, to);
-        word.root().cloned().unwrap_or_else(|| {
-            KernelTermImport::for_exact_field_inputs().machine(Int32, word.old_form())
-        })
+        let word = StoredMachineTerm::from_operand(Int32, endpoint).expect("range endpoint");
+        reasoning::substitute_bitvector_variable_in_word(&word, from, to)
+            .operand_root()
+            .clone()
     });
     let count = KernelTerm::machine_binary_shared(Int32, Subtract, endpoints);
     let span = match width {
@@ -2766,15 +2758,12 @@ fn substituted_range_span(
             Multiply,
             [
                 count,
-                match width {
-                    Shared(root) => root.with_machine_observation_type(Int32),
-                    Old(word) => KernelTermImport::for_exact_field_inputs().machine(Int32, word),
-                },
+                KernelTerm::written_machine_operand_view(Int32, width),
             ],
         ),
         None => count,
     };
-    StoredMachineTerm::from_value(span.into())
+    StoredMachineTerm::from_root(span)
 }
 
 #[test]
