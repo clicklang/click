@@ -840,9 +840,7 @@ fn symbolic_memory_block_sizes_are_free_and_substitutable() {
         retains_written_cells: false,
         blocks: std::sync::Arc::new(MemoryBlocks::from_iter([(
             block.clone(),
-            MemoryBlock::with_symbolic_size(AllocationSize::int32(old_word(&int32_var(
-                size_variable,
-            )))),
+            MemoryBlock::with_symbolic_size(int32_allocation_size(int32_var(size_variable))),
         )])),
         cells: std::sync::Arc::default(),
         union_cells: std::sync::Arc::default(),
@@ -860,8 +858,8 @@ fn symbolic_memory_block_sizes_are_free_and_substitutable() {
         &int32_literal(24),
     );
     assert_eq!(
-        substituted.blocks.get(&block).map(MemoryBlock::size),
-        Some(&old_word(&int32_literal(24))),
+        substituted.block_allocation_size(&block),
+        Some(&int32_allocation_size(int32_literal(24))),
     );
 }
 

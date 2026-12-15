@@ -10516,10 +10516,7 @@ impl AllocationSize {
     }
 
     /// The byte count as its written word.
-    // TODO(M5-delete): the `bytes` fields of `MemoryDerivation::HeapAllocated`
-    // and `HeapAllocationPending`, `MemoryBlock::size` / `block_size` (about
-    // 20 callers across eval, functions, api and borrows) and the diagnostics
-    // legend still take the written word.
+    // TODO(M5-delete): heap allocation derivations and the diagnostic legend still use written counts.
     pub fn bytes(&self) -> &OldMachineTerm {
         self.bytes.old_form()
     }
@@ -10686,6 +10683,17 @@ impl AllocationSize {
     }
 
     /// The block's complete byte range, `base[0..bytes]`.
+    /// Automatic storage uses Int32 byte indices even for a symbolic
+    /// layout query. Match the range installed when the local was declared.
+    pub(in crate::kernel) fn local_storage_range(&self, base: Address) -> MemoryRange {
+        MemoryRange::new_with_element_width(
+            base,
+            MachineOperandView::Shared(&KernelTerm::int32_literal(0)),
+            self.byte_operand(),
+            1,
+        )
+    }
+
     pub(crate) fn byte_range(&self, base: Address) -> MemoryRange {
         self.range_with_stored_count(base, self.bytes.clone(), 1)
     }

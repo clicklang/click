@@ -3756,7 +3756,7 @@ fn pointer_offset_by_elements_paths(
         // with no range that resolves the result owes nothing here; the
         // access through the pointer is what is refused then. Displacing by
         // zero is left alone, as for null.
-        if displaces && state.memory().block_size(&checked.base).is_none() {
+        if displaces && !state.memory().has_block(&checked.base) {
             match membership {
                 HeldRangeMembership::Inside => {
                     unreachable!("a contained pointer owes no formation guard")

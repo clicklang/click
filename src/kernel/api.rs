@@ -74,7 +74,7 @@ pub(crate) fn memory_access_element_bound(
     pointer: &Address,
     byte_width: u32,
 ) -> Option<MemoryAccessElementBound> {
-    let size = memory.block_size(&pointer.base)?;
+    let size = memory.block_allocation_size(&pointer.base)?;
     let mut pending = vec![&pointer.offset];
     let mut widest: Option<(SharedMachineIntegerTerm, u32)> = None;
     while let Some(term) = pending.pop() {
@@ -103,7 +103,7 @@ pub(crate) fn memory_access_element_bound(
     Some(MemoryAccessElementBound {
         index,
         count: crate::kernel::reasoning::element_count_from_byte_operand(
-            MachineOperandView::Old(size),
+            size.byte_operand(),
             stride,
         )?,
         stride,

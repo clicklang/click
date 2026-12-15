@@ -43,17 +43,14 @@ fn store_byte(
 ) -> SymbolicMemory {
     let state = ExecutionState::new().with_memory(memory.clone());
     let state = if memory.requires_explicit_scalar_ownership(&word(0)) {
-        state.with_resource_context(ResourceContext::new().unchecked_with_fact(
-            ResourceFact::own_memory(int32_width_range(
-                word(0),
-                int32_literal(0),
-                old_root(
-                    MachineIntegerType::Int32,
-                    memory.block_size(&word(0).base).unwrap(),
-                ),
-                1,
+        state.with_resource_context(
+            ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(
+                memory
+                    .block_allocation_size(&word(0).base)
+                    .unwrap()
+                    .local_storage_range(word(0)),
             )),
-        ))
+        )
     } else {
         state
     };

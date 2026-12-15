@@ -1921,7 +1921,12 @@ fn written_pointer_index_domain(
     let recorded_extent = if let Some(bounds) = subobject {
         Some(MachineOperandView::Shared(bounds.width()).word32_constant()?)
     } else if address.base.is_local_block() || address.base.is_static_storage_block() {
-        Some(state.memory().block_size(&address.base)?.as_const()?)
+        Some(
+            state
+                .memory()
+                .block_allocation_size(&address.base)?
+                .constant_bytes()?,
+        )
     } else {
         None
     };

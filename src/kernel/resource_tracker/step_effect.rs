@@ -407,8 +407,8 @@ fn cell_effect(
                 && let Some(bytes) = bytes
                 && let Some(size) = step
                     .base()
-                    .block_size(block)
-                    .and_then(|size| size.as_const())
+                    .block_allocation_size(block)
+                    .and_then(|size| size.constant_bytes())
                 && let Some(MemoryDagHopJustification::StoreSeparatedRanges {
                     authority,
                     left,

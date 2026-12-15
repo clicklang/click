@@ -1663,8 +1663,8 @@ pub(super) fn evaluate_native_expression_paths(
                         pointer.address().offset.as_const(),
                         state
                             .memory()
-                            .block_size(&pointer.address().base)
-                            .and_then(|size| size.as_const()),
+                            .block_allocation_size(&pointer.address().base)
+                            .and_then(|size| size.constant_bytes()),
                     ) {
                         (Some(offset), Some(size)) => {
                             offset < 0

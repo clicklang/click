@@ -26,7 +26,7 @@ use super::primitives::{
     memory_range_is_proven_empty,
 };
 use super::{
-    ExecutionState, MemoryRange, OldMachineTerm, Proposition, PureFactContext, Resource,
+    AllocationSize, ExecutionState, MemoryRange, Proposition, PureFactContext, Resource,
     ResourceContext, ResourceDescription, ResourceFact, ResourceOccurrenceId, ResourceStateSource,
     ResourceTransferRole,
 };
@@ -757,8 +757,8 @@ fn without_unindexed_memory(
 /// barrier may skip without looking at a single borrow.
 ///
 /// A backwards range is how a range says it is empty, and both endpoints are
-/// read as the signed `int32` values they are. Read through
-/// `OldMachineTerm::as_const`, a start of `-1` arrives as `4294967295` and
+/// read as the signed `int32` values they are. When read as raw bits,
+/// a start of `-1` arrives as `4294967295` and
 /// every range beginning below its base — `r[-1..3]` under a callee's
 /// `mutable r[s..e]` called at `-1, 3` — claimed to be empty and took the
 /// barrier's exit: no interval lookup, no symbolic comparison, no refusal,
@@ -1993,18 +1993,13 @@ impl LocalViewBacking {
         let range = viewed.memory_range()?;
         if !viewed.is_view()
             || !range.base().base.is_local_block()
-            || !memory.has_block(&range.base().base)
             || memory.is_ended_local_address(range.base())
         {
             return None;
         }
-        let bytes = memory.block_size(&range.base().base)?.clone();
-        let entire = MemoryRange::new_with_element_width(
-            range.base().with_offset(super::AddressOffset::constant(0)),
-            crate::kernel::MachineOperandView::Old(&0.into()),
-            crate::kernel::MachineOperandView::Old(&bytes),
-            1,
-        );
+        let entire = memory
+            .block_allocation_size(&range.base().base)?
+            .local_storage_range(range.base().with_offset(super::AddressOffset::constant(0)));
         if !memory_range_is_proven_empty(range, assumptions)
             && ((range.typed_carrier
                 && !assumptions.access_provenance_matches_range(
@@ -6599,7 +6594,7 @@ impl BorrowLedger {
     pub(super) fn automatic_storage_retirement_refusal(
         &self,
         block: &AddressBase,
-        size: &OldMachineTerm,
+        size: &AllocationSize,
     ) -> Option<BorrowRefusalDiagnostic> {
         #[cfg(test)]
         let _fast =
@@ -6608,12 +6603,10 @@ impl BorrowLedger {
         let data = &self.storage.data;
         let (borrow, protected) = data.automatic_storage_borrows.get(block)?.iter().next()?;
         let record = data.borrows.get(borrow).expect("indexed live borrow");
-        let attempted = MemoryRange::new_with_element_width(
-            Address::new(block.clone(), super::AddressOffset::constant(0)),
-            crate::kernel::MachineOperandView::Old(&0u32.into()),
-            crate::kernel::MachineOperandView::Old(size),
-            1,
-        );
+        let attempted = size.local_storage_range(Address::new(
+            block.clone(),
+            super::AddressOffset::constant(0),
+        ));
         Some(BorrowRefusal::ActiveDependency.diagnostic_with_subject(
             BorrowRefusalOperation::MemoryAccess,
             BorrowRefusalSubject::for_memory_conflict(
