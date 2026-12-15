@@ -3558,9 +3558,7 @@ pub(in crate::surface::proof) fn preservation_smart_step<'a>(
 pub(in crate::surface::proof) enum MaintenanceRoute<'a> {
     #[default]
     Iteration,
-    Arm {
-        interface: bool,
-    },
+    Arm,
     Branch(ExecutionSplit<'a>),
     Scope,
     Rejoin(Option<(usize, &'static str)>),
@@ -3727,11 +3725,10 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a>(
                     return Ok(proof);
                 }
                 if matches!(route, MaintenanceRoute::Branch(_) | MaintenanceRoute::Scope)
-                    || (matches!(route, MaintenanceRoute::Arm { .. })
+                    || (matches!(route, MaintenanceRoute::Arm)
                         && (!proof.is_at_region_boundary()
-                            || (matches!(route, MaintenanceRoute::Arm { interface: true })
-                                && proof.execution_view()?.frontier.loop_control
-                                    == LoopControlExit::BodyEnd)))
+                            || proof.execution_view()?.frontier.loop_control
+                                == LoopControlExit::BodyEnd))
                 {
                     *route = MaintenanceRoute::Rejoin(last_tactic);
                     return Ok(proof);
@@ -3785,7 +3782,7 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a>(
                             proof = proof
                                 .at_source_tactic(indexed.source_index)
                                 .finish_source_branch_arm(record)?;
-                        } else if !matches!(route, MaintenanceRoute::Arm { .. }) {
+                        } else if !matches!(route, MaintenanceRoute::Arm) {
                             return Err(proof
                                 .at_source_tactic(indexed.source_index)
                                 .step_error("`finish()` requires a split arm")
@@ -4097,9 +4094,7 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a>(
                     if let Some(record) = &record {
                         fork = fork.focus_execution_if_arm(record, side == 0)?;
                     }
-                    let mut arm = MaintenanceRoute::Arm {
-                        interface: ensuring.is_some(),
-                    };
+                    let mut arm = MaintenanceRoute::Arm;
                     fork = advance_preservation_region(
                         fork,
                         body,
@@ -4686,9 +4681,7 @@ fn advance_preservation_match_group<'a>(
     if let &[case] = live {
         let proof = proof.enter_execution_match_arm(plan, case)?;
         let marker = proof.checkpoint();
-        let mut route = MaintenanceRoute::Arm {
-            interface: ensuring.is_some(),
-        };
+        let mut route = MaintenanceRoute::Arm;
         let proof = advance_preservation_region(
             proof,
             &arms[case],

@@ -856,8 +856,10 @@ Inside `maintain`, a split checks each live arm once. A `finish()` in an
 arm gives that arm the rest of the iteration to prove. If every path
 through a nested split finishes, the enclosing arm has no continuation
 and owes no join assertions. Other arms still rejoin at their shared
-program point. The tactics after the split run once, with the facts
-common to those arms. See `mdtests/maintenance_nested_finish.md`.
+program point, including the end of the loop body. The tactics after the
+split run once, with the facts common to those arms. Adding `ensuring {}`
+leaves that behavior unchanged. See `mdtests/maintenance_nested_finish.md`
+and `mdtests/maintenance_join_at_body_end.md`.
 
 An optional `otherwise { ... }` block runs a fixed-state proof at the loop's
 false-guard exit, with the loop invariants available there. Use tactics such
