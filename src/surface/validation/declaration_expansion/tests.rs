@@ -378,7 +378,9 @@ int32 set_error(int32* cell) {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.9s in the parallel gate"]
 fn standard_library_cache_preserves_all_declarations() {
-    let fresh = load_standard_library(CLICK_LIBRARY_MODULES).unwrap();
+    // Build the selection independently from the same parsed modules.
+    // A second parse introduces fresh binder identities even for equal text.
+    let (fresh, _) = build_library_selection(library_modules().unwrap(), u64::MAX).unwrap();
     assert_eq!(standard_library().unwrap(), &fresh);
     // Accessors return independently owned categories, never a mutable view
     // of the process-wide syntax or a clone of unrelated categories.

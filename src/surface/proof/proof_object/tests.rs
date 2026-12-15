@@ -3606,11 +3606,10 @@ fn fixed_state_witness_refines_existential_transactionally_with_constant_local_w
         written_name: None,
         body: Box::new(expected_surface),
     };
-    let instantiated_surface = SyntaxProposition::Comparison {
-        left: witness.value().clone(),
-        operator: ComparisonOperator::Equal,
-        right: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32_value(7))),
-    };
+    // Instantiating the reflexive equality simplifies its goal to true.
+    let instantiated_surface = SyntaxProposition::Value(SyntaxTerm::ProgramExpression(
+        ProgramExpression::value(ProgramValue::bool_constant(true)),
+    ));
 
     let mut work_samples = Vec::new();
     for size in [16_u32, 64, 256, 1024, 4096] {
@@ -8866,49 +8865,24 @@ fn symbolic_arithmetic_definedness_retains_two_indexed_theorem_premises() {
         };
         slope * logarithmic_height + if pure { pure_constant } else { fixed_constant }
     };
-    // Add replays as one bare theorem application. Subtract proves the two
-    // int32 bounds of the difference as an explicit chain, then closes the
-    // definedness goal by its fact.
-    let expected_certificate = |steps: &[ProofStep], theorem_name: &str, label: &str| match label {
-        "symbolic-add" => matches!(
-            steps,
-            [ProofStep::ApplyTheorem(application), ProofStep::CloseByFact]
-                if application.name == theorem_name
-        ),
-        "symbolic-subtract" => match steps {
-            [
-                ProofStep::Have {
-                    proposition, proof, ..
-                },
-                ProofStep::CloseByFact,
-            ] if *proposition == surface_subtract_goal => {
-                matches!(
-                    proof.steps(),
-                    [
-                        ProofStep::Have { .. },
-                        ProofStep::Have {
-                            proposition: SyntaxProposition::Comparison {
-                                operator: ComparisonOperator::LessEqual,
-                                right: SyntaxTerm::Subtract(..),
-                                ..
-                            },
-                            ..
-                        },
-                        ProofStep::Have {
-                            proposition: SyntaxProposition::Comparison {
-                                left: SyntaxTerm::Subtract(..),
-                                operator: ComparisonOperator::LessEqual,
-                                ..
-                            },
-                            ..
-                        },
-                        ProofStep::CloseByFact,
-                    ]
-                )
-            }
-            _ => false,
-        },
-        _ => unreachable!("unknown symbolic arithmetic case {label}"),
+    // Subtraction records the definedness fact before using it. Both
+    // certificates discharge it with the named two-premise theorem.
+    let expected_certificate = |steps: &[ProofStep], theorem_name: &str, label: &str| {
+        let body = match (label, steps) {
+            ("symbolic-add", _) => steps,
+            (
+                "symbolic-subtract",
+                [
+                    ProofStep::Have {
+                        proposition, proof, ..
+                    },
+                    ProofStep::CloseByFact,
+                ],
+            ) if *proposition == surface_subtract_goal => proof.steps(),
+            _ => return false,
+        };
+        matches!(body, [ProofStep::ApplyTheorem(application), ProofStep::CloseByFact]
+            if application.name == theorem_name)
     };
 
     for size in [16_u32, 64, 256, 1024, 4096] {

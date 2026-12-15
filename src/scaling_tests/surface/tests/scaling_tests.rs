@@ -11179,23 +11179,20 @@ fn post_return_function_equations_scale_with_explicit_unfolds() {
         .iter()
         .map(|(name, text)| (name.as_str(), text.as_str()))
         .collect::<Vec<_>>();
+    // Pay the one-time standard-library setup before sampling the proof.
+    verify_c_sources(source, &sources).unwrap();
     let samples = [4, 8, 16, 32].map(|size| {
         let unfolds = (0..size)
             .map(|index| format!("reveal(first(Shape::Pair(x, {index})));"))
             .collect::<Vec<_>>()
             .join("\n");
-        let source = source.replace("reveal(first(Shape::Pair(x, 3)));", &unfolds);
-        let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
-            verify_c_sources(&source, &sources)
-        });
+        let expanded = source.replace("reveal(first(Shape::Pair(x, 3)));", &unfolds);
+        assert_ne!(expanded, source);
+        let (result, sample) = scaling_sample(size, || verify_c_sources(&expanded, &sources));
         result.unwrap();
-        work
+        sample
     });
-    assert!(samples[0] > 0);
-    assert!(
-        samples.windows(2).all(|pair| pair[1] <= 2 * pair[0] + 64),
-        "retained unfold equations rescanned the growing return proof: {samples:?}"
-    );
+    assert_near_linear_scaling_with_increment_bound("retained unfold equations", &samples);
 }
 
 /// A pointer a call returned is spelled `<region>.result` from one index
