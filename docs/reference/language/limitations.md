@@ -120,7 +120,7 @@ Sidecars may declare body-less C callees with `extern` contracts. The kernel
 applies those contracts as explicit assumptions, so the callee implementation
 is not checked by Click and its preconditions remain caller obligations. The
 standard library includes narrow byte-oriented contracts for `memcpy`,
-`memcmp`, `memset`, and `strlen`. `click verify` reports the transitive external
+`memcmp`, `memset`, `strcmp`, and `strlen`. `click verify` reports the transitive external
 assumptions used by each verified function. The standard-library `memcpy`
 declaration additionally carries a checked representation-copy effect: a copy
 that covers the complete representation of an initialized source cell

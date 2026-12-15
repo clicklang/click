@@ -2440,6 +2440,10 @@ id = "library.extern.memset"
 path = "reference/library/index.md#memset"
 
 [[item]]
+id = "library.extern.strcmp"
+path = "reference/library/index.md#strcmp"
+
+[[item]]
 id = "library.extern.strlen"
 path = "reference/library/index.md#strlen"
 
@@ -2462,6 +2466,10 @@ path = "reference/library/index.md#fabs-and-fabsf"
 [[item]]
 id = "library.extern.__builtin_isinf_sign"
 path = "reference/library/index.md#__builtin_isinf_sign"
+
+[[item]]
+id = "library.cpp.memcmp"
+path = "reference/library/index.md#c-memcmp"
 
 [[item]]
 id = "library.cpp.memcpy"

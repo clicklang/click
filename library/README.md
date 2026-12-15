@@ -16,7 +16,7 @@ dependencies of its imports.
 | `result.click` | implicit | `Result<T, E>`, the value of a Rust `Result` |
 | `permutation.click` | `import click::permutation;` | `permutation::count`, generic over the element type, and `permutation::permutation` over `int32[]` |
 | `bytes.click` | `import click::bytes;`, or with `c/string` | `bytes::count`, `bytes::equal` and the other byte-range predicates over `uint8[]` |
-| `c/string.interface.click` | `import click::c::string;`, or when the C declares or calls a modeled string function | `memcpy`, `memcmp`, `memset` and `strlen` contracts, C-string predicates and theorems, and the `cstr_at` resource |
+| `c/string.interface.click` | `import click::c::string;`, or when the C declares or calls a modeled string function | `memcpy`, `memcmp`, `memset`, `strcmp` and `strlen` contracts, C-string predicates and theorems, and the `cstr_at` resource |
 | `c/assert.interface.click`, `c/errno.interface.click`, `c/math.interface.click` | C declaration or call of a modeled function | Assertion failure, Linux errno access and floating-point math contracts |
 | `c/stdarg.click` | `import click::c::stdarg;` or a contract declaring `...args` | `VarArg` values |
 | `c/stdio.interface.click` | projected `<stdio.h>` | `stdout` and its non-null guarantee |
@@ -26,6 +26,7 @@ dependencies of its imports.
 | `fold.click` | `import click::fold;` | Empty, append and last-element laws for Integer accumulators over int32, uint64 and Integer ranges |
 | `integer.click` | `import click::integer;` | `integer::` order, increment and definedness lemmas over native integer widths, `to_integer` bridges for native arithmetic, unsigned wrapping operations, and `Integer` division laws |
 | `rust/i8.click` ... `rust/usize.click` | `import click::rust::u32;`; the integer-method contracts of `rust/integers.interface.click` name them by path | One module per Rust integer type: `u32::min`, `u32::checked_add` and the other core methods the importer specifies, and the Rust names of the lemmas a Rust proof applies (`u32::multiply_to_integer`) |
+| `cpp/memcmp.interface.click` | C++ call to `memcmp` | Bounded byte comparison through native pointers |
 | `cpp/memcpy.interface.click` | C++ call to `memcpy` | Byte copy with native pointer types |
 | `cpp/vector_state.click` and `cpp/vector.interface.click` | `import click::cpp::vector_state;` for the state module, C++ calls for contracts | Logical state and accessors of `std::vector<unsigned char>` |
 | `cpp/span.interface.click` | selected when a C++ import calls one of its methods | `std::span<T>` and static-extent `std::span<T, N>` contracts, as template methods written out at each called element type and extent |

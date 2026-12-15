@@ -20092,6 +20092,56 @@ public:
 "#;
 
 #[test]
+fn cpp_memcmp_compares_exact_ranges_with_the_byte_contract() {
+    let project = Project::with_fixture(
+        "driver.cpp",
+        "probe",
+        r#"#include "compare.h"
+int probe(const unsigned char* left, const unsigned char* right) noexcept {
+    return memcmp(left, right, 2);
+}
+"#,
+    );
+    fs::write(
+        project.directory.join("compare.h"),
+        "#pragma clang system_header\nextern \"C\" int memcmp(const void*, const void*, unsigned long) noexcept;\n",
+    ).unwrap();
+    project.write_config("probe");
+    refresh_import(&project.config()).unwrap();
+    fs::remove_file(&project.exporter).unwrap();
+    let import = load_import(&project.config()).unwrap();
+    let source = r#"import click::bytes;
+verifying "driver.cpp";
+int32 probe(const uint8* left, const uint8* right) {
+    views left[0..2];
+    views right[0..2];
+    requires forall (k: uint64) { k < 2u64 implies defined(left[k]) and defined(right[k]) };
+    ensures result == 0 implies bytes::equal(left, 0u64, right, 0u64, 2u64);
+}
+"#;
+    let path = project.directory.join("compare.click");
+    fs::write(&path, source).unwrap();
+    let parsed = read_click_project(&path, source).unwrap();
+    let (summary, verification) =
+        click::surface::verify_project_with_summary(&parsed, &ProgramInputs::program(&import))
+            .unwrap_or_else(|error| panic!("{}", error.report()));
+    verification.unwrap_or_else(|error| panic!("{}", error.report()));
+    assert!(summary.assumptions["probe"].iter().any(|assumption| {
+        assumption.family == click::surface::ModelFamily::CppStd && assumption.name == "memcmp"
+    }));
+    let missing_init = source
+        .replace(" and defined(right[k])", "")
+        .replace("views right[0..2];", "consumes uninitialized(right[0..2]);");
+    let parsed = read_click_project(&path, &missing_init).unwrap();
+    let error = verify_program_prepared_project(&parsed, &import).unwrap_err();
+    assert!(error.report().contains("memcmp"), "{}", error.report());
+    let short = source.replace("views right[0..2];", "views right[0..1];");
+    let parsed = read_click_project(&path, &short).unwrap();
+    let error = verify_program_prepared_project(&parsed, &import).unwrap_err();
+    assert!(error.report().contains("memcmp"), "{}", error.report());
+}
+
+#[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.8s in the parallel gate"]
 fn cpp_memcpy_copies_initialized_bytes_through_implicit_void_conversions() {

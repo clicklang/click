@@ -7532,6 +7532,27 @@ it modulo 256: `-1` fills with 255 and `300` fills with 44.
 
 **Verified use:** [`mdtests/memset_converts_fill_value_to_unsigned_char.md`](https://github.com/clicklang/click/blob/master/mdtests/memset_converts_fill_value_to_unsigned_char.md) checks negative, large and symbolic fill values over a symbolic length. [`mdtests/c_builtin_memset_header_checks_its_contract.md`](https://github.com/clicklang/click/blob/master/mdtests/c_builtin_memset_header_checks_its_contract.md) checks the built-in header's binding to this contract.
 
+### `strcmp`
+
+```click
+int32 strcmp(const uint8* left, const uint8* right) {
+    let n: uint64;
+    let m: uint64;
+    views cstr_at(left, n);
+    views cstr_at(right, m);
+    ensures result == 0 implies bytes::same_content(left, n, right, m);
+    ensures result != 0 implies not bytes::same_content(left, n, right, m);
+}
+```
+
+Each input lends a readable C string through its first zero. The return
+value is zero exactly when the two prefixes have equal lengths and bytes.
+The contract leaves the sign of a nonzero result unspecified.
+
+**Verified use:** `mdtests/strcmp_content.md` compares strings with embedded
+zeros, empty strings and strings of different lengths.
+`mdtests/strcmp_requires_strings.md` checks the required string view.
+
 ### `strlen`
 
 ```click
@@ -7844,6 +7865,25 @@ names, `std::span<int>::size`. Its name table,
 `src/languages/cpp/standard_library.rs`, lists the functions and element
 types it maps to them. The model accessors `std_span_data`,
 `std_span_size` and `std_array_data` name a span's or array's state.
+
+### C++ `memcmp`
+
+```click
+int32 memcmp(const void* first, const void* second, unsigned long bytes) {
+    views (first as (const uint8*))[0..bytes];
+    views (second as (const uint8*))[0..bytes];
+    requires forall (k: uint64) { k < bytes implies defined((first as (const uint8*))[k]) and defined((second as (const uint8*))[k]) };
+    ensures bytes::comparison(first as (const uint8*), second as (const uint8*), bytes, result);
+}
+```
+
+The global C library declaration compares all requested bytes, including
+zeros. Both ranges must be readable and initialized. The common
+`bytes::comparison` predicate relates zero to content equality and
+the sign to the first differing byte.
+
+**Verified use:** [C++ importer tests](https://github.com/clicklang/click/blob/master/tests/cpp_import.rs)
+verify equality of a two-byte range and reject a short view or uninitialized storage.
 
 ### C++ `memcpy`
 
