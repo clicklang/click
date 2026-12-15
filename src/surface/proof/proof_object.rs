@@ -2623,7 +2623,10 @@ impl Proof<'_> {
             if let Some(text) = self
                 .local_surface_facts()
                 .recorded_surface(proposition)
-                .or_else(|| self.premise_surface_facts()?.recorded_surface(proposition))
+                .or_else(|| {
+                    self.context_surface_propositions()?
+                        .recorded_surface(proposition)
+                })
                 .and_then(exact_source)
             {
                 return Some(text);
@@ -3526,7 +3529,7 @@ impl<'a> Proof<'a> {
         if crate::instrumentation::smart_tactic_active() {
             return self.structural_goal_spelling(goal);
         }
-        let recorded = (self).premise_surface_facts()?;
+        let recorded = self.context_surface_propositions()?;
         crate::kernel::search::ProofSearch::available_surface_fact(self, recorded, goal).or_else(
             || {
                 crate::kernel::search::ProofSearch::available_surface_fact(
@@ -3565,7 +3568,7 @@ impl<'a> Proof<'a> {
         };
         let _iterated = synthesis::IteratedProjectionScope::enter(resources);
         let _qualified = (self)
-            .premise_surface_facts()
+            .context_surface_propositions()
             .map(synthesis::QualifiedSynthesisScope::enter);
         synthesis::with_structural_goal_synthesis(|| match self.context.as_ref() {
             ProofContext::Pure(context) => {

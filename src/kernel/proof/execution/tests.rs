@@ -168,7 +168,7 @@ fn frame_exchange_retains_the_exits_exact_stable_view_dependency() {
     assert!(restored.contains_exact_representation(&outside));
     assert_eq!(restored.borrow_dependency(final_occurrence), Some(&binding));
     assert!(restored.borrow_dependency(original).is_none());
-    assert!(restored.view_fact_at_occurrence(original).is_none());
+    assert!(restored.view_fact_for_occurrence(original).is_none());
 }
 
 fn successor_carrying(binding: &crate::kernel::borrows::BorrowBinding) -> ExecutionState {

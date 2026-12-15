@@ -3172,7 +3172,7 @@ impl<'a> Proof<'a> {
     /// `Proof::spelled_goal` spells a refined one, without its exemption for
     /// a smart tactic: the search writes a `have` of it.
     fn spelled_goal_for_search(&self, goal: &Proposition) -> Option<SyntaxProposition> {
-        let recorded = (self).premise_surface_facts()?;
+        let recorded = self.context_surface_propositions()?;
         crate::kernel::search::ProofSearch::available_surface_fact(self, recorded, goal).or_else(
             || {
                 crate::kernel::search::ProofSearch::available_surface_fact(
@@ -6057,22 +6057,6 @@ fn operation_identities_order_dependencies_with_multiple_roots() {
 // Source spelling adapters for the kernel ProofSearch interface.
 mod search;
 pub(in crate::surface::proof) use search::region_naming_returned_read;
-
-impl<'a> Proof<'a> {
-    /// The recorded spellings premises are read from: a pure theorem's
-    /// requirements, a fixed-state proof's or outcome's recorded lowerings,
-    /// or the execution frontier's.
-    pub(super) fn premise_surface_facts(&self) -> Option<&SurfacePropositionMap> {
-        match self.context.as_ref() {
-            ProofContext::Pure(context) => Some(&context.theorem_context.surface_requirements),
-            ProofContext::FixedState(context) => Some(context.surface_propositions),
-            ProofContext::Execution(_) => match self.focused_outcome_data() {
-                Some(data) => Some(&data.surface_propositions),
-                None => Some(&self.execution()?.presentation.surface_propositions),
-            },
-        }
-    }
-}
 
 #[path = "driver/scripts.rs"]
 mod driver;

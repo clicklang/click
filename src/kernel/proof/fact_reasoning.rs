@@ -1005,14 +1005,13 @@ pub(crate) fn discharge_instantiated_guards(
     premises: &[Proposition],
 ) -> Result<(Vec<Proposition>, Proposition), ForallInstantiationError> {
     let premise_assumptions = assumptions_from_propositions(premises);
-    let mut premise_conjuncts = Vec::new();
-    for premise in premises {
-        atomic_conjuncts(premise, &mut premise_conjuncts);
-    }
-    let premise_conjuncts = premise_conjuncts.into_iter().cloned().collect::<Vec<_>>();
+    let premise_conjuncts = premises
+        .iter()
+        .flat_map(atomic_conjuncts)
+        .collect::<Vec<_>>();
     let discharges = |conjunct: &Proposition| {
         normalizes_context_free(conjunct)
-            || premise_conjuncts.iter().any(|premise| {
+            || premise_conjuncts.iter().any(|&premise| {
                 premise == conjunct || condition_polarity_equivalent(premise, conjunct)
             })
             || premise_assumptions.proves_atomic_for_derivation(conjunct, false)
@@ -1021,10 +1020,8 @@ pub(crate) fn discharge_instantiated_guards(
     let mut guards = Vec::new();
     let mut current = instantiated;
     while let Proposition::Implies(guard, body) = current {
-        let mut conjuncts = Vec::new();
-        atomic_conjuncts(&guard, &mut conjuncts);
-        if let Some(missing) = conjuncts.iter().find(|conjunct| !discharges(conjunct)) {
-            return Err(ForallInstantiationError::MissingGuard((*missing).clone()));
+        if let Some(missing) = atomic_conjuncts(&guard).find(|conjunct| !discharges(conjunct)) {
+            return Err(ForallInstantiationError::MissingGuard(missing.clone()));
         }
         guards.push(*guard);
         current = *body;
@@ -2237,17 +2234,18 @@ pub(crate) fn quantified_binder_equivalent(left: &Proposition, right: &Propositi
     }
 }
 
-pub(crate) fn atomic_conjuncts<'a>(
-    proposition: &'a Proposition,
-    output: &mut Vec<&'a Proposition>,
-) {
-    match proposition {
-        Proposition::And(left, right) => {
-            atomic_conjuncts(left, output);
-            atomic_conjuncts(right, output);
+pub(crate) fn atomic_conjuncts(proposition: &Proposition) -> impl Iterator<Item = &Proposition> {
+    let mut next = Some(proposition);
+    let mut pending = Vec::new();
+    std::iter::from_fn(move || {
+        let mut node = next.take()?;
+        while let Proposition::And(left, right) = node {
+            pending.push(right.as_ref());
+            node = left;
         }
-        proposition => output.push(proposition),
-    }
+        next = pending.pop();
+        Some(node)
+    })
 }
 
 /// The available fact, or conjunct of one, exactly equal to `required`.

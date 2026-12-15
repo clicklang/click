@@ -3057,20 +3057,6 @@ impl Clone for TheoremDefinition {
     }
 }
 
-impl SyntaxProposition {
-    fn written_quantifier_name(&self) -> Option<&str> {
-        match self {
-            Self::ForAll { written_name, .. } | Self::Exists { written_name, .. } => {
-                written_name.as_deref()
-            }
-            Self::RangeAll { written_item, .. } | Self::RangeAny { written_item, .. } => {
-                written_item.as_deref()
-            }
-            _ => None,
-        }
-    }
-}
-
 pub(crate) fn collect_program_expression_variables(
     expression: &ProgramExpression,
     names: &mut BTreeSet<String>,
