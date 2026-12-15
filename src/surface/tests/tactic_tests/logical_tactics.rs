@@ -495,7 +495,7 @@ fn contract_lets_do_not_capture_later_quantifier_binders() {
         assert!(
             message.contains(
                 "`deduce` could not prove the current goal from only its listed premises"
-            ) || message.contains("could not close the remaining witness obligations"),
+            ),
             "{message}"
         );
     }
@@ -3525,9 +3525,9 @@ fn pure_witness_aliases_preserve_outer_binding_and_do_not_prove_false_bodies() {
         let error = verify_c_sources(&source, &[])
             .expect_err("outer alias cannot equal every introduced value");
         assert!(
-            error
-                .message()
-                .contains("could not close the remaining witness obligations"),
+            error.message().contains(
+                "`deduce` could not prove the current goal from only its listed premises"
+            ),
             "{ty}: {}",
             error.message()
         );

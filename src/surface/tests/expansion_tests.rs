@@ -6802,10 +6802,9 @@ theorem missing_integer_definedness(value: int32) {
     let missing_error = verify_c_sources(missing_definedness, &[])
         .expect_err("an Integer existential may not discard its definedness obligation");
     assert!(
-        missing_error
-            .message()
-            .contains("checked `close` after witness"),
-        "the checked post-witness failure should identify the remaining proof step: {}",
+        missing_error.message().contains("could not establish")
+            && missing_error.message().contains("2147483647"),
+        "the failed close should report the outstanding int32 bound: {}",
         missing_error.message()
     );
     assert!(

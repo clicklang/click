@@ -1264,20 +1264,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     proof = proof.driver().apply_induction_application(step)?;
                 }
                 ProofTactic::Close => {
-                    proof = proof.driver().apply_close().map_err(|error| {
-                        if error.proof_refusal()
-                            == Some(crate::surface::ProofRefusal::UnsuccessfulSearch)
-                            && tactics[..index].iter().any(|previous| {
-                                matches!(previous, ProofTactic::Witness(_))
-                            })
-                        {
-                            error.with_context(
-                                "checked `close` after witness could not close the remaining witness obligations. Split conjunctions and discharge each definedness condition explicitly",
-                            )
-                        } else {
-                            error
-                        }
-                    })?;
+                    proof = proof.driver().apply_close()?;
                 }
                 ProofTactic::Solve => {
                     let mut search = attempt::search_scope("written solve");
@@ -1291,14 +1278,6 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                         }
                     };
                     let Some(closed) = selected else {
-                        if tactics[..index]
-                            .iter()
-                            .any(|previous| matches!(previous, ProofTactic::Witness(_)))
-                        {
-                            return Err(proof.step_error(
-                                "checked `close()` after witness could not close the remaining witness obligations; split conjunctions and discharge each definedness condition explicitly",
-                            ).with_proof_refusal(crate::surface::ProofRefusal::UnsuccessfulSearch).with_search_failures(search.finish()));
-                        }
                         return Err(proof
                             .solve_failure()
                             .with_check_observations(checks)
@@ -1318,14 +1297,6 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                         });
                     check_verification_deadline()?;
                     let Some(closed) = selected else {
-                        if tactics[..index]
-                            .iter()
-                            .any(|previous| matches!(previous, ProofTactic::Witness(_)))
-                        {
-                            return Err(proof.step_error(
-                                "checked `deduce` after witness could not close the remaining witness obligations; split conjunctions and discharge each definedness condition explicitly",
-                            ).with_proof_refusal(crate::surface::ProofRefusal::UnsuccessfulSearch).with_search_failures(search.finish()));
-                        }
                         // Preserve arithmetic's own refusal alongside theorem
                         // discovery: it says why the listed
                         // premises fall short, as `arithmetic() using`
