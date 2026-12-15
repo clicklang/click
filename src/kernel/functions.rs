@@ -15101,7 +15101,7 @@ fn evaluate_contract_return_resources(
         });
         if let Some(source) = borrow_source {
             output_borrow_sources.insert(occurrence.source, source);
-        } else if let Some(fact) = ensured_resources.view_fact_at_occurrence(occurrence.source) {
+        } else if let Some(fact) = ensured_resources.view_fact_for_occurrence(occurrence.source) {
             ensured_views.push(fact.clone());
         }
     }
@@ -15149,7 +15149,7 @@ fn evaluate_contract_return_resources(
         .iter()
         .filter_map(|transfer| {
             let &source = output_borrow_sources.get(&transfer.source)?;
-            let fact = ensured_resources.view_fact_at_occurrence(transfer.source)?;
+            let fact = ensured_resources.view_fact_for_occurrence(transfer.source)?;
             Some(ProducedBorrowingPiece {
                 head: fact.clone(),
                 destination: transfer.destination,

@@ -2899,17 +2899,6 @@ impl ResourceContext {
             .is_some_and(|entry| self.storage.facts.get(entry) == Some(fact) && fact.is_own())
     }
 
-    /// Return the exact live view fact at an occurrence selected from a
-    /// checked input requirement. This never searches by fact equality.
-    pub(crate) fn view_fact_at_occurrence(
-        &self,
-        occurrence: ResourceOccurrenceId,
-    ) -> Option<&ResourceFact> {
-        let entry = self.storage.entry_by_occurrence.get(&occurrence)?;
-        let fact = self.storage.facts.get(entry)?;
-        fact.is_view().then_some(fact)
-    }
-
     /// Retire the exact principal view installed for a checked borrow. General
     /// resource consumption leaves views in place because descriptions are
     /// copyable; closing an escrow instead removes its particular occurrence
@@ -2921,7 +2910,7 @@ impl ResourceContext {
         binding: &crate::kernel::borrows::BorrowBinding,
     ) -> Option<Self> {
         if !self.view_occurrence_is_principal(occurrence)
-            || self.view_fact_at_occurrence(occurrence) != Some(&binding.viewed)
+            || self.view_fact_for_occurrence(occurrence) != Some(&binding.viewed)
             || self.borrow_dependency(occurrence) != Some(binding)
         {
             return None;

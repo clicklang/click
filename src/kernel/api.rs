@@ -4747,7 +4747,7 @@ fn install_borrowed_contract_inputs(
         };
         let viewed = state
             .resources()
-            .view_fact_at_occurrence(occurrence)
+            .view_fact_for_occurrence(occurrence)
             .cloned()
             .ok_or_else(|| {
                 BorrowRefusal::MissingBorrowBinding.diagnostic_with_subject(
@@ -4820,7 +4820,7 @@ fn install_borrowed_contract_inputs(
                 if let [occurrence] = candidates.as_slice()
                     && let Some(actual) = state
                         .resources()
-                        .view_fact_at_occurrence(*occurrence)
+                        .view_fact_for_occurrence(*occurrence)
                         .cloned()
                     && !pieces.contains(&actual)
                 {
