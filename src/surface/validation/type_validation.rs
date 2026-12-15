@@ -3216,7 +3216,6 @@ fn validate_pure_theorem_tactics(
             | ProofTactic::Instantiate { .. }
             | ProofTactic::Witness(_)
             | ProofTactic::LetSatisfy(_)
-            | ProofTactic::Choose(_)
             | ProofTactic::Solve
             | ProofTactic::ImplicitSolve
             | ProofTactic::Finish
@@ -3328,7 +3327,6 @@ pub(in crate::surface) fn tactic_name(tactic: &ProofTactic) -> &'static str {
         ProofTactic::Witness(_) => "witness",
         ProofTactic::LetSatisfy(_) => "obtain",
         ProofTactic::Sorry => "sorry",
-        ProofTactic::Choose(_) => "choose",
         ProofTactic::CheckTerminationLocal(_) => "check_termination_local",
         ProofTactic::CheckTerminationComponent { .. } => "check_termination_component",
         ProofTactic::CheckTerminationCallbacks => "check_termination_callbacks",

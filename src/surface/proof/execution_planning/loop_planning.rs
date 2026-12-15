@@ -804,7 +804,7 @@ impl CheckedLoopInitialization {
 /// The written candidates are the loop's own proof statements. A nested
 /// loop has its own export boundary, and a have body proves its parent goal
 /// in a separate scope. A statement that reads a proof name bound inside the
-/// loop's proof, such as a `match` arm's field or a `choose` witness, is
+/// loop's proof, such as a `match` arm's field or a `obtain` witness, is
 /// about a value the outer scope does not have, so it is no candidate.
 fn loop_exit_claims(clause: &StructuralClause) -> Vec<&SyntaxProposition> {
     let mut claims = clause

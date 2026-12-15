@@ -116,7 +116,6 @@ pub enum ProofStep {
     Iterated(IteratedTactic),
     Witness(ProofWitness),
     LetSatisfy(ProofLetSatisfy),
-    Choose(ProofChoice),
     CheckTerminationLocal(String),
     CheckTerminationComponent {
         function: String,
@@ -883,7 +882,6 @@ impl ProofStep {
             ProofTactic::Iterated(tactic) => Self::Iterated(tactic.clone()),
             ProofTactic::Witness(witness) => Self::Witness(witness.clone()),
             ProofTactic::LetSatisfy(binding) => Self::LetSatisfy(binding.clone()),
-            ProofTactic::Choose(choice) => Self::Choose(choice.clone()),
             ProofTactic::CheckTerminationLocal(function) => {
                 Self::CheckTerminationLocal(function.clone())
             }
@@ -1059,7 +1057,6 @@ impl ProofStep {
             Self::Iterated(tactic) => ProofTactic::Iterated(tactic.clone()),
             Self::Witness(witness) => ProofTactic::Witness(witness.clone()),
             Self::LetSatisfy(binding) => ProofTactic::LetSatisfy(binding.clone()),
-            Self::Choose(choice) => ProofTactic::Choose(choice.clone()),
             Self::CheckTerminationLocal(function) => {
                 ProofTactic::CheckTerminationLocal(function.clone())
             }
@@ -1354,7 +1351,6 @@ pub(super) fn certificate_step_class(step: &ProofStep) -> TacticClass {
         | ProofStep::ApplyPlannedTheorem { .. } => TacticClass::Simple(SimpleTactic::ApplyTheorem),
         ProofStep::Witness(_) => TacticClass::Simple(SimpleTactic::Witness),
         ProofStep::LetSatisfy(_) => TacticClass::Simple(SimpleTactic::LetSatisfy),
-        ProofStep::Choose(_) => TacticClass::Simple(SimpleTactic::Choose),
         ProofStep::CheckTerminationLocal(_)
         | ProofStep::CheckTerminationComponent { .. }
         | ProofStep::CheckTerminationCallbacks => TacticClass::Simple(SimpleTactic::Termination),

@@ -10,7 +10,7 @@
 //! can mint a `Bound` identity.
 //!
 //! Closing builds a quantifier from a body over a free variable. Opening
-//! (`intro`, `instantiate`, `choose`) replaces the binder by a free variable
+//! (`intro`, `instantiate`, `obtain`) replaces the binder by a free variable
 //! or a term, with the substitution functions every other rewrite uses.
 
 use super::*;

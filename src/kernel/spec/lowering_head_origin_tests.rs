@@ -217,7 +217,7 @@ fn an_integer_existential_does_not_expose_nested_introductions_at_its_head() {
         )
         .expect("the nested quantified proposition lowers on one path");
 
-    // The `witness`/`choose` step must consume the existential before any
+    // The `witness`/`obtain` step must consume the existential before any
     // introduction below its body becomes reachable.
     assert!(
         recorded.is_empty(),

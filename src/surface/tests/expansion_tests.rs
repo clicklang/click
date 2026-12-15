@@ -6472,7 +6472,7 @@ fn post_execution_closer_continues_the_proof_intros_opened() {
 /// The same for a proof a `witness` opened: the `close()` expands to the steps
 /// it adds after the witness, checked inside that proof, so a changed
 /// witness cannot be closed from the claims instead
-/// (`post_execution_choose_and_witness_share_the_retained_outcome_proof`).
+/// (`post_execution_obtain_and_witness_share_the_retained_outcome_proof`).
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.9s in the parallel gate"]
@@ -6804,7 +6804,7 @@ theorem missing_integer_definedness(value: int32) {
     assert!(
         missing_error
             .message()
-            .contains("checked `close` after witness/choose"),
+            .contains("checked `close` after witness"),
         "the checked post-witness failure should identify the remaining proof step: {}",
         missing_error.message()
     );
@@ -10666,7 +10666,7 @@ fn post_execution_existential_solve_retains_its_checked_scope() {
 
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_28")]
-fn post_execution_choose_and_witness_share_the_retained_outcome_proof() {
+fn post_execution_obtain_and_witness_share_the_retained_outcome_proof() {
     let c_source = "int32 identity(int32 x) { return x; }";
     let click_source = r#"
         verifying "identity.c";
@@ -10696,14 +10696,14 @@ fn post_execution_choose_and_witness_share_the_retained_outcome_proof() {
         position.line,
         position.column,
     )
-    .expect("the retained choose/witness Proof should serialize");
+    .expect("the retained obtain and witness Proof should serialize");
     assert!(
         expanded.contains("let k = obtain(exists (k: int32) { k == x });"),
         "{expanded}"
     );
     assert!(expanded.contains("witness(k);"), "{expanded}");
     verify_c_sources(&expanded, &[("identity.c", c_source)])
-        .expect("the serialized choose/witness proof should independently verify");
+        .expect("the serialized witness proof should independently verify");
 
     let witness_offset = expanded
         .rfind("witness(k);")
@@ -30014,7 +30014,7 @@ test_batches! {
     ],
     expansion_batch_28: [
         post_execution_existential_solve_retains_its_checked_scope,
-        post_execution_choose_and_witness_share_the_retained_outcome_proof,
+        post_execution_obtain_and_witness_share_the_retained_outcome_proof,
         bounded_range_witness_closes_on_the_checked_outcome_scope,
     ],
     expansion_batch_29: [

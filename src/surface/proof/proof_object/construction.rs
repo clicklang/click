@@ -53,7 +53,7 @@ impl<'a> Proof<'a> {
         Self::for_fixed_state(
             claim_label,
             0,
-            FixedStateFacts::Slice(&[]),
+            PureFactStore::default(),
             |state| {
                 OpenBranch::new(
                     Obligation::Proposition(PropositionObligation::new(
@@ -79,8 +79,6 @@ impl<'a> Proof<'a> {
             spec_definitions,
             theorems,
             &[],
-            &[],
-            None,
         )
     }
     /// Reattributes subsequent execution-structure diagnostics to the source
@@ -367,7 +365,7 @@ impl<'a> Proof<'a> {
         Self::for_fixed_state(
             claim_label,
             tactic_index,
-            FixedStateFacts::Slice(available),
+            available.fact_store(),
             |context| OpenBranch::proposition_in(context, goal),
             parameter_binding,
             FixedStateFrame::new(pre_state, state, None, recorded_states),
@@ -376,8 +374,6 @@ impl<'a> Proof<'a> {
             spec_definitions,
             theorem_environment,
             effect_facts,
-            &[],
-            None,
         )
     }
 
@@ -401,7 +397,7 @@ impl<'a> Proof<'a> {
         Self::for_fixed_state(
             claim_label,
             tactic_index,
-            FixedStateFacts::Slice(available),
+            available.fact_store(),
             |context| OpenBranch::surface_proposition_in(context, goal, surface_goal),
             parameter_binding,
             FixedStateFrame::new(pre_state, state, None, recorded_states),
@@ -410,14 +406,12 @@ impl<'a> Proof<'a> {
             spec_definitions,
             theorem_environment,
             effect_facts,
-            &[],
-            None,
         )
     }
 
     #[allow(clippy::too_many_arguments)]
     #[cfg(test)]
-    pub(in crate::surface::proof) fn for_fixed_state_goal_with_requirements(
+    pub(in crate::surface::proof) fn for_fixed_state_goal_in_frame(
         claim_label: &'a crate::surface::ClaimId,
         tactic_index: usize,
         available: &'a [Proposition],
@@ -429,44 +423,12 @@ impl<'a> Proof<'a> {
         spec_definitions: SpecDefinitions<'a>,
         theorem_environment: &'a TheoremEnvironment,
         effect_facts: &(impl ExecutionFactSource + ?Sized),
-        original_requirements: &'a [Requirement],
-    ) -> Self {
-        Self::for_fixed_state_goal_with_requirements_inner(
-            claim_label,
-            tactic_index,
-            available,
-            |context| OpenBranch::proposition_in(context, goal),
-            parameter_binding,
-            fixed_state,
-            premise_anchor,
-            surface_propositions,
-            spec_definitions,
-            theorem_environment,
-            effect_facts,
-            original_requirements,
-        )
-    }
-
-    #[cfg(test)]
-    pub(super) fn for_fixed_state_goal_with_requirements_inner(
-        claim_label: &'a crate::surface::ClaimId,
-        tactic_index: usize,
-        available: &'a [Proposition],
-        goal: impl FnOnce(BranchState) -> OpenBranch,
-        parameter_binding: ParameterBinding<'a>,
-        fixed_state: FixedStateFrame<'a>,
-        premise_anchor: Option<&ProgramPointRef>,
-        surface_propositions: &'a SurfacePropositionMap,
-        spec_definitions: SpecDefinitions<'a>,
-        theorem_environment: &'a TheoremEnvironment,
-        effect_facts: &(impl ExecutionFactSource + ?Sized),
-        original_requirements: &'a [Requirement],
     ) -> Self {
         Self::for_fixed_state(
             claim_label,
             tactic_index,
-            FixedStateFacts::Slice(available),
-            goal,
+            available.fact_store(),
+            |context| OpenBranch::proposition_in(context, goal),
             parameter_binding,
             fixed_state,
             premise_anchor.cloned(),
@@ -474,8 +436,6 @@ impl<'a> Proof<'a> {
             spec_definitions,
             theorem_environment,
             effect_facts,
-            original_requirements,
-            None,
         )
     }
 
@@ -495,7 +455,7 @@ impl<'a> Proof<'a> {
         Self::for_fixed_state(
             claim_label,
             tactic_index,
-            FixedStateFacts::Slice(available),
+            available.fact_store(),
             OpenBranch::frontier,
             parameter_binding,
             fixed_state,
@@ -504,8 +464,6 @@ impl<'a> Proof<'a> {
             spec_definitions,
             theorem_environment,
             effect_facts,
-            &[],
-            None,
         )
     }
 
@@ -527,7 +485,7 @@ impl<'a> Proof<'a> {
         Self::for_fixed_state(
             claim_label,
             tactic_index,
-            FixedStateFacts::List(available),
+            available.fact_store(),
             OpenBranch::frontier,
             parameter_binding,
             fixed_state,
@@ -536,15 +494,13 @@ impl<'a> Proof<'a> {
             spec_definitions,
             theorem_environment,
             effect_facts,
-            &[],
-            Some(available.fact_store()),
         )
     }
 
     pub(super) fn for_fixed_state(
         claim_label: &'a crate::surface::ClaimId,
         tactic_index: usize,
-        available: FixedStateFacts<'a>,
+        facts: PureFactStore,
         goal: impl FnOnce(BranchState) -> OpenBranch,
         parameter_binding: ParameterBinding<'a>,
         fixed_state: FixedStateFrame<'a>,
@@ -553,10 +509,7 @@ impl<'a> Proof<'a> {
         spec_definitions: SpecDefinitions<'a>,
         theorem_environment: &'a TheoremEnvironment,
         effect_facts: &(impl ExecutionFactSource + ?Sized),
-        original_requirements: &'a [Requirement],
-        indexed: Option<PureFactStore>,
     ) -> Self {
-        let facts = indexed.unwrap_or_else(|| available.fact_store());
         let lowering_context = resource_context_observable_facts_for_proof(
             fixed_state.state.resources(),
             facts.clone(),
@@ -579,8 +532,6 @@ impl<'a> Proof<'a> {
                 theorem_environment,
                 effect_facts: effect_facts.persistent_facts(),
                 lowering_context,
-                original_requirements,
-                requirement_facts: available,
                 nested_tactic_capture: None,
                 clause_scope: None,
             })),

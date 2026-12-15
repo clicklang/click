@@ -1391,7 +1391,7 @@ fn mid_execution_witness_solve_have_expands_to_a_simple_certificate() {
         "#;
 
     let verified = verify_c_sources(click_source, &[("current_have.c", c_source)]);
-    let verified = verified.expect("a witness/solve have should verify");
+    let verified = verified.expect("an obtain/witness/close have should verify");
     let expanded = verified[0].expanded_proof_tactics().unwrap_or_else(|| {
         panic!(
             "a mid-execution witness/solve have should expand: {:?}",
@@ -1447,7 +1447,7 @@ fn mid_execution_witness_solve_have_expands_to_a_simple_certificate() {
 
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by logical_tactics_batch_10")]
-fn mid_execution_choose_witness_solve_retains_the_checked_proof_path() {
+fn mid_execution_obtain_witness_close_retains_the_checked_proof_path() {
     let c_source = "int32 choose_witness(int32 x) { return x; }";
     let click_source = r#"
             verifying "choose_witness.c";
@@ -1469,7 +1469,7 @@ fn mid_execution_choose_witness_solve_retains_the_checked_proof_path() {
     let (verified, flat_units) = proof::count_flat_proof_units(|| {
         verify_c_sources(click_source, &[("choose_witness.c", c_source)])
     });
-    let verified = verified.expect("a choose/witness/solve have should verify through Proof");
+    let verified = verified.expect("an obtain/witness/close have should verify through Proof");
     assert_eq!(flat_units, 1, "the grouped proof should retain one Proof");
     let expanded = verified[0]
         .expanded_proof_tactics()
@@ -1493,7 +1493,7 @@ fn mid_execution_choose_witness_solve_retains_the_checked_proof_path() {
                 ProofTactic::CloseByFact
             ]
         ),
-        "the expansion should be the exact retained choose/witness/known path: {body:?}"
+        "the expansion should be the exact retained obtain/witness/close path: {body:?}"
     );
 
     let have_offset = click_source
@@ -3734,7 +3734,7 @@ test_batches! {
     ],
     logical_tactics_batch_10: [
         mid_execution_witness_solve_have_expands_to_a_simple_certificate,
-        mid_execution_choose_witness_solve_retains_the_checked_proof_path,
+        mid_execution_obtain_witness_close_retains_the_checked_proof_path,
         explicit_mid_execution_witness_certificate_checks_and_expands,
         fixed_state_witness_retains_a_structural_surface_goal_for_solve,
     ],

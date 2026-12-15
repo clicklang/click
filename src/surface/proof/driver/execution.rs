@@ -2012,10 +2012,6 @@ fn apply_frontier_source_tactic<'a>(
         proof
             .driver()
             .apply_close_invariants_body(body, None, true)?
-    } else if let ProofTactic::Choose(choice) = &indexed.tactic {
-        proof
-            .driver()
-            .apply_step_at(ProofStep::Choose(choice.clone()), indexed.source_index)?
     } else if let ProofTactic::LetSatisfy(binding) = &indexed.tactic {
         proof
             .driver()
@@ -8845,7 +8841,6 @@ fn pre_exit_outcome_tactic_error(proof: &Proof<'_>, tactic: &ProofTactic) -> Opt
     let name = match tactic {
         ProofTactic::Induct { .. } => return Some(INDUCT_EXECUTION_REFUSAL.to_owned()),
         ProofTactic::Witness(_) => "witness",
-        ProofTactic::Choose(_) => "choose",
         ProofTactic::Close | ProofTactic::Solve => {
             return Some(closer_before_exit_reason(proof, tactic_name(tactic)));
         }

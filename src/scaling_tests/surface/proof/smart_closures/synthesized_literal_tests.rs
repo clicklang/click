@@ -96,7 +96,7 @@ fn reflexive_pointer_metadata_does_not_search_state_history() {
             region: CodeRegionRef::Region(size - 1),
             kind: ProgramPointKind::Entry,
         };
-        let root = Proof::for_fixed_state_goal_with_requirements(
+        let root = Proof::for_fixed_state_goal_in_frame(
             crate::surface::ClaimId::test("reflexive pointer metadata"),
             0,
             &facts,
@@ -107,7 +107,6 @@ fn reflexive_pointer_metadata_does_not_search_state_history() {
             &surfaces,
             SpecDefinitions::new(&predicates, &functions),
             &theorems,
-            &[],
             &[],
         );
         for fact in &facts {

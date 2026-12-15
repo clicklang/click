@@ -8103,7 +8103,6 @@ pub enum ProofTactic {
     Iterated(IteratedTactic),
     Witness(ProofWitness),
     LetSatisfy(ProofLetSatisfy),
-    Choose(ProofChoice),
     CheckTerminationLocal(String),
     CheckTerminationComponent {
         function: String,
@@ -8212,7 +8211,6 @@ pub enum SimpleTactic {
     ApplyTheorem,
     Witness,
     LetSatisfy,
-    Choose,
     Termination,
     CloseByFact,
     Intro,
@@ -8290,6 +8288,9 @@ impl TacticClass {
 /// Internal planner-only variants don't appear in this registry.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PublicTacticForm {
+    /// Reserved name, independent of how the reference illustrates the form.
+    /// User-defined calls have no built-in name.
+    pub builtin_name: Option<&'static str>,
     pub id: &'static str,
     pub syntax: &'static str,
     pub class: &'static str,
@@ -8298,246 +8299,295 @@ pub struct PublicTacticForm {
 /// Canonical public tactic forms used by the reference coverage test.
 pub const PUBLIC_TACTIC_FORMS: &[PublicTacticForm] = &[
     PublicTacticForm {
+        builtin_name: Some("let"),
         id: "point-let",
         syntax: "let name = <point>;",
         class: "simple",
     },
     PublicTacticForm {
+        builtin_name: Some("step"),
         id: "step",
         syntax: "step()",
         class: "simple",
     },
     PublicTacticForm {
+        builtin_name: Some("step"),
         id: "step-result",
         syntax: "let { result: name } = step()",
         class: "simple",
     },
     PublicTacticForm {
+        builtin_name: Some("step"),
         id: "step-contract",
         syntax: "step(Contract)",
         class: "simple",
     },
     PublicTacticForm {
+        builtin_name: Some("step"),
         id: "step-contract-application",
         syntax: "step(Contract, { handle: instance, ... })",
         class: "simple",
     },
     PublicTacticForm {
+        builtin_name: Some("step"),
         id: "step-call",
         syntax: "step(callee, { binder: instance })",
         class: "simple",
     },
     PublicTacticForm {
+        builtin_name: Some("step"),
         id: "step-contract-map",
         syntax: "step(Contract, { binder: instance })",
         class: "simple",
     },
     PublicTacticForm {
+        builtin_name: Some("step"),
         id: "step-by",
         syntax: "step(...) by { ... }",
         class: "control",
     },
     PublicTacticForm {
+        builtin_name: Some("step"),
         id: "step-requires",
         syntax: "step(...) { requires P by ...; }",
         class: "control",
     },
     PublicTacticForm {
+        builtin_name: None,
         id: "user-tactic",
         syntax: "name(args, { binder: instance })",
         class: "simple",
     },
     PublicTacticForm {
+        builtin_name: Some("step_until"),
         id: "step-until",
         syntax: "step_until",
         class: "smart",
     },
     PublicTacticForm {
+        builtin_name: Some("reveal"),
         id: "reveal-function",
         syntax: "reveal(f(args))",
         class: "simple",
     },
     PublicTacticForm {
+        builtin_name: Some("reveal"),
         id: "reveal-predicate",
         syntax: "reveal(P(args))",
         class: "simple",
     },
     PublicTacticForm {
+        builtin_name: Some("unfold"),
         id: "unfold-resource",
         syntax: "unfold(resource(args))",
         class: "simple",
     },
     PublicTacticForm {
+        builtin_name: Some("create"),
         id: "create-resource",
         syntax: "create(resource)",
         class: "simple",
     },
     PublicTacticForm {
+        builtin_name: Some("destroy"),
         id: "destroy-resource",
         syntax: "destroy(resource)",
         class: "simple",
     },
     PublicTacticForm {
+        builtin_name: Some("fold"),
         id: "fold-resource",
         syntax: "fold(resource)",
         class: "simple",
     },
     PublicTacticForm {
+        builtin_name: Some("release_view"),
         id: "release-view",
         syntax: "release_view(range)",
         class: "simple",
     },
     PublicTacticForm {
+        builtin_name: Some("unfold"),
         id: "unfold-slot",
         syntax: "unfold(resource(args)[i])",
         class: "simple",
     },
     PublicTacticForm {
+        builtin_name: Some("fold"),
         id: "fold-slot",
         syntax: "fold(resource(args)[i])",
         class: "simple",
     },
     PublicTacticForm {
+        builtin_name: Some("fold"),
         id: "fold-iterated-clause",
         syntax: "fold(resource(args)[..])",
         class: "simple",
     },
     PublicTacticForm {
+        builtin_name: Some("unfold"),
         id: "unfold-iterated-clause",
         syntax: "unfold(resource(args)[..])",
         class: "simple",
     },
     PublicTacticForm {
+        builtin_name: Some("induct"),
         id: "induct",
         syntax: "let ih = induct(value)",
         class: "simple",
     },
     PublicTacticForm {
+        builtin_name: Some("match"),
         id: "proof-match",
         syntax: "match value [ensuring { ... }] { Type::Variant(fields)",
         class: "control",
     },
     PublicTacticForm {
+        builtin_name: Some("apply"),
         id: "apply-induction",
         syntax: "apply(ih(m))",
         class: "simple",
     },
     PublicTacticForm {
+        builtin_name: Some("apply"),
         id: "apply-fact",
         syntax: "apply(fact)",
         class: "simple",
     },
     PublicTacticForm {
+        builtin_name: Some("apply"),
         id: "apply-theorem",
         syntax: "apply(theorem(args))",
         class: "simple",
     },
     PublicTacticForm {
+        builtin_name: Some("have"),
         id: "have",
         syntax: "have P by",
         class: "control",
     },
     PublicTacticForm {
+        builtin_name: Some("with"),
         id: "with",
         syntax: "with(resource)",
         class: "control",
     },
     PublicTacticForm {
+        builtin_name: Some("if"),
         id: "if",
         syntax: "if P",
         class: "control",
     },
     PublicTacticForm {
+        builtin_name: Some("cases"),
         id: "cases",
         syntax: "cases {",
         class: "control",
     },
     PublicTacticForm {
+        builtin_name: Some("all"),
         id: "all",
         syntax: "all {",
         class: "control",
     },
     PublicTacticForm {
+        builtin_name: Some("branch"),
         id: "branch",
         syntax: "branch",
         class: "control",
     },
     PublicTacticForm {
+        builtin_name: Some("finish"),
         id: "finish",
         syntax: "finish()",
         class: "control",
     },
     PublicTacticForm {
+        builtin_name: Some("outcomes"),
         id: "outcomes",
         syntax: "outcomes { returned => { ... } threw => { ... } }",
         class: "control",
     },
     PublicTacticForm {
+        builtin_name: Some("loop"),
         id: "loop",
         syntax: "loop",
         class: "control",
     },
     PublicTacticForm {
+        builtin_name: Some("observe"),
         id: "observe-resource",
         syntax: "observe(resource)",
         class: "simple",
     },
     PublicTacticForm {
+        builtin_name: Some("witness"),
         id: "witness",
         syntax: "witness(",
         class: "simple",
     },
     PublicTacticForm {
+        builtin_name: Some("obtain"),
         id: "obtain",
         syntax: "= obtain(",
         class: "simple",
     },
     PublicTacticForm {
+        builtin_name: Some("close"),
         id: "close",
         syntax: "close()",
         class: "smart",
     },
     PublicTacticForm {
+        builtin_name: Some("intro"),
         id: "intro",
         syntax: "intro() { ... }",
         class: "control",
     },
     PublicTacticForm {
+        builtin_name: Some("intro"),
         id: "intro-as",
         syntax: "intro(name) { ... }",
         class: "control",
     },
     PublicTacticForm {
+        builtin_name: Some("enumerate"),
         id: "enumerate",
         syntax: "enumerate()",
         class: "simple",
     },
     PublicTacticForm {
+        builtin_name: Some("rewrite"),
         id: "rewrite",
         syntax: "rewrite(from, to)",
         class: "simple",
     },
     PublicTacticForm {
+        builtin_name: Some("instantiate"),
         id: "instantiate",
         syntax: "instantiate(F, value, ...)",
         class: "simple",
     },
     PublicTacticForm {
+        builtin_name: Some("deduce"),
         id: "deduce",
         syntax: "deduce(",
         class: "smart",
     },
     PublicTacticForm {
+        builtin_name: Some("check_termination_local"),
         id: "check-termination-local",
         syntax: "check_termination_local(",
         class: "simple",
     },
     PublicTacticForm {
+        builtin_name: Some("check_termination_component"),
         id: "check-termination-component",
         syntax: "check_termination_component(",
         class: "simple",
     },
     PublicTacticForm {
+        builtin_name: Some("check_termination_callbacks"),
         id: "check-termination-callbacks",
         syntax: "check_termination_callbacks()",
         class: "simple",
@@ -8670,7 +8720,6 @@ impl ProofTactic {
                 .iter()
                 .map(|(name, _)| name.as_str())
                 .collect(),
-            Self::Choose(choice) => vec![&choice.name],
             Self::Induct {
                 parameter,
                 hypothesis,
@@ -8706,7 +8755,6 @@ impl ProofTactic {
             Self::PlannedStep(step) => proof_certificate::certificate_step_class(step),
             Self::Witness(_) => TacticClass::Simple(SimpleTactic::Witness),
             Self::LetSatisfy(_) => TacticClass::Simple(SimpleTactic::LetSatisfy),
-            Self::Choose(_) => TacticClass::Simple(SimpleTactic::Choose),
             Self::CheckTerminationLocal(_)
             | Self::CheckTerminationComponent { .. }
             | Self::CheckTerminationCallbacks => TacticClass::Simple(SimpleTactic::Termination),
@@ -9675,17 +9723,6 @@ pub struct ProofLetSatisfy {
     // Range existentials infer a machine-integer type during lowering.
     bindings: Vec<(String, Option<ClickType>)>,
     proposition: SyntaxProposition,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ProofChoice {
-    name: String,
-    source: ProofFactSource,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum ProofFactSource {
-    Requirement(usize),
 }
 
 /// A `.click` tactic that may search for a proof.

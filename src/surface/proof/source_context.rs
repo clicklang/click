@@ -47,7 +47,6 @@ impl SourceContext {
                     | ProofTactic::Reveal(_)
                     | ProofTactic::Witness(_)
                     | ProofTactic::LetSatisfy(_)
-                    | ProofTactic::Choose(_)
                     | ProofTactic::CheckTerminationLocal(_)
                     | ProofTactic::CheckTerminationComponent { .. }
                     | ProofTactic::CheckTerminationCallbacks
@@ -92,7 +91,6 @@ impl SourceContext {
                     | ProofTactic::Reveal(_)
                     | ProofTactic::ApplyFactUsing { .. }
                     | ProofTactic::PlannedStep(_)
-                    | ProofTactic::Choose(_)
                     | ProofTactic::LetSatisfy(_)
                     | ProofTactic::Instantiate { .. }
                     | ProofTactic::Witness(_)
@@ -184,7 +182,6 @@ impl SourceContext {
                     tactic,
                     ProofTactic::CloseInvariants
                         | ProofTactic::CloseInvariantsBy(_)
-                        | ProofTactic::Choose(_)
                         | ProofTactic::LetSatisfy(_)
                         | ProofTactic::StepProved { .. }
                         | ProofTactic::ApplyFact(_)

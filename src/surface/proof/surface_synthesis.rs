@@ -1682,7 +1682,7 @@ pub(super) fn synthesize_surface_machine_operand_expression(
 }
 
 thread_local! {
-    /// The kernel variables the proof's own binders (`let`, `choose`,
+    /// The kernel variables the proof's own binders (`let`,
     /// `obtain`, `unfold`) name. A C local or parameter holding the same
     /// value is spelled first, since it carries its declared type; these
     /// name what no C name holds.
