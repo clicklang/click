@@ -328,12 +328,12 @@ mod tests {
         )
         .with_bounds(Some(SubobjectBounds::new(
             field.clone(),
-            crate::kernel::MachineOperandView::Shared(&crate::kernel::test_terms::read_root(
+            &crate::kernel::test_terms::read_root(
                 MachineIntegerType::Int32,
                 ProgramPoint::at(&before),
                 field,
                 LoadKind::Int32,
-            )),
+            ),
         )));
         let shared = source.shared().clone();
         let output = transport_pointer(

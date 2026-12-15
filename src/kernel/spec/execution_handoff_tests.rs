@@ -545,7 +545,7 @@ fn pointer_lowering_keeps_producers_and_complete_metadata() {
     .with_bounds_owner(Some(Address::symbolic(Variable(999983))))
     .with_bounds(Some(SubobjectBounds::new(
         Address::symbolic(Variable(999984)),
-        crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(999985))),
+        &crate::kernel::test_terms::int32_var(Variable(999985)),
     )))
     .with_object_type_evidence(Some(ObjectTypeEvidence::parameter(class, 3, 999986, false)));
     let payload = source.shared().clone();
@@ -667,10 +667,7 @@ fn explicit_pointer_cast_lowering_keeps_native_bounds_rules() {
         (ProgramType::Int8Pointer, ProgramType::UInt8Pointer, true),
     ] {
         let pointer = Pointer::new(Address::symbolic(Variable(999940)), source).with_bounds(Some(
-            SubobjectBounds::new(
-                Address::symbolic(Variable(999940)),
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(4)),
-            ),
+            SubobjectBounds::constant(Address::symbolic(Variable(999940)), 4),
         ));
         let expression = SpecExpression::Cast(
             Box::new(SpecExpression::value(ProgramValue::Pointer(pointer))),

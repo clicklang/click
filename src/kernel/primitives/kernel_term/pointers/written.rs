@@ -50,13 +50,12 @@ fn address_view(address: &SharedAddress) -> &Address {
 pub struct SubobjectBounds(KernelSubobjectBounds);
 
 impl SubobjectBounds {
-    /// Bounds of `width` bytes from `start`. The width is held as its
-    /// `int32` root: a written word is imported once, here, by the importer
-    /// a written component used, so a word and its root build one bounds.
-    pub(crate) fn new(start: Address, width: MachineOperandView<'_>) -> Self {
+    /// Bounds of `width` bytes from `start`. Observe the supplied width
+    /// producer at the signed 32-bit index type.
+    pub(crate) fn new(start: Address, width: &KernelTerm) -> Self {
         Self(KernelSubobjectBounds::new(
             start.into_shared(),
-            KernelTerm::retained_machine_operand(MachineIntegerType::Int32, width),
+            width.with_machine_observation_type(MachineIntegerType::Int32),
         ))
     }
 

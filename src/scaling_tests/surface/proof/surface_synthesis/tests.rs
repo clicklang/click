@@ -983,18 +983,16 @@ fn pointer_comparison_spelling_does_not_export_bounds_payloads() {
     for size in [8, 32, 128] {
         let _session = crate::kernel::VerificationSession::enter();
         let pointer = Address::symbolic(Variable(999990));
-        let mut width = OldMachineTerm::var(Variable(999991));
+        let mut width = crate::kernel::test_terms::int32_variable(999991);
         for _ in 0..size {
-            width = OldMachineTerm::logical_machine_binary(
-                MachineIntegerType::Int32,
+            width = crate::kernel::test_terms::int32_binary(
                 MachineBinaryOp::Add,
                 width,
-                OldMachineTerm::constant(1),
+                crate::kernel::test_terms::int32_literal(1),
             );
         }
-        let value = Pointer::new(pointer.clone(), ProgramType::Int32Pointer).with_bounds(Some(
-            SubobjectBounds::new(pointer, crate::kernel::MachineOperandView::Old(&width)),
-        ));
+        let value = Pointer::new(pointer.clone(), ProgramType::Int32Pointer)
+            .with_bounds(Some(SubobjectBounds::new(pointer, &width)));
         let parameters = [crate::languages::interface::ImportedParameter::new(
             InterfaceType::Int32Pointer,
             "p".into(),

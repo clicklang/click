@@ -9206,10 +9206,9 @@ mod pointer_domain_clause_tests {
             Address::symbolic(Variable(1013200)),
             ProgramType::Int32Pointer,
         );
-        let selected = base.clone().with_bounds(Some(SubobjectBounds::new(
-            base.address().clone(),
-            crate::kernel::MachineOperandView::Old(&4u32.into()),
-        )));
+        let selected = base
+            .clone()
+            .with_bounds(Some(SubobjectBounds::constant(base.address().clone(), 4)));
         let context = PureFactContext::new().assume_condition_field(
             StoredConditionTerm::reduced_pointer_equal(&base.clone(), &selected),
             true,

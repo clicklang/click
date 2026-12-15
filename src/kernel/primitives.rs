@@ -2595,10 +2595,7 @@ impl SubobjectBounds {
     pub(crate) fn constant(start: Address, width: u32) -> Self {
         Self::new(
             start,
-            MachineOperandView::Shared(&KernelTerm::written_machine_literal(
-                MachineIntegerType::Int32,
-                width.into(),
-            )),
+            &KernelTerm::written_machine_literal(MachineIntegerType::Int32, width.into()),
         )
     }
 
@@ -2779,13 +2776,7 @@ impl Pointer {
             return None;
         }
         let origin = self.bounds_owner()?;
-        Some(
-            SubobjectBounds::new(
-                origin.clone(),
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
-            )
-            .coverage_fact(range),
-        )
+        Some(SubobjectBounds::constant(origin.clone(), 0).coverage_fact(range))
     }
 
     pub(in crate::kernel) fn access_provenance(&self) -> (&Address, Option<&Address>) {

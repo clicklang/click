@@ -5573,10 +5573,7 @@ mod pointer_integer_tests {
         let root = Address::symbolic(Variable(991_085));
         let source = Pointer::new(root.clone(), ProgramType::Int32Pointer)
             .with_object_class(Some(class.clone()))
-            .with_bounds(Some(SubobjectBounds::new(
-                root,
-                crate::kernel::MachineOperandView::Old(&4u32.into()),
-            )));
+            .with_bounds(Some(SubobjectBounds::constant(root, 4)));
         let context = PureFactContext::new();
         let encoded = cast(
             ProgramValue::Pointer(source.clone()),
@@ -5604,10 +5601,9 @@ mod pointer_integer_tests {
             Address::symbolic(Variable(991_001)),
             ProgramType::Int32Pointer,
         );
-        let member = root.clone().with_bounds(Some(SubobjectBounds::new(
-            root.address().clone(),
-            crate::kernel::MachineOperandView::Old(&4u32.into()),
-        )));
+        let member = root
+            .clone()
+            .with_bounds(Some(SubobjectBounds::constant(root.address().clone(), 4)));
         let context = PureFactContext::new();
         for ty in [ProgramType::Int64, ProgramType::UInt64] {
             for pointer in [
@@ -5641,10 +5637,9 @@ mod pointer_integer_tests {
             Address::symbolic(Variable(991_002)),
             ProgramType::Int32Pointer,
         );
-        let member = root.clone().with_bounds(Some(SubobjectBounds::new(
-            root.address().clone(),
-            crate::kernel::MachineOperandView::Old(&4u32.into()),
-        )));
+        let member = root
+            .clone()
+            .with_bounds(Some(SubobjectBounds::constant(root.address().clone(), 4)));
         let context = PureFactContext::new();
         let root_word = cast(
             ProgramValue::Pointer(root.clone()),
@@ -5912,9 +5907,9 @@ mod packed_word_contract_tests {
             Address::symbolic(Variable(997_004)),
             ProgramType::Int32Pointer,
         )
-        .with_bounds(Some(SubobjectBounds::new(
+        .with_bounds(Some(SubobjectBounds::constant(
             Address::symbolic(Variable(997_004)),
-            crate::kernel::MachineOperandView::Old(&4u32.into()),
+            4,
         )));
         let numeric = empty.assume_condition_field(
             StoredConditionTerm::address_equal(

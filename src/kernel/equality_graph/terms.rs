@@ -3815,21 +3815,21 @@ mod tests {
         use crate::kernel::{Pointer, ProgramType, SubobjectBounds};
         let _session = crate::kernel::VerificationSession::enter();
         let pointer = Address::symbolic(Variable(942_001));
-        let width = OldMachineTerm::var(Variable(942_002));
+        use crate::kernel::test_terms as t;
+        let width = t::int32_variable(942_002);
         let bounded = |width| {
-            Pointer::new(pointer.clone(), ProgramType::Int32Pointer).with_bounds(Some(
-                SubobjectBounds::new(
-                    pointer.clone(),
-                    crate::kernel::MachineOperandView::Old(&width),
-                ),
-            ))
+            Pointer::new(pointer.clone(), ProgramType::Int32Pointer)
+                .with_bounds(Some(SubobjectBounds::new(pointer.clone(), &width)))
         };
         let dynamic = bounded(width.clone());
-        let four = bounded(4u32.into());
-        let eight = bounded(8u32.into());
+        let four = bounded(t::int32_literal(4));
+        let eight = bounded(t::int32_literal(8));
         let mut classes = TermClasses::default();
         assert!(!classes.pointer_values_equal(&dynamic, &four));
-        classes.add_int32_equality(&width, &OldMachineTerm::constant(4));
+        classes.add_machine_equality(
+            crate::kernel::CarrierWidth::Bits32,
+            [t::view(&width), t::view(&t::int32_literal(4))],
+        );
         assert!(classes.pointer_values_equal(&dynamic, &four));
         assert!(!classes.pointer_values_equal(&dynamic, &eight));
     }

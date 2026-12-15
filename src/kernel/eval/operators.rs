@@ -7867,7 +7867,7 @@ mod pointer_domain_tests {
         );
         let selected = value.clone().with_bounds(Some(SubobjectBounds::new(
             value.address().clone(),
-            MachineOperandView::Shared(&int32_literal(4u32)),
+            &int32_literal(4u32),
         )));
         let facts = PureFactContext::new().assume_condition_field(
             StoredConditionTerm::reduced_pointer_equal(&value.clone(), &selected.clone()),
