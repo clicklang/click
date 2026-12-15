@@ -2240,106 +2240,80 @@ fn expand_macro_text(
             expanded.extend(chars[start..index].iter().copied());
             continue;
         }
-        if chars[index] == '\'' || chars[index] == '"' {
-            let start = index;
-            index = quoted_literal_end(&chars, index, chars[index]);
-            expanded.extend(chars[start..index].iter().copied());
+        let start = index;
+        let (end, identifier) = macro_token(&chars, start);
+        index = end;
+        let Some(name) = identifier else {
+            expanded.extend(&chars[start..index]);
             continue;
-        }
-        if let Some(end) = preprocessing_number_end(&chars, index) {
-            expanded.extend(chars[index..end].iter());
-            index = end;
-            continue;
-        }
-        if is_identifier_start(chars[index]) {
-            let start = index;
-            index += 1;
-            while index < chars.len() && is_identifier_continue(chars[index]) {
-                index += 1;
-            }
-            let name = chars[start..index].iter().collect::<String>();
-            if matches!(name.as_str(), "L" | "u" | "u8" | "U")
-                && matches!(chars.get(index), Some('\'' | '"'))
+        };
+        let Some(definition) = macros.get(&name) else {
+            if KERNEL_PRIMITIVE_NAMES.contains(&name.as_str())
+                && macro_invocation_open(&chars, index).is_some()
             {
-                expanded.push_str(&name);
-                continue;
+                return Err(format!(
+                    "`{name}` is called here without a recognized `#define {name}`; \
+                     Click reads `{name}` as a sequential access primitive only through \
+                     one of the definitions in the C reference"
+                ));
             }
-            let Some(definition) = macros.get(&name).cloned() else {
-                if KERNEL_PRIMITIVE_NAMES.contains(&name.as_str())
-                    && macro_invocation_open(&chars, index).is_some()
-                {
-                    return Err(format!(
-                        "`{name}` is called here without a recognized `#define {name}`; \
-                         Click reads `{name}` as a sequential access primitive only through \
-                         one of the definitions in the C reference"
-                    ));
-                }
-                expanded.extend(chars[start..index].iter().copied());
-                continue;
-            };
-            match definition {
-                MacroDefinition::ObjectLike(_) if state.active.last() == Some(&name) => {
-                    // An object-like replacement can refer to the C name it
-                    // exposes. C11 6.10.3.4 suppresses that recursive expansion.
-                    expanded.push_str(&name);
-                }
-                MacroDefinition::ObjectLike(value) => {
-                    let replacement = expand_macro_replacement(&name, &value, macros, state)?;
-                    append_macro_tokens(&mut expanded, &replacement, chars.get(index).copied());
-                }
-                MacroDefinition::FunctionLike {
-                    parameters: _,
-                    primitive: Some(primitive),
-                    ref replacement,
-                } if let Some(open) = macro_invocation_open(&chars, index)
-                    && kernel_primitive_is_grounded(replacement, macros) =>
-                {
-                    let (arguments, end) = parse_macro_arguments(&chars, open, &name)?;
-                    let arguments = arguments
-                        .iter()
-                        .map(|argument| {
-                            let mut argument_comments = false;
-                            expand_macro_text(
-                                argument.trim(),
-                                macros,
-                                &mut argument_comments,
-                                state,
-                            )
-                        })
-                        .collect::<Result<Vec<_>, _>>()?;
-                    let replacement = format!(
-                        "{}({})",
-                        kernel_primitive_spelling(primitive),
-                        arguments.join(", ")
-                    );
-                    append_macro_tokens(&mut expanded, &replacement, chars.get(end).copied());
-                    index = end;
-                }
-                MacroDefinition::FunctionLike {
+            expanded.push_str(&name);
+            continue;
+        };
+        match definition {
+            MacroDefinition::ObjectLike(_) if state.active.last() == Some(&name) => {
+                // An object-like replacement can refer to the C name it
+                // exposes. C11 6.10.3.4 suppresses that recursive expansion.
+                expanded.push_str(&name);
+            }
+            MacroDefinition::ObjectLike(value) => {
+                let replacement = expand_macro_replacement(&name, value, macros, state)?;
+                append_macro_tokens(&mut expanded, &replacement, chars.get(index).copied());
+            }
+            MacroDefinition::FunctionLike {
+                parameters: _,
+                primitive: Some(primitive),
+                replacement,
+            } if let Some(open) = macro_invocation_open(&chars, index)
+                && kernel_primitive_is_grounded(replacement, macros) =>
+            {
+                let (arguments, end) = parse_macro_arguments(&chars, open, &name)?;
+                let arguments = arguments
+                    .iter()
+                    .map(|argument| {
+                        let mut argument_comments = false;
+                        expand_macro_text(argument.trim(), macros, &mut argument_comments, state)
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                let replacement = format!(
+                    "{}({})",
+                    kernel_primitive_spelling(*primitive),
+                    arguments.join(", ")
+                );
+                append_macro_tokens(&mut expanded, &replacement, chars.get(end).copied());
+                index = end;
+            }
+            MacroDefinition::FunctionLike {
+                parameters,
+                replacement,
+                ..
+            } if let Some(open) = macro_invocation_open(&chars, index) => {
+                let (arguments, end) = parse_macro_arguments(&chars, open, &name)?;
+                let replacement = expand_function_macro(
+                    &name,
                     parameters,
                     replacement,
-                    ..
-                } if let Some(open) = macro_invocation_open(&chars, index) => {
-                    let (arguments, end) = parse_macro_arguments(&chars, open, &name)?;
-                    let replacement = expand_function_macro(
-                        &name,
-                        &parameters,
-                        &replacement,
-                        &arguments,
-                        macros,
-                        state,
-                    )?;
-                    append_macro_tokens(&mut expanded, &replacement, chars.get(end).copied());
-                    index = end;
-                }
-                MacroDefinition::FunctionLike { .. } => {
-                    expanded.extend(chars[start..index].iter().copied());
-                }
+                    &arguments,
+                    macros,
+                    state,
+                )?;
+                append_macro_tokens(&mut expanded, &replacement, chars.get(end).copied());
+                index = end;
             }
-            continue;
+            MacroDefinition::FunctionLike { .. } => {
+                expanded.push_str(&name);
+            }
         }
-        expanded.push(chars[index]);
-        index += 1;
     }
     if expanded.len() > MAX_MACRO_EXPANSION_BYTES {
         return Err("macro expansion exceeds the one-megabyte output limit".to_string());
@@ -2533,47 +2507,46 @@ fn substitute_macro_parameters(
             expanded.extend(chars[start..index].iter().copied());
             continue;
         }
-        if chars[index] == '\'' || chars[index] == '"' {
-            let start = index;
-            index = quoted_literal_end(&chars, index, chars[index]);
-            expanded.extend(chars[start..index].iter().copied());
+        let start = index;
+        let (end, identifier) = macro_token(&chars, start);
+        index = end;
+        let Some(name) = identifier else {
+            expanded.extend(&chars[start..index]);
             continue;
+        };
+        if let Some(parameter_index) = parameters.iter().position(|parameter| parameter == &name) {
+            append_macro_tokens(
+                &mut expanded,
+                &arguments[parameter_index],
+                chars.get(index).copied(),
+            );
+        } else {
+            expanded.push_str(&name);
         }
-        if let Some(end) = preprocessing_number_end(&chars, index) {
-            expanded.extend(chars[index..end].iter());
-            index = end;
-            continue;
-        }
-        if is_identifier_start(chars[index]) {
-            let start = index;
-            index += 1;
-            while index < chars.len() && is_identifier_continue(chars[index]) {
-                index += 1;
-            }
-            let name = chars[start..index].iter().collect::<String>();
-            if matches!(name.as_str(), "L" | "u" | "u8" | "U")
-                && matches!(chars.get(index), Some('\'' | '"'))
-            {
-                expanded.push_str(&name);
-                continue;
-            }
-            if let Some(parameter_index) =
-                parameters.iter().position(|parameter| parameter == &name)
-            {
-                append_macro_tokens(
-                    &mut expanded,
-                    &arguments[parameter_index],
-                    chars.get(index).copied(),
-                );
-            } else {
-                expanded.extend(chars[start..index].iter().copied());
-            }
-            continue;
-        }
-        expanded.push(chars[index]);
-        index += 1;
     }
     expanded
+}
+
+/// Return the next token boundary and its name if substitution is possible.
+/// Callers handle comments because only expansion tracks them across lines.
+fn macro_token(chars: &[char], start: usize) -> (usize, Option<String>) {
+    if matches!(chars[start], '\'' | '"') {
+        return (quoted_literal_end(chars, start, chars[start]), None);
+    }
+    if let Some(end) = preprocessing_number_end(chars, start) {
+        return (end, None);
+    }
+    let mut end = start + 1;
+    if !is_identifier_start(chars[start]) {
+        return (end, None);
+    }
+    while end < chars.len() && is_identifier_continue(chars[end]) {
+        end += 1;
+    }
+    let name = chars[start..end].iter().collect::<String>();
+    let prefix = matches!(name.as_str(), "L" | "u" | "u8" | "U")
+        && matches!(chars.get(end), Some('\'' | '"'));
+    (end, (!prefix).then_some(name))
 }
 
 // Preprocessing numbers are single tokens even when letters match macro names
