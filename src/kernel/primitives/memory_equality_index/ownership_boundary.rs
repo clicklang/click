@@ -284,8 +284,8 @@ impl ResourceContext {
         if intervals.len() == 0 {
             return Clear;
         }
-        if let (Some((first, last)), Some((start, end))) =
-            (intervals.bounding_span(), int32_stored_bounds(range))
+        if let (Some((first, last)), Some([start, end])) =
+            (intervals.bounding_span(), range.int32_stored_bounds())
         {
             let bound = |term: &StoredMachineTerm| int32_bound_interval(term, assumptions);
             let at = |value: i64| {
@@ -335,26 +335,9 @@ impl ResourceContext {
 }
 
 fn enclosing_bounds(range: &MemoryRange, facts: &PureFactContext) -> Option<(i128, i128)> {
-    let (start, end) = range.int32_bounds()?;
-    let lower = start
-        .as_const()
-        .map(|value| i64::from(value as i32))
-        .or_else(|| {
-            facts
-                .indexed_constant_interval_view(
-                    crate::kernel::MachineOperandView::Old(start),
-                    false,
-                )
-                .map(|(lo, _)| lo)
-        })?;
-    let upper = end
-        .as_const()
-        .map(|value| i64::from(value as i32))
-        .or_else(|| {
-            facts
-                .indexed_constant_interval_view(crate::kernel::MachineOperandView::Old(end), false)
-                .map(|(_, hi)| hi)
-        })?;
+    let [start, end] = range.int32_stored_bounds()?;
+    let (lower, _) = int32_bound_interval(start, facts)?;
+    let (_, upper) = int32_bound_interval(end, facts)?;
     (lower <= upper).then_some((
         i128::from(lower) * i128::from(range.element_width()),
         i128::from(upper) * i128::from(range.element_width()),
@@ -392,7 +375,7 @@ fn checked_pair(
             return None;
         }
     }
-    let ((as_, ae), (bs, be)) = (int32_stored_bounds(a)?, int32_stored_bounds(b)?);
+    let ([as_, ae], [bs, be]) = (a.int32_stored_bounds()?, b.int32_stored_bounds()?);
     let le = |a: &StoredMachineTerm, b: &StoredMachineTerm| direct_endpoint_separation(a, b, facts);
     if le(ae, as_) || le(be, bs) || le(ae, bs) || le(be, as_) {
         return Some(true);

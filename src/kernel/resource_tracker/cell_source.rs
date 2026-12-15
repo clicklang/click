@@ -657,7 +657,7 @@ impl PointerInRangeEvidence {
         // the program's index. Keep the existing bound spelling and
         // align only this selected access through checked address
         // equality; the spelling supplies no range authority.
-        let (start, _) = range.int32_bounds()?;
+        let [start, _] = range.int32_stored_bounds()?;
         let index = pointer
             .shared_element_index_from_base_with_width(range.base(), range.element_width())?;
         let Some((MachineIntegerType::Int32, MachineBinaryOp::Add, [left, right])) =
@@ -665,7 +665,7 @@ impl PointerInRangeEvidence {
         else {
             return None;
         };
-        let start = MachineOperandView::Old(start);
+        let start = start.operand_view();
         let candidates = [[start, right], [left, start]].map(|operands| {
             MachineOperandView::Shared(&crate::kernel::KernelTerm::machine_binary_shared(
                 MachineIntegerType::Int32,

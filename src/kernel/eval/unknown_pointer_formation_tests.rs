@@ -330,6 +330,44 @@ fn native_coverage_keeps_high_bits_and_interior_bytes() {
     assert!(!context.opaque_pointer_covers(&p, &p.address().offset_by_bytes(31), 4));
 }
 
+#[test]
+fn implicit_indexed_stores_require_zero_based_signed_bounds() {
+    use super::super::expression::{IndexedAccess, indexed_access_bounds};
+    use crate::kernel::test_terms as t;
+    let _session = crate::kernel::VerificationSession::enter();
+    let address = Address::new(
+        AddressBase::ExternalArgument,
+        t::int32_var_offset(Variable(933_104), 4),
+    );
+    let base = Pointer::new(address.clone(), ProgramType::Int32Pointer);
+    let target = ProgramExpression::Load(Box::new(ProgramExpression::Add(
+        Box::new(ProgramExpression::Variable("data".into())),
+        Box::new(ProgramExpression::Variable("index".into())),
+    )));
+    let state = ExecutionState::new()
+        .with_local("data", ProgramValue::Pointer(base))
+        .with_local("index", t::int32_variable_value(933_105));
+    let bounds = |range| {
+        let resources = ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(range));
+        indexed_access_bounds(
+            &state.clone().with_resource_context(resources),
+            &target,
+            IndexedAccess::ImplicitStore,
+        )
+    };
+    assert!(bounds(t::int32_literal_range(address.clone(), 0, 4)).is_some());
+    assert!(bounds(t::int32_literal_range(address.clone(), 1, 4)).is_none());
+    assert!(
+        bounds(t::uint64_range(
+            address,
+            t::uint64_literal(0),
+            t::uint64_literal(1 << 33),
+            4
+        ))
+        .is_none()
+    );
+}
+
 fn split_formation_fixture() -> (
     Pointer,
     Address,

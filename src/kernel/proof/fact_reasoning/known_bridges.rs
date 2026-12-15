@@ -617,7 +617,11 @@ fn adjacent_range_separation(
     !first.has_wide_bounds()
         && first.end_pointer() == second.start_pointer()
         && comparison_holds(
-            StoredConditionTerm::signed_less_equal(first.start().clone(), first.end().clone()),
+            StoredConditionTerm::word32_compare_views(
+                MachineIntegerType::Int32,
+                CompareRelation::LessEqual,
+                [first.start_operand(), first.end_operand()],
+            ),
             true,
             available,
         )

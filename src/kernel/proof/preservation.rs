@@ -1592,7 +1592,7 @@ mod tests {
             let Resource::Memory(range) = right.as_ref() else {
                 unreachable!()
             };
-            let (address, _) = range.byte_footprint();
+            let address = range.start_pointer();
             **right = Resource::Memory(MemoryRange::new_with_element_width(
                 address,
                 crate::kernel::MachineOperandView::Old(&0u32.into()),

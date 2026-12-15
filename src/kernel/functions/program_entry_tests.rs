@@ -628,7 +628,10 @@ fn owned_bytes(resources: &ResourceContext) -> BTreeMap<AddressBase, Vec<(i64, i
             panic!("startup ranges have constant bases");
         };
         let width = i64::from(range.element_width());
-        let (Some(start), Some(end)) = (range.start().as_const(), range.end().as_const()) else {
+        let (Some(start), Some(end)) = (
+            range.start_operand().word32_constant(),
+            range.end_operand().word32_constant(),
+        ) else {
             panic!("startup ranges have constant bounds");
         };
         bytes.entry(range.base().base.clone()).or_default().push((

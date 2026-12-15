@@ -980,8 +980,8 @@ fn memory_range_lists_definitionally_equal(
             // Wide endpoints currently require exact structural equality;
             // the residual equality oracle below has signed 32-bit semantics.
             left == right
-                || (left.int32_bounds().is_some()
-                    && right.int32_bounds().is_some()
+                || (!left.has_wide_bounds()
+                    && !right.has_wide_bounds()
                     && left.element_width() == right.element_width()
                     && pointers_proven_equal_for_memory_resolution(
                         left.base(),
@@ -991,13 +991,13 @@ fn memory_range_lists_definitionally_equal(
                     // TODO(M5-delete): range endpoints are written words
                     // until `MemoryRange` exposes operand views.
                     && int32_operand_values_equal_for_memory_resolution(
-                        left.start().into(),
-                        right.start().into(),
+                        left.start_operand(),
+                        right.start_operand(),
                         assumptions,
                     )
                     && int32_operand_values_equal_for_memory_resolution(
-                        left.end().into(),
-                        right.end().into(),
+                        left.end_operand(),
+                        right.end_operand(),
                         assumptions,
                     ))
         })
@@ -1070,8 +1070,8 @@ mod range_list_equality_graph_tests {
             &branch,
             &MemoryRange::new_with_element_width(
                 base,
-                crate::kernel::MachineOperandView::Old(&right.start().clone()),
-                crate::kernel::MachineOperandView::Old(&right.end().clone()),
+                right.start_operand(),
+                right.end_operand(),
                 1
             ),
         ));

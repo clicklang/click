@@ -1157,8 +1157,7 @@ fn fixed_wide_range_returns_keep_their_original_index_kind() {
             .unwrap()
             .memory_own_range()
             .unwrap()
-            .wide_bounds()
-            .is_some()
+            .has_wide_bounds()
     );
     assert!(result.satisfies_fact(&range(0, 8), &facts));
 }

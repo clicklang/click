@@ -5063,8 +5063,8 @@ mod held_separation_tests {
                 };
                 let wide = Resource::Memory(MemoryRange::new_wide(
                     narrow.base().clone(),
-                    crate::kernel::MachineOperandView::Old(&narrow.start().clone()),
-                    crate::kernel::MachineOperandView::Old(&narrow.end().clone()),
+                    narrow.start_operand(),
+                    narrow.end_operand(),
                     4,
                 ));
                 assert!(!facts.contains(&separation(wide, right.clone())));

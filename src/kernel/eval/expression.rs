@@ -3941,33 +3941,25 @@ fn indexed_access_plan<'a>(
         IndexedAccess::ImplicitStore => {
             let mut owners = resources.owned_memory_facts_in_block(&address.base);
             let range = owners.next()?.memory_own_range()?;
-            if owners.next().is_some()
-                || range.base() != address
-                || range.start().as_const() != Some(0)
-            {
+            if owners.next().is_some() || range.base() != address {
                 return None;
             }
             range
         }
     };
-    if range.has_wide_bounds() != wide || range.element_width() != element_type.byte_width() {
+    if range.has_wide_bounds() != wide
+        || range.element_width() != element_type.byte_width()
+        || implicit && range.start_operand().word32_constant() != Some(0)
+    {
         return None;
     }
     let index_view = MachineOperandView::Shared(&index);
     let (lower, upper) = if wide {
-        let (start, end) = range.wide_bounds()?;
+        let (start, end) = range.wide_bound_operands()?;
         let compare = StoredConditionTerm::unsigned_word64_order_views;
         (
-            compare(
-                CompareRelation::LessEqual,
-                MachineOperandView::Old(start),
-                index_view,
-            ),
-            compare(
-                CompareRelation::LessThan,
-                index_view,
-                MachineOperandView::Old(end),
-            ),
+            compare(CompareRelation::LessEqual, start, index_view),
+            compare(CompareRelation::LessThan, index_view, end),
         )
     } else {
         let compare = |relation, operands| {
@@ -3976,12 +3968,9 @@ fn indexed_access_plan<'a>(
         (
             compare(
                 CompareRelation::LessEqual,
-                [MachineOperandView::Old(range.start()), index_view],
+                [range.start_operand(), index_view],
             ),
-            compare(
-                CompareRelation::LessThan,
-                [index_view, MachineOperandView::Old(range.end())],
-            ),
+            compare(CompareRelation::LessThan, [index_view, range.end_operand()]),
         )
     };
     Some(IndexedAccessPlan {

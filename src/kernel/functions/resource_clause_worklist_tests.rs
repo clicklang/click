@@ -313,13 +313,18 @@ fn retrying_a_composite_clause_keeps_the_point_of_its_nested_bound_read() {
         .facts()
         .iter()
         .find(|fact| {
-            fact.is_view() && fact.memory_range().is_some_and(|range| {
-                range.base() == &target
-                    && matches!(
-                        range.end(), OldMachineTerm::MemoryLoad(at, address, LoadKind::Int32)
-                            if **address == slot && at.read_version_id() == state.program_point_id()
-                    )
-            })
+            fact.is_view()
+                && fact.memory_range().is_some_and(|range| {
+                    range.base() == &target
+                        && crate::kernel::memory_history::with_atomic_read_parts(
+                            range.end_operand(),
+                            |(at, address, kind)| {
+                                kind == LoadKind::Int32
+                                    && address == &slot
+                                    && at.read_version_id() == state.program_point_id()
+                            },
+                        ) == Some(true)
+                })
         })
         .expect("the section supplies the nested child using the actual point");
     let (_, added) = resource_clause_supply_with_fact(

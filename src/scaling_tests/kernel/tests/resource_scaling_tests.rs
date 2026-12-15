@@ -1374,7 +1374,7 @@ fn normalizing_external_ranges_compares_only_related_bases() {
         assert_eq!(normalized.facts().len(), size as usize);
         assert!(normalized.facts().iter().all(|fact| {
             let range = fact.memory_own_range().unwrap();
-            range.start().as_const() == Some(0) && range.end().as_const() == Some(2)
+            range.constant_start() == Some(0) && range.constant_end() == Some(2)
         }));
         samples.push(work);
     }

@@ -6826,10 +6826,9 @@ pub struct MemoryRange {
     /// The array object of the pointer that named the range. It has no
     /// bounds of its own: the range's bytes are its bounds.
     pub(super) carrier: ArrayObject,
-    /// The bounds, in elements. Read them through [`MemoryRange::start`]
-    /// and [`MemoryRange::end`], which hold only for an `Int32` range, or
-    /// through [`MemoryRange::wide_bounds`]: a term carries no width, so a
-    /// wide bound read as a signed 32-bit index is a different number.
+    /// The endpoints in elements. Read both with [`MemoryRange::stored_bounds`]
+    /// and interpret them in the range's index type. Reading a wide bound
+    /// as a signed 32-bit index would change its value.
     start_bound: StoredMachineTerm,
     end_bound: StoredMachineTerm,
     /// The size in bytes of one logical element in `start..end`.
@@ -19674,11 +19673,7 @@ impl TypeParameterName {
     /// name the same term; a proof learns of it only the facts the program's
     /// language states for every type, and an instance reads it as its own
     /// type's size.
-    /// The type whose `sizeof(T)` `term` is, for a type of abstract size.
-    pub fn of_size_term(term: &OldMachineTerm) -> Option<Self> {
-        Self::of_size_operand(term.into())
-    }
-
+    /// Return the abstract type named by a `sizeof(T)` operand.
     pub(crate) fn of_size_operand(operand: MachineOperandView<'_>) -> Option<Self> {
         let parameter = Self::of_term_name(Self::size_operand_name(operand)?)?;
         parameter.has_abstract_size().then_some(parameter)
