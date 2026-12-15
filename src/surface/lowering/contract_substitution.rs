@@ -178,77 +178,62 @@ pub(in crate::surface) fn unfold_selected_predicates_in_proposition(
             )?),
         )),
         SyntaxProposition::ForAll {
-            click_type: interface_type,
+            click_type,
             name,
             written_name,
             body,
-        } => Ok(SyntaxProposition::ForAll {
-            click_type: interface_type.clone(),
-            name: name.clone(),
-            written_name: written_name.clone(),
-            body: Box::new(unfold_selected_predicates_in_proposition(
+        }
+        | SyntaxProposition::Exists {
+            click_type,
+            name,
+            written_name,
+            body,
+        } => {
+            let body = unfold_selected_predicates_in_proposition(
                 predicate_environment,
                 selected,
                 body,
                 active,
                 recursive,
-            )?),
-        }),
-        SyntaxProposition::Exists {
-            click_type: interface_type,
-            name,
-            written_name,
-            body,
-        } => Ok(SyntaxProposition::Exists {
-            click_type: interface_type.clone(),
-            name: name.clone(),
-            written_name: written_name.clone(),
-            body: Box::new(unfold_selected_predicates_in_proposition(
-                predicate_environment,
-                selected,
+            )?;
+            Ok(typed_quantifier(
+                matches!(proposition, SyntaxProposition::ForAll { .. }),
+                click_type.clone(),
+                name.clone(),
+                written_name.clone(),
                 body,
-                active,
-                recursive,
-            )?),
-        }),
+            ))
+        }
         SyntaxProposition::RangeAll {
             start,
             end,
             item,
             written_item,
             body,
-        } => Ok(SyntaxProposition::RangeAll {
-            start: start.clone(),
-            end: end.clone(),
-            item: item.clone(),
-            written_item: written_item.clone(),
-            body: Box::new(unfold_selected_predicates_in_proposition(
-                predicate_environment,
-                selected,
-                body,
-                active,
-                recursive,
-            )?),
-        }),
-        SyntaxProposition::RangeAny {
+        }
+        | SyntaxProposition::RangeAny {
             start,
             end,
             item,
             written_item,
             body,
-        } => Ok(SyntaxProposition::RangeAny {
-            start: start.clone(),
-            end: end.clone(),
-            item: item.clone(),
-            written_item: written_item.clone(),
-            body: Box::new(unfold_selected_predicates_in_proposition(
+        } => {
+            let body = unfold_selected_predicates_in_proposition(
                 predicate_environment,
                 selected,
                 body,
                 active,
                 recursive,
-            )?),
-        }),
+            )?;
+            Ok(range_quantifier(
+                matches!(proposition, SyntaxProposition::RangeAll { .. }),
+                start.clone(),
+                end.clone(),
+                item.clone(),
+                written_item.clone(),
+                body,
+            ))
+        }
         SyntaxProposition::PredicateCall { name, arguments } => {
             Ok(SyntaxProposition::PredicateCall {
                 name: name.clone(),
@@ -463,44 +448,27 @@ fn substitute_click_proposition_nonlogical(
             pointer: substitute_contract_expression_in(pointer, substitutions)?,
         }),
         SyntaxProposition::ForAll {
-            click_type: interface_type,
+            click_type,
             name,
             written_name,
             body,
-        } => {
-            let scoped = substitutions.without_binding(name);
-            let original_name = name.clone();
-            let (name, body) = prepare_click_proposition_binding_body(name, body, &scoped)?;
-            Ok(SyntaxProposition::ForAll {
-                click_type: interface_type.clone(),
-                written_name: written_name.clone().or_else(|| {
-                    (name != original_name)
-                        .then(|| original_name.written().map(str::to_owned))
-                        .flatten()
-                }),
-                name,
-                body: Box::new(body),
-            })
         }
-        SyntaxProposition::Exists {
-            click_type: interface_type,
+        | SyntaxProposition::Exists {
+            click_type,
             name,
             written_name,
             body,
         } => {
             let scoped = substitutions.without_binding(name);
-            let original_name = name.clone();
-            let (name, body) = prepare_click_proposition_binding_body(name, body, &scoped)?;
-            Ok(SyntaxProposition::Exists {
-                click_type: interface_type.clone(),
-                written_name: written_name.clone().or_else(|| {
-                    (name != original_name)
-                        .then(|| original_name.written().map(str::to_owned))
-                        .flatten()
-                }),
-                name,
-                body: Box::new(body),
-            })
+            let (fresh, body) = prepare_click_proposition_binding_body(name, body, &scoped)?;
+            let written = binder_spelling(written_name.clone(), name, &fresh);
+            Ok(typed_quantifier(
+                matches!(proposition, SyntaxProposition::ForAll { .. }),
+                click_type.clone(),
+                fresh,
+                written,
+                body,
+            ))
         }
         SyntaxProposition::RangeAll {
             start,
@@ -508,24 +476,8 @@ fn substitute_click_proposition_nonlogical(
             item,
             written_item,
             body,
-        } => {
-            let scoped = substitutions.without_binding(item);
-            let original_item = item.clone();
-            let (item, body) = prepare_click_proposition_binding_body(item, body, &scoped)?;
-            let written_item = written_item.clone().or_else(|| {
-                (item != original_item)
-                    .then(|| original_item.written().map(str::to_owned))
-                    .flatten()
-            });
-            Ok(SyntaxProposition::RangeAll {
-                start: substitute_contract_expression_in(start, substitutions)?,
-                end: substitute_contract_expression_in(end, substitutions)?,
-                item,
-                written_item,
-                body: Box::new(body),
-            })
         }
-        SyntaxProposition::RangeAny {
+        | SyntaxProposition::RangeAny {
             start,
             end,
             item,
@@ -533,20 +485,16 @@ fn substitute_click_proposition_nonlogical(
             body,
         } => {
             let scoped = substitutions.without_binding(item);
-            let original_item = item.clone();
-            let (item, body) = prepare_click_proposition_binding_body(item, body, &scoped)?;
-            let written_item = written_item.clone().or_else(|| {
-                (item != original_item)
-                    .then(|| original_item.written().map(str::to_owned))
-                    .flatten()
-            });
-            Ok(SyntaxProposition::RangeAny {
-                start: substitute_contract_expression_in(start, substitutions)?,
-                end: substitute_contract_expression_in(end, substitutions)?,
-                item,
-                written_item,
-                body: Box::new(body),
-            })
+            let (fresh, body) = prepare_click_proposition_binding_body(item, body, &scoped)?;
+            let written = binder_spelling(written_item.clone(), item, &fresh);
+            Ok(range_quantifier(
+                matches!(proposition, SyntaxProposition::RangeAll { .. }),
+                substitute_contract_expression_in(start, substitutions)?,
+                substitute_contract_expression_in(end, substitutions)?,
+                fresh,
+                written,
+                body,
+            ))
         }
         SyntaxProposition::PredicateCall { name, .. }
             if crate::kernel::TerminationAtomKind::from_spelling(name).is_some() =>
@@ -563,6 +511,71 @@ fn substitute_click_proposition_nonlogical(
             })
         }
         _ => unreachable!("logical proposition dispatched to nonlogical substitution"),
+    }
+}
+
+fn binder_spelling(
+    written: Option<String>,
+    original: &SurfaceBinder,
+    fresh: &SurfaceBinder,
+) -> Option<String> {
+    if written.is_none() && original != fresh {
+        original.written().map(str::to_owned)
+    } else {
+        written
+    }
+}
+
+fn typed_quantifier(
+    all: bool,
+    click_type: ClickType,
+    name: SurfaceBinder,
+    written_name: Option<String>,
+    body: SyntaxProposition,
+) -> SyntaxProposition {
+    let body = Box::new(body);
+    if all {
+        SyntaxProposition::ForAll {
+            click_type,
+            name,
+            written_name,
+            body,
+        }
+    } else {
+        SyntaxProposition::Exists {
+            click_type,
+            name,
+            written_name,
+            body,
+        }
+    }
+}
+
+fn range_quantifier(
+    all: bool,
+    start: SyntaxTerm,
+    end: SyntaxTerm,
+    item: SurfaceBinder,
+    written_item: Option<String>,
+    body: SyntaxProposition,
+) -> SyntaxProposition {
+    let body = Box::new(body);
+    if all {
+        SyntaxProposition::RangeAll {
+            start,
+            end,
+            item,
+            written_item,
+            body,
+        }
+    } else {
+        SyntaxProposition::RangeAny {
+            start,
+            end,
+            item,
+            written_item,
+            body,
+        }
     }
 }
 
@@ -887,70 +900,57 @@ fn rewrite_click_proposition_expression(
             (SyntaxProposition::Not(Box::new(body)), changed)
         }
         SyntaxProposition::ForAll {
-            click_type: interface_type,
+            click_type,
             name,
+            written_name,
             body,
-            ..
         }
         | SyntaxProposition::Exists {
-            click_type: interface_type,
+            click_type,
             name,
+            written_name,
             body,
-            ..
         } => {
             let (body, changed) = rewrite_proposition(body);
-            let rewritten = match proposition {
-                SyntaxProposition::ForAll { .. } => SyntaxProposition::ForAll {
-                    click_type: interface_type.clone(),
-                    name: name.clone(),
-                    written_name: proposition.written_quantifier_name().map(str::to_string),
-                    body: Box::new(body),
-                },
-                SyntaxProposition::Exists { .. } => SyntaxProposition::Exists {
-                    click_type: interface_type.clone(),
-                    name: name.clone(),
-                    written_name: proposition.written_quantifier_name().map(str::to_string),
-                    body: Box::new(body),
-                },
-                _ => unreachable!(),
-            };
-            (rewritten, changed)
+            (
+                typed_quantifier(
+                    matches!(proposition, SyntaxProposition::ForAll { .. }),
+                    click_type.clone(),
+                    name.clone(),
+                    written_name.clone(),
+                    body,
+                ),
+                changed,
+            )
         }
         SyntaxProposition::RangeAll {
             start,
             end,
             item,
+            written_item,
             body,
-            ..
         }
         | SyntaxProposition::RangeAny {
             start,
             end,
             item,
+            written_item,
             body,
-            ..
         } => {
             let (start, start_changed) = expression(start);
             let (end, end_changed) = expression(end);
-            let (body, body_changed) = rewrite_proposition(body);
-            let rewritten = match proposition {
-                SyntaxProposition::RangeAll { .. } => SyntaxProposition::RangeAll {
+            let (body, changed) = rewrite_proposition(body);
+            (
+                range_quantifier(
+                    matches!(proposition, SyntaxProposition::RangeAll { .. }),
                     start,
                     end,
-                    item: item.clone(),
-                    written_item: proposition.written_quantifier_name().map(str::to_string),
-                    body: Box::new(body),
-                },
-                SyntaxProposition::RangeAny { .. } => SyntaxProposition::RangeAny {
-                    start,
-                    end,
-                    item: item.clone(),
-                    written_item: proposition.written_quantifier_name().map(str::to_string),
-                    body: Box::new(body),
-                },
-                _ => unreachable!(),
-            };
-            (rewritten, start_changed || end_changed || body_changed)
+                    item.clone(),
+                    written_item.clone(),
+                    body,
+                ),
+                start_changed || end_changed || changed,
+            )
         }
         SyntaxProposition::PredicateCall { name, arguments } => {
             let mut changed = false;
@@ -2067,6 +2067,10 @@ fn apply_contract_let_expressions_inner(
     bindings: &[ContractLetBinding],
     capture_names: &BTreeSet<crate::kernel::BindingName>,
 ) -> Result<SyntaxProposition, String> {
+    let all = matches!(
+        proposition,
+        SyntaxProposition::ForAll { .. } | SyntaxProposition::RangeAll { .. }
+    );
     match proposition {
         SyntaxProposition::Value(expression) => Ok(SyntaxProposition::Value(
             apply_contract_lets_to_expression(expression, bindings)?,
@@ -2162,66 +2166,33 @@ fn apply_contract_let_expressions_inner(
             )?),
         )),
         SyntaxProposition::ForAll {
-            click_type: interface_type,
+            click_type,
             name,
             written_name,
             body,
-        } => {
-            let scoped = contract_lets_without_name(bindings, &name);
-            let original_name = name.clone();
-            let (name, body) = prepare_contract_let_binding_body(
-                &name,
-                *body,
-                &scoped,
-                capture_names,
-                interface_type == ClickType::Integer,
-            )?;
-            let written_name = written_name.or_else(|| {
-                (name != original_name)
-                    .then(|| original_name.written().map(str::to_owned))
-                    .flatten()
-            });
-            Ok(SyntaxProposition::ForAll {
-                click_type: interface_type,
-                name,
-                written_name,
-                body: Box::new(apply_contract_let_expressions_inner(
-                    body,
-                    &scoped,
-                    capture_names,
-                )?),
-            })
         }
-        SyntaxProposition::Exists {
-            click_type: interface_type,
+        | SyntaxProposition::Exists {
+            click_type,
             name,
             written_name,
             body,
         } => {
             let scoped = contract_lets_without_name(bindings, &name);
-            let original_name = name.clone();
-            let (name, body) = prepare_contract_let_binding_body(
+            let (fresh, body) = prepare_contract_let_binding_body(
                 &name,
                 *body,
                 &scoped,
                 capture_names,
-                interface_type == ClickType::Integer,
+                click_type == ClickType::Integer,
             )?;
-            let written_name = written_name.or_else(|| {
-                (name != original_name)
-                    .then(|| original_name.written().map(str::to_owned))
-                    .flatten()
-            });
-            Ok(SyntaxProposition::Exists {
-                click_type: interface_type,
-                name,
-                written_name,
-                body: Box::new(apply_contract_let_expressions_inner(
-                    body,
-                    &scoped,
-                    capture_names,
-                )?),
-            })
+            let written = binder_spelling(written_name, &name, &fresh);
+            Ok(typed_quantifier(
+                all,
+                click_type,
+                fresh,
+                written,
+                apply_contract_let_expressions_inner(body, &scoped, capture_names)?,
+            ))
         }
         SyntaxProposition::RangeAll {
             start,
@@ -2229,29 +2200,8 @@ fn apply_contract_let_expressions_inner(
             item,
             written_item,
             body,
-        } => {
-            let scoped = contract_lets_without_name(bindings, &item);
-            let original_item = item.clone();
-            let (item, body) =
-                prepare_contract_let_binding_body(&item, *body, &scoped, capture_names, false)?;
-            let written_item = written_item.or_else(|| {
-                (item != original_item)
-                    .then(|| original_item.written().map(str::to_owned))
-                    .flatten()
-            });
-            Ok(SyntaxProposition::RangeAll {
-                start: apply_contract_lets_to_expression(start, bindings)?,
-                end: apply_contract_lets_to_expression(end, bindings)?,
-                item,
-                written_item,
-                body: Box::new(apply_contract_let_expressions_inner(
-                    body,
-                    &scoped,
-                    capture_names,
-                )?),
-            })
         }
-        SyntaxProposition::RangeAny {
+        | SyntaxProposition::RangeAny {
             start,
             end,
             item,
@@ -2259,25 +2209,17 @@ fn apply_contract_let_expressions_inner(
             body,
         } => {
             let scoped = contract_lets_without_name(bindings, &item);
-            let original_item = item.clone();
-            let (item, body) =
+            let (fresh, body) =
                 prepare_contract_let_binding_body(&item, *body, &scoped, capture_names, false)?;
-            let written_item = written_item.or_else(|| {
-                (item != original_item)
-                    .then(|| original_item.written().map(str::to_owned))
-                    .flatten()
-            });
-            Ok(SyntaxProposition::RangeAny {
-                start: apply_contract_lets_to_expression(start, bindings)?,
-                end: apply_contract_lets_to_expression(end, bindings)?,
-                item,
-                written_item,
-                body: Box::new(apply_contract_let_expressions_inner(
-                    body,
-                    &scoped,
-                    capture_names,
-                )?),
-            })
+            let written = binder_spelling(written_item, &item, &fresh);
+            Ok(range_quantifier(
+                all,
+                apply_contract_lets_to_expression(start, bindings)?,
+                apply_contract_lets_to_expression(end, bindings)?,
+                fresh,
+                written,
+                apply_contract_let_expressions_inner(body, &scoped, capture_names)?,
+            ))
         }
         SyntaxProposition::PredicateCall { name, arguments } => {
             Ok(SyntaxProposition::PredicateCall {
