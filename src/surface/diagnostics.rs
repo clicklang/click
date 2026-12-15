@@ -9532,10 +9532,6 @@ fn lowering_only_variable(prefix: &str, id: u64) -> String {
     }
 }
 
-pub(super) fn describe_bitvector(term: &OldMachineTerm) -> String {
-    describe_bitvector_with_context(term, ParameterBinding::default())
-}
-
 fn describe_machine_cell(
     operand: MachineOperandView<'_>,
     binding: ParameterBinding<'_>,
@@ -9571,6 +9567,7 @@ pub(super) fn describe_machine_operand(
     operand: MachineOperandView<'_>,
     parameter_binding: ParameterBinding<'_>,
 ) -> String {
+    let operand = operand.written_producer();
     if let Some(cell) = describe_machine_cell(operand, parameter_binding) {
         return cell;
     }
@@ -9622,139 +9619,66 @@ pub(super) fn describe_machine_operand(
             )
         };
     }
-    if let MachineOperandView::Shared(root) = operand
-        && matches!(root.node(), crate::kernel::KernelTermNode::Match(_))
-    {
+    if operand.is_match() {
         return "match <algebraic value> { ... }".to_string();
     }
-    // A typed machine operation reads from its own operands; only the
-    // shapes below that have no typed arm yet go through the export.
-    if let MachineOperandView::Shared(root) = operand
-        && let crate::kernel::KernelTermNode::MachineBinary {
-            operator,
-            arguments,
-            ..
-        } = root.node()
-    {
+    let describe = |child| describe_machine_operand(child, parameter_binding);
+    if let Some((_, operator, [left, right])) = operand.binary() {
         return format!(
             "({} {} {})",
-            describe_machine_operand(MachineOperandView::Shared(&arguments[0]), parameter_binding),
+            describe(left),
             operator.program_symbol(),
-            describe_machine_operand(MachineOperandView::Shared(&arguments[1]), parameter_binding)
+            describe(right)
         );
     }
-    let written;
-    let term = match operand {
-        MachineOperandView::Old(term) => term,
-        MachineOperandView::Shared(_) => {
-            written = operand.written_predicate_operand();
-            &written
+    if let Some((_, crate::kernel::MachineUnaryOp::BitwiseNot, child)) = operand.unary() {
+        return format!("~{}", describe(child));
+    }
+    if let Some((_, _, [start, end, initial, body])) = operand.fold() {
+        return format!(
+            "({}..{}).fold({}, |acc, k| {{ {} }})",
+            describe(start),
+            describe(end),
+            describe(initial),
+            describe(body)
+        );
+    }
+    if let Some(application) = operand.counted_application() {
+        return crate::surface::proof_diagnostics::render::source_application_count(
+            application,
+            parameter_binding,
+        );
+    }
+    if let Some((name, words)) = operand.word_call() {
+        if let Some(layout) = crate::kernel::layout_term_spelling(name, words.len()) {
+            return crate::languages::display_source_names(&layout).into_owned();
         }
-    };
-    match term {
-        OldMachineTerm::SharedLeaf(_) => format!("{term:?}"),
-        OldMachineTerm::RetainedLiteral(leaf) => {
-            let (format, bits) = leaf.literal_bits();
-            describe_written_machine_literal(format, bits)
-        }
-        OldMachineTerm::RetainedVariable(variable) => {
-            describe_machine_variable(*variable.variable(), parameter_binding)
-        }
-        crate::kernel::OldMachineTerm::RetainedUnary(unary)
-            if unary.parts().0 == crate::kernel::MachineIntegerType::Int32 =>
-        {
-            let value = unary.written_child();
-            format!(
-                "~{}",
-                describe_bitvector_with_context(value, parameter_binding)
-            )
-        }
-        OldMachineTerm::FloatArithmetic(operation) if operation.operator().is_none() => {
-            let (_, value) = operation.unary_spelling().expect("float negation");
-            format!(
-                "-{}",
-                describe_bitvector_with_context(value, parameter_binding)
-            )
-        }
-        OldMachineTerm::RetainedUnary(unary) => {
-            let value = unary.written_child();
-            format!(
-                "~{}",
-                describe_bitvector_with_context(value, parameter_binding)
-            )
-        }
-        // A fold body is an arbitrary term over its own binders, so it has no
-        // shorter source spelling; render it through the bounded proposition
-        // printer rather than dumping the developer structure.
-        OldMachineTerm::RangeFold {
-            start,
-            end,
-            initial,
-            accumulator,
-            item,
-            body,
-        } => {
-            let _ = (accumulator, item);
-            format!(
-                "({}..{}).fold({}, |acc, k| {{ {} }})",
-                describe_bitvector_with_context(start, parameter_binding),
-                describe_bitvector_with_context(end, parameter_binding),
-                describe_bitvector_with_context(initial, parameter_binding),
-                describe_bitvector_with_context(body, parameter_binding)
-            )
-        }
-        OldMachineTerm::PureFunctionApplication { name, arguments }
-            if let Some(spelled) = crate::kernel::layout_term_spelling(name, arguments.len()) =>
-        {
-            crate::languages::display_source_names(&spelled).into_owned()
-        }
-        OldMachineTerm::PureFunctionApplication {
-            name,
-            arguments: values,
-        } => format!(
+        return format!(
             "{}({})",
             name,
-            values
-                .iter()
-                .map(|argument| { describe_bitvector_with_context(argument, parameter_binding) })
-                .collect::<Vec<_>>()
-                .join(", ")
-        ),
-        OldMachineTerm::ClickFunctionApplication {
-            name, arguments, ..
-        } => crate::surface::proof_diagnostics::render::source_click_call(
+            words.iter().map(describe).collect::<Vec<_>>().join(", ")
+        );
+    }
+    if let Some((name, arguments)) = operand.mixed_call() {
+        return crate::surface::proof_diagnostics::render::source_click_call(
             name,
             arguments,
             parameter_binding,
-        ),
-        OldMachineTerm::PureApplicationCount(application) => {
-            crate::surface::proof_diagnostics::render::source_application_count(
-                application,
+        );
+    }
+    match operand {
+        MachineOperandView::Old(OldMachineTerm::FloatArithmetic(operation)) => {
+            describe_float_diagnostic_operand(
+                crate::kernel::FloatOperandView::Shared(&operation.root()),
                 parameter_binding,
             )
         }
-        OldMachineTerm::AlgebraicMatch { .. } => "match <algebraic value> { ... }".to_string(),
-        OldMachineTerm::MemoryLoad(..) | OldMachineTerm::IntegerAddress(..) => {
-            unreachable!("described from the cell above")
-        }
-        // A generic input can lend a written conversion even when its root has
-        // no dedicated machine operator.
-        OldMachineTerm::Cast { .. }
-        | OldMachineTerm::If { .. }
-        | OldMachineTerm::IntegerToMachine { .. }
-        | OldMachineTerm::BoolCast { .. } => {
-            describe_machine_operand(MachineOperandView::Old(term), parameter_binding)
-        }
-        term => {
-            let (operator, left, right) = term
-                .as_binary()
-                .expect("every other variant has its own arm");
-            describe_binary_bitvector_with_context(
-                left,
-                operator.program_symbol(),
-                right,
-                parameter_binding,
-            )
+        MachineOperandView::Old(word @ OldMachineTerm::SharedLeaf(_)) => format!("{word:?}"),
+        MachineOperandView::Old(_) => unreachable!("written machine operand head handled above"),
+        // A carried application can still have a written descriptor. Keep the
+        // bridge at the untyped input, away from its arithmetic parents.
+        MachineOperandView::Shared(_) => {
+            describe_bitvector_with_context(&operand.written_predicate_operand(), parameter_binding)
         }
     }
 }
@@ -9830,21 +9754,6 @@ fn first_matching_parameter<'p>(
     None
 }
 
-pub(super) fn describe_binary_bitvector_with_context(
-    left: &OldMachineTerm,
-    operator: &str,
-    right: &OldMachineTerm,
-    parameter_binding: ParameterBinding<'_>,
-) -> String {
-    format!(
-        "({} {operator} {})",
-        describe_bitvector_with_context(left, parameter_binding),
-        describe_bitvector_with_context(right, parameter_binding)
-    )
-}
-
-/// [`describe_pointer_offset`] with each scaled index spelled in the
-/// caller's names where it has them (`j * 4` rather than `… * 4`).
 fn describe_pointer_offset_with_context(
     offset: &AddressOffset,
     parameter_binding: ParameterBinding<'_>,
@@ -10071,13 +9980,13 @@ fn describe_condition_with_context(
 }
 
 fn describe_overflow_condition(view: crate::kernel::BooleanOperandView<'_>) -> Option<String> {
-    let (_, operation, operands) = view.overflow()?;
-    let [left, right] = operands.map(crate::kernel::MachineOperandView::written_predicate_operand);
+    let (_, operation, [left, right]) = view.overflow()?;
+    let binding = ParameterBinding::default();
     Some(format!(
         "overflow({} {} {})",
-        describe_bitvector(&left),
+        describe_machine_operand(left, binding),
         operation.program_symbol(),
-        describe_bitvector(&right)
+        describe_machine_operand(right, binding)
     ))
 }
 
@@ -10095,7 +10004,7 @@ fn describe_logical_condition(
         return Some(
             crate::surface::proof_diagnostics::render::source_click_call(
                 call.name(),
-                call.arguments(),
+                call.argument_views(),
                 parameter_binding,
             ),
         );
@@ -10138,19 +10047,6 @@ pub(super) fn describe_stated_fact(
     parameter_binding: ParameterBinding<'_>,
 ) -> String {
     describe_pure_fact(fact, parameter_binding)
-}
-
-#[cfg(test)]
-pub(super) fn describe_binary_condition(
-    left: &OldMachineTerm,
-    operator: &str,
-    right: &OldMachineTerm,
-) -> String {
-    format!(
-        "{} {operator} {}",
-        describe_bitvector(left),
-        describe_bitvector(right)
-    )
 }
 
 fn describe_float_condition(
@@ -10340,13 +10236,14 @@ mod boolean_value_diagnostic_tests {
                 crate::kernel::MachineIntegerType::UInt8,
                 variable,
             )),
-            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                OldMachineTerm::bool_cast_stored(MachineIntegerType::UInt32, held.clone()),
+            crate::kernel::test_terms::uint32_value(KernelTerm::boolean_cast(
+                MachineIntegerType::UInt32,
+                guard.clone(),
             )),
-            crate::kernel::uint8(OldMachineTerm::bool_cast_stored(
+            crate::kernel::test_terms::machine_value(
                 MachineIntegerType::UInt8,
-                held.clone(),
-            )),
+                KernelTerm::boolean_cast(MachineIntegerType::UInt8, guard.clone()),
+            ),
         ]
         .map(ProgramExpression::value);
         let binding = ParameterBinding::new(&parameters, &arguments);
@@ -10429,10 +10326,10 @@ mod boolean_value_diagnostic_tests {
         let names = ["left_flag", "right_flag"]
             .map(|name| ImportedParameter::new(InterfaceType::UInt8, name.into(), None));
         let arguments = guards.each_ref().map(|guard| {
-            ProgramExpression::value(crate::kernel::uint8(OldMachineTerm::bool_cast_stored(
+            ProgramExpression::value(crate::kernel::test_terms::machine_value(
                 MachineIntegerType::UInt8,
-                guard.clone(),
-            )))
+                KernelTerm::boolean_cast(MachineIntegerType::UInt8, guard.kernel_operand()),
+            ))
         });
         let binding = ParameterBinding::new(&names, &arguments);
         for (guard, name) in guards.iter().zip(&names) {
@@ -10450,25 +10347,38 @@ mod boolean_value_diagnostic_tests {
 #[cfg(test)]
 mod float_diagnostic_tests {
     use super::*;
+    use crate::kernel::test_terms::{float_literal, written_mixed_call};
     use crate::kernel::{
         FloatBinaryOperator, FloatClassification, KernelFloatType, KernelTerm, KernelTermExport,
-        KernelTermImport, ProgramPoint, StoredConditionTerm, SymbolicMemory,
+        KernelType, ProgramPoint, StoredConditionTerm, SymbolicMemory,
     };
-
-    /// A Click call inside a machine word spells each argument from its
-    /// retained typed value, not a placeholder.
     #[test]
     fn a_click_call_in_a_word_spells_its_arguments() {
         let _session = crate::kernel::VerificationSession::enter();
-        let call = OldMachineTerm::ClickFunctionApplication {
-            name: "scale".into(),
-            arguments: vec![
+        let call = written_mixed_call(
+            MachineIntegerType::Int32,
+            "scale",
+            vec![
                 crate::kernel::PureFunctionArgument::Value(crate::kernel::int32(3)),
                 crate::kernel::PureFunctionArgument::Value(crate::kernel::int32(4)),
             ],
-            declared: crate::kernel::DeclaredResultType::int32(),
-        };
-        assert_eq!(describe_bitvector(&call), "scale(3, 4)");
+            crate::kernel::DeclaredResultType::int32(),
+        );
+        let selected = call
+            .node()
+            .written_word_mixed_call()
+            .expect("selected mixed call");
+        assert!(!selected.has_native_output());
+        let before = KernelTermExport::machine_export_count();
+        assert_eq!(
+            describe_machine_operand(
+                MachineOperandView::Shared(&call),
+                ParameterBinding::default()
+            ),
+            "scale(3, 4)"
+        );
+        assert!(!selected.has_native_output());
+        assert_eq!(KernelTermExport::machine_export_count(), before);
     }
 
     #[test]
@@ -10477,29 +10387,34 @@ mod float_diagnostic_tests {
         let point = ProgramPoint::starting_at(&SymbolicMemory::new());
         let cell = Address::symbolic(Variable(985_399));
         let names = ParameterBinding::default();
-        for (format, bits) in [
+        for (format, carrier, bits, suffix) in [
             (
                 KernelFloatType::Float32,
-                OldMachineTerm::uint32_constant(0x7fc0_0107),
+                MachineIntegerType::UInt32,
+                0x7fc0_0107,
+                "u32",
             ),
             (
                 KernelFloatType::Float64,
-                OldMachineTerm::uint64_constant(0x7ff8_0000_0000_0107),
+                MachineIntegerType::UInt64,
+                0x7ff8_0000_0000_0107,
+                "u64",
             ),
         ] {
-            let supplied_read =
-                OldMachineTerm::read_named(point.clone(), cell.clone(), format.load_kind());
-            let declared = OldMachineTerm::var(Variable(985_398));
-            let mut import = KernelTermImport::default();
-            let read = import.float(format, &supplied_read);
-            let literal = import.float(format, &bits);
-            let variable = import.float(format, &declared);
+            let read = KernelTerm::float_read(format, point.clone(), cell.shared().clone());
+            let literal = float_literal(format, carrier, bits);
+            let declared = Variable(985_398);
+            let variable =
+                KernelTerm::variable(KernelType::Program(format.program_type()), declared);
+            let name = lowering_only_variable("v", declared.0);
+            let location = describe_load_at(&cell, names);
+            let payload = format!("{bits}{suffix}");
             assert_eq!(
                 describe_execution_value(
                     &crate::kernel::ExecutionValue::Shared(variable.clone()),
-                    names,
+                    names
                 ),
-                describe_bitvector(&declared)
+                name,
             );
             let compare = KernelTerm::float_compare(
                 format,
@@ -10520,11 +10435,7 @@ mod float_diagnostic_tests {
             let classify_sum =
                 KernelTerm::float_classify(format, FloatClassification::Finite, sum.clone())
                     .unwrap();
-            let sum_spelling = format!(
-                "(-{} + {})",
-                describe_bitvector(&supplied_read),
-                describe_bitvector(&bits)
-            );
+            let sum_spelling = format!("(-{location} + {payload})");
             assert_eq!(
                 describe_execution_value(
                     &crate::kernel::ExecutionValue::Shared(sum.clone()),
@@ -10533,14 +10444,8 @@ mod float_diagnostic_tests {
                 sum_spelling
             );
             for (root, expected) in [
-                (
-                    compare,
-                    describe_binary_condition(&supplied_read, "<", &bits),
-                ),
-                (
-                    classify,
-                    format!("isFinite({})", describe_bitvector(&declared)),
-                ),
+                (compare, format!("{location} < {payload}")),
+                (classify, format!("isFinite({name})")),
                 (classify_sum, format!("isFinite({sum_spelling})")),
             ] {
                 let stored = StoredConditionTerm::from_root(root).unwrap();
@@ -10578,7 +10483,7 @@ mod float_diagnostic_tests {
             }
         }
         let format = KernelFloatType::Float32;
-        let literal = KernelTermImport::default().float(format, &OldMachineTerm::constant(1));
+        let literal = float_literal(format, MachineIntegerType::Int32, 1);
         let negate = KernelTerm::float_negate(format, literal.clone()).unwrap();
         assert_eq!(
             describe_execution_value(
@@ -10851,13 +10756,11 @@ mod wide_pointer_description_tests {
     #[test]
     fn a_conditional_address_index_keeps_its_cast_spelling_and_narrow_literals() {
         use crate::kernel::{
-            KernelTerm, KernelTermExport, KernelTermImport, MachineCastSpelling,
-            MachineIntegerType as M,
+            KernelTerm, KernelTermExport, MachineCastSpelling, MachineIntegerType as M,
         };
 
         let _session = crate::kernel::VerificationSession::enter();
-        let narrow = KernelTermImport::for_exact_field_inputs()
-            .machine(M::Int8, &OldMachineTerm::literal_word(M::Int8, 0x81));
+        let narrow = crate::kernel::test_terms::machine_literal(M::Int8, 0x81);
         let extended = KernelTerm::machine_cast_shared(
             MachineCastSpelling::Generic,
             M::Int8,
@@ -10871,17 +10774,7 @@ mod wide_pointer_description_tests {
         let guard = KernelTerm::boolean_literal(true);
         let nested = KernelTerm::machine_if_shared(M::Int32, [guard.clone(), converted, boolean]);
         let root = KernelTerm::machine_if_shared(M::Int32, [guard, extended, nested]);
-        let native = KernelTermExport::machine(&root).unwrap();
-        let expected = describe_address_index(
-            MachineOperandView::Old(&native),
-            ParameterBinding::default(),
-        );
-        assert!(
-            expected.contains("-127")
-                && expected.contains("to_int32(9)")
-                && expected.contains("false"),
-            "{expected}"
-        );
+        let expected = "(if true { (-127 as int32) } else { (if true { to_int32(9) } else { ((false) as int32) }) })";
         let exports = KernelTermExport::machine_export_count();
         let actual = describe_address_index(
             MachineOperandView::Shared(&root),
@@ -11016,7 +10909,7 @@ mod wide_pointer_description_tests {
             assert_eq!(describe_machine_word(view, format, parameters), "actual");
             // The load also depends on its address variable, which has no parameter.
             assert_eq!(
-                bitvector_is_source_spelled(&OldMachineTerm::var(variable), parameters),
+                bitvector_is_source_spelled(view, parameters),
                 variable != load
             );
             assert!(!root.has_cached_machine_leaf());
@@ -11059,14 +10952,10 @@ mod wide_pointer_description_tests {
                 .unwrap();
                 let arguments = cells.each_ref().map(|address| {
                     ProgramExpression::value(if ty == ProgramType::Int32 {
-                        crate::kernel::int32(OldMachineTerm::read_named(
-                            point.clone(),
-                            address.clone(),
-                            LoadKind::Int32,
-                        ))
+                        crate::kernel::test_terms::int32_read_value(point.clone(), address.clone())
                     } else {
-                        ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
-                            OldMachineTerm::integer_address(address.clone()),
+                        ProgramValue::UInt64(crate::kernel::test_terms::retained_uint64(
+                            crate::kernel::test_terms::integer_address(address),
                         ))
                     })
                 });
@@ -11344,66 +11233,71 @@ mod member_array_element_tests {
 #[cfg(test)]
 mod typed_machine_operand_tests {
     use super::*;
-    use crate::kernel::{KernelTerm, KernelType, MachineBinaryOp as Op, MachineIntegerType as Ty};
+    use crate::kernel::{KernelTerm, MachineBinaryOp as Op, MachineIntegerType as Ty};
 
     /// A typed machine operation reads as its export reads, operand by
     /// operand, without exporting the operation.
     #[test]
-    fn a_typed_machine_binary_reads_as_its_export_reads() {
-        let _session = crate::kernel::VerificationSession::enter();
-        let binding = ParameterBinding::default();
-        let word = |ty: Ty, id: u64| {
-            let program = match ty {
-                Ty::Int32 => ProgramType::Int32,
-                Ty::UInt32 => ProgramType::UInt32,
-                Ty::Int64 => ProgramType::Int64,
-                _ => ProgramType::UInt64,
-            };
-            KernelTerm::variable(KernelType::Program(program), Variable(id))
+    fn typed_binary_diagnostics_keep_each_literal_width_and_the_written_cast() {
+        use crate::kernel::test_terms::{
+            legacy_cast, machine_literal, machine_variable, uint32_var,
         };
-        let written = KernelTerm::written_machine_operand_view(
-            Ty::Int32,
-            MachineOperandView::Old(&OldMachineTerm::legacy_cast(
-                crate::kernel::MachineCastSpelling::UInt64From32,
-                Box::new(OldMachineTerm::var(Variable(998_801))),
-            )),
-        );
-        let mut roots = Vec::new();
-        for (ty, op) in [
-            (Ty::Int32, Op::Add),
-            (Ty::Int32, Op::Subtract),
-            (Ty::Int32, Op::Multiply),
-            (Ty::UInt32, Op::Add),
-            (Ty::Int64, Op::Multiply),
-            (Ty::UInt64, Op::Subtract),
-            (Ty::UInt64, Op::Add),
+        let _session = crate::kernel::VerificationSession::enter();
+        let describe = |root: &KernelTerm| {
+            describe_machine_operand(
+                MachineOperandView::Shared(root),
+                ParameterBinding::default(),
+            )
+        };
+        let name = |id| lowering_only_variable("v", id);
+        let before = crate::kernel::KernelTermExport::machine_export_count();
+        for (ty, op, symbol, literal) in [
+            (Ty::Int32, Op::Add, "+", "3"),
+            (Ty::Int32, Op::Subtract, "-", "3"),
+            (Ty::Int32, Op::Multiply, "*", "3"),
+            (Ty::UInt32, Op::Add, "+", "3u32"),
+            (Ty::Int64, Op::Multiply, "*", "3i64"),
+            (Ty::UInt64, Op::Subtract, "-", "3u64"),
+            (Ty::UInt64, Op::Add, "+", "3u64"),
         ] {
             let leaf = KernelTerm::machine_binary_shared(
                 ty,
                 op,
                 [
-                    word(ty, 998_802),
-                    KernelTerm::written_machine_literal(ty, 3),
+                    machine_variable(ty, Variable(998_802)),
+                    machine_literal(ty, 3),
                 ],
             );
-            let nested =
-                KernelTerm::machine_binary_shared(ty, Op::Add, [leaf.clone(), word(ty, 998_803)]);
-            roots.extend([leaf, nested]);
-        }
-        roots.push(KernelTerm::machine_binary_shared(
-            Ty::Int32,
-            Op::Subtract,
-            [written, word(Ty::Int32, 998_804)],
-        ));
-        for root in roots {
-            let operand = MachineOperandView::Shared(&root);
-            let exported = operand.written_predicate_operand();
+            let expected = format!("({} {symbol} {literal})", name(998_802));
+            assert_eq!(describe(&leaf), expected);
+            let nested = KernelTerm::machine_binary_shared(
+                ty,
+                Op::Add,
+                [leaf, machine_variable(ty, Variable(998_803))],
+            );
             assert_eq!(
-                describe_machine_operand(operand, binding),
-                describe_machine_operand(MachineOperandView::Old(&exported), binding),
-                "{root:?}"
+                describe(&nested),
+                format!("({expected} + {})", name(998_803))
             );
         }
+        let cast = legacy_cast(
+            crate::kernel::MachineCastSpelling::UInt64From32,
+            uint32_var(Variable(998_801)),
+        );
+        let written = crate::kernel::test_terms::written_slot(Ty::Int32, cast);
+        let difference = KernelTerm::machine_binary_shared(
+            Ty::Int32,
+            Op::Subtract,
+            [written, machine_variable(Ty::Int32, Variable(998_804))],
+        );
+        assert_eq!(
+            describe(&difference),
+            format!("(({} as uint64) - {})", name(998_801), name(998_804))
+        );
+        assert_eq!(
+            crate::kernel::KernelTermExport::machine_export_count(),
+            before
+        );
     }
 
     #[test]

@@ -7,6 +7,15 @@ use crate::kernel::{
     MachineOperandView, ProgramValue, RetainedInt32, RetainedInt64, RetainedUInt32, RetainedUInt64,
 };
 
+/// Keep the float width and the written carrier of its bits distinct.
+pub(crate) fn float_literal(
+    format: KernelFloatType,
+    carrier: MachineIntegerType,
+    bits: u128,
+) -> KernelTerm {
+    format.written_literal(carrier, bits)
+}
+
 /// An integer literal whose bit pattern fits the declared format.
 pub(crate) fn machine_literal_value(format: MachineIntegerType, bits: u128) -> ProgramValue {
     let literal = crate::kernel::MachineIntegerConstant::from_bits(format.format(), bits)

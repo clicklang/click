@@ -5,13 +5,11 @@
 //! shared DAG, include whole memory states, and grow without relation to
 //! the useful part of a diagnostic.
 
-#[cfg(test)]
-use crate::kernel::binary_node;
 use crate::kernel::{
     Address, AddressOffset, AlgebraicTerm, AlgebraicTermNode, AlgebraicValue, AlgebraicValueType,
-    ExecutionState, ExpressionOutcome, IntegerRangeFoldIndex, IntegerTerm, OldMachineTerm,
-    ProgramValue, Proposition, PureFunctionArgument, Resource, Sort, SpecCaptureRefusal,
-    StoredConditionTerm, SymbolicMemory, Term, Variable,
+    ApplicationArgumentView, ExecutionState, ExpressionOutcome, IntegerRangeFoldIndex, IntegerTerm,
+    OldMachineTerm, ProgramValue, Proposition, PureFunctionArgument, Resource, Sort,
+    SpecCaptureRefusal, StoredConditionTerm, SymbolicMemory, Term, Variable,
 };
 use crate::kernel::{
     BitvectorComparisonOp, BooleanOperandView, MachineCastSpelling, MachineOperandView,
@@ -2604,7 +2602,7 @@ impl Renderer<'_> {
             AlgebraicTermNode::PureFunctionApplication { name, arguments } => {
                 self.push(name);
                 self.push("(");
-                self.pure_arguments(arguments);
+                self.pure_arguments(arguments.iter().map(ApplicationArgumentView::Descriptor));
                 self.push(")");
             }
         }
@@ -2624,15 +2622,25 @@ impl Renderer<'_> {
         self.depth -= 1;
     }
 
-    fn pure_arguments(&mut self, arguments: &[PureFunctionArgument]) {
-        for (index, argument) in arguments.iter().enumerate() {
+    fn pure_arguments<'a>(&mut self, arguments: impl Iterator<Item = ApplicationArgumentView<'a>>) {
+        for (index, argument) in arguments.enumerate() {
             if self.truncated {
                 break;
             }
             if index > 0 {
                 self.push(", ");
             }
-            self.pure_argument(argument);
+            match argument {
+                ApplicationArgumentView::Descriptor(argument) => self.pure_argument(argument),
+                ApplicationArgumentView::Scalar(producer) => {
+                    if !self.visit() {
+                        return;
+                    }
+                    self.depth += 1;
+                    self.stored_cvalue(producer);
+                    self.depth -= 1;
+                }
+            }
         }
     }
 
@@ -2809,6 +2817,7 @@ impl Renderer<'_> {
     /// A predicate may carry an explicit machine argument whose program wrapper
     /// determines its written literal or variable spelling.
     fn written_machine_view(operand: MachineOperandView<'_>) -> MachineOperandView<'_> {
+        let operand = operand.written_producer();
         match operand {
             MachineOperandView::Shared(root) => root
                 .written_machine_input()
@@ -2916,7 +2925,7 @@ impl Renderer<'_> {
                 let name = application.name();
                 self.push(crate::surface::lambdas::callback_source_name(name).unwrap_or(name));
                 self.push("(");
-                self.pure_arguments(application.arguments());
+                self.pure_arguments(application.argument_views());
                 self.push(")");
             }
             IntegerNode::Match(matched) => {
@@ -3232,7 +3241,7 @@ impl Renderer<'_> {
         if let Some(application) = operand.counted_application() {
             self.push(application.name());
             self.push("(");
-            self.pure_arguments(application.arguments());
+            self.pure_arguments(application.argument_views());
             self.push(").len()");
             self.depth -= 1;
             return;
@@ -3336,6 +3345,14 @@ impl Renderer<'_> {
             self.depth -= 1;
             return;
         }
+        if let Some((name, arguments)) = operand.mixed_call() {
+            self.push(crate::surface::lambdas::callback_source_name(name).unwrap_or(name));
+            self.push("(");
+            self.pure_arguments(arguments);
+            self.push(")");
+            self.depth -= 1;
+            return;
+        }
         if let Some((name, words)) = operand.word_call() {
             if let Some(layout) = crate::kernel::layout_term_spelling(name, words.len()) {
                 self.push(&crate::languages::display_source_names(&layout));
@@ -3378,7 +3395,7 @@ impl Renderer<'_> {
             } => {
                 self.push(crate::surface::lambdas::callback_source_name(name).unwrap_or(name));
                 self.push("(");
-                self.pure_arguments(arguments);
+                self.pure_arguments(arguments.iter().map(ApplicationArgumentView::Descriptor));
                 self.push(")");
             }
             OldMachineTerm::IntegerAddress(pointer, _) => {
@@ -3628,7 +3645,7 @@ impl Renderer<'_> {
             crate::kernel::AddressBase::PureFunctionApplication(application) => {
                 self.push(application.name());
                 self.push("(");
-                self.pure_arguments(application.arguments());
+                self.pure_arguments(application.argument_views());
                 self.push(")");
             }
             crate::kernel::AddressBase::Concrete(s) | crate::kernel::AddressBase::Function(s) => {
@@ -3972,6 +3989,17 @@ mod tests {
     use super::render_internal_proposition_labeled as render_proposition_labeled;
     use super::*;
     use crate::kernel::SharedIntegerTerm;
+    use crate::kernel::test_terms::{
+        binary_root, conditions::written_comparison, int32_literal, int32_range_fold, int32_var,
+        machine_literal, numeric_address, stored, uint32_value,
+    };
+
+    fn describe(root: &crate::kernel::KernelTerm) -> String {
+        crate::surface::diagnostics::describe_machine_operand(
+            MachineOperandView::Shared(root),
+            ParameterBinding::default(),
+        )
+    }
 
     #[test]
     fn retained_float_parameter_and_result_labels_keep_only_the_selected_producer() {
@@ -4181,8 +4209,7 @@ mod tests {
     #[test]
     fn typed_trace_keeps_written_leaf_bits_names_and_handle_identity() {
         use crate::kernel::{
-            KernelTerm, KernelTermExport, KernelTermImport, KernelType, SharedMachineIntegerTerm,
-            ThreadHandleId,
+            KernelTerm, KernelTermExport, KernelType, SharedMachineIntegerTerm, ThreadHandleId,
         };
 
         let _session = crate::kernel::VerificationSession::enter();
@@ -4199,8 +4226,7 @@ mod tests {
             trace_facts: true,
         };
         let ty = MachineIntegerType::UInt128;
-        let wide =
-            KernelTermImport::default().machine(ty, &OldMachineTerm::literal_word(ty, u128::MAX));
+        let wide = machine_literal(ty, u128::MAX);
         let var = KernelTerm::variable(KernelType::Program(ty.program_type()), variable);
         let before = KernelTermExport::machine_export_count();
         for (carrier, root, expected) in [
@@ -4241,14 +4267,11 @@ mod tests {
         let shown =
             render_internal_proposition_labeled(&proposition, &mut MemoryStateLabels::ambient());
         assert!(shown.contains("int32 overflow(7 + 2)"), "{shown}");
-        let word = OldMachineTerm::BoolCast {
-            to: MachineIntegerType::UInt8,
-            value: stored,
-        };
-        assert_eq!(
-            crate::surface::diagnostics::describe_bitvector(&word),
-            "overflow(7 + 2)"
+        let word = crate::kernel::KernelTerm::boolean_cast(
+            MachineIntegerType::UInt8,
+            stored.kernel_operand(),
         );
+        assert_eq!(describe(&word), "overflow(7 + 2)");
     }
 
     #[test]
@@ -4261,26 +4284,29 @@ mod tests {
             let owner = LocalFunctionId::new(None, "comparison_names".into());
             owner.record_declaration_spelling(name, false);
             let binding = LocalBindingId::new(owner, false, 0, Some(name.into()));
-            let address = Address::new(
+            Address::new(
                 AddressBase::AutomaticLocal {
                     binding,
                     instance: LocalStorageInstance::Implicit,
                 },
                 AddressOffset::constant(0),
-            );
-            OldMachineTerm::IntegerAddress(Box::new(address), AddressObjectClass::NONE)
+            )
         };
         let first = address("first_local");
         let second = address("second_local");
         assert_eq!(first, second);
+        // The same storage slot has two distinct declaration spellings.
+        let first = numeric_address(&first, AddressObjectClass::NONE);
+        let second = numeric_address(&second, AddressObjectClass::NONE);
+        assert_ne!(first, second);
         for (left, right, a, b) in [
             (&first, &second, "first_local", "second_local"),
             (&second, &first, "second_local", "first_local"),
         ] {
-            let condition = StoredConditionTerm::written_machine_comparison(
+            let condition = written_comparison(
                 MachineIntegerType::UInt64,
                 CompareRelation::GreaterThan,
-                [left, right].map(MachineOperandView::Old),
+                [left, right],
             );
             let _root = condition.root().unwrap().clone();
 
@@ -4289,19 +4315,15 @@ mod tests {
             let internal =
                 render_internal_proposition_labeled(&fact, &mut MemoryStateLabels::default());
             assert!(internal.contains("uint64 >("), "{internal}");
-            let cast = OldMachineTerm::BoolCast {
-                to: MachineIntegerType::UInt8,
-                value: condition,
-            };
-            let described = crate::surface::diagnostics::describe_bitvector(&cast);
+            let cast = crate::kernel::KernelTerm::boolean_cast(
+                MachineIntegerType::UInt8,
+                condition.kernel_operand(),
+            );
+            let described = describe(&cast);
             // The context-free address spelling uses the declaration's storage slot.
             assert_eq!(
                 described,
-                format!(
-                    "{} > {}",
-                    crate::surface::diagnostics::describe_bitvector(left),
-                    crate::surface::diagnostics::describe_bitvector(right)
-                )
+                format!("{} > {}", describe(left), describe(right))
             );
             let source = surface::source(
                 &fact,
@@ -4408,12 +4430,12 @@ mod tests {
             crate::surface::diagnostics::condition_kind(field.producer_view()),
             "Bool equality"
         );
-        let word = OldMachineTerm::BoolCast {
-            to: MachineIntegerType::UInt8,
-            value: field,
-        };
+        let word = crate::kernel::KernelTerm::boolean_cast(
+            MachineIntegerType::UInt8,
+            field.kernel_operand(),
+        );
         assert_eq!(
-            crate::surface::diagnostics::describe_bitvector(&word),
+            describe(&word),
             "(if guard() { false } else { true }) == (guard())"
         );
     }
@@ -4500,19 +4522,13 @@ mod tests {
             }),
         );
         let fact = Proposition::condition_is(
-            StoredConditionTerm::written_machine_comparison(
+            written_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
                 [
-                    &OldMachineTerm::var(Variable(988002)),
-                    &binary_node!(
-                        Int32,
-                        Add,
-                        OldMachineTerm::var(Variable(988001)),
-                        OldMachineTerm::constant(1),
-                    ),
-                ]
-                .map(MachineOperandView::Old),
+                    &int32_var(Variable(988002)),
+                    &binary_root!(Int32, Add, int32_var(Variable(988001)), int32_literal(1),),
+                ],
             ),
             true,
         );
@@ -4590,12 +4606,7 @@ mod tests {
             (crate::kernel::StoredConditionTerm::constant(true), None),
         ] {
             let root = KernelTerm::bool_cast(T::UInt8, guard.kernel_operand()).unwrap();
-            let native = OldMachineTerm::BoolCast {
-                to: T::UInt8,
-                value: guard,
-            };
             let exports = KernelTermExport::machine_export_count();
-            assert_eq!(diagnostic_machine_binder((&native).into()), expected);
             assert_eq!(
                 diagnostic_machine_binder(MachineOperandView::Shared(&root)),
                 expected
@@ -4609,14 +4620,10 @@ mod tests {
         let mut labels = MemoryStateLabels::default();
         labels.source_name(Variable(7), "cur".into());
         let proposition = Proposition::condition_is(
-            StoredConditionTerm::written_machine_comparison(
+            written_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                [
-                    &OldMachineTerm::var(Variable(7)),
-                    &OldMachineTerm::var(Variable(8)),
-                ]
-                .map(MachineOperandView::Old),
+                [&int32_var(Variable(7)), &int32_var(Variable(8))],
             ),
             true,
         );
@@ -4657,11 +4664,10 @@ mod tests {
         labels.source_name(Variable(7), "r".into());
         let equality = |variable| {
             Proposition::condition_is(
-                StoredConditionTerm::written_machine_comparison(
+                written_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::Equal,
-                    [&OldMachineTerm::var(variable), &OldMachineTerm::constant(0)]
-                        .map(MachineOperandView::Old),
+                    [&int32_var(variable), &int32_literal(0)],
                 ),
                 false,
             )
@@ -4705,19 +4711,18 @@ mod tests {
 
     #[test]
     fn range_fold_keeps_bounds_and_body_variables() {
-        let fold = OldMachineTerm::RangeFold {
-            start: Box::new(OldMachineTerm::constant(1)),
-            end: Box::new(OldMachineTerm::constant(4)),
-            initial: Box::new(OldMachineTerm::constant(0)),
-            accumulator: crate::kernel::Variable(8),
-            item: crate::kernel::Variable(9),
-            body: Box::new(OldMachineTerm::var(crate::kernel::Variable(10))),
-        };
+        let fold = int32_range_fold(
+            Variable(8),
+            Variable(9),
+            [
+                int32_literal(1),
+                int32_literal(4),
+                int32_literal(0),
+                int32_var(Variable(10)),
+            ],
+        );
         let rendered = render_proposition(&Proposition::Equal(
-            Term::Bitvector32(crate::kernel::StoredMachineTerm::from_written_word(
-                crate::kernel::MachineIntegerType::Int32,
-                fold,
-            )),
+            Term::Bitvector32(stored(fold)),
             Term::Bitvector32(crate::kernel::StoredMachineTerm::from(0)),
         ));
         assert!(rendered.contains("fold("));
@@ -4740,6 +4745,7 @@ mod tests {
             ],
         );
         let root = KernelTerm::application_count(&call);
+        assert!((0..call.arity()).all(|i| !call.has_written_scalar_argument_output(i)));
         let word = SharedMachineIntegerTerm::from_shared(MachineIntegerType::UInt64, root.clone())
             .unwrap();
         let integer = IntegerTerm::Machine(word.clone());
@@ -4758,9 +4764,7 @@ mod tests {
         let raw =
             render_internal_proposition_labeled(&proposition, &mut MemoryStateLabels::ambient());
         assert!(!observation_root.has_cached_native_argument());
-        let described = crate::surface::diagnostics::describe_bitvector(
-            &OldMachineTerm::PureApplicationCount(call),
-        );
+        let described = describe(&root);
         for text in [source, described, surface] {
             assert!(
                 text.contains("bytes_of(3, 7)") && text.contains("len"),
@@ -4768,6 +4772,7 @@ mod tests {
             );
         }
         assert!(raw.contains("bytes_of(int32(3), int32(7)).len()"), "{raw}");
+        assert!((0..call.arity()).all(|i| !call.has_written_scalar_argument_output(i)));
         assert!(!word.has_boxed_operand());
         assert!(!root.has_cached_machine_leaf());
         assert_eq!(KernelTermExport::machine_export_count(), before);
@@ -4775,31 +4780,26 @@ mod tests {
 
     #[test]
     fn a_machine_fold_observation_renders_without_boxing_its_callback() {
-        use crate::kernel::{KernelTermImport, SharedMachineIntegerTerm, VerificationSession};
+        use crate::kernel::{SharedMachineIntegerTerm, VerificationSession};
         let _session = VerificationSession::enter();
         let (acc, item) = (Variable(30101), Variable(30102));
         let (inner_acc, inner_item) = (Variable(30103), Variable(30104));
-        let inner = OldMachineTerm::RangeFold {
-            start: Box::new(OldMachineTerm::var(item)),
-            end: Box::new(OldMachineTerm::constant(6)),
-            initial: Box::new(OldMachineTerm::var(acc)),
-            accumulator: inner_acc,
-            item: inner_item,
-            body: Box::new(OldMachineTerm::add(
-                OldMachineTerm::var(acc),
-                OldMachineTerm::var(inner_item),
-            )),
-        };
-        let fold = OldMachineTerm::RangeFold {
-            start: Box::new(OldMachineTerm::constant(1)),
-            end: Box::new(OldMachineTerm::constant(4)),
-            initial: Box::new(OldMachineTerm::constant(9)),
-            accumulator: acc,
+        let inner = int32_range_fold(
+            inner_acc,
+            inner_item,
+            [
+                int32_var(item),
+                int32_literal(6),
+                int32_var(acc),
+                binary_root!(Int32, Add, int32_var(acc), int32_var(inner_item)),
+            ],
+        );
+        let root = int32_range_fold(
+            acc,
             item,
-            body: Box::new(inner),
-        };
+            [int32_literal(1), int32_literal(4), int32_literal(9), inner],
+        );
         let format = MachineIntegerType::Int32;
-        let root = KernelTermImport::default().machine(format, &fold);
         let word = SharedMachineIntegerTerm::from_shared(format, root).unwrap();
         let term = SharedIntegerTerm::from(IntegerTerm::Machine(word.clone()));
         let source = render_integer_term(&term);
@@ -4971,15 +4971,12 @@ mod tests {
 
     #[test]
     fn deep_bitvector_tree_is_bounded() {
-        let mut value = OldMachineTerm::constant(1);
+        let mut value = int32_literal(1);
         for _ in 0..128 {
-            value = binary_node!(Int32, Add, value, OldMachineTerm::constant(1));
+            value = binary_root!(Int32, Add, value, int32_literal(1));
         }
         let rendered = render_proposition(&Proposition::Equal(
-            Term::Bitvector32(crate::kernel::StoredMachineTerm::from_written_word(
-                crate::kernel::MachineIntegerType::Int32,
-                value,
-            )),
+            Term::Bitvector32(stored(value)),
             Term::Bitvector32(crate::kernel::StoredMachineTerm::from(0)),
         ));
         assert!(rendered.contains("truncated"));
@@ -5014,12 +5011,7 @@ mod tests {
     fn machine_and_program_value_types_remain_visible() {
         let int32 = render_proposition(&Proposition::Equal(
             Term::ProgramValue(crate::kernel::test_terms::int32_literal_value(1).into()),
-            Term::ProgramValue(
-                crate::kernel::ProgramValue::UInt32(
-                    crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::constant(1)),
-                )
-                .into(),
-            ),
+            Term::ProgramValue(uint32_value(int32_literal(1)).into()),
         ));
         assert!(int32.contains("int32(1)"));
         assert!(int32.contains("uint32(1)"));

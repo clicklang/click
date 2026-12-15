@@ -1047,6 +1047,17 @@ impl KernelTerm {
         }
         self.machine_constant_reading().cloned()
     }
+
+    /// Read the producer at the width it computed. A 32-bit observation
+    /// carries the low word, including when the producer was unsigned.
+    pub(super) fn observed_machine_constant(&self) -> Option<KernelMachineLiteral> {
+        let value = self.written_arithmetic_reading()?;
+        value
+            .unsigned64()
+            .map(KernelMachineLiteral::UInt64)
+            .or_else(|| value.signed64().map(KernelMachineLiteral::Int64))
+            .or_else(|| value.word32().map(KernelMachineLiteral::Word32))
+    }
 }
 
 pub(super) fn native_constant_reading(operand: &OldMachineTerm) -> Option<KernelMachineLiteral> {
@@ -1086,12 +1097,7 @@ pub(super) fn constant_reading(node: &KernelTermNode) -> Option<KernelMachineLit
         KernelTermNode::MachineObservationInput { observation, .. } => {
             // An observation reuses the producer's checked reading. Opening its
             // numeric output here would export even symbolic Integer conversions.
-            let value = observation.written_root()?.written_arithmetic_reading()?;
-            value
-                .unsigned64()
-                .map(KernelMachineLiteral::UInt64)
-                .or_else(|| value.signed64().map(KernelMachineLiteral::Int64))
-                .or_else(|| value.word32().map(KernelMachineLiteral::Word32))
+            observation.written_root()?.observed_machine_constant()
         }
         node if node.written_word_slots().is_some()
             || matches!(
@@ -2021,6 +2027,29 @@ mod tests {
             let restored = KernelTermExport::default().argument(&common).unwrap();
             assert_eq!(KernelTermImport::default().argument(&restored), common);
         }
+    }
+
+    #[test]
+    fn produced_cast_slots_reuse_the_signed_or_unsigned_constant_reading() {
+        use crate::kernel::MachineCastSpelling::{UInt64From32, UInt64FromInt32};
+        use crate::kernel::test_terms as terms;
+        let _session = crate::kernel::VerificationSession::enter();
+        let before = KernelTermExport::machine_export_count();
+        for (encoding, input, expected) in [
+            (
+                UInt64From32,
+                terms::uint32_literal(u32::MAX),
+                u64::from(u32::MAX),
+            ),
+            (UInt64FromInt32, terms::int32_literal(u32::MAX), u64::MAX),
+        ] {
+            let cast = terms::legacy_cast(encoding, input);
+            let slot = terms::written_slot(MachineIntegerType::Int32, cast);
+            let value = slot.machine_constant_reading().expect("constant cast");
+            assert_eq!(value.unsigned64(), Some(expected));
+            assert_eq!(value.word32(), None);
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), before);
     }
 
     #[test]

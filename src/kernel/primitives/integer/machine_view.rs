@@ -929,6 +929,40 @@ impl<'a> MachineOperandView<'a> {
         }
     }
 
+    /// The selected call can contain both scalar producers and non-scalar
+    /// descriptors. Preserve that choice for each argument as it is visited.
+    pub(crate) fn mixed_call(
+        self,
+    ) -> Option<(
+        &'a str,
+        impl ExactSizeIterator<Item = ApplicationArgumentView<'a>>,
+    )> {
+        let (name, inputs) = match self {
+            Self::Old(OldMachineTerm::ClickFunctionApplication {
+                name, arguments, ..
+            }) => (name.as_str(), ApplicationInputs::Descriptors(arguments)),
+            Self::Shared(root) => {
+                let call = match root.node() {
+                    KernelTermNode::MachineObservationInput { observation, .. } => {
+                        if let Some(application) = observation.captured_machine_application() {
+                            return Some((application.name(), application.inputs().iter()));
+                        }
+                        observation.written_mixed_call()?
+                    }
+                    KernelTermNode::Call { .. } => {
+                        let application = root.captured_machine_application()?;
+                        return Some((application.name(), application.inputs().iter()));
+                    }
+                    node => node.written_word_mixed_call()?,
+                };
+                let (name, slots) = call.parts();
+                (name, ApplicationInputs::Slots(slots))
+            }
+            _ => return None,
+        };
+        Some((name, inputs.iter()))
+    }
+
     pub(crate) fn word_call(self) -> Option<(&'a str, MachineCallWords<'a>)> {
         match self {
             Self::Shared(root) if let Some((name, slots)) = root.node().written_word_slots() => {
@@ -1328,6 +1362,19 @@ impl<'a> MachineOperandView<'a> {
     }
 
     /// Inspect the original word inside a generic scalar or call argument.
+    /// A produced word slot retains the whole written operand, even if the
+    /// enclosing predicate observes it at a different width. Other slots
+    /// (for example a read) contribute their own spelling.
+    pub(crate) fn written_producer(mut self) -> Self {
+        while let Self::Shared(root) = self
+            && let Some(WrittenWordSlot::Produced(value)) = root.node().written_word_slot()
+        {
+            crate::instrumentation::record_deterministic_work(1);
+            self = value.operand_view();
+        }
+        self
+    }
+
     pub(crate) fn written_input_view(self) -> Self {
         if let Self::Shared(root) = self {
             if let Some(producer) = root.written_machine_slot()
