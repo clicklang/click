@@ -69,9 +69,8 @@ fn uint64_constant_operand(
 }
 
 impl KernelTerm {
-    /// `left op right` at a 32- or 64-bit or narrow `format`, folded exactly
-    /// as `OldMachineTerm::machine_binary` folds it.
-    #[cfg_attr(not(test), allow(dead_code))] // First root-operand caller removes this.
+    /// Fold a word operation at its declared width. Narrow operations that
+    /// require integer promotion must be promoted by the caller.
     pub(in crate::kernel) fn machine_binary_folded(
         format: MachineIntegerType,
         op: MachineBinaryOp,
@@ -99,10 +98,8 @@ impl KernelTerm {
         }
     }
 
-    /// The signed reading of a `uint64` word's bits, as
-    /// `OldMachineTerm::int64_from_uint64_bits` builds it: a literal is
-    /// respelled, a widening to `uint64` becomes the matching widening to
-    /// `int64`, and any other word is its own bits read at `int64`.
+    /// Read the same 64 bits as a signed value. Respell a literal or a
+    /// widening directly, preserving the source sign of the extension.
     pub(in crate::kernel) fn int64_from_uint64_bits(operand: MachineOperandView<'_>) -> Self {
         use MachineCastSpelling as E;
         use MachineIntegerType::{Int32, Int64, UInt32};
@@ -123,10 +120,8 @@ impl KernelTerm {
         }
     }
 
-    /// Logical arithmetic over operand roots, as
-    /// `OldMachineTerm::logical_machine_binary` builds it: two 32- or 64-bit
-    /// literals take the operator's folds; any other pair keeps the written
-    /// operation, with a 32-bit literal respelled in `format`.
+    /// Logical arithmetic folds pairs of 32-bit or 64-bit literals.
+    /// Other pairs keep the operator and use its format for word32 literals.
     pub(in crate::kernel) fn logical_machine_binary(
         format: MachineIntegerType,
         op: MachineBinaryOp,
@@ -156,9 +151,7 @@ impl KernelTerm {
         Self::written_node(format, op, operands)
     }
 
-    /// The unfolded node `left op right` at `format`, as
-    /// `OldMachineTerm::written_binary` builds it: a shift's count keeps its
-    /// own format.
+    /// An unfolded shift keeps its count's own format.
     fn written_node(
         format: MachineIntegerType,
         op: MachineBinaryOp,
@@ -175,9 +168,8 @@ impl KernelTerm {
         )
     }
 
-    /// The `int64` operators of `OldMachineTerm::int64_add` and its
-    /// siblings: constants (an operation that overflows keeps its constant
-    /// operands), `x - x`, and the multiplicative identities.
+    /// Fold checked signed arithmetic, self-subtraction and multiplication
+    /// by zero or one. On overflow keep the operator and both constants.
     fn int64_binary_folded(op: MachineBinaryOp, operands: [MachineOperandView<'_>; 2]) -> Self {
         use MachineBinaryOp as Op;
         use MachineIntegerType::Int64;
@@ -238,9 +230,8 @@ impl KernelTerm {
         }
     }
 
-    /// The `uint64` operators of `OldMachineTerm::uint64_add` and its
-    /// siblings: constants, the additive and multiplicative identities,
-    /// `(x - c) + c`, `(x + c) - c`, and the mask rules of `&` and `|`.
+    /// Fold unsigned arithmetic modulo 2^64, cancel opposite offsets
+    /// with equal literals and combine adjacent bit masks.
     fn uint64_binary_folded(op: MachineBinaryOp, operands: [MachineOperandView<'_>; 2]) -> Self {
         use MachineBinaryOp as Op;
         use MachineIntegerType::UInt64;
@@ -395,10 +386,8 @@ impl KernelTerm {
         }
     }
 
-    /// `op operand` at `format`, folded exactly as
-    /// `OldMachineTerm::machine_unary` folds it: a constant complements, and
-    /// a 32-bit complement of a complement at the same format is its operand.
-    #[cfg_attr(not(test), allow(dead_code))] // First root-operand caller removes this.
+    /// Complement a constant at its width. Two complements at the same
+    /// 32-bit format cancel.
     pub(in crate::kernel) fn machine_unary_folded(
         format: MachineIntegerType,
         op: MachineUnaryOp,
@@ -527,9 +516,9 @@ impl KernelTerm {
         }
     }
 
-    /// `OldMachineTerm::machine_integer_cast`: identity, a folded constant,
-    /// the typed 32-to-64-bit extension, the 32-bit chain rule, and
-    /// otherwise the written generic node.
+    /// Fold an identity or constant, select the typed 32-to-64-bit
+    /// extension, or compose adjacent casts through a 32-bit word.
+    /// Otherwise retain the generic cast.
     fn generic_cast_folded(
         source: MachineIntegerType,
         destination: MachineIntegerType,
@@ -662,207 +651,143 @@ mod tests {
     use super::*;
     use MachineIntegerType::{Int32, UInt32};
 
-    const OPERATORS: [MachineBinaryOp; 10] = [
-        MachineBinaryOp::Add,
-        MachineBinaryOp::Subtract,
-        MachineBinaryOp::Multiply,
-        MachineBinaryOp::Divide,
-        MachineBinaryOp::Remainder,
-        MachineBinaryOp::ShiftLeft,
-        MachineBinaryOp::ShiftRight,
-        MachineBinaryOp::BitwiseAnd,
-        MachineBinaryOp::BitwiseOr,
-        MachineBinaryOp::BitwiseXor,
-    ];
-
-    /// Each operand with the format its root is stored at.
-    fn pool32() -> Vec<(MachineIntegerType, OldMachineTerm)> {
-        let x = OldMachineTerm::var(Variable(1_018_001));
-        let y = OldMachineTerm::var(Variable(1_018_002));
-        let words = [
-            0u32,
-            1,
-            2,
-            5,
-            31,
-            32,
-            33,
-            0x7fff_ffff,
-            0x8000_0000,
-            (-5i32) as u32,
-            u32::MAX,
-        ];
-        let node = |format, op, a: &OldMachineTerm, b: &OldMachineTerm| {
-            OldMachineTerm::written_binary(format, op, a.clone(), b.clone())
-        };
-        let mut pool = Vec::new();
-        for bits in words {
-            pool.push((Int32, OldMachineTerm::constant(bits)));
-            pool.push((UInt32, OldMachineTerm::uint32_constant(bits)));
-        }
-        pool.extend([
-            (Int32, x.clone()),
-            (Int32, y.clone()),
-            (Int32, node(Int32, MachineBinaryOp::Add, &x, &y)),
-            (
-                UInt32,
-                node(
-                    UInt32,
-                    MachineBinaryOp::BitwiseAnd,
-                    &x,
-                    &OldMachineTerm::uint32_constant(7),
-                ),
-            ),
-            (
-                Int32,
-                OldMachineTerm::written_unary(Int32, MachineUnaryOp::BitwiseNot, x.clone()),
-            ),
-        ]);
-        pool
-    }
-
-    fn assert_binary_parity(
+    fn fold_binary(
         format: MachineIntegerType,
         op: MachineBinaryOp,
-        (left_format, left): &(MachineIntegerType, OldMachineTerm),
-        (right_format, right): &(MachineIntegerType, OldMachineTerm),
-    ) {
-        let expected = StoredMachineTerm::from_written_word(
-            format,
-            OldMachineTerm::machine_binary(format, op, left.clone(), right.clone()),
-        );
-        let left = StoredMachineTerm::from_written_word(*left_format, left.clone());
-        let right = StoredMachineTerm::from_written_word(*right_format, right.clone());
+        left: &KernelTerm,
+        right: &KernelTerm,
+    ) -> KernelTerm {
+        let exports = KernelTermExport::machine_export_count();
         let root = KernelTerm::machine_binary_folded(
             format,
             op,
-            [left.operand_view(), right.operand_view()],
+            [left, right].map(MachineOperandView::Shared),
         );
-        let actual = StoredMachineTerm::from_root(root).expect("machine word");
-        assert_eq!(
-            format!("{actual:?}"),
-            format!("{expected:?}"),
-            "{format:?} {op:?}: {left:?}, {right:?}"
-        );
-        assert_eq!(actual, expected, "{format:?} {op:?}: {left:?}, {right:?}");
-    }
-
-    fn variable(format: MachineIntegerType, id: u64) -> OldMachineTerm {
-        StoredMachineTerm::from_root(crate::kernel::test_terms::machine_variable(
-            format,
-            Variable(id),
-        ))
-        .expect("machine variable")
-        .old_form()
-        .clone()
-    }
-
-    fn pool64() -> Vec<(MachineIntegerType, OldMachineTerm)> {
-        use MachineBinaryOp as Op;
-        use MachineIntegerType::{Int64, UInt64};
-        let x = variable(Int64, 1_018_011);
-        let y = variable(Int64, 1_018_012);
-        let u = variable(UInt64, 1_018_013);
-        let v = variable(UInt64, 1_018_014);
-        let w = OldMachineTerm::var(Variable(1_018_015));
-        let node = |format, op, a: &OldMachineTerm, b: &OldMachineTerm| {
-            OldMachineTerm::written_binary(format, op, a.clone(), b.clone())
-        };
-        let mut pool = Vec::new();
-        for value in [0i64, 1, 2, 5, -1, -5, 63, 64, 65, i64::MAX, i64::MIN] {
-            pool.push((Int64, OldMachineTerm::int64_constant(value)));
-            pool.push((UInt64, OldMachineTerm::uint64_constant(value as u64)));
-        }
-        for bits in [0u32, 3, 63, 64, u32::MAX] {
-            pool.push((Int32, OldMachineTerm::constant(bits)));
-        }
-        let three = OldMachineTerm::uint64_constant(3);
-        let six = OldMachineTerm::uint64_constant(6);
-        let selected = OldMachineTerm::If {
-            condition: StoredConditionTerm::constant(true),
-            then_term: Box::new(OldMachineTerm::int64_constant(9)),
-            else_term: Box::new(x.clone()),
-        };
-        pool.extend([
-            (Int64, x.clone()),
-            (Int64, y.clone()),
-            (UInt64, u.clone()),
-            (UInt64, v.clone()),
-            (Int32, w.clone()),
-            (Int64, node(Int64, Op::Add, &x, &y)),
-            (Int64, OldMachineTerm::int64_from_32(w.clone())),
-            (
-                Int64,
-                OldMachineTerm::int64_from_32(OldMachineTerm::constant(7)),
-            ),
-            (
-                Int64,
-                OldMachineTerm::int64_from_uint32(OldMachineTerm::constant(u32::MAX)),
-            ),
-            (
-                UInt64,
-                OldMachineTerm::uint64_from_32(OldMachineTerm::constant(7)),
-            ),
-            (UInt64, OldMachineTerm::uint64_from_int64(x.clone())),
-            (Int64, selected),
-            (UInt64, node(UInt64, Op::Subtract, &u, &three)),
-            (UInt64, node(UInt64, Op::Add, &u, &three)),
-            (UInt64, node(UInt64, Op::BitwiseAnd, &u, &six)),
-            (UInt64, node(UInt64, Op::BitwiseAnd, &three, &v)),
-            (UInt64, node(UInt64, Op::BitwiseOr, &u, &three)),
-            (UInt64, node(UInt64, Op::Add, &three, &six)),
-            (
-                Int64,
-                OldMachineTerm::written_unary(Int64, MachineUnaryOp::BitwiseNot, x.clone()),
-            ),
-        ]);
-        pool
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        root
     }
 
     #[test]
-    fn binary_64_bit_operators_over_roots_match_the_written_constructors() {
-        use MachineIntegerType::{Int64, UInt64};
+    fn binary_results_and_residual_operations_keep_the_declared_width() {
+        use crate::kernel::test_terms::machine_variable;
+        use MachineBinaryOp::*;
+        use MachineIntegerType::{Int8, Int16, Int64, UInt8, UInt16, UInt64};
         let _session = crate::kernel::VerificationSession::enter();
-        let pool = pool64();
-        for format in [Int64, UInt64] {
-            for op in OPERATORS {
-                for left in pool.iter().filter(|(found, _)| *found == format) {
-                    for right in &pool {
-                        if !op.is_shift() && right.0 != format {
-                            continue;
-                        }
-                        assert_binary_parity(format, op, left, right);
-                    }
+        for format in [Int8, UInt8, Int16, UInt16, Int32, UInt32, Int64, UInt64] {
+            let literal = |bits| KernelTerm::machine_word(format, bits);
+            let [x, y] = [1_018_001, 1_018_002].map(|id| machine_variable(format, Variable(id)));
+            let narrow = format.format().bits() < 32;
+            for (op, answer) in [
+                (Add, 5),
+                (Subtract, 1),
+                (Multiply, 6),
+                (Divide, 1),
+                (Remainder, 1),
+                (ShiftLeft, 12),
+                (ShiftRight, 0),
+                (BitwiseAnd, 2),
+                (BitwiseOr, 3),
+                (BitwiseXor, 1),
+            ] {
+                if narrow && matches!(op, Divide | Remainder | ShiftRight) {
+                    continue;
+                }
+                assert_eq!(
+                    fold_binary(format, op, &literal(3), &literal(2)),
+                    literal(answer),
+                    "{format:?} {op:?}",
+                );
+                assert_eq!(
+                    fold_binary(format, op, &x, &y),
+                    KernelTerm::machine_binary_shared(format, op, [x.clone(), y.clone()]),
+                    "{format:?} {op:?}",
+                );
+            }
+            if format != Int64 {
+                let mask = format.format().mask();
+                for (op, a, b, expected) in [
+                    (Add, mask, 2, 1),
+                    (Subtract, 0, 1, mask),
+                    (Multiply, mask, 3, mask - 2),
+                ] {
+                    assert_eq!(
+                        fold_binary(format, op, &literal(a), &literal(b)),
+                        literal(expected)
+                    );
                 }
             }
         }
     }
 
     #[test]
-    fn binary_narrow_operators_over_roots_match_the_written_constructors() {
-        use MachineIntegerType::{Int8, Int16, UInt8, UInt16};
+    fn word_division_and_shifts_keep_signedness_and_refuse_undefined_folds() {
+        use MachineBinaryOp::*;
+        use MachineIntegerType::{Int64, UInt64};
         let _session = crate::kernel::VerificationSession::enter();
-        for format in [Int8, UInt8, Int16, UInt16] {
-            let mut pool: Vec<_> = [0u128, 1, 2, 7, 8, 0x7f, 0x80, 0xff, 0x7fff, 0xffff]
-                .into_iter()
-                .filter(|bits| *bits <= format.format().mask())
-                .map(|bits| (format, OldMachineTerm::narrow_constant(format, bits)))
-                .collect();
-            pool.push((format, variable(format, 1_018_021)));
-            let counts = [0u32, 3, 8, 16, 40].map(|bits| (Int32, OldMachineTerm::constant(bits)));
-            for op in OPERATORS
-                .into_iter()
-                .filter(|op| crate::kernel::primitives::is_native_narrow_operator(*op))
-            {
-                for left in &pool {
-                    for right in pool.iter().chain(&counts) {
-                        if op != MachineBinaryOp::ShiftLeft && right.0 != format {
-                            continue;
-                        }
-                        assert_binary_parity(format, op, left, right);
-                    }
+        for format in [Int32, UInt32, Int64, UInt64] {
+            let signed = matches!(format, Int32 | Int64);
+            let mask = format.format().mask();
+            let high = (mask >> 1) + 1;
+            let width = u128::from(format.format().bits());
+            let literal = |bits| KernelTerm::machine_word(format, bits);
+            let folded = |op, a, b| fold_binary(format, op, &literal(a), &literal(b));
+            let residual = |op, a, b| {
+                assert_eq!(
+                    folded(op, a, b),
+                    KernelTerm::machine_binary_shared(format, op, [literal(a), literal(b)]),
+                    "{format:?} {op:?} {a} {b}",
+                );
+            };
+            for op in [Divide, Remainder] {
+                residual(op, 5, 0);
+                if signed {
+                    residual(op, high, mask);
                 }
             }
+            for op in [ShiftLeft, ShiftRight] {
+                for count in [width, width + 1, mask] {
+                    residual(op, 5, count);
+                }
+            }
+            // The bit pattern for -5 is also an odd unsigned word.
+            let bits = mask - 4;
+            if signed {
+                assert_eq!(folded(Divide, bits, 2), literal(mask - 1));
+                assert_eq!(folded(Remainder, bits, 2), literal(mask));
+                assert_eq!(folded(ShiftRight, bits, 1), literal(mask - 2));
+                residual(ShiftLeft, bits, 1);
+                residual(ShiftLeft, 1, width - 1);
+            } else {
+                assert_eq!(folded(Divide, bits, 2), literal(bits >> 1));
+                assert_eq!(folded(Remainder, bits, 2), literal(1));
+                assert_eq!(folded(ShiftRight, bits, 1), literal(bits >> 1));
+                assert_eq!(folded(ShiftLeft, 1, width - 1), literal(high));
+            }
+            if format == Int64 {
+                residual(Add, high - 1, 1);
+                residual(Subtract, high, 1);
+                residual(Multiply, high / 2, 2);
+            }
+        }
+    }
+
+    #[test]
+    fn a_shift_count_keeps_its_word_type_when_the_result_has_another_width() {
+        use MachineBinaryOp::ShiftLeft;
+        use MachineIntegerType::{Int8, Int16, Int64, UInt8, UInt16, UInt64};
+        let _session = crate::kernel::VerificationSession::enter();
+        for format in [Int8, UInt8, Int16, UInt16, Int64, UInt64] {
+            let one = KernelTerm::machine_word(format, 1);
+            let count = |bits| KernelTerm::machine_word(Int32, bits);
+            assert_eq!(
+                fold_binary(format, ShiftLeft, &one, &count(3)),
+                KernelTerm::machine_word(format, 8)
+            );
+            let invalid = count(u128::from(format.format().bits()));
+            assert_eq!(
+                fold_binary(format, ShiftLeft, &one, &invalid),
+                KernelTerm::machine_binary_shared(format, ShiftLeft, [one, invalid]),
+            );
         }
     }
 
@@ -1119,17 +1044,29 @@ mod tests {
     }
 
     #[test]
-    fn binary_32_bit_operators_over_roots_match_the_written_constructors() {
+    fn unsigned_word_folds_cancel_equal_offsets_and_combine_nested_masks() {
+        use crate::kernel::test_terms::{uint64_literal as c, uint64_var};
+        use MachineBinaryOp::*;
+        use MachineIntegerType::UInt64;
         let _session = crate::kernel::VerificationSession::enter();
-        let pool = pool32();
-        for format in [Int32, UInt32] {
-            for op in OPERATORS {
-                for left in &pool {
-                    for right in &pool {
-                        assert_binary_parity(format, op, left, right);
-                    }
-                }
-            }
+        let x = uint64_var(Variable(1_018_013));
+        let fold = |op, a: &KernelTerm, b: &KernelTerm| fold_binary(UInt64, op, a, b);
+        let raw = |op, a: &KernelTerm, b: &KernelTerm| {
+            KernelTerm::machine_binary_shared(UInt64, op, [a.clone(), b.clone()])
+        };
+        for (inner, outer) in [(Add, Subtract), (Subtract, Add)] {
+            let shifted = raw(inner, &x, &c(3));
+            assert_eq!(fold(outer, &shifted, &c(3)), x);
+            assert_eq!(fold(outer, &shifted, &c(2)), raw(outer, &shifted, &c(2)));
         }
+        for masked in [raw(BitwiseAnd, &x, &c(6)), raw(BitwiseAnd, &c(6), &x)] {
+            assert_eq!(fold(BitwiseAnd, &masked, &c(3)), raw(BitwiseAnd, &x, &c(2)));
+            assert_eq!(fold(BitwiseOr, &masked, &c(7)), c(7));
+        }
+        let tagged = raw(BitwiseOr, &x, &c(6));
+        assert_eq!(
+            fold(BitwiseAnd, &tagged, &c(3)),
+            raw(BitwiseOr, &raw(BitwiseAnd, &x, &c(3)), &c(2))
+        );
     }
 }
