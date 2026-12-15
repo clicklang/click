@@ -1,3 +1,5 @@
+import click::bytes;
+
 // Rust's string slices, `&str`. A string slice is the built-in wide pointer
 // at its own type, `Str` (`design/rust-slice-values.md`, "String slices"):
 // its data pointer and its length in bytes, as one value, like a byte slice
@@ -27,3 +29,8 @@ function as_bytes(s: Str) -> Slice<uint8>;
 // the type `Str`. Rust requires `v` to be valid UTF-8; that requirement is
 // not modeled. `as_bytes(from_utf8_unchecked(v))` is `v`.
 function from_utf8_unchecked(v: Slice<uint8>) -> Str;
+
+// Content equality reads the bytes. Logical equality still identifies the slice.
+predicate equal(left: Str, right: Str) {
+    bytes::same_content(str::as_ptr(left), str::len(left), str::as_ptr(right), str::len(right))
+}

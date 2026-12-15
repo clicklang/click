@@ -2324,6 +2324,18 @@ id = "library.predicate.bytes::equal"
 path = "reference/library/index.md#bytesequal"
 
 [[item]]
+id = "library.predicate.bytes::same_content"
+path = "reference/library/index.md#bytessame_content"
+
+[[item]]
+id = "library.theorem.bytes::same_content_length"
+path = "reference/library/index.md#bytessame_content_length"
+
+[[item]]
+id = "library.theorem.bytes::same_content_byte"
+path = "reference/library/index.md#bytessame_content_byte"
+
+[[item]]
 id = "library.predicate.bytes::equal_range"
 path = "reference/library/index.md#bytesequal_range"
 
@@ -4859,6 +4871,10 @@ path = "reference/library/index.md#stras_bytes"
 [[item]]
 id = "library.function.str::from_utf8_unchecked"
 path = "reference/library/index.md#strfrom_utf8_unchecked"
+
+[[item]]
+id = "library.predicate.str::equal"
+path = "reference/library/index.md#strequal"
 
 [[item]]
 id = "library.type.Vec"

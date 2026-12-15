@@ -4781,6 +4781,53 @@ predicate equal(left: uint8[], left_lo: uint64, right: uint8[], right_lo: uint64
 
 **Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate. Use `reveal(bytes::equal(args))` when a proof needs the predicate body.
 
+### `bytes::same_content`
+
+```click
+predicate same_content(left: uint8[], left_len: uint64, right: uint8[], right_len: uint64) {
+    left_len == right_len and bytes::equal(left, 0u64, right, 0u64, left_len)
+}
+```
+
+Two ranges have the same length and corresponding bytes. Zeros count as ordinary bytes. Their addresses can differ.
+
+**Verified use:** `mdtests/byte_content_equality.md`.
+
+### `bytes::same_content_length`
+
+```click
+theorem same_content_length(left: uint8[], n: uint64, right: uint8[], m: uint64) {
+    requires bytes::same_content(left, n, right, m);
+    ensures n == m by {
+        reveal(bytes::same_content(left, n, right, m));
+        close();
+    }
+}
+```
+
+Equal content gives equal lengths.
+
+**Verified use:** `mdtests/byte_content_equality.md`.
+
+### `bytes::same_content_byte`
+
+```click
+theorem same_content_byte(left: uint8[], n: uint64, right: uint8[], m: uint64, i: uint64) {
+    requires bytes::same_content(left, n, right, m);
+    requires i < n;
+    ensures left[i] == right[i] by {
+        reveal(bytes::same_content(left, n, right, m));
+        reveal(bytes::equal(left, 0u64, right, 0u64, n));
+        instantiate((0u64..n).all(|k| { left[0u64 + k] == right[0u64 + k] }), i);
+        close();
+    }
+}
+```
+
+Equal content gives equality at each index below the length.
+
+**Verified use:** `mdtests/byte_content_equality.md`.
+
 ### `bytes::equal_range`
 
 ```click
@@ -9466,6 +9513,18 @@ The byte slice `v` as a string slice, Rust's
 type `Str`. Rust requires `v` to be valid UTF-8; the requirement is not
 modeled, so building one owes nothing.
 
+
+### `str::equal`
+
+```click
+predicate equal(left: Str, right: Str) {
+    bytes::same_content(str::as_ptr(left), str::len(left), str::as_ptr(right), str::len(right))
+}
+```
+
+Compares all UTF-8 bytes, including embedded zeros. Logical equality of string slices also requires equal data pointers. The caller needs access to the bytes.
+
+**Verified use:** `mdtests/byte_content_equality.md`.
 
 ## Rust core interfaces
 
