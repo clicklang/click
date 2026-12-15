@@ -4,7 +4,7 @@
 //! bounds on the mathematical result.
 
 use super::arithmetic_special::ArithmeticRuleError as Error;
-use super::integer_product_bounds::order;
+use super::integer_interval_bounds::order;
 #[cfg(test)]
 use crate::kernel::binary_node;
 use crate::kernel::machine_integer::{identity::mathematical, range};

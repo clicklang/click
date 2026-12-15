@@ -3,8 +3,8 @@
 //! definedness, observer range, or ambient premise search is inferred.
 
 use super::arithmetic_special::ArithmeticRuleError as Error;
-use super::integer_product_bounds::order;
-use crate::kernel::{IntegerTerm, Proposition};
+use super::integer_interval_bounds::{self, Rule};
+use crate::kernel::Proposition;
 use num_bigint::BigInt;
 use num_traits::{Signed, Zero};
 
@@ -14,71 +14,16 @@ pub(super) fn check(
     premises: &[Proposition],
     result: &Proposition,
 ) -> Result<(), Error> {
-    if crate::instrumentation::deadline_exceeded_with_work(5) {
-        return Err(Error::WorkLimitExceeded);
-    }
-    if bounds.len() != 4 {
-        return Err(Error::InvalidIntegerDivisionBounds(node));
-    }
-    let goal = order(result).ok_or(Error::InvalidOperator(node))?;
-    let [goal_left, goal_right] = &goal;
-    let (expression, target, lower) = if let Some(target) = goal_left.as_const() {
-        (goal_right, target, true)
-    } else if let Some(target) = goal_right.as_const() {
-        (goal_left, target, false)
-    } else {
-        return Err(Error::InvalidOperator(node));
-    };
-    let (left, right, remainder) = match expression.as_ref() {
-        IntegerTerm::TruncatingQuotient(a, b) => (a, b, false),
-        IntegerTerm::TruncatingRemainder(a, b) => (a, b, true),
-        _ => return Err(Error::InvalidOperator(node)),
-    };
-    let mut endpoints = Vec::with_capacity(4);
-    for (position, index) in bounds.iter().enumerate() {
-        let premise = premises.get(*index).ok_or(Error::InvalidPremise(*index))?;
-        let [first, second] = order(premise).ok_or(Error::InvalidIntegerDivisionBounds(node))?;
-        let operand = if position < 2 { left } else { right };
-        let endpoint = if position % 2 == 0 && &second == operand {
-            first
-        } else if position % 2 == 1 && &first == operand {
-            second
-        } else {
-            return Err(Error::InvalidIntegerDivisionBounds(node));
-        };
-        if endpoint.as_const().is_none() {
-            return Err(Error::InvalidIntegerDivisionBounds(node));
-        }
-        endpoints.push(endpoint);
-    }
-    let endpoints = endpoints
-        .iter()
-        .map(|term| term.as_const().expect("checked constant endpoint"))
-        .collect::<Vec<_>>();
-    let bits = |value: &BigInt| {
-        usize::try_from(value.bits())
-            .unwrap_or(usize::MAX)
-            .saturating_add(1)
-    };
-    // Charge magnitude-dependent division and comparisons before doing
-    // any BigInt arithmetic. No source-expression subtree needs to be walked:
-    // the four operand identities are shared Integer DAG node identities.
-    let mut work = bits(target);
-    for a in &endpoints[..2] {
-        for b in &endpoints[2..] {
-            work =
-                work.saturating_add(bits(a).saturating_mul(bits(b)))
-                    .saturating_add(8usize.saturating_mul(
-                        bits(a).saturating_add(bits(b)).saturating_add(bits(target)),
-                    ));
-        }
-    }
-    if crate::instrumentation::deadline_exceeded_with_work(work) {
-        return Err(Error::WorkLimitExceeded);
-    }
-    if endpoints[0] > endpoints[1] || endpoints[2] > endpoints[3] {
-        return Err(Error::InvalidIntegerDivisionBounds(node));
-    }
+    integer_interval_bounds::check(Rule::Division, node, bounds, premises, result)
+}
+
+pub(super) fn check_division(
+    node: usize,
+    endpoints: [&BigInt; 4],
+    target: &BigInt,
+    lower: bool,
+    remainder: bool,
+) -> Result<(), Error> {
     if endpoints[2] <= &BigInt::zero() && endpoints[3] >= &BigInt::zero() {
         return Err(Error::InvalidIntegerDivisionBounds(node));
     }
@@ -124,7 +69,7 @@ pub(super) fn check(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kernel::Variable;
+    use crate::kernel::{IntegerTerm, Variable};
 
     fn le(a: IntegerTerm, b: IntegerTerm) -> Proposition {
         Proposition::condition_is(

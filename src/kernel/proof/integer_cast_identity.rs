@@ -5,7 +5,7 @@
 //! source bounds.
 
 use super::arithmetic_special::ArithmeticRuleError as Error;
-use super::integer_product_bounds::order;
+use super::integer_interval_bounds::order;
 
 use crate::kernel::machine_integer::conversion::{cast, integer_conversion};
 use crate::kernel::{IntegerComparisonOperator, Proposition, SharedIntegerTerm};

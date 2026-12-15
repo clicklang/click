@@ -22,6 +22,7 @@ pub(crate) mod integer_arithmetic;
 mod integer_bound_exclusion;
 pub(crate) mod integer_cast_identity;
 mod integer_division_bounds;
+mod integer_interval_bounds;
 mod integer_multiply_order;
 pub(crate) mod integer_operation_identity;
 mod integer_product_bounds;

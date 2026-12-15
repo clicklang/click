@@ -1,6 +1,6 @@
 //! Exact multiplication ordering from two selected premises; no ambient search.
 use super::arithmetic_special::ArithmeticRuleError as Error;
-use super::integer_product_bounds::order;
+use super::integer_interval_bounds::order;
 use crate::kernel::{IntegerTerm, Proposition, SharedIntegerTerm};
 use num_traits::{One, Zero};
 
