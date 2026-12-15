@@ -364,6 +364,42 @@ fn cargo_path_dependency_recaptures_in_a_different_directory() {
     }
 }
 
+#[test]
+#[ignore = "nightly: capture with pinned Charon and replay the borrowed string scan offline"]
+fn borrowed_header_splits_at_the_first_ascii_colon() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("project");
+    examples::committed_project(&root, "tests/fixtures/rust-header");
+    let click = Path::new(env!("CARGO_BIN_EXE_click"));
+    success(
+        Command::new(click)
+            .current_dir(&root)
+            .args(["capture", "headers.click"])
+            .output()
+            .unwrap(),
+    );
+    let verify = || {
+        cli(
+            click,
+            &temp.path().join("home"),
+            &root,
+            &["verify", "--locked", "headers.click"],
+        )
+    };
+    success(verify());
+
+    // The suffix must skip the colon.
+    let path = root.join("headers.click");
+    let proof = fs::read_to_string(&path).unwrap();
+    let invalid = proof.replacen("result.0.len() + 1u64", "result.0.len()", 1);
+    assert_ne!(proof, invalid);
+    fs::write(path, invalid).unwrap();
+    let output = verify();
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success());
+    assert!(error.contains("split_header"), "{error}");
+}
+
 const REGISTRY_PROJECT: &str = "tests/fixtures/rust-registry";
 
 #[test]
