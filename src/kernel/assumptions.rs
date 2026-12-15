@@ -696,12 +696,12 @@ fn algebraic_terms_equal_with_load_atoms(
                 pointer: right_pointer,
             },
         ) => loads_match(
-            MachineOperandView::Old(&AlgebraicTermNode::memory_load_carrier(
+            MachineOperandView::Shared(&AlgebraicTermNode::memory_load_carrier(
                 left_memory,
                 left_pointer,
                 &left.algebraic_type,
             )),
-            MachineOperandView::Old(&AlgebraicTermNode::memory_load_carrier(
+            MachineOperandView::Shared(&AlgebraicTermNode::memory_load_carrier(
                 right_memory,
                 right_pointer,
                 &right.algebraic_type,

@@ -1,36 +1,15 @@
 // These tests exercise discovery explicitly through kernel::search::ProofSearch.
 use super::*;
+use crate::kernel::MachineCastSpelling;
 use crate::kernel::eval::canonical_root;
 use crate::kernel::test_terms::*;
 use crate::kernel::{CompareRelation, MachineIntegerType, OverflowOperation};
-use crate::kernel::{MachineCastSpelling, OldMachineTerm, cast_term};
 
 // --- the canonicalization model's production invariants -------------------
 // See docs/internals/canonicalization.md.
-// Address indices retain shared structural reads. Loaded pointer values still
-// use registered observations and defining facts. These tests drive both real
-// production boundaries; direct construction alone does not establish them.
-
-/// Walks every pointer offset reachable from a value, collecting the
-/// load variables found in scaled positions and rejecting any
-/// reachable raw `MemoryLoad` inside an `Int32Scaled` value.
-fn collect_offset_load_variables_from_value(
-    value: &ProgramValue,
-    load_variables: &mut BTreeSet<Variable>,
-) {
-    match value.numeric_value() {
-        ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
-        ProgramValue::Void | ProgramValue::Parameter(_) => {}
-        ProgramValue::Pointer(pointer) => {
-            collect_offset_load_variables_from_offset(&pointer.offset.clone(), load_variables);
-        }
-        word => {
-            let term = crate::kernel::spec::program_value_bitvector_term(word)
-                .expect("arithmetic test value");
-            collect_offset_load_variables_from_term(&term, load_variables);
-        }
-    }
-}
+// A loaded index stays a structural read. A pointer read directly from a
+// cell has that load as its base and no displacement. Check both results
+// on every returning path through execution.
 
 #[test]
 fn floating_values_keep_their_declared_width_and_opaque_payload() {
@@ -76,183 +55,6 @@ fn floating_values_keep_their_declared_width_and_opaque_payload() {
 
 /// Walks a term in value position: load atoms are legitimate here, but
 /// their pointers' offsets must satisfy the no-raw-load invariant.
-fn collect_offset_load_variables_from_term(
-    term: &OldMachineTerm,
-    load_variables: &mut BTreeSet<Variable>,
-) {
-    match term {
-        OldMachineTerm::SharedLeaf(_) | OldMachineTerm::PureApplicationCount(_) => {}
-        OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::RetainedVariable(_) => {}
-        OldMachineTerm::MemoryLoad(_, pointer, _) => {
-            collect_offset_load_variables_from_offset(&pointer.offset.clone(), load_variables);
-        }
-        OldMachineTerm::IntegerAddress(pointer, _) => {
-            collect_offset_load_variables_from_offset(&pointer.offset.clone(), load_variables);
-        }
-        crate::kernel::binary_bitvector32_term!(left, right) => {
-            collect_offset_load_variables_from_term(left, load_variables);
-            collect_offset_load_variables_from_term(right, load_variables);
-        }
-        OldMachineTerm::FloatArithmetic(operation) => {
-            for operand in operation.written_operands() {
-                collect_offset_load_variables_from_term(operand, load_variables);
-            }
-        }
-
-        cast_term!(Int64From32, value)
-        | OldMachineTerm::Cast {
-            spelling: MachineCastSpelling::Generic,
-            value,
-            ..
-        }
-        | cast_term!(UInt64From32, value)
-        | cast_term!(UInt32From64, value)
-        | cast_term!(Int64FromUInt32, value)
-        | cast_term!(UInt64FromInt32, value)
-        | cast_term!(UInt64FromInt64, value) => {
-            collect_offset_load_variables_from_term(value, load_variables);
-        }
-        OldMachineTerm::RetainedUnary(unary) => {
-            let value = unary.written_child();
-            collect_offset_load_variables_from_term(value, load_variables);
-        }
-        crate::kernel::binary_wide_term!(left, right) => {
-            collect_offset_load_variables_from_term(left, load_variables);
-            collect_offset_load_variables_from_term(right, load_variables);
-        }
-        OldMachineTerm::If {
-            condition: _,
-            then_term,
-            else_term,
-        } => {
-            collect_offset_load_variables_from_term(then_term, load_variables);
-            collect_offset_load_variables_from_term(else_term, load_variables);
-        }
-        OldMachineTerm::RangeFold { .. }
-        | OldMachineTerm::PureFunctionApplication { .. }
-        | OldMachineTerm::ClickFunctionApplication { .. }
-        | OldMachineTerm::AlgebraicMatch { .. }
-        | OldMachineTerm::BoolCast { .. }
-        | OldMachineTerm::IntegerToMachine { .. } => {}
-    }
-}
-
-fn collect_offset_load_variables_from_offset(
-    offset: &AddressOffset,
-    load_variables: &mut BTreeSet<Variable>,
-) {
-    match offset.view() {
-        OffsetView::Constant(_) | OffsetView::Variable(_) => {}
-        OffsetView::Add(left, right) => {
-            collect_offset_load_variables_from_offset(left, load_variables);
-            collect_offset_load_variables_from_offset(right, load_variables);
-        }
-        OffsetView::Int32Scaled { index: value, .. }
-        | OffsetView::Int64Scaled { index: value, .. } => {
-            assert_scaled_index_free_of_raw_loads(value.structural_value(), load_variables);
-        }
-    }
-}
-
-/// Inside an `Int32Scaled` value no load term may appear; load variables
-/// are recorded for the defining-fact check.
-fn assert_scaled_index_free_of_raw_loads(
-    term: &OldMachineTerm,
-    load_variables: &mut BTreeSet<Variable>,
-) {
-    match term {
-        OldMachineTerm::SharedLeaf(_) | OldMachineTerm::PureApplicationCount(_) => {}
-        OldMachineTerm::RetainedLiteral(_) => {}
-        OldMachineTerm::RetainedVariable(variable) => {
-            let variable = variable.variable();
-            if crate::kernel::is_load_variable(variable) {
-                load_variables.insert(*variable);
-            }
-        }
-        OldMachineTerm::MemoryLoad(_, _, _) => {
-            panic!("production pointer offset contains a raw memory load: {term:?}")
-        }
-        OldMachineTerm::IntegerAddress(pointer, _) => {
-            for value in pointer.offset.native_scaled_values_for_output() {
-                assert_scaled_index_free_of_raw_loads(value, load_variables);
-            }
-        }
-        crate::kernel::binary_bitvector32_term!(left, right) => {
-            assert_scaled_index_free_of_raw_loads(left, load_variables);
-            assert_scaled_index_free_of_raw_loads(right, load_variables);
-        }
-        cast_term!(Int64From32, value)
-        | OldMachineTerm::Cast {
-            spelling: MachineCastSpelling::Generic,
-            value,
-            ..
-        }
-        | cast_term!(UInt64From32, value)
-        | cast_term!(UInt32From64, value)
-        | cast_term!(Int64FromUInt32, value)
-        | cast_term!(UInt64FromInt32, value)
-        | cast_term!(UInt64FromInt64, value) => {
-            assert_scaled_index_free_of_raw_loads(value, load_variables);
-        }
-        OldMachineTerm::RetainedUnary(unary) => {
-            let value = unary.written_child();
-            assert_scaled_index_free_of_raw_loads(value, load_variables);
-        }
-        crate::kernel::binary_wide_term!(left, right) => {
-            assert_scaled_index_free_of_raw_loads(left, load_variables);
-            assert_scaled_index_free_of_raw_loads(right, load_variables);
-        }
-        OldMachineTerm::FloatArithmetic(operation) => {
-            for operand in operation.written_operands() {
-                assert_scaled_index_free_of_raw_loads(operand, load_variables);
-            }
-        }
-
-        OldMachineTerm::If {
-            condition: _,
-            then_term,
-            else_term,
-        } => {
-            assert_scaled_index_free_of_raw_loads(then_term, load_variables);
-            assert_scaled_index_free_of_raw_loads(else_term, load_variables);
-        }
-        OldMachineTerm::RangeFold { .. }
-        | OldMachineTerm::PureFunctionApplication { .. }
-        | OldMachineTerm::ClickFunctionApplication { .. }
-        | OldMachineTerm::AlgebraicMatch { .. }
-        | OldMachineTerm::BoolCast { .. }
-        | OldMachineTerm::IntegerToMachine { .. } => {}
-    }
-}
-
-/// Every load variable selected into an offset must carry its exact
-/// defining fact in the path's emitted facts.
-fn assert_load_variables_have_defining_facts(
-    load_variables: &BTreeSet<Variable>,
-    facts: &(impl ExecutionFactSource + ?Sized),
-) {
-    for load_variable in load_variables {
-        let defined = facts.fact_iter().any(|fact| {
-            crate::kernel::is_load_variable_defining_fact(&fact.proposition)
-                && matches!(
-                    fact.proposition().machine_comparison_operands(),
-                    Some((MachineIntegerType::Int32, CompareRelation::Equal, [left, _], true))
-                        if left.variable() == Some(load_variable)
-                )
-        });
-        assert!(
-            defined,
-            "load variable {load_variable:?} has no defining fact in the emitted facts"
-        );
-    }
-}
-
-/// The loaded-array-index half of the representation invariant: the index
-/// `*len_ptr` of `data + *len_ptr` is a load variable in the resulting
-/// offset (never a raw load), and the registry associates the load variable
-/// with its opaque cell. The defining equation is a tautology of the canonical
-/// model, so the operand merge drops it from the path facts; the registry, not
-/// the fact stream, is what ties a load variable to its cell.
 #[test]
 fn index_loaded_from_an_opaque_cell_takes_a_canonical_offset() {
     let len_cell = Address::new("len".into(), AddressOffset::constant(0));
@@ -286,17 +88,23 @@ fn index_loaded_from_an_opaque_cell_takes_a_canonical_offset() {
         let StatementOutcome::Return { value, .. } = outcome else {
             continue;
         };
-        let ProgramValue::Pointer(pointer) = value.clone().into_native() else {
-            panic!("indexing should return a pointer");
+        let pointer = value.pointer().expect("indexing returns a pointer");
+        let indices = pointer.offset.scaled_operands();
+        let [index] = indices.as_slice() else {
+            panic!("exactly one index from the length cell");
         };
-        for index in pointer.offset.native_scaled_values_for_output() {
-            let OldMachineTerm::MemoryLoad(_, address, kind) = index else {
-                panic!("the produced index must retain its structural read");
-            };
-            assert_eq!(address.as_ref(), &len_cell);
-            assert_eq!(*kind, crate::kernel::LoadKind::Int32);
-            saw_a_canonical_offset = true;
-        }
+        let exports = crate::kernel::KernelTermExport::machine_export_count();
+        let root = index.producer_root();
+        let (_, address, kind) = crate::kernel::MachineOperandView::Shared(&root)
+            .written_read_parts()
+            .expect("the index retains its structural read");
+        assert_eq!(address, &len_cell);
+        assert_eq!(kind, LoadKind::Int32);
+        assert_eq!(
+            crate::kernel::KernelTermExport::machine_export_count(),
+            exports
+        );
+        saw_a_canonical_offset = true;
     }
     assert!(saw_a_canonical_offset, "the loaded index must be retained");
 }
@@ -329,16 +137,15 @@ fn pointer_loaded_from_an_opaque_cell_is_named_by_its_read() {
         let StatementOutcome::Return { value, .. } = outcome else {
             continue;
         };
-        let mut load_variables = BTreeSet::new();
-        collect_offset_load_variables_from_value(&value.native(), &mut load_variables);
-        assert_load_variables_have_defining_facts(&load_variables, &path.execution_facts());
-        if let ProgramValue::Pointer(pointer) = value.clone().into_native()
-            && let Some(read) = pointer.address().as_loaded_value()
-        {
-            assert_eq!(read.defining_address, cell);
-            assert_eq!(read.displacement, AddressOffset::constant(0));
-            saw_a_named_read = true;
-        }
+        let pointer = value.pointer().expect("loading pp returns a pointer");
+        let read = pointer
+            .address()
+            .as_loaded_value()
+            .expect("the pointer names its source cell");
+        assert_eq!(read.defining_address, cell);
+        assert_eq!(read.displacement, AddressOffset::constant(0));
+        assert!(pointer.offset.scaled_operands().is_empty());
+        saw_a_named_read = true;
     }
     assert!(
         saw_a_named_read,
@@ -874,22 +681,13 @@ fn symbolic_memory_block_sizes_are_free_and_substitutable() {
 /// `unfold` names the cells it exposes and the C then loads through them, one
 /// nesting level per unfolded child.
 fn nested_state_load(depth: usize) -> KernelTerm {
-    nested_state_load_named(depth, |load| load)
-}
-
-/// [`nested_state_load`] with each cell holding `name(load)`: the load
-/// itself, or the load variable that names it.
-fn nested_state_load_named(
-    depth: usize,
-    name: impl Fn(OldMachineTerm) -> OldMachineTerm,
-) -> KernelTerm {
     let block = AddressBase::Concrete("retained_state-chain".to_string());
     let at = |offset: i64| Address::new(block.clone(), AddressOffset::constant(offset));
     let blocks = std::sync::Arc::new(MemoryBlocks::from_iter([(
         block.clone(),
-        MemoryBlock::with_symbolic_size(AllocationSize::int32(old_word(&int32_literal(
+        MemoryBlock::with_symbolic_size(int32_allocation_size(int32_literal(
             8 * depth as u32 + 16,
-        )))),
+        ))),
     )]));
     let level_memory = |cells| SymbolicMemory {
         construction: None,
@@ -909,7 +707,6 @@ fn nested_state_load_named(
             ProgramPoint::at(&(crate::kernel::intern_memory(memory))),
             at(offset),
         );
-        let load = name(old_word(&load));
         memory = level_memory(CellStore::from_iter([
             (at(offset), int32_value(load.clone())),
             (at(offset + 4), int32_value(load)),

@@ -1055,19 +1055,17 @@ mod tests {
         let opaque = AlgebraicType::parameter("load_tests::T".into());
         assert!(!TypeParameterName::of(&library).has_abstract_size());
         assert!(TypeParameterName::of(&opaque).has_abstract_size());
-        let hash = |term: &OldMachineTerm| {
+        let hash = |term: &WrittenMachineRead| {
             let mut state = std::collections::hash_map::DefaultHasher::new();
             term.hash(&mut state);
             state.finish()
         };
-        let parts = |term: &OldMachineTerm| match term {
-            OldMachineTerm::MemoryLoad(_, cell, kind) => (cell.load().clone(), *kind),
-            _ => unreachable!("a read"),
-        };
-        let word = OldMachineTerm::read_named(point.clone(), slot.clone(), LoadKind::Bits64);
+        let parts = |term: &WrittenMachineRead| (term.cell.load().clone(), term.kind);
+        let word =
+            WrittenMachineRead::named(point.clone(), Box::new(slot.clone()), LoadKind::Bits64);
         let mut stand_ins = Vec::new();
         for algebraic_type in [&library, &opaque] {
-            let read = AlgebraicTermNode::memory_load_carrier(&point, &slot, algebraic_type);
+            let read = AlgebraicTermNode::written_memory_read(&point, &slot, algebraic_type);
             let (load, kind) = parts(&read);
             let parameter = TypeParameterName::of(algebraic_type);
             assert_eq!(
@@ -1076,7 +1074,7 @@ mod tests {
                 "decoded at its own type"
             );
             assert_eq!(kind.algebraic_type(), Some(parameter));
-            let again = AlgebraicTermNode::memory_load_carrier(&point, &slot, algebraic_type);
+            let again = AlgebraicTermNode::written_memory_read(&point, &slot, algebraic_type);
             assert_eq!(
                 read, again,
                 "one cell, one read key, one decoding: one term"
@@ -1087,20 +1085,14 @@ mod tests {
             assert_eq!(read.cmp(&word), kind.cmp(&LoadKind::Bits64));
             // The selected descriptor decodes only at its algebraic type.
             assert_eq!(
-                AlgebraicTermNode::from_written_memory_read(
-                    &WrittenMachineRead::from_word(read.clone()).unwrap(),
-                    algebraic_type,
-                ),
+                AlgebraicTermNode::from_written_memory_read(&read, algebraic_type,),
                 Some(AlgebraicTermNode::MemoryLoad {
                     point: point.clone(),
                     pointer: Box::new(slot.clone()),
                 })
             );
             assert_eq!(
-                AlgebraicTermNode::from_written_memory_read(
-                    &WrittenMachineRead::from_word(word.clone()).unwrap(),
-                    algebraic_type,
-                ),
+                AlgebraicTermNode::from_written_memory_read(&word, algebraic_type,),
                 None
             );
             stand_ins.push(read);
@@ -1114,7 +1106,7 @@ mod tests {
         );
         // Another cell orders by its load, whatever the decodings.
         let next_cell = slot.offset_by_bytes(8);
-        let next = AlgebraicTermNode::memory_load_carrier(&point, &next_cell, &opaque);
+        let next = AlgebraicTermNode::written_memory_read(&point, &next_cell, &opaque);
         let by_load = parts(library_read).0.cmp(&parts(&next).0);
         assert_ne!(by_load, Ordering::Equal);
         assert_eq!(library_read.cmp(&next), by_load);

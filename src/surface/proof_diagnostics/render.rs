@@ -2552,10 +2552,8 @@ impl Renderer<'_> {
             AlgebraicTermNode::MemoryLoad {
                 point: memory,
                 pointer,
-            } => self.bitvector(&AlgebraicTermNode::memory_load_carrier(
-                memory,
-                pointer,
-                &term.algebraic_type,
+            } => self.bitvector_operand(MachineOperandView::Shared(
+                &AlgebraicTermNode::memory_load_carrier(memory, pointer, &term.algebraic_type),
             )),
             AlgebraicTermNode::Constructor { variant, fields } => {
                 self.fmt(format_args!("{}::{variant}", term.algebraic_type.name));

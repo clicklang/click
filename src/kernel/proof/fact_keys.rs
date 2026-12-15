@@ -2728,11 +2728,13 @@ fn alpha_algebraic_key_with_bindings<const ALLOW_LOADS: bool>(
             pointer,
         } => AlphaAlgebraicKey::MemoryLoad {
             algebraic_type: term.algebraic_type.clone(),
-            carrier: alpha_bitvector_key_with_bindings::<ALLOW_LOADS>(
-                &AlgebraicTermNode::memory_load_carrier(memory, pointer, &term.algebraic_type),
-                bindings,
-                next_binder,
-            )?,
+            carrier: {
+                alpha_work_checkpoint(bindings, 1)?;
+                let read =
+                    AlgebraicTermNode::written_memory_read(memory, pointer, &term.algebraic_type);
+                let (point, address, kind) = read.written_read_parts();
+                alpha_machine_read_key::<ALLOW_LOADS>(point, address, kind, bindings, next_binder)?
+            },
         },
         AlgebraicTermNode::Match { scrutinee, arms } => {
             let (scrutinee, arms) =

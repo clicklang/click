@@ -3353,16 +3353,8 @@ fn collect_condition_atoms(
             }
         } else if let Some(sides) = leaf.algebraic_equality_operands() {
             for side in sides {
-                side.for_each_algebraic_machine_operand(|view| match view {
-                    MachineOperandView::Old(term) => collect_bitvector_atoms(term, atoms),
-                    MachineOperandView::Shared(root)
-                        if FloatOperandView::from_shared(root).is_some() =>
-                    {
-                        selected_atoms::collect_predicate_word(root, atoms, seen);
-                    }
-                    MachineOperandView::Shared(_) => {
-                        selected_atoms::collect(&view.retain(MachineIntegerType::Int32), atoms)
-                    }
+                side.for_each_algebraic_operand_root(|root| {
+                    selected_atoms::collect_predicate_word(root, atoms, seen);
                 });
             }
         } else if let Some(pair) = leaf.pointer_equality() {
@@ -3448,82 +3440,6 @@ fn collect_integer_bitvector_atoms(
     }
 }
 
-fn collect_bitvector_atoms(term: &OldMachineTerm, atoms: &mut BTreeSet<BitvectorEqualityAtomKey>) {
-    if let Some(atom) = bitvector_equality_atom_key(term) {
-        atoms.insert(atom);
-    }
-    match term {
-        OldMachineTerm::SharedLeaf(_) => {}
-        crate::kernel::binary_machine_term!(left, right) => {
-            collect_bitvector_atoms(left, atoms);
-            collect_bitvector_atoms(right, atoms);
-        }
-        OldMachineTerm::FloatArithmetic(operation) => {
-            let mut seen = BTreeSet::new();
-            for operand in operation.operands() {
-                selected_atoms::collect_predicate_word(operand, atoms, &mut seen);
-            }
-        }
-        term @ (crate::kernel::OldMachineTerm::Cast { .. }
-        | crate::kernel::OldMachineTerm::RetainedUnary(_)) => {
-            let (_, value) = term.as_unary().expect("unary word operand");
-            collect_bitvector_atoms(value, atoms)
-        }
-        OldMachineTerm::BoolCast { value, .. } => {
-            collect_condition_bitvector_atoms(value.producer_view(), atoms)
-        }
-        OldMachineTerm::If {
-            condition,
-            then_term,
-            else_term,
-        } => {
-            collect_condition_bitvector_atoms(condition.producer_view(), atoms);
-            collect_bitvector_atoms(then_term, atoms);
-            collect_bitvector_atoms(else_term, atoms);
-        }
-        OldMachineTerm::RangeFold {
-            start,
-            end,
-            initial,
-            body,
-            ..
-        } => {
-            collect_bitvector_atoms(start, atoms);
-            collect_bitvector_atoms(end, atoms);
-            collect_bitvector_atoms(initial, atoms);
-            collect_bitvector_atoms(body, atoms);
-        }
-        OldMachineTerm::PureFunctionApplication { arguments, .. } => {
-            for argument in arguments {
-                collect_bitvector_atoms(argument, atoms);
-            }
-        }
-        OldMachineTerm::ClickFunctionApplication { .. }
-        | OldMachineTerm::PureApplicationCount(_) => {}
-        OldMachineTerm::AlgebraicMatch { arms, .. } => {
-            for arm in arms {
-                collect_bitvector_atoms(&arm.body, atoms);
-            }
-        }
-        OldMachineTerm::MemoryLoad(_, pointer, _) => {
-            collect_pointer_bitvector_atoms(pointer, atoms)
-        }
-        OldMachineTerm::IntegerAddress(pointer, _) => {
-            collect_pointer_bitvector_atoms(pointer, atoms)
-        }
-        // A load variable names one read; the atoms of the address it read
-        // are the atoms an equality must rewrite to reach it (`p->q->x`
-        // under `p->q == r`). Follow registered addresses a bounded number
-        // of levels, so the selection stays proportional to the term.
-        OldMachineTerm::RetainedVariable(variable) => {
-            collect_load_address_atoms(*variable.variable(), atoms, 0)
-        }
-        OldMachineTerm::RetainedLiteral(_) => {}
-        OldMachineTerm::IntegerToMachine { .. } => {}
-    }
-}
-
-/// Load-address levels followed when collecting a term's atoms.
 const LOAD_ADDRESS_ATOM_DEPTH: usize = 3;
 
 fn collect_load_address_atoms(

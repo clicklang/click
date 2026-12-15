@@ -3782,8 +3782,12 @@ impl Printer<'_> {
             AlgebraicTermNode::MemoryLoad {
                 point: memory,
                 pointer,
-            } => self.bitvector(
-                &AlgebraicTermNode::memory_load_carrier(memory, pointer, &value.algebraic_type),
+            } => self.bitvector_operand(
+                MachineOperandView::Shared(&AlgebraicTermNode::memory_load_carrier(
+                    memory,
+                    pointer,
+                    &value.algebraic_type,
+                )),
                 None,
                 depth + 1,
             ),

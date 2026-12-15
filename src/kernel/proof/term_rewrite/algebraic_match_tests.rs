@@ -51,10 +51,13 @@ fn algebraic_equality_preserves_read_points_and_pointer_occurrences() {
     let mut collector = IntegerSubstitutionVariableCollector::checked();
     collector.collect_read_terms();
     collector.collect(&fact);
-    let reads = collector.take_read_terms().collect::<Vec<_>>();
+    let reads = collector
+        .take_read_inputs()
+        .map(|(read, kind)| read.written_read(kind))
+        .collect::<Vec<_>>();
     assert_eq!(reads.len(), 2);
     for address in [&a, &b] {
-        assert!(reads.contains(&AlgebraicTermNode::memory_load_carrier(
+        assert!(reads.contains(&AlgebraicTermNode::written_memory_read(
             &point, address, &ty
         )));
     }

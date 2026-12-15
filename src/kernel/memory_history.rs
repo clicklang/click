@@ -6619,8 +6619,20 @@ fn collect_condition_operand_read_points(
         } else if let Some(operands) = leaf.algebraic_equality_operands() {
             let mut seen = BTreeSet::new();
             for term in operands {
-                term.for_each_algebraic_machine_operand(|view| {
-                    collect_operand_read_points(view, points, &mut seen)
+                term.for_each_algebraic_operand_root(|root| {
+                    if let Some(float) = FloatOperandView::from_shared(root) {
+                        collect_float_operand_read_points(
+                            std::iter::once(float),
+                            points,
+                            &mut seen,
+                        );
+                    } else {
+                        collect_operand_read_points(
+                            MachineOperandView::Shared(root),
+                            points,
+                            &mut seen,
+                        );
+                    }
                 });
             }
         }
