@@ -153,7 +153,7 @@ fn casting_a_descriptor_only_call_keeps_its_first_read_independent_of_arity() {
         assert_eq!(numeric.value_read(), &IntegerTerm::Machine(value.clone()));
         assert!(!application.has_native_call_output());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
-        let (spelling, from, to, inner) = MachineOperandView::from(cast.value()).cast().unwrap();
+        let (spelling, from, to, inner) = cast.operand_view_preserving_casts().cast().unwrap();
         assert_eq!(
             (spelling, from, to),
             (
@@ -162,7 +162,14 @@ fn casting_a_descriptor_only_call_keeps_its_first_read_independent_of_arity() {
                 destination
             )
         );
-        assert!(matches!(inner, MachineOperandView::Old(word) if word == original.native_call()));
+        assert!(matches!(inner, MachineOperandView::Shared(word) if word == &root));
+        assert_eq!(call, &original);
+        assert_eq!(
+            operand.declared_result(),
+            &crate::kernel::DeclaredResultType::int32()
+        );
+        assert!(!application.has_native_call_output());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
     assert!(work.iter().all(|measured| *measured == work[0]), "{work:?}");
 }
