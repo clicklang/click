@@ -1,7 +1,7 @@
 # A Rust language baseline that ordinary small crates meet
 
-Soundness: incomplete. Click refuses owned strings,
-string equality and calls through standard comparison and cloning bounds.
+Soundness: incomplete. Click refuses owned strings
+and calls through standard comparison and cloning bounds.
 No false acceptance is known.
 
 ## Ruling and scope
@@ -32,9 +32,10 @@ The standard comparison and cloning operations in requirement 2 remain open.
 
 [String slices](../docs/reference/rust.md#string-slices) work as parameters
 and return values. The contracts in `library/rust/str.interface.click`
-cover `len`, `is_empty`, `as_bytes` and shared string equality. The remaining string work includes
-UTF-8 validity, character boundaries and owned `String`. String
-literals already provide their exact UTF-8 bytes.
+cover `len`, `is_empty`, `as_bytes`, `is_char_boundary` and shared string
+equality. These calls state UTF-8 validity for their string inputs.
+String literals provide their exact UTF-8 bytes. Splitting strings at
+checked boundaries and owned `String` remain open.
 
 ## Requirements
 

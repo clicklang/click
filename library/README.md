@@ -16,6 +16,7 @@ dependencies of its imports.
 | `result.click` | implicit | `Result<T, E>`, the value of a Rust `Result` |
 | `permutation.click` | `import click::permutation;` | `permutation::count`, generic over the element type, and `permutation::permutation` over `int32[]` |
 | `bytes.click` | `import click::bytes;`, or with `c/string` | `bytes::count`, `bytes::equal` and the other byte-range predicates over `uint8[]` |
+| `utf8.click` | `import click::utf8;` | UTF-8 validity, ASCII, code point boundaries, slicing and joining adjacent byte ranges |
 | `c/string.interface.click` | `import click::c::string;`, or when the C declares or calls a modeled string function | `memcpy`, `memcmp`, `memset`, `strcmp` and `strlen` contracts, C-string predicates and theorems, and the `cstr_at` resource |
 | `c/assert.interface.click`, `c/errno.interface.click`, `c/math.interface.click` | C declaration or call of a modeled function | Assertion failure, Linux errno access and floating-point math contracts |
 | `c/stdarg.click` | `import click::c::stdarg;` or a contract declaring `...args` | `VarArg` values |

@@ -2320,6 +2320,62 @@ id = "library.function.bytes::count"
 path = "reference/library/index.md#bytescount"
 
 [[item]]
+id = "library.predicate.utf8::continuation"
+path = "reference/library/index.md#utf8continuation"
+
+[[item]]
+id = "library.predicate.utf8::multibyte"
+path = "reference/library/index.md#utf8multibyte"
+
+[[item]]
+id = "library.predicate.utf8::valid_range"
+path = "reference/library/index.md#utf8valid_range"
+
+[[item]]
+id = "library.predicate.utf8::valid"
+path = "reference/library/index.md#utf8valid"
+
+[[item]]
+id = "library.predicate.utf8::ascii"
+path = "reference/library/index.md#utf8ascii"
+
+[[item]]
+id = "library.predicate.utf8::boundary"
+path = "reference/library/index.md#utf8boundary"
+
+[[item]]
+id = "library.theorem.utf8::ascii_valid"
+path = "reference/library/index.md#utf8ascii_valid"
+
+[[item]]
+id = "library.theorem.utf8::empty"
+path = "reference/library/index.md#utf8empty"
+
+[[item]]
+id = "library.theorem.utf8::endpoints"
+path = "reference/library/index.md#utf8endpoints"
+
+[[item]]
+id = "library.theorem.utf8::cover"
+path = "reference/library/index.md#utf8cover"
+
+[[item]]
+id = "library.theorem.utf8::single"
+path = "reference/library/index.md#utf8single"
+
+[[item]]
+id = "library.theorem.utf8::interior"
+path = "reference/library/index.md#utf8interior"
+
+[[item]]
+id = "library.theorem.utf8::slice"
+path = "reference/library/index.md#utf8slice"
+
+[[item]]
+id = "library.theorem.utf8::concat"
+path = "reference/library/index.md#utf8concat"
+
+[[item]]
 id = "library.predicate.bytes::equal"
 path = "reference/library/index.md#bytesequal"
 
@@ -2957,6 +3013,10 @@ path = "reference/library/index.md#rust-string-slice-methods"
 
 [[item]]
 id = "library.rust.str::ne"
+path = "reference/library/index.md#rust-string-slice-methods"
+
+[[item]]
+id = "library.rust.str::is_char_boundary"
 path = "reference/library/index.md#rust-string-slice-methods"
 
 [[item]]

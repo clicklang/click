@@ -1,0 +1,25 @@
+{
+  "units": {
+    "checks": {
+      "language": "rust",
+      "sources": {
+        "checks.rs": {}
+      },
+      "crate": {
+        "name": "checks",
+        "edition": "2021",
+        "features": [],
+        "roots": [
+          "checks::boundary",
+          "checks::byte_view",
+          "checks::interior",
+          "checks::end",
+          "checks::past"
+        ],
+        "files": [
+          "checks.rs"
+        ]
+      }
+    }
+  }
+}

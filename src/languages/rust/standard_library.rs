@@ -129,6 +129,7 @@ const STR_METHODS: &[(&str, super::schema::Type)] = &[
     ("ne", super::schema::Type::Bool),
     ("len", super::schema::Type::Usize),
     ("is_empty", super::schema::Type::Bool),
+    ("is_char_boundary", super::schema::Type::Bool),
     (
         "as_bytes",
         super::schema::Type::ByteSlice { mutable: false },

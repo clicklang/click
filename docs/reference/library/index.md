@@ -4745,6 +4745,337 @@ predicate permutation(a: int32[], b: int32[], lo: int32, hi: int32) {
 
 **Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate. Use `reveal(permutation::permutation(args))` when a proof needs the predicate body.
 
+## `click::utf8`
+
+Source: `library/utf8.click`, `import click::utf8;`.
+
+Use these predicates on readable, initialized bytes. Lengths and offsets
+count bytes, including embedded zeros. All ranges are half-open. The
+encoding follows [RFC 3629, section 4](https://www.rfc-editor.org/rfc/rfc3629#section-4).
+Each non-ASCII byte must belong to a complete encoding within the range.
+A lead byte determines the width and cannot occur inside another encoding,
+so the witnesses agree wherever they overlap.
+
+### `utf8::continuation`
+
+```click
+predicate continuation(b: uint8) {
+    128u8 <= b and b <= 191u8
+}
+```
+
+Recognizes a byte between 0x80 and 0xBF inclusive.
+
+**Verified use:** `mdtests/utf8_ranges.md`.
+
+### `utf8::multibyte`
+
+```click
+predicate multibyte(data: uint8[], a: uint64, b: uint64) {
+    a < b and
+    ((b - a == 2u64 and 194u8 <= data[a] and data[a] <= 223u8) or
+     (b - a == 3u64 and 224u8 <= data[a] and data[a] <= 239u8) or
+     (b - a == 4u64 and 240u8 <= data[a] and data[a] <= 244u8)) and
+    (data[a] == 224u8 implies 160u8 <= data[a + 1u64]) and
+    (data[a] == 237u8 implies data[a + 1u64] <= 159u8) and
+    (data[a] == 240u8 implies 144u8 <= data[a + 1u64]) and
+    (data[a] == 244u8 implies data[a + 1u64] <= 143u8) and
+    forall (j: uint64) { a < j and j < b implies utf8::continuation(data[j]) }
+}
+```
+
+Recognizes one two-, three- or four-byte scalar. Restrictions on the second byte after E0, ED, F0 and F4 exclude overlong forms, surrogates and values above U+10FFFF.
+
+**Verified use:** `mdtests/utf8_ranges.md`.
+
+### `utf8::valid_range`
+
+```click
+predicate valid_range(data: uint8[], lo: uint64, hi: uint64) {
+    lo <= hi and forall (i: uint64) {
+        lo <= i and i < hi and 128u8 <= data[i] implies
+        exists (a: uint64, b: uint64) {
+            lo <= a and a <= i and i < b and b <= hi and utf8::multibyte(data, a, b)
+        }
+    }
+}
+```
+
+Checks an ordered range independently of the bytes on either side.
+
+**Verified use:** `mdtests/utf8_ranges.md`.
+
+### `utf8::valid`
+
+```click
+predicate valid(data: uint8[], len: uint64) {
+    utf8::valid_range(data, 0u64, len)
+}
+```
+
+Checks the first `len` bytes.
+
+**Verified use:** `mdtests/utf8_ranges.md`.
+
+### `utf8::ascii`
+
+```click
+predicate ascii(data: uint8[], len: uint64) {
+    forall (i: uint64) { i < len implies data[i] < 128u8 }
+}
+```
+
+All bytes are below 0x80.
+
+**Verified use:** `mdtests/utf8_ranges.md`.
+
+### `utf8::boundary`
+
+```click
+predicate boundary(data: uint8[], len: uint64, i: uint64) {
+    i <= len and (i == 0u64 or i == len or not utf8::continuation(data[i]))
+}
+```
+
+For valid UTF-8, identifies code point boundaries. The endpoints always qualify and out-of-range indices always fail. This test alone does not certify validity.
+
+**Verified use:** `mdtests/utf8_ranges.md`.
+
+### `utf8::ascii_valid`
+
+```click
+theorem ascii_valid(data: uint8[], len: uint64) {
+    requires utf8::ascii(data, len);
+    ensures utf8::valid(data, len) by {
+        reveal(utf8::ascii(data, len));
+        reveal(utf8::valid(data, len));
+        reveal(utf8::valid_range(data, 0u64, len));
+        have forall (i: uint64) {
+            0u64 <= i and i < len and 128u8 <= data[i] implies
+            exists (a: uint64, b: uint64) {
+                0u64 <= a and a <= i and i < b and b <= len and utf8::multibyte(data, a, b)
+            }
+        } by {
+            intro(i) { intro() {
+                instantiate(forall (j: uint64) { j < len implies data[j] < 128u8 }, i);
+                close();
+            } }
+        }
+        close();
+    }
+}
+```
+
+ASCII input is valid UTF-8.
+
+**Verified use:** `mdtests/utf8_ranges.md`.
+
+### `utf8::empty`
+
+```click
+theorem empty(data: uint8[]) {
+    ensures utf8::valid(data, 0u64) by {
+        reveal(utf8::ascii(data, 0u64));
+        have utf8::ascii(data, 0u64) by { close(); }
+        apply(utf8::ascii_valid(data, 0u64));
+    }
+}
+```
+
+The empty sequence is valid.
+
+**Verified use:** `mdtests/utf8_ranges.md`.
+
+### `utf8::endpoints`
+
+```click
+theorem endpoints(data: uint8[], len: uint64) {
+    ensures utf8::boundary(data, len, 0u64) by {
+        reveal(utf8::boundary(data, len, 0u64));
+        close();
+    }
+    ensures utf8::boundary(data, len, len) by {
+        reveal(utf8::boundary(data, len, len));
+        close();
+    }
+}
+```
+
+Both endpoints are boundaries, including for empty input.
+
+**Verified use:** `mdtests/utf8_ranges.md`.
+
+### `utf8::cover`
+
+```click
+theorem cover(data: uint8[], lo: uint64, hi: uint64, i: uint64) {
+    requires utf8::valid_range(data, lo, hi);
+    requires lo <= i;
+    requires i < hi;
+    requires 128u8 <= data[i];
+    ensures exists (a: uint64, b: uint64) {
+        lo <= a and a <= i and i < b and b <= hi and utf8::multibyte(data, a, b)
+    } by {
+        reveal(utf8::valid_range(data, lo, hi));
+        instantiate(forall (i: uint64) {
+            lo <= i and i < hi and 128u8 <= data[i] implies
+            exists (a: uint64, b: uint64) {
+                lo <= a and a <= i and i < b and b <= hi and utf8::multibyte(data, a, b)
+            }
+        }, i);
+        close();
+    }
+}
+```
+
+Obtain the complete encoding containing a non-ASCII byte in a valid range.
+
+**Verified use:** `mdtests/utf8_ranges.md`.
+
+### `utf8::single`
+
+```click
+theorem single(data: uint8[], lo: uint64, hi: uint64) {
+    requires utf8::multibyte(data, lo, hi);
+    ensures utf8::valid_range(data, lo, hi) by {
+        reveal(utf8::valid_range(data, lo, hi));
+        have forall (i: uint64) {
+            lo <= i and i < hi and 128u8 <= data[i] implies
+            exists (a: uint64, b: uint64) {
+                lo <= a and a <= i and i < b and b <= hi and utf8::multibyte(data, a, b)
+            }
+        } by {
+            intro(i) { intro() {
+                witness(lo, hi);
+                close();
+            } }
+        }
+        reveal(utf8::multibyte(data, lo, hi));
+        have lo <= hi by { close(); }
+        close();
+    }
+}
+```
+
+One multibyte encoding forms a valid range.
+
+**Verified use:** `mdtests/utf8_ranges.md`.
+
+### `utf8::interior`
+
+```click
+theorem interior(data: uint8[], a: uint64, b: uint64, i: uint64) {
+    requires utf8::multibyte(data, a, b);
+    requires a < i;
+    requires i < b;
+    ensures utf8::continuation(data[i]) by {
+        reveal(utf8::multibyte(data, a, b));
+        instantiate(forall (j: uint64) { a < j and j < b implies utf8::continuation(data[j]) }, i);
+        close();
+    }
+}
+```
+
+Every byte after the lead in an encoding is a continuation.
+
+**Verified use:** `mdtests/utf8_ranges.md`.
+
+### `utf8::slice`
+
+```click
+theorem slice(data: uint8[], len: uint64, lo: uint64, hi: uint64) {
+    requires utf8::valid(data, len);
+    requires lo <= hi;
+    requires utf8::boundary(data, len, lo);
+    requires utf8::boundary(data, len, hi);
+    ensures utf8::valid_range(data, lo, hi) by {
+        reveal(utf8::valid(data, len));
+        reveal(utf8::boundary(data, len, lo));
+        reveal(utf8::boundary(data, len, hi));
+        reveal(utf8::valid_range(data, lo, hi));
+        have forall (i: uint64) {
+            lo <= i and i < hi and 128u8 <= data[i] implies
+            exists (a: uint64, b: uint64) {
+                lo <= a and a <= i and i < b and b <= hi and utf8::multibyte(data, a, b)
+            }
+        } by {
+            intro(i) { intro() {
+                apply(utf8::cover(data, 0u64, len, i));
+                let (a, b) = obtain(exists (a: uint64, b: uint64) {
+                    0u64 <= a and a <= i and i < b and b <= len and utf8::multibyte(data, a, b)
+                });
+                have lo <= a by {
+                    if a < lo {
+                        have lo != 0u64 by { close(); }
+                        have lo != len by { close(); }
+                        apply(utf8::interior(data, a, b, lo));
+                        close();
+                    } else { close(); }
+                }
+                have b <= hi by {
+                    if hi < b {
+                        have hi != 0u64 by { close(); }
+                        have hi != len by { close(); }
+                        apply(utf8::interior(data, a, b, hi));
+                        close();
+                    } else { close(); }
+                }
+                witness(a, b);
+                close();
+            } }
+        }
+        close();
+    }
+}
+```
+
+Any slice between ordered boundaries of a valid input is valid. Apply twice at a split to obtain both halves.
+
+**Verified use:** `mdtests/utf8_ranges.md`.
+
+### `utf8::concat`
+
+```click
+theorem concat(data: uint8[], lo: uint64, mid: uint64, hi: uint64) {
+    requires utf8::valid_range(data, lo, mid);
+    requires utf8::valid_range(data, mid, hi);
+    ensures utf8::valid_range(data, lo, hi) by {
+        reveal(utf8::valid_range(data, lo, mid));
+        reveal(utf8::valid_range(data, mid, hi));
+        reveal(utf8::valid_range(data, lo, hi));
+        have forall (i: uint64) {
+            lo <= i and i < hi and 128u8 <= data[i] implies
+            exists (a: uint64, b: uint64) {
+                lo <= a and a <= i and i < b and b <= hi and utf8::multibyte(data, a, b)
+            }
+        } by {
+            intro(i) { intro() {
+                if i < mid {
+                    apply(utf8::cover(data, lo, mid, i));
+                    let (a, b) = obtain(exists (a: uint64, b: uint64) {
+                        lo <= a and a <= i and i < b and b <= mid and utf8::multibyte(data, a, b)
+                    });
+                    witness(a, b);
+                    close();
+                } else {
+                    apply(utf8::cover(data, mid, hi, i));
+                    let (a, b) = obtain(exists (a: uint64, b: uint64) {
+                        mid <= a and a <= i and i < b and b <= hi and utf8::multibyte(data, a, b)
+                    });
+                    witness(a, b);
+                    close();
+                }
+            } }
+        }
+        close();
+    }
+}
+```
+
+Join adjacent valid ranges in the same buffer. The shared offset may equal either endpoint.
+
+**Verified use:** `mdtests/utf8_ranges.md`.
+
 ## `click::bytes`
 
 Source: `library/bytes.click`, `import click::bytes;`, or brought by `click::c::string`, in which case a sidecar without the import writes the full `click::bytes::` path.
@@ -9503,9 +9834,9 @@ own type. A `Str` is no `Slice<T>`: a generic `Slice<T>` parameter, a slice
 method other than `len` and `as_ptr`, an index and a comparison with a byte
 slice each refuse it, and `str::as_bytes` gives its bytes as a
 `Slice<uint8>`. `==` on string slices is identity. A string slice grants no
-access. The UTF-8 validity Rust's `str` holds is not modeled: no function
-here states or requires it, and nothing proved about a string's bytes
-depends on it. None has a body: `len` and `as_ptr` read the component in
+access. [Rust core calls](#rust-string-slice-methods) provide UTF-8
+validity for their string arguments. The four component operations below
+have no body. `len` and `as_ptr` read the component in
 place, and `as_bytes` and `from_utf8_unchecked` are casts between the two
 slice types, which keep the data pointer and the length, so
 `str::as_bytes(s).len()` is `s.len()` and
@@ -9550,8 +9881,7 @@ function from_utf8_unchecked(v: Slice<uint8>) -> Str;
 
 The byte slice `v` as a string slice, Rust's
 `core::str::from_utf8_unchecked(v)`: the same data pointer and length at the
-type `Str`. Rust requires `v` to be valid UTF-8; the requirement is not
-modeled, so building one owes nothing.
+type `Str`. This logical retyping alone supplies no proof of UTF-8 validity.
 
 
 ### `str::equal`
@@ -9993,14 +10323,18 @@ method, each on one line. This file is not a module: the Rust importer
 appends to a sidecar the line of each method an import calls, and only those.
 A `&str` is a shared slice of the UTF-8 bytes it refers to
 ([string slices](../rust.md#string-slices)), so each contract states its
-method over the slice's length.
+method over the slice's bytes. Each supported call supplies
+[`utf8::valid`](#utf8valid) for its string inputs. `str::is_char_boundary`
+returns true exactly at [code point boundaries](#utf8boundary), including
+the byte length. Indices past the end return false.
 
 ```click
-fn str::len(s: &str) -> usize { ensures result == s.len(); }
-fn str::is_empty(s: &str) -> bool { ensures result == (s.len() == 0u64); }
-fn str::as_bytes(s: &str) -> &[u8] { ensures result == click::rust::str::as_bytes(s); }
-fn str::eq(left: &str, right: &str) -> bool { ensures result implies click::rust::str::equal(left, right); ensures not result implies not click::rust::str::equal(left, right); }
-fn str::ne(left: &str, right: &str) -> bool { ensures result implies not click::rust::str::equal(left, right); ensures not result implies click::rust::str::equal(left, right); }
+fn str::len(s: &str) -> usize { ensures result == s.len(); ensures click::utf8::valid(s.as_ptr(), s.len()); }
+fn str::is_empty(s: &str) -> bool { ensures result == (s.len() == 0u64); ensures click::utf8::valid(s.as_ptr(), s.len()); }
+fn str::as_bytes(s: &str) -> &[u8] { ensures result == click::rust::str::as_bytes(s); ensures click::utf8::valid(s.as_ptr(), s.len()); }
+fn str::eq(left: &str, right: &str) -> bool { ensures result implies click::rust::str::equal(left, right); ensures not result implies not click::rust::str::equal(left, right); ensures click::utf8::valid(left.as_ptr(), left.len()); ensures click::utf8::valid(right.as_ptr(), right.len()); }
+fn str::ne(left: &str, right: &str) -> bool { ensures result implies not click::rust::str::equal(left, right); ensures not result implies click::rust::str::equal(left, right); ensures click::utf8::valid(left.as_ptr(), left.len()); ensures click::utf8::valid(right.as_ptr(), right.len()); }
+fn str::is_char_boundary(s: &str, index: usize) -> bool { ensures click::utf8::valid(s.as_ptr(), s.len()); ensures result implies click::utf8::boundary(s.as_ptr(), s.len(), index); ensures not result implies not click::utf8::boundary(s.as_ptr(), s.len(), index); }
 ```
 
 `str::as_bytes` gives the string slice's bytes as a byte slice, the
@@ -10010,7 +10344,7 @@ so a caller reads the result with the byte slice's own methods.
 The standard `PartialEq` calls compare content through [`str::equal`](#strequal).
 The caller can use the result without assuming pointer identity.
 
-**Verified use:** [`tests/rust_import.rs`](https://github.com/clicklang/click/blob/master/tests/rust_import.rs) verifies `byte_len`, `blank`, `longer` and `width` in [`tests/fixtures/rust-verification/str-views/strs.rs`](https://github.com/clicklang/click/blob/master/tests/fixtures/rust-verification/str-views/strs.rs) in `charon_str_views_read_as_byte_slices`, and refuses claims about a length the calls do not give. It verifies `byte_count` and `first_byte` in [`tests/fixtures/rust-verification/str-bytes/bytes.rs`](https://github.com/clicklang/click/blob/master/tests/fixtures/rust-verification/str-bytes/bytes.rs), which read a string's length and index its first byte through `s.as_bytes()`, in `charon_str_as_bytes_reads_the_same_bytes`, and refuses a claim about a length the view does not have and an index into a string that may be empty. The test `charon_str_comparisons_use_contents_without_implying_identity` verifies [string comparisons](https://github.com/clicklang/click/blob/master/tests/fixtures/rust-verification/str-equality/eq.rs).
+**Verified use:** [`tests/rust_import.rs`](https://github.com/clicklang/click/blob/master/tests/rust_import.rs) verifies `byte_len`, `blank`, `longer` and `width` in [`tests/fixtures/rust-verification/str-views/strs.rs`](https://github.com/clicklang/click/blob/master/tests/fixtures/rust-verification/str-views/strs.rs) in `charon_str_views_read_as_byte_slices`, and refuses claims about a length the calls do not give. It verifies `byte_count` and `first_byte` in [`tests/fixtures/rust-verification/str-bytes/bytes.rs`](https://github.com/clicklang/click/blob/master/tests/fixtures/rust-verification/str-bytes/bytes.rs), which read a string's length and index its first byte through `s.as_bytes()`, in `charon_str_as_bytes_reads_the_same_bytes`, and refuses a claim about a length the view does not have and an index into a string that may be empty. The test `charon_str_comparisons_use_contents_without_implying_identity` verifies [string comparisons](https://github.com/clicklang/click/blob/master/tests/fixtures/rust-verification/str-equality/eq.rs). The [boundary fixture](https://github.com/clicklang/click/blob/master/tests/fixtures/rust-verification/str-boundary/checks.rs) checks validity and byte offsets inside, at the end of and past a two-byte character.
 
 ## `click::separation`
 

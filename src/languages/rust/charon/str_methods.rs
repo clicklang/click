@@ -1,4 +1,4 @@
-//! Rust `str` methods, `s.len()`, `s.is_empty()` and `s.as_bytes()`: each
+//! Rust `str` methods: each
 //! call is a call of an external function the importer declares once per
 //! method, whose contract is the library's
 //! (`library/rust/str.interface.click`). A `&str` is read as a shared slice
@@ -28,7 +28,7 @@ impl Adapter<'_> {
                 callee,
                 method,
                 Type::Bool,
-                &["left", "right"],
+                &[("left", Type::StrSlice), ("right", Type::StrSlice)],
             )));
         }
         let name = &callee.item_meta.name.name;
@@ -51,28 +51,40 @@ impl Adapter<'_> {
         let Some(result) = super::super::standard_library::str_method_result(method) else {
             return Ok(None);
         };
-        let shared = Type::ByteSlice { mutable: false };
+        let parameters: &[(&str, Type)] = match method {
+            "is_char_boundary" => &[("s", Type::StrSlice), ("index", Type::Usize)],
+            "eq" | "ne" => return Ok(None), // Only through the PartialEq witness above.
+            _ => &[("s", Type::StrSlice)],
+        };
+        // Adapter::ty also represents &[u8] as a byte slice. Check the
+        // actual str type before granting Rust's UTF-8 guarantee.
+        let matches_parameter = |ty: &a::Ty, expected: &Type| match expected {
+            Type::StrSlice => {
+                matches!(ty.kind(), a::TyKind::Ref(_, inner, a::RefKind::Shared) if str_type(inner))
+            }
+            _ => self.ty(ty).as_ref() == Ok(expected),
+        };
         if callee.signature.is_unsafe
             || callee.signature.is_variadic
             || callee.signature.abi != a::Abi::Rust
             || call.safety == a::CallSafety::Unsafe
             || !pointer.generics.types.is_empty()
             || !pointer.generics.const_generics.is_empty()
-            || call.args.len() != 1
-            || callee.signature.inputs.len() != 1
-            || self.ty(call.args[0].ty())? != shared
+            || call.args.len() != parameters.len()
+            || callee.signature.inputs.len() != parameters.len()
+            || parameters.iter().enumerate().any(|(i, (_, expected))| {
+                !matches_parameter(&callee.signature.inputs[i], expected)
+                    || !matches_parameter(call.args[i].ty(), expected)
+            })
             || self.ty(&call.dest.ty)? != result
         {
             return Err(unsupported(&format!(
                 "core method `str::{method}` signature"
             )));
         }
-        Ok(Some(self.declare_str_method(
-            callee,
-            method,
-            result,
-            &["s"],
-        )))
+        Ok(Some(
+            self.declare_str_method(callee, method, result, parameters),
+        ))
     }
 
     /// Rust resolves comparisons of two shared string slices through
@@ -177,7 +189,7 @@ impl Adapter<'_> {
         callee: &a::FunDecl,
         method: &str,
         result: Type,
-        parameters: &[&str],
+        parameters: &[(&str, Type)],
     ) -> String {
         let name = super::super::names::qualified_name(["str", method]);
         self.core_methods.borrow_mut().insert(
@@ -188,9 +200,9 @@ impl Adapter<'_> {
                 return_type: result,
                 parameters: parameters
                     .iter()
-                    .map(|parameter| out::Place {
+                    .map(|(parameter, ty)| out::Place {
                         name: (*parameter).into(),
-                        value_type: Type::StrSlice,
+                        value_type: ty.clone(),
                         span: span(callee.item_meta.span),
                     })
                     .collect(),
