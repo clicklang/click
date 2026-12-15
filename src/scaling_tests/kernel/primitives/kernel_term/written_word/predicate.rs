@@ -6,7 +6,7 @@ fn stored_fold_predicate_orders_without_exporting_the_fold() {
 
     let _session = crate::kernel::VerificationSession::enter();
     let format = MachineIntegerType::Int32;
-    let literal = OldMachineTerm::constant(7);
+    let literal = KernelTerm::int32_literal(7);
     let hashes = RandomState::new();
     for size in [4, 16, 64] {
         let make = |item| {
@@ -43,9 +43,6 @@ fn stored_fold_predicate_orders_without_exporting_the_fold() {
                 )
             }),
         ] {
-            let native = roots
-                .each_ref()
-                .map(|root| KernelTermExport::machine(root).unwrap());
             let conditions = roots.each_ref().map(|root| {
                 StoredConditionTerm::from_root(KernelTerm::boolean_comparison_raw(
                     format,
@@ -55,18 +52,18 @@ fn stored_fold_predicate_orders_without_exporting_the_fold() {
                 .unwrap()
             });
             let exports = KernelTermExport::machine_export_count();
-            assert_eq!(conditions[0].cmp(&conditions[1]), native[0].cmp(&native[1]));
+            assert_eq!(conditions[0].cmp(&conditions[1]), Ordering::Less);
             let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
-                for (root, (condition, word)) in roots.iter().zip(conditions.iter().zip(&native)) {
+                for (root, condition) in roots.iter().zip(&conditions) {
                     let query = StoredConditionTerm::machine_comparison_lookup(
                         format,
                         CompareRelation::LessThan,
-                        [word, &literal],
+                        [root, &literal].map(MachineOperandView::Shared),
                     );
                     assert_eq!(query(condition), Ordering::Equal);
                     let written = ConditionIdentity::machine_predicate(
                         BitvectorComparisonOp::Compare(format, CompareRelation::LessThan),
-                        [word, &literal].map(MachineOperandView::Old),
+                        [root, &literal].map(MachineOperandView::Shared),
                     );
                     assert_eq!(hashes.hash_one(condition), hashes.hash_one(written));
                     let retained =
@@ -74,7 +71,13 @@ fn stored_fold_predicate_orders_without_exporting_the_fold() {
                             .expect("retained fold predicate operand");
                     assert_eq!(
                         hashes.hash_one(retained),
-                        hashes.hash_one(PredicateWord::Native(word))
+                        hashes.hash_one(
+                            if matches!(root.node(), crate::kernel::KernelTermNode::Fold(_)) {
+                                PredicateWord::Fold(root)
+                            } else {
+                                PredicateWord::Arithmetic(root)
+                            }
+                        )
                     );
                     assert!(
                         condition
@@ -97,7 +100,7 @@ fn stored_count_predicate_borrows_application_identity() {
 
     let _session = crate::kernel::VerificationSession::enter();
     let format = MachineIntegerType::UInt64;
-    let seven = OldMachineTerm::uint64_constant(7);
+    let seven = KernelTerm::written_machine_literal(format, 7);
     let hashes = RandomState::new();
     let mut work_counts = Vec::new();
     for size in [4, 16, 64] {
@@ -107,10 +110,7 @@ fn stored_count_predicate_borrows_application_identity() {
         let roots = [&first, &second].map(|application| {
             [
                 KernelTerm::application_count(application),
-                KernelTerm::owned_written_machine_operand(
-                    format,
-                    OldMachineTerm::PureApplicationCount(application.clone()),
-                ),
+                KernelTerm::count_for_observation(format, application, false),
             ]
         });
         let conditions = roots.each_ref().map(|roots| {
@@ -123,27 +123,27 @@ fn stored_count_predicate_borrows_application_identity() {
                 .unwrap()
             })
         });
-        let word = OldMachineTerm::PureApplicationCount(first.clone());
+        let operands = [&roots[0][0], &seven].map(MachineOperandView::Shared);
         let query = StoredConditionTerm::machine_comparison_lookup(
             format,
             CompareRelation::Equal,
-            [&word, &seven],
+            operands,
         );
         let exports = KernelTermExport::machine_export_count();
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             let written = ConditionIdentity::machine_predicate(
                 BitvectorComparisonOp::Compare(format, CompareRelation::Equal),
-                [&word, &seven].map(MachineOperandView::Old),
+                operands,
             );
             for (a, b) in conditions[0].iter().zip(&conditions[1]) {
-                assert_eq!(a.cmp(b), first.cmp(&second));
+                assert_eq!(a.cmp(b), Ordering::Less);
                 assert_eq!(query(a), Ordering::Equal);
                 assert_ne!(query(b), Ordering::Equal);
                 assert_eq!(hashes.hash_one(a), hashes.hash_one(written));
             }
             assert_eq!(
                 hashes.hash_one(PredicateWord::Count(&first)),
-                hashes.hash_one(PredicateWord::Native(&word)),
+                hashes.hash_one(PredicateWord::from_predicate_view(operands[0]).unwrap()),
             );
         });
         work_counts.push(work);

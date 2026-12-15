@@ -577,9 +577,11 @@ mod predicate_key_tests {
             address.shared(),
             LoadKind::Bits64,
         );
-        let written = KernelTerm::owned_written_machine_operand(
+        let read = crate::kernel::KernelMemoryRead::at(exact.clone(), &address)
+            .written_read(LoadKind::Bits64);
+        let written = KernelTerm::from_written_word_slot(
             format,
-            OldMachineTerm::read_named(exact.clone(), address, LoadKind::Bits64),
+            crate::kernel::WrittenWordSlot::Read(read, Default::default()),
         );
         let make = |root| {
             StoredConditionTerm::from_root(KernelTerm::boolean_comparison_raw(
@@ -597,14 +599,27 @@ mod predicate_key_tests {
             let [first, second] = order.each_ref().map(|(root, point)| {
                 let condition = make(root.clone());
                 let key = AtomicConditionKey::machine_predicate(condition.operand_view()).unwrap();
-                let (operator, words) = condition.written_machine_predicate_operands().unwrap();
-                let legacy = ConditionIdentity::machine_predicate(
-                    operator,
-                    words.map(MachineOperandView::Old),
+                let seven = KernelTerm::written_machine_literal(format, 7);
+                let expected = ConditionIdentity::machine_predicate(
+                    crate::kernel::BitvectorComparisonOp::Compare(format, CompareRelation::Equal),
+                    [root, &seven].map(MachineOperandView::Shared),
                 );
-                assert!(key.identity().cmp(&legacy).is_eq());
-                assert_eq!(hashes.hash_one(key.identity()), hashes.hash_one(legacy));
-                let (selected, _, _) = MachineOperandView::from(words[0]).read_point().unwrap();
+                assert!(key.identity().cmp(&expected).is_eq());
+                assert_eq!(hashes.hash_one(key.identity()), hashes.hash_one(expected));
+                let (_, operands) = condition.root().unwrap().machine_predicate_roots().unwrap();
+                let (selected, cell, kind) = MachineOperandView::Shared(operands[0])
+                    .written_read_parts()
+                    .unwrap();
+                assert_eq!(selected.is_exact_read(), point.is_exact_read());
+                assert!(
+                    condition
+                        .root()
+                        .unwrap()
+                        .cached_predicate_operands()
+                        .is_none()
+                );
+                assert_eq!(cell, &address);
+                assert_eq!(kind, LoadKind::Bits64);
                 assert!(selected.written_read_key() == point.written_read_key());
                 key
             });
@@ -625,23 +640,8 @@ mod payload_tests {
             .program_point();
         let address = Address::symbolic(Variable(996_201));
         let condition = StoredConditionTerm::variable(Variable(996_202));
-        let words = [
-            OldMachineTerm::literal_word(MachineIntegerType::UInt8, 0),
-            OldMachineTerm::literal_word(MachineIntegerType::UInt8, 2),
-            OldMachineTerm::constant(2),
-            OldMachineTerm::bool_cast_raw(MachineIntegerType::Int32, condition.clone()),
-            OldMachineTerm::bool_cast_raw(MachineIntegerType::UInt8, condition.clone()),
-            OldMachineTerm::read_named(
-                point.clone().for_exact_read(),
-                address.clone(),
-                LoadKind::UInt8,
-            ),
-            OldMachineTerm::read_named(
-                point.clone().for_indexed_cell_read(),
-                address.clone(),
-                LoadKind::UInt8,
-            ),
-        ];
+        // Signed literals precede byte literals, then reads, then casts.
+        let ranks = [1, 2, 0, 4, 5, 3, 3];
         let exports = KernelTermExport::machine_export_count();
         let byte = MachineIntegerType::UInt8;
         let literal = |format, bits| {
@@ -665,10 +665,14 @@ mod payload_tests {
             read(point.clone().for_exact_read()),
             read(point.for_indexed_cell_read()),
         ];
-        for (index, (old, value)) in words.iter().zip(&retained).enumerate() {
-            for (other_old, other) in words.iter().zip(&retained) {
-                assert_eq!(value.cmp(other), old.cmp(other_old));
-                assert_eq!(value == other, old == other_old);
+        for (index, value) in retained.iter().enumerate() {
+            for (j, other) in retained.iter().enumerate() {
+                assert_eq!(
+                    value.cmp(other),
+                    ranks[index].cmp(&ranks[j]),
+                    "{index} vs {j}"
+                );
+                assert_eq!(value == other, ranks[index] == ranks[j]);
             }
             assert!(value.compatibility_word.get().is_none());
             if index >= 5 {

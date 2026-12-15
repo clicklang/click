@@ -3,7 +3,7 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
-use crate::kernel::MachineCastSpelling;
+use crate::kernel::test_terms as roots;
 
 #[test]
 fn preparing_a_selected_machine_slot_ignores_other_arguments() {
@@ -151,22 +151,22 @@ fn widened_and_read_sums(n: u32) -> (SharedIntegerTerm, SharedIntegerTerm) {
     let mut widened: Option<SharedIntegerTerm> = None;
     let mut read: Option<SharedIntegerTerm> = None;
     for k in 0..n {
-        let byte = OldMachineTerm::var(Variable(940_000 + u64::from(k)));
-        let widening = OldMachineTerm::Cast {
-            spelling: MachineCastSpelling::Generic,
-            value: Box::new(byte.clone()),
-            from: MachineIntegerType::UInt8,
-            to: MachineIntegerType::Int32,
-        };
+        let byte =
+            roots::machine_variable(MachineIntegerType::UInt8, Variable(940_000 + u64::from(k)));
+        let widening = roots::machine_cast(
+            MachineIntegerType::UInt8,
+            MachineIntegerType::Int32,
+            byte.clone(),
+        );
         let observed: SharedIntegerTerm = IntegerTerm::from_machine(
             MachineIntegerType::Int32,
-            crate::kernel::MachineOperandView::Old(&widening),
+            crate::kernel::MachineOperandView::Shared(&widening),
         )
         .expect("a widening has an observation")
         .into();
         let original: SharedIntegerTerm = IntegerTerm::from_machine(
             MachineIntegerType::UInt8,
-            crate::kernel::MachineOperandView::Old(&byte),
+            crate::kernel::MachineOperandView::Shared(&byte),
         )
         .expect("a byte has an observation")
         .into();
@@ -260,6 +260,8 @@ fn widened_observations_are_one_affine_atom_with_their_operands() {
     assert_linear(&costs);
 }
 
+// TODO(M5-delete): import_arithmetic still takes a borrowed written word.
+// This measures its opposite-signed cache hit for checked_scalar_facts.
 #[test]
 fn importing_an_opposite_numeric_reading_reuses_the_retained_word_dag() {
     for (signed, unsigned) in [
@@ -380,7 +382,10 @@ fn shared_call_argument_readers_keep_dags_through_collection_and_rewrite() {
                 panic!("Integer call");
             };
             let mut variables = BTreeSet::new();
-            crate::kernel::prelude::collect_integer_variables(result.old_form(), &mut variables);
+            crate::kernel::reasoning::collect_shared_integer_term_variables(
+                &result.into_shared(),
+                &mut variables,
+            );
             assert!(variables.contains(&replacement_variable));
             assert!(!variables.contains(&variable));
         });
