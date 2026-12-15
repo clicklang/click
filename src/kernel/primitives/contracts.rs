@@ -1,7 +1,7 @@
 use super::*;
+use crate::kernel::MachineCastSpelling;
 use crate::kernel::constant_u32;
 use crate::kernel::{CompareRelation, MachineIntegerType};
-use crate::kernel::{MachineCastSpelling, OldMachineTerm};
 
 impl ProgramParameter {
     pub fn new(name: impl Into<BindingName>, program_type: ProgramType) -> Self {
@@ -3421,13 +3421,6 @@ impl MemoryRange {
         StoredMachineTerm::from_root(result).expect("machine count")
     }
 
-    /// The bound terms themselves, in either kind: for a traversal that
-    /// reads their structure (the variables in them, a substitution into
-    /// them) and never the numbers they denote.
-    pub(crate) fn bound_terms(&self) -> (&OldMachineTerm, &OldMachineTerm) {
-        (self.start_bound.old_form(), self.end_bound.old_form())
-    }
-
     /// The signed 32-bit bounds in their stored form, or nothing for a wide
     /// range: for a reader that reads their producer views.
     pub(crate) fn int32_stored_bounds(&self) -> Option<[&StoredMachineTerm; 2]> {
@@ -3574,34 +3567,30 @@ impl MemoryRange {
             OffsetView::Add(base, scaled) => (base.clone(), scaled),
             _ => (AddressOffset::constant(0), &pointer.offset),
         };
-        let kind = match scaled.view() {
-            OffsetView::Int32Scaled { index, .. } if is_variable(&index) => RangeIndexKind::Int32,
+        let (kind, index) = match scaled.view() {
+            OffsetView::Int32Scaled { index, .. } if is_variable(&index) => {
+                (RangeIndexKind::Int32, index)
+            }
             OffsetView::Int64Scaled {
                 index,
                 unsigned: true,
                 ..
-            } if is_variable(&index) => RangeIndexKind::UInt64,
+            } if is_variable(&index) => (RangeIndexKind::UInt64, index),
             _ => return None,
         };
         let base = pointer.with_offset(base_offset);
-        let index = OldMachineTerm::var(variable);
         let reconstructed = match kind {
-            RangeIndexKind::Int32 => base.offset_by_elements(
-                crate::kernel::MachineOperandView::Old(&index),
-                element_width,
-            ),
-            RangeIndexKind::UInt64 => base.offset_by_typed_elements(
-                crate::kernel::MachineOperandView::Old(&index),
-                element_width,
-                true,
-                true,
-            ),
+            RangeIndexKind::Int32 => base.offset_by_elements(index.operand_view(), element_width),
+            RangeIndexKind::UInt64 => {
+                base.offset_by_typed_elements(index.operand_view(), element_width, true, true)
+            }
         };
         if &reconstructed != pointer {
             return None;
         }
-        let zero = OldMachineTerm::uint64_constant(0);
-        let mut lower = (kind == RangeIndexKind::UInt64).then_some(MachineOperandView::Old(&zero));
+        let zero = KernelTerm::machine_word(MachineIntegerType::UInt64, 0);
+        let mut lower =
+            (kind == RangeIndexKind::UInt64).then_some(MachineOperandView::Shared(&zero));
         let mut upper = None;
         let mut pending = vec![guard];
         while let Some(conjunct) = pending.pop() {
@@ -3658,20 +3647,8 @@ impl MemoryRange {
                 return StoredMachineTerm::from_uint64_read(read);
             }
 
-            let word = operand.written_predicate_operand().into_owned();
-            // This query has historically inspected a written 32-bit syntax
-            // carrier even when the admitted bound is unsigned.
-            let written = crate::kernel::StoredMachineTerm::from_written_word(
-                crate::kernel::MachineIntegerType::Int32,
-                word.clone(),
-            );
-            collect_term_bitvector_variables(&Term::Bitvector32(written.clone()), &mut mentioned);
-            match kind {
-                RangeIndexKind::Int32 => written,
-                RangeIndexKind::UInt64 => {
-                    StoredMachineTerm::from_written_word(kind.machine_format(), word)
-                }
-            }
+            crate::kernel::reasoning::collect_operand_bitvector_variables(operand, &mut mentioned);
+            range_bound(kind.machine_format(), operand)
         });
         (!mentioned.contains(&variable))
             .then(|| Self::from_bound_operands(base, lower, upper, element_width, kind))
@@ -3683,8 +3660,8 @@ impl MemoryRange {
         match extent {
             super::AccessExtent::Bytes(bytes) => Self::new_with_element_width(
                 pointer.clone(),
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(1)),
+                MachineOperandView::Shared(&KernelTerm::int32_literal(0)),
+                MachineOperandView::Shared(&KernelTerm::int32_literal(1)),
                 bytes,
             ),
             super::AccessExtent::Object(parameter) => {
@@ -3715,8 +3692,8 @@ impl MemoryRange {
             }
             other => Self::new_with_element_width(
                 pointer,
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(1)),
+                MachineOperandView::Shared(&KernelTerm::int32_literal(0)),
+                MachineOperandView::Shared(&KernelTerm::int32_literal(1)),
                 other.byte_width(),
             ),
         }
@@ -3729,8 +3706,8 @@ impl MemoryRange {
         match size {
             super::LayoutSize::Bytes(bytes) => Self::new_with_element_width(
                 pointer,
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(bytes)),
+                MachineOperandView::Shared(&KernelTerm::int32_literal(0)),
+                MachineOperandView::Shared(&KernelTerm::int32_literal(bytes)),
                 1,
             ),
             super::LayoutSize::Of(layout) => {
@@ -3810,13 +3787,9 @@ impl MemoryRange {
                 super::AddressBase::Symbolic(UNNAMED_FOOTPRINT_BLOCK),
                 super::AddressOffset::constant(0),
             ),
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
-            crate::kernel::MachineOperandView::Old(
-                &// Endpoints are `int32` values: this is the largest span whose
-            // guards hold, so no consumer that assumes a held range's span
-            // guards can meet a false one here.
-            OldMachineTerm::constant(i32::MAX as u32),
-            ),
+            MachineOperandView::Shared(&KernelTerm::int32_literal(0)),
+            // The largest signed endpoint keeps every valid-span guard true.
+            MachineOperandView::Shared(&KernelTerm::int32_literal(i32::MAX as u32)),
             1,
         )
     }
@@ -5280,6 +5253,7 @@ impl std::error::Error for TerminationError {}
 #[cfg(test)]
 mod guarded_quantified_cell_tests {
     use super::*;
+    use crate::kernel::test_terms as t;
 
     fn index() -> Variable {
         Variable(2_000_000)
@@ -5289,14 +5263,9 @@ mod guarded_quantified_cell_tests {
         Proposition::condition_is(condition, true)
     }
 
-    fn variable(variable: Variable) -> Box<OldMachineTerm> {
-        Box::new(OldMachineTerm::var(variable))
-    }
-
-    /// `p + v` for a byte array `p`, indexed by an unsigned 64-bit `v`.
     fn wide_cell(base: &Address) -> Address {
         base.offset_by_typed_elements(
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(index())),
+            MachineOperandView::Shared(&t::uint64_var(index())),
             1,
             true,
             true,
@@ -5313,26 +5282,19 @@ mod guarded_quantified_cell_tests {
     #[test]
     fn an_unsigned_guard_names_the_range_from_zero() {
         let base = parameter();
-        let length = OldMachineTerm::var(Variable(8));
-        let guard = holds(
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-                MachineIntegerType::UInt64,
-                CompareRelation::LessThan,
-                [
-                    crate::kernel::MachineOperandView::Old(variable(index()).as_ref()),
-                    crate::kernel::MachineOperandView::Old(&length),
-                ],
-            ),
-        );
+        let length = t::uint64_var(Variable(8));
+        let guard = holds(t::root_condition::uint64_less_than(
+            t::uint64_var(index()),
+            length.clone(),
+        ));
+        let result =
+            MemoryRange::guarded_quantified_cells(&wide_cell(&base), index(), &guard, 1).unwrap();
         assert_eq!(
-            MemoryRange::guarded_quantified_cells(&wide_cell(&base), index(), &guard, 1),
-            Some(MemoryRange::new_wide(
-                base,
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
-                crate::kernel::MachineOperandView::Old(&length),
-                1
-            ))
+            result,
+            t::uint64_range(base, t::uint64_literal(0), length.clone(), 1)
         );
+        assert_eq!(result.end_bound.root(), Some(&length));
+        assert!(!result.end_bound.has_written_output());
     }
 
     #[test]
@@ -5355,15 +5317,8 @@ mod guarded_quantified_cell_tests {
                     }
                 });
                 for selected in points {
-                    let word = OldMachineTerm::read_named(selected.clone(), cell.clone(), kind);
-                    let native = MemoryRange::new_wide(
-                        base.clone(),
-                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
-                        crate::kernel::MachineOperandView::Old(&word),
-                        1,
-                    );
                     let read = if retain_slot {
-                        KernelTerm::owned_written_machine_operand(format, word)
+                        t::read_root(format, selected.clone(), cell.clone(), kind)
                     } else {
                         KernelTerm::scalar_read_descriptor(format, &selected, &cell, kind).unwrap()
                     };
@@ -5380,7 +5335,13 @@ mod guarded_quantified_cell_tests {
                         1,
                     )
                     .unwrap();
-                    assert!(stored == native);
+                    assert_eq!(stored.base(), &base);
+                    assert_eq!(stored.kind(), RangeIndexKind::UInt64);
+                    assert_eq!(stored.element_width(), 1);
+                    assert_eq!(
+                        stored.start_bound.operand_view().written_literal_bits(),
+                        Some((format, 0))
+                    );
                     let root = stored
                         .end_bound
                         .producer_root()
@@ -5400,10 +5361,7 @@ mod guarded_quantified_cell_tests {
             }
         }
 
-        let moving_cell = cell.offset_by_elements(
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(index())),
-            8,
-        );
+        let moving_cell = cell.offset_by_elements(MachineOperandView::Shared(&index_root), 8);
         let read =
             KernelTerm::scalar_read_descriptor(format, &point.for_exact_read(), &moving_cell, kind)
                 .unwrap();
@@ -5422,53 +5380,33 @@ mod guarded_quantified_cell_tests {
     fn a_guard_in_another_comparison_or_on_the_binder_names_nothing() {
         let base = parameter();
         let cell = wide_cell(&base);
-        let length = Box::new(OldMachineTerm::var(Variable(8)));
-        // A signed comparison does not bound an unsigned 64-bit index.
-        let signed = holds(
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-                MachineIntegerType::Int32,
-                CompareRelation::LessThan,
-                [
-                    crate::kernel::MachineOperandView::Old(variable(index()).as_ref()),
-                    crate::kernel::MachineOperandView::Old(length.as_ref()),
-                ],
-            ),
-        );
+        let length = Variable(8);
+        let signed = holds(t::root_condition::signed_less_than(
+            t::int32_var(index()),
+            t::int32_var(length),
+        ));
         assert_eq!(
             MemoryRange::guarded_quantified_cells(&cell, index(), &signed, 1),
             None
         );
         // An upper bound that mentions the binder is not one fixed range.
-        let circular = holds(
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-                MachineIntegerType::UInt64,
-                CompareRelation::LessThan,
-                [
-                    crate::kernel::MachineOperandView::Old(variable(index()).as_ref()),
-                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::written_binary(
-                        MachineIntegerType::UInt64,
-                        MachineBinaryOp::Add,
-                        *(variable(index())),
-                        *(length.clone()),
-                    )),
-                ],
+        let circular = holds(t::root_condition::uint64_less_than(
+            t::uint64_var(index()),
+            t::uint64_binary(
+                MachineBinaryOp::Add,
+                t::uint64_var(index()),
+                t::uint64_var(length),
             ),
-        );
+        ));
         assert_eq!(
             MemoryRange::guarded_quantified_cells(&cell, index(), &circular, 1),
             None
         );
         // A stride other than the read's width is not that range's element.
-        let bound = holds(
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-                MachineIntegerType::UInt64,
-                CompareRelation::LessThan,
-                [
-                    crate::kernel::MachineOperandView::Old(variable(index()).as_ref()),
-                    crate::kernel::MachineOperandView::Old(length.as_ref()),
-                ],
-            ),
-        );
+        let bound = holds(t::root_condition::uint64_less_than(
+            t::uint64_var(index()),
+            t::uint64_var(length),
+        ));
         assert_eq!(
             MemoryRange::guarded_quantified_cells(&cell, index(), &bound, 4),
             None
@@ -5553,79 +5491,49 @@ mod predicate_unfolding_clause_tests {
 #[cfg(test)]
 mod identical_bound_terms_tests {
     use super::*;
-    use crate::kernel::{ExecutionValue, KernelTerm, VerificationSession};
+    use crate::kernel::{KernelTerm, VerificationSession, test_terms as t};
 
-    /// Stored-bound identity agrees with old-form equality of the bounds, in
-    /// both index kinds, whether each bound is written or retained.
     #[test]
-    fn identical_bound_terms_match_old_form_equality() {
+    fn identical_bounds_keep_literal_formats_and_operand_order() {
         let _session = VerificationSession::enter();
-        for wide in [false, true] {
-            let format = if wide {
-                MachineIntegerType::UInt64
-            } else {
-                MachineIntegerType::Int32
-            };
-            let constant = |x| {
-                if wide {
-                    OldMachineTerm::uint64_constant(x)
-                } else {
-                    OldMachineTerm::constant(x as u32)
-                }
-            };
-            let x = OldMachineTerm::var(Variable(10993710));
-            let y = OldMachineTerm::var(Variable(10993711));
-            let add = |a, b| OldMachineTerm::written_binary(format, MachineBinaryOp::Add, a, b);
+        for kind in [RangeIndexKind::Int32, RangeIndexKind::UInt64] {
+            let format = kind.machine_format();
+            let x = t::machine_variable(format, Variable(10993710));
+            let y = t::machine_variable(format, Variable(10993711));
+            let one = KernelTerm::machine_word(format, 1);
+            let add =
+                |a, b| KernelTerm::machine_binary_shared(format, MachineBinaryOp::Add, [a, b]);
             let inputs = [
-                constant(0),
-                constant(1),
-                OldMachineTerm::uint32_constant(1),
+                KernelTerm::machine_word(format, 0),
+                one.clone(),
+                KernelTerm::machine_word(MachineIntegerType::UInt32, 1)
+                    .with_machine_observation_type(format),
                 x.clone(),
                 y.clone(),
-                add(x.clone(), constant(1)),
-                add(constant(1), x.clone()),
-                add(x.clone(), y.clone()),
+                add(x.clone(), one.clone()),
+                add(one, x.clone()),
+                add(x, y),
             ];
-            let retained = |term: &OldMachineTerm| {
-                StoredMachineTerm::from_value(ExecutionValue::Shared(
-                    KernelTerm::retained_machine_operand(format, MachineOperandView::Old(term)),
-                ))
-                .unwrap()
-            };
-            for start in &inputs {
-                for end in &inputs {
-                    for retain_start in [false, true] {
-                        for retain_end in [false, true] {
-                            let mut range = if wide {
-                                MemoryRange::new_wide(
-                                    Address::symbolic(Variable(10993712)),
-                                    crate::kernel::MachineOperandView::Old(start),
-                                    crate::kernel::MachineOperandView::Old(end),
-                                    4,
-                                )
-                            } else {
-                                MemoryRange::new_with_element_width(
-                                    Address::symbolic(Variable(10993712)),
-                                    crate::kernel::MachineOperandView::Old(start),
-                                    crate::kernel::MachineOperandView::Old(end),
-                                    4,
-                                )
-                            };
-                            if retain_start {
-                                range.start_bound = retained(start);
-                            }
-                            if retain_end {
-                                range.end_bound = retained(end);
-                            }
-                            let (old_start, old_end) = range.bound_terms();
-                            assert_eq!(
-                                range.has_identical_bound_terms(),
-                                old_start == old_end,
-                                "wide={wide}, start={start:?}, end={end:?}, \
-                                 retain_start={retain_start}, retain_end={retain_end}"
-                            );
-                        }
-                    }
+            for (i, start) in inputs.iter().enumerate() {
+                for (j, end) in inputs.iter().enumerate() {
+                    let range = MemoryRange::from_bound_operands(
+                        Address::symbolic(Variable(10993712)),
+                        t::stored(start.clone()),
+                        t::stored(end.clone()),
+                        4,
+                        kind,
+                    );
+                    assert_eq!(
+                        range.has_identical_bound_terms(),
+                        i == j,
+                        "kind={kind:?}, start={i}, end={j}"
+                    );
+                    assert!(
+                        range
+                            .stored_bounds()
+                            .into_iter()
+                            .all(|bound| !bound.has_written_output())
+                    );
                 }
             }
         }

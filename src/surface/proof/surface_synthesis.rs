@@ -9942,7 +9942,7 @@ pub(super) fn synthesize_surface_resource_subject(
         return Some(subject);
     }
     if !range.has_wide_bounds() {
-        let (start, end) = range.bound_terms();
+        let [start, end] = range.stored_bounds().map(|bound| bound.operand_view());
         let width = range.element_width();
         if let Some(base) = function_result_pointer_name(|result| {
             result
@@ -9950,23 +9950,19 @@ pub(super) fn synthesize_surface_resource_subject(
                 .pointee_type()
                 .map(ProgramType::byte_width)
                 == Some(width)
-                && crate::kernel::MemoryRange::from_pointer_value(
-                    result,
-                    crate::kernel::MachineOperandView::Old(start),
-                    crate::kernel::MachineOperandView::Old(end),
-                    width,
-                ) == *range
+                && crate::kernel::MemoryRange::from_pointer_value(result, start, end, width)
+                    == *range
         }) {
             return Some(ResourceSubject::SavedMemory {
                 base,
-                start: raise_old_word(
+                start: raise_operand_word(
                     Some(range.kind().machine_format()),
                     start,
                     parameter_binding,
                     state,
                     bound_variables,
                 )?,
-                end: Some(raise_old_word(
+                end: Some(raise_operand_word(
                     Some(range.kind().machine_format()),
                     end,
                     parameter_binding,
@@ -10045,9 +10041,8 @@ pub(super) fn synthesize_surface_resource_subject(
     if let SyntaxTerm::Add(element_base, index) = &surface_base
         && contract_expression_to_program_expression(index).is_none()
         && !range.has_wide_bounds()
-        && let (start, end) = range.bound_terms()
-        && start.as_const() == Some(0)
-        && end.as_const() == Some(1)
+        && range.start_operand().word32_constant() == Some(0)
+        && range.end_operand().word32_constant() == Some(1)
         && parameter_binding
             .parameters
             .iter()
@@ -10194,11 +10189,11 @@ pub(super) fn synthesize_surface_resource_subject(
                     return None;
                 }
                 // TODO(M5-delete): `MemoryRange::from_pointer_value` takes written bounds.
-                let (start, end) = range.bound_terms();
+                let [start, end] = range.stored_bounds().map(|bound| bound.operand_view());
                 let named_range = crate::kernel::MemoryRange::from_pointer_value(
                     &owner.pointer,
-                    crate::kernel::MachineOperandView::Old(start),
-                    crate::kernel::MachineOperandView::Old(end),
+                    start,
+                    end,
                     width,
                 );
                 (named_range == *range).then_some(())?;
@@ -10268,10 +10263,10 @@ fn synthesize_record_field_slot(
     if range.has_wide_bounds() {
         return None;
     }
-    let (start, end) = range.bound_terms();
+    let [start, end] = range.stored_bounds().map(|bound| bound.operand_view());
     let width = range.element_width();
-    let first = start.as_const()?.checked_mul(width)?;
-    let last = end.as_const()?.checked_mul(width)?;
+    let first = start.word32_constant()?.checked_mul(width)?;
+    let last = end.word32_constant()?.checked_mul(width)?;
     let (base, layout) =
         state
             .locals()
@@ -10280,12 +10275,8 @@ fn synthesize_record_field_slot(
                 crate::instrumentation::record_deterministic_work(1);
                 if !has_surface_iterator_binding(name)
                     || name.local_id().is_some_and(|id| id.is_temporary())
-                    || crate::kernel::MemoryRange::from_pointer_value(
-                        pointer,
-                        crate::kernel::MachineOperandView::Old(start),
-                        crate::kernel::MachineOperandView::Old(end),
-                        width,
-                    ) != *range
+                    || crate::kernel::MemoryRange::from_pointer_value(pointer, start, end, width)
+                        != *range
                 {
                     return None;
                 }
@@ -10348,7 +10339,7 @@ fn synthesize_named_member_range_base(
         return None;
     }
     range.member_carrier_within()?;
-    let (start, end) = range.bound_terms();
+    let [start, end] = range.stored_bounds().map(|bound| bound.operand_view());
     state
         .locals()
         .pointer_objects_at(range.base())
@@ -10365,8 +10356,8 @@ fn synthesize_named_member_range_base(
             }
             let named = crate::kernel::MemoryRange::from_pointer_value(
                 pointer,
-                crate::kernel::MachineOperandView::Old(start),
-                crate::kernel::MachineOperandView::Old(end),
+                start,
+                end,
                 range.element_width(),
             );
             (&named == range).then_some(())?;
@@ -10470,13 +10461,13 @@ fn synthesize_member_array_range(
             continue;
         };
         let (member, member_surface) = scalar_array_member_place(&owner, name, field);
-        let (start, end) = range.bound_terms();
+        let [start, end] = range.stored_bounds().map(|bound| bound.operand_view());
         if index == 0 {
             let format = Some(range.kind().machine_format());
             let start_surface =
-                raise_old_word(format, start, parameter_binding, state, bound_variables)?;
+                raise_operand_word(format, start, parameter_binding, state, bound_variables)?;
             let end_surface =
-                raise_old_word(format, end, parameter_binding, state, bound_variables)?;
+                raise_operand_word(format, end, parameter_binding, state, bound_variables)?;
             return Some(ResourceSubject::Memory(ContractSegment {
                 element_type: None,
                 uninitialized: false,
@@ -10491,7 +10482,7 @@ fn synthesize_member_array_range(
                 },
             }));
         }
-        if start.as_const() != Some(0) || end.as_const() != Some(1) {
+        if start.word32_constant() != Some(0) || end.word32_constant() != Some(1) {
             return None;
         }
         // One element is its address, `&p->data[j]`, which the parser keeps
@@ -16983,8 +16974,11 @@ fn prepared_parameter_place(pointer: &Address) -> Option<SyntaxTerm> {
 /// the one element of the object's size at its address that the call's
 /// allocation of it holds, which that spelling lowers to.
 fn prepared_parameter_memory(range: &crate::kernel::MemoryRange) -> Option<ResourceSubject> {
-    let (start, end) = range.bound_terms();
-    if range.has_wide_bounds() || start.as_const() != Some(0) || end.as_const() != Some(1) {
+    let [start, end] = range.stored_bounds().map(|bound| bound.operand_view());
+    if range.has_wide_bounds()
+        || start.word32_constant() != Some(0)
+        || end.word32_constant() != Some(1)
+    {
         return None;
     }
     let SyntaxTerm::RegionParameter { region, name } = prepared_parameter_object(range.base())?

@@ -3311,8 +3311,10 @@ fn collect_proposition_bitvector_atoms(
             for resource in [left, right] {
                 if let Resource::Memory(range) = &**resource {
                     collect_pointer_offset_bitvector_atoms(&range.base.offset, atoms);
-                    collect_bitvector_atoms(range.bound_terms().0, atoms);
-                    collect_bitvector_atoms(range.bound_terms().1, atoms);
+                    let mut seen = BTreeSet::new();
+                    for bound in range.stored_bounds() {
+                        collect_predicate_word_atoms(bound.operand_view(), atoms, &mut seen);
+                    }
                 }
             }
         }
