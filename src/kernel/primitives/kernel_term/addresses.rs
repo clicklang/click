@@ -428,6 +428,7 @@ impl SharedAddress {
         self.undisplaced_application()?.integer_address_word()
     }
 
+    // TODO(M5-delete): term_operations.rs still returns the native integer address.
     pub(crate) fn integer_address_bits(&self) -> Option<&OldMachineTerm> {
         self.undisplaced_application()?.integer_address_bits()
     }
@@ -822,11 +823,16 @@ mod tests {
                 },
                 AddressOffset::constant(0),
             );
-            let left = OldMachineTerm::IntegerAddress(Box::new(address), AddressObjectClass::NONE);
+            let left = KernelTerm::numeric_address_term(
+                MachineIntegerType::UInt64,
+                &address,
+                AddressObjectClass::NONE,
+            );
             let overflow = StoredConditionTerm::written_overflow(
                 MachineIntegerType::UInt64,
                 OverflowOperation::Subtract,
-                [&left, &OldMachineTerm::uint64_constant(1)].map(MachineOperandView::Old),
+                [&left, &crate::kernel::test_terms::uint64_literal(1)]
+                    .map(MachineOperandView::Shared),
             );
             let nested = crate::kernel::StoredConditionTerm::boolean_equal_raw(
                 overflow.clone(),
@@ -845,10 +851,9 @@ mod tests {
             let left = BooleanOperandView::Shared(&arguments[0]);
             for predicate in [direct, left] {
                 let (_, _, [left, _]) = predicate.overflow().expect("written overflow predicate");
-                let left = left.written_predicate_operand();
-                let OldMachineTerm::IntegerAddress(address, _) = left.as_ref() else {
-                    panic!("expected the numeric address on the left");
-                };
+                let (address, class) = left.integer_address_parts().unwrap();
+                assert_eq!(class, None);
+                let address = address.written().unwrap();
                 let AddressBase::AutomaticLocal { binding, .. } = &address.base else {
                     panic!("expected local block");
                 };
@@ -885,27 +890,20 @@ mod tests {
                     },
                     AddressOffset::constant(0),
                 );
-                let read = OldMachineTerm::read_named(
-                    point.clone(),
-                    Box::new(local.clone()),
-                    LoadKind::Int32,
-                );
+                let read = crate::kernel::test_terms::int32_read(point.clone(), local.clone());
                 let equality = StoredConditionTerm::machine_compare(
                     MachineIntegerType::Int32,
                     CompareRelation::Equal,
-                    [
-                        crate::kernel::MachineOperandView::Old(&read),
-                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
-                    ],
+                    [&read, &crate::kernel::test_terms::int32_literal(0)]
+                        .map(MachineOperandView::Shared),
                 );
                 let (_, CompareRelation::Equal, [left, _]) =
-                    equality.written_comparison_operands().unwrap()
+                    equality.producer_view().comparison().unwrap()
                 else {
-                    panic!("expected a machine equality");
+                    panic!("expected a machine equality")
                 };
-                let OldMachineTerm::MemoryLoad(_, cell, _) = left else {
-                    panic!("expected the written read");
-                };
+                let (_, cell, kind) = left.written_read_parts().unwrap();
+                assert_eq!(kind, LoadKind::Int32);
                 let AddressBase::AutomaticLocal { binding, .. } = &cell.base else {
                     panic!("expected the local block");
                 };

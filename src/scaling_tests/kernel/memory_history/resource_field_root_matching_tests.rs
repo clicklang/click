@@ -1,3 +1,4 @@
+use crate::kernel::test_terms as field_terms;
 // Matching two resources' retained fields compares each pair of roots once.
 // The work is linear in the field count and does not grow with unrelated
 // facts in the context.
@@ -5,16 +6,16 @@
 fn field_root_matching_work(fields: u64, unrelated: u64) -> usize {
     use crate::kernel::{CompareRelation, ResourceFieldValues, StoredConditionTerm};
     let _session = crate::kernel::VerificationSession::enter();
-    let word = |id: u64| OldMachineTerm::var(Variable(id));
-    let value = |id: u64| AlgebraicValue::Program(crate::kernel::uint32(word(id)));
+    let word = |id: u64| field_terms::uint32_var(Variable(id));
+    let value = |id: u64| AlgebraicValue::Program(field_terms::uint32_value(word(id)));
     let equal = |left: u64, right: u64| {
         Proposition::condition_is(
             StoredConditionTerm::machine_compare(
                 MachineIntegerType::UInt32,
                 CompareRelation::Equal,
                 [
-                    crate::kernel::MachineOperandView::Old(&word(left)),
-                    crate::kernel::MachineOperandView::Old(&word(right)),
+                    field_terms::view(&word(left)),
+                    field_terms::view(&word(right)),
                 ],
             ),
             true,
@@ -77,18 +78,20 @@ fn deep_field_root_matching_work(depth: usize, decision_only: bool) -> usize {
     };
     let _session = crate::kernel::VerificationSession::enter();
     let chain = |base: u64| {
-        (0..depth).fold(OldMachineTerm::var(Variable(base)), |term, _| {
-            OldMachineTerm::logical_machine_binary(
+        (0..depth).fold(field_terms::uint32_var(Variable(base)), |term, _| {
+            field_terms::binary(
                 MachineIntegerType::UInt32,
                 MachineBinaryOp::Add,
                 term,
-                OldMachineTerm::uint32_constant(1),
+                field_terms::uint32_literal(1),
             )
         })
     };
     let (left_word, right_word) = (chain(990_500_001), chain(990_500_002));
-    let field = |word: OldMachineTerm| {
-        ResourceFieldValues::from_minted(vec![AlgebraicValue::Program(crate::kernel::uint32(word))])
+    let field = |word| {
+        ResourceFieldValues::from_minted(vec![AlgebraicValue::Program(field_terms::uint32_value(
+            word,
+        ))])
     };
     let (left, right) = (field(left_word.clone()), field(right_word.clone()));
     let context = PureFactContext::new().assume_proposition(Proposition::condition_is(
@@ -96,8 +99,8 @@ fn deep_field_root_matching_work(depth: usize, decision_only: bool) -> usize {
             MachineIntegerType::UInt32,
             CompareRelation::Equal,
             [
-                crate::kernel::MachineOperandView::Old(&left_word),
-                crate::kernel::MachineOperandView::Old(&right_word),
+                field_terms::view(&left_word),
+                field_terms::view(&right_word),
             ],
         ),
         true,

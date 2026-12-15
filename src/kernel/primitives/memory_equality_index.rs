@@ -1106,7 +1106,7 @@ fn memory_candidate_coordinate(
                 bound,
             )
             .operand_view(),
-            MachineOperandView::Old(&OldMachineTerm::constant(constant)),
+            MachineOperandView::Shared(&crate::kernel::KernelTerm::int32_literal(constant)),
         ),
     ))
 }
@@ -3138,22 +3138,15 @@ mod tests {
 
     #[test]
     fn wide_read_aligns_external_buffer_from_symbolic_cursor() {
+        use crate::kernel::test_terms as roots;
         let _session = crate::kernel::VerificationSession::enter();
         let base = Address::new(
             AddressBase::ExternalArgument,
             crate::kernel::test_terms::int32_var_offset(Variable(989_100), 1),
         );
-        let narrow = base.offset_by_elements(
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(989_101))),
-            1,
-        );
-        let index = OldMachineTerm::var(Variable(989_102));
-        let wide = base.offset_by_typed_elements(
-            crate::kernel::MachineOperandView::Old(&index),
-            1,
-            true,
-            true,
-        );
+        let narrow = base.offset_by_elements(roots::view(&roots::int32_variable(989_101)), 1);
+        let index = roots::uint64_var(Variable(989_102));
+        let wide = base.offset_by_typed_elements(roots::view(&index), 1, true, true);
         let query = Address::symbolic(Variable(989_103));
         let aliases = PureFactContext::new()
             .assume_condition_field(
@@ -3165,16 +3158,17 @@ mod tests {
                 true,
             );
         let facts = aliases.clone().assume_condition_field(
-            StoredConditionTerm::uint64_less_than(
-                index.clone(),
-                OldMachineTerm::uint64_constant(5552),
-            ),
+            roots::conditions::uint64_less_than(index.clone(), roots::uint64_literal(5552)),
             true,
         );
         let facts = facts.assume_condition_field(
-            StoredConditionTerm::uint64_less_than(
-                OldMachineTerm::uint64_add(index.clone(), OldMachineTerm::uint64_constant(1)),
-                OldMachineTerm::uint64_constant(5552),
+            roots::conditions::uint64_less_than(
+                roots::uint64_binary(
+                    MachineBinaryOp::Add,
+                    index.clone(),
+                    roots::uint64_literal(1),
+                ),
+                roots::uint64_literal(5552),
             ),
             true,
         );
@@ -3210,13 +3204,13 @@ mod tests {
         assert!(resources.permits_memory_read(&query, 2, &facts));
         assert!(!ResourceContext::new().permits_memory_read(&query, 1, &facts));
         let last_byte = aliases.clone().assume_condition_field(
-            StoredConditionTerm::uint64_equal(index.clone(), OldMachineTerm::uint64_constant(5551)),
+            roots::conditions::uint64_equal(index.clone(), roots::uint64_literal(5551)),
             true,
         );
         assert!(resources.permits_memory_read(&query, 1, &last_byte));
         assert!(!resources.permits_memory_read(&query, 2, &last_byte));
         let boundary = aliases.assume_condition_field(
-            StoredConditionTerm::uint64_equal(index, OldMachineTerm::uint64_constant(5552)),
+            roots::conditions::uint64_equal(index, roots::uint64_literal(5552)),
             true,
         );
         assert!(!resources.permits_memory_read(&query, 1, &boundary));

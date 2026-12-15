@@ -293,15 +293,15 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let free = Variable(1004010);
         let item = Variable(1004011);
-        let native = OldMachineTerm::RangeFold {
-            start: Box::new(OldMachineTerm::constant(0)),
-            end: Box::new(OldMachineTerm::var(free)),
-            initial: Box::new(OldMachineTerm::constant(0)),
-            accumulator: Variable(1004012),
+        use crate::kernel::test_terms::{int32_fold_node, int32_literal, int32_var};
+        let index = int32_fold_node(
+            int32_literal(0),
+            int32_var(free),
+            int32_literal(0),
+            Variable(1004012),
             item,
-            body: Box::new(OldMachineTerm::var(item)),
-        };
-        let index = KernelTermImport::default().machine(MachineIntegerType::Int32, &native);
+            int32_var(item),
+        );
         let offset = KernelAddressOffset::Int32Scaled {
             value: index,
             byte_width: -4,

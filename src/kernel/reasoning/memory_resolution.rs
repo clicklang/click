@@ -2340,18 +2340,51 @@ fn bitvector_operands_equal_for_memory_resolution_unmemoized(
     }
 }
 
-/// A side of an additive cancellation: a sub-operand of an input, or the
-/// zero of the cancelled sum's format.
-enum CancelledSide<'a> {
+/// A borrowed operand or a locally constructed root, kept alive for a
+/// memory equality query.
+enum ResolutionOperand<'a> {
     Operand(MachineOperandView<'a>),
-    Zero(KernelTerm),
+    Root(KernelTerm),
 }
 
-impl CancelledSide<'_> {
+impl<'a> ResolutionOperand<'a> {
+    /// Keep the exact carrier of literal bits. A float read still names
+    /// its floating load kind, even at an integer observation.
+    fn float_bits(view: crate::kernel::FloatOperandView<'a>) -> Self {
+        use crate::kernel::{FloatOperandView, KernelFloatType, KernelTermNode};
+        let root = match view.scalar_operand() {
+            Err(word) => return Self::Operand(word),
+            Ok(FloatOperandView::Shared(root)) => root,
+            Ok(FloatOperandView::Native(..)) => unreachable!("native operand is a word"),
+        };
+        let format = view.format();
+        let carrier = match format {
+            KernelFloatType::Float32 => MachineIntegerType::Int32,
+            KernelFloatType::Float64 => MachineIntegerType::UInt64,
+        };
+        match root.node() {
+            KernelTermNode::FloatRead(read) => {
+                Self::Root(read.scalar_operand(carrier, format.load_kind()))
+            }
+            KernelTermNode::FloatLiteral { carrier, bits } => {
+                Self::Root(KernelTerm::written_machine_literal(*carrier, *bits))
+            }
+            KernelTermNode::Variable(variable) => Self::Root(KernelTerm::variable(
+                crate::kernel::KernelType::Program(carrier.program_type()),
+                *variable,
+            )),
+            // TODO(M5-delete): float/arithmetic.rs still owns the bit spelling
+            // of compound float expressions used by bitvector equality.
+            _ => Self::Operand(MachineOperandView::Old(
+                view.written_operand().expect("float expression"),
+            )),
+        }
+    }
+
     fn view(&self) -> MachineOperandView<'_> {
         match self {
             Self::Operand(operand) => *operand,
-            Self::Zero(zero) => MachineOperandView::Shared(zero),
+            Self::Root(root) => MachineOperandView::Shared(root),
         }
     }
 }
@@ -2360,8 +2393,8 @@ impl CancelledSide<'_> {
 fn operand_equality_after_additive_cancellation<'a>(
     left: MachineOperandView<'a>,
     right: MachineOperandView<'a>,
-) -> Option<(CancelledSide<'a>, CancelledSide<'a>)> {
-    use CancelledSide::{Operand, Zero};
+) -> Option<(ResolutionOperand<'a>, ResolutionOperand<'a>)> {
+    use ResolutionOperand::{Operand, Root};
     let sum = |operand: MachineOperandView<'a>| match operand.binary() {
         Some((format, crate::kernel::MachineBinaryOp::Add, [base, addend]))
             if matches!(
@@ -2374,7 +2407,7 @@ fn operand_equality_after_additive_cancellation<'a>(
         }
         _ => None,
     };
-    let zero = |format| Zero(KernelTerm::written_machine_literal(format, 0));
+    let zero = |format| Root(KernelTerm::written_machine_literal(format, 0));
     if let (
         Some((left_format, left_base, left_addend)),
         Some((right_format, right_base, right_addend)),
@@ -2519,21 +2552,14 @@ pub(in crate::kernel) fn program_values_proven_equal_for_memory_resolution(
     }
     match (left, right) {
         (ProgramValue::Void, ProgramValue::Void) => true,
-        // TODO(M5-delete): a float has no integer operand view; its reads are
-        // compared through the written word until float reads have view accessors.
-        (ProgramValue::Float32(left), ProgramValue::Float32(right)) => {
-            bitvector_operands_proven_equal_for_memory_resolution(
-                MachineOperandView::Old(left.old_form()),
-                MachineOperandView::Old(right.old_form()),
-                assumptions,
-            )
-        }
-        (ProgramValue::Float64(left), ProgramValue::Float64(right)) => {
-            bitvector_operands_proven_equal_for_memory_resolution(
-                MachineOperandView::Old(left.old_form()),
-                MachineOperandView::Old(right.old_form()),
-                assumptions,
-            )
+        (ProgramValue::Float32(_), ProgramValue::Float32(_))
+        | (ProgramValue::Float64(_), ProgramValue::Float64(_)) => {
+            let [a, b] = [left, right].map(|value| {
+                ResolutionOperand::float_bits(
+                    crate::kernel::FloatOperandView::from_value(value).unwrap(),
+                )
+            });
+            bitvector_operands_proven_equal_for_memory_resolution(a.view(), b.view(), assumptions)
         }
         (ProgramValue::Pointer(left), ProgramValue::Pointer(right)) => {
             assumptions.pointer_provenance_match(left, right)
@@ -5363,10 +5389,24 @@ fn materialized_cell_source(cell_pointer: &Address, value: &ProgramValue) -> Opt
         }
         ProgramValue::Int32(word) => word.operand_view(),
         ProgramValue::Bool(bits) => bits.operand_view(),
-        // TODO(M5-delete): a float has no integer operand view; its read is
-        // found through the written word until float reads have view accessors.
-        ProgramValue::Float32(bits) => crate::kernel::MachineOperandView::Old(bits.old_form()),
-        ProgramValue::Float64(bits) => crate::kernel::MachineOperandView::Old(bits.old_form()),
+        float @ (ProgramValue::Float32(_) | ProgramValue::Float64(_)) => {
+            use crate::kernel::FloatOperandView;
+            match FloatOperandView::from_value(float)?.scalar_operand() {
+                Err(word) => word,
+                Ok(FloatOperandView::Shared(root)) => {
+                    if let Some((point, address, kind)) = root.float_read_parts() {
+                        return (address == cell_pointer && kind.reads_value(value))
+                            .then(|| point.seen_memory());
+                    }
+                    // Registered load variables share the lookup below.
+                    if !matches!(root.node(), crate::kernel::KernelTermNode::Variable(_)) {
+                        return None;
+                    }
+                    MachineOperandView::Shared(root)
+                }
+                Ok(FloatOperandView::Native(..)) => unreachable!("native operand is a word"),
+            }
+        }
         // A pointer cell is a materialization when it holds the pointer a
         // typed load of this same cell produces (`symbolic_pointer_load`):
         // that read's own name, which records the complete value and
@@ -5639,7 +5679,7 @@ fn external_load_projection_retains_aliases_across_cell_updates() {
     for pointer in &pointers {
         memory = memory.store(
             pointer.clone(),
-            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(7u32.into())),
+            crate::kernel::test_terms::int32_literal_value(7),
         );
     }
     for load in [&pointers[1], &pointers[2]] {
@@ -5654,14 +5694,12 @@ fn external_load_projection_retains_aliases_across_cell_updates() {
     }
     let updated = memory.clone().store(
         pointers[0].clone(),
-        ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(9u32.into())),
+        crate::kernel::test_terms::int32_literal_value(9),
     );
     let projected = canonical_memory_for_pointer_load(&updated, &pointers[1]);
     assert_eq!(
         projected.known_value(&pointers[0]),
-        Some(ProgramValue::Int32(
-            crate::kernel::RetainedInt32::from_written_word(9u32.into())
-        ))
+        Some(crate::kernel::test_terms::int32_literal_value(9))
     );
     let removed = updated.without_cell(&pointers[0]);
     let projected = canonical_memory_for_pointer_load(&removed, &pointers[1]);
@@ -5669,9 +5707,7 @@ fn external_load_projection_retains_aliases_across_cell_updates() {
     let original = canonical_memory_for_pointer_load(&memory, &pointers[1]);
     assert_eq!(
         original.known_value(&pointers[0]),
-        Some(ProgramValue::Int32(
-            crate::kernel::RetainedInt32::from_written_word(7u32.into())
-        ))
+        Some(crate::kernel::test_terms::int32_literal_value(7))
     );
 }
 
@@ -5799,9 +5835,9 @@ mod retained_run_access_tests {
                 ProgramType::Int32,
                 8,
                 crate::kernel::intern_memory(SymbolicMemory::new()),
-                crate::kernel::primitives::RunValueMode::Constant(ProgramValue::Int32(
-                    crate::kernel::RetainedInt32::from_written_word(7u32.into()),
-                )),
+                crate::kernel::primitives::RunValueMode::Constant(
+                    crate::kernel::test_terms::int32_literal_value(7),
+                ),
                 Default::default(),
             );
             let pointer = base.with_offset(if ty == MachineIntegerType::Int32 {
@@ -5824,9 +5860,7 @@ mod retained_run_access_tests {
             );
             assert_eq!(
                 run_value_at_equal_displaced_pointer(&run, &pointer, &base.offset, &pinned),
-                Some(ProgramValue::Int32(
-                    crate::kernel::RetainedInt32::from_written_word(7u32.into())
-                ))
+                Some(crate::kernel::test_terms::int32_literal_value(7))
             );
             let mut holes = run.holes().clone();
             holes.insert(2);
@@ -5948,182 +5982,139 @@ mod retained_index_checks;
 #[cfg(test)]
 mod operand_equality_view_tests {
     use super::*;
-    use crate::kernel::assumptions::NumericWordKey;
+    use crate::kernel::test_terms::view;
     use crate::kernel::{
-        KernelTerm, KernelTermExport, KernelTermImport, KernelType, MachineCastSpelling,
-        MachineIntegerType as Ty, MachineOperandView as V, StoredConditionTerm, binary_node,
+        KernelTermExport, MachineIntegerType as Ty, StoredConditionTerm, test_terms as roots,
     };
 
-    // TODO(M5-delete): these tests check that typed operands decide equality
-    // and key memos as their written words do (`V::Old`,
-    // `NumericWordKey::written`); the written word is the oracle, so they
-    // keep the old form until that route is deleted, then go with it.
-    struct Shape {
-        name: &'static str,
-        word: OldMachineTerm,
-        root: KernelTerm,
+    #[test]
+    fn float_read_resolution_keeps_the_selected_cell_and_width() {
+        use crate::kernel::{KernelFloatType, ProgramPoint, intern_memory};
+        let _session = crate::kernel::VerificationSession::enter();
+        let cell = Address::symbolic(Variable(1045010));
+        let alias = Address::symbolic(Variable(1045011));
+        let memory = intern_memory(SymbolicMemory::new());
+        let facts = PureFactContext::new()
+            .assume_condition_field(StoredConditionTerm::address_equal(&cell, &alias), true);
+        for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
+            let point = ProgramPoint::at(&memory).for_exact_read();
+            let read =
+                |a: &Address| KernelTerm::float_read(format, point.clone(), a.shared().clone());
+            let first = read(&cell);
+            let other = read(&alias);
+            let value = format.retain(first.clone());
+            let right = format.retain(other.clone());
+            let exports = KernelTermExport::float_export_count();
+            assert_eq!(
+                materialized_cell_source(&cell, &value),
+                Some(memory.clone())
+            );
+            assert_eq!(materialized_cell_source(&alias, &value), None);
+            assert!(!program_values_proven_equal_for_memory_resolution(
+                &value,
+                &right,
+                &PureFactContext::new()
+            ));
+            assert!(program_values_proven_equal_for_memory_resolution(
+                &value, &right, &facts
+            ));
+            let bits =
+                ResolutionOperand::float_bits(crate::kernel::FloatOperandView::Shared(&first));
+            assert_eq!(
+                bits.view().written_read_parts(),
+                Some((&point, &cell, format.load_kind()))
+            );
+            assert_eq!(KernelTermExport::float_export_count(), exports);
+            assert!(!first.has_cached_machine_leaf() && !other.has_cached_machine_leaf());
+        }
     }
 
-    fn shapes() -> Vec<Shape> {
-        let x = OldMachineTerm::var(Variable(1_045_001));
-        let y = OldMachineTerm::var(Variable(1_045_002));
-        let pointer = Address::new("cells".into(), AddressOffset::constant(0));
-        let stored = crate::kernel::intern_memory(
+    #[test]
+    fn operand_resolution_preserves_read_and_expression_identities() {
+        use crate::kernel::execution_value::storage_keys::ScalarAtom;
+        let _session = crate::kernel::VerificationSession::enter();
+        let cell = Address::new("cells".into(), AddressOffset::constant(0));
+        let memory = crate::kernel::intern_memory(
             SymbolicMemory::new()
                 .with_block("cells", 64)
-                .store(pointer.clone(), crate::kernel::int32(7)),
+                .store(cell.clone(), roots::int32_literal_value(7)),
         );
-        let root = crate::kernel::test_terms::int32_read(
-            crate::kernel::ProgramPoint::at(&stored),
-            pointer,
-        );
-        let (name, _) = crate::kernel::test_terms::name_integer_read(&root);
-        let read = crate::kernel::test_terms::old_word(&root);
-        let import = |word: &OldMachineTerm| KernelTermImport::default().machine(Ty::Int32, word);
-        let promotion = KernelTerm::machine_cast_shared(
-            MachineCastSpelling::Generic,
+        let read = roots::int32_read(crate::kernel::ProgramPoint::at(&memory), cell);
+        let (name, _) = roots::name_integer_read(&read);
+        let x = roots::int32_variable(1_045_001);
+        let y = roots::int32_variable(1_045_002);
+        let promotion = roots::machine_cast(
             Ty::UInt32,
             Ty::Int32,
-            KernelTerm::variable(
-                KernelType::Program(Ty::UInt32.program_type()),
-                Variable(1_045_003),
-            ),
+            roots::uint32_var(Variable(1_045_003)),
         );
-        let sum = binary_node!(Int32, Add, x.clone(), y.clone());
-        let swapped = binary_node!(Int32, Add, y.clone(), x.clone());
-        vec![
-            Shape {
-                name: "read",
-                root: import(&read),
-                word: read,
-            },
-            Shape {
-                name: "load variable",
-                root: KernelTerm::variable(KernelType::Program(Ty::Int32.program_type()), name),
-                word: OldMachineTerm::var(name),
-            },
-            Shape {
-                name: "promotion",
-                word: V::Shared(&promotion)
-                    .written_predicate_operand()
-                    .into_owned(),
-                root: promotion,
-            },
-            Shape {
-                name: "sum",
-                root: import(&sum),
-                word: sum,
-            },
-            Shape {
-                name: "swapped sum",
-                root: import(&swapped),
-                word: swapped,
-            },
-            Shape {
-                name: "x",
-                root: import(&x),
-                word: x,
-            },
-        ]
-    }
-
-    /// The views routine decides every pair as the written routine decides
-    /// the written words, with either or both operands typed, under no
-    /// facts, a constant fact and an equality between words.
-    #[test]
-    fn typed_operands_resolve_equality_as_their_written_words() {
-        let _session = crate::kernel::VerificationSession::enter();
-        let shapes = shapes();
-        let partners = [
-            OldMachineTerm::constant(7),
-            OldMachineTerm::constant(8),
-            OldMachineTerm::var(Variable(1_045_001)),
-            OldMachineTerm::var(Variable(1_045_002)),
+        let load = roots::int32_var(name);
+        let sum = roots::int32_add(x.clone(), y.clone());
+        let swapped = roots::int32_add(y.clone(), x.clone());
+        let seven = roots::int32_literal(7);
+        let eight = roots::int32_literal(8);
+        let roots = [
+            &read, &load, &promotion, &sum, &swapped, &x, &seven, &eight, &y,
         ];
-        let equal = |left: &OldMachineTerm, right: &OldMachineTerm| {
-            StoredConditionTerm::machine_compare(
-                Ty::Int32,
-                CompareRelation::Equal,
-                [
-                    crate::kernel::MachineOperandView::Old(left),
-                    crate::kernel::MachineOperandView::Old(right),
-                ],
+        let keys = roots.map(|root| NumericWordKey::of_view(view(root)));
+        assert!(matches!(
+            keys[0],
+            NumericWordKey::Atom(ScalarAtom::Read(_, LoadKind::Int32))
+        ));
+        assert_eq!(keys[1], NumericWordKey::Atom(ScalarAtom::Variable(name)));
+        assert_eq!(
+            keys[5],
+            NumericWordKey::Atom(ScalarAtom::Variable(Variable(1_045_001)))
+        );
+        for (i, key) in keys.iter().enumerate() {
+            if (2..=4).contains(&i) {
+                assert!(matches!(key, NumericWordKey::Compound(_)));
+            }
+            assert!(
+                !keys[..i].contains(key),
+                "distinct memo key for operand {i}"
+            );
+        }
+
+        let equal = |a: &KernelTerm, b: &KernelTerm| {
+            PureFactContext::new().assume_condition_field(
+                StoredConditionTerm::machine_compare(
+                    Ty::Int32,
+                    CompareRelation::Equal,
+                    [view(a), view(b)],
+                ),
+                true,
             )
         };
-        let contexts = [
-            PureFactContext::new(),
-            PureFactContext::new().assume_condition_field(equal(&partners[2], &partners[0]), true),
-            PureFactContext::new()
-                .assume_condition_field(equal(&shapes[2].word, &partners[3]), true),
-            PureFactContext::new()
-                .assume_condition_field(equal(&shapes[1].word, &partners[3]), true),
-        ];
-        let mut decided = 0;
-        for (index, context) in contexts.iter().enumerate() {
-            for shape in &shapes {
-                for partner in partners
-                    .iter()
-                    .chain(shapes.iter().map(|other| &other.word))
-                {
-                    let expected = bitvector_operands_proven_equal_for_memory_resolution(
-                        V::Old(&shape.word),
-                        V::Old(partner),
-                        context,
-                    );
-                    for (left, right) in [
-                        (V::Shared(&shape.root), V::Old(partner)),
-                        (V::Old(partner), V::Shared(&shape.root)),
-                    ] {
+        // Each row assigns an equality class to read, its variable, the
+        // promotion, x+y, y+x, x, 7, 8 and y in that order. Unlike the
+        // memo keys, the two sums agree by cancellation.
+        for (facts, classes) in [
+            (PureFactContext::new(), [0, 0, 1, 2, 2, 3, 0, 4, 5]),
+            (equal(&x, &seven), [0, 0, 1, 2, 2, 0, 0, 4, 5]),
+            (equal(&promotion, &y), [0, 0, 1, 2, 2, 3, 0, 4, 1]),
+            (equal(&load, &y), [0, 0, 1, 2, 2, 3, 0, 4, 0]),
+        ] {
+            for (i, &a) in roots[..6].iter().enumerate() {
+                for (j, &b) in roots.iter().enumerate() {
+                    let expected = classes[i] == classes[j];
+                    let exports = KernelTermExport::machine_export_count();
+                    for (left, right) in [(a, b), (b, a)] {
                         assert_eq!(
                             bitvector_operands_proven_equal_for_memory_resolution(
-                                left, right, context
+                                view(left),
+                                view(right),
+                                &facts
                             ),
                             expected,
-                            "context {index}: {} against {partner:?}",
-                            shape.name
+                            "classes {classes:?}, operands {i} and {j}"
                         );
                     }
-                    decided += usize::from(expected);
-                }
-                for other in &shapes {
-                    let expected = bitvector_operands_proven_equal_for_memory_resolution(
-                        V::Old(&shape.word),
-                        V::Old(&other.word),
-                        context,
-                    );
-                    let exports = KernelTermExport::machine_export_count();
-                    assert_eq!(
-                        bitvector_operands_proven_equal_for_memory_resolution(
-                            V::Shared(&shape.root),
-                            V::Shared(&other.root),
-                            context
-                        ),
-                        expected,
-                        "context {index}: typed {} against typed {}",
-                        shape.name,
-                        other.name
-                    );
-                    if shape.name == "promotion" && other.name == "promotion" {
+                    if i == 2 && j == 2 {
                         assert_eq!(KernelTermExport::machine_export_count(), exports);
                     }
                 }
             }
         }
-        assert!(decided > 0);
-    }
-
-    /// The memo key of a typed operand and of its written word.
-    #[test]
-    fn typed_operand_memo_keys_match_their_written_words() {
-        let _session = crate::kernel::VerificationSession::enter();
-        let split: Vec<_> = shapes()
-            .iter()
-            .filter(|shape| {
-                NumericWordKey::of_view(V::Shared(&shape.root))
-                    != NumericWordKey::written(&shape.word)
-            })
-            .map(|shape| shape.name)
-            .collect();
-        assert_eq!(split, Vec::<&str>::new());
     }
 }
