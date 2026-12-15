@@ -1149,21 +1149,23 @@ mod tests {
         }
 
         let _session = crate::kernel::VerificationSession::enter();
-        let literal = OldMachineTerm::uint64_constant(17);
-        let OldMachineTerm::RetainedLiteral(leaf) = &literal else {
-            panic!("retained literal");
+        use crate::kernel::test_terms::{int32_variable, uint64_literal};
+        let literal = uint64_literal(17).written_operand_leaf().unwrap();
+        let WrittenOperandLeaf::Literal(leaf) = &literal else {
+            panic!("literal")
         };
-        let words = [
+        let leaves = [
             literal.clone(),
-            OldMachineTerm::SharedLeaf(leaf.clone()),
-            OldMachineTerm::var(Variable(997_581)),
-            OldMachineTerm::uint64_constant(18),
+            WrittenOperandLeaf::Shared(leaf.clone()),
+            int32_variable(997_581).written_operand_leaf().unwrap(),
+            uint64_literal(18).written_operand_leaf().unwrap(),
             KernelTerm::thread_handle(ThreadHandleId(23))
-                .retained_machine_leaf()
+                .written_operand_leaf()
                 .unwrap(),
             literal,
         ];
-        let slots = words.clone().map(WrittenWordSlot::from);
+        let words = leaves.each_ref().map(WrittenOperandLeaf::word);
+        let slots = leaves.map(|leaf| WrittenWordSlot::Leaf(leaf, OnceLock::new()));
         let keys = slots.each_ref().map(|slot| {
             let WrittenWordSlot::Leaf(leaf, _) = slot else {
                 panic!("written leaf");
@@ -1195,31 +1197,46 @@ mod tests {
     #[test]
     fn nested_written_slots_preserve_leaf_constructors_in_call_and_cast_children() {
         let _session = crate::kernel::VerificationSession::enter();
-        let retained = OldMachineTerm::uint64_constant(17);
-        let OldMachineTerm::RetainedLiteral(leaf) = &retained else {
-            panic!("retained literal");
+        use MachineIntegerType::{Int64, UInt64};
+        use WrittenCompoundPart as Part;
+        let literal = crate::kernel::test_terms::uint64_literal(17)
+            .written_operand_leaf()
+            .unwrap();
+        let WrittenOperandLeaf::Literal(leaf) = &literal else {
+            panic!("literal")
         };
-        let word = |argument: OldMachineTerm| OldMachineTerm::PureFunctionApplication {
-            name: "outer".into(),
-            arguments: vec![OldMachineTerm::PureFunctionApplication {
-                name: "inner".into(),
-                arguments: vec![
-                    argument.clone(),
-                    OldMachineTerm::Cast {
-                        spelling: MachineCastSpelling::Generic,
-                        value: Box::new(argument),
-                        from: MachineIntegerType::UInt64,
-                        to: MachineIntegerType::Int64,
-                    },
+        let inputs = [literal.clone(), WrittenOperandLeaf::Shared(leaf.clone())];
+        let [left, right] = inputs
+            .each_ref()
+            .map(|leaf| OldMachineTerm::PureFunctionApplication {
+                name: "outer".into(),
+                arguments: vec![OldMachineTerm::PureFunctionApplication {
+                    name: "inner".into(),
+                    arguments: vec![
+                        leaf.word(),
+                        OldMachineTerm::Cast {
+                            spelling: MachineCastSpelling::Generic,
+                            value: Box::new(leaf.word()),
+                            from: UInt64,
+                            to: Int64,
+                        },
+                    ],
+                }],
+            });
+        let [left_slot, right_slot] = inputs.map(|leaf| {
+            let cast = WrittenCompound::from_parts(vec![
+                Part::Cast(MachineCastSpelling::Generic, UInt64, Int64),
+                Part::Atom(leaf.clone()),
+            ]);
+            let inner = WrittenWordSlot::untyped_call(
+                "inner".into(),
+                [
+                    WrittenWordSlot::Leaf(leaf, OnceLock::new()),
+                    WrittenWordSlot::Compound(Arc::new(cast)),
                 ],
-            }],
-        };
-        let [left, right] = [
-            word(retained.clone()),
-            word(OldMachineTerm::SharedLeaf(leaf.clone())),
-        ];
-        let [left_slot, right_slot] =
-            [&left, &right].map(|word| WrittenWordSlot::from(word.clone()));
+            );
+            WrittenWordSlot::untyped_call("outer".into(), [inner])
+        });
         assert_eq!(
             ScalarStorageKey::for_written_slot(&left_slot),
             ScalarStorageKey::for_written_slot(&right_slot)
@@ -1453,19 +1470,38 @@ mod tests {
                 } else {
                     point.clone().for_indexed_cell_read()
                 };
-                let word = OldMachineTerm::Cast {
+                use WrittenCompoundPart as Part;
+                let read = crate::kernel::test_terms::read_root(
+                    MachineIntegerType::Int32,
+                    point,
+                    address.clone(),
+                    LoadKind::Int32,
+                );
+                let unary = KernelTerm::machine_unary_shared(
+                    MachineIntegerType::Int32,
+                    MachineUnaryOp::BitwiseNot,
+                    read,
+                );
+                let key = ScalarStorageKey::native(&OldMachineTerm::Cast {
                     spelling: MachineCastSpelling::Generic,
                     from: MachineIntegerType::Int32,
                     to: MachineIntegerType::UInt64,
-                    value: Box::new(OldMachineTerm::written_unary(
+                    value: Box::new(unary.written_operator().unwrap()),
+                });
+                let parts = vec![
+                    Part::Cast(
+                        MachineCastSpelling::Generic,
                         MachineIntegerType::Int32,
-                        MachineUnaryOp::BitwiseNot,
-                        OldMachineTerm::read_named(point, address.clone(), LoadKind::Int32),
-                    )),
-                };
-                let key = ScalarStorageKey::native(&word);
-                let root =
-                    KernelTerm::owned_written_machine_operand(MachineIntegerType::Int128, word);
+                        MachineIntegerType::UInt64,
+                    ),
+                    Part::Leaf(WrittenWordSlot::rewritten_argument(unary).unwrap()),
+                ];
+                let root = KernelTerm::from_written_word_input(
+                    MachineIntegerType::Int128,
+                    WrittenWordInput::Word(WrittenWordSlot::Compound(Arc::new(
+                        WrittenCompound::from_parts(parts),
+                    ))),
+                );
                 let Some(WrittenWordSlot::Compound(operation)) = root.node().written_word_slot()
                 else {
                     panic!("written compound operand");
@@ -1503,21 +1539,29 @@ mod tests {
                 MachineIntegerType::Int32
             };
             let arguments = [first, second].map(|format| {
-                OldMachineTerm::written_binary(
+                crate::kernel::test_terms::binary(
                     format,
                     MachineBinaryOp::Subtract,
-                    OldMachineTerm::var(Variable(997552)),
-                    OldMachineTerm::literal_word(MachineIntegerType::UInt8, 0x101),
+                    crate::kernel::test_terms::machine_variable(format, Variable(997552)),
+                    KernelTerm::written_machine_literal(MachineIntegerType::UInt8, 0x101),
                 )
             });
+            let producer = KernelTerm::written_word_call(
+                MachineIntegerType::UInt64,
+                "subtract_slots".into(),
+                arguments
+                    .clone()
+                    .map(|root| WrittenWordSlot::from(StoredMachineTerm::from_root(root).unwrap())),
+            );
+            let before = producer.scalar_storage_key();
             let word = OldMachineTerm::PureFunctionApplication {
                 name: "subtract_slots".into(),
-                arguments: arguments.to_vec(),
+                arguments: arguments
+                    .each_ref()
+                    .map(|root| root.written_operator().unwrap())
+                    .to_vec(),
             };
-            let before = ScalarStorageKey::native(&word);
-            let producer =
-                KernelTerm::owned_written_machine_operand(MachineIntegerType::UInt64, word);
-            assert_eq!(producer.scalar_storage_key(), before);
+            assert_eq!(before, ScalarStorageKey::native(&word));
             let (_, slots) = producer.node().written_word_slots().unwrap();
             let [WrittenWordSlot::Produced(a), WrittenWordSlot::Produced(b)] = slots else {
                 panic!("binary producers");
@@ -1539,7 +1583,7 @@ mod tests {
                     Some((MachineIntegerType::UInt8, 0x101))
                 );
             }
-            assert_eq!(slots[1].word(), &arguments[1]);
+            assert_eq!(slots[1].word(), &arguments[1].written_operator().unwrap());
             assert!(!a.has_written_output());
         }
     }
@@ -1553,26 +1597,26 @@ mod tests {
         ] {
             let _session = crate::kernel::VerificationSession::enter();
             let make = |class, destination, bits| {
-                let word = OldMachineTerm::PureFunctionApplication {
-                    name: "selected_slots".to_owned(),
-                    arguments: vec![
-                        OldMachineTerm::IntegerAddress(
-                            Box::new(Address::symbolic(Variable(997534))),
-                            AddressObjectClass::new(Some(CAccessClass::Scalar(class))),
-                        ),
-                        OldMachineTerm::IntegerToMachine {
-                            value: IntegerTerm::constant_i64(-1).into(),
-                            destination,
-                        },
-                        KernelFloatType::Float32
-                            .written_negate(&OldMachineTerm::uint32_constant(bits)),
-                    ],
-                };
-                let key = ScalarStorageKey::native(&word);
-                let root =
-                    KernelTerm::owned_written_machine_operand(MachineIntegerType::UInt64, word);
-                assert_eq!(root.scalar_storage_key(), key);
-                root
+                let address = WrittenWordSlot::Address(
+                    Box::new(Address::symbolic(Variable(997534))),
+                    AddressObjectClass::new(Some(CAccessClass::Scalar(class))),
+                    OnceLock::new(),
+                );
+                let conversion = WrittenWordSlot::IntegerConversion(
+                    IntegerTerm::constant_i64(-1).into(),
+                    destination,
+                    OnceLock::new(),
+                );
+                let float = KernelTerm::float_negate(
+                    KernelFloatType::Float32,
+                    KernelFloatType::Float32.literal_from_bits(bits),
+                )
+                .unwrap();
+                KernelTerm::written_word_call(
+                    MachineIntegerType::UInt64,
+                    "selected_slots".into(),
+                    [address, conversion, WrittenWordSlot::Float(float)],
+                )
             };
             let ty = MachineIntegerType::Int32;
             let [first, second] = classes.map(|class| make(class, ty, 0x7fc00001));
@@ -1585,7 +1629,7 @@ mod tests {
                 first.scalar_storage_key(),
                 make(classes[0], ty, 0x7fc00002).scalar_storage_key()
             );
-            for (root, class) in [(second, classes[1]), (first, classes[0])] {
+            for (root, class) in [(&second, classes[1]), (&first, classes[0])] {
                 let (_, slots) = root.node().written_word_slots().unwrap();
                 let [
                     WrittenWordSlot::Address(_, _, address),
@@ -1605,19 +1649,28 @@ mod tests {
                 };
                 assert_eq!(selected.class(), Some(CAccessClass::Scalar(class)));
                 let standalone = slots[0].word();
-                let root = KernelTerm::owned_written_machine_operand(ty, standalone.clone());
+                let standalone_root =
+                    KernelTerm::owned_written_machine_operand(ty, standalone.clone());
                 assert_eq!(
-                    root.scalar_storage_key(),
+                    standalone_root.scalar_storage_key(),
                     ScalarStorageKey::native(standalone)
                 );
                 let Some(WrittenWordSlot::Address(_, selected, output)) =
-                    root.node().written_word_slot()
+                    standalone_root.node().written_word_slot()
                 else {
                     panic!("standalone address slot");
                 };
                 assert_eq!(selected.class(), Some(CAccessClass::Scalar(class)));
                 assert!(output.get().is_none());
                 assert!(conversion.get().is_none() && !float.has_cached_machine_leaf());
+            }
+            // Both calls select the same float root. Check both cold slots
+            // before asking either call for the compatibility output.
+            for root in [first, second] {
+                assert_eq!(
+                    root.scalar_storage_key(),
+                    ScalarStorageKey::native(root.retained_machine_input().unwrap())
+                );
             }
         }
     }
@@ -1686,7 +1739,8 @@ mod tests {
             [
                 supplied.into(),
                 formatted.into(),
-                OldMachineTerm::var(y).into(),
+                WrittenWordSlot::rewritten_argument(crate::kernel::test_terms::int32_var(y))
+                    .unwrap(),
             ],
         );
         let stored = StoredMachineTerm::from_root(root).unwrap();
@@ -1770,12 +1824,13 @@ mod tests {
                         element_type: ProgramType::Int32,
                     }],
                 );
-                let word = OldMachineTerm::PureFunctionApplication {
-                    name: "use_count".into(),
-                    arguments: vec![OldMachineTerm::PureApplicationCount(count.clone())],
-                };
-                let root =
-                    KernelTerm::owned_written_machine_operand(MachineIntegerType::Int32, word);
+                let slot =
+                    StoredMachineTerm::from_root(KernelTerm::application_count(&count)).unwrap();
+                let root = KernelTerm::written_word_call(
+                    MachineIntegerType::Int32,
+                    "use_count".into(),
+                    [slot.into()],
+                );
                 (root, count)
             };
             let first = make_call(first_exact);

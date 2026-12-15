@@ -248,6 +248,7 @@ impl KernelTerm {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::kernel::test_terms as roots;
 
     #[test]
     fn written_arithmetic_keeps_a_boolean_declaration_as_a_word_operand() {
@@ -255,7 +256,7 @@ mod tests {
         let format = MachineIntegerType::Int32;
         let name = Variable(1024928);
         let declaration = KernelTerm::variable(KernelType::Bool, name);
-        let word = OldMachineTerm::var(name);
+        let word = roots::int32_var(name);
         let unary = KernelTerm::machine_unary_shared(
             format,
             MachineUnaryOp::BitwiseNot,
@@ -267,9 +268,12 @@ mod tests {
             [declaration.clone(), declaration],
         );
         let native_unary =
-            OldMachineTerm::written_unary(format, MachineUnaryOp::BitwiseNot, word.clone());
-        let native_binary =
-            OldMachineTerm::written_binary(format, MachineBinaryOp::Add, word.clone(), word);
+            KernelTerm::machine_unary_shared(format, MachineUnaryOp::BitwiseNot, word.clone())
+                .written_operator()
+                .unwrap();
+        let native_binary = roots::binary(format, MachineBinaryOp::Add, word.clone(), word)
+            .written_operator()
+            .unwrap();
         for (root, written) in [(unary, native_unary), (binary, native_binary)] {
             let output = KernelTermExport::machine(&root).unwrap();
             let predicate = PredicateWord::from_view(MachineOperandView::Shared(&root)).unwrap();
@@ -295,27 +299,37 @@ mod tests {
     fn cancelling_a_written_difference_materializes_only_the_surviving_operand() {
         let _session = crate::kernel::VerificationSession::enter();
         let format = MachineIntegerType::Int32;
-        let base = OldMachineTerm::var(Variable(1024929));
-        let selected = OldMachineTerm::var(Variable(1024930));
-        let difference = OldMachineTerm::written_binary(
+        let base = roots::int32_variable(1024929);
+        let selected = roots::int32_variable(1024930);
+        let difference = roots::binary(
             format,
             MachineBinaryOp::Subtract,
             base.clone(),
             selected.clone(),
-        );
+        )
+        .written_operator()
+        .unwrap();
         let OldMachineTerm::RetainedBinary { left, right, .. } = &difference else {
             unreachable!()
         };
-        assert_eq!(OldMachineTerm::add(selected, difference.clone()), base);
+        assert_eq!(
+            OldMachineTerm::add(
+                selected.retained_machine_leaf().unwrap(),
+                difference.clone()
+            ),
+            base.retained_machine_leaf().unwrap()
+        );
         assert!(left.0.written.get().is_some());
         assert!(right.0.written.get().is_none());
 
-        let sum = OldMachineTerm::written_binary(
+        let sum = roots::binary(
             format,
             MachineBinaryOp::Add,
             base,
-            OldMachineTerm::literal_word(format, (1u128 << 100) | 3),
-        );
+            roots::machine_literal(format, (1u128 << 100) | 3),
+        )
+        .written_operator()
+        .unwrap();
         let OldMachineTerm::RetainedBinary { left, right, .. } = &sum else {
             unreachable!()
         };
@@ -336,12 +350,14 @@ mod tests {
         let read =
             KernelTerm::scalar_read_descriptor(format, &point, &pointer, LoadKind::Int32).unwrap();
         let exports = KernelTermExport::machine_export_count();
-        let word = OldMachineTerm::written_binary(
+        let word = roots::binary(
             format,
             MachineBinaryOp::Subtract,
-            OldMachineTerm::read_named(point, Box::new(pointer), LoadKind::Int32),
-            OldMachineTerm::var(name),
-        );
+            roots::read_root(format, point, pointer, LoadKind::Int32),
+            roots::int32_var(name),
+        )
+        .written_operator()
+        .unwrap();
         let exact = KernelTermImport::for_exact_field_inputs().machine(format, &word);
         assert_eq!(exact.children()[0], read);
         assert!(matches!(exact.children()[1].node(), KernelTermNode::Variable(id) if *id == name));

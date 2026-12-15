@@ -744,23 +744,17 @@ mod tests {
         let _session = VerificationSession::enter();
         let format = MachineIntegerType::UInt64;
         let guard = StoredConditionTerm::variable(Variable(719_015));
-        let then_term = OldMachineTerm::uint64_constant(7);
-        let else_term = OldMachineTerm::uint64_constant(13);
-        let words = [
-            OldMachineTerm::If {
-                condition: guard.clone(),
-                then_term: Box::new(then_term.clone()),
-                else_term: Box::new(else_term.clone()),
-            },
-            OldMachineTerm::If {
-                condition: guard,
-                then_term: Box::new(else_term),
-                else_term: Box::new(then_term),
-            },
-        ];
+        use crate::kernel::test_terms::{machine_if, uint64_literal};
+        let roots = [(7, 13), (13, 7)]
+            .map(|(yes, no)| machine_if(&guard, uint64_literal(yes), uint64_literal(no)));
         let exports = KernelTermExport::machine_export_count();
-        let values = words.each_ref().map(|word| {
-            RetainedUInt64::from_exact_word(word.clone()).expect("admitted written conditional")
+        let values = roots
+            .each_ref()
+            .map(|root| RetainedUInt64::from_exact_root(root).expect("conditional"));
+        let words = [(7, 13), (13, 7)].map(|(yes, no)| OldMachineTerm::If {
+            condition: guard.clone(),
+            then_term: Box::new(OldMachineTerm::uint64_constant(yes)),
+            else_term: Box::new(OldMachineTerm::uint64_constant(no)),
         });
         assert_ne!(values[0], values[1]);
         assert_eq!(values[0].cmp(&values[1]), words[0].cmp(&words[1]));
@@ -791,8 +785,16 @@ mod tests {
         };
         let words = [make_word(Variable(719_016)), make_word(Variable(719_017))];
         let exports = KernelTermExport::machine_export_count();
-        let values = words.each_ref().map(|word| {
-            RetainedUInt64::from_exact_word(word.clone()).expect("admitted written match")
+        let values = [Variable(719_016), Variable(719_017)].map(|id| {
+            let variable = crate::kernel::test_terms::uint64_var(id);
+            let root = KernelMatch::test_arm(
+                KernelTermImport::default().algebraic(&scrutinee),
+                vec![variable.clone()],
+                Default::default(),
+                variable,
+            )
+            .into_term();
+            RetainedUInt64::from_exact_root(&root).expect("bound match")
         });
         assert_ne!(values[0], values[1]);
         assert_eq!(values[0].cmp(&values[1]), words[0].cmp(&words[1]));
@@ -1018,6 +1020,54 @@ mod tests {
     }
 
     #[test]
+    fn imported_float_call_keys_borrow_nested_slots_and_preserve_refusals() {
+        let _session = VerificationSession::enter();
+        let format = KernelFloatType::Float32;
+        let convert = |slot| {
+            let inner = WrittenWordSlot::untyped_call("inner".into(), [slot]);
+            let input = KernelTerm::opaque_float_call(format, "opaque".into(), vec![inner]);
+            KernelTerm::numeric_float_convert(ProgramType::Int32, format.program_type(), input)
+                .unwrap()
+        };
+        let literal = |bits| {
+            WrittenWordSlot::rewritten_argument(crate::kernel::test_terms::int32_literal(bits))
+                .unwrap()
+        };
+        let roots = [
+            convert(literal(3)),
+            convert(literal(3)),
+            convert(literal(4)),
+        ];
+        let before = KernelTermExport::machine_export_count();
+        let keys = roots
+            .each_ref()
+            .map(|root| owned_atom_from_root(root).expect("nested conversion"));
+        assert_eq!(keys[0], keys[1]);
+        assert_eq!(hash_writes(&keys[0]), hash_writes(&keys[1]));
+        assert_ne!(keys[0], keys[2]);
+        for root in &roots {
+            let (_, input) = root.numeric_conversion_parts().unwrap();
+            let outer = input.node().written_word_call_input().unwrap();
+            let [WrittenWordSlot::Call(inner)] = outer.parts().1 else {
+                panic!("nested call")
+            };
+            let [WrittenWordSlot::Leaf(_, output)] = inner.parts().1 else {
+                panic!("literal")
+            };
+            assert!(
+                !outer.has_native_output() && !inner.has_native_output() && output.get().is_none()
+            );
+        }
+        let refused = convert(WrittenWordSlot::IntegerConversion(
+            IntegerTerm::constant_i64(7).into(),
+            MachineIntegerType::Int32,
+            Default::default(),
+        ));
+        assert!(owned_atom_from_root(&refused).is_none());
+        assert_eq!(KernelTermExport::machine_export_count(), before);
+    }
+
+    #[test]
     fn ordered_call_key_matches_native_and_preserves_selected_unsized_slots() {
         let _session = VerificationSession::enter();
         let state = crate::kernel::ExecutionState::new().begin_function_entry_memory();
@@ -1183,17 +1233,24 @@ mod tests {
     #[test]
     fn cast_key_stream_and_cache_scale_with_the_written_chain() {
         let _session = VerificationSession::enter();
-        let leaf = OldMachineTerm::var(Variable(997_558));
-        let leaf_writes = hash_writes(&leaf).len();
+        let format = MachineIntegerType::Int64;
+        let leaf = crate::kernel::test_terms::int64_var(Variable(997_558));
+        let leaf_writes = hash_writes(&leaf.retained_machine_leaf().unwrap()).len();
         for depth in [8, 64, 512] {
-            let format = MachineIntegerType::Int64;
-            let word = (0..depth).fold(leaf.clone(), |value, _| OldMachineTerm::Cast {
-                spelling: MachineCastSpelling::Generic,
-                value: Box::new(value),
-                from: format,
-                to: format,
-            });
-            let root = KernelTerm::owned_written_machine_operand(format, word);
+            let mut parts = Vec::with_capacity(depth + 1);
+            parts.extend(
+                (0..depth).map(|_| {
+                    WrittenCompoundPart::Cast(MachineCastSpelling::Generic, format, format)
+                }),
+            );
+            parts.push(WrittenCompoundPart::Atom(
+                leaf.written_operand_leaf().unwrap(),
+            ));
+            let compound = WrittenCompound::from_parts(parts);
+            let root = KernelTerm::from_written_word_input(
+                format,
+                WrittenWordInput::Word(WrittenWordSlot::Compound(Arc::new(compound))),
+            );
             let Some(WrittenWordSlot::Compound(compound)) = root.node().written_word_slot() else {
                 panic!("cast chain");
             };

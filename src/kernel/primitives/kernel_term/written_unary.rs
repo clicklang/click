@@ -398,9 +398,11 @@ mod tests {
             MachineIntegerType::Int64,
             MachineIntegerType::UInt64,
         ] {
-            let literal = OldMachineTerm::literal_word(format, bits);
+            let literal = KernelTerm::written_machine_literal(format, bits);
             let complement =
-                OldMachineTerm::written_unary(format, MachineUnaryOp::BitwiseNot, literal);
+                KernelTerm::machine_unary_shared(format, MachineUnaryOp::BitwiseNot, literal)
+                    .written_operator()
+                    .unwrap();
             let OldMachineTerm::RetainedUnary(unary) = &complement else {
                 panic!("retained complement")
             };
@@ -460,11 +462,13 @@ mod tests {
             &point,
         );
         let format = MachineIntegerType::Int32;
-        let word = OldMachineTerm::written_unary(
+        let word = KernelTerm::machine_unary_shared(
             format,
             MachineUnaryOp::BitwiseNot,
-            OldMachineTerm::var(name),
-        );
+            crate::kernel::test_terms::int32_var(name),
+        )
+        .written_operator()
+        .unwrap();
         let numeric = KernelTermImport::default().machine(format, &word);
         let written = KernelTermImport::for_exact_field_inputs().machine(format, &word);
         assert!(matches!(
