@@ -2283,7 +2283,7 @@ fn resource_proof_expansions_audit_every_site() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     for (relative, expected_sites) in [
         ("mdtests/resource_witness_unfold_fold.md", 4),
-        ("mdtests/rb_parent_family.md", 39),
+        ("mdtests/rb_parent_family.md", 45),
         ("mdtests/population_count_states_its_transition.md", 2),
     ] {
         let path = root.join(relative);

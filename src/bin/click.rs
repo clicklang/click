@@ -1763,8 +1763,8 @@ int32 check(struct link* node) {
             ),
             (
                 "refold_rechecks_the_opened_witness_fact.md",
-                "internal error",
-                "Click could not express the requirement for implicit proof search",
+                "unsuccessful search",
+                "fact 1 of 1 of the resource body is not established",
             ),
             (
                 "a_resource_on_a_variable_itself_is_a_contract_error.md",
@@ -1903,7 +1903,7 @@ void recolor(struct rb_node* gparent) {
     owns gparent->rb_left->__rb_parent_color;
 } by {
     step(); step();
-    let before_store = statement(2).entry;
+    let before_store = statement(1).entry;
     step();
     have parent->__rb_parent_color == at(before_store, parent->__rb_parent_color) by {
         close();

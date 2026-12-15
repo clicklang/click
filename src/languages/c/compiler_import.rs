@@ -2312,7 +2312,7 @@ mod tests {
                 "units": {"up": {
                     "language": "c",
                     "root": "../upstream",
-                    "compiler": "/toolchain/not-installed/gcc",
+                    "compiler": "/usr/bin/gcc",
                     "args": args,
                     "sources": {"main.c": {}}
                 }}
@@ -2337,7 +2337,7 @@ mod tests {
             specs_sha256: None,
             abi_probe_sha256: hex_digest(b"abi"),
         };
-        let compiler_path = "/toolchain/not-installed/gcc".to_string();
+        let compiler_path = config.compiler.to_string_lossy().into_owned();
         let invocation_sha256 = invocation_digest_parts(
             config.target,
             config.optimization,
@@ -2980,7 +2980,7 @@ mod tests {
             serde_json::json!({"target": "x86_64-unknown-linux-gnu", "mode": "kernel", "units": {"x": {
                 "language": "c",
                 "compiler": "/usr/bin/gcc",
-                "env": {"PATH": std::env::var("PATH").unwrap_or_default()},
+                "env": {"PATH": "/usr/bin:/bin"},
                 "sources": {"x.c": {}}
             }}})
             .to_string(),
