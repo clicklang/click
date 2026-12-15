@@ -191,14 +191,17 @@ fn assert_caller_integer_reads_keep_the_entry_point(value_types: &[ProgramType])
         let pointer = ProgramValue::typed_pointer(address.clone(), pointer_type);
         let kind = LoadKind::of_type(ty).unwrap();
         let check = |read: &ProgramValue| {
-            let Some(OldMachineTerm::MemoryLoad(point, cell, load_kind)) =
-                program_value_bitvector_term(read)
+            let exports = KernelTermExport::machine_export_count();
+            let Some((point, cell, load_kind)) =
+                program_value_bitvector_input(read.numeric_value())
+                    .and_then(|word| word.written_read_parts())
             else {
                 panic!("expected a symbolic {ty:?} read");
             };
             assert_eq!(point.read_version_id(), entry.program_point_id());
-            assert_eq!(*cell, address);
+            assert_eq!(cell, &address);
             assert_eq!(load_kind, kind);
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
         };
         let assumptions = PureFactContext::new();
         let logical = SpecExpression::MemoryLoad {
@@ -295,7 +298,12 @@ fn logical_pointer_field_uses_current_pointee_memory() {
     assert_eq!(paths.len(), 1);
     let resolved = crate::kernel::eval::read_over_write_execution_value(paths[0].value.clone());
     assert_eq!(resolved.program_type(), ProgramType::Int32);
-    assert!(resolved.matches_written_integer(&OldMachineTerm::constant(7)));
+    assert_eq!(
+        resolved
+            .written_machine()
+            .and_then(|(_, word)| word.word32_constant()),
+        Some(7)
+    );
     assert!(paths[0].obligations.is_empty());
     let ended = state
         .clone()

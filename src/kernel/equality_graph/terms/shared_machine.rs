@@ -410,15 +410,11 @@ impl TermClasses {
                         let value =
                             self.intern_shared_machine(operand, W::of_machine_type(*source));
                         let inverse = generic
-                            && *source == MachineIntegerType::UInt8
-                            && *destination == MachineIntegerType::Int8
-                            && crate::kernel::MachineOperandView::Shared(operand).has_read_source()
-                            && crate::kernel::eval::written_read_operand(
+                            && super::constants::has_byte_load_inverse(
+                                *source,
+                                *destination,
                                 crate::kernel::MachineOperandView::Shared(operand),
-                            )
-                            .is_some_and(|read| {
-                                read.borrowed_identity().1 == crate::kernel::LoadKind::UInt8
-                            });
+                            );
                         if narrow {
                             self.narrow_cast_node(*source, *destination, value, inverse)
                         } else if word {

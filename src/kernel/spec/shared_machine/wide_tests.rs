@@ -23,28 +23,13 @@ fn root(format: MachineIntegerType, value: &KernelTerm) -> KernelTerm {
 fn integer(value: &SharedIntegerTerm) -> IntegerTerm {
     use IntegerTerm as I;
     match value.as_ref() {
-        I::Machine(m) => IntegerTerm::from_machine(
-            m.ty(),
-            crate::kernel::MachineOperandView::Old(&native_term(m.value())),
-        )
-        .unwrap(),
+        I::Machine(m) => IntegerTerm::from_machine(m.ty(), m.operand_view()).unwrap(),
         I::Add(a, b) => I::add(integer(a), integer(b)),
         I::Subtract(a, b) => I::subtract(integer(a), integer(b)),
         I::Multiply(a, b) => I::multiply(integer(a), integer(b)),
         I::TruncatingQuotient(a, b) => I::truncating_quotient(integer(a), integer(b)),
         I::TruncatingRemainder(a, b) => I::truncating_remainder(integer(a), integer(b)),
         value => value.clone(),
-    }
-}
-fn native_term(term: &OldMachineTerm) -> OldMachineTerm {
-    match term {
-        OldMachineTerm::IntegerToMachine { value, destination } => {
-            OldMachineTerm::IntegerToMachine {
-                value: integer(value).into(),
-                destination: *destination,
-            }
-        }
-        term => term.clone(),
     }
 }
 fn domain(value: &Proposition) -> Proposition {
@@ -225,25 +210,8 @@ fn supported_wide_arithmetic_matches_native_values_and_domains() {
                                     panic!()
                                 };
                                 let actual_value = SpecValue::Shared(actual.value).into_native();
-                                let normalize = |value: &ProgramValue| {
-                                    let format =
-                                        MachineIntegerType::from_program_type(value.program_type())
-                                            .unwrap();
-                                    let term =
-                                        crate::kernel::spec::program_value_bitvector_term(value)
-                                            .expect("written arithmetic result");
-                                    // TODO(M5-delete): the oracle normalizes written words.
-                                    value_of(
-                                        format,
-                                        KernelTerm::retained_native_machine_operand(
-                                            format,
-                                            &native_term(&term),
-                                        ),
-                                    )
-                                };
                                 assert_eq!(
-                                    normalize(&actual_value),
-                                    normalize(expected_value),
+                                    &actual_value, expected_value,
                                     "{a:?} {b:?} {op:?} case{case}"
                                 );
                                 let normalize_debts = |debts: &[ProofObligation]| {

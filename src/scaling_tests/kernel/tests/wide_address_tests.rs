@@ -64,7 +64,9 @@ fn wide_address_symbolic_arrays_keep_typed_loads_and_bounded_work() {
             });
             assert_eq!(loaded.program_type(), ty);
             let machine = MachineIntegerType::from_program_type(ty).unwrap();
-            assert!(machine.accepts_wide_term(&program_value_bitvector_term(&loaded).unwrap()));
+            let (format, word) = loaded.written_integer_operand().expect("loaded integer");
+            assert_eq!(format, machine);
+            assert!(machine.accepts_wide_operand(word));
             let replacement = value(
                 &ExecutionState::new(),
                 if ty == ProgramType::Int128 {

@@ -20623,11 +20623,14 @@ fn matched_argument_classes(
         }
     }
     let is_null = |expression: &SpecExpression| match expression {
-        SpecExpression::Value(value) => match value.value().written_machine() {
-            Some((_, word)) => word.word32_constant() == Some(0),
-            None => crate::kernel::spec::program_value_bitvector_term(value.old_form())
-                .is_some_and(|term| term.as_const() == Some(0)),
-        },
+        SpecExpression::Value(value) => value
+            .value()
+            .written_machine()
+            .map(|(_, word)| word)
+            .or_else(|| {
+                crate::kernel::spec::program_value_bitvector_input(value.old_form().numeric_value())
+            })
+            .is_some_and(|word| word.word32_constant() == Some(0)),
         _ => false,
     };
     definition

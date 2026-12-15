@@ -4749,11 +4749,9 @@ fn a_modular_narrowing_files_its_range_and_no_identity_with_its_operand() {
             };
             assert!(
                 matches!(
-                    crate::kernel::spec::program_value_bitvector_term(value),
-                    Some(OldMachineTerm::Cast {
-                        spelling: MachineCastSpelling::Generic,
-                        ..
-                    })
+                    value.numeric_value().written_integer_operand().and_then(|(_, word)| word.cast()),
+                    Some((MachineCastSpelling::Generic, from, to, _))
+                        if from.program_type() == source.program_type() && to.program_type() == target
                 ),
                 "{index} -> {target:?}: {value:?}"
             );
