@@ -3021,20 +3021,25 @@ impl ProgramType {
     }
 
     pub(crate) fn array_element_type(self) -> Option<Self> {
+        self.array_elements().map(|(element, _)| element)
+    }
+
+    /// The element type and declared length, independent of the byte size.
+    pub(crate) fn array_elements(self) -> Option<(Self, u32)> {
         Some(match self {
-            Self::Int8Array(_) => Self::Int8,
-            Self::UInt8Array(_) => Self::UInt8,
-            Self::Int16Array(_) => Self::Int16,
-            Self::UInt16Array(_) => Self::UInt16,
-            Self::Int32Array(_) => Self::Int32,
-            Self::UInt32Array(_) => Self::UInt32,
-            Self::Int64Array(_) => Self::Int64,
-            Self::UInt64Array(_) => Self::UInt64,
-            Self::Int128Array(_) => Self::Int128,
-            Self::UInt128Array(_) => Self::UInt128,
-            Self::Float32Array(_) => Self::Float32,
-            Self::Float64Array(_) => Self::Float64,
-            Self::PointerArray(element, _) => element.pointer_type(),
+            Self::Int8Array(length) => (Self::Int8, length),
+            Self::UInt8Array(length) => (Self::UInt8, length),
+            Self::Int16Array(length) => (Self::Int16, length),
+            Self::UInt16Array(length) => (Self::UInt16, length),
+            Self::Int32Array(length) => (Self::Int32, length),
+            Self::UInt32Array(length) => (Self::UInt32, length),
+            Self::Int64Array(length) => (Self::Int64, length),
+            Self::UInt64Array(length) => (Self::UInt64, length),
+            Self::Int128Array(length) => (Self::Int128, length),
+            Self::UInt128Array(length) => (Self::UInt128, length),
+            Self::Float32Array(length) => (Self::Float32, length),
+            Self::Float64Array(length) => (Self::Float64, length),
+            Self::PointerArray(element, length) => (element.pointer_type(), length),
             _ => return None,
         })
     }
