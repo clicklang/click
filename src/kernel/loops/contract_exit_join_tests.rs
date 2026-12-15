@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::test_terms as roots;
 use std::sync::Arc;
 
 #[test]
@@ -22,13 +23,13 @@ fn exit_disjunct_restates_model_getters_without_replacing_history() {
     let fresh = model(986_101);
     let fact = |model| {
         Proposition::condition_is(
-            StoredConditionTerm::int32_equal(
-                OldMachineTerm::ClickFunctionApplication {
-                    name: "pending".into(),
-                    arguments: vec![crate::kernel::PureFunctionArgument::algebraic(model)],
-                    declared: crate::kernel::DeclaredResultType::int32(),
-                },
-                OldMachineTerm::constant(0),
+            roots::conditions::int32_equal(
+                roots::click_call(
+                    "pending",
+                    vec![crate::kernel::PureFunctionArgument::algebraic(model)],
+                    crate::kernel::DeclaredResultType::int32(),
+                ),
+                roots::int32_literal(0),
             ),
             true,
         )
@@ -296,10 +297,7 @@ fn loop_exit_constant_comparison_reads_a_stored_literal_source() {
     let source = StoredConditionTerm::written_machine_comparison_with_raw_reads(
         MachineIntegerType::Int32,
         CompareRelation::Equal,
-        [
-            MachineOperandView::Old(&OldMachineTerm::constant(7)),
-            read.operand_view(),
-        ],
+        [roots::view(&roots::int32_literal(7)), read.operand_view()],
     );
     // Install only the exact-source index entry to exercise the constant
     // fallback without a corresponding whole-condition fact or graph edge.

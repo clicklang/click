@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::test_terms as roots;
 use crate::kernel::{CompareRelation, MachineIntegerType};
 
 fn fixture(
@@ -19,9 +20,7 @@ fn fixture(
             SymbolicMemory::new()
                 .with_block(pointer.base.clone(), 8)
                 .store(
-                    pointer.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(
-                        &OldMachineTerm::constant(1),
-                    )),
+                    pointer.offset_by_int32_elements(roots::view(&roots::int32_literal(1))),
                     int32(4),
                 ),
         );
@@ -116,8 +115,8 @@ fn sample(unrelated: usize, quantities: usize) -> usize {
                 MachineIntegerType::Int32,
                 CompareRelation::GreaterEqual,
                 [
-                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(4)),
-                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0))
+                    roots::view(&roots::int32_literal(4)),
+                    roots::view(&roots::int32_literal(0))
                 ]
             ),
             true
@@ -244,14 +243,17 @@ fn symbolic_quantity_keeps_the_entry_field_read_through_materialization() {
             true
         ))
     );
-    let (_, [left, right]) = condition.written_machine_predicate_operands().unwrap();
-    assert_eq!(left, before.old_form());
-    assert_eq!(right.as_const(), Some(0));
-    assert!(matches!(
-        left,
-        OldMachineTerm::MemoryLoad(read, address, LoadKind::Int32)
-            if read.read_version_id() == point.id() && address.as_ref() == &capacity
-    ));
+    let (_, _, [left, right]) = condition.producer_view().comparison().unwrap();
+    assert_eq!(
+        right.written_literal_bits(),
+        Some((MachineIntegerType::Int32, 0))
+    );
+    let (read, address, kind) = left.written_read_parts().expect("entry read");
+    let (expected, cell, load) = before.operand_view().written_read_parts().unwrap();
+    assert!(read.written_read_key() == expected.written_read_key());
+    assert_eq!((address, kind), (cell, load));
+    assert_eq!(read.read_version_id(), point.id());
+    assert_eq!((address, kind), (&capacity, LoadKind::Int32));
     let after = quantity(&named);
     assert_eq!(before, after);
     assert_eq!(bound, resource_quantity_nonnegativity(after.operand_view()));

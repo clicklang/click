@@ -1,6 +1,7 @@
 //! Copy-return compatibility and checked construction-destination oracles.
 //! C++ source admission is tested separately from these shared operations.
 use super::*;
+use crate::kernel::test_terms as roots;
 use crate::kernel::{CompareRelation, MachineIntegerType};
 
 fn node_layout() -> AggregateLayout {
@@ -821,7 +822,8 @@ fn aggregate_copy_result_preserves_unrelated_entry_byte_history() {
     let input = SymbolicMemory::local_pointer("input-byte");
     let before = SymbolicMemory::new().with_block(input.base.clone(), 1);
     let read = |memory: &SymbolicMemory| {
-        OldMachineTerm::read_named(
+        roots::read_root(
+            MachineIntegerType::Int32,
             ProgramPoint::at(&(crate::kernel::intern_memory(memory.clone()))),
             Box::new(input.clone()),
             LoadKind::UInt8,
@@ -832,10 +834,7 @@ fn aggregate_copy_result_preserves_unrelated_entry_byte_history() {
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                [
-                    crate::kernel::MachineOperandView::Old(&read(memory)),
-                    crate::kernel::MachineOperandView::Old(&read(&before)),
-                ],
+                [roots::view(&read(memory)), roots::view(&read(&before))],
             ),
             true,
         )
@@ -1010,9 +1009,7 @@ fn symbolic_construction_storage_respects_known_aliases() {
                 if written {
                     memory = memory.store(
                         alias.clone(),
-                        ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(
-                            37u32.into(),
-                        )),
+                        crate::kernel::test_terms::int32_literal_value(37),
                     );
                 }
                 if forgotten {
@@ -1078,9 +1075,7 @@ fn naming_symbolic_construction_storage_does_not_initialize_it() {
     for address in [source.clone(), Address::symbolic(Variable(870_008))] {
         let named = raw.clone().materialize_named_cell(
             address.clone(),
-            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(
-                37u32.into(),
-            )),
+            crate::kernel::test_terms::int32_literal_value(37),
         );
         assert_eq!(named, raw);
         assert!(!named.has_initialized_bytes_at(&address, 4));
@@ -1096,15 +1091,11 @@ fn symbolic_construction_initialization_survives_havoc_and_intersects_at_join() 
     let raw = SymbolicMemory::new().with_uninitialized_block(source.base.clone(), 8);
     let partial = raw.clone().store(
         source.clone(),
-        ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(
-            37u32.into(),
-        )),
+        crate::kernel::test_terms::int32_literal_value(37),
     );
     let full = partial.clone().store(
         source.offset_by_bytes(4),
-        ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(
-            42u32.into(),
-        )),
+        crate::kernel::test_terms::int32_literal_value(42),
     );
     let forgotten = full.with_loop_memory_havoc_preserving_borrows(
         Variable(870_010),
@@ -1175,9 +1166,7 @@ fn construction_object_offsets_participate_in_fresh_variable_collection() {
     assert_eq!(cached, whole);
     let after = crate::kernel::intern_memory(mapped.store(
         SymbolicMemory::frame_local_pointer(22, "unrelated"),
-        ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(
-            37u32.into(),
-        )),
+        crate::kernel::test_terms::int32_literal_value(37),
     ));
     let mut updated = BTreeSet::new();
     crate::kernel::reasoning::collect_shared_memory_bitvector_variables(&after, &mut updated);
@@ -1212,9 +1201,7 @@ fn forgotten_construction_writes_keep_their_address_variables_reserved() {
         .with_uninitialized_block(source.base.clone(), 4)
         .store(
             alias.clone(),
-            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(
-                37u32.into(),
-            )),
+            crate::kernel::test_terms::int32_literal_value(37),
         );
     let before = crate::kernel::intern_memory(written.clone());
     let mut variables = BTreeSet::new();

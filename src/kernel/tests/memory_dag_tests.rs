@@ -618,7 +618,7 @@ fn loop_kept_frame_preserves_only_complete_pointer_reads() {
     let field = arc_pointer(0);
     let base = SymbolicMemory::new().with_block("arg-memory", 16).store(
         field.clone(),
-        ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(7u32.into())),
+        crate::kernel::test_terms::int32_literal_value(7),
     );
     let before = crate::kernel::intern_memory_ref(&base);
     let ranges = [memory_range(field.clone(), 0, 16)];
@@ -662,7 +662,7 @@ fn loop_kept_frame_preserves_only_complete_pointer_reads() {
     assert!(!unchanged(&unframed));
     let overwritten = complete.store(
         field.offset_by_bytes(4),
-        ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(9u32.into())),
+        crate::kernel::test_terms::int32_literal_value(9),
     );
     assert!(
         !unchanged(&overwritten),
@@ -2152,12 +2152,9 @@ fn initialized_array_copy_preserves_source_history_with_constant_work() {
             Some(MemoryDerivation::ObjectInitializationRecorded { .. })
         ));
         // Metadata records cannot hide an actual overwrite of the source.
-        let changed = copied.clone().store(
-            source.clone(),
-            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                9u32.into(),
-            )),
-        );
+        let changed = copied
+            .clone()
+            .store(source.clone(), uint32_value(int32_literal(9)));
         assert!(
             !crate::kernel::memory_history::checked_origin_load_equality_views(
                 view(&before),
@@ -2413,14 +2410,10 @@ fn owned_byte_separation_survives_an_unknown_numeric_displacement() {
     let address = PureFactContext::new().assume_condition_field(
         root_condition::uint64_equal(
             integer_address(&q.clone()),
-            old_root(
-                MachineIntegerType::UInt64,
-                &OldMachineTerm::written_binary(
-                    MachineIntegerType::UInt64,
-                    MachineBinaryOp::Add,
-                    old_word(&integer_address(&p.clone())),
-                    old_word(&int32_var(Variable(970_143))),
-                ),
+            uint64_binary(
+                MachineBinaryOp::Add,
+                integer_address(&p),
+                uint64_var(Variable(970_143)),
             ),
         ),
         true,

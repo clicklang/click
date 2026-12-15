@@ -1,5 +1,6 @@
 use super::*;
 use crate::kernel::borrows::BorrowRefusal;
+use crate::kernel::test_terms as roots;
 use crate::kernel::test_terms as t;
 use crate::kernel::{CompareRelation, MachineIntegerType};
 
@@ -2696,8 +2697,8 @@ fn nonnegative_quantity(quantity: Variable) -> PureFactContext {
             MachineIntegerType::Int32,
             CompareRelation::GreaterEqual,
             [
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(quantity)),
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+                roots::view(&roots::int32_var(quantity)),
+                roots::view(&roots::int32_literal(0)),
             ],
         ),
         true,
@@ -2933,8 +2934,8 @@ fn refused_composite_assembly_retains_the_failed_source_clause() {
                 crate::kernel::MachineIntegerType::Int32,
                 crate::kernel::CompareRelation::Equal,
                 [
-                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(7)),
-                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0))
+                    roots::view(&roots::int32_literal(7)),
+                    roots::view(&roots::int32_literal(0))
                 ]
             ),
             true

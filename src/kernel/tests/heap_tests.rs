@@ -169,7 +169,7 @@ fn heap_allocate_has_null_or_fresh_uninitialized_outcomes() {
     assert!(matches!(
         derivation.as_ref(),
         MemoryDerivation::HeapAllocated { block, bytes, .. }
-            if block == &pointer.base && *bytes == old_word(&int32_literal(16))
+            if block == &pointer.base && bytes.written_literal_bits() == Some((MachineIntegerType::Int32,16))
     ));
     assert!(
         success
@@ -479,11 +479,7 @@ fn pending_reallocation_keeps_each_branch_copied_read() {
             } else {
                 point.clone().for_indexed_cell_read()
             };
-            let cell = int32_value(OldMachineTerm::read_named(
-                point,
-                lookup.clone(),
-                LoadKind::Int32,
-            ));
+            let cell = int32_read_value(point, lookup.clone());
             memory.clone().with_pending_heap_reallocation(
                 destination.clone(),
                 crate::kernel::primitives::PendingReallocation {
@@ -700,7 +696,10 @@ fn pending_and_failed_heap_allocation_preserve_existing_memory() {
     };
     assert_eq!(base.as_ref(), state.memory());
     assert_eq!(allocation_base, pending_pointer.address());
-    assert_eq!(*bytes, old_word(&int32_literal(16)));
+    assert_eq!(
+        bytes.written_literal_bits(),
+        Some((MachineIntegerType::Int32, 16))
+    );
     assert!(checked_memory_load_equality(
         state.memory(),
         &pending_memory,
@@ -749,7 +748,10 @@ fn pending_and_failed_heap_allocation_preserve_existing_memory() {
     };
     assert_eq!(base.as_ref(), &pending_memory);
     assert!(matches!(block, AddressBase::Heap(_)));
-    assert_eq!(*bytes, old_word(&int32_literal(16)));
+    assert_eq!(
+        bytes.written_literal_bits(),
+        Some((MachineIntegerType::Int32, 16))
+    );
     assert!(checked_memory_load_equality(
         &pending_memory,
         succeeded.memory(),
@@ -1010,7 +1012,7 @@ fn scoped_call_borrows_end_before_free() {
         .with_initialized_object(pointer.address(), 4);
     let state = state.with_memory(memory).with_local(
         "observed",
-        ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(0u32.into())),
+        crate::kernel::test_terms::int32_literal_value(0),
     );
     let helper = program_function(
         ProgramType::Int32,
@@ -1837,10 +1839,7 @@ fn guarded_opaque_call_footprints_skip_only_inactive_segments() {
 
     let null = ProgramValue::pointer(Address::null());
     let null_state = ExecutionState::new()
-        .with_local(
-            "result",
-            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(0u32.into())),
-        )
+        .with_local("result", crate::kernel::test_terms::int32_literal_value(0))
         .with_population_creation_tracking()
         .with_resource_context(ResourceContext::new().unchecked_with_fact(
             ResourceFact::own_composite("owned_item".to_string(), vec![null]),
@@ -1868,10 +1867,7 @@ fn guarded_opaque_call_footprints_skip_only_inactive_segments() {
 
     let nonnull = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
     let nonnull_state = ExecutionState::new()
-        .with_local(
-            "result",
-            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(0u32.into())),
-        )
+        .with_local("result", crate::kernel::test_terms::int32_literal_value(0))
         .with_population_creation_tracking()
         .with_resource_context(ResourceContext::new().unchecked_with_fact(
             ResourceFact::own_composite(
