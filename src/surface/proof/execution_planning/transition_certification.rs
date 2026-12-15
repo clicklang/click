@@ -1254,7 +1254,6 @@ fn generated_load_source_events_from_facts(
 mod condition_transition_tests {
     use super::*;
     use crate::kernel::RuntimeError;
-    use crate::surface::tests::raw_machine_comparison;
 
     #[test]
     fn condition_transition_still_checks_execution_obligations() {
@@ -1471,11 +1470,13 @@ mod condition_transition_tests {
         };
         assert!(crate::kernel::proposition_mentions_scalar_read(
             &Proposition::condition_is(
-                raw_machine_comparison(
+                crate::kernel::StoredConditionTerm::written_machine_comparison(
                     crate::kernel::MachineIntegerType::UInt32,
                     crate::kernel::CompareRelation::Equal,
-                    &value.export_written_word().unwrap(),
-                    &OldMachineTerm::constant(0)
+                    [
+                        value.operand_view(),
+                        (&crate::kernel::test_terms::uint32_literal(0)).into()
+                    ],
                 ),
                 true
             )

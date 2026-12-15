@@ -5484,11 +5484,11 @@ mod native_observation_tests {
 #[cfg(test)]
 mod synthesized_literal_tests {
     use super::*;
-    use crate::surface::tests::raw_machine_comparison;
+    use crate::kernel::test_terms as t;
+    use crate::surface::tests::raw_root_comparison;
 
     #[test]
     fn mirrored_machine_candidates_keep_the_written_operands_and_polarity() {
-        use crate::kernel::test_terms as t;
         let _session = crate::kernel::VerificationSession::enter();
         for format in [MachineIntegerType::UInt16, MachineIntegerType::UInt32] {
             let [a, b] = [71233, 71234].map(|id| t::machine_variable(format, Variable(id)));
@@ -5531,11 +5531,11 @@ mod synthesized_literal_tests {
     #[test]
     fn native_comparison_observation_preserves_synthesized_integer_alias() {
         let kernel = Proposition::condition_is(
-            raw_machine_comparison(
+            raw_root_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::LessEqual,
-                &OldMachineTerm::var(Variable(991984)),
-                &OldMachineTerm::constant(10),
+                &t::int32_variable(991984),
+                &t::int32_literal(10),
             ),
             true,
         );
@@ -5575,16 +5575,17 @@ mod synthesized_literal_tests {
             surface: None,
         };
         let less_equal = |left, right| {
-            raw_machine_comparison(
+            raw_root_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::LessEqual,
                 &left,
                 &right,
             )
         };
-        let trivial = Proposition::condition_is(less_equal(0u32.into(), 0u32.into()), true);
+        let trivial =
+            Proposition::condition_is(less_equal(t::int32_literal(0), t::int32_literal(0)), true);
         let bound = Proposition::condition_is(
-            less_equal(OldMachineTerm::var(Variable(71_229)), 10u32.into()),
+            less_equal(t::int32_variable(71_229), t::int32_literal(10)),
             true,
         );
         assert!(!lowered_states_requirement(
@@ -5615,72 +5616,56 @@ mod synthesized_literal_tests {
             pointer.clone(),
             crate::kernel::test_terms::int32_literal_value(1),
         ));
-        let read =
-            |memory, pointer, kind| OldMachineTerm::read_named(memory, Box::new(pointer), kind);
-        let value = read(
-            crate::kernel::ProgramPoint::at(&before),
-            pointer.clone(),
-            LoadKind::Int32,
-        );
-        let atom = |term: &OldMachineTerm| {
+        let point = crate::kernel::ProgramPoint::at(&before);
+        let value = t::int32_read(point.clone(), pointer.clone());
+        let atom = |term: &crate::kernel::KernelTerm| {
             crate::kernel::proof::signed_arithmetic::SignedArithmeticAtom::from_canonical_operand(
-                crate::kernel::MachineOperandView::Old(term),
+                crate::kernel::MachineOperandView::Shared(term),
             )
         };
-        assert_eq!(atom(&value), atom(&value));
+        let selected = atom(&value).expect("the selected read");
+        assert_eq!(
+            atom(&t::int32_read(point.clone(), pointer.clone())).as_ref(),
+            Some(&selected)
+        );
         for other in [
-            read(
-                crate::kernel::ProgramPoint::at(&after),
-                pointer.clone(),
-                LoadKind::Int32,
-            ),
-            read(
-                crate::kernel::ProgramPoint::at(&before),
-                pointer.offset_by_bytes(4),
-                LoadKind::Int32,
-            ),
-            read(
-                crate::kernel::ProgramPoint::at(&before),
-                pointer,
-                LoadKind::UInt32,
-            ),
+            t::int32_read(crate::kernel::ProgramPoint::at(&after), pointer.clone()),
+            t::int32_read(point.clone(), pointer.offset_by_bytes(4)),
+            t::machine_read(MachineIntegerType::UInt32, point, pointer, LoadKind::UInt32),
         ] {
-            assert_ne!(atom(&value), atom(&other));
+            assert_ne!(atom(&other).as_ref(), Some(&selected));
         }
     }
 
     #[test]
     fn retained_requirements_match_mirrored_orders_and_stored_read_sources() {
         use crate::kernel::{
-            Address, CompareRelation as R, KernelTerm, LoadKind, MachineBinaryOp as Op,
-            MachineOperandView as V, SymbolicMemory, intern_memory,
+            Address, CompareRelation as R, KernelTerm, MachineOperandView as V, SymbolicMemory,
+            intern_memory,
         };
         let _session = crate::kernel::VerificationSession::enter();
         let ty = MachineIntegerType::Int32;
-        let x = OldMachineTerm::var(Variable(71231));
-        let sum = OldMachineTerm::logical_machine_binary(ty, Op::Add, x, 1u32.into());
+        let sum = t::int32_add(t::int32_variable(71231), t::int32_literal(1));
         let pointer = Address::symbolic(Variable(71232));
         let before = intern_memory(SymbolicMemory::new());
         let after = intern_memory(
             before
                 .memory()
                 .clone()
-                .store(pointer.clone(), crate::kernel::int32(sum.clone())),
+                .store(pointer.clone(), t::int32_value(sum.clone())),
         );
-        let read =
-            |memory| OldMachineTerm::read_named(memory, Box::new(pointer.clone()), LoadKind::Int32);
-        let retained = |relation, left: &OldMachineTerm, right: &OldMachineTerm| {
-            let roots = [left, right].map(|v| KernelTerm::retained_machine_operand(ty, V::Old(v)));
+        let read = |memory| t::int32_read(memory, pointer.clone());
+        let retained = |relation, left: &KernelTerm, right: &KernelTerm| {
             Proposition::condition_is(
                 crate::kernel::machine_integer::comparison::condition_for_operand_views(
                     ty,
                     relation,
-                    roots.each_ref().map(V::Shared),
+                    [left, right].map(V::Shared),
                 ),
                 true,
             )
         };
-        let zero = OldMachineTerm::constant(0);
+        let zero = t::int32_literal(0);
         let order = retained(R::GreaterEqual, &sum, &zero);
         let mirror = retained(R::LessEqual, &zero, &sum);
         let exports = crate::kernel::KernelTermExport::machine_export_count();
@@ -5689,19 +5674,10 @@ mod synthesized_literal_tests {
             &order,
             &retained(R::LessThan, &zero, &sum)
         ));
-        let native = Proposition::condition_is(
-            crate::kernel::StoredConditionTerm::written_machine_comparison(
-                ty,
-                R::Equal,
-                [
-                    crate::kernel::MachineOperandView::Old(&sum),
-                    crate::kernel::MachineOperandView::Old(&sum),
-                ],
-            ),
-            true,
-        );
+        let equality =
+            Proposition::condition_is(raw_root_comparison(ty, R::Equal, &sum, &sum), true);
         assert!(propositions_match_after_canonical_loads(
-            &native,
+            &equality,
             &retained(
                 R::Equal,
                 &read(crate::kernel::ProgramPoint::at(&after)),
@@ -5709,7 +5685,7 @@ mod synthesized_literal_tests {
             )
         ));
         assert!(!propositions_match_after_canonical_loads(
-            &native,
+            &equality,
             &retained(
                 R::Equal,
                 &read(crate::kernel::ProgramPoint::at(&before)),
@@ -5726,23 +5702,16 @@ mod synthesized_literal_tests {
     fn upper_bound_split_reads_integer_observations_of_the_native_increment() {
         let _session = crate::kernel::VerificationSession::enter();
         let index = Variable(71_220);
-        let pivot = OldMachineTerm::var(Variable(71_221));
-        let observe = |value: crate::kernel::MachineOperandView<'_>| {
-            crate::kernel::IntegerTerm::from_machine(MachineIntegerType::Int32, value).unwrap()
+        let pivot = t::int32_variable(71_221);
+        let observe = |value: &crate::kernel::KernelTerm| {
+            crate::kernel::IntegerTerm::from_machine(MachineIntegerType::Int32, value.into())
+                .unwrap()
         };
         let bound = |amount| {
             Proposition::condition_is(
                 crate::kernel::IntegerComparisonOperator::LessThan.condition(
-                    observe(crate::kernel::MachineOperandView::Old(
-                        &OldMachineTerm::var(index),
-                    )),
-                    observe(crate::kernel::MachineOperandView::Old(
-                        &OldMachineTerm::add_at(
-                            MachineIntegerType::Int32,
-                            pivot.clone(),
-                            OldMachineTerm::constant(amount),
-                        ),
-                    )),
+                    observe(&t::int32_var(index)),
+                    observe(&t::int32_add(pivot.clone(), t::int32_literal(amount))),
                 ),
                 true,
             )
@@ -5752,13 +5721,7 @@ mod synthesized_literal_tests {
         let exports = crate::kernel::KernelTermExport::machine_export_count();
         assert_eq!(
             kernel_upper_bound_split_candidate(&accepted),
-            Some((
-                index,
-                crate::kernel::SharedMachineIntegerTerm::intern(
-                    MachineIntegerType::Int32,
-                    pivot.clone()
-                )
-            ))
+            Some((index, t::int32_index(pivot)))
         );
         assert!(kernel_upper_bound_split_candidate(&rejected).is_none());
         assert_eq!(
@@ -6024,28 +5987,10 @@ fn machine_offset_refusal_respects_wraparound_and_word_width() {
 
 #[test]
 fn operation_identities_order_dependencies_with_multiple_roots() {
-    use crate::kernel::IntegerTerm;
-    let format = MachineIntegerType::Int32;
-    let inner = OldMachineTerm::logical_machine_binary(
-        format,
-        MachineBinaryOp::Add,
-        OldMachineTerm::var(Variable(989_776)),
-        OldMachineTerm::constant(1),
-    );
-    let outer = OldMachineTerm::logical_machine_binary(
-        format,
-        MachineBinaryOp::Add,
-        inner.clone(),
-        OldMachineTerm::constant(2),
-    );
-    let observe = |word| match IntegerTerm::from_machine(format, word).unwrap() {
-        IntegerTerm::Machine(machine) => machine,
-        _ => unreachable!("an observation"),
-    };
-    let (inner, outer) = (
-        observe(crate::kernel::MachineOperandView::Old(&inner)),
-        observe(crate::kernel::MachineOperandView::Old(&outer)),
-    );
+    use crate::kernel::{IntegerTerm, test_terms as t};
+    let inner = t::int32_add(t::int32_variable(989_776), t::int32_literal(1));
+    let outer = t::int32_add(inner.clone(), t::int32_literal(2));
+    let [inner, outer] = [inner, outer].map(t::int32_index);
     let shared = |machine: &crate::kernel::SharedMachineIntegerTerm| {
         crate::kernel::SharedIntegerTerm::from(IntegerTerm::Machine(machine.clone()))
     };
@@ -6119,10 +6064,11 @@ mod assert_spelling_tests {
 
     #[test]
     fn disjunctive_assert_requirement_always_spells_full_disjunction() {
+        use crate::kernel::test_terms as t;
         let a_var = Variable(940_101);
         let b_var = Variable(940_102);
-        let a_val = int32(OldMachineTerm::var(a_var));
-        let b_val = int32(OldMachineTerm::var(b_var));
+        let a_val = t::int32_value(t::int32_var(a_var));
+        let b_val = t::int32_value(t::int32_var(b_var));
         let state = ExecutionState::new()
             .with_local("a", a_val.clone())
             .with_local("b", b_val.clone());
@@ -6153,10 +6099,7 @@ mod assert_spelling_tests {
             StoredConditionTerm::machine_compare(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                [
-                    (&OldMachineTerm::var(a_var)).into(),
-                    (&OldMachineTerm::constant(0)).into(),
-                ],
+                [(&t::int32_var(a_var)).into(), (&t::int32_literal(0)).into()],
             ),
             false,
         );

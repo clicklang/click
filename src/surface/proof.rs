@@ -214,43 +214,33 @@ pub(in crate::surface) fn normalizes_context_free(goal: &Proposition) -> bool {
 #[cfg(test)]
 mod certificate_tests {
     use super::*;
-    use crate::surface::tests::raw_machine_comparison;
+    use crate::kernel::test_terms as t;
+    use crate::surface::tests::raw_root_comparison;
 
     #[test]
     fn local_index_surface_candidates_reject_nested_loads() {
         let pointer = Address::new("data".into(), AddressOffset::constant(0));
-        let load = OldMachineTerm::read_named(
-            crate::kernel::ProgramPoint::at(&(crate::kernel::intern_memory(SymbolicMemory::new()))),
-            Box::new(pointer),
-            crate::kernel::LoadKind::Int32,
+        let load = t::int32_read(
+            crate::kernel::ProgramPoint::at(&crate::kernel::intern_memory(SymbolicMemory::new())),
+            pointer,
         );
-
-        assert!(bitvector_term_is_load_free(&binary_node!(
-            Int32,
-            Add,
-            OldMachineTerm::var(Variable(1)),
-            OldMachineTerm::constant(1),
-        )));
-        assert!(!bitvector_term_is_load_free(&binary_node!(
-            Int32,
-            Add,
-            load,
-            OldMachineTerm::constant(1),
-        )));
+        let index = |base| t::int32_add(base, t::int32_literal(1));
+        assert!(bitvector_term_is_load_free(&index(t::int32_variable(1))));
+        assert!(!bitvector_term_is_load_free(&index(load)));
     }
 
     #[test]
     fn surface_synthesis_rejects_too_deep_terms_with_a_bounded_reason() {
-        let mut term = OldMachineTerm::var(Variable(1));
+        let mut term = t::int32_variable(1);
         for _ in 0..=SURFACE_SYNTHESIS_DEPTH_LIMIT {
-            term = binary_node!(Int32, Add, term, OldMachineTerm::constant(1));
+            term = t::int32_add(term, t::int32_literal(1));
         }
         let proposition = Proposition::condition_is(
-            raw_machine_comparison(
+            raw_root_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
                 &term,
-                &OldMachineTerm::constant(0),
+                &t::int32_literal(0),
             ),
             true,
         );

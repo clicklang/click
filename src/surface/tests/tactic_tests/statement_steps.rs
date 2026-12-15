@@ -1,6 +1,7 @@
 use super::*;
+use crate::kernel::test_terms as t;
 use crate::kernel::{CompareRelation, MachineIntegerType};
-use crate::surface::tests::raw_machine_comparison;
+use crate::surface::tests::raw_root_comparison;
 
 #[test]
 fn pure_proofs_can_rewrite_from_a_known_equality() {
@@ -295,24 +296,12 @@ fn simple_statement_transition_does_not_transport_facts_automatically() {
     let base_memory = SymbolicMemory::new();
     let first = Address::new("arg-memory".into(), AddressOffset::constant(0));
     let second = Address::new("arg-memory".into(), AddressOffset::constant(4));
-    let first_value = OldMachineTerm::read_named(
-        crate::kernel::ProgramPoint::at(&(crate::kernel::intern_memory(base_memory.clone()))),
-        Box::new(first.clone()),
-        crate::kernel::LoadKind::Int32,
-    );
+    let point = crate::kernel::ProgramPoint::at(&crate::kernel::intern_memory(base_memory.clone()));
+    let first_value = t::int32_read(point.clone(), first.clone());
     let before_memory = base_memory
         .clone()
-        .store(first.clone(), int32(first_value.clone()))
-        .store(
-            second.clone(),
-            int32(OldMachineTerm::read_named(
-                crate::kernel::ProgramPoint::at(
-                    &(crate::kernel::intern_memory(base_memory.clone())),
-                ),
-                Box::new(second.clone()),
-                crate::kernel::LoadKind::Int32,
-            )),
-        );
+        .store(first.clone(), t::int32_value(first_value.clone()))
+        .store(second.clone(), t::int32_read_value(point, second.clone()));
     let state = ExecutionState::new()
         .with_memory(before_memory)
         .with_resource_context(ResourceContext::new().unchecked_with_fact(
@@ -323,11 +312,11 @@ fn simple_statement_transition_does_not_transport_facts_automatically() {
             )),
         ));
     let fact = Proposition::condition_is(
-        raw_machine_comparison(
+        raw_root_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
             &first_value,
-            &OldMachineTerm::constant(7),
+            &t::int32_literal(7),
         ),
         true,
     );
@@ -365,17 +354,16 @@ fn simple_statement_transition_does_not_transport_facts_automatically() {
         panic!("expected a normal transition")
     };
     let transported = Proposition::condition_is(
-        raw_machine_comparison(
+        raw_root_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
-            &OldMachineTerm::read_named(
+            &t::int32_read(
                 crate::kernel::ProgramPoint::at(
                     &(crate::kernel::intern_memory(post_state.memory().clone())),
                 ),
-                Box::new(first),
-                crate::kernel::LoadKind::Int32,
+                first,
             ),
-            &OldMachineTerm::constant(7),
+            &t::int32_literal(7),
         ),
         true,
     );

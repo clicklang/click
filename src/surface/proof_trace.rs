@@ -1317,7 +1317,8 @@ fn trace_text(text: &str, max_bytes: usize) -> String {
 mod tests {
     use super::*;
     use crate::kernel::StoredConditionTerm;
-    use crate::surface::tests::raw_machine_comparison;
+    use crate::kernel::test_terms as t;
+    use crate::surface::tests::raw_root_comparison;
 
     #[test]
     fn a_recorded_node_keeps_its_address_after_the_candidate_is_dropped() {
@@ -1340,7 +1341,7 @@ mod tests {
         });
     }
 
-    use crate::kernel::{Address, AddressBase, AddressOffset, OldMachineTerm, SymbolicMemory};
+    use crate::kernel::{Address, AddressBase, AddressOffset, SymbolicMemory};
 
     #[test]
     fn pointer_trace_definitions_keep_equal_memory_reads_at_their_own_points() {
@@ -1581,15 +1582,16 @@ mod tests {
             .store(pointer.clone(), ProgramValue::uint64_literal(9));
         let fact = |memory| {
             Proposition::condition_is(
-                raw_machine_comparison(
+                raw_root_comparison(
                     MachineIntegerType::Int64,
                     CompareRelation::Equal,
-                    &crate::kernel::OldMachineTerm::read_named(
+                    &t::machine_read(
+                        MachineIntegerType::Int64,
                         crate::kernel::ProgramPoint::at(&(crate::kernel::intern_memory(memory))),
                         pointer.clone(),
                         LoadKind::Bits64,
                     ),
-                    &OldMachineTerm::uint64_constant(3),
+                    &t::int64_literal(3),
                 ),
                 true,
             )
@@ -1740,9 +1742,10 @@ mod tests {
                 crate::kernel::IntegerComparisonOperator::Equal.condition(
                     IntegerTerm::from_machine(
                         MachineIntegerType::UInt32,
-                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(
-                            981_702,
-                        ))),
+                        crate::kernel::MachineOperandView::Shared(&t::machine_variable(
+                            MachineIntegerType::UInt32,
+                            Variable(981_702),
+                        )),
                     )
                     .unwrap(),
                     IntegerTerm::constant_i64(17),

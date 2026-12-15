@@ -980,7 +980,10 @@ fn has_explicit_existential_byte_range(proposition: &Proposition) -> bool {
     else {
         return false;
     };
-    let index = OldMachineTerm::var(**var);
+    let index = crate::kernel::KernelTerm::variable(
+        crate::kernel::KernelType::Program(ProgramType::Int32),
+        **var,
+    );
     let mut work = vec![body.as_ref()];
     let mut visited = 0;
     while let Some(part) = work.pop() {
@@ -999,7 +1002,7 @@ fn has_explicit_existential_byte_range(proposition: &Proposition) -> bool {
                     && bytes
                         .operand_view()
                         .written_input_view()
-                        .is_int32_successor_of(MachineOperandView::Old(&index)) =>
+                        .is_int32_successor_of(MachineOperandView::Shared(&index)) =>
             {
                 return true;
             }
@@ -1350,7 +1353,8 @@ pub(in crate::surface::proof) enum LoopPreservationSource {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::surface::tests::raw_machine_comparison;
+    use crate::kernel::test_terms as t;
+    use crate::surface::tests::raw_root_comparison;
 
     fn balanced_path_certificates(leaves: usize, tail: usize) -> Vec<PathCertificate> {
         (0..leaves)
@@ -1454,11 +1458,11 @@ mod tests {
         assert!(error.message().contains("structural limit"));
 
         let load_variable = Proposition::condition_is(
-            raw_machine_comparison(
+            raw_root_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                &OldMachineTerm::var(Variable(1 << 40)),
-                &OldMachineTerm::constant(0),
+                &t::int32_var(Variable(1 << 40)),
+                &t::int32_literal(0),
             ),
             true,
         );
@@ -1541,15 +1545,11 @@ mod tests {
 
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         let memory_load = Proposition::condition_is(
-            raw_machine_comparison(
+            raw_root_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                &OldMachineTerm::read_named(
-                    crate::kernel::ProgramPoint::at(&memory),
-                    Box::new(pointer.clone()),
-                    crate::kernel::LoadKind::Int32,
-                ),
-                &OldMachineTerm::constant(0),
+                &t::int32_read(crate::kernel::ProgramPoint::at(&memory), pointer.clone()),
+                &t::int32_literal(0),
             ),
             true,
         );
@@ -1579,11 +1579,11 @@ mod tests {
             &crate::kernel::ProgramPoint::starting_at(memory.memory()),
         );
         let dynamic_load = Proposition::condition_is(
-            raw_machine_comparison(
+            raw_root_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                &OldMachineTerm::var(dynamic_variable),
-                &OldMachineTerm::constant(0),
+                &t::int32_var(dynamic_variable),
+                &t::int32_literal(0),
             ),
             true,
         );
@@ -1649,8 +1649,8 @@ mod tests {
 
         let successor_overflows = |variable| {
             crate::kernel::StoredConditionTerm::signed_add_overflows(
-                &OldMachineTerm::var(variable),
-                &OldMachineTerm::constant(1),
+                &t::int32_var(variable),
+                &t::int32_literal(1),
             )
         };
         let guarded = crate::kernel::quantifiers::test_exists(

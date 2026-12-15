@@ -12771,8 +12771,8 @@ fn synthesize_local_aggregate_field(
 }
 
 #[cfg(test)]
-pub(super) fn bitvector_term_is_load_free(term: &OldMachineTerm) -> bool {
-    pointer_indices::load_free(crate::kernel::MachineOperandView::Old(term))
+pub(super) fn bitvector_term_is_load_free(term: &crate::kernel::KernelTerm) -> bool {
+    pointer_indices::load_free(crate::kernel::MachineOperandView::Shared(term))
 }
 
 /// `p[index]` for a read of an element of the object a pointer parameter

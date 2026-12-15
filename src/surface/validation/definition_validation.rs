@@ -3021,8 +3021,9 @@ fn reject_composite_resource_cycles_from(
 #[cfg(test)]
 mod read_authority_tests {
     use super::*;
+    use crate::kernel::test_terms as t;
     use crate::surface::parser;
-    use crate::surface::tests::raw_machine_comparison;
+    use crate::surface::tests::raw_root_comparison;
 
     fn segment(
         state: ContractSegmentState,
@@ -3170,20 +3171,20 @@ mod read_authority_tests {
             ProgramExpression::value(int32(0)),
             bound.clone(),
         ));
-        let index_value = OldMachineTerm::var(Variable(12_001));
-        let bound_value = OldMachineTerm::var(Variable(12_002));
+        let index_value = t::int32_var(Variable(12_001));
+        let bound_value = t::int32_var(Variable(12_002));
         let assumptions = PureFactContext::new()
             .assume_proposition(Proposition::condition_is(
-                raw_machine_comparison(
+                raw_root_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::LessEqual,
-                    &OldMachineTerm::constant(0),
+                    &t::int32_literal(0),
                     &index_value,
                 ),
                 true,
             ))
             .assume_proposition(Proposition::condition_is(
-                raw_machine_comparison(
+                raw_root_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::LessThan,
                     &index_value,
@@ -3192,8 +3193,8 @@ mod read_authority_tests {
                 true,
             ));
         let values = ProgramValueBindings::from([
-            ("index".to_string(), crate::kernel::int32(index_value)),
-            ("bound".to_string(), crate::kernel::int32(bound_value)),
+            ("index".to_string(), t::int32_value(index_value)),
+            ("bound".to_string(), t::int32_value(bound_value)),
         ]);
         let result = analysis(&read(base, index), &[clause], &assumptions, &values);
         assert!(
