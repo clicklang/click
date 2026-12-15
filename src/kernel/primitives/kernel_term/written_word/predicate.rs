@@ -433,35 +433,35 @@ mod tests {
 
     #[test]
     fn retained_predicate_arithmetic_matches_written_order_and_hash() {
+        use crate::kernel::test_terms as roots;
         use MachineBinaryOp::{Add, Multiply, Subtract};
         use MachineIntegerType::{Int32, UInt32};
-        use OldMachineTerm as Word;
         use std::hash::DefaultHasher;
 
-        let binary = |op, format, left, right| Word::written_binary(format, op, left, right);
+        let binary = |op, format, left, right| roots::binary(format, op, left, right);
         let nested = || {
             binary(
                 Multiply,
                 Int32,
-                Word::var(Variable(99171)),
-                Word::constant(3),
+                roots::int32_var(Variable(99171)),
+                roots::int32_literal(3),
             )
         };
-        let samples = [
-            binary(Add, Int32, nested(), Word::constant(1)),
-            binary(Add, UInt32, nested(), Word::constant(1)),
-            binary(Add, Int32, nested(), Word::constant(2)),
-            binary(Subtract, Int32, nested(), Word::constant(1)),
+        let roots = [
+            binary(Add, Int32, nested(), roots::int32_literal(1)),
+            binary(Add, UInt32, nested(), roots::int32_literal(1)),
+            binary(Add, Int32, nested(), roots::int32_literal(2)),
+            binary(Subtract, Int32, nested(), roots::int32_literal(1)),
             binary(
                 Add,
                 Int32,
-                Word::written_unary(Int32, MachineUnaryOp::BitwiseNot, nested()),
-                Word::constant(1),
+                KernelTerm::machine_unary_shared(Int32, MachineUnaryOp::BitwiseNot, nested()),
+                roots::int32_literal(1),
             ),
         ];
-        let roots = samples
+        let samples = roots
             .each_ref()
-            .map(|word| KernelTerm::written_machine_operand(Int32, word));
+            .map(|root| root.written_operator().unwrap());
         let hash = |operand: PredicateWord<'_>| {
             let mut state = DefaultHasher::new();
             operand.hash(&mut state);
@@ -489,43 +489,38 @@ mod tests {
     /// against the other typed roots.
     #[test]
     fn retained_arithmetic_over_compound_children_matches_written_order_and_hash() {
+        use crate::kernel::test_terms as roots;
         use MachineBinaryOp::{Add, Multiply};
         use MachineIntegerType::{Int32, Int64};
         use MachineUnaryOp::BitwiseNot;
-        use OldMachineTerm as Word;
         use std::hash::DefaultHasher;
 
         let _session = crate::kernel::VerificationSession::enter();
-        let binary = |op, left, right| Word::written_binary(Int32, op, left, right);
-        let x = || Word::var(Variable(99_272));
-        let y = || Word::var(Variable(99_273));
-        let narrow = |value: Word| Word::Cast {
-            spelling: crate::kernel::MachineCastSpelling::Generic,
-            from: Int64,
-            to: Int32,
-            value: Box::new(value),
-        };
-        let wide = || Word::var(Variable(99_274));
-        let samples = [
-            binary(Add, x(), Word::constant(1)),
-            binary(Add, narrow(wide()), Word::constant(1)),
+        let binary = |op, left, right| roots::binary(Int32, op, left, right);
+        let x = || roots::int32_variable(99_272);
+        let y = || roots::int32_variable(99_273);
+        let narrow = |value| roots::machine_cast(Int64, Int32, value);
+        let wide = || roots::int64_var(Variable(99_274));
+        let roots = [
+            binary(Add, x(), roots::int32_literal(1)),
+            binary(Add, narrow(wide()), roots::int32_literal(1)),
             binary(Add, narrow(wide()), x()),
-            binary(Add, Word::constant(1), narrow(wide())),
+            binary(Add, roots::int32_literal(1), narrow(wide())),
             binary(Multiply, narrow(wide()), narrow(wide())),
             binary(Add, binary(Multiply, x(), y()), narrow(wide())),
             binary(Add, binary(Multiply, y(), x()), narrow(wide())),
             binary(Add, binary(Multiply, x(), y()), binary(Add, x(), y())),
-            Word::written_unary(Int32, BitwiseNot, binary(Add, x(), y())),
-            Word::written_unary(Int32, BitwiseNot, narrow(wide())),
+            KernelTerm::machine_unary_shared(Int32, BitwiseNot, binary(Add, x(), y())),
+            KernelTerm::machine_unary_shared(Int32, BitwiseNot, narrow(wide())),
             binary(
                 Add,
-                Word::written_unary(Int32, BitwiseNot, binary(Add, x(), y())),
-                Word::constant(2),
+                KernelTerm::machine_unary_shared(Int32, BitwiseNot, binary(Add, x(), y())),
+                roots::int32_literal(2),
             ),
         ];
-        let roots = samples
+        let samples = roots
             .each_ref()
-            .map(|word| KernelTerm::written_machine_operand(Int32, word));
+            .map(|root| root.written_operator().unwrap());
         let hash = |operand: PredicateWord<'_>| {
             let mut state = DefaultHasher::new();
             operand.hash(&mut state);
@@ -569,34 +564,33 @@ mod keyed_rank_tests {
     /// orders and hashes as the written words do.
     #[test]
     fn a_keyed_call_orders_against_operator_words_by_rank_without_export() {
+        use crate::kernel::test_terms as roots;
         use MachineBinaryOp::Add;
         use MachineIntegerType::{Int32, Int64};
-        use OldMachineTerm as Word;
-
         let _session = crate::kernel::VerificationSession::enter();
-        let x = || Word::var(Variable(99_381));
-        let wide = || Word::var(Variable(99_382));
-        let narrow = || Word::Cast {
-            spelling: crate::kernel::MachineCastSpelling::Generic,
-            from: Int64,
-            to: Int32,
-            value: Box::new(wide()),
+        let x = || roots::int32_variable(99_381);
+        let narrow = || roots::machine_cast(Int64, Int32, roots::int64_var(Variable(99_382)));
+        let call = |name: &str, arguments: Vec<KernelTerm>| {
+            KernelTerm::written_word_call(
+                Int32,
+                name.into(),
+                arguments
+                    .into_iter()
+                    .map(|root| WrittenWordSlot::rewritten_argument(root).unwrap()),
+            )
         };
-        let call = |name: &str, arguments| Word::PureFunctionApplication {
-            name: name.into(),
-            arguments,
-        };
-        let binary = |left, right| Word::written_binary(Int32, Add, left, right);
-        let samples = [
+        let binary = |left, right| roots::binary(Int32, Add, left, right);
+        let roots = [
             call("keyed_rank_f", vec![x()]),
-            call("keyed_rank_g", vec![x(), Word::constant(1)]),
+            call("keyed_rank_g", vec![x(), roots::int32_literal(1)]),
             binary(narrow(), x()),
             binary(binary(x(), x()), narrow()),
-            Word::written_unary(Int32, MachineUnaryOp::BitwiseNot, binary(narrow(), x())),
+            KernelTerm::machine_unary_shared(
+                Int32,
+                MachineUnaryOp::BitwiseNot,
+                binary(narrow(), x()),
+            ),
         ];
-        let roots = samples
-            .each_ref()
-            .map(|word| KernelTerm::written_machine_operand(Int32, word));
         let words = roots.each_ref().map(|root| {
             PredicateWord::from_predicate_view(MachineOperandView::Shared(root)).expect("word")
         });
@@ -610,6 +604,14 @@ mod keyed_rank_tests {
             }
         }
         assert_eq!(crate::omt_census::conversion_count(), before);
+        assert!(
+            roots[..2]
+                .iter()
+                .all(|root| !root.node().written_call_has_native_output())
+        );
+        let samples = roots
+            .each_ref()
+            .map(|root| crate::kernel::KernelTermExport::machine(root).unwrap());
         let hash = |word: PredicateWord<'_>| {
             let mut state = DefaultHasher::new();
             word.hash(&mut state);
@@ -788,17 +790,20 @@ mod promotion_identity_tests {
                 .into_owned()
         });
         let mut others = words.to_vec();
-        others.extend([
-            OldMachineTerm::var(Variable(1_041_000)),
-            OldMachineTerm::var(Variable(1_041_005)),
-            OldMachineTerm::constant(7),
-            OldMachineTerm::written_binary(
-                Ty::Int32,
-                MachineBinaryOp::Add,
-                OldMachineTerm::var(Variable(1_041_000)),
-                OldMachineTerm::constant(1),
-            ),
-        ]);
+        use crate::kernel::test_terms::{int32_add, int32_literal, int32_variable};
+        others.extend(
+            [
+                int32_variable(1_041_000),
+                int32_variable(1_041_005),
+                int32_literal(7),
+                int32_add(int32_variable(1_041_000), int32_literal(1)),
+            ]
+            .map(|root| {
+                MachineOperandView::Shared(&root)
+                    .written_predicate_operand()
+                    .into_owned()
+            }),
+        );
         let hash = |word: PredicateWord<'_>| {
             let mut state = DefaultHasher::new();
             word.hash(&mut state);

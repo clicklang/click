@@ -51,6 +51,7 @@ impl Field {
 enum Children<'a> {
     Roots(std::slice::Iter<'a, KernelTerm>),
     Slots(std::slice::Iter<'a, WrittenWordSlot>),
+    Imported(std::slice::Iter<'a, WrittenWordSlot>),
     Native(std::slice::Iter<'a, OldMachineTerm>),
 }
 
@@ -58,7 +59,7 @@ impl<'a> Children<'a> {
     fn len(&self) -> usize {
         match self {
             Self::Roots(roots) => roots.len(),
-            Self::Slots(slots) => slots.len(),
+            Self::Slots(slots) | Self::Imported(slots) => slots.len(),
             Self::Native(words) => words.len(),
         }
     }
@@ -67,6 +68,7 @@ impl<'a> Children<'a> {
         match self {
             Self::Roots(roots) => roots.next().map(Input::Root),
             Self::Slots(slots) => slots.next().map(Input::Slot),
+            Self::Imported(slots) => slots.next().map(Input::Imported),
             Self::Native(words) => words.next().map(Input::Native),
         }
     }
@@ -75,6 +77,7 @@ impl<'a> Children<'a> {
 enum Input<'a> {
     Root(&'a KernelTerm),
     Slot(&'a WrittenWordSlot),
+    Imported(&'a WrittenWordSlot),
     Native(&'a OldMachineTerm),
 }
 
@@ -118,7 +121,15 @@ impl ExactCallKey {
                     root = FloatOperandView::argument_root(root)?;
                 }
                 match root.node() {
-                    KernelTermNode::ImportedScalar(value) => Input::Native(value.value()),
+                    KernelTermNode::ImportedScalar(_) => match root.node().written_word_input()? {
+                        WrittenWordInput::Word(slot) => Input::Imported(slot),
+                        WrittenWordInput::Call(call) => {
+                            let (name, slots) = call.parts();
+                            fields.push(header(name, slots.len()));
+                            pending.push(Children::Imported(slots.iter()));
+                            continue;
+                        }
+                    },
                     _ => Input::Root(root),
                 }
             } else {
@@ -139,6 +150,16 @@ impl ExactCallKey {
                         fields.push(Field::Atom(owned_atom_from_root(root)?));
                     }
                 }
+                Input::Imported(WrittenWordSlot::Call(call)) => {
+                    let (name, slots) = call.parts();
+                    fields.push(header(name, slots.len()));
+                    pending.push(Children::Imported(slots.iter()));
+                }
+                // Imported calls use the native atom domain. Bare addresses and
+                // integer conversions have keys only in a typed slot or below a cast.
+                Input::Imported(
+                    WrittenWordSlot::Address(..) | WrittenWordSlot::IntegerConversion(..),
+                ) => return None,
                 Input::Slot(WrittenWordSlot::Call(call)) => {
                     let (name, slots) = call.parts();
                     fields.push(header(name, slots.len()));
@@ -148,7 +169,8 @@ impl ExactCallKey {
                     fields.push(header(name, arguments.len()));
                     pending.push(Children::Native(arguments.iter()));
                 }
-                Input::Slot(WrittenWordSlot::Produced(producer)) => {
+                Input::Slot(WrittenWordSlot::Produced(producer))
+                | Input::Imported(WrittenWordSlot::Produced(producer)) => {
                     let key = if let Some(read) = producer.owned_written_read_key() {
                         read
                     } else {
@@ -156,7 +178,9 @@ impl ExactCallKey {
                     };
                     fields.push(Field::Atom(key));
                 }
-                Input::Slot(slot) => fields.push(Field::Atom(owned_atom_from_slot(slot)?)),
+                Input::Slot(slot) | Input::Imported(slot) => {
+                    fields.push(Field::Atom(owned_atom_from_slot(slot)?))
+                }
                 Input::Native(word) => fields.push(Field::Atom(owned_atom_from_native(word)?)),
             }
         }
