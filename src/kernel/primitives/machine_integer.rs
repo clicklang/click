@@ -681,13 +681,9 @@ impl OldMachineTerm {
         )
     }
 
-    /// The read of `kind` at `pointer` named by `point`, as the caller
-    /// selected it. Every read term is built here or through
-    /// [`Self::memory_read`]; `build_support/read_construction.rs` holds other
-    /// direct constructions to a shrinking count, so a change to how reads
-    /// are named has one place to go (`design/point-named-reads.md`).
-    #[cfg_attr(test, track_caller)]
+    /// A written test input with exactly the point and load kind selected by its caller.
     #[cfg(test)]
+    #[track_caller]
     pub(crate) fn read_named(
         point: impl Into<crate::kernel::ProgramPoint>,
         pointer: impl Into<Box<crate::kernel::Address>>,
@@ -739,12 +735,6 @@ impl OldMachineTerm {
             } if is_sign_cast32(*source, *destination) => Some((*source, value)),
             _ => None,
         }
-    }
-
-    /// The bits of a root 32-bit constant of either format.
-    #[cfg(test)]
-    pub(crate) fn constant32(&self) -> Option<u32> {
-        super::MachineOperandView::from(self).written_word32()
     }
 
     /// A `uint32` constant as its word's `Constant` (rule K1); every other
@@ -1237,7 +1227,10 @@ mod tests {
                 assert_eq!(word.clone().in_format32(ty), word, "{ty:?}");
             }
             assert_eq!(formatted.clone().into_word32(), word);
-            assert_eq!(formatted.constant32(), Some(bits));
+            assert_eq!(
+                crate::kernel::MachineOperandView::from(&formatted).written_word32(),
+                Some(bits)
+            );
             assert_eq!(formatted.as_const(), Some(bits));
             let unsigned = M::UInt32.constant_from_term(&formatted).unwrap();
             assert_eq!(M::UInt32.constant_term(unsigned), Some(formatted.clone()));

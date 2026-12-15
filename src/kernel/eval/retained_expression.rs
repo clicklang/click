@@ -5512,17 +5512,15 @@ mod tests {
     #[test]
     fn retained_rust_shift_discharges_only_established_count_domains() {
         let _session = crate::kernel::VerificationSession::enter();
-        let count = OldMachineTerm::var(Variable(998302));
-        let bound = StoredConditionTerm::unsigned_less_than(
-            count.clone(),
-            OldMachineTerm::uint32_constant(8),
-        );
+        use crate::kernel::test_terms as t;
+        let count = t::uint32_var(Variable(998302));
+        let bound = t::root_condition::unsigned_less_than(count.clone(), t::uint32_literal(8));
         let expression = ProgramExpression::RustShiftLeft(
             Box::new(ProgramExpression::value(ProgramValue::Int8(
                 crate::kernel::RetainedInt8::variable(Variable(998303)),
             ))),
             Box::new(ProgramExpression::value(ProgramValue::UInt32(
-                crate::kernel::RetainedUInt32::from_written_word(count),
+                t::retained_uint32(count),
             ))),
         );
         let empty = PureFactContext::new();

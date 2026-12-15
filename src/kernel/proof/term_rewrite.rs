@@ -11774,7 +11774,7 @@ mod tests {
     #[test]
     fn stored_pointer_integer_equality_uses_cited_order_after_rewriting() {
         let _session = VerificationSession::enter();
-        let [a, b] = [99846, 99847].map(|id| OldMachineTerm::var(Variable(id)));
+        let [a, b] = [99846, 99847].map(|id| crate::kernel::test_terms::uint64_var(Variable(id)));
         let base = Pointer::new(
             Address::symbolic(Variable(99848)),
             ProgramType::Int32Pointer,
@@ -11782,7 +11782,7 @@ mod tests {
         let pointers = [&a, &b].map(|word| {
             base.clone()
                 .with_address(
-                    Address::from_integer_address(crate::kernel::MachineOperandView::Old(word))
+                    Address::from_integer_address(MachineOperandView::Shared(word))
                         .expect("test value reconstructs a numeric address"),
                 )
                 .into_shared()
@@ -11790,10 +11790,13 @@ mod tests {
         let native_facts = HashMap::new();
         let facts = HashMap::from([
             (
-                StoredConditionTerm::uint64_less_equal(a.clone(), b.clone()),
+                crate::kernel::test_terms::root_condition::uint64_less_equal(a.clone(), b.clone()),
                 true,
             ),
-            (StoredConditionTerm::uint64_less_than(a, b), false),
+            (
+                crate::kernel::test_terms::root_condition::uint64_less_than(a, b),
+                false,
+            ),
         ]);
         let root = KernelTerm::pointer_equal_raw(pointers);
         let goal =
@@ -11825,8 +11828,8 @@ mod tests {
             AddressOffset::constant(4),
         );
         let variable = Variable(998_049);
-        let left = OldMachineTerm::object_pointer_address(address.clone(), None);
-        let right = OldMachineTerm::var(variable);
+        let left = crate::kernel::test_terms::numeric_address(&address, AddressObjectClass::NONE);
+        let right = crate::kernel::test_terms::uint64_var(variable);
         let format = MachineIntegerType::Int64;
         let root = KernelTerm::boolean_comparison_raw(
             format,
@@ -11840,8 +11843,14 @@ mod tests {
                 KernelTerm::variable(KernelType::Program(ProgramType::Int64), variable),
             ],
         );
-        let le = StoredConditionTerm::uint64_less_equal(left.clone(), right.clone());
-        let lt = StoredConditionTerm::uint64_less_than(left.clone(), right.clone());
+        let le = crate::kernel::test_terms::root_condition::uint64_less_equal(
+            left.clone(),
+            right.clone(),
+        );
+        let lt = crate::kernel::test_terms::root_condition::uint64_less_than(
+            left.clone(),
+            right.clone(),
+        );
         let incomplete = HashMap::from([(le.clone(), true)]);
         let complete = HashMap::from([(le.clone(), true), (lt.clone(), false)]);
         let mut graph = crate::kernel::equality_graph::EqualityGraph::default();
@@ -11927,17 +11936,10 @@ mod tests {
         };
         let queries = [0, 7, u128::from(u64::MAX)]
             .map(|bits| names.map(|name| [add(variable(name), bits), add(target.clone(), bits)]));
-        let native_queries = queries.each_ref().map(|pairs| {
+        let claims = queries.each_ref().map(|pairs| {
             pairs.each_ref().map(|pair| {
-                pair.each_ref()
-                    .map(|word| KernelTermExport::condition_machine_operand(word).unwrap())
-            })
-        });
-        let claims = native_queries.each_ref().map(|pairs| {
-            pairs.each_ref().map(|pair| {
-                let addresses = pair.clone().map(|word| {
-                    Address::from_integer_address(crate::kernel::MachineOperandView::Old(&word))
-                        .expect("numeric test address")
+                let addresses = pair.each_ref().map(|word| {
+                    Address::from_integer_address(V::Shared(word)).expect("numeric test address")
                 });
                 KernelTermImport::for_exact_field_inputs().integer_address_equality(
                     MachineIntegerType::Int64,
@@ -11946,10 +11948,16 @@ mod tests {
             })
         });
         let order_graph = EqualityGraph::default();
-        for (claims, pairs) in claims.iter().zip(&native_queries) {
+        for (claims, pairs) in claims.iter().zip(&queries) {
             for (claim, [left, right]) in claims.iter().zip(pairs) {
-                let le = StoredConditionTerm::uint64_less_equal(left.clone(), right.clone());
-                let lt = StoredConditionTerm::uint64_less_than(left.clone(), right.clone());
+                let le = crate::kernel::test_terms::root_condition::uint64_less_equal(
+                    left.clone(),
+                    right.clone(),
+                );
+                let lt = crate::kernel::test_terms::root_condition::uint64_less_than(
+                    left.clone(),
+                    right.clone(),
+                );
                 let both = HashMap::from([(le.clone(), true), (lt.clone(), false)]);
                 let sibling = HashMap::from([(le.clone(), true)]);
                 let exports = KernelTermExport::machine_export_count();
@@ -11975,8 +11983,8 @@ mod tests {
             }
         }
         for (selected, name) in names.into_iter().enumerate() {
-            let native_read = OldMachineTerm::var(name);
-            for read in [V::Old(&native_read), V::Shared(&reads[selected])] {
+            let named = variable(name);
+            for read in [V::Shared(&named), V::Shared(&reads[selected])] {
                 let facts = [
                     [read, V::Shared(&bridge)],
                     [V::Shared(&bridge), V::Shared(&target)],
@@ -12005,10 +12013,10 @@ mod tests {
                         assert_eq!(kind, LoadKind::Bits64);
                     }
                     for (graph, admitted) in [(&parent, false), (&branch, true), (&replay, true)] {
-                        let legacy = graph.clone();
-                        for (claims, native_pairs) in claims.iter().zip(&native_queries) {
+                        let snapshot = graph.clone();
+                        for (claims, pairs) in claims.iter().zip(&queries) {
                             for (index, (root, [left, right])) in
-                                claims.iter().zip(native_pairs).enumerate()
+                                claims.iter().zip(pairs).enumerate()
                             {
                                 let expected = admitted && index == selected;
                                 let exports = KernelTermExport::machine_export_count();
@@ -12026,7 +12034,7 @@ mod tests {
                                     );
                                 }
                                 assert_eq!(KernelTermExport::machine_export_count(), exports);
-                                assert_eq!(legacy.are_uint64_equal(left, right), expected);
+                                assert_eq!(snapshot.are_uint64_equal(left, right), expected);
                             }
                         }
                     }
@@ -12048,15 +12056,18 @@ mod tests {
             ],
         );
         let one = KernelTerm::machine_word(unsigned, 1);
-        let words = [&selected, &one]
-            .map(|root| KernelTermExport::condition_machine_operand(root).unwrap());
-        let le = StoredConditionTerm::uint64_less_equal(words[0].clone(), words[1].clone());
-        let lt = StoredConditionTerm::uint64_less_than(words[0].clone(), words[1].clone());
+        let operands = [&selected, &one].map(MachineOperandView::Shared);
+        let exports = KernelTermExport::machine_export_count();
+        let [le, lt] = [CompareRelation::LessEqual, CompareRelation::LessThan].map(|relation| {
+            StoredConditionTerm::written_unsigned_word64_order_views(
+                relation,
+                operands[0],
+                operands[1],
+            )
+        });
         assert_eq!(le.producer_view().constant(), Some(true));
         assert_eq!(lt.producer_view().constant(), Some(false));
         let branch = HashMap::from([(le.clone(), true), (lt.clone(), false)]);
-        let operands = [&selected, &one].map(MachineOperandView::Shared);
-        let exports = KernelTermExport::machine_export_count();
         assert!(
             TermRewrite::for_conditions(&branch).uint64_equality_from_order(
                 operands,

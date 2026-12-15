@@ -2763,16 +2763,7 @@ impl StoredConditionTerm {
         self.0.fingerprint()
     }
 
-    #[cfg(test)]
     /// Fold two literal words and retain the written operands of a symbolic comparison.
-    pub(crate) fn signed_word32_comparison(
-        relation: CompareRelation,
-        left: OldMachineTerm,
-        right: OldMachineTerm,
-    ) -> Self {
-        Self::signed_word32_comparison_views(relation, (&left).into(), (&right).into())
-    }
-
     pub(crate) fn signed_word32_comparison_views(
         relation: CompareRelation,
         left: MachineOperandView<'_>,

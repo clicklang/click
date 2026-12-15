@@ -1,11 +1,9 @@
 use super::*;
-#[cfg(test)]
-use crate::kernel::OverflowOperation;
-#[cfg(test)]
-use crate::kernel::binary_term;
 use crate::kernel::execution_value::machine_word_root;
 use crate::kernel::{CompareRelation, MachineBinaryOp, MachineUnaryOp};
 use crate::kernel::{MachineCastSpelling, OldMachineTerm, cast_term};
+#[cfg(test)]
+use crate::kernel::{OverflowOperation, binary_term};
 use crate::kernel::{constant_i64, constant_u32, constant_u64};
 
 fn written_alignment(masked: MachineOperandView<'_>) -> Option<(&Address, u64)> {
@@ -261,61 +259,10 @@ impl StoredConditionTerm {
         )
     }
 
-    #[cfg(test)]
-    pub(in crate::kernel) fn signed_less_than(left: OldMachineTerm, right: OldMachineTerm) -> Self {
-        Self::word32_compare_views(
-            MachineIntegerType::Int32,
-            CompareRelation::LessThan,
-            [&left, &right].map(MachineOperandView::Old),
-        )
-    }
-
-    #[cfg(test)]
-    pub(in crate::kernel) fn signed_less_equal(
-        left: OldMachineTerm,
-        right: OldMachineTerm,
-    ) -> Self {
-        Self::word32_compare_views(
-            MachineIntegerType::Int32,
-            CompareRelation::LessEqual,
-            [&left, &right].map(MachineOperandView::Old),
-        )
-    }
-
-    #[cfg(test)]
-    pub(in crate::kernel) fn signed_greater_equal(
-        left: OldMachineTerm,
-        right: OldMachineTerm,
-    ) -> Self {
-        Self::word32_compare_views(
-            MachineIntegerType::Int32,
-            CompareRelation::GreaterEqual,
-            [&left, &right].map(MachineOperandView::Old),
-        )
-    }
-
     pub(in crate::kernel) fn int32_equal(left: OldMachineTerm, right: OldMachineTerm) -> Self {
         Self::word32_compare_views(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
-            [&left, &right].map(MachineOperandView::Old),
-        )
-    }
-
-    #[cfg(test)]
-    pub(crate) fn unsigned_less_than(left: OldMachineTerm, right: OldMachineTerm) -> Self {
-        Self::word32_compare_views(
-            MachineIntegerType::UInt32,
-            CompareRelation::LessThan,
-            [&left, &right].map(MachineOperandView::Old),
-        )
-    }
-
-    #[cfg(test)]
-    pub(crate) fn unsigned_less_equal(left: OldMachineTerm, right: OldMachineTerm) -> Self {
-        Self::word32_compare_views(
-            MachineIntegerType::UInt32,
-            CompareRelation::LessEqual,
             [&left, &right].map(MachineOperandView::Old),
         )
     }
@@ -2475,10 +2422,6 @@ impl StoredConditionTerm {
         StoredConditionTerm::pointer_equal(left, right)
     }
 
-    pub(crate) fn int64_equal(left: OldMachineTerm, right: OldMachineTerm) -> Self {
-        Self::word64_equal_views([&left, &right].map(MachineOperandView::Old))
-    }
-
     pub(in crate::kernel) fn pointer_word_is_zero(word: MachineOperandView<'_>) -> Self {
         if matches!(word, MachineOperandView::Old(_)) {
             let zero = OldMachineTerm::uint64_constant(0);
@@ -2557,24 +2500,6 @@ impl StoredConditionTerm {
         })
     }
 
-    /// 64-bit equality reads no sign, so it is [`Self::int64_equal`].
-    pub(crate) fn uint64_equal(left: OldMachineTerm, right: OldMachineTerm) -> Self {
-        Self::int64_equal(left, right)
-    }
-
-    #[cfg(test)]
-    fn unsigned_word64_order(
-        relation: CompareRelation,
-        left: OldMachineTerm,
-        right: OldMachineTerm,
-    ) -> Self {
-        Self::unsigned_word64_order_views(
-            relation,
-            MachineOperandView::Old(&left),
-            MachineOperandView::Old(&right),
-        )
-    }
-
     pub(crate) fn unsigned_word64_order_views(
         relation: CompareRelation,
         left: MachineOperandView<'_>,
@@ -2611,16 +2536,6 @@ impl StoredConditionTerm {
             return Self::constant(truth);
         }
         Self::word64_comparison(MachineIntegerType::UInt64, relation, [left, right])
-    }
-
-    #[cfg(test)]
-    pub(crate) fn uint64_less_than(left: OldMachineTerm, right: OldMachineTerm) -> Self {
-        Self::unsigned_word64_order(CompareRelation::LessThan, left, right)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn uint64_less_equal(left: OldMachineTerm, right: OldMachineTerm) -> Self {
-        Self::unsigned_word64_order(CompareRelation::LessEqual, left, right)
     }
 }
 
@@ -4492,7 +4407,7 @@ mod written_uint64_order_tests {
     use MachineOperandView as V;
 
     #[test]
-    fn retained_written_uint64_order_matches_native_guards() {
+    fn written_uint64_order_folds_known_guards_and_preserves_unresolved_operands() {
         let _session = crate::kernel::VerificationSession::enter();
         use MachineCastSpelling as Cast;
         use MachineIntegerType::{Int32, Int64, UInt32, UInt64};
@@ -4668,16 +4583,6 @@ mod written_uint64_order_tests {
                 }
             }
             assert_eq!(KernelTermExport::machine_export_count(), exports, "{name}");
-
-            let [a, b] =
-                operands.map(|root| KernelTermExport::condition_machine_operand(root).unwrap());
-            let native = StoredConditionTerm::unsigned_word64_order(relation, a, b);
-            assert_eq!(
-                native.producer_view().constant(),
-                expected,
-                "{name} (native)"
-            );
-            assert!(retained.matches_written_field(&native), "{name}");
         }
     }
 }

@@ -6433,19 +6433,17 @@ mod nonnegative_successor_tests {
     /// scanned every condition fact, so a miss grew with unrelated facts.
     #[test]
     fn successor_rule_ignores_unrelated_condition_facts() {
-        let term = OldMachineTerm::var(Variable(96_000));
-        let goal = StoredConditionTerm::signed_less_equal(
-            OldMachineTerm::constant(0),
-            OldMachineTerm::add(term.clone(), OldMachineTerm::constant(1)),
+        use crate::kernel::test_terms as t;
+        let term = t::int32_var(Variable(96_000));
+        let goal = t::root_condition::signed_less_equal(
+            t::int32_literal(0),
+            t::int32_add(term.clone(), t::int32_literal(1)),
         );
         let work = [16_u64, 64, 256]
             .into_iter()
             .map(|unrelated| {
                 let mut context = PureFactContext::new().assume_condition_field(
-                    StoredConditionTerm::signed_less_equal(
-                        OldMachineTerm::constant(0),
-                        term.clone(),
-                    ),
+                    t::root_condition::signed_less_equal(t::int32_literal(0), term.clone()),
                     true,
                 );
                 for index in 0..unrelated {
