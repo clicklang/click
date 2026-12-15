@@ -8269,7 +8269,7 @@ impl<'a> TermRewrite<'a> {
             PointerEqualityKind::IntegerAddress => {
                 // Equality is filed at Int64 regardless of the word's signedness.
                 // Keep registered read names as written in this result.
-                KernelTermImport::for_exact_field_inputs().integer_address_equality(
+                KernelTerm::integer_address_equality(
                     MachineIntegerType::Int64,
                     [left.address().shared(), right.address().shared()],
                 )
@@ -11877,7 +11877,7 @@ mod tests {
                 let addresses = pair.each_ref().map(|word| {
                     Address::from_integer_address(V::Shared(word)).expect("numeric test address")
                 });
-                KernelTermImport::for_exact_field_inputs().integer_address_equality(
+                KernelTerm::integer_address_equality(
                     MachineIntegerType::Int64,
                     addresses.each_ref().map(Address::shared),
                 )

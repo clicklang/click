@@ -731,28 +731,6 @@ impl KernelTerm {
 }
 
 impl OldMachineTerm {
-    /// Keep pointer-to-integer casts canonical when checked rewriting turns
-    /// a symbolic pointer into null, just as C cast evaluation does.
-    #[cfg(test)]
-    pub(crate) fn integer_address(pointer: Address) -> Self {
-        if let Some(bits) = pointer.integer_address_bits() {
-            return bits.clone();
-        }
-        Self::object_pointer_address(pointer, None)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn object_pointer_address(
-        pointer: Address,
-        class: Option<crate::kernel::effective_type::CAccessClass>,
-    ) -> Self {
-        crate::kernel::KernelTerm::written_object_pointer_word(
-            MachineIntegerType::UInt64,
-            &pointer,
-            class,
-        )
-    }
-
     pub(crate) fn address_pointer(&self) -> Option<&Address> {
         match self {
             Self::IntegerAddress(pointer, _) => Some(pointer),
@@ -2404,10 +2382,10 @@ impl AddressOffset {
 impl StoredConditionTerm {
     /// Compare the numeric words of two pointers with the ordinary word-equality folds.
     pub(in crate::kernel) fn numeric_pointer_address_equal(a: &Address, b: &Address) -> Self {
-        Self::from_root(
-            KernelTermImport::for_exact_field_inputs()
-                .integer_address_equality(MachineIntegerType::Int64, [a.shared(), b.shared()]),
-        )
+        Self::from_root(KernelTerm::integer_address_equality(
+            MachineIntegerType::Int64,
+            [a.shared(), b.shared()],
+        ))
         .expect("Boolean address comparison")
     }
 
@@ -3427,10 +3405,6 @@ impl SharedPureApplication {
             .written_operand_root()
             .map(MachineOperandView::Shared)
     }
-
-    pub(in crate::kernel) fn integer_address_bits(&self) -> Option<&OldMachineTerm> {
-        self.integer_address_operand()?.legacy_retained_word()
-    }
 }
 
 pub(crate) enum PointerEqualityKind {
@@ -3462,11 +3436,6 @@ impl Pointer {
 }
 
 impl Address {
-    #[cfg(test)]
-    pub(in crate::kernel) fn integer_address_bits(&self) -> Option<&OldMachineTerm> {
-        self.shared().integer_address_bits()
-    }
-
     /// The raw base address from which this pointer's object provenance came.
     ///
     /// External parameters share one memory block, so their leading offset is
@@ -3569,9 +3538,8 @@ impl Address {
                 return Some(Self::from_nonzero_word_address(bits.clone()));
             }
         }
-        Self::from_integer_address(crate::kernel::spec::program_value_bitvector_input(
-            value.numeric_value(),
-        )?)
+        let (_, root) = value.numeric_value().written_integer_root()?;
+        Self::from_integer_address(MachineOperandView::Shared(root))
     }
 
     /// The address a `uint64` word names, valid by construction: null for

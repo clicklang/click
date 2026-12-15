@@ -429,10 +429,6 @@ impl SharedAddress {
     }
 
     // TODO(M5-delete): term_operations.rs still returns the native integer address.
-    pub(crate) fn integer_address_bits(&self) -> Option<&OldMachineTerm> {
-        self.undisplaced_application()?.integer_address_bits()
-    }
-
     pub(crate) fn integer_address_operand(&self) -> Option<&crate::kernel::RetainedProgramValue> {
         self.undisplaced_application()?.integer_address_operand()
     }

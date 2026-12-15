@@ -15075,14 +15075,13 @@ mod shared_load_atom_comparison_tests {
         let context = PureFactContext::new().assume_proposition(separation.clone());
         context.equality_graph.add_checked_read_equality(&alias, &b);
         for (left, right) in [(&a, &alias), (&alias, &a)] {
-            let operands =
-                [left, right].map(|address| OldMachineTerm::integer_address(address.clone()));
+            let operands = [left, right].map(crate::kernel::test_terms::integer_address);
             let claim = StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::Int64,
                 CompareRelation::Equal,
                 operands
                     .each_ref()
-                    .map(crate::kernel::MachineOperandView::Old),
+                    .map(crate::kernel::MachineOperandView::Shared),
             );
             let (known, sources) = collect_consulted_premises(|| {
                 capture_implicit_consulted_premises(|| {

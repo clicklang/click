@@ -378,7 +378,13 @@ mod tests {
             let source = Pointer::new(base.with_offset(offset), ProgramType::VoidPointer)
                 .with_provenance(loaded.clone())
                 .with_bounds_owner(Some(loaded.clone()));
-            assert!(source.address().integer_address_bits().is_none());
+            assert!(
+                source
+                    .address()
+                    .shared()
+                    .integer_address_operand()
+                    .is_none()
+            );
             let shared = source.shared().clone();
             let expected = transport_framed_atomic_pointer_value(
                 &source,
