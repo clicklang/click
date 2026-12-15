@@ -205,6 +205,7 @@ impl KernelTerm {
 }
 
 impl KernelFloatType {
+    #[cfg(test)]
     pub(crate) fn written_negate(self, operand: &OldMachineTerm) -> OldMachineTerm {
         let root = KernelTerm::float_negate(
             self,
@@ -214,6 +215,7 @@ impl KernelFloatType {
         OldMachineTerm::FloatArithmetic(StoredFloatArithmetic::from_root(&root))
     }
 
+    #[cfg(test)]
     pub(crate) fn written_binary(
         self,
         operator: FloatBinaryOperator,

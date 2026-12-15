@@ -2,6 +2,7 @@ use super::*;
 #[cfg(test)]
 use crate::kernel::OverflowOperation;
 use crate::kernel::binary_node;
+#[cfg(test)]
 use crate::kernel::binary_term;
 use crate::kernel::execution_value::machine_word_root;
 use crate::kernel::{CompareRelation, MachineBinaryOp, MachineUnaryOp};
@@ -292,6 +293,7 @@ impl StoredConditionTerm {
         )
     }
 
+    #[cfg(test)]
     pub(in crate::kernel) fn signed_less_than(left: OldMachineTerm, right: OldMachineTerm) -> Self {
         Self::word32_compare_views(
             MachineIntegerType::Int32,
@@ -300,6 +302,7 @@ impl StoredConditionTerm {
         )
     }
 
+    #[cfg(test)]
     pub(in crate::kernel) fn signed_less_equal(
         left: OldMachineTerm,
         right: OldMachineTerm,
@@ -311,17 +314,7 @@ impl StoredConditionTerm {
         )
     }
 
-    pub(in crate::kernel) fn signed_greater_than(
-        left: OldMachineTerm,
-        right: OldMachineTerm,
-    ) -> Self {
-        Self::word32_compare_views(
-            MachineIntegerType::Int32,
-            CompareRelation::GreaterThan,
-            [&left, &right].map(MachineOperandView::Old),
-        )
-    }
-
+    #[cfg(test)]
     pub(in crate::kernel) fn signed_greater_equal(
         left: OldMachineTerm,
         right: OldMachineTerm,
@@ -341,6 +334,7 @@ impl StoredConditionTerm {
         )
     }
 
+    #[cfg(test)]
     pub(crate) fn unsigned_less_than(left: OldMachineTerm, right: OldMachineTerm) -> Self {
         Self::word32_compare_views(
             MachineIntegerType::UInt32,
@@ -349,6 +343,7 @@ impl StoredConditionTerm {
         )
     }
 
+    #[cfg(test)]
     pub(crate) fn unsigned_less_equal(left: OldMachineTerm, right: OldMachineTerm) -> Self {
         Self::word32_compare_views(
             MachineIntegerType::UInt32,
@@ -357,6 +352,7 @@ impl StoredConditionTerm {
         )
     }
 
+    #[cfg(test)]
     pub(crate) fn unsigned_greater_than(left: OldMachineTerm, right: OldMachineTerm) -> Self {
         Self::word32_compare_views(
             MachineIntegerType::UInt32,
@@ -365,6 +361,7 @@ impl StoredConditionTerm {
         )
     }
 
+    #[cfg(test)]
     pub(crate) fn unsigned_greater_equal(left: OldMachineTerm, right: OldMachineTerm) -> Self {
         Self::word32_compare_views(
             MachineIntegerType::UInt32,
@@ -707,6 +704,7 @@ impl OldMachineTerm {
     /// A root constant as a checked [`MachineIntegerConstant`] of its
     /// format, if this term is one. One match on the root; it charges no
     /// work, as matching the constant's node does not.
+    #[cfg(test)]
     pub(crate) fn as_machine_constant(&self) -> Option<MachineIntegerConstant> {
         let WrittenMachineLeaf::Literal(format, bits) =
             MachineOperandView::from(self).written_leaf()?
@@ -991,6 +989,7 @@ impl OldMachineTerm {
         }
     }
 
+    #[cfg(test)]
     pub(in crate::kernel) fn add_const_base(&self, value: u32) -> Option<Self> {
         let binary_term!(Int32, Add, left, right) = self else {
             return None;
@@ -1044,6 +1043,7 @@ impl OldMachineTerm {
 
     /// `self` with a root 32-bit constant spelled in `format`; any other
     /// term unchanged.
+    #[cfg(test)]
     pub(crate) fn constant_in32(self, format: MachineIntegerType) -> Self {
         use MachineIntegerType::{Int32, UInt32};
         match self.written_literal_bits() {
@@ -2282,6 +2282,7 @@ impl OldMachineTerm {
     /// operation has an exact Surface spelling. Only two literal operands
     /// use the constant evaluator; algebraic identities belong to checking.
     // TODO(M5-delete): callers move to `KernelTerm::logical_machine_binary`.
+    #[cfg(test)]
     pub(crate) fn logical_machine_binary(
         format: MachineIntegerType,
         op: MachineBinaryOp,
@@ -2387,6 +2388,7 @@ impl OldMachineTerm {
     }
 
     /// Preserve the written operation and operand without arithmetic reductions.
+    #[cfg(test)]
     pub(crate) fn written_unary(
         format: MachineIntegerType,
         op: MachineUnaryOp,
@@ -3418,6 +3420,7 @@ impl StoredConditionTerm {
         Self::int64_equal(left, right)
     }
 
+    #[cfg(test)]
     fn unsigned_word64_order(
         relation: CompareRelation,
         left: OldMachineTerm,
@@ -3477,17 +3480,14 @@ impl StoredConditionTerm {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn uint64_less_than(left: OldMachineTerm, right: OldMachineTerm) -> Self {
         Self::unsigned_word64_order(CompareRelation::LessThan, left, right)
     }
 
+    #[cfg(test)]
     pub(crate) fn uint64_less_equal(left: OldMachineTerm, right: OldMachineTerm) -> Self {
         Self::unsigned_word64_order(CompareRelation::LessEqual, left, right)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn uint64_greater_equal(left: OldMachineTerm, right: OldMachineTerm) -> Self {
-        Self::unsigned_word64_order(CompareRelation::GreaterEqual, left, right)
     }
 }
 
@@ -4412,6 +4412,7 @@ impl Pointer {
 }
 
 impl Address {
+    #[cfg(test)]
     pub(in crate::kernel) fn integer_address_bits(&self) -> Option<&OldMachineTerm> {
         self.shared().integer_address_bits()
     }

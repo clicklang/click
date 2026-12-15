@@ -114,7 +114,6 @@ pub(in crate::surface::proof) fn region_naming_returned_read<'a>(
 }
 
 /// The written comparison and its polarity without opening native operands.
-
 struct ComparisonRead {
     point: ProgramPoint,
     address: Address,
@@ -11823,9 +11822,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             CompareRelation::LessEqual => false,
             _ => return None,
         };
-        let Some(goal_bits) = goal_bound.written_word32() else {
-            return None;
-        };
+        let goal_bits = goal_bound.written_word32()?;
         let goal_constant = goal_bits as i32;
         let (surface_lower, surface_upper) = surface_nonstrict_parts(&surface_goal)?;
         let (surface_value, surface_goal_constant) = if lower_bound {

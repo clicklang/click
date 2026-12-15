@@ -94,6 +94,7 @@ impl KernelTerm {
 
     /// Read the single word required by a native cast or rewrite result.
     // TODO(M5-delete): term_operations.rs still constructs native pointer casts.
+    #[cfg(test)]
     pub(in crate::kernel) fn written_object_pointer_word(
         format: MachineIntegerType,
         address: &Address,

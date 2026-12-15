@@ -1771,30 +1771,6 @@ fn a_no_overflow_fact_answers_its_operands_under_other_names() {
 
 #[cfg(test)]
 mod scaling_tests {
-    // TODO(M5-delete): the included scaling tests still build old terms, so
-    // they keep these old-term fixtures until that file moves to roots.
-    use crate::kernel::OldMachineTerm;
-
-    fn variable(id: u64) -> OldMachineTerm {
-        OldMachineTerm::var(crate::kernel::Variable(91_000 + id))
-    }
-
-    fn constant(value: i32) -> OldMachineTerm {
-        OldMachineTerm::constant(value as u32)
-    }
-
-    fn plus(term: &OldMachineTerm, value: i32) -> OldMachineTerm {
-        crate::kernel::binary_node!(Int32, Add, term.clone(), constant(value))
-    }
-
-    fn lt(a: &OldMachineTerm, b: &OldMachineTerm) -> crate::kernel::StoredConditionTerm {
-        crate::kernel::StoredConditionTerm::signed_less_than(a.clone(), b.clone())
-    }
-
-    fn le(a: &OldMachineTerm, b: &OldMachineTerm) -> crate::kernel::StoredConditionTerm {
-        crate::kernel::StoredConditionTerm::signed_less_equal(a.clone(), b.clone())
-    }
-
     include!("../../scaling_tests/kernel/difference_graph/tests.rs");
 }
 

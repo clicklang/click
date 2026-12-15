@@ -4,8 +4,10 @@
 //! the uniform arithmetic variants through this split and its rebuild.
 
 use super::*;
+use crate::kernel::MachineCastSpelling;
+#[cfg(test)]
+use crate::kernel::cast_op;
 use crate::kernel::{CompareRelation, MachineBinaryOp, MachineUnaryOp, OverflowOperation};
-use crate::kernel::{MachineCastSpelling, cast_op};
 
 /// A two-operand arithmetic [`OldMachineTerm`] operator.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
@@ -214,6 +216,7 @@ impl BitvectorBinaryOp {
 
     /// Applies the operator as the bare node, without folding or
     /// normalization.
+    #[cfg(test)]
     pub(crate) fn build_raw(self, left: OldMachineTerm, right: OldMachineTerm) -> OldMachineTerm {
         // A 32-bit operator's constant operands are spelled in its format.
         let (left, right) = match self {
@@ -245,6 +248,7 @@ impl BitvectorUnaryOp {
 
     /// Applies the operator as the bare node, without folding or
     /// normalization.
+    #[cfg(test)]
     pub(crate) fn build_raw(self, value: OldMachineTerm) -> OldMachineTerm {
         let value = match self {
             Self::Machine(MachineIntegerType::Int32 | MachineIntegerType::UInt32, _)

@@ -2133,15 +2133,14 @@ pub(in crate::kernel) fn apply_program_bitwise_binary(
             apply_retained_uint64_binary(left, right, op, facts, obligations, assumptions);
         if op == MachineBinaryOp::BitwiseAnd {
             for path in &mut paths {
-                if let ExpressionOutcome::Value(ProgramValue::UInt64(word)) = &path.outcome {
-                    if let Some(equation) =
+                if let ExpressionOutcome::Value(ProgramValue::UInt64(word)) = &path.outcome
+                    && let Some(equation) =
                         crate::kernel::spec::bitwise_tag_equation(word.operand_root(), assumptions)
-                    {
-                        path.facts
-                            .push(ExecutionPureFact::new(Proposition::condition_is(
-                                equation, true,
-                            )));
-                    }
+                {
+                    path.facts
+                        .push(ExecutionPureFact::new(Proposition::condition_is(
+                            equation, true,
+                        )));
                 }
             }
         }

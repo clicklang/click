@@ -687,6 +687,7 @@ impl OldMachineTerm {
     /// direct constructions to a shrinking count, so a change to how reads
     /// are named has one place to go (`design/point-named-reads.md`).
     #[cfg_attr(test, track_caller)]
+    #[cfg(test)]
     pub(crate) fn read_named(
         point: impl Into<crate::kernel::ProgramPoint>,
         pointer: impl Into<Box<crate::kernel::Address>>,
@@ -752,6 +753,7 @@ impl OldMachineTerm {
     }
 
     /// The bits of a root 32-bit constant of either format.
+    #[cfg(test)]
     pub(crate) fn constant32(&self) -> Option<u32> {
         super::MachineOperandView::from(self).written_word32()
     }
