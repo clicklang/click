@@ -857,6 +857,38 @@ pub(super) fn aggregate_argument_read_refusal(
     None
 }
 
+/// The concrete field cells shared by copy and its uninitialized-read check.
+fn aggregate_copy_elements(ty: ProgramType) -> Option<(ProgramType, u32)> {
+    Some(match ty {
+        ProgramType::Int8 => (ty, 1),
+        ProgramType::Int16
+        | ProgramType::Int32
+        | ProgramType::UInt8
+        | ProgramType::UInt16
+        | ProgramType::UInt32
+        | ProgramType::Int64
+        | ProgramType::Int128
+        | ProgramType::UInt64
+        | ProgramType::UInt128
+        | ProgramType::Float32
+        | ProgramType::Float64 => (ty, 1),
+        ProgramType::Int32Array(length) => (ProgramType::Int32, length),
+        ProgramType::UInt32Array(length) => (ProgramType::UInt32, length),
+        ProgramType::Int64Array(length) => (ProgramType::Int64, length),
+        ProgramType::Int128Array(length) => (ProgramType::Int128, length),
+        ProgramType::UInt64Array(length) => (ProgramType::UInt64, length),
+        ProgramType::UInt128Array(length) => (ProgramType::UInt128, length),
+        ProgramType::UInt8Array(length) => (ProgramType::UInt8, length),
+        ProgramType::Int32Pointer
+        | ProgramType::UInt8Pointer
+        | ProgramType::UInt32Pointer
+        | ProgramType::Int32PointerPointer
+        | ProgramType::UInt8PointerPointer
+        | ProgramType::FunctionPointer(_) => (ty, 1),
+        _ => return None,
+    })
+}
+
 /// Whole-struct assignment copies every member (C11 6.5.16.1p2), but
 /// `copy_aggregate_fields` skips a carried field with no source cell. Copying
 /// from never-written source storage would then leave the destination's own
@@ -897,33 +929,9 @@ pub(super) fn aggregate_copy_reads_uninitialized(
             }
         }
 
-        let (element_type, element_count) = match field.program_type() {
-            ProgramType::Int8 => (field.program_type(), 1),
-            ProgramType::Int16
-            | ProgramType::Int32
-            | ProgramType::UInt8
-            | ProgramType::UInt16
-            | ProgramType::UInt32
-            | ProgramType::Int64
-            | ProgramType::Int128
-            | ProgramType::UInt64
-            | ProgramType::UInt128
-            | ProgramType::Float32
-            | ProgramType::Float64 => (field.program_type(), 1),
-            ProgramType::Int32Array(length) => (ProgramType::Int32, length),
-            ProgramType::UInt32Array(length) => (ProgramType::UInt32, length),
-            ProgramType::Int64Array(length) => (ProgramType::Int64, length),
-            ProgramType::Int128Array(length) => (ProgramType::Int128, length),
-            ProgramType::UInt64Array(length) => (ProgramType::UInt64, length),
-            ProgramType::UInt128Array(length) => (ProgramType::UInt128, length),
-            ProgramType::UInt8Array(length) => (ProgramType::UInt8, length),
-            ProgramType::Int32Pointer
-            | ProgramType::UInt8Pointer
-            | ProgramType::UInt32Pointer
-            | ProgramType::Int32PointerPointer
-            | ProgramType::UInt8PointerPointer
-            | ProgramType::FunctionPointer(_) => (field.program_type(), 1),
-            _ => continue,
+        let Some((element_type, element_count)) = aggregate_copy_elements(field.program_type())
+        else {
+            continue;
         };
         // A scalar field of a symbolic layout is at its `offsetof`; only
         // arrays, which a symbolic layout does not hold, need byte offsets.
@@ -1193,42 +1201,17 @@ pub(super) fn copy_aggregate_fields_from(
             }
         }
 
-        let (element_type, element_count) = match field.program_type() {
-            ProgramType::Int8 => (field.program_type(), 1),
-            ProgramType::Int16
-            | ProgramType::Int32
-            | ProgramType::UInt8
-            | ProgramType::UInt16
-            | ProgramType::UInt32
-            | ProgramType::Int64
-                | ProgramType::Int128
-            | ProgramType::UInt64
-                | ProgramType::UInt128
-            | ProgramType::Float32
-            | ProgramType::Float64
-            // A generic struct's field of an abstract type parameter.
-            | ProgramType::Parameter(_) => (field.program_type(), 1),
-            ProgramType::Int32Array(length) => (ProgramType::Int32, length),
-            ProgramType::UInt32Array(length) => (ProgramType::UInt32, length),
-            ProgramType::Int64Array(length) => (ProgramType::Int64, length),
-            ProgramType::Int128Array(length) => (ProgramType::Int128, length),
-            ProgramType::UInt64Array(length) => (ProgramType::UInt64, length),
-            ProgramType::UInt128Array(length) => (ProgramType::UInt128, length),
-            ProgramType::UInt8Array(length) => (ProgramType::UInt8, length),
-            ProgramType::Int32Pointer
-            | ProgramType::UInt8Pointer
-            | ProgramType::UInt32Pointer
-            | ProgramType::Int32PointerPointer
-            | ProgramType::UInt8PointerPointer
-            // A callback field is an eight-byte pointer value; carry it so a
-            // copied table still dispatches to the same concrete target.
-            | ProgramType::FunctionPointer(_) => (field.program_type(), 1),
+        let ty = field.program_type();
+        let (element_type, element_count) = match aggregate_copy_elements(ty) {
+            Some(elements) => elements,
+            // Only the copy itself carries generic fields.
+            None if matches!(ty, ProgramType::Parameter(_)) => (ty, 1),
             // A field this copy cannot carry must not leave the destination's
             // previous value in place: C copies every member, so a stale cell
             // would be readable as the destination's old contents. Drop those
             // cells instead, which reads back as unknown rather than wrong.
-            unsupported => {
-                memory = memory.without_field_cells(destination, field.offset_bytes(), unsupported);
+            None => {
+                memory = memory.without_field_cells(destination, field.offset_bytes(), ty);
                 continue;
             }
         };
