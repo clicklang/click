@@ -2240,16 +2240,18 @@ mod tests {
                 Address::new(
                     "indexed".into(),
                     AddressOffset::int32_scaled(
-                        SharedMachineIntegerTerm::index(
+                        SharedMachineIntegerTerm::from_shared(
                             MachineIntegerType::Int32,
-                            OldMachineTerm::read_named(
+                            crate::kernel::WrittenMachineRead::named(
                                 ProgramPoint::at(
                                     &(crate::kernel::intern_memory_ref(retained_state)),
                                 ),
                                 Box::new(Address::symbolic(Variable(712))),
                                 LoadKind::Int32,
-                            ),
-                        ),
+                            )
+                            .producer(MachineIntegerType::Int32),
+                        )
+                        .unwrap(),
                         4,
                     ),
                 ),

@@ -279,9 +279,9 @@ mod tests {
             MachineIntegerType::UInt64,
         ] {
             let make = |memory| {
-                let value = SharedMachineIntegerTerm::index(
+                let value = SharedMachineIntegerTerm::from_shared(
                     format,
-                    OldMachineTerm::read_named(
+                    crate::kernel::WrittenMachineRead::named(
                         ProgramPoint::at(&(crate::kernel::intern_memory(memory))),
                         Box::new(cell.clone()),
                         if matches!(
@@ -292,8 +292,10 @@ mod tests {
                         } else {
                             LoadKind::Bits64
                         },
-                    ),
-                );
+                    )
+                    .producer(format),
+                )
+                .unwrap();
                 Address::new(
                     AddressBase::Concrete("shared-check-base".into()),
                     if matches!(

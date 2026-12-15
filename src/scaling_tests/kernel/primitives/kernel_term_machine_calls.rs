@@ -412,7 +412,7 @@ fn a_click_call_has_one_identity_through_every_entry_at_any_arity() {
         assert!(matches!(root.node(), KernelTermNode::Call { .. }));
         assert_eq!(call.identity_root(), Some(&root));
         for entry in [
-            SharedMachineIntegerTerm::index(format, word.clone()),
+            crate::kernel::SharedAddressOffset::exact_index(&root),
             SharedMachineIntegerTerm::observe_shared(format, root.clone()).unwrap(),
             SharedMachineIntegerTerm::from_shared(format, root).unwrap(),
         ] {

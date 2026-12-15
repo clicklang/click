@@ -538,11 +538,8 @@ fn an_index_disequality_needs_the_folds_to_be_sums() {
             crate::kernel::MachineIntegerType::Int32,
             crate::kernel::CompareRelation::Equal,
             [
-                crate::kernel::SharedMachineIntegerTerm::index(
-                    crate::kernel::MachineIntegerType::Int32,
-                    old_word(&int32_sum(i.clone(), j.clone())),
-                )
-                .operand_view(),
+                crate::kernel::test_terms::int32_index(int32_sum(i.clone(), j.clone()))
+                    .operand_view(),
                 view(&k),
             ],
         ),
@@ -576,11 +573,8 @@ fn an_index_disequality_needs_the_folds_to_be_sums() {
                 crate::kernel::MachineIntegerType::Int32,
                 crate::kernel::CompareRelation::Equal,
                 [
-                    crate::kernel::SharedMachineIntegerTerm::index(
-                        crate::kernel::MachineIntegerType::Int32,
-                        old_word(&int32_sum(i.clone(), j.clone()))
-                    )
-                    .operand_view(),
+                    crate::kernel::test_terms::int32_index(int32_sum(i.clone(), j.clone()))
+                        .operand_view(),
                     view(&k)
                 ],
             ),

@@ -7013,6 +7013,33 @@ mod retained_value_acceptance_tests {
     }
 }
 
+impl MachineOperandView<'_> {
+    /// A signed extension of an int32 index can use the narrow offset
+    /// directly if the combined element width still fits in u32.
+    pub(in crate::kernel) fn widened_index_scale(self, byte_width: i64) -> Option<(Self, i64)> {
+        use MachineCastSpelling::Int64From32;
+        use MachineIntegerType::Int64;
+        if let Some((Int64From32, _, _, index)) = self.cast() {
+            u32::try_from(byte_width).ok()?;
+            return Some((index, byte_width));
+        }
+        let (Int64, MachineBinaryOp::Multiply, [left, right]) = self.binary()? else {
+            return None;
+        };
+        for (index, stride) in [(left, right), (right, left)] {
+            if let Some((Int64From32, _, _, index)) = index.cast()
+                && let Some((Int64, stride)) = stride.written_literal_bits()
+                && let Ok(stride) = u32::try_from(constant_i64(stride))
+                && let Some(width) = i64::from(stride).checked_mul(byte_width)
+                && u32::try_from(width).is_ok()
+            {
+                return Some((index, width));
+            }
+        }
+        None
+    }
+}
+
 /// The displacement of `elements` elements of `byte_width` bytes, read as a
 /// signed 32-bit index or, when `wide`, a 64-bit one (`unsigned` or signed).
 /// A literal index folds to its constant displacement, and a widened 32-bit
@@ -7024,47 +7051,24 @@ pub(in crate::kernel) fn scaled_index_offset(
     wide: bool,
 ) -> AddressOffset {
     use MachineIntegerType::{Int32, Int64};
-    let root = match elements {
-        // TODO(M5-delete): a written word keeps the old smart scaling.
-        MachineOperandView::Old(word) if wide => {
-            return AddressOffset::scale_int64(word.clone(), byte_width, unsigned);
-        }
-        MachineOperandView::Old(word) => {
-            return AddressOffset::scale_int32(word.clone(), byte_width);
-        }
-        MachineOperandView::Shared(root) => root,
-    };
     if let Some(offset) =
         AddressOffset::fold_retained_literal_index(elements, byte_width, wide.then_some(unsigned))
     {
         return offset;
     }
+    let index = |format| {
+        SharedAddressOffset::exact_index(&KernelTerm::retained_machine_operand(format, elements))
+    };
     if !wide {
-        let index =
-            SharedMachineIntegerTerm::from_shared(Int32, root.with_machine_observation_type(Int32))
-                .expect("an int32 element index");
-        return AddressOffset::int32_scaled(index, byte_width);
-    }
-    if !unsigned {
-        if let Some((MachineCastSpelling::Int64From32, _, _, index)) = elements.cast()
-            && u32::try_from(byte_width).is_ok()
+        if let MachineOperandView::Old(word) = elements
+            && let Some(bits) = word.as_const()
         {
-            return scaled_index_offset(index, byte_width, false, false);
+            return AddressOffset::constant(i64::from(bits as i32) * byte_width);
         }
-        if let Some((Int64, MachineBinaryOp::Multiply, [left, right])) = elements.binary() {
-            for (index, stride) in [(left, right), (right, left)] {
-                if let (
-                    Some((MachineCastSpelling::Int64From32, _, _, index)),
-                    Some((Int64, stride)),
-                ) = (index.cast(), stride.written_literal_bits())
-                    && let Ok(stride) = u32::try_from(constant_i64(stride))
-                    && let Some(width) = i64::from(stride).checked_mul(byte_width)
-                    && u32::try_from(width).is_ok()
-                {
-                    return scaled_index_offset(index, width, false, false);
-                }
-            }
-        }
+        return AddressOffset::int32_scaled(index(Int32), byte_width);
+    }
+    if !unsigned && let Some((child, width)) = elements.widened_index_scale(byte_width) {
+        return scaled_index_offset(child, width, false, false);
     }
     let constant = if unsigned {
         elements
@@ -7076,8 +7080,5 @@ pub(in crate::kernel) fn scaled_index_offset(
     if let Some(value) = constant.and_then(|value| value.checked_mul(byte_width)) {
         return AddressOffset::constant(value);
     }
-    let index =
-        SharedMachineIntegerTerm::from_shared(Int64, root.with_machine_observation_type(Int64))
-            .expect("an int64 element index");
-    AddressOffset::int64_scaled(index, byte_width, unsigned)
+    AddressOffset::int64_scaled(index(Int64), byte_width, unsigned)
 }

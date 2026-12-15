@@ -2911,12 +2911,7 @@ fn bounded_uint64_indices<'a>(
             // Match the written unsigned constant reading, including the
             // selected arm of a conditional. Other spellings can still use
             // the compatibility reader.
-            let limit = upper.written_unsigned64_constant().or_else(|| {
-                upper
-                    .try_written_predicate_operand()
-                    .ok()?
-                    .uint64_as_const()
-            })?;
+            let limit = upper.written_unsigned64_constant()?;
             let limit = if strict { limit.checked_sub(1)? } else { limit };
             if limit > i32::MAX as u64 {
                 return None;
@@ -2924,20 +2919,12 @@ fn bounded_uint64_indices<'a>(
             if let Some(variable) = lower.variable() {
                 return Some(BoundedIndexKey::Variable(*variable));
             }
-            if let Some(index) =
-                SharedMachineIntegerTerm::plain_arithmetic_index(MachineIntegerType::Int64, lower)
-            {
-                return Some(BoundedIndexKey::Term(index));
-            }
-            let lower = lower.written_predicate_operand();
-            Some(if let Some(variable) = lower.written_variable() {
-                BoundedIndexKey::Variable(*variable)
-            } else {
-                BoundedIndexKey::Term(SharedMachineIntegerTerm::index(
-                    MachineIntegerType::Int64,
-                    lower.into_owned(),
-                ))
-            })
+            // The unsigned flag belongs to the offset. Its stored index
+            // has an Int64 reading of the original UInt64 producer.
+            let root = KernelTerm::retained_machine_operand(MachineIntegerType::Int64, lower);
+            Some(BoundedIndexKey::Term(SharedAddressOffset::exact_index(
+                &root,
+            )))
         })
         .collect()
 }
@@ -9504,8 +9491,7 @@ mod tests {
     };
 
     #[test]
-    fn bounded_uint64_index_keeps_the_legacy_compound_key_and_unsigned_limits() {
-        use crate::kernel::machine_integer::{Relation, comparison::directed_machine_comparison};
+    fn bounded_uint64_index_keeps_the_offset_key_and_unsigned_limits() {
         use CompareRelation as R;
         use MachineIntegerType::{Int64, UInt64};
 
@@ -9569,25 +9555,13 @@ mod tests {
             assert_eq!(KernelTermExport::machine_export_count(), exports);
             assert!(root.cached_predicate_operands().is_none());
 
-            let (legacy_format, legacy_relation, written) =
-                bound.written_comparison_operands().unwrap();
-            let (direction, [lower, upper]) =
-                directed_machine_comparison(legacy_relation, written, truth);
-            let legacy_limit = match direction {
-                Relation::LessEqual => upper.uint64_as_const(),
-                Relation::Less => upper.uint64_as_const().and_then(|n| n.checked_sub(1)),
-                _ => None,
-            };
-            assert_eq!(
-                legacy_format == UInt64 && legacy_limit.is_some_and(|n| u128::from(n) <= max),
-                admitted
-            );
             assert_eq!(keys.len(), usize::from(admitted));
             if admitted {
-                let expected =
-                    BoundedIndexKey::Term(SharedMachineIntegerTerm::index(Int64, lower.clone()));
-                assert!(keys.contains(&expected));
+                let reading = index.with_machine_observation_type(Int64);
+                let expected = SharedMachineIntegerTerm::from_shared(Int64, reading).unwrap();
+                assert!(keys.contains(&BoundedIndexKey::Term(expected)));
             }
+            assert!(!index.has_cached_machine_leaf());
         }
     }
 
@@ -9608,7 +9582,7 @@ mod tests {
         let root = KernelTerm::boolean_comparison_raw(
             format,
             CompareRelation::LessEqual,
-            [index, KernelTerm::machine_word(format, 7)],
+            [index.clone(), KernelTerm::machine_word(format, 7)],
         );
         let bound = StoredConditionTerm::from_root(root.clone()).unwrap();
         let exports = KernelTermExport::machine_export_count();
@@ -9622,9 +9596,9 @@ mod tests {
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         assert!(root.cached_predicate_operands().is_none());
 
-        let (_, _, [lower, _]) = bound.written_comparison_operands().unwrap();
-        let expected = SharedMachineIntegerTerm::index(MachineIntegerType::Int64, lower.clone());
-        assert_eq!(key, &expected);
+        let expected = index.with_machine_observation_type(MachineIntegerType::Int64);
+        assert_eq!(key.shared_operand(), Some(&expected));
+        assert!(!index.has_cached_machine_leaf());
     }
 
     #[test]
@@ -9651,6 +9625,45 @@ mod tests {
         assert!(keys.contains(&BoundedIndexKey::Variable(variable)));
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         assert!(root.cached_predicate_operands().is_none());
+    }
+
+    #[test]
+    fn bounded_call_index_keeps_its_selected_read_and_checks_the_exact_limit() {
+        use crate::kernel::test_terms as t;
+        use MachineIntegerType::{Int64, UInt64};
+        let _session = VerificationSession::enter();
+        let point = ProgramPoint::starting_at(&SymbolicMemory::new()).for_exact_read();
+        let read = t::read_root(
+            UInt64,
+            point,
+            Address::symbolic(Variable(989_104)),
+            LoadKind::Bits64,
+        );
+        let index = t::word_call(UInt64, "bounded_index", vec![read.clone()]);
+        let key = SharedMachineIntegerTerm::from_shared(
+            Int64,
+            index.with_machine_observation_type(Int64),
+        )
+        .unwrap();
+        let exported = KernelTermExport::machine_export_count();
+        for (limit, allowed) in [(i32::MAX as u64, true), (1 << 31, false)] {
+            let root = KernelTerm::boolean_comparison_raw(
+                UInt64,
+                CompareRelation::LessEqual,
+                [index.clone(), t::uint64_literal(limit)],
+            );
+            let bound = StoredConditionTerm::from_root(root.clone()).unwrap();
+            let indices = bounded_uint64_indices(std::iter::once((&bound, &true)));
+            assert_eq!(
+                indices.contains(&BoundedIndexKey::Term(key.clone())),
+                allowed
+            );
+            assert_eq!(indices.len(), usize::from(allowed));
+            assert!(root.cached_predicate_operands().is_none());
+        }
+        assert!(!read.has_cached_machine_leaf());
+        assert!(!index.has_cached_machine_leaf());
+        assert_eq!(KernelTermExport::machine_export_count(), exported);
     }
 
     #[test]
@@ -10229,25 +10242,20 @@ mod tests {
     #[test]
     fn shared_unsigned_index_narrowing_requires_the_original_bound() {
         let _session = VerificationSession::enter();
-        let native = OldMachineTerm::uint64_add(
-            OldMachineTerm::var(Variable(1007310)),
-            OldMachineTerm::uint64_constant(1),
+        use crate::kernel::test_terms as t;
+        let index = KernelTerm::machine_binary_shared(
+            MachineIntegerType::UInt64,
+            MachineBinaryOp::Add,
+            [
+                t::machine_variable(MachineIntegerType::UInt64, Variable(1007310)),
+                t::uint64_literal(1),
+            ],
         );
-        let root = KernelTermImport::default()
-            .machine_arithmetic(MachineIntegerType::Int64, &native)
-            .unwrap();
-        let offset = AddressOffset::int64_scaled(
-            SharedMachineIntegerTerm::from_shared(MachineIntegerType::Int64, root).unwrap(),
-            4,
-            true,
-        );
+        let offset = t::scaled_int64_root(index.clone(), 4, true);
         for limit in [i32::MAX as u64, i32::MAX as u64 + 1] {
             let native_facts = HashMap::new();
             let conditions = HashMap::from([(
-                StoredConditionTerm::uint64_less_equal(
-                    native.clone(),
-                    OldMachineTerm::uint64_constant(limit),
-                ),
+                t::root_condition::uint64_less_equal(index.clone(), t::uint64_literal(limit)),
                 true,
             )]);
             let mut rewrite = TermRewrite::for_decided_guards(&native_facts, &conditions);
