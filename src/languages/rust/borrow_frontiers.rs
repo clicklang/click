@@ -532,7 +532,7 @@ fn alias_effect(
         | E::CallResult { .. } => return Ok((false, false)),
         E::VariantIs { value, .. } => vec![value],
         E::SharedArrayHasNext { .. }
-        | E::RangeHasNext { .. }
+        | E::RangeBound { .. } | E::RangeHasNext { .. }
         | E::SharedArrayOptionElement { .. }
         | E::SharedArrayOptionTag { .. }
         | E::ChunkHasNext { .. }

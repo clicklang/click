@@ -1982,12 +1982,8 @@ impl Parser {
             let at = self.error_context();
             let components = self.parse_tuple_components(|parser| {
                 if parser.peek() == Some(&Token::Amp) {
-                    let lifetime =
-                        usize::from(matches!(parser.peek_next(), Some(Token::Lifetime(_))));
-                    let referent = parser.tokens.get(parser.position + 1 + lifetime);
-                    let string = referent == Some(&Token::Ident("str".into()));
                     if let Some(slice) = parser.take_rust_slice_value_type()? {
-                        return Ok((!string).then(|| slice.to_kernel_type()));
+                        return Ok(Some(slice.to_kernel_type()));
                     }
                 }
                 let component = parser.parse_rust_type()?;
@@ -2013,7 +2009,7 @@ impl Parser {
                 return Err(self.error_at(
                     at,
                     "a tuple in a `fn` signature holds integers, `bool`s and slices only: a \
-                     `&str`, reference, struct, enum or tuple component is not supported yet",
+                     reference to a sized value, struct, enum or tuple component is not supported yet",
                 ));
             };
             return Ok(scalar(InterfaceType::Parameter(

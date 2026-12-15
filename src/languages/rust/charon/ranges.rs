@@ -7,6 +7,46 @@ use super::protocol::{local, operand_place, path, variable};
 use super::*;
 
 impl Adapter<'_> {
+    /// Standard range forms accepted by str's Index implementation.
+    pub(super) fn string_range(&self, ty: &a::Ty) -> Option<&'static str> {
+        let a::TyKind::Adt(r) = ty.kind() else {
+            return None;
+        };
+        let decl = self.krate.type_decls.get(r.id)?;
+        let name = &decl.item_meta.name;
+        if decl.item_meta.is_local
+            || !matches!(decl.src, a::TypeSource::Normal)
+            || !matches!(decl.kind, a::TypeDeclKind::Opaque)
+            || !r.generics.regions.is_empty()
+            || !r.generics.const_generics.is_empty()
+            || decl.generics.types.len() != r.generics.types.len()
+        {
+            return None;
+        }
+        if path(name, &["core", "ops", "range", "RangeFull"]) && r.generics.types.is_empty() {
+            return Some("index_full");
+        }
+        if r.generics.types.len() != 1
+            || !matches!(
+                r.generics.types[0].kind(),
+                a::TyKind::Scalar(a::ScalarTy::Integer(a::IntegerTy::Unsigned(
+                    a::UIntTy::Usize
+                )))
+            )
+        {
+            return None;
+        }
+        [
+            ("Range", "index"),
+            ("RangeFrom", "index_from"),
+            ("RangeTo", "index_to"),
+            ("RangeInclusive", "index_inclusive"),
+            ("RangeToInclusive", "index_to_inclusive"),
+        ]
+        .into_iter()
+        .find_map(|(ty, method)| path(name, &["core", "ops", "range", ty]).then_some(method))
+    }
+
     /// Whether `ty` is a `core::ops::RangeInclusive`.
     pub(super) fn inclusive_range(&self, ty: &a::Ty) -> bool {
         matches!(ty.kind(), a::TyKind::Adt(r)
@@ -57,30 +97,45 @@ impl BodyAdapter<'_, '_> {
         let u::StatementKind::Assign(target, value) = &s.kind else {
             return Ok(None);
         };
-        let Some(element) = self.adapter.range_element(&target.ty, false) else {
+        let element = if let Some(element) = self.adapter.range_element(&target.ty, false) {
+            self.adapter.ty(element)?
+        } else if self.adapter.string_range(&target.ty).is_some() {
+            Type::Usize
+        } else {
             return Ok(None);
         };
-        let element = self.adapter.ty(element)?;
         let target_name = self.local(local(target)?)?;
         match value {
             a::Rvalue::Aggregate(a::AggregateKind::Adt(r, None, None), fields) if matches!(target.ty.kind(), a::TyKind::Adt(t) if t.id == r.id) =>
             {
-                let [start, end] = fields.as_slice() else {
-                    return Err(unsupported("range aggregate arity"));
-                };
-                if self.adapter.ty(start.ty())? != element || self.adapter.ty(end.ty())? != element
+                if fields
+                    .iter()
+                    .any(|field| self.adapter.ty(field.ty()).as_ref() != Ok(&element))
                 {
                     return Err(unsupported("range bound type"));
                 }
+                // An omitted field has no source operand. Its slot is never
+                // read by that range form's interface.
+                let zero = E::UsizeInteger { value: 0 };
+                let (start, end) = match (self.adapter.string_range(&target.ty), fields.as_slice())
+                {
+                    (Some("index_full"), []) => (zero.clone(), zero),
+                    (Some("index_from"), [lo]) => (self.operand(lo)?, zero),
+                    (Some("index_to" | "index_to_inclusive"), [hi]) => (zero, self.operand(hi)?),
+                    (None | Some("index"), [lo, hi])
+                        if !self.adapter.inclusive_range(&target.ty) =>
+                    {
+                        (self.operand(lo)?, self.operand(hi)?)
+                    }
+                    _ => return Err(unsupported("range aggregate arity")),
+                };
                 Ok(Some(S::RangeInitialize {
                     target: target_name,
-                    start: self.operand(start)?,
-                    end: self.operand(end)?,
+                    start,
+                    end,
                 }))
             }
-            a::Rvalue::Use(a::Operand::Move(source), _)
-                if self.adapter.ty(&source.ty)? == self.adapter.ty(&target.ty)? =>
-            {
+            a::Rvalue::Use(a::Operand::Move(source), _) if source.ty == target.ty => {
                 Ok(Some(S::RangeMove {
                     target: target_name,
                     source: self.local(local(source)?)?,
@@ -251,4 +306,56 @@ impl BodyAdapter<'_, '_> {
             taken: None,
         }))
     }
+}
+
+/// An exhausted RangeInclusive is represented by arbitrary empty bounds
+/// for iteration. Those bounds cannot determine the address of Rust's
+/// empty string slice. Follow moves backwards from inclusive indices and
+/// reject a range that can have been advanced, including through an alias.
+pub(super) fn check_inclusive_indices(blocks: &[out::MirBlock]) -> Result<(), String> {
+    let index = super::super::names::qualified_name(["str", "index_inclusive"]);
+    let mut pending = Vec::new();
+    for block in blocks {
+        if let T::Call {
+            function,
+            arguments,
+            ..
+        } = &block.terminator
+            && function.source_name() == Some(index.as_str())
+        {
+            let Some(E::RangeBound { range: name, .. }) = arguments.get(1) else {
+                return Err(unsupported("non-local inclusive string index"));
+            };
+            pending.push(name);
+        }
+    }
+    if pending.is_empty() {
+        return Ok(());
+    }
+    let mut moved = BTreeMap::<_, Vec<_>>::new();
+    let mut advanced = BTreeSet::new();
+    for statement in blocks.iter().flat_map(|b| &b.statements) {
+        match statement {
+            S::RangeMove { target, source } => moved.entry(target).or_default().push(source),
+            S::RangeNext { iterator, .. } => {
+                advanced.insert(iterator);
+            }
+            _ => {}
+        }
+    }
+    let mut seen = BTreeSet::new();
+    while let Some(range) = pending.pop() {
+        if !seen.insert(range) {
+            continue;
+        }
+        if advanced.contains(range) {
+            return Err(unsupported(
+                "string index with a possibly exhausted inclusive range",
+            ));
+        }
+        if let Some(sources) = moved.get(range) {
+            pending.extend(sources.iter().copied());
+        }
+    }
+    Ok(())
 }

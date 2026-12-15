@@ -402,6 +402,11 @@ pub enum Expression {
     SharedArrayHasNext {
         iterator: MirLocalId,
     },
+    /// Read one evaluated endpoint of the range used for indexing.
+    RangeBound {
+        range: MirLocalId,
+        end: bool,
+    },
     /// Whether range `iterator` has a next value, `start < end`.
     RangeHasNext {
         iterator: MirLocalId,

@@ -5877,6 +5877,7 @@ fn local_storage_and_resource_stars_have_round_tripping_spellings() {
 #[test]
 fn rust_fn_signatures_take_tuples_of_scalars() {
     for source in [
+        "verifying \"split.rs\"; fn text(s: &str) -> (&str, u32) { ensures true; }",
         "verifying \"split.rs\"; fn split(x: u32) -> (u32, u32) { ensures result.0 == x; }",
         "verifying \"split.rs\"; fn first(p: (u32, bool)) -> u32 { ensures result == p.0; }",
         "verifying \"split.rs\"; fn halves(bytes: &[u8], mid: usize) -> (&[u8], &[u8]) { \
@@ -5890,7 +5891,6 @@ fn rust_fn_signatures_take_tuples_of_scalars() {
     for source in [
         "verifying \"split.rs\"; fn halves(r: &u32) -> (&u32, u32) { ensures true; }",
         "verifying \"split.rs\"; fn nested(p: ((u32, u32), u32)) -> u32 { ensures true; }",
-        "verifying \"split.rs\"; fn text(s: &str) -> (&str, u32) { ensures true; }",
     ] {
         let error = parser::parse(source).expect_err("a tuple of non-scalars is refused");
         assert!(

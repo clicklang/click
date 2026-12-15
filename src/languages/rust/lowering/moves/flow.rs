@@ -90,7 +90,7 @@ fn header_condition(
             } => substitute(place, definitions, scalar, remaining)?,
             E::ChunkHasNext { .. }
             | E::SharedArrayHasNext { .. }
-            | E::RangeHasNext { .. }
+            | E::RangeBound { .. } | E::RangeHasNext { .. }
             // The enum a header's call returns, read after the call.
             | E::VariantIs { .. }
             | E::Integer { .. }

@@ -1338,6 +1338,7 @@ fn every_sidecar_library_contract_has_a_cited_use() {
         );
         let method = path.rsplit("::").next().expect("contract name");
         let call = match (path, method.split('<').next().expect("contract name")) {
+            (path, _) if path.starts_with("str::index_") => "[".to_string(),
             (_, "operator[]" | "index") => "[".to_string(),
             // The importer's own `ChunksExact` operations are called by the
             // Rust call it lowers to them: the iterator's construction and

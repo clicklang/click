@@ -16,7 +16,7 @@ fn generic_slice(ty: &a::Ty, kind: a::RefKind) -> bool {
 impl Adapter<'_> {
     /// Whether `ty` is the builtin pair whose components both satisfy
     /// `component`.
-    fn builtin_pair(&self, ty: &a::Ty, component: impl Fn(&a::Ty) -> bool) -> bool {
+    pub(super) fn builtin_pair(&self, ty: &a::Ty, component: impl Fn(&a::Ty) -> bool) -> bool {
         let a::TyKind::Adt(r) = ty.kind() else {
             return false;
         };

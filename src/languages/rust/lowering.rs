@@ -2834,6 +2834,12 @@ impl Context<'_> {
                 ends: !*keeps,
             }),
             E::SharedArrayHasNext { iterator } => self.shared_array_has_next(iterator),
+            E::RangeBound { range, end } => {
+                let storage = self.ranges.get(range).ok_or("missing Rust index range")?;
+                Ok(crate::kernel::program_expression::variable(
+                    &storage.bounds[usize::from(*end)],
+                ))
+            }
             E::RangeHasNext { iterator } => self.range_has_next(iterator),
             E::SharedArrayOptionTag { option } => Ok(crate::kernel::program_expression::variable(
                 &self.shared_array_option(option)?.tag,

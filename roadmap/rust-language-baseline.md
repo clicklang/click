@@ -34,8 +34,8 @@ The standard comparison and cloning operations in requirement 2 remain open.
 and return values. The contracts in `library/rust/str.interface.click`
 cover `len`, `is_empty`, `as_bytes`, `is_char_boundary` and shared string
 equality. These calls state UTF-8 validity for their string inputs.
-String literals provide their exact UTF-8 bytes. Splitting strings at
-checked boundaries and owned `String` remain open.
+String literals provide their exact UTF-8 bytes. Rust `split_at` and string range
+indexing check UTF-8 boundaries. Owned `String` remains open.
 
 ## Requirements
 

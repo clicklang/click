@@ -4441,6 +4441,7 @@ fn pure(value: &E) -> bool {
         | E::Repeat { .. }
         | E::ClosureInstance { .. }
         | E::SharedArrayHasNext { .. }
+        | E::RangeBound { .. }
         | E::RangeHasNext { .. }
         | E::SharedArrayOptionElement { .. }
         | E::SharedArrayOptionTag { .. }
@@ -4689,6 +4690,9 @@ fn expression_uses(
     match expression {
         E::Local { name } => *reads.entry(name.clone()).or_default() += 1,
         E::SharedArrayHasNext { iterator }
+        | E::RangeBound {
+            range: iterator, ..
+        }
         | E::RangeHasNext { iterator }
         | E::ChunkHasNext { iterator }
         | E::ChunkRemainder { iterator } => {
@@ -4808,6 +4812,7 @@ fn children(expression: &E) -> Vec<&E> {
         | E::Local { .. }
         | E::FunctionAddress { .. }
         | E::SharedArrayHasNext { .. }
+        | E::RangeBound { .. }
         | E::RangeHasNext { .. }
         | E::SharedArrayOptionElement { .. }
         | E::SharedArrayOptionTag { .. }
