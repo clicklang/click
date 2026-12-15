@@ -4,30 +4,30 @@
 
 use super::*;
 use crate::kernel::CompareRelation;
+use crate::kernel::MachineCastSpelling;
 use crate::kernel::StoredConditionTerm;
-use crate::kernel::binary_node;
-use crate::kernel::{MachineCastSpelling, OldMachineTerm};
-use crate::surface::tests::raw_machine_comparison;
+use crate::kernel::test_terms as t;
+use crate::surface::tests::raw_root_comparison;
 
 #[test]
 fn a_missing_premise_spelling_walks_recorded_history_only_once() {
     let predicates = PredicateEnvironment::new(&[]);
     let functions = ClickFunctionEnvironment::new(&[]);
     let theorems = TheoremEnvironment::new(&[]);
-    let visible = OldMachineTerm::var(Variable(8_179_800));
-    let state = ExecutionState::new().with_local("visible", crate::kernel::int32(visible.clone()));
+    let visible = t::int32_var(Variable(8_179_800));
+    let state = ExecutionState::new().with_local("visible", t::int32_value(visible.clone()));
     let equal_zero = |term| {
         Proposition::condition_is(
-            raw_machine_comparison(
+            raw_root_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
                 &term,
-                &OldMachineTerm::constant(0),
+                &t::int32_literal(0),
             ),
             true,
         )
     };
-    let missing = equal_zero(OldMachineTerm::var(Variable(8_179_801)));
+    let missing = equal_zero(t::int32_var(Variable(8_179_801)));
     let named = equal_zero(visible);
     let facts = [missing.clone(), named.clone()];
     let surfaces = SurfacePropositionMap::default();
@@ -393,9 +393,9 @@ fn loop_entry_solve_keeps_checked_unraisable_assumptions_and_scales() {
         right: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(0))),
     };
     let goal = Proposition::condition_is(
-        StoredConditionTerm::uint64_less_than(
-            OldMachineTerm::var(crate::kernel::Variable(1_000_000)),
-            OldMachineTerm::uint64_constant(22208),
+        t::root_condition::uint64_less_than(
+            t::uint64_var(crate::kernel::Variable(1_000_000)),
+            t::uint64_literal(22208),
         ),
         true,
     );
@@ -405,9 +405,9 @@ fn loop_entry_solve_keeps_checked_unraisable_assumptions_and_scales() {
         let mut facts = (0..size)
             .map(|index| {
                 Proposition::condition_is(
-                    StoredConditionTerm::uint64_less_than(
-                        OldMachineTerm::var(crate::kernel::Variable(1_000_000)),
-                        OldMachineTerm::uint64_constant(22209 + u64::from(index)),
+                    t::root_condition::uint64_less_than(
+                        t::uint64_var(crate::kernel::Variable(1_000_000)),
+                        t::uint64_literal(22209 + u64::from(index)),
                     ),
                     true,
                 )
@@ -1101,11 +1101,11 @@ fn state_premise_raising_does_no_per_state_work() {
     let parameter_binding = ParameterBinding::new(parameters.parameters(), &[]);
     let equals_zero = |variable| {
         Proposition::condition_is(
-            raw_machine_comparison(
+            raw_root_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                &OldMachineTerm::var(variable),
-                &OldMachineTerm::constant(0),
+                &t::int32_var(variable),
+                &t::int32_literal(0),
             ),
             true,
         )
@@ -1178,15 +1178,15 @@ fn wide_bound_direct_rewrite_ignores_connected_ambient_equalities() {
     let predicate_environment = PredicateEnvironment::new(&[]);
     let click_function_environment = ClickFunctionEnvironment::new(&[]);
     let theorem_environment = TheoremEnvironment::new(&[]);
-    let x = OldMachineTerm::var(Variable(9_920_000));
-    let y = OldMachineTerm::var(Variable(9_920_001));
-    let bound = OldMachineTerm::uint64_constant(22208);
+    let x = t::uint64_var(Variable(9_920_000));
+    let y = t::uint64_var(Variable(9_920_001));
+    let bound = t::uint64_literal(22208);
     let equality = Proposition::condition_is(
-        raw_machine_comparison(MachineIntegerType::Int64, CompareRelation::Equal, &x, &y),
+        raw_root_comparison(MachineIntegerType::Int64, CompareRelation::Equal, &x, &y),
         true,
     );
     let known = Proposition::condition_is(
-        raw_machine_comparison(
+        raw_root_comparison(
             MachineIntegerType::UInt64,
             CompareRelation::LessThan,
             &y,
@@ -1195,7 +1195,7 @@ fn wide_bound_direct_rewrite_ignores_connected_ambient_equalities() {
         true,
     );
     let goal = Proposition::condition_is(
-        raw_machine_comparison(
+        raw_root_comparison(
             MachineIntegerType::UInt64,
             CompareRelation::LessThan,
             &x,
@@ -1213,20 +1213,18 @@ fn wide_bound_direct_rewrite_ignores_connected_ambient_equalities() {
     let goal_surface = SyntaxProposition::Comparison {
         left: expression("x"),
         operator: ComparisonOperator::LessThan,
-        right: SyntaxTerm::ProgramExpression(ProgramExpression::value(ProgramValue::UInt64(
-            crate::kernel::RetainedUInt64::from_test_word(bound),
-        ))),
+        right: SyntaxTerm::ProgramExpression(ProgramExpression::value(t::uint64_value(bound))),
     };
     let mut costs = Vec::new();
     for ambient in [0, 16, 64, 256, 1024] {
         let mut facts = vec![equality.clone(), known.clone()];
         for i in 0..ambient {
             facts.push(Proposition::condition_is(
-                raw_machine_comparison(
+                raw_root_comparison(
                     MachineIntegerType::Int64,
                     CompareRelation::Equal,
                     &y,
-                    &OldMachineTerm::var(Variable(9_921_000 + i)),
+                    &t::uint64_var(Variable(9_921_000 + i)),
                 ),
                 true,
             ));
@@ -1242,14 +1240,8 @@ fn wide_bound_direct_rewrite_ignores_connected_ambient_equalities() {
             integer_values: PersistentBinderMap::default(),
             point: crate::kernel::ProgramPoint::starting_at(&SymbolicMemory::new()),
             values: ProgramValueBindings::from([
-                (
-                    "x".into(),
-                    ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(x.clone())),
-                ),
-                (
-                    "y".into(),
-                    ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(y.clone())),
-                ),
+                ("x".into(), t::uint64_value(x.clone())),
+                ("y".into(), t::uint64_value(y.clone())),
             ]),
             array_refs: BTreeMap::new(),
             requires: facts.clone(),
@@ -1293,22 +1285,22 @@ fn wide_bound_direct_rewrite_ignores_connected_ambient_equalities() {
 fn loop_entry_wide_span_guard_retains_its_own_source_and_scales() {
     let parsed = syntax::parse_function("void span(const uint8* buf, uint64 len) { }").unwrap();
     let pointer = Address::symbolic(Variable(812_000));
-    let original = OldMachineTerm::var(Variable(812_001));
-    let remaining =
-        OldMachineTerm::uint64_subtract(original.clone(), OldMachineTerm::uint64_constant(16));
+    let original = t::uint64_var(Variable(812_001));
+    let remaining = t::uint64_binary(
+        crate::kernel::MachineBinaryOp::Subtract,
+        original.clone(),
+        t::uint64_literal(16),
+    );
     // The source retains `16 + len`, including when len stores `original - 16`.
     // Algebraic cancellation is a comparison rule, not the source's term.
-    let span = OldMachineTerm::logical_machine_binary(
+    let span = t::machine_binary(
         crate::kernel::MachineIntegerType::UInt64,
         crate::kernel::MachineBinaryOp::Add,
-        OldMachineTerm::uint64_constant(16),
+        t::uint64_literal(16),
         remaining.clone(),
     );
     let goal = Proposition::condition_is(
-        StoredConditionTerm::uint64_less_equal(
-            span,
-            OldMachineTerm::uint64_constant(i64::MAX as u64),
-        ),
+        t::root_condition::uint64_less_equal(span, t::uint64_literal(i64::MAX as u64)),
         true,
     );
     let obligation = crate::kernel::ProofObligation::new(goal.clone());
@@ -1338,19 +1330,14 @@ fn loop_entry_wide_span_guard_retains_its_own_source_and_scales() {
             pointer.clone(),
             ProgramType::UInt8Pointer,
         )),
-        ProgramExpression::value(ProgramValue::UInt64(
-            crate::kernel::RetainedUInt64::from_test_word(original.clone()),
-        )),
+        ProgramExpression::value(t::uint64_value(original.clone())),
     ];
     let entry = ExecutionState::new()
         .with_local(
             "buf",
             ProgramValue::typed_pointer(pointer.clone(), ProgramType::UInt8Pointer),
         )
-        .with_local(
-            "len",
-            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(original)),
-        );
+        .with_local("len", t::uint64_value(original));
     let retained_states = RecordedStates::new();
     let surfaces = SurfacePropositionMap::default();
     let predicates = PredicateEnvironment::new(&[]);
@@ -1358,12 +1345,9 @@ fn loop_entry_wide_span_guard_retains_its_own_source_and_scales() {
     let theorems = TheoremEnvironment::new(&[]);
     let mut work = Vec::new();
     for size in [16, 64, 256, 1024] {
-        let mut state = entry.clone().with_local(
-            "len",
-            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
-                remaining.clone(),
-            )),
-        );
+        let mut state = entry
+            .clone()
+            .with_local("len", t::uint64_value(remaining.clone()));
         for index in 0..size {
             state = state.with_local(format!("unused_{index}"), int32(index));
         }
@@ -1401,13 +1385,16 @@ fn completed_goal_retention_validates_current_source_after_stale_recording() {
     let predicates = PredicateEnvironment::new(&[]);
     let functions = ClickFunctionEnvironment::new(&[]);
     let theorems = TheoremEnvironment::new(&[]);
-    let entry_len = OldMachineTerm::var(Variable(813_000));
-    let current_len =
-        OldMachineTerm::uint64_subtract(entry_len.clone(), OldMachineTerm::uint64_constant(16));
-    let limit = OldMachineTerm::uint64_constant(22208);
+    let entry_len = t::uint64_var(Variable(813_000));
+    let current_len = t::uint64_binary(
+        crate::kernel::MachineBinaryOp::Subtract,
+        entry_len.clone(),
+        t::uint64_literal(16),
+    );
+    let limit = t::uint64_literal(22208);
     let bound = |length| {
         Proposition::condition_is(
-            StoredConditionTerm::uint64_less_equal(length, limit.clone()),
+            t::root_condition::uint64_less_equal(length, limit.clone()),
             true,
         )
     };
@@ -1416,25 +1403,17 @@ fn completed_goal_retention_validates_current_source_after_stale_recording() {
     let surface = SyntaxProposition::Comparison {
         left: SyntaxTerm::ProgramExpression(ProgramExpression::Variable("len".into())),
         operator: ComparisonOperator::LessEqual,
-        right: SyntaxTerm::ProgramExpression(ProgramExpression::value(ProgramValue::UInt64(
-            crate::kernel::RetainedUInt64::from_test_word(limit),
-        ))),
+        right: SyntaxTerm::ProgramExpression(ProgramExpression::value(t::uint64_value(limit))),
     };
-    let entry = ExecutionState::new().with_local(
-        "len",
-        ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(entry_len)),
-    );
+    let entry = ExecutionState::new().with_local("len", t::uint64_value(entry_len));
     let retained_states = RecordedStates::new();
     let mut surfaces = SurfacePropositionMap::default();
     surfaces.record_lowering(&surface, &old_goal).unwrap();
     let mut work = Vec::new();
     for size in [0, 16, 64, 256, 1024] {
-        let mut state = entry.clone().with_local(
-            "len",
-            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
-                current_len.clone(),
-            )),
-        );
+        let mut state = entry
+            .clone()
+            .with_local("len", t::uint64_value(current_len.clone()));
         for index in 0..size {
             state = state.with_local(format!("unused_{index}"), int32(index));
         }
@@ -1640,17 +1619,17 @@ fn current_scalar_premise_spelling_ignores_unrelated_recorded_states() {
     let predicates = PredicateEnvironment::new(&[]);
     let functions = ClickFunctionEnvironment::new(&[]);
     let theorems = TheoremEnvironment::new(&[]);
-    let before = OldMachineTerm::var(Variable(8_179_500));
-    let now = OldMachineTerm::var(Variable(8_179_501));
-    let entry = ExecutionState::new().with_local("value", crate::kernel::int32(before.clone()));
-    let state = ExecutionState::new().with_local("value", crate::kernel::int32(now.clone()));
+    let before = t::int32_var(Variable(8_179_500));
+    let now = t::int32_var(Variable(8_179_501));
+    let entry = ExecutionState::new().with_local("value", t::int32_value(before.clone()));
+    let state = ExecutionState::new().with_local("value", t::int32_value(now.clone()));
     let equal_zero = |value| {
         Proposition::condition_is(
-            raw_machine_comparison(
+            raw_root_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
                 &value,
-                &OldMachineTerm::constant(0),
+                &t::int32_literal(0),
             ),
             true,
         )
@@ -1744,12 +1723,12 @@ fn mixed_entry_and_current_premise_spelling_ignores_unrelated_states() {
         );
     let state = entry
         .clone()
-        .with_memory(entry.memory().clone().store(
-            pointer,
-            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                OldMachineTerm::constant(5),
-            )),
-        ))
+        .with_memory(
+            entry
+                .memory()
+                .clone()
+                .store(pointer, t::uint32_value(t::uint32_literal(5))),
+        )
         .with_local(
             "now",
             crate::kernel::test_terms::uint32_value(crate::kernel::test_terms::uint32_var(
@@ -2112,22 +2091,17 @@ fn check_impossible_offset_rewrite_search(already_intrinsic: bool, native: bool)
     let mut costs = Vec::new();
     for size in [8usize, 16, 32, 64] {
         let words = (0..=size)
-            .map(|index| OldMachineTerm::var(Variable(8_987_000 + index as u64)))
+            .map(|index| t::uint32_var(Variable(8_987_000 + index as u64)))
             .collect::<Vec<_>>();
         let terms = words
             .iter()
-            .map(|word| {
-                IntegerTerm::Machine(crate::kernel::SharedMachineIntegerTerm::intern(
-                    crate::kernel::MachineIntegerType::UInt32,
-                    word.clone(),
-                ))
-            })
+            .map(|word| t::integer_observation(MachineIntegerType::UInt32, word.clone()).unwrap())
             .collect::<Vec<_>>();
         let mut surfaces = SurfacePropositionMap::default();
         let facts = (1..=size)
             .map(|index| {
                 let fact = Proposition::condition_is(
-                    raw_machine_comparison(
+                    raw_root_comparison(
                         MachineIntegerType::Int32,
                         CompareRelation::Equal,
                         &words[0],
@@ -2148,11 +2122,14 @@ fn check_impossible_offset_rewrite_search(already_intrinsic: bool, native: bool)
         );
         let goal = Proposition::condition_is(
             if native {
-                raw_machine_comparison(
+                raw_root_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::Equal,
                     &words[0],
-                    &binary_node!(Int32, Add, words[base].clone(), OldMachineTerm::constant(1),),
+                    &t::int32_add(
+                        words[base].with_machine_observation_type(MachineIntegerType::Int32),
+                        t::int32_literal(1),
+                    ),
                 )
             } else {
                 crate::kernel::IntegerComparisonOperator::Equal
@@ -2176,14 +2153,7 @@ fn check_impossible_offset_rewrite_search(already_intrinsic: bool, native: bool)
             values: words
                 .iter()
                 .enumerate()
-                .map(|(index, word)| {
-                    (
-                        format!("offset{index}"),
-                        ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                            word.clone(),
-                        )),
-                    )
-                })
+                .map(|(index, word)| (format!("offset{index}"), t::uint32_value(word.clone())))
                 .collect(),
             array_refs: BTreeMap::new(),
             requires: facts.clone(),
@@ -2368,13 +2338,13 @@ fn smart_goal_spelling_does_not_scan_ambient_facts_or_same_value_names() {
     let theorems = TheoremEnvironment::new(&[]);
     let retained_states = RecordedStates::new();
     let surfaces = SurfacePropositionMap::default();
-    let term = OldMachineTerm::var(Variable(8_199_901));
+    let term = t::int32_var(Variable(8_199_901));
     let goal = Proposition::condition_is(
-        raw_machine_comparison(
+        raw_root_comparison(
             MachineIntegerType::Int32,
             CompareRelation::GreaterEqual,
             &term,
-            &OldMachineTerm::constant(1),
+            &t::int32_literal(1),
         ),
         true,
     );
@@ -2383,10 +2353,7 @@ fn smart_goal_spelling_does_not_scan_ambient_facts_or_same_value_names() {
         let mut state = ExecutionState::new();
         for index in 0..size {
             state = state
-                .with_local(
-                    format!("alias_{index:04}"),
-                    crate::kernel::int32(term.clone()),
-                )
+                .with_local(format!("alias_{index:04}"), t::int32_value(term.clone()))
                 .with_local(format!("unrelated_{index:04}"), int32(index));
         }
         let facts = (0..size).map(indexed_fact).collect::<Vec<_>>();
@@ -2449,15 +2416,14 @@ fn fixed_state_goal_opening_ignores_load_equality_buckets() {
     let surfaces = SurfacePropositionMap::default();
     let memory = crate::kernel::intern_memory(crate::kernel::SymbolicMemory::new());
     let read = |index| {
-        OldMachineTerm::read_named(
+        t::int32_read(
             crate::kernel::ProgramPoint::at(&memory),
-            Box::new(crate::kernel::Address::symbolic(Variable(index))),
-            crate::kernel::LoadKind::Int32,
+            crate::kernel::Address::symbolic(Variable(index)),
         )
     };
     let equal = |left, right| {
         Proposition::condition_is(
-            raw_machine_comparison(
+            raw_root_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
                 &left,
@@ -2467,7 +2433,7 @@ fn fixed_state_goal_opening_ignores_load_equality_buckets() {
         )
     };
     let selected = read(8_185_000);
-    let goal = equal(selected.clone(), OldMachineTerm::constant(7));
+    let goal = equal(selected.clone(), t::int32_literal(7));
 
     for related in [false, true] {
         for exact in [false, true] {
@@ -2482,7 +2448,7 @@ fn fixed_state_goal_opening_ignores_load_equality_buckets() {
                     };
                     facts = facts.with_kernel_checked_fact(equal(
                         endpoint,
-                        OldMachineTerm::var(Variable(8_187_000 + index)),
+                        t::int32_var(Variable(8_187_000 + index)),
                     ));
                 }
                 if exact {
@@ -2522,17 +2488,17 @@ fn exact_goal_solve_stops_at_known_as_related_and_unrelated_facts_grow() {
     let predicates = PredicateEnvironment::new(&[]);
     let functions = ClickFunctionEnvironment::new(&[]);
     let theorems = TheoremEnvironment::new(&[]);
-    let variable = OldMachineTerm::var(Variable(8_180_000));
-    let state = ExecutionState::new().with_local("x", crate::kernel::int32(variable.clone()));
+    let variable = t::int32_var(Variable(8_180_000));
+    let state = ExecutionState::new().with_local("x", t::int32_value(variable.clone()));
     let retained_states = RecordedStates::new();
     let surfaces = SurfacePropositionMap::default();
-    let bound = |variable: OldMachineTerm, limit| {
+    let bound = |variable: KernelTerm, limit| {
         Proposition::condition_is(
-            raw_machine_comparison(
+            raw_root_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::LessThan,
                 &variable,
-                &OldMachineTerm::constant(limit),
+                &t::int32_literal(limit),
             ),
             true,
         )
@@ -2552,7 +2518,7 @@ fn exact_goal_solve_stops_at_known_as_related_and_unrelated_facts_grow() {
                         if related {
                             variable.clone()
                         } else {
-                            OldMachineTerm::var(Variable(9_000_000 + u64::from(index)))
+                            t::int32_var(Variable(9_000_000 + u64::from(index)))
                         },
                         100 + index,
                     )
@@ -2924,35 +2890,24 @@ fn retained_conditional_premise_spelling_does_not_search_state_history() {
     let predicates = PredicateEnvironment::new(&[]);
     let functions = ClickFunctionEnvironment::new(&[]);
     let theorems = TheoremEnvironment::new(&[]);
-    let a = OldMachineTerm::var(Variable(8_179_900));
-    let b = OldMachineTerm::var(Variable(8_179_901));
-    let result = OldMachineTerm::var(Variable(8_179_902));
-    let conditional = OldMachineTerm::If {
-        condition: StoredConditionTerm::unsigned_less_equal(a.clone(), b.clone()),
-        then_term: Box::new(a.clone()),
-        else_term: Box::new(b.clone()),
-    };
+    let [a, b, result] = [8_179_900, 8_179_901, 8_179_902].map(|id| t::uint32_var(Variable(id)));
+    let conditional = t::machine_if(
+        &t::root_condition::unsigned_less_equal(a.clone(), b.clone()),
+        a.clone(),
+        b.clone(),
+    );
     let observe = |word| {
-        crate::kernel::SharedIntegerTerm::from(crate::kernel::IntegerTerm::Machine(
-            crate::kernel::SharedMachineIntegerTerm::intern(MachineIntegerType::UInt32, word),
-        ))
+        crate::kernel::SharedIntegerTerm::from(
+            t::integer_observation(MachineIntegerType::UInt32, word).unwrap(),
+        )
     };
     let condition = crate::kernel::IntegerComparisonOperator::Equal
         .written(observe(result.clone()), observe(conditional));
     let fact = Proposition::condition_is(condition.clone(), true);
     let state = ExecutionState::new()
-        .with_local(
-            "a",
-            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(a)),
-        )
-        .with_local(
-            "b",
-            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(b)),
-        )
-        .with_local(
-            "chosen",
-            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(result)),
-        );
+        .with_local("a", t::uint32_value(a))
+        .with_local("b", t::uint32_value(b))
+        .with_local("chosen", t::uint32_value(result));
     let entry = state.clone();
     let surfaces = SurfacePropositionMap::default();
     let facts = [fact.clone()];

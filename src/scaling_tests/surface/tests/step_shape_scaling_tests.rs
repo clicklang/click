@@ -120,18 +120,12 @@ fn branch_interface_reuses_saved_states_beside_growing_locals_and_marks() {
                 .call_results_at(&shared_point.clone().into())
                 .unwrap()
                 .get(&1)
-                .unwrap()
-                .old_form(),
-            &int32_literal_value(42)
+                .unwrap(),
+            &RetainedProgramValue::from(int32_literal_value(42))
         );
         assert_eq!(
-            records
-                .call_results_at(&mark)
-                .unwrap()
-                .get(&1)
-                .unwrap()
-                .old_form(),
-            &int32_literal_value(42)
+            records.call_results_at(&mark).unwrap().get(&1).unwrap(),
+            &RetainedProgramValue::from(int32_literal_value(42))
         );
     }
 }
