@@ -130,6 +130,55 @@ theorem interior(data: uint8[], a: uint64, b: uint64, i: uint64) {
     }
 }
 
+theorem ascii_boundaries(data: uint8[], len: uint64, i: uint64) {
+    requires utf8::valid(data, len);
+    requires i < len;
+    requires data[i] < 128u8;
+    ensures utf8::boundary(data, len, i) by {
+        reveal(utf8::boundary(data, len, i));
+        reveal(utf8::continuation(data[i]));
+        if utf8::continuation(data[i]) { have 128u8 <= data[i]; close(); } else { close(); }
+    }
+    ensures utf8::boundary(data, len, i + 1u64) by {
+        reveal(utf8::boundary(data, len, i + 1u64));
+        have ((i + 1u64) as uint64) <= len;
+        if ((i + 1u64) as uint64) < len and utf8::continuation(data[i + 1u64]) {
+            reveal(utf8::valid(data, len));
+            reveal(utf8::continuation(data[i + 1u64]));
+            apply(utf8::cover(data, 0u64, len, i + 1u64));
+            let (a, b) = obtain(exists (a: uint64, b: uint64) {
+                0u64 <= a and a <= ((i + 1u64) as uint64) and
+                ((i + 1u64) as uint64) < b and b <= len and utf8::multibyte(data, a, b)
+            });
+            reveal(utf8::multibyte(data, a, b));
+            have 194u8 <= data[a];
+            have data[i + 1u64] <= 191u8;
+            have a != ((i + 1u64) as uint64) by {
+                if a == ((i + 1u64) as uint64) {
+                    have data[a] <= 191u8 by { rewrite(a, ((i + 1u64) as uint64)); close(); }
+                    close();
+                } else { close(); }
+            }
+            have a != i by {
+                if a == i {
+                    have data[a] < 128u8 by { rewrite(a, i); close(); }
+                    close();
+                } else { close(); }
+            }
+            have a < i;
+            apply(utf8::interior(data, a, b, i));
+            reveal(utf8::continuation(data[i]));
+            close();
+        } else {
+            if ((i + 1u64) as uint64) == len { close(); } else {
+                have ((i + 1u64) as uint64) < len;
+                have not utf8::continuation(data[i + 1u64]);
+                close();
+            }
+        }
+    }
+}
+
 theorem slice(data: uint8[], len: uint64, lo: uint64, hi: uint64) {
     requires utf8::valid(data, len);
     requires lo <= hi;

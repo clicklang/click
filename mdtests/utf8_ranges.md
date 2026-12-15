@@ -13,6 +13,16 @@ theorem ascii_input(data: uint8[], len: uint64) {
     ensures utf8::valid(data, 0u64) by { apply(utf8::empty(data)); }
 }
 
+theorem delimiter(data: uint8[], len: uint64, i: uint64) {
+    requires utf8::valid(data, len);
+    requires i < len;
+    requires data[i] == 58u8;
+    ensures utf8::boundary(data, len, i) and utf8::boundary(data, len, i + 1u64) by {
+        apply(utf8::ascii_boundaries(data, len, i));
+        close();
+    }
+}
+
 theorem split_join(data: uint8[], len: uint64, cut: uint64) {
     requires utf8::valid(data, len);
     requires utf8::boundary(data, len, cut);

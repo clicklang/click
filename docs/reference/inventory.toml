@@ -2368,6 +2368,10 @@ id = "library.theorem.utf8::interior"
 path = "reference/library/index.md#utf8interior"
 
 [[item]]
+id = "library.theorem.utf8::ascii_boundaries"
+path = "reference/library/index.md#utf8ascii_boundaries"
+
+[[item]]
 id = "library.theorem.utf8::slice"
 path = "reference/library/index.md#utf8slice"
 
