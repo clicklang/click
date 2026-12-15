@@ -60,20 +60,6 @@ pub(super) fn literal_bits(view: V<'_>) -> Option<(MachineIntegerType, u128)> {
     }
 }
 
-pub(super) fn literal(view: V<'_>) -> Option<OldMachineTerm> {
-    match view {
-        V::Shared(root)
-            if !matches!(
-                root.node(),
-                N::MachineLiteral(_) | N::MachineObservationInput { .. } | N::WrittenMachine(_)
-            ) =>
-        {
-            None
-        }
-        view => view.literal(),
-    }
-}
-
 pub(super) fn raise(
     value: V<'_>,
     parameters: ParameterBinding<'_>,
@@ -113,7 +99,7 @@ pub(super) fn raise_unsigned_wide_read(
 /// literal arguments selected the byte. No other memory read is needed.
 pub(super) fn byte_index_is_load_free(index: V<'_>) -> bool {
     let direct_call = matches!(index, V::Shared(root) if matches!(root.node(), N::Call { arguments, .. }
-        if arguments.iter().all(|argument| literal(V::Shared(argument)).is_some())));
+        if arguments.iter().all(|argument| literal_bits(V::Shared(argument)).is_some())));
     direct_call || load_free(index)
 }
 
@@ -121,36 +107,48 @@ pub(super) fn byte_index_is_load_free(index: V<'_>) -> bool {
 /// refusals and the fact that it does not inspect conditional guards or load
 /// registries. The shared memo belongs to this selected input only.
 pub(super) fn load_free(root: V<'_>) -> bool {
-    let mut pending = vec![root];
+    // A machine call under a written argument was itself a written call.
+    // Its standalone typed spelling follows the opaque-call policy instead.
+    let mut pending = vec![(root, false)];
     let mut seen = HashSet::new();
-    while let Some(view) = pending.pop() {
+    while let Some((view, written_argument)) = pending.pop() {
         if let V::Shared(root) = view {
             crate::instrumentation::record_deterministic_work(1);
-            if !seen.insert(root.id()) {
+            if !seen.insert((root.id(), written_argument)) {
                 continue;
             }
         }
         if !consume_surface_synthesis_work("local-index") {
             return false;
         }
+        if (written_argument
+            || matches!(view, V::Old(_))
+            || matches!(view, V::Shared(root) if root.node().written_word_slots().is_some()))
+            && let Some((_, arguments)) = view.word_call()
+        {
+            pending.extend(arguments.iter().map(|arg| (arg, true)));
+            continue;
+        }
+        let child = |operand| (operand, written_argument);
         if let V::Shared(root) = view
             && let Some(word) = root.retained_machine_input()
         {
-            pending.push(V::Old(word));
+            pending.push(child(V::Old(word)));
         } else if let Some((_, arms)) = view.conditional_view() {
-            pending.extend(arms);
+            pending.extend(arms.map(child));
         } else if let Some((_, _, _, operand)) = view.cast() {
-            pending.push(operand);
+            pending.push(child(operand));
         } else if let Some((_, _, operands)) = view.binary() {
-            pending.extend(operands);
+            pending.extend(operands.map(child));
         } else if let Some((_, _, operand)) = view.unary() {
-            pending.push(operand);
+            pending.push(child(operand));
         } else if let Some((_, _, operands)) = view.fold() {
-            pending.extend(operands);
+            pending.extend(operands.map(child));
         } else {
             let address = match view {
                 V::Shared(root) => match root.node() {
                     N::MachineLiteral(_) | N::Variable(_) => continue,
+                    N::ThreadHandle(_) if written_argument => continue,
                     N::IntegerAddress { address, .. } => {
                         let Ok(address) = address.written() else {
                             return false;
@@ -163,11 +161,7 @@ pub(super) fn load_free(root: V<'_>) -> bool {
                     word if V::from(word).written_leaf().is_some() => continue,
                     OldMachineTerm::IntegerAddress(pointer, _) => pointer,
                     OldMachineTerm::FloatArithmetic(operation) => {
-                        pending.extend(operation.written_operands().map(V::Old));
-                        continue;
-                    }
-                    OldMachineTerm::PureFunctionApplication { arguments, .. } => {
-                        pending.extend(arguments.iter().map(V::Old));
+                        pending.extend(operation.written_operands().map(V::Old).map(child));
                         continue;
                     }
                     _ => return false,
@@ -178,7 +172,7 @@ pub(super) fn load_free(root: V<'_>) -> bool {
                     .offset
                     .scaled_operands()
                     .into_iter()
-                    .map(|index| index.operand_view()),
+                    .map(|index| (index.operand_view(), false)),
             );
         }
     }
@@ -193,71 +187,89 @@ mod tests {
     fn load_free_reader_keeps_existing_opaque_and_guard_policy() {
         let _session = VerificationSession::enter();
         let _scope = SurfaceSynthesisScope::enter();
-        let load = OldMachineTerm::read_named(
-            crate::kernel::ProgramPoint::at(&(crate::kernel::intern_memory(SymbolicMemory::new()))),
-            Box::new(Address::symbolic(Variable(1014000))),
-            crate::kernel::LoadKind::Int32,
+        use crate::kernel::{StoredConditionTerm, test_terms as t};
+        let load = t::int32_read(
+            crate::kernel::ProgramPoint::at(&crate::kernel::intern_memory(SymbolicMemory::new())),
+            Address::symbolic(Variable(1014000)),
         );
-        let variable = OldMachineTerm::var(Variable(1014001));
-        let cases = vec![
+        let variable = t::int32_variable(1014001);
+        let guard = t::root_condition::written_comparison(
+            MachineIntegerType::Int32,
+            CompareRelation::Equal,
+            [&load, &t::int32_literal(0)],
+        );
+        let call =
+            |value| t::written_word_call(MachineIntegerType::Int32, "opaque-machine", [value]);
+        let nested = t::word_call(MachineIntegerType::Int32, "nested", vec![variable.clone()]);
+        let cases = [
+            (nested.clone(), false),
+            (call(nested), true),
             (variable.clone(), true),
             (load.clone(), false),
             (
-                OldMachineTerm::If {
-                    condition: crate::kernel::StoredConditionTerm::written_machine_comparison(
-                        MachineIntegerType::Int32,
-                        CompareRelation::Equal,
-                        [V::Old(&load), V::Old(&OldMachineTerm::constant(0))],
-                    ),
-                    then_term: Box::new(variable.clone()),
-                    else_term: Box::new(OldMachineTerm::constant(1)),
-                },
+                t::int32_if(&guard, variable.clone(), t::int32_literal(1)),
                 true,
             ),
             (
-                OldMachineTerm::If {
-                    condition: crate::kernel::StoredConditionTerm::variable(Variable(1014002)),
-                    then_term: Box::new(variable.clone()),
-                    else_term: Box::new(load.clone()),
-                },
+                t::int32_if(
+                    &StoredConditionTerm::variable(Variable(1014002)),
+                    variable.clone(),
+                    load.clone(),
+                ),
                 false,
             ),
             (
-                OldMachineTerm::RangeFold {
-                    start: Box::new(OldMachineTerm::constant(0)),
-                    end: Box::new(OldMachineTerm::constant(2)),
-                    initial: Box::new(variable.clone()),
-                    accumulator: Variable(1014003),
-                    item: Variable(1014004),
-                    body: Box::new(load),
-                },
+                t::int32_fold_node(
+                    t::int32_literal(0),
+                    t::int32_literal(2),
+                    variable.clone(),
+                    Variable(1014003),
+                    Variable(1014004),
+                    load.clone(),
+                ),
                 false,
             ),
+            (call(variable), true),
+            (call(load), false),
             (
-                OldMachineTerm::PureFunctionApplication {
-                    name: "opaque-machine".into(),
-                    arguments: vec![variable.clone()],
-                },
-                true,
-            ),
-            (
-                OldMachineTerm::ClickFunctionApplication {
-                    name: "opaque-click".into(),
-                    arguments: vec![],
-                    declared: crate::kernel::DeclaredResultType::int32(),
-                },
+                t::click_call(
+                    "opaque-click",
+                    vec![],
+                    crate::kernel::DeclaredResultType::int32(),
+                ),
                 false,
             ),
         ];
-        for (native, expected) in cases {
-            let shared =
-                KernelTerm::retained_machine_operand(MachineIntegerType::Int32, V::Old(&native));
+        for (root, expected) in cases {
             let exports = KernelTermExport::machine_export_count();
-            assert_eq!(load_free(V::Old(&native)), expected, "{native:?}");
-            assert_eq!(load_free(V::Shared(&shared)), expected, "{native:?}");
+            assert_eq!(load_free(V::Shared(&root)), expected, "{root:?}");
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            assert!(!root.node().written_call_has_native_output());
+        }
+    }
+
+    #[test]
+    fn byte_indices_allow_declared_calls_only_with_literal_arguments() {
+        use crate::kernel::test_terms as t;
+        let _session = VerificationSession::enter();
+        let _scope = SurfaceSynthesisScope::enter();
+        let ty = KernelType::Program(ProgramType::Int32);
+        for (last, expected) in [
+            (t::int32_literal(0), true),
+            (t::int32_variable(1014012), false),
+        ] {
+            let call = KernelTerm::fixture_call(
+                ty.clone(),
+                "byte_index".into(),
+                vec![t::int32_literal(1), last],
+            );
+            let exports = KernelTermExport::machine_export_count();
+            assert!(!load_free(V::Shared(&call)));
+            assert_eq!(byte_index_is_load_free(V::Shared(&call)), expected);
             assert_eq!(KernelTermExport::machine_export_count(), exports);
         }
     }
+
     #[test]
     fn numeric_address_indices_check_the_selected_operands_without_materializing_the_word() {
         use crate::kernel::{AddressObjectClass, LoadKind, ProgramPoint};
