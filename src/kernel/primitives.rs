@@ -10601,43 +10601,18 @@ impl AllocationSize {
     pub(crate) fn contains_at_least(&self, bytes: u32) -> StoredConditionTerm {
         let (format, minimum) = match self.kind {
             AllocationSizeKind::Int32 => {
-                (MachineIntegerType::UInt32, OldMachineTerm::constant(bytes))
+                (MachineIntegerType::UInt32, KernelTerm::int32_literal(bytes))
             }
             AllocationSizeKind::UInt64 => (
                 MachineIntegerType::UInt64,
-                OldMachineTerm::uint64_constant(u64::from(bytes)),
+                KernelTerm::machine_word(MachineIntegerType::UInt64, u128::from(bytes)),
             ),
         };
         StoredConditionTerm::machine_compare_views(
             format,
             CompareRelation::LessEqual,
-            [MachineOperandView::Old(&minimum), self.byte_operand()],
+            [MachineOperandView::Shared(&minimum), self.byte_operand()],
         )
-    }
-
-    /// The range `base[0..count]` of `element_width`-byte elements in this
-    /// size's index kind; `count` is in the size's format.
-    #[cfg(test)]
-    pub(crate) fn range(
-        &self,
-        base: Address,
-        count: OldMachineTerm,
-        element_width: u32,
-    ) -> MemoryRange {
-        match self.kind {
-            AllocationSizeKind::Int32 => MemoryRange::new_with_element_width(
-                base,
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
-                crate::kernel::MachineOperandView::Old(&count),
-                element_width,
-            ),
-            AllocationSizeKind::UInt64 => MemoryRange::new_wide(
-                base,
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
-                crate::kernel::MachineOperandView::Old(&count),
-                element_width,
-            ),
-        }
     }
 
     /// Retain the written count when this size spells a whole number of elements.

@@ -4002,13 +4002,11 @@ fn execute_verified_function_applications_with_suspension(
                     Resource::MutexLive(identity) => &identity.mutex,
                     _ => unreachable!("checked use call source"),
                 };
-                MemoryRange::new_with_element_width(
+                MemoryRange::object(
                     mutex.clone(),
-                    crate::kernel::MachineOperandView::Old(&0u32.into()),
-                    crate::kernel::MachineOperandView::Old(
-                        &crate::languages::c::thread_runtime::MUTEX_STORAGE_BYTES.into(),
+                    crate::kernel::LayoutSize::Bytes(
+                        crate::languages::c::thread_runtime::MUTEX_STORAGE_BYTES,
                     ),
-                    1,
                 )
             })
             .collect::<std::collections::BTreeSet<_>>()
@@ -4018,13 +4016,11 @@ fn execute_verified_function_applications_with_suspension(
             let Resource::MutexUse(usage) = helper.required.resource() else {
                 unreachable!()
             };
-            let range = MemoryRange::new_with_element_width(
+            let range = MemoryRange::object(
                 usage.mutex.clone(),
-                crate::kernel::MachineOperandView::Old(&0u32.into()),
-                crate::kernel::MachineOperandView::Old(
-                    &crate::languages::c::thread_runtime::MUTEX_STORAGE_BYTES.into(),
+                crate::kernel::LayoutSize::Bytes(
+                    crate::languages::c::thread_runtime::MUTEX_STORAGE_BYTES,
                 ),
-                1,
             );
             if !mutex_storage_effects.contains(&range) {
                 mutex_storage_effects.push(range);
@@ -9852,32 +9848,26 @@ impl<'a> OwnedFootprintDerivation<'a> {
             Resource::Token { .. } => {}
             Resource::MutexUse(identity) if !self.mutex_guard_only => {
                 if let Some(bytes) = self.mutex_storage_bytes {
-                    self.ranges.push(MemoryRange::new_with_element_width(
+                    self.ranges.push(MemoryRange::object(
                         identity.mutex.clone(),
-                        crate::kernel::MachineOperandView::Old(&0u32.into()),
-                        crate::kernel::MachineOperandView::Old(&bytes.into()),
-                        1,
+                        crate::kernel::LayoutSize::Bytes(bytes),
                     ));
                 }
             }
             Resource::ConditionalMutexGuard(_) => {}
             Resource::MutexGuard(identity) => {
                 if let Some(bytes) = self.mutex_storage_bytes {
-                    self.ranges.push(MemoryRange::new_with_element_width(
+                    self.ranges.push(MemoryRange::object(
                         identity.mutex.clone(),
-                        crate::kernel::MachineOperandView::Old(&0u32.into()),
-                        crate::kernel::MachineOperandView::Old(&bytes.into()),
-                        1,
+                        crate::kernel::LayoutSize::Bytes(bytes),
                     ));
                 }
             }
             Resource::MutexLive(identity) if !self.mutex_guard_only => {
                 if let Some(bytes) = self.mutex_storage_bytes {
-                    self.ranges.push(MemoryRange::new_with_element_width(
+                    self.ranges.push(MemoryRange::object(
                         identity.mutex.clone(),
-                        crate::kernel::MachineOperandView::Old(&0u32.into()),
-                        crate::kernel::MachineOperandView::Old(&bytes.into()),
-                        1,
+                        crate::kernel::LayoutSize::Bytes(bytes),
                     ));
                 }
             }

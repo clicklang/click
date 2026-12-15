@@ -4297,11 +4297,12 @@ fn read_retained_lvalue_paths_without_ranges(
                     return Ok(vec![ExecutionValuePath {
                         outcome: ExpressionOutcome::RuntimeError(RuntimeError::MissingResource {
                             resource: Box::new(ResourceFact::view_memory(
-                                MemoryRange::new_with_element_width(
+                                MemoryRange::from_bound_operands(
                                     pointer.clone(),
-                                    crate::kernel::MachineOperandView::Old(&0u32.into()),
-                                    crate::kernel::MachineOperandView::Old(&1u32.into()),
+                                    0u32.into(),
+                                    1u32.into(),
                                     lvalue.value_type.byte_width(),
+                                    crate::kernel::RangeIndexKind::Int32,
                                 ),
                             )),
                         }),
@@ -4497,11 +4498,11 @@ fn read_retained_lvalue_paths_without_ranges(
                             resource: Box::new(ResourceFact::view_memory(
                                 MemoryRange::new_with_element_width(
                                     pointer.clone(),
-                                    crate::kernel::MachineOperandView::Old(
-                                        &OldMachineTerm::constant(0),
+                                    crate::kernel::MachineOperandView::Shared(
+                                        &crate::kernel::KernelTerm::int32_literal(0),
                                     ),
-                                    crate::kernel::MachineOperandView::Old(
-                                        &OldMachineTerm::constant(1),
+                                    crate::kernel::MachineOperandView::Shared(
+                                        &crate::kernel::KernelTerm::int32_literal(1),
                                     ), // The element the permission check
                                     // counts: a loaded pointer is one
                                     // four-byte logical field.

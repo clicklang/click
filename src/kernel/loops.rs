@@ -98,11 +98,12 @@ pub(super) fn assign_call_result(
         value.retain_checked_pointer(converted).into()
     };
     if let Some(pointer) = state.locals.slot(target) {
-        let range = MemoryRange::new_with_element_width(
+        let range = MemoryRange::from_bound_operands(
             pointer.clone(),
-            crate::kernel::MachineOperandView::Old(&0u32.into()),
-            crate::kernel::MachineOperandView::Old(&1u32.into()),
+            0u32.into(),
+            1u32.into(),
             value.byte_width(),
+            crate::kernel::RangeIndexKind::Int32,
         );
         if let Some(error) = super::mutexes::storage_write_refusal(state, &range, assumptions) {
             return Err(error);
@@ -3218,11 +3219,9 @@ fn abstract_loop_exit_memory(
             if byte_width == 0 {
                 continue;
             }
-            let range = MemoryRange::new_with_element_width(
+            let range = MemoryRange::object(
                 pointer.clone(),
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(byte_width)),
-                1,
+                crate::kernel::LayoutSize::Bytes(byte_width),
             );
             join_requirements.extend(loop_borrow_separation(
                 ledger,
@@ -8728,11 +8727,9 @@ fn loop_written_automatic_objects(
                 } => (slot, length.saturating_mul(element_type.byte_width())),
                 _ => return None,
             };
-            Some(MemoryRange::new_with_element_width(
+            Some(MemoryRange::object(
                 slot.clone(),
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(bytes)),
-                1,
+                crate::kernel::LayoutSize::Bytes(bytes),
             ))
         })
         .collect()

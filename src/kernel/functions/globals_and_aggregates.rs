@@ -130,13 +130,9 @@ fn initialize_program_function_globals_with(
         ))
         .retain_pointer_result();
         Arc::make_mut(&mut state.literal_values).insert(literal.identity().clone(), value.into());
-        let literal_resource = ResourceFact::own_memory(MemoryRange::new_with_element_width(
+        let literal_resource = ResourceFact::own_memory(MemoryRange::object(
             slot,
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(
-                literal.bytes().len() as u32,
-            )),
-            1,
+            crate::kernel::LayoutSize::Bytes(literal.bytes().len() as u32),
         ));
         if !function.is_program_entry()
             && !state

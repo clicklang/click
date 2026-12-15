@@ -5094,12 +5094,7 @@ impl PureFactContext {
             return true;
         }
         if element_width == 1 && byte_width > 1 {
-            let bytes = MemoryRange::new_with_element_width(
-                resolved,
-                crate::kernel::MachineOperandView::Old(&0u32.into()),
-                crate::kernel::MachineOperandView::Old(&byte_width.into()),
-                1,
-            );
+            let bytes = MemoryRange::object(resolved, crate::kernel::LayoutSize::Bytes(byte_width));
             return crate::kernel::primitives::wide_memory_range_covers(range, &bytes, self);
         }
         if byte_width != element_width {
@@ -5232,11 +5227,9 @@ impl PureFactContext {
                     // inside it, by the layout's rule.
                     if crate::kernel::primitives::symbolic_object_covers_field(
                         &range,
-                        &MemoryRange::new_with_element_width(
+                        &MemoryRange::object(
                             position.clone(),
-                            crate::kernel::MachineOperandView::Old(&0u32.into()),
-                            crate::kernel::MachineOperandView::Old(&bytes.into()),
-                            1,
+                            crate::kernel::LayoutSize::Bytes(bytes),
                         ),
                     ) {
                         return true;
@@ -5327,11 +5320,9 @@ impl PureFactContext {
                 element_width,
                 RangeIndexKind::Int32,
             );
-            let required = MemoryRange::new_with_element_width(
+            let required = MemoryRange::object(
                 pointer.clone(),
-                crate::kernel::MachineOperandView::Old(&0u32.into()),
-                crate::kernel::MachineOperandView::Old(&byte_width.into()),
-                1,
+                crate::kernel::LayoutSize::Bytes(byte_width),
             );
             if crate::kernel::primitives::memory_range_covers_interior_element(
                 &available, &required, self,

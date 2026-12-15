@@ -256,14 +256,10 @@ fn initialize(
         .without_owned_storage_access(flag, FLAG_BYTES, assumptions)
         .ok_or_else(|| {
             StatementOutcome::RuntimeError(RuntimeError::MissingResource {
-                resource: Box::new(ResourceFact::own_memory(
-                    MemoryRange::new_with_element_width(
-                        flag.clone(),
-                        crate::kernel::MachineOperandView::Old(&0u32.into()),
-                        crate::kernel::MachineOperandView::Old(&FLAG_BYTES.into()),
-                        1,
-                    ),
-                )),
+                resource: Box::new(ResourceFact::own_memory(MemoryRange::object(
+                    flag.clone(),
+                    crate::kernel::LayoutSize::Bytes(FLAG_BYTES),
+                ))),
             })
         })?;
     let rights = [PublicationSide::Publisher, PublicationSide::Subscriber].map(|side| {

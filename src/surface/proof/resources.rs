@@ -291,8 +291,12 @@ fn dynamic_body_fact_dependency(
             .unwrap_or_else(|| {
                 MemoryRange::new_with_element_width(
                     pointer,
-                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
-                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(1)),
+                    crate::kernel::MachineOperandView::Shared(
+                        &crate::kernel::KernelTerm::int32_literal(0),
+                    ),
+                    crate::kernel::MachineOperandView::Shared(
+                        &crate::kernel::KernelTerm::int32_literal(1),
+                    ),
                     width,
                 )
             });

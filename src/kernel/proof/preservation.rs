@@ -48,11 +48,12 @@ pub(crate) fn observation_resource(
         };
         (address, kind.bytes())
     };
-    Some(Resource::Memory(MemoryRange::new_with_element_width(
+    Some(Resource::Memory(MemoryRange::from_bound_operands(
         address,
-        crate::kernel::MachineOperandView::Old(&0u32.into()),
-        crate::kernel::MachineOperandView::Old(&1u32.into()),
+        0u32.into(),
+        1u32.into(),
         width,
+        crate::kernel::RangeIndexKind::Int32,
     )))
 }
 /// Index the actual access and the pointer recovered from its defining
@@ -288,11 +289,12 @@ fn contains_observation(
     available: &impl Fn(&Proposition) -> bool,
 ) -> bool {
     crate::instrumentation::record_deterministic_work(1);
-    let cell = MemoryRange::new_with_element_width(
+    let cell = MemoryRange::from_bound_operands(
         address.clone(),
-        crate::kernel::MachineOperandView::Old(&0u32.into()),
-        crate::kernel::MachineOperandView::Old(&1u32.into()),
+        0u32.into(),
+        1u32.into(),
         bytes,
+        crate::kernel::RangeIndexKind::Int32,
     );
     let containment = Proposition::ResourceContains {
         parent: Box::new(Resource::Memory(range.clone())),

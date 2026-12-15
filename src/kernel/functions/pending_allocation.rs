@@ -68,12 +68,12 @@ pub(super) fn prepare(
     let Some((pointer, bytes)) = allocation.allocation_size() else {
         return Ok(None);
     };
-    let one = OldMachineTerm::constant(1);
+    let one = crate::kernel::KernelTerm::int32_literal(1);
     let positive = match bytes.kind() {
         AllocationSizeKind::Int32 => StoredConditionTerm::machine_compare_views(
             MachineIntegerType::Int32,
             CompareRelation::LessEqual,
-            [MachineOperandView::Old(&one), bytes.byte_operand()],
+            [MachineOperandView::Shared(&one), bytes.byte_operand()],
         ),
         AllocationSizeKind::UInt64 => bytes.contains_at_least(1),
     };
@@ -102,10 +102,14 @@ pub(super) fn prepare(
     {
         MemoryRange::new_wide(
             base,
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(u64::from(
-                count,
-            ))),
+            crate::kernel::MachineOperandView::Shared(&crate::kernel::KernelTerm::machine_word(
+                crate::kernel::MachineIntegerType::UInt64,
+                0,
+            )),
+            crate::kernel::MachineOperandView::Shared(&crate::kernel::KernelTerm::machine_word(
+                crate::kernel::MachineIntegerType::UInt64,
+                u128::from(count),
+            )),
             width,
         )
     } else {

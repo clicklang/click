@@ -111,11 +111,12 @@ pub(super) fn execute(
                 ));
                 continue;
             }
-            let required = ResourceFact::own_memory(MemoryRange::new_with_element_width(
+            let required = ResourceFact::own_memory(MemoryRange::from_bound_operands(
                 target.clone(),
-                crate::kernel::MachineOperandView::Old(&0u32.into()),
-                crate::kernel::MachineOperandView::Old(&count.into()),
+                0u32.into(),
+                count.into(),
                 element_type.byte_width(),
+                crate::kernel::RangeIndexKind::Int32,
             ));
             if bytes != 0
                 && !state.resources().owns_designated_storage_access(
@@ -145,8 +146,12 @@ pub(super) fn execute(
             } else {
                 let destination = MemoryRange::from_pointer_value(
                     target_pointer,
-                    crate::kernel::MachineOperandView::Old(&0u32.into()),
-                    crate::kernel::MachineOperandView::Old(&count.into()),
+                    crate::kernel::MachineOperandView::Shared(
+                        &crate::kernel::KernelTerm::int32_literal(0),
+                    ),
+                    crate::kernel::MachineOperandView::Shared(
+                        &crate::kernel::KernelTerm::int32_literal(count),
+                    ),
                     element_type.byte_width(),
                 );
                 memory_region_write_obligation_outcome(
@@ -194,11 +199,12 @@ pub(super) fn execute(
                         &selected,
                     )
                 }) {
-                    let resource = ResourceFact::view_memory(MemoryRange::new_with_element_width(
+                    let resource = ResourceFact::view_memory(MemoryRange::from_bound_operands(
                         source.address().clone(),
-                        crate::kernel::MachineOperandView::Old(&0u32.into()),
-                        crate::kernel::MachineOperandView::Old(&count.into()),
+                        0u32.into(),
+                        count.into(),
                         element_type.byte_width(),
+                        crate::kernel::RangeIndexKind::Int32,
                     ));
                     paths.push(path(
                         StatementOutcome::RuntimeError(RuntimeError::MissingResource {
