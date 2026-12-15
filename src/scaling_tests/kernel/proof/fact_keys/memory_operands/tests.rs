@@ -37,6 +37,29 @@ fn state_operand_keys_share_prefixes_in_linear_work() {
 }
 
 #[test]
+fn opaque_state_keys_share_repeated_scalar_arguments() {
+    let samples = [8, 32, 128].map(|depth| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let mut root = int32_var(Variable(998_658));
+        let exports = KernelTermExport::machine_export_count();
+        for _ in 0..depth {
+            root = KernelTerm::machine_word_call(
+                format,
+                "state_pair".into(),
+                vec![root.clone(), root],
+            );
+        }
+        let (key, work) =
+            crate::instrumentation::measure_deterministic_work(|| operand(V::Shared(&root)));
+        assert!(!key.requires_checked_match());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        work
+    });
+    assert!(samples.windows(2).all(|p| p[1] <= p[0] * 5), "{samples:?}");
+}
+
+#[test]
 fn conditional_state_keys_reuse_growing_shared_arms() {
     let samples = [16usize, 64, 256].map(|size| {
         let _session = crate::kernel::VerificationSession::enter();
