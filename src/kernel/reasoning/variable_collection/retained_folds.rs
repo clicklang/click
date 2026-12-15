@@ -1463,9 +1463,7 @@ mod tests {
                 )
                 .with_bounds(Some(SubobjectBounds::new(
                     Address::symbolic(Variable(970_011)),
-                    crate::kernel::MachineOperandView::Shared(
-                        &crate::kernel::test_terms::int32_var(Variable(970_012)),
-                    ),
+                    &crate::kernel::test_terms::int32_var(Variable(970_012)),
                 )))
                 .with_element_count_variable(Variable(970_013)),
                 &Pointer::new(Address::null(), ProgramType::Int32Pointer),

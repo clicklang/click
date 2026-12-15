@@ -455,14 +455,13 @@ reconstructed range, including origin, carrier and holes. Keep
 `spelling_a_range_preserves_the_selected_bound_and_exact_pointer`.
 
 `exact_pointer_offset_i64_with_guards` returns a retained index. Pointer
-element counts use roots. Local storage keeps the original allocation
+element counts and subobject widths use roots. Local storage keeps the original allocation
 size and projects the signed byte endpoint at `local_storage_range`.
 `MemoryBlock::size` and `SymbolicMemory::block_size` are gone. Keep
 `retiring_symbolic_local_storage_keeps_the_layout_query_and_its_index_width`.
 
 Remaining work includes
 
-- Convert `SubobjectBounds::new` and its callers to root widths.
 - Preserve the access class when removing `written_object_pointer_word`
   and its remaining consumers. Keep
   `alignment_certificates_cite_the_exact_annotated_premise`.

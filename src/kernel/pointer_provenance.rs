@@ -275,10 +275,8 @@ mod tests {
             4,
             &context
         ));
-        let selected = byte_view.with_bounds(Some(SubobjectBounds::new(
-            input.address().clone(),
-            crate::kernel::MachineOperandView::Old(&4u32.into()),
-        )));
+        let selected =
+            byte_view.with_bounds(Some(SubobjectBounds::constant(input.address().clone(), 4)));
         let selected_resources = ResourceContext::new().unchecked_with_fact(
             ResourceFact::own_memory(MemoryRange::from_pointer_value(
                 &selected,
@@ -315,10 +313,9 @@ mod tests {
     #[test]
     fn a_narrowed_read_does_not_narrow_its_enclosing_pointer() {
         let parent = value(824_001);
-        let member = parent.clone().with_bounds(Some(SubobjectBounds::new(
-            parent.address().clone(),
-            crate::kernel::MachineOperandView::Old(&4u32.into()),
-        )));
+        let member = parent
+            .clone()
+            .with_bounds(Some(SubobjectBounds::constant(parent.address().clone(), 4)));
         let retained_state = crate::kernel::intern_memory(SymbolicMemory::new());
         let cell = Address::symbolic(Variable(824_002));
         let read_address = Address::symbolic(Variable(824_003));

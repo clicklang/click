@@ -15,10 +15,9 @@ fn pointer_domain_queries_read_cached_classes_without_alias_discovery() {
         for related in [4u64, 16, 64, 256] {
             let _session = crate::kernel::VerificationSession::enter();
             let root = opaque(998_000);
-            let selected = root.clone().with_bounds(Some(SubobjectBounds::new(
-                root.address().clone(),
-                crate::kernel::MachineOperandView::Old(&4u32.into()),
-            )));
+            let selected = root
+                .clone()
+                .with_bounds(Some(SubobjectBounds::constant(root.address().clone(), 4)));
             let mut facts = PureFactContext::new();
             for i in 0..unrelated {
                 facts = facts.assume_condition_field(

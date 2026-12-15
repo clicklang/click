@@ -8752,7 +8752,7 @@ mod tests {
         )
         .with_bounds(Some(SubobjectBounds::new(
             Address::symbolic(Variable(95_223)),
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(95_224))),
+            &crate::kernel::test_terms::int32_var(Variable(95_224)),
         )));
         for ordinary in [
             PureFactContext::new(),
@@ -11624,10 +11624,7 @@ mod tests {
             crate::kernel::effective_type::CScalarClass::Int,
         );
         let stored = Pointer::new(target.clone(), ProgramType::Int32Pointer)
-            .with_bounds(Some(SubobjectBounds::new(
-                target,
-                crate::kernel::MachineOperandView::Old(&4u32.into()),
-            )))
+            .with_bounds(Some(SubobjectBounds::constant(target, 4)))
             .with_object_class(Some(class.clone()));
         let context = PureFactContext::new();
         let state = ExecutionState::new().begin_function_entry_memory();
@@ -11762,12 +11759,8 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let field = Address::symbolic(Variable(210_194));
         let target = Address::symbolic(Variable(210_195));
-        let pointer = Pointer::new(target.clone(), ProgramType::Int32Pointer).with_bounds(Some(
-            SubobjectBounds::new(
-                target.clone(),
-                crate::kernel::MachineOperandView::Old(&4u32.into()),
-            ),
-        ));
+        let pointer = Pointer::new(target.clone(), ProgramType::Int32Pointer)
+            .with_bounds(Some(SubobjectBounds::constant(target.clone(), 4)));
         let stored = ProgramValue::PointerInteger(PointerIntegerValue {
             numeric: Box::new(ProgramValue::UInt64(
                 crate::kernel::RetainedUInt64::from_test_word(OldMachineTerm::integer_address(
@@ -11819,12 +11812,8 @@ mod tests {
         let field = Address::new("global:cached-pointer-a".into(), AddressOffset::constant(0));
         let other = Address::new("global:cached-pointer-b".into(), AddressOffset::constant(0));
         let address = Address::symbolic(Variable(210_172));
-        let stored = Pointer::new(address.clone(), ProgramType::Int32Pointer).with_bounds(Some(
-            SubobjectBounds::new(
-                address,
-                crate::kernel::MachineOperandView::Old(&4u32.into()),
-            ),
-        ));
+        let stored = Pointer::new(address.clone(), ProgramType::Int32Pointer)
+            .with_bounds(Some(SubobjectBounds::constant(address, 4)));
         let state = ExecutionState::new().begin_function_entry_memory();
         let state = state.clone().with_memory(
             state
@@ -11899,9 +11888,8 @@ mod tests {
         };
         let (left, right) = (cell(210_181), cell(210_182));
         let target = Address::symbolic(Variable(210_183));
-        let stored = Pointer::new(target.clone(), ProgramType::Int32Pointer).with_bounds(Some(
-            SubobjectBounds::new(target, crate::kernel::MachineOperandView::Old(&4u32.into())),
-        ));
+        let stored = Pointer::new(target.clone(), ProgramType::Int32Pointer)
+            .with_bounds(Some(SubobjectBounds::constant(target, 4)));
         let memory = SymbolicMemory::new()
             .store(left.clone(), ProgramValue::Pointer(stored.clone()))
             .without_possible_aliasing_cells(
@@ -12201,10 +12189,9 @@ mod tests {
         };
         let empty = PureFactContext::new();
         let value = evaluate(&empty);
-        let bounded = value.clone().with_bounds(Some(SubobjectBounds::new(
-            value.address().clone(),
-            crate::kernel::MachineOperandView::Old(&4u32.into()),
-        )));
+        let bounded = value
+            .clone()
+            .with_bounds(Some(SubobjectBounds::constant(value.address().clone(), 4)));
         let facts = empty.clone().assume_condition(
             StoredConditionTerm::written_pointer_equal(&value.clone(), &bounded),
             true,
@@ -12679,9 +12666,8 @@ mod tests {
         };
         let original = read(&before, &PureFactContext::new());
         let base = Address::new(AddressBase::Heap(92_312), AddressOffset::constant(0));
-        let bounded = Pointer::new(base.clone(), ProgramType::Int32Pointer).with_bounds(Some(
-            SubobjectBounds::new(base, crate::kernel::MachineOperandView::Old(&4u32.into())),
-        ));
+        let bounded = Pointer::new(base.clone(), ProgramType::Int32Pointer)
+            .with_bounds(Some(SubobjectBounds::constant(base, 4)));
         let context = PureFactContext::new().assume_condition_field(
             StoredConditionTerm::reduced_pointer_equal(&original.clone(), &bounded.clone()),
             true,
@@ -13296,12 +13282,8 @@ mod pointer_comparison_tests {
         let _session = VerificationSession::enter();
         let slot = Address::symbolic(Variable(989_020));
         let target = Address::symbolic(Variable(989_021));
-        let stored = Pointer::new(target.clone(), ProgramType::Int32Pointer).with_bounds(Some(
-            SubobjectBounds::new(
-                target.clone(),
-                crate::kernel::MachineOperandView::Old(&4u32.into()),
-            ),
-        ));
+        let stored = Pointer::new(target.clone(), ProgramType::Int32Pointer)
+            .with_bounds(Some(SubobjectBounds::constant(target.clone(), 4)));
         let memory = intern_memory(
             SymbolicMemory::new().store(slot.clone(), ProgramValue::Pointer(stored.clone())),
         );
@@ -13309,10 +13291,7 @@ mod pointer_comparison_tests {
             Address::loaded_value(&memory, &slot),
             ProgramType::Int32Pointer,
         )
-        .with_bounds(Some(SubobjectBounds::new(
-            target,
-            crate::kernel::MachineOperandView::Old(&8u32.into()),
-        )));
+        .with_bounds(Some(SubobjectBounds::constant(target, 8)));
         let unequal = Proposition::condition_is(
             StoredConditionTerm::written_pointer_equal(&read, &stored),
             true,
@@ -13493,12 +13472,8 @@ mod pointer_read_value_definition_tests {
         let _session = crate::kernel::VerificationSession::enter();
         let slot = Address::symbolic(Variable(981_301));
         let target = Address::symbolic(Variable(981_302));
-        let stored = Pointer::new(target.clone(), ProgramType::Int32Pointer).with_bounds(Some(
-            SubobjectBounds::new(
-                target.clone(),
-                crate::kernel::MachineOperandView::Old(&4u32.into()),
-            ),
-        ));
+        let stored = Pointer::new(target.clone(), ProgramType::Int32Pointer)
+            .with_bounds(Some(SubobjectBounds::constant(target.clone(), 4)));
         let state = ExecutionState::new().with_memory(
             SymbolicMemory::new().store(slot.clone(), ProgramValue::Pointer(stored.clone())),
         );
@@ -13513,10 +13488,9 @@ mod pointer_read_value_definition_tests {
             &StoredConditionTerm::written_pointer_equal(&named.clone(), &stored.clone()),
             true,
         ));
-        let other_bounds = stored.clone().with_bounds(Some(SubobjectBounds::new(
-            target,
-            crate::kernel::MachineOperandView::Old(&8u32.into()),
-        )));
+        let other_bounds = stored
+            .clone()
+            .with_bounds(Some(SubobjectBounds::constant(target, 8)));
         assert!(!context.equality_graph.knows_condition(
             &StoredConditionTerm::written_pointer_equal(&named, &other_bounds),
             true,

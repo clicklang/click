@@ -25,7 +25,7 @@ impl KernelSubobjectBounds {
     pub(crate) fn written_width(&self) -> MachineOperandView<'_> {
         MachineOperandView::Shared(&self.width)
     }
-    /// The width term. A written width is imported when first read.
+    /// The retained width in bytes.
     pub(crate) fn width(&self) -> &KernelTerm {
         &self.width
     }
@@ -614,7 +614,7 @@ mod tests {
                 true,
                 Some(SubobjectBounds::new(
                     Address::symbolic(Variable(1000004)),
-                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(1000005))),
+                    &crate::kernel::test_terms::int32_var(Variable(1000005)),
                 )),
                 Some(Address::symbolic(Variable(1000003))),
             ),
@@ -749,10 +749,7 @@ mod tests {
         let bounds = shared.node().array.bounds().unwrap();
         assert_eq!(
             bounds.width(),
-            &KernelTerm::retained_machine_operand(
-                MachineIntegerType::Int32,
-                MachineOperandView::Old(&OldMachineTerm::var(Variable(1000005))),
-            )
+            &crate::kernel::test_terms::int32_variable(1000005)
         );
         let qualifiers = shared.node().qualifiers.as_ref().unwrap();
         assert_eq!(
@@ -766,7 +763,7 @@ mod tests {
     /// word and the root it imports to make one bounds, equal and hashing
     /// alike, and a different width makes a different one.
     #[test]
-    fn subobject_bounds_from_a_word_and_its_root_are_one_bounds() {
+    fn subobject_bounds_use_the_exact_start_and_width_for_equality_order_and_hash() {
         use std::hash::{Hash, Hasher};
         let _session = crate::kernel::VerificationSession::enter();
         let hash = |bounds: &crate::kernel::SubobjectBounds| {
@@ -775,40 +772,32 @@ mod tests {
             state.finish()
         };
         let start = Address::symbolic(Variable(1_000_300));
-        for word in [
-            OldMachineTerm::constant(4),
-            OldMachineTerm::var(Variable(1_000_301)),
-        ] {
-            let root = KernelTerm::retained_machine_operand(
-                MachineIntegerType::Int32,
-                MachineOperandView::Old(&word),
-            );
-            let written =
-                crate::kernel::SubobjectBounds::new(start.clone(), MachineOperandView::Old(&word));
-            let shared = crate::kernel::SubobjectBounds::new(
-                start.clone(),
-                MachineOperandView::Shared(&root),
-            );
-            assert_eq!(written, shared);
-            assert_eq!(written.cmp(&shared), std::cmp::Ordering::Equal);
-            assert_eq!(hash(&written), hash(&shared));
-            assert_eq!(written.width(), &root);
-        }
+        let variable = crate::kernel::test_terms::int32_variable(1_000_301);
+        let symbolic = crate::kernel::SubobjectBounds::new(start.clone(), &variable);
+        let same = crate::kernel::SubobjectBounds::new(start.clone(), &variable);
+        let moved = crate::kernel::SubobjectBounds::new(start.offset_by_bytes(1), &variable);
+        assert_eq!(symbolic.width(), &variable);
+        assert_eq!(symbolic, same);
+        assert_eq!(symbolic.cmp(&same), std::cmp::Ordering::Equal);
+        assert_eq!(hash(&symbolic), hash(&same));
+        assert_ne!(symbolic, moved);
+        let literal =
+            crate::kernel::SubobjectBounds::new(start.clone(), &KernelTerm::int32_literal(4));
         let four = crate::kernel::SubobjectBounds::constant(start.clone(), 4);
         let eight = crate::kernel::SubobjectBounds::constant(start, 8);
+        assert_eq!(literal, four);
+        assert_eq!(hash(&literal), hash(&four));
+        assert_ne!(symbolic, four);
         assert_ne!(four, eight);
         assert_ne!(four.cmp(&eight), std::cmp::Ordering::Equal);
     }
-    /// A kernel-built handle with a kernel width exports its written width.
+    /// Exporting the pointer keeps the width of its subobject.
     #[test]
-    fn kernel_bounds_export_their_written_width() {
+    fn kernel_bounds_keep_their_width_on_pointer_export() {
         let source = complete_source();
         let value = source.shared().node();
         let start = value.array.bounds().unwrap().start.clone();
-        let width = KernelTerm::retained_machine_operand(
-            MachineIntegerType::Int32,
-            MachineOperandView::Old(&OldMachineTerm::constant(4)),
-        );
+        let width = KernelTerm::int32_literal(4);
         let built = SharedPointer::new(KernelPointer {
             array: KernelArrayObject::from_parts(
                 true,

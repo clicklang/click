@@ -389,12 +389,12 @@ mod tests {
             .with_provenance(address.clone())
             .with_bounds(Some(SubobjectBounds::new(
                 address,
-                crate::kernel::MachineOperandView::Shared(&binary(
+                &binary(
                     MachineIntegerType::Int32,
                     MachineBinaryOp::Add,
                     int32_var(Variable(1010002)),
                     int32_literal(4),
-                )),
+                ),
             )))
             .with_bounds_owner(Some(Address::symbolic(Variable(1010001))))
     }

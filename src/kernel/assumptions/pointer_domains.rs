@@ -201,9 +201,9 @@ mod tests {
         parent
             .clone()
             .with_address(parent.address().offset_by_bytes(4))
-            .with_bounds(Some(SubobjectBounds::new(
+            .with_bounds(Some(SubobjectBounds::constant(
                 parent.address().offset_by_bytes(4),
-                crate::kernel::MachineOperandView::Old(&4u32.into()),
+                4,
             )))
     }
 

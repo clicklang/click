@@ -352,10 +352,7 @@ mod tests {
         let make = |start, width| {
             Pointer::new(a.clone(), ProgramType::Int32Pointer)
                 .with_provenance(provenance.clone())
-                .with_bounds(Some(SubobjectBounds::new(
-                    start,
-                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(width)),
-                )))
+                .with_bounds(Some(SubobjectBounds::constant(start, width)))
         };
         let left = make(a.clone(), 4);
         let right = make(b.clone(), 4);
@@ -397,10 +394,9 @@ mod tests {
         );
         let base = Address::new(AddressBase::Heap(1012101), AddressOffset::constant(0));
         let stored = Pointer::new(base.clone(), ProgramType::Int32Pointer);
-        let bounded = stored.clone().with_bounds(Some(SubobjectBounds::new(
-            base.clone(),
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(4)),
-        )));
+        let bounded = stored
+            .clone()
+            .with_bounds(Some(SubobjectBounds::constant(base.clone(), 4)));
         let held = crate::kernel::test_terms::int32_literal_range(base.clone(), 0, 8);
         let before = PureFactContext::new().assume_condition_field(
             StoredConditionTerm::address_equal(&read.address().clone(), &base),

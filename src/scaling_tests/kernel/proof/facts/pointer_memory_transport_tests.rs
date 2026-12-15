@@ -63,10 +63,8 @@ fn full_pointer_fact_transport_checks_provenance_and_the_whole_read() {
         }
         for index in 0..size {
             let width = crate::kernel::test_terms::int32_literal(u32::try_from(index + 1).unwrap());
-            let selected = pointer(&before).with_bounds(Some(SubobjectBounds::new(
-                cell.clone(),
-                crate::kernel::MachineOperandView::Shared(&width),
-            )));
+            let selected =
+                pointer(&before).with_bounds(Some(SubobjectBounds::new(cell.clone(), &width)));
             facts = facts.with_fact(Proposition::condition_is(
                 StoredConditionTerm::written_pointer_equal(&selected.clone(), &selected),
                 true,

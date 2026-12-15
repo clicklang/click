@@ -2349,7 +2349,7 @@ mod resource_frame_substitution_tests {
                         .with_provenance(Address::symbolic(provenance))
                         .with_bounds(Some(SubobjectBounds::new(
                             Address::symbolic(provenance),
-                            crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(end)),
+                            &crate::kernel::test_terms::int32_var(end),
                         )))
                         .with_element_count(crate::kernel::test_terms::uint64_var(count))
                 });

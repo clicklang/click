@@ -12137,7 +12137,7 @@ mod tests {
                 true,
                 Some(SubobjectBounds::new(
                     start.clone(),
-                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(9925))),
+                    &crate::kernel::test_terms::int32_var(Variable(9925)),
                 )),
                 Some(owner.clone()),
             ),

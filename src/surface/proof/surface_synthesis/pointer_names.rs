@@ -203,9 +203,7 @@ mod tests {
         );
         let right = left.clone().with_bounds(Some(SubobjectBounds::new(
             left.address().clone(),
-            crate::kernel::MachineOperandView::Old(
-                &crate::kernel::OldMachineTerm::uint64_constant(4),
-            ),
+            &crate::kernel::test_terms::uint64_literal(4),
         )));
         let root = crate::kernel::KernelTerm::pointer_equal_raw(
             [&left, &right].map(|pointer| pointer.shared().clone()),
@@ -330,11 +328,10 @@ mod tests {
             Pointer::new(pointer.clone(), ProgramType::Int32Pointer).with_bounds(Some(
                 SubobjectBounds::new(
                     pointer.clone(),
-                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::read_named(
-                        crate::kernel::ProgramPoint::at(&(crate::kernel::intern_memory(memory))),
-                        Box::new(address.clone()),
-                        crate::kernel::LoadKind::Int32,
-                    )),
+                    &crate::kernel::test_terms::int32_read(
+                        crate::kernel::ProgramPoint::at(&crate::kernel::intern_memory(memory)),
+                        address.clone(),
+                    ),
                 ),
             ))
         };
