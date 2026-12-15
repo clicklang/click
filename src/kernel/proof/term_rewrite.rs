@@ -1407,7 +1407,7 @@ fn collect_written_compound_carriers(
                         }
                         collect_machine_variable_carriers(variable, variables);
                     } else {
-                        collect_algebraic_value_carriers(&binding.written(), variables, &mut seen);
+                        collect_resource_field_root_carriers(binding.field(), variables, &mut seen);
                     }
                     if variables.exhausted() {
                         return;

@@ -1,8 +1,8 @@
 use super::exact_key::ExactCastKey;
 use super::*;
-use crate::kernel::RetainedProgramValue;
 use crate::kernel::execution_value::WrittenOperandLeaf;
 use crate::kernel::execution_value::storage_keys::AlgebraicStorageKey;
+use crate::kernel::{ResourceFieldRoot, ResourceFieldValue, RetainedProgramValue};
 
 /// An exact prefix spelling that a slot owns before its parent supplies a type.
 #[derive(Debug)]
@@ -92,7 +92,34 @@ impl WrittenMatchBinding {
         }
     }
 
-    pub(in crate::kernel) fn written(&self) -> AlgebraicValue {
+    pub(in crate::kernel) fn field(&self) -> ResourceFieldRoot<'_> {
+        match self {
+            Self::Program(value) => ResourceFieldRoot::Program(value),
+            Self::Integer(value) => match value.root() {
+                Some(root) => ResourceFieldRoot::Integer(root),
+                None => ResourceFieldRoot::Input(ResourceFieldValue::Integer(value.old_form())),
+            },
+            Self::Algebraic(value) => match value.root() {
+                Some(root) => ResourceFieldRoot::Algebraic(root),
+                None => ResourceFieldRoot::Input(ResourceFieldValue::Algebraic(value.old_form())),
+            },
+        }
+    }
+
+    fn operand(&self, import: &mut KernelTermImport) -> KernelTerm {
+        match self {
+            Self::Program(value) => match value.value() {
+                crate::kernel::ExecutionValue::Shared(root) => root.clone(),
+                crate::kernel::ExecutionValue::Native(value) => {
+                    import.argument(&PureFunctionArgument::Value(value.clone()))
+                }
+            },
+            Self::Integer(value) => value.clone().into_shared().root().clone(),
+            Self::Algebraic(value) => value.kernel_operand(),
+        }
+    }
+
+    fn written(&self) -> AlgebraicValue {
         match self {
             Self::Program(value) => AlgebraicValue::Program(value.old_form().clone()),
             Self::Integer(value) => AlgebraicValue::Integer(value.old_form().clone()),
@@ -305,18 +332,16 @@ impl WrittenCompound {
                     let arms = declarations
                         .iter()
                         .map(|declaration| {
-                            let bindings = declaration
-                                .bindings
-                                .iter()
-                                .map(WrittenMatchBinding::written)
-                                .collect::<Vec<_>>();
-                            KernelMatchArm::import(
-                                &mut import,
-                                &declaration.variant,
-                                &bindings,
-                                child(),
-                                &declaration.binding_names,
-                            )
+                            let arm = KernelMatchArm {
+                                variant: declaration.variant.clone(),
+                                bindings: declaration
+                                    .bindings
+                                    .iter()
+                                    .map(|binding| binding.operand(&mut import))
+                                    .collect(),
+                                binding_names: declaration.binding_names.clone(),
+                            };
+                            (arm, child())
                         })
                         .collect();
                     KernelMatch::new(
@@ -486,13 +511,20 @@ mod tests {
         use WrittenCompoundPart as Part;
 
         let _session = crate::kernel::VerificationSession::enter();
-        let scrutinee = KernelMatch::test_scrutinee(vec![AlgebraicValueType::Integer]);
+        let ty = crate::kernel::AlgebraicType::parameter("Item".into());
+        let scrutinee =
+            KernelMatch::test_scrutinee(vec![AlgebraicValueType::Integer, ty.value_type()]);
+        let index = KernelTerm::variable(KernelType::Integer, Variable(997661));
+        let value = KernelTerm::variable(KernelType::Algebraic(ty), Variable(997665));
         let declaration = WrittenMatchDeclaration {
             variant: "Arm".into(),
-            bindings: vec![WrittenMatchBinding::Integer(
-                IntegerTerm::Variable(Variable(997661)).into(),
-            )],
-            binding_names: BindingNames::written(&["index".into()]),
+            bindings: vec![
+                WrittenMatchBinding::Integer(StoredIntegerTerm::from_root(index.clone()).unwrap()),
+                WrittenMatchBinding::Algebraic(
+                    StoredAlgebraicTerm::from_root(value.clone()).unwrap(),
+                ),
+            ],
+            binding_names: BindingNames::written(&["index".into(), "value".into()]),
         };
         let atom = |root: KernelTerm| Part::Atom(root.written_operand_leaf().unwrap());
         let guard = StoredConditionTerm::variable(Variable(997662));
@@ -509,8 +541,15 @@ mod tests {
             atom(int32_variable(accumulator.0)),
             atom(int32_variable(item.0)),
         ]);
-        let before = KernelTermExport::machine_export_count();
-        let matches = KernelMatch::scalar_output_count();
+        let outputs = || {
+            (
+                KernelTermExport::machine_export_count(),
+                KernelTermExport::integer_export_count(),
+                KernelTermExport::algebraic_export_count(),
+                KernelMatch::scalar_output_count(),
+            )
+        };
+        let before = outputs();
         let root = compound.opened(UInt64);
         let KernelTermNode::MachineCast {
             source: Int32,
@@ -526,10 +565,8 @@ mod tests {
             panic!("typed match");
         };
         assert_eq!(matched.arms[0].binding_names.get(0), Some("index"));
-        assert_eq!(
-            matched.arms[0].bindings,
-            [KernelTerm::variable(KernelType::Integer, Variable(997661))]
-        );
+        assert_eq!(matched.arms[0].binding_names.get(1), Some("value"));
+        assert_eq!(matched.arms[0].bindings, [index, value]);
         let KernelTermNode::Fold(fold) = matched.arguments[1].node() else {
             panic!("machine fold");
         };
@@ -550,8 +587,7 @@ mod tests {
             ]
         );
         assert!(!compound.has_native_output());
-        assert_eq!(KernelMatch::scalar_output_count(), matches);
-        assert_eq!(KernelTermExport::machine_export_count(), before);
+        assert_eq!(outputs(), before);
     }
 
     #[test]

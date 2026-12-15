@@ -3393,22 +3393,25 @@ fn collect_sequence_bound_variables(sequence: &SequenceTerm, variables: &mut BTr
     }
 }
 
-/// Resource fields read a retained machine word through its operand, as
-/// [`ExecutionValue::machine`] gives it, and a pointer through
-/// [`crate::kernel::ResourceFieldValues::pointer`], without exporting the
-/// field; other fields walk their stored value.
 fn collect_resource_field_bound_variables(
     fields: &crate::kernel::ResourceFieldValues,
     variables: &mut BTreeSet<Variable>,
 ) {
-    for index in 0..fields.len() {
-        if let Some(value) = fields.retained_program(index) {
-            collect_expression_value_bound_variables(value, variables);
-        } else {
-            collect_algebraic_value_bound_variables(
-                fields.get(index).expect("field index"),
-                variables,
-            );
+    for field in fields.roots() {
+        collect_field_bound_variables(field, variables);
+    }
+}
+
+fn collect_field_bound_variables(
+    field: crate::kernel::ResourceFieldRoot<'_>,
+    variables: &mut BTreeSet<Variable>,
+) {
+    use crate::kernel::ResourceFieldRoot as Field;
+    match field {
+        Field::Input(value) => collect_algebraic_value_bound_variables(value, variables),
+        Field::Program(value) => collect_expression_value_bound_variables(value.value(), variables),
+        Field::Integer(root) | Field::Algebraic(root) => {
+            collect_shared_bound_variables(root, variables)
         }
     }
 }
@@ -4101,10 +4104,7 @@ fn collect_word_slot_bound_variables<'a>(
                             for declaration in declarations {
                                 for binding in &declaration.bindings {
                                     if binding.machine_variable().is_none() {
-                                        collect_algebraic_value_bound_variables(
-                                            &binding.written(),
-                                            variables,
-                                        );
+                                        collect_field_bound_variables(binding.field(), variables);
                                     }
                                 }
                             }
