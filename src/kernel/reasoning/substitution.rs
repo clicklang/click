@@ -11673,41 +11673,49 @@ mod checked_singleton_substitution_tests {
             true,
         );
         let witness = crate::kernel::test_terms::int32_variable(70_132);
-        assert!(
-            try_substitute_bitvector_variable_in_proposition(&source, variable, &witness).is_some()
-        );
-        for limit in [0, 4, 64] {
-            let (result, _) = instrumentation::with_tactic_work_limits(
-                TacticWorkLimits {
-                    simple: limit,
-                    smart: limit,
-                    control: limit,
-                },
-                || {
-                    instrumentation::collect(|| {
-                        let tactic = TacticEvent {
-                            source_tactic_path: None,
-                            claim: "budgeted search substitution".into(),
-                            tactic_index: 0,
-                            tactic_name: "close".into(),
-                            class: "smart".into(),
-                            statement_index: 0,
-                            source_index: 0,
-                        };
-                        instrumentation::emit(VerificationEvent::TacticStarted(tactic.clone()));
-                        let result = try_substitute_bitvector_variable_in_proposition(
-                            &source, variable, &witness,
-                        );
-                        assert!(
-                            instrumentation::exceeded_verification_limit_context().is_some(),
-                            "limit {limit} must exhaust the walk"
-                        );
-                        instrumentation::emit(VerificationEvent::TacticFailed(tactic));
-                        result
-                    })
-                },
-            );
-            assert_eq!(result, None, "limit {limit}");
+        let instantiate =
+            || try_substitute_bitvector_variable_in_proposition(&source, variable, &witness);
+        let close = || {
+            crate::kernel::quantifiers::close_forall(
+                Default::default(),
+                variable,
+                crate::kernel::Sort::ProgramInt32,
+                &source,
+            )
+        };
+        for walk in [&instantiate as &dyn Fn() -> Option<Proposition>, &close] {
+            assert!(walk().is_some());
+            for limit in [0, 4, 64] {
+                let (result, _) = instrumentation::with_tactic_work_limits(
+                    TacticWorkLimits {
+                        simple: limit,
+                        smart: limit,
+                        control: limit,
+                    },
+                    || {
+                        instrumentation::collect(|| {
+                            let tactic = TacticEvent {
+                                source_tactic_path: None,
+                                claim: "budgeted search substitution".into(),
+                                tactic_index: 0,
+                                tactic_name: "close".into(),
+                                class: "smart".into(),
+                                statement_index: 0,
+                                source_index: 0,
+                            };
+                            instrumentation::emit(VerificationEvent::TacticStarted(tactic.clone()));
+                            let result = walk();
+                            assert!(
+                                instrumentation::exceeded_verification_limit_context().is_some(),
+                                "limit {limit} must exhaust the walk"
+                            );
+                            instrumentation::emit(VerificationEvent::TacticFailed(tactic));
+                            result
+                        })
+                    },
+                );
+                assert_eq!(result, None, "limit {limit}");
+            }
         }
         // The scope is restored: an unbudgeted walk afterwards is unaffected.
         assert!(BUDGETED_WALK.with(|walk| walk.get().is_none()));

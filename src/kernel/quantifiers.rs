@@ -64,15 +64,12 @@ fn rename_unreduced(
     sort: &Sort,
 ) -> Option<Proposition> {
     let rename_program_occurrences = |body: &Proposition, pointer: Address| {
-        let renamed = substitute_int32_variable_in_proposition(
-            body,
-            from,
-            crate::kernel::StoredMachineTerm::variable(
-                crate::kernel::MachineIntegerType::Int32,
-                to,
-            ),
-        );
         let to_root = KernelTerm::variable(KernelType::Program(ProgramType::Int32), to);
+        // Closing a range-fold obligation can run inside a budgeted search.
+        // If renaming runs out of work, discard the entire partial body.
+        let renamed = crate::kernel::reasoning::try_substitute_bitvector_variable_in_proposition(
+            body, from, &to_root,
+        )?;
         let renamed = proof::restore_range_span_spelling(body, renamed, from, &to_root);
         // What is left of `from` after the machine-term rename is an address
         // base, possibly behind a load variable; without one, the body is done.
