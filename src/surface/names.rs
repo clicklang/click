@@ -296,6 +296,7 @@ const QUALIFIED_MODULES: &[&str] = &[
     "library/nat.click",
     "library/list.click",
     "library/bytes.click",
+    "library/utf8.click",
     "library/c/string.interface.click",
     "library/permutation.click",
     "library/fold.click",
