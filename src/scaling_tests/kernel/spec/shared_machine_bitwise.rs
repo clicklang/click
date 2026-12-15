@@ -48,8 +48,8 @@ fn retained_xor_normalizes_only_its_selected_component_without_exports() {
             );
         }
         let left: SpecValue = root.into();
-        let right: SpecValue = ProgramValue::UInt32(
-            crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::var(Variable(993480))),
+        let right: SpecValue = crate::kernel::test_terms::uint32_value(
+            crate::kernel::test_terms::uint32_var(Variable(993480)),
         )
         .into();
         let mut execution = ExecutionBudget::new();

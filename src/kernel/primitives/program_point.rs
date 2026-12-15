@@ -4020,9 +4020,7 @@ mod tests {
 
         let overlapping = store_word(&sibling, left.offset_by_bytes(2), 0);
         assert_eq!(version(&overlapping), None);
-        let byte = ProgramValue::UInt8(crate::kernel::RetainedUInt8::from_written_word(
-            OldMachineTerm::narrow_constant(MachineIntegerType::UInt8, 0),
-        ));
+        let byte = ProgramValue::UInt8(crate::kernel::RetainedUInt8::literal(0));
         let middle_byte = sibling.clone().with_memory(
             sibling
                 .memory()
@@ -4216,9 +4214,7 @@ mod tests {
         };
         let overlap = start.clone().with_memory(batch.store(
             first.offset_by_bytes(2),
-            ProgramValue::UInt8(crate::kernel::RetainedUInt8::from_written_word(
-                OldMachineTerm::narrow_constant(MachineIntegerType::UInt8, 0),
-            )),
+            ProgramValue::UInt8(crate::kernel::RetainedUInt8::literal(0)),
         ));
         assert!(version(&overlap, &first).is_none());
         assert!(

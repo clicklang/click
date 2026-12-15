@@ -577,9 +577,7 @@ mod tests {
         let guard = SharedPureApplication::intern_fixture(
             "nested_guard".into(),
             vec![PureFunctionArgument::Value(ProgramValue::UInt16(
-                crate::kernel::RetainedUInt16::from_written_word(OldMachineTerm::var(Variable(
-                    1_006_628,
-                ))),
+                crate::kernel::RetainedUInt16::variable(Variable(1_006_628)),
             ))],
         );
         let stored = KernelTermImport::for_exact_field_inputs().boolean_call(&guard);
@@ -675,7 +673,7 @@ mod tests {
             name: name.into(),
             arguments: vec![
                 PureFunctionArgument::Value(ProgramValue::UInt32(
-                    crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::var(variable)),
+                    crate::kernel::RetainedUInt32::variable(variable),
                 )),
                 PureFunctionArgument::Integer(integer(9)),
             ],

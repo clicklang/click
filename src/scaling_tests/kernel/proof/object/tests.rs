@@ -464,9 +464,9 @@ fn pure_match_and_payload_freshening_ignore_unrelated_facts() {
                 .map(|i| Proposition::Predicate {
                     name: format!("unrelated_match_{i}"),
                     arguments: vec![Term::Bitvector32(
-                        crate::kernel::StoredMachineTerm::from_written_word(
+                        crate::kernel::StoredMachineTerm::variable(
                             crate::kernel::MachineIntegerType::Int32,
-                            OldMachineTerm::var(Variable(i)),
+                            Variable(i),
                         ),
                     )],
                 })
@@ -554,9 +554,9 @@ fn typed_universal_intro_adds_fresh_bounds_without_scanning_ambient_facts() {
     let body = Proposition::Predicate {
         name: "holds".into(),
         arguments: vec![Term::Bitvector32(
-            crate::kernel::StoredMachineTerm::from_written_word(
+            crate::kernel::StoredMachineTerm::variable(
                 crate::kernel::MachineIntegerType::Int32,
-                OldMachineTerm::var(binder),
+                binder,
             ),
         )],
     };

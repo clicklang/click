@@ -296,9 +296,8 @@ fn coordinate_reconstruction_keeps_the_selected_read_state() {
 fn wide_block_bounds_keep_signed_extension_and_opaque_offset_refusals() {
     let _session = crate::kernel::VerificationSession::enter();
     let ty = MachineIntegerType::Int32;
-    let size = AllocationSize::uint64(crate::kernel::StoredMachineTerm::from_written_word(
-        crate::kernel::MachineIntegerType::UInt64,
-        OldMachineTerm::uint64_constant(64),
+    let size = AllocationSize::uint64(crate::kernel::test_terms::stored(
+        crate::kernel::test_terms::uint64_literal(64),
     ));
     let index = OldMachineTerm::var(Variable(993400));
     let offset = AddressOffset::int32_scaled(retained(ty, &index), 4);

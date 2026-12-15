@@ -178,10 +178,7 @@ fn native_view_prefix_retains_only_its_order_path() {
             point: Default::default(),
             memory,
             base,
-            bytes: crate::kernel::StoredMachineTerm::from_written_word(
-                crate::kernel::MachineIntegerType::UInt64,
-                OldMachineTerm::uint64_constant(1),
-            ),
+            bytes: crate::kernel::test_terms::stored(crate::kernel::test_terms::uint64_literal(1)),
             wide: true,
         };
         let mut context = PureFactContext::new()

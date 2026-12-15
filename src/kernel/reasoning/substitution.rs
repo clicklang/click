@@ -10370,25 +10370,16 @@ mod integer_match_substitution_scope_tests {
         let replacement = Variable(9041);
         let carriers = [
             ProgramValue::Bool(crate::kernel::RetainedBool::byte_variable(replacement)),
-            ProgramValue::Int8(crate::kernel::RetainedInt8::from_written_word(
-                OldMachineTerm::var(replacement),
-            )),
-            ProgramValue::Int16(crate::kernel::RetainedInt16::from_written_word(
-                OldMachineTerm::var(replacement),
-            )),
+            ProgramValue::Int8(crate::kernel::RetainedInt8::variable(replacement)),
+            ProgramValue::Int16(crate::kernel::RetainedInt16::variable(replacement)),
             ProgramValue::int32_variable(replacement),
-            ProgramValue::UInt8(crate::kernel::RetainedUInt8::from_written_word(
-                OldMachineTerm::var(replacement),
-            )),
-            ProgramValue::UInt16(crate::kernel::RetainedUInt16::from_written_word(
-                OldMachineTerm::var(replacement),
-            )),
-            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                OldMachineTerm::var(replacement),
-            )),
-            ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(
-                OldMachineTerm::var(replacement),
-            )),
+            ProgramValue::UInt8(crate::kernel::RetainedUInt8::variable(replacement)),
+            ProgramValue::UInt16(crate::kernel::RetainedUInt16::variable(replacement)),
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::variable(replacement)),
+            ProgramValue::Int64(
+                crate::kernel::RetainedInt64::from_declared_variable(replacement)
+                    .expect("declared variable"),
+            ),
             crate::kernel::wrap_exact_machine_value(
                 MachineIntegerType::UInt64,
                 OldMachineTerm::var(replacement),
@@ -10607,13 +10598,13 @@ mod integer_mixed_quantifier_tests {
 
     fn program_int_equality(left: Variable, right: Variable) -> Proposition {
         Proposition::Equal(
-            Term::Bitvector32(crate::kernel::StoredMachineTerm::from_written_word(
+            Term::Bitvector32(crate::kernel::StoredMachineTerm::variable(
                 crate::kernel::MachineIntegerType::Int32,
-                OldMachineTerm::var(left),
+                left,
             )),
-            Term::Bitvector32(crate::kernel::StoredMachineTerm::from_written_word(
+            Term::Bitvector32(crate::kernel::StoredMachineTerm::variable(
                 crate::kernel::MachineIntegerType::Int32,
-                OldMachineTerm::var(right),
+                right,
             )),
         )
     }
@@ -11752,9 +11743,9 @@ mod checked_singleton_substitution_tests {
             name: "opaque".into(),
             arguments: vec![
                 Term::Integer(observed(variable).into()),
-                Term::Bitvector32(crate::kernel::StoredMachineTerm::from_written_word(
+                Term::Bitvector32(crate::kernel::StoredMachineTerm::variable(
                     crate::kernel::MachineIntegerType::Int32,
-                    OldMachineTerm::var(variable),
+                    variable,
                 )),
                 Term::Integer(IntegerTerm::var(variable).into()),
             ],
@@ -12006,9 +11997,7 @@ fn float_conversion_substitution_matches_direct_constant_cast() {
         crate::kernel::uint16(0xffff),
         crate::kernel::test_terms::int32_literal_value(16_777_217),
         crate::kernel::test_terms::int32_literal_value(i32::MIN as u32),
-        ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-            OldMachineTerm::uint32_constant(u32::MAX),
-        )),
+        ProgramValue::UInt32(crate::kernel::RetainedUInt32::literal(u128::from(u32::MAX))),
         ProgramValue::int64_literal(i64::MIN),
         ProgramValue::uint64_literal(u64::MAX),
         crate::kernel::float32(crate::kernel::FloatWord::int32_bits(0x80000000)),

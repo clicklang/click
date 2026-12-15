@@ -10348,8 +10348,8 @@ mod boolean_value_diagnostic_tests {
         ]
         .map(|(name, ty)| ImportedParameter::new(ty, name.into(), None));
         let arguments = [
-            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                OldMachineTerm::var(variable),
+            crate::kernel::test_terms::uint32_value(crate::kernel::test_terms::uint32_var(
+                variable,
             )),
             crate::kernel::uint8(crate::kernel::StoredMachineTerm::variable(
                 crate::kernel::MachineIntegerType::UInt8,

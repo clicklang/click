@@ -105,9 +105,7 @@ fn float_classification_lowering_preserves_native_selections_and_symbolic_calls(
         let source = OldMachineTerm::ClickFunctionApplication {
             name: "classification_operand".into(),
             arguments: vec![PureFunctionArgument::Value(ProgramValue::UInt32(
-                crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::uint32_constant(
-                    17,
-                )),
+                crate::kernel::RetainedUInt32::literal(17),
             ))],
             declared: crate::kernel::DeclaredResultType::int32(),
         };

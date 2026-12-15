@@ -1402,9 +1402,9 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
                     crate::kernel::substitute_int32_variable_in_proposition(
                         &body,
                         *var,
-                        crate::kernel::StoredMachineTerm::from_written_word(
+                        crate::kernel::StoredMachineTerm::variable(
                             crate::kernel::MachineIntegerType::Int32,
-                            crate::kernel::OldMachineTerm::var(chosen),
+                            chosen,
                         ),
                     )
                 }
@@ -3943,9 +3943,9 @@ mod tests {
                         point: Default::default(),
                         memory,
                         base: Address::new("alpha".into(), AddressOffset::constant(0)),
-                        bytes: crate::kernel::StoredMachineTerm::from_written_word(
+                        bytes: crate::kernel::StoredMachineTerm::variable(
                             crate::kernel::MachineIntegerType::Int32,
-                            OldMachineTerm::var(variable),
+                            variable,
                         ),
                         wide: false,
                     }),
@@ -4169,9 +4169,9 @@ mod tests {
         let body = Proposition::Predicate {
             name: "holds".to_string(),
             arguments: vec![Term::Bitvector32(
-                crate::kernel::StoredMachineTerm::from_written_word(
+                crate::kernel::StoredMachineTerm::variable(
                     crate::kernel::MachineIntegerType::Int32,
-                    OldMachineTerm::var(binder),
+                    binder,
                 ),
             )],
         };
@@ -4216,9 +4216,9 @@ mod tests {
             &Proposition::Predicate {
                 name: "holds".to_string(),
                 arguments: vec![Term::Bitvector32(
-                    crate::kernel::StoredMachineTerm::from_written_word(
+                    crate::kernel::StoredMachineTerm::variable(
                         crate::kernel::MachineIntegerType::Int32,
-                        OldMachineTerm::var(introduced)
+                        introduced
                     )
                 )],
             }

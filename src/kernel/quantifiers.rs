@@ -67,9 +67,9 @@ fn rename_unreduced(
         let renamed = substitute_int32_variable_in_proposition(
             body,
             from,
-            crate::kernel::StoredMachineTerm::from_written_word(
+            crate::kernel::StoredMachineTerm::variable(
                 crate::kernel::MachineIntegerType::Int32,
-                OldMachineTerm::var(to),
+                to,
             ),
         );
         let to_root = KernelTerm::variable(KernelType::Program(ProgramType::Int32), to);
@@ -154,9 +154,9 @@ pub(crate) fn rename_slice_count(
     substitute_int32_variable_in_proposition(
         body,
         from.element_count(),
-        crate::kernel::StoredMachineTerm::from_written_word(
+        crate::kernel::StoredMachineTerm::variable(
             crate::kernel::MachineIntegerType::Int32,
-            OldMachineTerm::var(to.element_count()),
+            to.element_count(),
         ),
     )
 }

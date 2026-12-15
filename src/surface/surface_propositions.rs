@@ -1433,8 +1433,7 @@ mod store_source_tests {
     #[test]
     fn store_sources_keep_distinct_points_with_equal_memory() {
         use crate::kernel::{
-            AddressBase, AddressOffset, ExecutionState, LoadKind, ProgramType, ProgramValue,
-            VerificationSession,
+            AddressBase, AddressOffset, ExecutionState, LoadKind, ProgramType, VerificationSession,
         };
 
         let _session = VerificationSession::enter();
@@ -1443,8 +1442,8 @@ mod store_source_tests {
             let state = ExecutionState::new().begin_function_entry_memory();
             let memory = state.memory().clone().store(
                 address.clone(),
-                ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                    OldMachineTerm::uint32_constant(7),
+                crate::kernel::test_terms::uint32_value(crate::kernel::test_terms::uint32_literal(
+                    7,
                 )),
             );
             state

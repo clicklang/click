@@ -11192,7 +11192,8 @@ mod tests {
                 fields: vec![
                     AlgebraicValue::Integer(IntegerTerm::var(field_integer)),
                     AlgebraicValue::Program(ProgramValue::Int64(
-                        crate::kernel::RetainedInt64::from_test_word(OldMachineTerm::var(field_c)),
+                        crate::kernel::RetainedInt64::from_declared_variable(field_c)
+                            .expect("declared variable"),
                     )),
                 ],
             },
@@ -15879,13 +15880,13 @@ mod comparison_read_batch_tests {
             Proposition::Predicate {
                 name: "pair".into(),
                 arguments: vec![
-                    Term::Bitvector32(crate::kernel::StoredMachineTerm::from_written_word(
+                    Term::Bitvector32(crate::kernel::StoredMachineTerm::variable(
                         crate::kernel::MachineIntegerType::Int32,
-                        OldMachineTerm::var(source),
+                        source,
                     )),
-                    Term::Bitvector32(crate::kernel::StoredMachineTerm::from_written_word(
+                    Term::Bitvector32(crate::kernel::StoredMachineTerm::variable(
                         crate::kernel::MachineIntegerType::Int32,
-                        OldMachineTerm::var(binder),
+                        binder,
                     )),
                 ],
             },
@@ -15907,13 +15908,13 @@ mod comparison_read_batch_tests {
             Proposition::Predicate {
                 name: "pair".into(),
                 arguments: vec![
-                    Term::Bitvector32(crate::kernel::StoredMachineTerm::from_written_word(
+                    Term::Bitvector32(crate::kernel::StoredMachineTerm::variable(
                         crate::kernel::MachineIntegerType::Int32,
-                        OldMachineTerm::var(binder)
+                        binder
                     )),
-                    Term::Bitvector32(crate::kernel::StoredMachineTerm::from_written_word(
+                    Term::Bitvector32(crate::kernel::StoredMachineTerm::variable(
                         crate::kernel::MachineIntegerType::Int32,
-                        OldMachineTerm::var(*var)
+                        *var
                     ))
                 ],
             }

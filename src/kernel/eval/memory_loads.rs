@@ -3564,9 +3564,7 @@ mod compact_index_read_tests {
     use crate::kernel::primitives::ConstantRun;
 
     fn value(bits: u32) -> ProgramValue {
-        ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-            OldMachineTerm::uint32_constant(bits),
-        ))
+        ProgramValue::UInt32(crate::kernel::RetainedUInt32::literal(u128::from(bits)))
     }
 
     fn run(offset: u32, count: u32, bits: u32) -> ConstantRun {
@@ -9745,9 +9743,7 @@ mod tests {
         }
         let byte_memory = entry.memory().clone().store(
             cell.clone(),
-            ProgramValue::UInt8(crate::kernel::RetainedUInt8::from_written_word(
-                OldMachineTerm::narrow_constant(MachineIntegerType::UInt8, 0),
-            )),
+            ProgramValue::UInt8(crate::kernel::RetainedUInt8::literal(0)),
         );
         let byte = entry
             .with_memory(byte_memory)

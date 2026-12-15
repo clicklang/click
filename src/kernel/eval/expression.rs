@@ -5874,9 +5874,7 @@ mod packed_word_contract_tests {
                 MachineIntegerType::UInt32
             ),
             Some(ProgramValue::UInt32(
-                crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::uint32_constant(
-                    1
-                ))
+                crate::kernel::RetainedUInt32::literal(1)
             ))
         );
         assert_eq!(
@@ -5953,9 +5951,10 @@ mod packed_word_contract_tests {
     fn modified_incoming_word_tag_bits_must_be_cleared_before_casting() {
         let _session = crate::kernel::VerificationSession::enter();
         let context = PureFactContext::new();
-        let word = ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
-            OldMachineTerm::var(Variable(997_010)),
-        ))
+        let word = ProgramValue::UInt64(
+            crate::kernel::RetainedUInt64::from_declared_variable(Variable(997_010))
+                .expect("declared variable"),
+        )
         .complete_word(Address::symbolic(Variable(997_011)));
         let original = cast(word.clone(), &context);
         let value_of = |paths: Vec<ExpressionPath>| {

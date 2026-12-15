@@ -3709,9 +3709,7 @@ mod protocol_value_tests {
         let _session = crate::kernel::VerificationSession::enter();
         let values = [
             crate::kernel::test_terms::int32_literal_value(7),
-            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                OldMachineTerm::uint32_constant(7),
-            )),
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::literal(7)),
             crate::kernel::test_terms::bool_literal_value(
                 crate::kernel::MachineIntegerType::Int32,
                 2,

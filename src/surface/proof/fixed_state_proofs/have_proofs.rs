@@ -1893,8 +1893,8 @@ mod retained_capture_tests {
         let _session = crate::kernel::VerificationSession::enter();
         let values = [
             crate::kernel::int32(7),
-            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
-                OldMachineTerm::var(Variable(997001)),
+            crate::kernel::test_terms::uint64_value(crate::kernel::test_terms::uint64_var(
+                Variable(997001),
             )),
             crate::kernel::test_terms::bool_literal_value(
                 crate::kernel::MachineIntegerType::Int32,

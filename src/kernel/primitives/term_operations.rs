@@ -6970,9 +6970,7 @@ mod retained_value_acceptance_tests {
             ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
                 word.clone(),
             )),
-            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                OldMachineTerm::uint32_constant(3),
-            )),
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::literal(3)),
             ProgramValue::Bool(crate::kernel::RetainedBool::byte_variable(Variable(
                 10995402,
             ))),

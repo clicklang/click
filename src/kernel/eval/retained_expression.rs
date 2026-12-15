@@ -3417,9 +3417,7 @@ mod tests {
         .into_term();
         let state = ExecutionState::new().with_local(
             "held",
-            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                OldMachineTerm::uint32_constant(1),
-            )),
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::literal(1)),
         );
         let statement = ProgramStatement::Update {
             target: crate::kernel::program_expression::variable("held"),
@@ -3813,7 +3811,8 @@ mod tests {
         };
         let index_root = index_value.shared().unwrap();
         let wide = ProgramExpression::value(ProgramValue::UInt64(
-            crate::kernel::RetainedUInt64::from_test_word(OldMachineTerm::var(Variable(1023002))),
+            crate::kernel::RetainedUInt64::from_declared_variable(Variable(1023002))
+                .expect("declared variable"),
         ));
         let expressions = vec![
             ProgramExpression::Add(Box::new(pointer.clone()), Box::new(index.clone())),
@@ -4368,14 +4367,10 @@ mod tests {
             )),
             then_branch: Box::new(ProgramExpression::BitwiseXor(
                 Box::new(ProgramExpression::value(ProgramValue::UInt32(
-                    crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::var(
-                        Variable(991103),
-                    )),
+                    crate::kernel::RetainedUInt32::variable(Variable(991103)),
                 ))),
                 Box::new(ProgramExpression::value(ProgramValue::UInt32(
-                    crate::kernel::RetainedUInt32::from_written_word(
-                        OldMachineTerm::uint32_constant(7),
-                    ),
+                    crate::kernel::RetainedUInt32::literal(7),
                 ))),
             )),
             else_branch: Box::new(ProgramExpression::Variable("not_evaluated".into())),
@@ -4517,10 +4512,9 @@ mod tests {
                 let (matched, native_match) = KernelMatch::test_boolean(
                     crate::kernel::test_terms::bool_literal_value(MachineIntegerType::UInt8, 2),
                 );
-                let unsigned =
-                    ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                        OldMachineTerm::var(Variable(991_110)),
-                    ));
+                let unsigned = ProgramValue::UInt32(crate::kernel::RetainedUInt32::variable(
+                    Variable(991_110),
+                ));
                 let mut retained = [ExecutionValue::Shared(matched), unsigned.clone().into()];
                 let mut native = [native_match, unsigned];
                 if reversed {
@@ -4596,7 +4590,7 @@ mod tests {
 
     #[test]
     fn retained_execution_order_comparisons_match_native_paths() {
-        for (left, right) in [(0, 1), (1, 0), (u32::MAX, 0), (7, 7)] {
+        for (left, right) in [(0, 1u32), (1, 0), (u32::MAX, 0), (7, 7)] {
             for (operator, expression) in [
                 (
                     ComparisonOperator::LessThan,
@@ -4612,12 +4606,10 @@ mod tests {
                     ProgramExpression::GreaterEqual,
                 ),
             ] {
-                let left = ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                    OldMachineTerm::uint32_constant(left),
-                ));
-                let right = ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                    OldMachineTerm::uint32_constant(right),
-                ));
+                let left =
+                    ProgramValue::UInt32(crate::kernel::RetainedUInt32::literal(u128::from(left)));
+                let right =
+                    ProgramValue::UInt32(crate::kernel::RetainedUInt32::literal(u128::from(right)));
                 let result = evaluate(&expression(
                     Box::new(ProgramExpression::value(left.clone())),
                     Box::new(ProgramExpression::value(right.clone())),
@@ -4653,9 +4645,7 @@ mod tests {
                 Op::Multiply,
                 &left,
                 &ExecutionValue::from(ProgramValue::UInt32(
-                    crate::kernel::RetainedUInt32::from_written_word(
-                        OldMachineTerm::uint32_constant(3),
-                    ),
+                    crate::kernel::RetainedUInt32::literal(3),
                 )),
             )
             .unwrap();
@@ -4666,9 +4656,7 @@ mod tests {
                 ComparisonOperator::LessThan,
                 &left,
                 &ExecutionValue::from(ProgramValue::UInt32(
-                    crate::kernel::RetainedUInt32::from_written_word(
-                        OldMachineTerm::uint32_constant(10)
-                    )
+                    crate::kernel::RetainedUInt32::literal(10)
                 ))
             )
             .is_some()
@@ -4972,9 +4960,7 @@ mod tests {
         let missing = ProgramExpression::Multiply(
             Box::new(ProgramExpression::Variable("missing".into())),
             Box::new(ProgramExpression::value(ProgramValue::UInt32(
-                crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::uint32_constant(
-                    2,
-                )),
+                crate::kernel::RetainedUInt32::literal(2),
             ))),
         );
         assert!(matches!(&evaluate(&missing)[0].outcome,
@@ -4983,10 +4969,7 @@ mod tests {
             retained_binary(
                 Op::Add,
                 &crate::kernel::test_terms::int32_literal_value(1).into(),
-                &ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                    OldMachineTerm::uint32_constant(1)
-                ))
-                .into()
+                &ProgramValue::UInt32(crate::kernel::RetainedUInt32::literal(1)).into()
             )
             .is_none()
         );
@@ -5213,9 +5196,7 @@ mod tests {
         let one = || Box::new(ProgramExpression::value(int32(1)));
         let min = || {
             Box::new(ProgramExpression::value(ProgramValue::Int64(
-                crate::kernel::RetainedInt64::from_test_word(OldMachineTerm::int64_constant(
-                    i64::MIN,
-                )),
+                crate::kernel::RetainedInt64::literal(i64::MIN as u64),
             )))
         };
         for expression in [
@@ -5313,18 +5294,14 @@ mod tests {
             variable(T::UInt64, 998351),
             ProgramValue::int64_literal(-1),
             crate::kernel::test_terms::int32_literal_value(i32::MAX as u32),
-            ProgramValue::UInt8(crate::kernel::RetainedUInt8::from_written_word(
-                OldMachineTerm::narrow_constant(T::UInt8, 3),
-            )),
+            ProgramValue::UInt8(crate::kernel::RetainedUInt8::literal(3)),
         ] {
             for right in [
                 variable(T::Int64, 998352),
                 variable(T::UInt32, 998353),
                 ProgramValue::UInt64(crate::kernel::RetainedUInt64::literal(1 << 32)),
                 crate::kernel::test_terms::int32_literal_value(u32::MAX),
-                ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                    OldMachineTerm::uint32_constant(1),
-                )),
+                ProgramValue::UInt32(crate::kernel::RetainedUInt32::literal(1)),
             ] {
                 for build in [ProgramExpression::ShiftLeft, ProgramExpression::ShiftRight] {
                     let expression = build(
@@ -5426,9 +5403,9 @@ mod tests {
             for right in [
                 ExecutionValue::Shared(count.clone()),
                 crate::kernel::test_terms::int32_literal_value(1).into(),
-                ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                    OldMachineTerm::uint32_constant(format.format().bits()),
-                ))
+                ProgramValue::UInt32(crate::kernel::RetainedUInt32::literal(u128::from(
+                    format.format().bits(),
+                )))
                 .into(),
                 ProgramValue::uint64_literal(1).into(),
                 narrow.clone().into(),
@@ -5579,9 +5556,7 @@ mod tests {
         );
         let expression = ProgramExpression::RustShiftLeft(
             Box::new(ProgramExpression::value(ProgramValue::Int8(
-                crate::kernel::RetainedInt8::from_written_word(OldMachineTerm::var(Variable(
-                    998303,
-                ))),
+                crate::kernel::RetainedInt8::variable(Variable(998303)),
             ))),
             Box::new(ProgramExpression::value(ProgramValue::UInt32(
                 crate::kernel::RetainedUInt32::from_written_word(count),
@@ -5763,14 +5738,10 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let statement = ProgramStatement::Return(ProgramExpression::Multiply(
             Box::new(ProgramExpression::value(ProgramValue::UInt32(
-                crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::var(Variable(
-                    998330,
-                ))),
+                crate::kernel::RetainedUInt32::variable(Variable(998330)),
             ))),
             Box::new(ProgramExpression::value(ProgramValue::UInt32(
-                crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::uint32_constant(
-                    3,
-                )),
+                crate::kernel::RetainedUInt32::literal(3),
             ))),
         ));
         let exports = KernelTermExport::machine_export_count();
@@ -5848,9 +5819,7 @@ mod tests {
         let saved = state.locals.binding("source").unwrap().clone();
         state.locals.set(
             "source",
-            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                OldMachineTerm::uint32_constant(7),
-            )),
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::literal(7)),
         );
         state.locals.restore_binding("source", saved);
         let paths = evaluate_expression_value_paths(
@@ -5874,9 +5843,7 @@ mod tests {
         );
         state.locals.set_typed_with_all_qualifiers(
             "target",
-            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                OldMachineTerm::uint32_constant(0),
-            )),
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::literal(0)),
             ProgramType::UInt32,
             false,
             false,

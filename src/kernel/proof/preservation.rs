@@ -1411,41 +1411,31 @@ mod tests {
             LoadKind::UInt32,
             MachineIntegerType::UInt32,
             4,
-            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                OldMachineTerm::uint32_constant(0x8000_0000),
-            )),
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::literal(0x8000_0000)),
         );
         check_indexed_preservation(
             LoadKind::Int16,
             MachineIntegerType::Int16,
             2,
-            ProgramValue::Int16(crate::kernel::RetainedInt16::from_written_word(
-                OldMachineTerm::narrow_constant(MachineIntegerType::Int16, 0x8000),
-            )),
+            ProgramValue::Int16(crate::kernel::RetainedInt16::literal(0x8000)),
         );
         check_indexed_preservation(
             LoadKind::UInt16,
             MachineIntegerType::UInt16,
             2,
-            ProgramValue::UInt16(crate::kernel::RetainedUInt16::from_written_word(
-                OldMachineTerm::narrow_constant(MachineIntegerType::UInt16, 0x8000),
-            )),
+            ProgramValue::UInt16(crate::kernel::RetainedUInt16::literal(0x8000)),
         );
         check_indexed_preservation(
             LoadKind::Int8,
             MachineIntegerType::Int8,
             1,
-            ProgramValue::Int8(crate::kernel::RetainedInt8::from_written_word(
-                OldMachineTerm::narrow_constant(MachineIntegerType::Int8, 0x80),
-            )),
+            ProgramValue::Int8(crate::kernel::RetainedInt8::literal(0x80)),
         );
         check_indexed_preservation(
             LoadKind::UInt8,
             MachineIntegerType::UInt8,
             1,
-            ProgramValue::UInt8(crate::kernel::RetainedUInt8::from_written_word(
-                OldMachineTerm::narrow_constant(MachineIntegerType::UInt8, 0x80),
-            )),
+            ProgramValue::UInt8(crate::kernel::RetainedUInt8::literal(0x80)),
         );
     }
 
