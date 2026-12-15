@@ -41,7 +41,8 @@ int32 caller(int32 n, bool should_throw) {
                 threw(error) => {
                     have error == 7;
                     step();
-                    have positive(n) by { reveal(positive(n)); close(); }
+                    finish();
+                    step();
                 }
             }
             have positive(n);

@@ -97,15 +97,6 @@ impl IterationProof {
         self.blocks[block].items.push(Item::Closer(slot));
     }
 
-    pub(in crate::surface::proof) fn exit(
-        &mut self,
-        arms: IterationArms,
-        side: usize,
-        slot: usize,
-    ) {
-        self.reserve_leaf(arms.first + side, slot);
-    }
-
     pub(in crate::surface::proof) fn return_route(&self, slot: usize) -> Vec<(usize, usize)> {
         let mut block = self.leaves[slot];
         let mut route = Vec::new();

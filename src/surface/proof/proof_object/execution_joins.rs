@@ -1659,7 +1659,6 @@ impl<'a> Proof<'a> {
 
     /// The sibling has its own checked iteration leaf. Return the sole
     /// continuing arm to the enclosing split under its parent's identity.
-    /// Keep the case choice on the path for the loop certificate merger.
     pub(in crate::surface::proof) fn resume_maintenance_arm(
         &self,
         record: &ExecutionProofCaseSplit<'a>,
@@ -3478,31 +3477,34 @@ impl<'a> Proof<'a> {
         Ok(proof)
     }
 
-    pub(in crate::surface::proof) fn retain_preservation_outcomes(
+    /// The iteration owns both child certificates. Only the survivor's
+    /// execution and fact state cross this join.
+    pub(in crate::surface::proof) fn resume_maintenance_outcome(
         &self,
         record: &ExecutionSplit<'a>,
-        ensuring: Option<Vec<ProofAssertion>>,
-        select_returned: bool,
     ) -> Result<Self, ClickError> {
         let [Some(returned), Some(threw)] = record.arm_branches else {
             return Err(self.step_error("missing call outcome"));
         };
-        let [normal, exceptional] =
-            self.partition_steps_since(&record.marker, record.split, [returned, threw])?;
-        let call = record.call_outcomes.as_ref().expect("checked call split");
-        let step = ProofStep::CallOutcomes {
-            ensuring,
-            payload_bindings: call.payload_bindings.clone(),
-            returned_proof: Box::new(ProofCertificate::from_steps(normal)?),
-            threw_proof: Box::new(ProofCertificate::from_steps(exceptional)?),
-        };
-        let mut proof = self.focus_split_arm(record, select_returned)?;
-        proof.node = ProofNode::step_child(
-            &record.marker.node,
-            proof.focused_branch_id(),
-            Arc::new(step),
-        );
-        Ok(proof)
+        let parent = record.marker.node.focused_branch;
+        let execution = self.execution_view()?.execution.clone();
+        let state = self
+            .state
+            .publish_reserved_checked_frontier_join(
+                record.split,
+                [returned, threw],
+                parent,
+                self.facts().clone(),
+                execution,
+                Vec::new(),
+                Vec::new(),
+            )
+            .map_err(|_| self.step_error("the continuing call outcome lost its parent"))?;
+        Ok(Self {
+            state,
+            node: record.marker.node.clone(),
+            ..self.clone()
+        })
     }
 
     pub(in crate::surface::proof) fn focus_call_outcome_arm(

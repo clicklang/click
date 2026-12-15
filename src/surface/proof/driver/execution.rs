@@ -2714,7 +2714,14 @@ fn try_check_structural_function_proof_inner<'a>(
                 }
                 proof = proof.with_execution_tactic_index(*index)?;
                 let (next, used_continuation) = driven!(advance_prepared_execution_match(
-                    proof.prepare_execution_match(true, *source_index,)?,
+                    proof.prepare_execution_match(
+                        proof_match.ensuring.is_some()
+                            || arms.iter().any(|arm| {
+                                let effect = arm.effect();
+                                effect.direct || effect.nested
+                            }),
+                        *source_index
+                    )?,
                     proof_match,
                     arms,
                     Some(continuation),
@@ -3495,7 +3502,6 @@ pub(in crate::surface::proof) fn preservation_smart_step<'a>(
 pub(in crate::surface::proof) enum MaintenanceRoute<'a> {
     #[default]
     Iteration,
-    Call,
     Arm,
     Branch(ExecutionSplit<'a>),
     Scope,
@@ -3547,10 +3553,8 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a>(
                     proof.step_error("unsupported proof structure after a loop-body return")
                 }
             })?;
-            let mut can_finish = matches!(
-                route,
-                MaintenanceRoute::Call | MaintenanceRoute::Arm | MaintenanceRoute::Branch(_)
-            );
+            let mut can_finish =
+                matches!(route, MaintenanceRoute::Arm | MaintenanceRoute::Branch(_));
             for deferred in Arc::unwrap_or_clone(tactics) {
                 if matches!(
                     deferred.tactic,
@@ -3567,10 +3571,6 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a>(
                     deferred.tactic,
                     expansion_capture.as_deref_mut(),
                 )?;
-            }
-            if matches!(route, MaintenanceRoute::Call) {
-                tree.capture(&proof)?;
-                return Ok(proof);
             }
             tree.leaf(&proof, leaves.len())?;
             leaves.push(proof.clone());
@@ -3685,21 +3685,15 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a>(
                     .execution_view()
                     .is_ok_and(|view| view.frontier.is_at_function_exit());
                 if terminal_return {
-                    if matches!(route, MaintenanceRoute::Call) {
-                        tree.capture(&proof)?;
-                        return Ok(proof);
-                    }
                     tree.leaf(&proof, leaves.len())?;
                     leaves.push(proof.clone());
                     return Ok(proof);
                 }
-                if matches!(
-                    route,
-                    MaintenanceRoute::Branch(_) | MaintenanceRoute::Scope | MaintenanceRoute::Call
-                ) || (matches!(route, MaintenanceRoute::Arm)
-                    && (!proof.is_at_region_boundary()
-                        || proof.execution_view()?.frontier.loop_control
-                            == LoopControlExit::BodyEnd))
+                if matches!(route, MaintenanceRoute::Branch(_) | MaintenanceRoute::Scope)
+                    || (matches!(route, MaintenanceRoute::Arm)
+                        && (!proof.is_at_region_boundary()
+                            || proof.execution_view()?.frontier.loop_control
+                                == LoopControlExit::BodyEnd))
                 {
                     tree.capture(&proof)?;
                     *route = MaintenanceRoute::Rejoin(last_tactic);
@@ -3755,7 +3749,7 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a>(
                             proof = proof
                                 .at_source_tactic(indexed.source_index)
                                 .finish_source_branch_arm(record)?;
-                        } else if !matches!(route, MaintenanceRoute::Arm | MaintenanceRoute::Call) {
+                        } else if !matches!(route, MaintenanceRoute::Arm) {
                             return Err(proof
                                 .at_source_tactic(indexed.source_index)
                                 .step_error("`finish()` requires a split arm")
@@ -4227,11 +4221,11 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a>(
                     IterationSplit::Outcomes(ensuring.clone(), payload_bindings.clone()),
                 )?;
                 let mut fork = split;
-                let mut results = Vec::new();
+                let mut live = [None, None];
                 for (side, arm) in [returned_branch, threw_branch].into_iter().enumerate() {
                     let focused = fork.focus_call_outcome_arm(&record, side == 0, &at_call)?;
                     tree.enter(slots, side, &focused)?;
-                    let mut route = MaintenanceRoute::Call;
+                    let mut route = MaintenanceRoute::Arm;
                     fork = advance_preservation_region(
                         focused,
                         arm,
@@ -4246,45 +4240,39 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a>(
                         Some((*index, "outcomes")),
                     )?
                     .leave_call_outcome_arm(&at_call);
-                    results.push(fork.clone());
+                    if matches!(route, MaintenanceRoute::Rejoin(_)) {
+                        live[side] = Some(fork.clone());
+                    }
                 }
-                let [returned, threw]: [_; 2] = results.try_into().ok().unwrap();
-                let live = ContinuingArms::after_exits(
-                    returned.is_at_function_exit(),
-                    threw.is_at_function_exit(),
-                );
-                if live != ContinuingArms::Both {
-                    let returned_exit = live != ContinuingArms::Only(true);
-                    let exited = threw.focus_split_arm(&record, returned_exit)?;
-                    tree.exit(slots, usize::from(!returned_exit), leaves.len());
-                    leaves.push(exited);
-                    proof = threw
-                        .retain_preservation_outcomes(&record, ensuring.clone(), !returned_exit)?
-                        .restore_branch_local_scope_from(&owner);
-                    if live == ContinuingArms::Neither {
+                proof = match live {
+                    [None, None] => {
                         if !ends_after_split(continuation) {
                             return Err(owner.no_split_continuation("outcomes"));
                         }
-                        tree.exit(slots, 1, leaves.len());
-                        leaves.push(proof.clone());
-                        return Ok(proof);
+                        return Ok(fork);
                     }
-                    if let Some(assertions) = ensuring {
-                        proof = proof
-                            .check_named_sole_arm_interface("outcomes ensuring", assertions)?;
+                    [Some(only), None] | [None, Some(only)] => {
+                        let only = only
+                            .resume_maintenance_outcome(&record)?
+                            .restore_branch_local_scope_from(&owner);
+                        if let Some(assertions) = ensuring {
+                            only.check_named_sole_arm_interface("outcomes ensuring", assertions)?
+                        } else {
+                            only
+                        }
                     }
-                } else if same_live_execution_point(&returned, &threw) {
-                    proof = threw
-                        .join_focused_call_outcomes_interface(
-                            &record,
-                            ensuring.clone().unwrap_or_default(),
-                        )?
-                        .restore_execution_tactic_attribution(&owner)?;
-                } else {
-                    return Err(at_call.step_error(
-                        "the live arms of `outcomes` end at different program points, so they cannot rejoin",
-                    ));
-                }
+                    [Some(returned), Some(threw)] => {
+                        if !same_live_execution_point(&returned, &threw) {
+                            return Err(at_call.step_error("the live arms of `outcomes` end at different program points, so they cannot rejoin"));
+                        }
+                        threw
+                            .join_focused_call_outcomes_interface(
+                                &record,
+                                ensuring.clone().unwrap_or_default(),
+                            )?
+                            .restore_execution_tactic_attribution(&owner)?
+                    }
+                };
                 tree.resume(slots, &proof)?;
                 node = continuation;
                 last_tactic = Some((*index, "outcomes"));
