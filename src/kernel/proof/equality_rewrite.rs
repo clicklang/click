@@ -3348,7 +3348,7 @@ mod tests {
         ] {
             let memory = intern_memory(SymbolicMemory::new().store(
                 to.clone(),
-                ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(7u32.into())),
+                crate::kernel::test_terms::int32_literal_value(7),
             ));
             let point = ProgramPoint::at(&memory).for_exact_read();
             let load = KernelTerm::from_owned_machine_read(
@@ -3726,12 +3726,12 @@ mod tests {
             let from = Address::new(AddressBase::Temporary(1), AddressOffset::constant(0));
             let to = Address::new(AddressBase::Temporary(2), AddressOffset::constant(0));
             let store = |state: &crate::kernel::ExecutionState, cell: Address| {
-                state.clone().with_memory(state.memory().clone().store(
-                    cell,
-                    ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(
-                        1u32.into(),
-                    )),
-                ))
+                state.clone().with_memory(
+                    state
+                        .memory()
+                        .clone()
+                        .store(cell, crate::kernel::test_terms::int32_literal_value(1)),
+                )
             };
             let low = store(&crate::kernel::ExecutionState::new(), to.clone());
             let high = store(&low, to.offset_by_bytes(4));
@@ -3886,7 +3886,7 @@ mod tests {
         let to = Address::symbolic(Variable(998_961));
         let memory = crate::kernel::intern_memory(SymbolicMemory::new().store(
             to.clone(),
-            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(7u32.into())),
+            crate::kernel::test_terms::int32_literal_value(7),
         ));
         let read = |address: &Address| {
             let load = WrittenMachineRead::named(
