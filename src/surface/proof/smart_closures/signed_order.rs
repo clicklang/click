@@ -240,7 +240,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     ) -> Option<Proof<'a>> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("close_selected_signed_order");
-        let proof = retain_bounds(input, input.surface_goal()?, premises)?;
+        let goal_spelling = input.goal_spelling();
+        let proof = retain_bounds(input, goal_spelling.as_ref()?, premises)?;
         if proof.is_complete() {
             Some(proof)
         } else {

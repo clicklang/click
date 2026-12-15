@@ -251,7 +251,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             }
             _ => return None,
         };
-        let surface = match search_input.surface_goal()? {
+        let goal_spelling = search_input.goal_spelling();
+        let surface = match goal_spelling.as_ref()? {
             SyntaxProposition::Comparison {
                 left,
                 operator: ComparisonOperator::NotEqual,
@@ -363,8 +364,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_bridged_selected_arithmetic");
-        let (Some(goal), Some(surface_goal)) = (search_input.goal(), search_input.surface_goal())
-        else {
+        let goal_spelling = search_input.goal_spelling();
+        let (Some(goal), Some(surface_goal)) = (search_input.goal(), goal_spelling.as_ref()) else {
             return Ok(None);
         };
         if !crate::kernel::proof::integer_arithmetic::written_integer_affine_claim(goal) {
@@ -567,6 +568,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_equality_by_bounds_early");
+        let goal_spelling = search_input.goal_spelling();
         if let (
             Some((MachineIntegerType::Int64, CompareRelation::Equal, true)),
             Some(SyntaxProposition::Comparison { left, right, .. }),
@@ -574,7 +576,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             search_input
                 .goal()
                 .and_then(Proposition::machine_comparison_kind),
-            search_input.surface_goal(),
+            goal_spelling.as_ref(),
         ) && !writes_sum_or_difference(left, right)
         {
             return Ok(None);
@@ -603,8 +605,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("equality_by_bounds");
-        let (Some(goal), Some(surface_goal)) = (search_input.goal(), search_input.surface_goal())
-        else {
+        let goal_spelling = search_input.goal_spelling();
+        let (Some(goal), Some(surface_goal)) = (search_input.goal(), goal_spelling.as_ref()) else {
             return Ok(None);
         };
         // A plain 32-bit equality, with no sum or difference on either side,
@@ -980,15 +982,30 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_rewrite_differing_equality_side");
+        // Sides are matched as kernel terms; the written sides only spell
+        // the emitted steps.
+        let equality_sides =
+            |proposition: &Proposition| match proposition.written_integer_comparison() {
+                Some((crate::kernel::IntegerComparisonOperator::Equal, sides, true)) => Some(sides),
+                _ => None,
+            };
+        let Some(goal_sides) = search_input.goal().and_then(equality_sides) else {
+            return Ok(None);
+        };
+        let goal_spelling = search_input.goal_spelling();
         let Some(SyntaxProposition::Comparison {
             left: goal_left,
             operator: ComparisonOperator::Equal,
             right: goal_right,
-        }) = search_input.surface_goal()
+        }) = goal_spelling.as_ref()
         else {
             return Ok(None);
         };
+        let goal_written = [goal_left, goal_right];
         for pair in premises.iter().take(REWRITE_EQUALITIES) {
+            let Some(premise_sides) = equality_sides(&pair.0) else {
+                continue;
+            };
             let SyntaxProposition::Comparison {
                 left: premise_left,
                 operator: ComparisonOperator::Equal,
@@ -997,17 +1014,19 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             else {
                 continue;
             };
-            for (shared, desired) in [(goal_left, goal_right), (goal_right, goal_left)] {
-                let supplied = if shared == premise_left {
-                    premise_right
-                } else if shared == premise_right {
-                    premise_left
-                } else {
+            let premise_written = [premise_left, premise_right];
+            for shared in [0, 1] {
+                let desired_side = &goal_sides[1 - shared];
+                let Some(supplied_index) =
+                    (0..2).find(|&index| premise_sides[index] == goal_sides[shared])
+                else {
                     continue;
                 };
-                if supplied == desired {
+                if &premise_sides[1 - supplied_index] == desired_side {
                     continue;
                 }
+                let supplied = premise_written[1 - supplied_index];
+                let desired = goal_written[1 - shared];
                 check_verification_deadline()?;
                 if budget.attempts == 0 {
                     return Ok(None);
@@ -1165,8 +1184,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_definition_condition_closure");
-        let (Some(goal), Some(surface_goal)) = (search_input.goal(), search_input.surface_goal())
-        else {
+        let goal_spelling = search_input.goal_spelling();
+        let (Some(goal), Some(surface_goal)) = (search_input.goal(), goal_spelling.as_ref()) else {
             return Ok(None);
         };
         let functions = search_input.spec_functions();
@@ -1630,7 +1649,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                             }
                         }
                     }
-                    if let Some(goal) = scope.body().surface_goal()
+                    let goal_spelling = scope.body().goal_spelling();
+                    if let Some(goal) = goal_spelling.as_ref()
                         && !scope.is_complete()
                     {
                         return Err(scope.body().step_error(format!(
@@ -2135,8 +2155,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_machine_goal_through_integer_for");
-        let (Some(goal), Some(surface_goal)) = (search_input.goal(), search_input.surface_goal())
-        else {
+        let goal_spelling = search_input.goal_spelling();
+        let (Some(goal), Some(surface_goal)) = (search_input.goal(), goal_spelling.as_ref()) else {
             return Ok(None);
         };
         if !matches!(goal, Proposition::ConditionIs(_, true)) {

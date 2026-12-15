@@ -205,8 +205,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             return Ok(None);
         }
 
-        let Some(SyntaxProposition::Comparison { left, right, .. }) = input
-            .surface_goal()
+        let goal_spelling = input.goal_spelling();
+        let Some(SyntaxProposition::Comparison { left, right, .. }) = goal_spelling
+            .as_ref()
             .and_then(integer_composition::canonical_surface)
         else {
             return Ok(None);
@@ -298,7 +299,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_widened_unsigned_sum_using");
-        let (Some(goal), Some(surface)) = (input.goal(), input.surface_goal()) else {
+        let goal_spelling = input.goal_spelling();
+        let (Some(goal), Some(surface)) = (input.goal(), goal_spelling.as_ref()) else {
             return Ok(None);
         };
         let Proposition::ConditionIs(condition, _) = goal else {
@@ -502,7 +504,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         {
             return Ok(None);
         }
-        let Some(written_goal) = input.surface_goal() else {
+        let goal_spelling = input.goal_spelling();
+        let Some(written_goal) = goal_spelling.as_ref() else {
             return Ok(None);
         };
         let observed_goal = observed_native_surface_comparison(goal, written_goal);
@@ -974,8 +977,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         {
             return Ok(None);
         }
-        let Some(SyntaxProposition::Comparison { left, right, .. }) = input
-            .surface_goal()
+        let goal_spelling = input.goal_spelling();
+        let Some(SyntaxProposition::Comparison { left, right, .. }) = goal_spelling
+            .as_ref()
             .and_then(integer_composition::canonical_surface)
         else {
             return Ok(None);
@@ -1004,8 +1008,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let mut sources = premises.to_vec();
         let mut changed = false;
         for _ in 0..64 {
-            let Some(SyntaxProposition::Comparison { left, right, .. }) = proof
-                .surface_goal()
+            let goal_spelling = proof.goal_spelling();
+            let Some(SyntaxProposition::Comparison { left, right, .. }) = goal_spelling
+                .as_ref()
                 .and_then(integer_composition::canonical_surface)
             else {
                 break;
@@ -1170,6 +1175,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_conditional_bound_using");
+        let goal_spelling = input.goal_spelling();
         let Some(SyntaxProposition::Comparison {
             left,
             operator:
@@ -1178,8 +1184,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 | ComparisonOperator::GreaterEqual
                 | ComparisonOperator::GreaterThan,
             right,
-        }) = input
-            .surface_goal()
+        }) = goal_spelling
+            .as_ref()
             .and_then(integer_composition::canonical_surface)
         else {
             return Ok(None);

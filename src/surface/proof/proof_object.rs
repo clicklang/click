@@ -1446,6 +1446,14 @@ pub(super) struct OutcomeEvidence {
 type Obligation = KernelBranchObligation<PropositionPresentation, Arc<OutcomeProofData>>;
 
 type KernelProofHandle = KernelProofObject<ProofLocals, Obligation, ExecutionProofState>;
+
+thread_local! {
+    /// The last goal spelling raised, for [`Proof::goal_spelling`]. Holding
+    /// the state keeps its identity from being reused while remembered.
+    static GOAL_SPELLING: std::cell::RefCell<Option<(KernelProofHandle, bool, Option<SyntaxProposition>)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 type PropositionObligation =
     KernelPropositionObligation<PropositionPresentation, Arc<OutcomeProofData>>;
 type OutcomeObligation = FunctionOutcomeObligation<Arc<OutcomeProofData>>;
@@ -3541,17 +3549,38 @@ impl<'a> Proof<'a> {
         )
     }
 
-    /// Structural presentation from indexed names. Planning may use this for
-    /// private query shapes; actual goals still pass the exact lowering check.
     /// The focused goal's spelling, raised on demand from its kernel goal
     /// (`docs/internals/raise-lower-principle.md`): a recorded fact that
     /// states it, else its structural raising, checked to lower back to it.
     /// For emitting a written step only; search decides from [`Self::goal`].
+    /// Routes ask for one goal's spelling repeatedly, so the last answer is
+    /// kept for its immutable proof state, focused goal and search mode.
+    #[inline(never)]
     pub(in crate::surface::proof) fn goal_spelling(&self) -> Option<SyntaxProposition> {
+        let smart = crate::instrumentation::smart_tactic_active();
+        let remembered = GOAL_SPELLING.with(|memo| {
+            memo.borrow().as_ref().and_then(|(state, mode, spelling)| {
+                (state.shares_state_with(&self.state)
+                    && state.focused_branch() == self.state.focused_branch()
+                    && *mode == smart)
+                    .then(|| spelling.clone())
+            })
+        });
+        if let Some(spelling) = remembered {
+            return spelling;
+        }
         let goal = self.goal()?;
-        self.spelled_goal(goal)
-            .or_else(|| self.structural_goal_spelling(goal))
+        let spelling = self
+            .spelled_goal(goal)
+            .or_else(|| self.structural_goal_spelling(goal));
+        GOAL_SPELLING.with(|memo| {
+            *memo.borrow_mut() = Some((self.state.clone(), smart, spelling.clone()));
+        });
+        spelling
     }
+
+    /// Structural presentation from indexed names. Planning may use this for
+    /// private query shapes; actual goals still pass the exact lowering check.
 
     pub(in crate::surface::proof) fn structural_proposition_candidate(
         &self,

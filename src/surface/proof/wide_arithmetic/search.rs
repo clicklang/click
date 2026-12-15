@@ -50,8 +50,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         {
             return Err(None);
         }
-        if !search_input
-            .surface_goal()
+        let goal_spelling = search_input.goal_spelling();
+        if !goal_spelling
+            .as_ref()
             .and_then(native_relation_parts)
             .is_some_and(|(left, right, ..)| linear(&left) && linear(&right))
         {
@@ -61,10 +62,11 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             relation_parts(proposition)
                 .and_then(|(lower, upper, ..)| literal_carrier(&lower).or(literal_carrier(&upper)))
         };
+        let goal_spelling = search_input.goal_spelling();
         let stated = surface_premises
             .iter()
             .find_map(|premise| Carrier::of(&premise.kernel))
-            .or_else(|| search_input.surface_goal().and_then(written))
+            .or_else(|| goal_spelling.as_ref().and_then(written))
             .or_else(|| {
                 surface_premises
                     .iter()
@@ -113,8 +115,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let describe = crate::surface::diagnostics::describe_contract_expression;
         let spell = crate::surface::printing::source_click_proposition;
         let article = if carrier == Carrier::Int64 { "an" } else { "a" };
-        let (goal_lower, goal_upper, goal_relation, goal_forward) = search_input
-            .surface_goal()
+        let goal_spelling = search_input.goal_spelling();
+        let (goal_lower, goal_upper, goal_relation, goal_forward) = goal_spelling
+            .as_ref()
             .and_then(native_relation_parts)
             .ok_or_else(|| Some(format!("the {ty} goal has no source spelling to read")))?;
         // A goal written the other way round, `n > i` or `not (i < n)`, is

@@ -9109,6 +9109,12 @@ fn synthesize_observation_operand(
             *expression,
             format,
         )?)),
+        // An operand already converted to `format` reads at it; converting
+        // again would only restate the cast.
+        expression @ SyntaxTerm::CUnary {
+            op: CUnaryOp::Cast(CastShape { target_type, .. }),
+            ..
+        } if target_type == format => expression,
         // The node the cast's printed text parses to. Its Surface operand is
         // authoritative: it keeps resource fields and scoped bindings.
         expression => crate::surface::lowering::click_cast_term(expression, format, false, false),
