@@ -13593,6 +13593,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let cited = search_input.cite_premises(surfaces, "deduce premise").ok();
         // An explicitly cited goal needs no discovery. Check the entire
         // list even when the first citation already supplies the goal.
+        let driver = search_input.driver();
         if let Some(premises) = &cited
             && let Some(goal) = search_input.goal()
             && premises.iter().any(|premise| {
@@ -13608,7 +13609,25 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     .facts()
                     .listed_premise_available(&premise.kernel, &[], false)
             })
-            && let Ok(closed) = search_input.driver().apply_step(ProofStep::CloseByFact)
+            && let Ok(closed) = driver.apply_step(ProofStep::CloseByFact)
+        {
+            return Some(closed);
+        }
+        // The two bounds identify the predecessor theorem directly. Check
+        // that application before trying more general order theorems.
+        if let Some(premises) = &cited
+            && premises.len() == 2
+            && let Some(goal) = search_input.goal()
+            && signed_nonstrict_parts(goal).is_some()
+            && let Some(tactics) = plan_explicit_predecessor_upper_bound(
+                goal,
+                &premises
+                    .iter()
+                    .map(|premise| (premise.kernel.clone(), premise.spelling.clone()))
+                    .collect::<Vec<_>>(),
+            )
+            && let Ok(Some(closed)) = driver.try_generated_linear_script(&tactics)
+            && closed.focused_discharged()
         {
             return Some(closed);
         }
