@@ -458,6 +458,7 @@ mod tests {
 
     #[test]
     fn algebraic_constructor_match_keys_keep_native_field_identity() {
+        use crate::kernel::test_terms as roots;
         let _session = crate::kernel::VerificationSession::enter();
         let pointer = Pointer::new(
             Address::symbolic(Variable(999620)),
@@ -472,43 +473,52 @@ mod tests {
                 variant: "Arm".into(),
                 fields: vec![
                     AlgebraicValue::Program(ProgramValue::Pointer(pointer)),
-                    AlgebraicValue::Program(crate::kernel::int32(OldMachineTerm::add(
-                        OldMachineTerm::var(Variable(999621)),
-                        OldMachineTerm::constant(1),
+                    AlgebraicValue::Program(roots::int32_value(roots::folded_add(
+                        roots::int32_variable(999621),
+                        roots::int32_literal(1),
                     ))),
                 ],
             };
-            OldMachineTerm::AlgebraicMatch {
-                scrutinee: Box::new(source),
-                arms: vec![AlgebraicBitvectorMatchArm {
-                    variant: "Arm".into(),
-                    bindings: vec![
-                        AlgebraicValue::Program(ProgramValue::Pointer(Pointer::new(
-                            Address::symbolic(Variable(999623)),
-                            ProgramType::Int32Pointer,
-                        ))),
-                        AlgebraicValue::Program(ProgramValue::int32_variable(Variable(999624))),
-                    ],
-                    binding_names: Default::default(),
-                    body: OldMachineTerm::var(Variable(999622)),
-                }],
-            }
+            let mut import = KernelTermImport::default();
+            let scrutinee = import.algebraic(&source);
+            let arm = crate::kernel::KernelMatchArm::import(
+                &mut import,
+                "Arm",
+                &[
+                    AlgebraicValue::Program(ProgramValue::Pointer(Pointer::new(
+                        Address::symbolic(Variable(999623)),
+                        ProgramType::Int32Pointer,
+                    ))),
+                    AlgebraicValue::Program(roots::int32_variable_value(999624)),
+                ],
+                roots::int32_variable(999622),
+                &Default::default(),
+            );
+            KernelMatch::new(
+                KernelType::Program(ProgramType::Int32),
+                scrutinee,
+                vec![arm],
+            )
+            .unwrap()
+            .into_term()
         };
-        let native = [make(pointer.clone()), make(pointer)];
-        let roots = native
-            .each_ref()
-            .map(|value| KernelTermImport::default().machine(MachineIntegerType::Int32, value));
+        let roots = [make(pointer.clone()), make(pointer)];
         assert_ne!(roots[0], roots[1]);
         let exports = KernelTermExport::machine_export_count();
-        let observed = roots.map(|root| {
-            SharedMachineIntegerTerm::observe_shared(MachineIntegerType::Int32, root).unwrap()
+        let observed = roots.each_ref().map(|root| {
+            SharedMachineIntegerTerm::observe_shared(MachineIntegerType::Int32, root.clone())
+                .unwrap()
         });
         assert_eq!(observed[0], observed[1]);
-        for (observed, native) in observed.iter().zip(native) {
-            assert_eq!(
-                observed,
-                &SharedMachineIntegerTerm::intern(MachineIntegerType::Int32, native)
-            );
+        assert_eq!(
+            observed[0].shared_operand().unwrap(),
+            observed[1].shared_operand().unwrap()
+        );
+        for producer in &roots {
+            let exact =
+                SharedMachineIntegerTerm::from_shared(MachineIntegerType::Int32, producer.clone())
+                    .unwrap();
+            assert_eq!(exact.shared_operand(), Some(producer));
         }
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }

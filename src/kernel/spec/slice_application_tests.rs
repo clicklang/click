@@ -4,19 +4,16 @@
 //! a pass that rewrites the application's arguments rewrites the count's.
 use super::*;
 use crate::kernel::VerificationSession;
+use crate::kernel::test_terms as roots;
 
 fn bytes() -> ProgramType {
     ProgramType::SlicePointer(SliceElement::UInt8)
 }
 
-fn int32(id: u64) -> OldMachineTerm {
-    OldMachineTerm::var(Variable(id))
-}
-
 fn application(id: u64) -> SharedPureApplication {
     SharedPureApplication::intern(
         "bytes_of".into(),
-        vec![PureFunctionArgument::Value(crate::kernel::int32(int32(id)))],
+        vec![PureFunctionArgument::Value(roots::int32_variable_value(id))],
     )
 }
 
@@ -24,7 +21,7 @@ fn call(result_type: ProgramType, id: u64) -> SpecExpression {
     SpecExpression::PureFunctionApplication {
         name: "bytes_of".into(),
         arguments: vec![SpecPureFunctionArgument::Value(SpecExpression::value(
-            crate::kernel::int32(int32(id)),
+            roots::int32_variable_value(id),
         ))],
         result_type,
         pointer_result: None,
@@ -105,12 +102,10 @@ fn a_slice_application_names_both_components() {
 fn count_observations_keep_each_producers_argument_descriptor() {
     let _session = VerificationSession::enter();
     let format = MachineIntegerType::UInt64;
-    let word = int32(967_005);
-    let boxed = PureFunctionArgument::Value(crate::kernel::int32(word.clone()));
-    let retained = PureFunctionArgument::SharedMachine(SharedMachineIntegerTerm::intern(
-        MachineIntegerType::Int32,
-        word,
-    ));
+    let word = roots::int32_variable(967_005);
+    let boxed = PureFunctionArgument::Value(roots::int32_value(word.clone()));
+    let retained =
+        PureFunctionArgument::SharedMachine(roots::shared_machine(MachineIntegerType::Int32, word));
     for args in [[boxed.clone(), retained.clone()], [retained, boxed]] {
         let [first, second] =
             args.map(|arg| SharedPureApplication::intern("bytes_of".into(), vec![arg]));
@@ -149,13 +144,14 @@ fn count_observations_keep_each_producers_argument_descriptor() {
             assert_eq!(written, root);
         }
         for (application, root) in [first, second].into_iter().zip(roots) {
-            let native = OldMachineTerm::PureApplicationCount(application.clone());
-            let observed = SharedMachineIntegerTerm::intern(format, native);
+            let observed = SharedMachineIntegerTerm::observe_shared(format, root.clone()).unwrap();
             assert_eq!(observed, values[0]);
-            let OldMachineTerm::PureApplicationCount(written) = observed.structural_value() else {
+            let KernelTermNode::ApplicationCount(written) =
+                observed.shared_operand().unwrap().node()
+            else {
                 panic!("count observation")
             };
-            assert_eq!(written.payload_id(), application.payload_id());
+            assert_eq!(written.application.payload_id(), application.payload_id());
             let KernelTermNode::ApplicationCount(count) = root.node() else {
                 panic!("typed count")
             };
