@@ -38,20 +38,18 @@ fn a_literal_span_is_checked_in_the_selected_memory() {
     let id = StringLiteralId::new("literal_span", 0);
     let pointer = SymbolicMemory::string_literal_pointer(&id, b"ok\0");
     let memory = SymbolicMemory::new().with_read_only_block(pointer.base.clone(), 3);
-    let bytes = OldMachineTerm::var(Variable(92_001));
+    use crate::kernel::test_terms as t;
+    let bytes = t::int32_var(Variable(92_001));
     let facts = PureFactContext::new()
         .assume_condition_field(
-            StoredConditionTerm::signed_less_equal(0u32.into(), bytes.clone()),
+            t::conditions::signed_less_equal(t::int32_literal(0), bytes.clone()),
             true,
         )
         .assume_condition_field(
-            StoredConditionTerm::signed_less_equal(bytes.clone(), 3u32.into()),
+            t::conditions::signed_less_equal(bytes.clone(), t::int32_literal(3)),
             true,
         );
-    let stored_bytes = crate::kernel::StoredMachineTerm::from_written_word(
-        crate::kernel::MachineIntegerType::Int32,
-        bytes.clone(),
-    );
+    let stored_bytes = t::stored(bytes);
     assert!(facts.proves_memory_loadable(&memory, &Default::default(), &pointer, &stored_bytes));
     assert!(!facts.proves_memory_loadable(
         &SymbolicMemory::new(),
@@ -72,15 +70,12 @@ fn a_literal_span_is_checked_in_the_selected_memory() {
     );
     assert!(facts.proves_memory_loadable(&memory, &Default::default(), &alias, &stored_bytes));
 
-    let wide = OldMachineTerm::var(Variable(92_003));
+    let wide = t::uint64_var(Variable(92_003));
     let facts = facts.assume_condition_field(
-        StoredConditionTerm::uint64_less_equal(wide.clone(), OldMachineTerm::uint64_constant(3)),
+        t::conditions::uint64_less_equal(wide.clone(), t::uint64_literal(3)),
         true,
     );
-    let wide = crate::kernel::StoredMachineTerm::from_written_word(
-        crate::kernel::MachineIntegerType::UInt64,
-        wide,
-    );
+    let wide = t::stored(wide);
     assert!(facts.proves_native_memory_loadable(&memory, &Default::default(), &pointer, &wide));
     assert!(!facts.proves_native_memory_loadable(
         &SymbolicMemory::new(),

@@ -20,8 +20,6 @@ use std::sync::Arc;
 use crate::persistent::PersistentMap;
 
 #[cfg(test)]
-use super::OldMachineTerm;
-#[cfg(test)]
 use super::Proposition;
 use super::borrows::{BorrowBinding, BorrowLedger, StableViewTransferPlan};
 use super::functions::suspend_verified_worker;
@@ -793,6 +791,7 @@ impl ThreadHandle {
 #[cfg(test)]
 mod handle_tests {
     use super::*;
+    use crate::kernel::test_terms as t;
 
     #[test]
     fn handle_is_a_shared_opaque_word_without_numeric_or_join_authority() {
@@ -842,10 +841,7 @@ mod handle_tests {
         assert_eq!(KernelTermExport::machine(&shared).unwrap(), native);
         assert_eq!(native.as_machine_constant(), None);
         for number in [0, 42, 43] {
-            let equality = crate::kernel::StoredConditionTerm::uint64_equal(
-                native.clone(),
-                OldMachineTerm::uint64_constant(number),
-            );
+            let equality = t::conditions::uint64_equal(shared.clone(), t::uint64_literal(number));
             assert_eq!(
                 PureFactContext::new().decide_boolean_operand(equality.producer_view()),
                 None
@@ -863,11 +859,10 @@ mod handle_tests {
                 None
             );
         }
-        let old_encoding = ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
-            OldMachineTerm::PureFunctionApplication {
-                name: format!("\0click.pthread.handle:{}", id.0),
-                arguments: vec![],
-            },
+        let old_encoding = t::uint64_value(t::word_call(
+            MachineIntegerType::UInt64,
+            format!("\0click.pthread.handle:{}", id.0),
+            vec![],
         ));
         assert_eq!(ThreadHandle::from_program_value(&old_encoding), None);
     }
@@ -876,16 +871,13 @@ mod handle_tests {
     fn forwarded_handle_resolution_uses_equality_and_preserves_forks() {
         use super::super::Variable;
         let _session = super::super::VerificationSession::enter();
-        let alias = OldMachineTerm::var(Variable(1008891));
-        let value =
-            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(alias.clone()));
+        let alias = t::uint64_var(Variable(1008891));
+        let value = t::uint64_value(alias.clone());
         let equality = |handle| {
             Proposition::condition_is(
-                crate::kernel::StoredConditionTerm::uint64_equal(
+                t::conditions::uint64_equal(
                     alias.clone(),
-                    crate::kernel::KernelTerm::thread_handle(handle)
-                        .retained_machine_leaf()
-                        .unwrap(),
+                    crate::kernel::KernelTerm::thread_handle(handle),
                 ),
                 true,
             )
