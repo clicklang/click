@@ -4770,6 +4770,42 @@ fn first(data: &[u8]) -> bool {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: capture trim_ascii and reject a length-preserving contract"]
+fn charon_str_trim_ascii() {
+    let p = Project::new(
+        "pub fn trim(s: &str) -> &str { s.trim_ascii() }
+         pub fn size(s: &str) -> usize { s.trim_ascii().len() }",
+    );
+    let sidecar = r#"import click::rust::str;
+import click::utf8;
+verifying "borrow.rs";
+
+fn trim(s: &str) -> &str {
+    ensures str::trimmed_ascii(s, result);
+    ensures result.len() <= s.len();
+    ensures utf8::valid(s.as_ptr(), s.len());
+}
+
+fn size(s: &str) -> usize {
+    ensures result <= s.len();
+}"#;
+    fs::write(p.root.join("borrow.click"), sidecar).unwrap();
+    p.refresh().unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(sidecar, &prepared)
+        .unwrap_or_else(|error| panic!("{error:?}"));
+    let wrong = sidecar.replace("result <= s.len()", "result == s.len()");
+    assert_ne!(wrong, sidecar);
+    let error = verify_rust_function(&wrong, &prepared, "size").unwrap_err();
+    assert_eq!(
+        error.kind(),
+        click::surface::ClickErrorKind::Proof,
+        "{error}"
+    );
+}
+
+#[test]
 fn charon_str_ascii_uses_declared_interface() {
     let p = Project::new("pub fn ascii(s: &str) -> bool { s.is_ascii() }");
     let sidecar = r#"import click::utf8;

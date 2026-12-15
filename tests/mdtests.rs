@@ -45,6 +45,7 @@ const QUARANTINED: &[(&str, &str)] = &[];
 /// libraries stay in the gate so it checks both sides of their imports. Run
 /// one with `MDTEST_FILTER=<name>`.
 const NIGHTLY: &[&str] = &[
+    "ascii_trim.md", // 21s focused: prove the retained interval has two UTF-8 boundaries
     "stable_view_first_borrow_on_loop_exit.md", // 0.8s focused: the first loan is on one break path
     "c_function_type_typedef.md", // 0.86s focused: verify callback dispatch through an alias parameter and a field
     "pointer_offset_explicit_bridge.md", // 0.81s focused: explicit scalar-pointer law applications

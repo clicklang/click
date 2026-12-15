@@ -118,3 +118,11 @@ theorem same_content_byte(left: uint8[], n: uint64, right: uint8[], m: uint64, i
 predicate ascii_whitespace(b: uint8) {
     b == 9u8 or b == 10u8 or b == 12u8 or b == 13u8 or b == 32u8
 }
+
+predicate ascii_trim(data: uint8[], len: uint64, lo: uint64, hi: uint64) {
+    lo <= hi and hi <= len and
+    (forall (i: uint64) { i < lo implies bytes::ascii_whitespace(data[i]) }) and
+    (forall (i: uint64) { hi <= i and i < len implies bytes::ascii_whitespace(data[i]) }) and
+    (lo == hi or
+        (not bytes::ascii_whitespace(data[lo]) and not bytes::ascii_whitespace(data[hi - 1u64])))
+}

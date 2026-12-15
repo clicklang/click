@@ -34,3 +34,11 @@ function from_utf8_unchecked(v: Slice<uint8>) -> Str;
 predicate equal(left: Str, right: Str) {
     bytes::same_content(str::as_ptr(left), str::len(left), str::as_ptr(right), str::len(right))
 }
+
+predicate trimmed_ascii(s: Str, trimmed: Str) {
+    exists (lo: uint64, hi: uint64) {
+        lo <= hi and hi <= str::len(s) and
+        bytes::ascii_trim(str::as_ptr(s), str::len(s), lo, hi) and
+        str::len(trimmed) == hi - lo and str::as_ptr(trimmed) == str::as_ptr(s) + lo
+    }
+}

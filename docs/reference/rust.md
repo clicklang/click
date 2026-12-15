@@ -1446,6 +1446,17 @@ This is a reported Rust core assumption. The pure specification cast
 Rust's `s.is_ascii()` tests [`utf8::ascii`](library/index.md#utf8ascii)
 over the same bytes. An empty string passes this test.
 
+Rust's `s.trim_ascii()` returns a borrowed substring with all leading and
+trailing [ASCII whitespace](library/index.md#bytesascii_whitespace) removed.
+For example, `"  café au lait\t"` becomes `"café au lait"`. Vertical tabs
+and nonbreaking spaces remain. The result satisfies
+[`str::trimmed_ascii(s, result)`](library/index.md#strtrimmed_ascii)
+and is valid UTF-8. All-whitespace input yields an empty slice, with
+no particular offset promised. See `mdtests/ascii_trim.md` for the proof
+of UTF-8 validity over the retained input range. A wrapper can forward
+`str::trimmed_ascii(s, result)` directly. The implicit proof may miss
+`utf8::valid(result.as_ptr(), result.len())` after the return storage write.
+
 Rust's `s.is_char_boundary(index)` returns the shared
 [`utf8::boundary`](library/index.md#utf8boundary) predicate at that byte
 offset. For `"é"`, byte 1 is inside the character, byte 2 is the end
