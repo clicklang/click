@@ -2018,10 +2018,8 @@ macro_rules! binary_term {
 }
 pub(crate) use binary_term;
 
-/// Builds the bare machine node `$left op $right` at one format, unfolded,
-/// from owned operands: `binary_node!(Int32, Add, left, right)`, or at a
-/// format value, `binary_node!(@ format, Add, left, right)`. The folding
-/// constructors (`OldMachineTerm::add`, `machine_binary`, ...) simplify.
+/// Build an unfolded binary operation for tests that inspect its spelling.
+#[cfg(test)]
 macro_rules! binary_node {
     (@ $format:expr, $op:ident, $left:expr, $right:expr $(,)?) => {
         $crate::kernel::OldMachineTerm::written_binary($format, $crate::kernel::MachineBinaryOp::$op, $left, $right)
@@ -2030,6 +2028,7 @@ macro_rules! binary_node {
         $crate::kernel::binary_node!(@ $crate::kernel::MachineIntegerType::$format, $op, $left, $right)
     };
 }
+#[cfg(test)]
 pub(crate) use binary_node;
 
 /// The low 32 bits of a written word.

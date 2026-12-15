@@ -1,7 +1,6 @@
 use super::*;
 #[cfg(test)]
 use crate::kernel::OverflowOperation;
-use crate::kernel::binary_node;
 #[cfg(test)]
 use crate::kernel::binary_term;
 use crate::kernel::execution_value::machine_word_root;
@@ -1124,198 +1123,6 @@ impl OldMachineTerm {
         }
     }
 
-    pub(in crate::kernel) fn divide(left: Self, right: Self) -> Self {
-        let (left, right) = (left.into_word32(), right.into_word32());
-        match (left.word_constant(), right.word_constant()) {
-            (Some(left_bits), Some(right_bits)) => {
-                match checked_signed_divide_const(left_bits, right_bits) {
-                    Some(value) => Self::constant(value),
-                    None => binary_node!(
-                        Int32,
-                        Divide,
-                        Self::constant(left_bits),
-                        Self::constant(right_bits),
-                    ),
-                }
-            }
-            (_, Some(1)) => left,
-            _ => binary_node!(Int32, Divide, left, right),
-        }
-    }
-
-    pub(crate) fn unsigned_divide(left: Self, right: Self) -> Self {
-        let format = MachineIntegerType::UInt32;
-        let (left, right) = (
-            Self::operand32(format, left),
-            Self::operand32(format, right),
-        );
-        match (left.word_constant(), right.word_constant()) {
-            (Some(left_bits), Some(right_bits)) => {
-                match checked_unsigned_divide_const(left_bits, right_bits) {
-                    Some(value) => Self::constant_at32(format, value),
-                    None => Self::node32(format, MachineBinaryOp::Divide, left, right),
-                }
-            }
-            (_, Some(1)) => left,
-            _ => Self::node32(format, MachineBinaryOp::Divide, left, right),
-        }
-    }
-
-    pub(in crate::kernel) fn remainder(left: Self, right: Self) -> Self {
-        let (left, right) = (left.into_word32(), right.into_word32());
-        match (left.word_constant(), right.word_constant()) {
-            (Some(left_bits), Some(right_bits)) => {
-                match checked_signed_remainder_const(left_bits, right_bits) {
-                    Some(value) => Self::constant(value),
-                    None => binary_node!(
-                        Int32,
-                        Remainder,
-                        Self::constant(left_bits),
-                        Self::constant(right_bits),
-                    ),
-                }
-            }
-            _ => binary_node!(Int32, Remainder, left, right),
-        }
-    }
-
-    pub(crate) fn unsigned_remainder(left: Self, right: Self) -> Self {
-        let format = MachineIntegerType::UInt32;
-        let (left, right) = (
-            Self::operand32(format, left),
-            Self::operand32(format, right),
-        );
-        match (left.word_constant(), right.word_constant()) {
-            (Some(left_bits), Some(right_bits)) => {
-                match checked_unsigned_remainder_const(left_bits, right_bits) {
-                    Some(value) => Self::constant_at32(format, value),
-                    None => Self::node32(format, MachineBinaryOp::Remainder, left, right),
-                }
-            }
-            _ => Self::node32(format, MachineBinaryOp::Remainder, left, right),
-        }
-    }
-
-    pub(in crate::kernel) fn shift_left(left: Self, right: Self) -> Self {
-        let (left, right) = (left.into_word32(), right.into_word32());
-        match (left.word_constant(), right.word_constant()) {
-            (Some(left_bits), Some(right_bits)) => {
-                match checked_signed_shift_left_const(left_bits, right_bits) {
-                    Some(value) => Self::constant(value),
-                    None => binary_node!(
-                        Int32,
-                        ShiftLeft,
-                        Self::constant(left_bits),
-                        Self::constant(right_bits),
-                    ),
-                }
-            }
-            _ => binary_node!(Int32, ShiftLeft, left, right),
-        }
-    }
-
-    pub(in crate::kernel) fn arithmetic_shift_right(left: Self, right: Self) -> Self {
-        let (left, right) = (left.into_word32(), right.into_word32());
-        match (left.word_constant(), right.word_constant()) {
-            (Some(left_bits), Some(right_bits)) => {
-                match checked_arithmetic_shift_right_const(left_bits, right_bits) {
-                    Some(value) => Self::constant(value),
-                    None => binary_node!(
-                        Int32,
-                        ShiftRight,
-                        Self::constant(left_bits),
-                        Self::constant(right_bits),
-                    ),
-                }
-            }
-            (_, Some(0)) => left,
-            _ => binary_node!(Int32, ShiftRight, left, right),
-        }
-    }
-
-    pub(crate) fn logical_shift_right(left: Self, right: Self) -> Self {
-        let format = MachineIntegerType::UInt32;
-        let (left, right) = (
-            Self::operand32(format, left),
-            Self::operand32(format, right),
-        );
-        match (left.word_constant(), right.word_constant()) {
-            (Some(left_bits), Some(right_bits)) => {
-                match checked_logical_shift_right_const(left_bits, right_bits) {
-                    Some(value) => Self::constant_at32(format, value),
-                    None => Self::node32(format, MachineBinaryOp::ShiftRight, left, right),
-                }
-            }
-            (_, Some(0)) => left,
-            _ => Self::node32(format, MachineBinaryOp::ShiftRight, left, right),
-        }
-    }
-
-    /// `left & right` at the 32-bit `format`, folded.
-    pub(crate) fn bitwise_and_at(format: MachineIntegerType, left: Self, right: Self) -> Self {
-        let (left, right) = (
-            Self::operand32(format, left),
-            Self::operand32(format, right),
-        );
-        match (left.word_constant(), right.word_constant()) {
-            (Some(left), Some(right)) => Self::constant_at32(format, left & right),
-            (_, Some(u32::MAX)) => left,
-            (Some(u32::MAX), _) => right,
-            (_, Some(0)) | (Some(0), _) => Self::constant_at32(format, 0),
-            _ if left == right => left,
-            _ => Self::node32(format, MachineBinaryOp::BitwiseAnd, left, right),
-        }
-    }
-
-    /// `left | right` at the 32-bit `format`, folded.
-    pub(crate) fn bitwise_or_at(format: MachineIntegerType, left: Self, right: Self) -> Self {
-        let (left, right) = (
-            Self::operand32(format, left),
-            Self::operand32(format, right),
-        );
-        match (left.word_constant(), right.word_constant()) {
-            (Some(left), Some(right)) => Self::constant_at32(format, left | right),
-            (_, Some(0)) => left,
-            (Some(0), _) => right,
-            (_, Some(u32::MAX)) | (Some(u32::MAX), _) => Self::constant_at32(format, u32::MAX),
-            _ if left == right => left,
-            _ => Self::node32(format, MachineBinaryOp::BitwiseOr, left, right),
-        }
-    }
-
-    /// `left ^ right` at the 32-bit `format`, normalized: the operands of a
-    /// chain of `format`'s `^` are sorted, pairs cancel, and the constants
-    /// fold into one.
-    pub(crate) fn bitwise_xor_at(format: MachineIntegerType, left: Self, right: Self) -> Self {
-        let (left, right) = (
-            Self::operand32(format, left),
-            Self::operand32(format, right),
-        );
-        let root = KernelTerm::checked_word32_xor(
-            format,
-            machine_word_root(format, left),
-            machine_word_root(format, right),
-        );
-        KernelTermExport::machine(&root).expect("normalized written XOR")
-    }
-
-    /// `left << right` at `uint32`: the bits shifted, a constant count below
-    /// 32 folding a constant operand, a zero count the operand itself.
-    pub(crate) fn uint32_shift_left(left: Self, right: Self) -> Self {
-        let format = MachineIntegerType::UInt32;
-        let (left, right) = (
-            Self::operand32(format, left),
-            Self::operand32(format, right),
-        );
-        match (left.word_constant(), right.word_constant()) {
-            (Some(bits), Some(count)) if checked_shift_count_const(count).is_some() => {
-                Self::constant_at32(format, bits.wrapping_shl(count))
-            }
-            (_, Some(0)) => left,
-            _ => Self::node32(format, MachineBinaryOp::ShiftLeft, left, right),
-        }
-    }
-
     pub fn if_then_else(condition: StoredConditionTerm, then_term: Self, else_term: Self) -> Self {
         Self::if_then_else_stored(condition, then_term, else_term)
     }
@@ -1940,15 +1747,6 @@ fn float_binary_bits(
     }
 }
 
-fn int64_shift_count_constant(term: &OldMachineTerm) -> Option<u32> {
-    use MachineIntegerType::{Int32, Int64, UInt32, UInt64};
-    match MachineOperandView::from(term).written_leaf()? {
-        WrittenMachineLeaf::Literal(Int32 | UInt32, bits) => Some(bits as u32),
-        WrittenMachineLeaf::Literal(Int64 | UInt64, bits) => u32::try_from(bits as u64).ok(),
-        _ => None,
-    }
-}
-
 impl OldMachineTerm {
     pub(crate) fn int64_from_32(value: Self) -> Self {
         let value = value.into_word32();
@@ -2181,42 +1979,6 @@ impl OldMachineTerm {
         }
     }
 
-    /// Logical arithmetic preserves symbolic operations so a stored raw
-    /// operation has an exact Surface spelling. Only two literal operands
-    /// use the constant evaluator; algebraic identities belong to checking.
-    // TODO(M5-delete): callers move to `KernelTerm::logical_machine_binary`.
-    #[cfg(test)]
-    pub(crate) fn logical_machine_binary(
-        format: MachineIntegerType,
-        op: MachineBinaryOp,
-        left: Self,
-        right: Self,
-    ) -> Self {
-        let literal = |value: &Self| {
-            matches!(
-                value.written_literal_bits(),
-                Some((
-                    crate::kernel::MachineIntegerType::Int32
-                        | crate::kernel::MachineIntegerType::UInt32,
-                    _
-                )) | Some((crate::kernel::MachineIntegerType::Int64, _))
-                    | Some((crate::kernel::MachineIntegerType::UInt64, _))
-            )
-        };
-        if literal(&left) && literal(&right) {
-            return Self::machine_binary(format, op, left, right);
-        }
-        if format.format().bits() == 32 {
-            return Self::node32(
-                format,
-                op,
-                Self::operand32(format, left),
-                Self::operand32(format, right),
-            );
-        }
-        Self::written_binary(format, op, left, right)
-    }
-
     /// Construct the binary operator as written, without evaluating either operand.
     pub(crate) fn written_binary(
         format: MachineIntegerType,
@@ -2233,64 +1995,6 @@ impl OldMachineTerm {
         }
     }
 
-    /// `left op right` at a 32- or 64-bit `format`, through the operator's
-    /// smart constructor. Division, remainder and right shift are signed at
-    /// a signed format and unsigned at an unsigned one; every other operator
-    /// is built at the format asked, over operands in that format
-    /// (`design/machine-integers.md`, "Every format its own nodes").
-    pub(crate) fn machine_binary(
-        format: MachineIntegerType,
-        op: MachineBinaryOp,
-        left: Self,
-        right: Self,
-    ) -> Self {
-        use MachineBinaryOp as Op;
-        use MachineIntegerType as Ty;
-        match (format, op) {
-            (Ty::Int32 | Ty::UInt32, Op::Add) => Self::add_at(format, left, right),
-            (Ty::Int32 | Ty::UInt32, Op::Subtract) => Self::subtract_at(format, left, right),
-            (Ty::Int32 | Ty::UInt32, Op::Multiply) => Self::multiply_at(format, left, right),
-            (Ty::Int32, Op::Divide) => Self::divide(left, right),
-            (Ty::UInt32, Op::Divide) => Self::unsigned_divide(left, right),
-            (Ty::Int32, Op::Remainder) => Self::remainder(left, right),
-            (Ty::UInt32, Op::Remainder) => Self::unsigned_remainder(left, right),
-            (Ty::Int32, Op::ShiftLeft) => Self::shift_left(left, right),
-            (Ty::UInt32, Op::ShiftLeft) => Self::uint32_shift_left(left, right),
-            (Ty::Int32, Op::ShiftRight) => Self::arithmetic_shift_right(left, right),
-            (Ty::UInt32, Op::ShiftRight) => Self::logical_shift_right(left, right),
-            (Ty::Int32 | Ty::UInt32, Op::BitwiseAnd) => Self::bitwise_and_at(format, left, right),
-            (Ty::Int32 | Ty::UInt32, Op::BitwiseOr) => Self::bitwise_or_at(format, left, right),
-            (Ty::Int32 | Ty::UInt32, Op::BitwiseXor) => Self::bitwise_xor_at(format, left, right),
-            (Ty::Int64, Op::Add) => Self::int64_add(left, right),
-            (Ty::Int64, Op::Subtract) => Self::int64_subtract(left, right),
-            (Ty::Int64, Op::Multiply) => Self::int64_multiply(left, right),
-            (Ty::Int64, Op::Divide) => Self::int64_divide(left, right),
-            (Ty::Int64, Op::Remainder) => Self::int64_remainder(left, right),
-            (Ty::Int64, Op::ShiftLeft) => Self::int64_shift_left(left, right),
-            (Ty::Int64, Op::ShiftRight) => Self::int64_arithmetic_shift_right(left, right),
-            (Ty::Int64, Op::BitwiseAnd) => Self::int64_bitwise_and(left, right),
-            (Ty::Int64, Op::BitwiseOr) => Self::int64_bitwise_or(left, right),
-            (Ty::Int64, Op::BitwiseXor) => Self::int64_bitwise_xor(left, right),
-            (Ty::UInt64, Op::Add) => Self::uint64_add(left, right),
-            (Ty::UInt64, Op::Subtract) => Self::uint64_subtract(left, right),
-            (Ty::UInt64, Op::Multiply) => Self::uint64_multiply(left, right),
-            (Ty::UInt64, Op::Divide) => Self::uint64_divide(left, right),
-            (Ty::UInt64, Op::Remainder) => Self::uint64_remainder(left, right),
-            (Ty::UInt64, Op::ShiftLeft) => Self::uint64_shift_left(left, right),
-            (Ty::UInt64, Op::ShiftRight) => Self::uint64_logical_shift_right(left, right),
-            (Ty::UInt64, Op::BitwiseAnd) => Self::uint64_bitwise_and(left, right),
-            (Ty::UInt64, Op::BitwiseOr) => Self::uint64_bitwise_or(left, right),
-            (Ty::UInt64, Op::BitwiseXor) => Self::uint64_bitwise_xor(left, right),
-            (Ty::Int8 | Ty::UInt8 | Ty::Int16 | Ty::UInt16, op)
-                if crate::kernel::primitives::is_native_narrow_operator(op) =>
-            {
-                Self::narrow_binary(format, op, left, right)
-            }
-            _ => panic!("no {format:?} machine binary operator yet"),
-        }
-    }
-
-    /// Preserve the written operation and operand without arithmetic reductions.
     #[cfg(test)]
     pub(crate) fn written_unary(
         format: MachineIntegerType,
@@ -2339,142 +2043,11 @@ impl OldMachineTerm {
     /// 2^N; a shift folds only by a constant count below N, as the 32-bit
     /// shifts do. Every other operand pair is the node itself. One match on
     /// each root.
-    fn narrow_binary(
-        format: MachineIntegerType,
-        op: MachineBinaryOp,
-        left: Self,
-        right: Self,
-    ) -> Self {
-        crate::instrumentation::record_deterministic_work(1);
-        let count = || {
-            if op == MachineBinaryOp::ShiftLeft {
-                right.as_const().map(u128::from)
-            } else {
-                None
-            }
-        };
-        let folded = left.narrow_constant_bits(format).and_then(|a| {
-            op.evaluate_narrow(
-                format,
-                a,
-                right.narrow_constant_bits(format).or_else(count)?,
-            )
-        });
-        match folded {
-            Some(bits) => Self::narrow_constant(format, bits),
-            None => Self::written_binary(format, op, left, right),
-        }
-    }
-
-    pub(crate) fn int64_add(left: Self, right: Self) -> Self {
-        Self::int64_binary(left, right, i64::checked_add, MachineBinaryOp::Add)
-    }
-
     pub(crate) fn int64_subtract(left: Self, right: Self) -> Self {
         if left == right {
             return Self::int64_constant(0);
         }
         Self::int64_binary(left, right, i64::checked_sub, MachineBinaryOp::Subtract)
-    }
-
-    pub(crate) fn int64_multiply(left: Self, right: Self) -> Self {
-        // As at the narrower widths: neither identity can overflow.
-        match (int64_constant(&left), int64_constant(&right)) {
-            (_, Some(1)) => return left,
-            (Some(1), _) => return right,
-            (_, Some(0)) | (Some(0), _) => return Self::int64_constant(0),
-            _ => {}
-        }
-        Self::int64_binary(left, right, i64::checked_mul, MachineBinaryOp::Multiply)
-    }
-
-    pub(crate) fn int64_divide(left: Self, right: Self) -> Self {
-        Self::int64_binary(
-            left,
-            right,
-            checked_int64_divide_const,
-            MachineBinaryOp::Divide,
-        )
-    }
-
-    pub(crate) fn int64_remainder(left: Self, right: Self) -> Self {
-        Self::int64_binary(
-            left,
-            right,
-            checked_int64_remainder_const,
-            MachineBinaryOp::Remainder,
-        )
-    }
-
-    pub(crate) fn int64_shift_left(left: Self, right: Self) -> Self {
-        match (int64_constant(&left), int64_shift_count_constant(&right)) {
-            (Some(left), Some(count)) if left >= 0 && count < 64 => {
-                checked_int64_shift_left(left, count)
-                    .map(Self::int64_constant)
-                    .unwrap_or_else(|| {
-                        Self::written_binary(
-                            MachineIntegerType::Int64,
-                            MachineBinaryOp::ShiftLeft,
-                            Self::int64_constant(left),
-                            right,
-                        )
-                    })
-            }
-            _ => Self::written_binary(
-                MachineIntegerType::Int64,
-                MachineBinaryOp::ShiftLeft,
-                left,
-                right,
-            ),
-        }
-    }
-
-    pub(crate) fn int64_arithmetic_shift_right(left: Self, right: Self) -> Self {
-        match (int64_constant(&left), int64_shift_count_constant(&right)) {
-            (Some(left), Some(count)) if count < 64 => Self::int64_constant(left >> count),
-            _ => Self::written_binary(
-                MachineIntegerType::Int64,
-                MachineBinaryOp::ShiftRight,
-                left,
-                right,
-            ),
-        }
-    }
-
-    pub(crate) fn int64_bitwise_and(left: Self, right: Self) -> Self {
-        match (int64_constant(&left), int64_constant(&right)) {
-            (Some(left), Some(right)) => Self::int64_constant(left & right),
-            _ => Self::written_binary(
-                MachineIntegerType::Int64,
-                MachineBinaryOp::BitwiseAnd,
-                left,
-                right,
-            ),
-        }
-    }
-
-    pub(crate) fn int64_bitwise_or(left: Self, right: Self) -> Self {
-        match (int64_constant(&left), int64_constant(&right)) {
-            (Some(left), Some(right)) => Self::int64_constant(left | right),
-            _ => Self::written_binary(
-                MachineIntegerType::Int64,
-                MachineBinaryOp::BitwiseOr,
-                left,
-                right,
-            ),
-        }
-    }
-
-    pub(crate) fn int64_bitwise_xor(left: Self, right: Self) -> Self {
-        match (int64_constant(&left), int64_constant(&right)) {
-            (Some(left), Some(right)) => Self::int64_constant(left ^ right),
-            _ => Self::written_binary(
-                MachineIntegerType::Int64,
-                MachineBinaryOp::BitwiseXor,
-                left,
-                right,
-            ),
-        }
     }
 
     fn uint64_binary(
@@ -2574,30 +2147,6 @@ impl OldMachineTerm {
         )
     }
 
-    pub(crate) fn uint64_multiply(left: Self, right: Self) -> Self {
-        match (uint64_constant(&left), uint64_constant(&right)) {
-            (_, Some(1)) => return left,
-            (Some(1), _) => return right,
-            (_, Some(0)) | (Some(0), _) => return Self::uint64_constant(0),
-            _ => {}
-        }
-        Self::uint64_binary(
-            left,
-            right,
-            |left, right| Some(left.wrapping_mul(right)),
-            MachineBinaryOp::Multiply,
-        )
-    }
-
-    pub(crate) fn uint64_divide(left: Self, right: Self) -> Self {
-        Self::uint64_binary(
-            left,
-            right,
-            checked_uint64_divide_const,
-            MachineBinaryOp::Divide,
-        )
-    }
-
     pub(crate) fn uint64_remainder(left: Self, right: Self) -> Self {
         Self::uint64_binary(
             left,
@@ -2605,32 +2154,6 @@ impl OldMachineTerm {
             checked_uint64_remainder_const,
             MachineBinaryOp::Remainder,
         )
-    }
-
-    pub(crate) fn uint64_shift_left(left: Self, right: Self) -> Self {
-        match (uint64_constant(&left), int64_shift_count_constant(&right)) {
-            (Some(left), Some(count)) if count < 64 => {
-                Self::uint64_constant(left.wrapping_shl(count))
-            }
-            _ => Self::written_binary(
-                MachineIntegerType::UInt64,
-                MachineBinaryOp::ShiftLeft,
-                left,
-                right,
-            ),
-        }
-    }
-
-    pub(crate) fn uint64_logical_shift_right(left: Self, right: Self) -> Self {
-        match (uint64_constant(&left), int64_shift_count_constant(&right)) {
-            (Some(left), Some(count)) if count < 64 => Self::uint64_constant(left >> count),
-            _ => Self::written_binary(
-                MachineIntegerType::UInt64,
-                MachineBinaryOp::ShiftRight,
-                left,
-                right,
-            ),
-        }
     }
 
     pub(crate) fn uint64_bitwise_and(left: Self, right: Self) -> Self {
@@ -2732,18 +2255,6 @@ impl OldMachineTerm {
             _ => Self::written_binary(
                 MachineIntegerType::UInt64,
                 MachineBinaryOp::BitwiseOr,
-                left,
-                right,
-            ),
-        }
-    }
-
-    pub(crate) fn uint64_bitwise_xor(left: Self, right: Self) -> Self {
-        match (uint64_constant(&left), uint64_constant(&right)) {
-            (Some(left), Some(right)) => Self::uint64_constant(left ^ right),
-            _ => Self::written_binary(
-                MachineIntegerType::UInt64,
-                MachineBinaryOp::BitwiseXor,
                 left,
                 right,
             ),
@@ -5452,8 +4963,9 @@ mod shift_overflow_refusal_tests {
 
     #[test]
     fn out_of_range_shift_count_does_not_fold_to_no_overflow() {
-        let left = OldMachineTerm::constant(1);
-        let right = OldMachineTerm::constant(40);
+        let _session = crate::kernel::VerificationSession::enter();
+        let [left, right] = [1, 40].map(crate::kernel::test_terms::int32_literal);
+        let operands = [&left, &right].map(MachineOperandView::Shared);
 
         assert_eq!(
             signed_shift_left_overflows_const(1, 40),
@@ -5461,11 +4973,15 @@ mod shift_overflow_refusal_tests {
             "the helper must refuse to decide an out-of-range count"
         );
         assert_eq!(
-            crate::kernel::StoredConditionTerm::signed_shift_left_overflows(&left, &right),
+            StoredConditionTerm::machine_overflows(
+                MachineIntegerType::Int32,
+                OverflowOperation::ShiftLeft,
+                operands,
+            ),
             StoredConditionTerm::written_overflow(
                 MachineIntegerType::Int32,
                 OverflowOperation::ShiftLeft,
-                [&left, &right].map(MachineOperandView::Old),
+                operands,
             ),
             "an out-of-range shift must not become the safe constant false"
         );
@@ -5909,11 +5425,14 @@ mod connective_walk_tests {
     /// not asked, and the answer is the one asking it would give.
     #[test]
     fn a_decided_connective_does_not_ask_its_right_side() {
+        use crate::kernel::test_terms::{int32_literal, int32_variable};
+        let _session = crate::kernel::VerificationSession::enter();
         let side = |name: u64| {
             Proposition::condition_is(
-                StoredConditionTerm::signed_less_than(
-                    OldMachineTerm::var(Variable(name)),
-                    OldMachineTerm::constant(0),
+                StoredConditionTerm::machine_compare(
+                    MachineIntegerType::Int32,
+                    CompareRelation::LessThan,
+                    [&int32_variable(name), &int32_literal(0)].map(MachineOperandView::Shared),
                 ),
                 true,
             )
@@ -6039,23 +5558,14 @@ pub(crate) fn first_unavailable_connective_side<'a>(
 mod format_range_premise_tests {
     use super::*;
 
-    fn widen(source: MachineIntegerType, id: u64) -> OldMachineTerm {
-        OldMachineTerm::machine_integer_cast(
-            source,
-            MachineIntegerType::Int32,
-            OldMachineTerm::var(Variable(id)),
-        )
-    }
+    use crate::kernel::test_terms::{int32_literal, int32_variable, machine_variable};
 
-    fn holds(relation: CompareRelation, left: OldMachineTerm, bound: i32) -> bool {
+    fn holds(relation: CompareRelation, left: &KernelTerm, bound: i32) -> bool {
         holds_by_format_range(&Proposition::condition_is(
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            StoredConditionTerm::written_machine_comparison(
                 MachineIntegerType::Int32,
                 relation,
-                [
-                    crate::kernel::MachineOperandView::Old(&left),
-                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(bound as u32)),
-                ],
+                [left, &int32_literal(bound as u32)].map(MachineOperandView::Shared),
             ),
             true,
         ))
@@ -6066,23 +5576,24 @@ mod format_range_premise_tests {
     #[test]
     fn a_premise_within_the_format_range_holds_and_one_past_it_does_not() {
         use CompareRelation::{GreaterEqual, LessEqual};
+        let _session = crate::kernel::VerificationSession::enter();
         for (source, lo, hi) in [
             (MachineIntegerType::Int8, -128, 127),
             (MachineIntegerType::UInt8, 0, 255),
             (MachineIntegerType::Int16, -32768, 32767),
             (MachineIntegerType::UInt16, 0, 65535),
         ] {
-            assert!(holds(GreaterEqual, widen(source, 7), lo), "{source:?}");
-            assert!(holds(LessEqual, widen(source, 7), hi), "{source:?}");
-            assert!(!holds(GreaterEqual, widen(source, 7), lo + 1), "{source:?}");
-            assert!(!holds(LessEqual, widen(source, 7), hi - 1), "{source:?}");
+            let narrow = machine_variable(source, Variable(7));
+            let word = narrow.checking_machine_cast(source, MachineIntegerType::Int32);
+            assert!(holds(GreaterEqual, &word, lo), "{source:?}");
+            assert!(holds(LessEqual, &word, hi), "{source:?}");
+            assert!(!holds(GreaterEqual, &word, lo + 1), "{source:?}");
+            assert!(!holds(LessEqual, &word, hi - 1), "{source:?}");
             // The Integer reading of the narrow value has the same range.
-            let observed: SharedIntegerTerm = IntegerTerm::from_machine(
-                source,
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(8))),
-            )
-            .unwrap()
-            .into();
+            let observed: SharedIntegerTerm = MachineOperandView::Shared(&narrow)
+                .observe(source)
+                .unwrap()
+                .into();
             let at_least = |bound: i64| {
                 holds_by_format_range(&Proposition::condition_is(
                     crate::kernel::IntegerComparisonOperator::LessEqual
@@ -6094,7 +5605,7 @@ mod format_range_premise_tests {
             assert!(!at_least(lo as i64 + 1), "{source:?}");
         }
         // A 32-bit value's word has no narrower range to lend.
-        assert!(!holds(GreaterEqual, OldMachineTerm::var(Variable(9)), -128));
+        assert!(!holds(GreaterEqual, &int32_variable(9), -128));
     }
     #[test]
     fn shared_format_ranges_preserve_true_false_and_unknown_without_exports() {
@@ -6194,35 +5705,28 @@ mod format_range_premise_tests {
     }
 
     #[test]
-    fn shared_narrow_widening_view_matches_the_written_cast() {
-        use crate::kernel::{KernelTermExport, KernelTermImport, VerificationSession};
+    fn only_narrow_to_word32_casts_expose_a_promoted_operand() {
         use MachineIntegerType as T;
-        let _session = VerificationSession::enter();
-        for (source, destination) in [
-            (T::Int8, T::Int32),
-            (T::UInt16, T::UInt32),
-            (T::Int32, T::Int64),
-            (T::UInt8, T::UInt64),
-            (T::Int32, T::UInt32),
+        let _session = crate::kernel::VerificationSession::enter();
+        for (source, destination, promoted) in [
+            (T::Int8, T::Int32, true),
+            (T::UInt16, T::UInt32, true),
+            (T::Int32, T::Int64, false),
+            (T::UInt8, T::UInt64, false),
+            (T::Int32, T::UInt32, false),
         ] {
-            let variable = Variable(994101);
-            let native = OldMachineTerm::Cast {
-                spelling: MachineCastSpelling::Generic,
-                from: source,
-                to: destination,
-                value: Box::new(OldMachineTerm::var(variable)),
-            };
-            let root = KernelTermImport::default()
-                .machine_arithmetic(destination, &native)
-                .unwrap();
+            let child = machine_variable(source, Variable(994101));
+            let root = KernelTerm::machine_cast_shared(
+                MachineCastSpelling::Generic,
+                source,
+                destination,
+                child.clone(),
+            );
             let exports = KernelTermExport::machine_export_count();
             let read = MachineOperandView::Shared(&root).narrow_widening32_operand();
-            assert_eq!(
-                read.map(|(ty, _)| ty),
-                native.narrow_widening32_operand().map(|(ty, _)| ty)
-            );
+            assert_eq!(read.map(|(ty, _)| ty), promoted.then_some(source));
             if let Some((_, value)) = read {
-                assert_eq!(value.variable(), Some(&variable));
+                assert!(matches!(value, MachineOperandView::Shared(operand) if operand == &child));
             }
             assert_eq!(KernelTermExport::machine_export_count(), exports);
         }
@@ -6398,148 +5902,103 @@ mod word32_comparison_tests {
 mod folded_arithmetic_tests {
     use super::*;
 
-    type Written = fn(MachineIntegerType, OldMachineTerm, OldMachineTerm) -> OldMachineTerm;
-    type Viewed = fn(MachineIntegerType, [MachineOperandView<'_>; 2]) -> KernelTerm;
+    use crate::kernel::test_terms::{machine_variable, read_root};
+    use MachineBinaryOp::{Add, Multiply, Subtract};
+    use MachineIntegerType::{Int32, UInt32};
 
-    fn assert_view_parity(
-        written: Written,
-        viewed: Viewed,
-        operands: &[(OldMachineTerm, OldMachineTerm)],
-    ) {
-        use MachineIntegerType::{Int32, UInt32};
+    #[test]
+    fn sums_and_differences_cancel_only_the_matching_operand() {
+        let _session = crate::kernel::VerificationSession::enter();
         for format in [Int32, UInt32] {
-            for (left, right) in operands {
-                let expected = StoredMachineTerm::from_written_word(
+            let [x, y, z] =
+                [1_017_011, 1_017_012, 1_017_013].map(|id| machine_variable(format, Variable(id)));
+            let zero = KernelTerm::machine_word(format, 0);
+            let node = |op, a: &KernelTerm, b: &KernelTerm| {
+                KernelTerm::machine_binary_shared(format, op, [a.clone(), b.clone()])
+            };
+            let add = |a: &KernelTerm, b: &KernelTerm| {
+                KernelTerm::machine_add_folded32(format, [a, b].map(MachineOperandView::Shared))
+            };
+            let sub = |a: &KernelTerm, b: &KernelTerm| {
+                KernelTerm::machine_subtract_folded32(
                     format,
-                    written(format, left.clone(), right.clone()),
-                );
-                let [left, right] = [left, right].map(|operand| {
-                    StoredMachineTerm::from_written_word(
-                        format,
-                        OldMachineTerm::operand32(format, operand.clone()),
-                    )
-                });
-                let root = viewed(format, [left.operand_view(), right.operand_view()]);
-                let actual = StoredMachineTerm::from_root(root).expect("32-bit word");
-                assert_eq!(actual, expected, "{format:?}: {left:?}, {right:?}");
-                assert_eq!(format!("{actual:?}"), format!("{expected:?}"));
+                    [a, b].map(MachineOperandView::Shared),
+                )
+            };
+            let exports = KernelTermExport::machine_export_count();
+            assert_eq!(add(&x, &zero), x);
+            assert_eq!(add(&zero, &x), x);
+            assert_eq!(sub(&x, &zero), x);
+            assert_eq!(sub(&x, &x), zero);
+            let difference = node(Subtract, &y, &x);
+            assert_eq!(add(&x, &difference), y);
+            assert_eq!(add(&difference, &x), y);
+            assert_eq!(add(&z, &difference), node(Add, &z, &difference));
+            let negative = node(Subtract, &zero, &x);
+            for sum in [node(Add, &x, &y), node(Add, &y, &x)] {
+                assert_eq!(add(&negative, &sum), y);
+                assert_eq!(add(&sum, &negative), y);
+                assert_eq!(sub(&sum, &sum), zero);
+                assert_eq!(sub(&sum, &x), y);
+                assert_eq!(sub(&y, &sum), negative);
+                assert_eq!(add(&sum, &z), node(Add, &sum, &z));
+                for other in [node(Add, &x, &z), node(Add, &z, &x)] {
+                    assert_eq!(sub(&sum, &other), node(Subtract, &y, &z));
+                }
             }
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
         }
     }
 
-    /// Sums and differences over views take every fold and cancellation of
-    /// the written constructors at both 32-bit formats. The `int32` operators
-    /// read at `uint32` check that an operator of another format is not folded.
     #[test]
-    fn add_and_subtract_over_views_match_the_written_constructors() {
-        let _session = crate::kernel::VerificationSession::enter();
-        let x = OldMachineTerm::var(Variable(1_017_011));
-        let y = OldMachineTerm::var(Variable(1_017_012));
-        let z = OldMachineTerm::var(Variable(1_017_013));
-        let c = OldMachineTerm::constant;
-        let node = |op, a: &OldMachineTerm, b: &OldMachineTerm| {
-            OldMachineTerm::written_binary(MachineIntegerType::Int32, op, a.clone(), b.clone())
-        };
-        let sum = |a, b| node(MachineBinaryOp::Add, a, b);
-        let difference = |a, b| node(MachineBinaryOp::Subtract, a, b);
-        let sums = [
-            (c(6), c(7)),
-            (c(0xffff_ffff), c(3)),
-            (x.clone(), c(0)),
-            (c(0), x.clone()),
-            (x.clone(), difference(&y, &x)),
-            (difference(&y, &x), x.clone()),
-            (difference(&c(0), &x), sum(&x, &y)),
-            (difference(&c(0), &x), sum(&y, &x)),
-            (sum(&x, &y), difference(&c(0), &x)),
-            (x.clone(), y.clone()),
-            (sum(&x, &y), z.clone()),
-        ];
-        assert_view_parity(
-            OldMachineTerm::add_at,
-            KernelTerm::machine_add_folded32,
-            &sums,
-        );
-        let differences = [
-            (c(6), c(7)),
-            (x.clone(), c(0)),
-            (x.clone(), x.clone()),
-            (sum(&x, &y), sum(&x, &z)),
-            (sum(&y, &x), sum(&z, &x)),
-            (sum(&x, &y), sum(&z, &y)),
-            (sum(&x, &y), x.clone()),
-            (sum(&x, &y), y.clone()),
-            (x.clone(), sum(&x, &y)),
-            (y.clone(), sum(&x, &y)),
-            (sum(&x, &y), sum(&x, &y)),
-            (x.clone(), y.clone()),
-            (c(0), x.clone()),
-        ];
-        assert_view_parity(
-            OldMachineTerm::subtract_at,
-            KernelTerm::machine_subtract_folded32,
-            &differences,
-        );
-    }
-
-    /// The view constructor builds the stored word that the written
-    /// constructor builds, for every fold and for the unfolded product, at
-    /// both 32-bit formats and for variable, literal and read operands.
-    #[test]
-    fn multiply_over_views_matches_the_written_constructor() {
-        use MachineIntegerType::{Int32, UInt32};
-
+    fn multiplication_keeps_the_selected_read_through_identity_and_residual_products() {
         let _session = crate::kernel::VerificationSession::enter();
         let memory = SymbolicMemory::new().with_block("folded-product", 8);
-        let read = OldMachineTerm::read_named(
-            ProgramPoint::at(&(crate::kernel::intern_memory(memory))),
-            Box::new(Address::new(
-                "folded-product".into(),
-                AddressOffset::constant(0),
-            )),
-            crate::kernel::LoadKind::Int32,
-        );
-        let x = OldMachineTerm::var(Variable(1_017_001));
-        let y = OldMachineTerm::var(Variable(1_017_002));
-        let c = OldMachineTerm::constant;
-        let operands = [
-            (c(6), c(7)),
-            (c(0xffff_ffff), c(3)),
-            (x.clone(), c(1)),
-            (c(1), x.clone()),
-            (x.clone(), c(0)),
-            (c(0), read.clone()),
-            (x.clone(), c(4)),
-            (read.clone(), c(4)),
-            (x.clone(), y.clone()),
-            (read, x),
-        ];
+        let point = ProgramPoint::at(&crate::kernel::intern_memory(memory));
         for format in [Int32, UInt32] {
-            for (left, right) in &operands {
-                let written = StoredMachineTerm::from_written_word(
+            let read = read_root(
+                format,
+                point.clone(),
+                Address::new("folded-product".into(), AddressOffset::constant(0)),
+                crate::kernel::LoadKind::Int32,
+            );
+            let x = machine_variable(format, Variable(1_017_001));
+            let zero = KernelTerm::machine_word(format, 0);
+            let one = KernelTerm::machine_word(format, 1);
+            let four = KernelTerm::machine_word(format, 4);
+            let product = |a: &KernelTerm, b: &KernelTerm| {
+                KernelTerm::machine_multiply_folded32(
                     format,
-                    OldMachineTerm::multiply_at(format, left.clone(), right.clone()),
-                );
-                let [left, right] = [left, right].map(|operand| {
-                    StoredMachineTerm::from_written_word(
+                    [a, b].map(MachineOperandView::Shared),
+                )
+            };
+            let exports = KernelTermExport::machine_export_count();
+            for input in [&x, &read] {
+                assert_eq!(&product(input, &one), input);
+                assert_eq!(&product(&one, input), input);
+                assert_eq!(product(input, &zero), zero);
+                assert_eq!(product(&zero, input), zero);
+                assert_eq!(
+                    product(input, &four),
+                    KernelTerm::machine_binary_shared(
                         format,
-                        OldMachineTerm::operand32(format, operand.clone()),
+                        Multiply,
+                        [input.clone(), four.clone()],
                     )
-                });
-                let root = KernelTerm::machine_multiply_folded32(
-                    format,
-                    [left.operand_view(), right.operand_view()],
                 );
-                let viewed = StoredMachineTerm::from_root(root).expect("32-bit product");
-                assert_eq!(viewed, written, "{format:?}: {left:?} * {right:?}");
-                assert_eq!(format!("{viewed:?}"), format!("{written:?}"));
             }
+            assert_eq!(
+                product(&read, &x),
+                KernelTerm::machine_binary_shared(format, Multiply, [read.clone(), x],)
+            );
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            assert!(!read.has_machine_leaf_output());
         }
     }
 }
 
 #[cfg(test)]
-mod comparison_view_reader_parity_tests {
+mod comparison_view_reader_tests {
     use super::*;
     use crate::kernel::{KernelTerm, KernelType, MachineBinaryOp, MachineOperandView};
 
@@ -6575,54 +6034,48 @@ mod comparison_view_reader_parity_tests {
     /// A comparison holds without facts on the typed operands exactly when it
     /// did on the exported written operands.
     #[test]
-    fn typed_fact_free_comparisons_match_the_exported_route() {
+    fn fact_free_comparisons_decide_literals_and_reflexivity_only() {
         let _session = crate::kernel::VerificationSession::enter();
-        let exported = |condition: &StoredConditionTerm, value: bool| {
-            let (format, relation, [left, right]) = condition.written_comparison_operands()?;
-            let actual = if format.constant_from_term(left).is_some()
-                && format.constant_from_term(right).is_some()
-            {
-                PureFactContext::decide_intrinsic_operand(condition.producer_view())
-            } else {
-                (left == right).then(|| relation.holds(0, 0))
-            };
-            Some(actual == Some(value))
-        };
-        let mut holding = 0;
         for format in FORMATS {
-            let roots = roots(format);
-            for left in &roots {
-                for right in &roots {
+            let operands = roots(format);
+            let high = if matches!(
+                format,
+                MachineIntegerType::Int8 | MachineIntegerType::Int32 | MachineIntegerType::Int64
+            ) {
+                -1
+            } else {
+                format.format().mask() as i128
+            };
+            let literals = [None, None, None, Some(0i128), Some(5), Some(high)];
+            let exports = KernelTermExport::machine_export_count();
+            for (i, left) in operands.iter().enumerate() {
+                for (j, right) in operands.iter().enumerate() {
                     for relation in RELATIONS {
-                        let condition = StoredConditionTerm::machine_compare_views(
+                        let actual = StoredConditionTerm::written_machine_comparison(
                             format,
                             relation,
-                            [
-                                MachineOperandView::Shared(left),
-                                MachineOperandView::Shared(right),
-                            ],
+                            [left, right].map(MachineOperandView::Shared),
                         );
+                        let expected = match (literals[i], literals[j]) {
+                            (Some(a), Some(b)) => Some(relation.holds(a, b)),
+                            _ if i == j => Some(relation.holds(0, 0)),
+                            _ => None,
+                        };
                         for value in [true, false] {
-                            let Some(expected) = exported(&condition, value) else {
-                                continue;
-                            };
-                            holding += usize::from(expected);
-                            let proposition = Proposition::condition_is(condition.clone(), value);
+                            let proposition = Proposition::condition_is(actual.clone(), value);
                             assert_eq!(
                                 proposition_holds_without_facts(&proposition),
-                                expected,
+                                expected == Some(value),
                                 "{format:?} {relation:?} {value} {left:?} {right:?}"
                             );
                         }
                     }
                 }
             }
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
         }
-        assert!(holding > 0);
     }
 
-    /// Every machine equality the exported fallback accepted is mirrored by
-    /// its typed root.
     #[test]
     fn machine_equalities_mirror_through_their_typed_root() {
         let _session = crate::kernel::VerificationSession::enter();
@@ -6671,10 +6124,9 @@ mod retained_value_acceptance_tests {
     #[test]
     fn a_retained_value_is_accepted_as_its_native_value_is() {
         let _session = crate::kernel::VerificationSession::enter();
-        let word = OldMachineTerm::var(Variable(10995401));
         let values = [
-            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                word.clone(),
+            crate::kernel::test_terms::uint32_value(crate::kernel::test_terms::uint32_var(
+                Variable(10995401),
             )),
             ProgramValue::UInt32(crate::kernel::RetainedUInt32::literal(3)),
             ProgramValue::Bool(crate::kernel::RetainedBool::byte_variable(Variable(

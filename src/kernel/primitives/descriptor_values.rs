@@ -3127,18 +3127,6 @@ impl StoredConditionTerm {
     }
 
     #[cfg(test)]
-    pub(crate) fn signed_shift_left_overflows<'a>(
-        left: impl Into<MachineOperandView<'a>>,
-        right: impl Into<MachineOperandView<'a>>,
-    ) -> Self {
-        Self::machine_overflows(
-            MachineIntegerType::Int32,
-            OverflowOperation::ShiftLeft,
-            [left.into(), right.into()],
-        )
-    }
-
-    #[cfg(test)]
     pub(crate) fn int64_signed_add_overflows<'a>(
         left: impl Into<MachineOperandView<'a>>,
         right: impl Into<MachineOperandView<'a>>,
