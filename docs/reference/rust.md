@@ -1465,6 +1465,14 @@ this conversion. For example, `&"é"[..=1]` covers both bytes and
 have been advanced as an iterator because its bounds after exhaustion
 are unspecified.
 
+A byte scan can safely split on an ASCII delimiter even in multilingual
+text. Given valid UTF-8, an in-bounds index and a byte below 128 at that
+index, [`utf8::ascii_boundaries`](library/index.md#utf8ascii_boundaries)
+proves both the index and its successor are character boundaries.
+The [borrowed header example](https://github.com/clicklang/click/tree/master/tests/fixtures/rust-header)
+uses this fact to prove that `"café:茶:🍵"` splits at the first colon and
+that the same rule holds for any input.
+
 The sidecar can specify a returned string by its data pointer and length
 or by retyping the corresponding byte subslice. See
 `tests/fixtures/rust-verification/str-ranges/ranges.click`.
