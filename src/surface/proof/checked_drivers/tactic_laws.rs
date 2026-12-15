@@ -291,17 +291,21 @@ pub(in crate::surface::proof) fn execute_frontier_local_loop(
         annotation,
     }));
     if execution.core.frontier.is_at_function_entry() {
-        let entry_state = program_function_entry_state(&initial_state, &annotated, arguments)
-            .ok_or_else(|| {
-                ClickError::new(format!(
-                    "`{claim_label}` tactic {tactic_index}: `loop` could not bind function arguments"
-                ))
-            })?;
-        execution.core.frontier.execution_start_state = Some(initial_state.clone());
+        // A proof split or member exchange can already have bound the
+        // arguments. Rebinding from the caller would lose any resources
+        // folded since then, even though no C statement has run.
+        if !execution.core.frontier.entry_member_prefix {
+            *state = program_function_entry_state(&initial_state, &annotated, arguments)
+                .ok_or_else(|| {
+                    ClickError::new(format!(
+                        "`{claim_label}` tactic {tactic_index}: `loop` could not bind function arguments"
+                    ))
+                })?;
+            execution.core.frontier.execution_start_state = Some(initial_state.clone());
+        }
         execution.core.frontier.position = FrontierPosition::StatementEntry {
             remaining: annotated.body().clone().into(),
         };
-        *state = entry_state;
     }
     let mut found_loop_index = 0;
     #[cfg(debug_assertions)]

@@ -133,38 +133,64 @@ int32 count_down(int32 n) {
 
 /// A private proof can coexist with a live continuation in every arm.
 /// Count executed source bindings, including the sole shared suffix.
-#[test]
-fn partial_joins_run_each_binding_once_at_depth_and_width() {
+fn check_partial_join_bindings(size: usize, deep: bool) {
     const C: &str = "int count_down(int n, int *p) { while (n > 0) { n--; } return n; }";
-    for size in [3, 6, 12] {
-        for deep in [false, true] {
-            let mut source = maintenance_match_source(if deep { 1 } else { size });
-            let mut nested = String::new();
-            for index in 0..size {
-                let arm = format!(
-                    "if n == {} {{ let private_{index} = loop(0).head; finish(); step(); }} else {{ {nested} }}",
-                    index + 1
-                );
-                if deep {
-                    nested = arm;
-                } else {
-                    source = source.replace(
-                        &format!("Choice::C{index} => {{}}"),
-                        &format!("Choice::C{index} => {{ {arm} }}"),
-                    );
-                }
-            }
-            if deep {
-                source =
-                    source.replace("Choice::C0 => {}", &format!("Choice::C0 => {{ {nested} }}"));
-            }
-            source = source.replace("have n > 0 by close();", "let shared = loop(0).head;");
-            let (result, events) = crate::instrumentation::collect(|| {
-                crate::surface::verify_c_sources(&source, &[("count.c", C)])
-            });
-            result.unwrap_or_else(|error| panic!("size {size}, deep {deep}: {}", error.report()));
-            let bindings=events.iter().filter(|event|matches!(event,VerificationEvent::TacticFinished{tactic,..} if tactic.tactic_name=="let")).count();
-            assert_eq!(bindings, size + 1, "size {size}, deep {deep}");
+
+    let mut source = maintenance_match_source(if deep { 1 } else { size });
+    let mut nested = String::new();
+    for index in 0..size {
+        let arm = format!(
+            "if n == {} {{ let private_{index} = loop(0).head; finish(); step(); }} else {{ {nested} }}",
+            index + 1
+        );
+        if deep {
+            nested = arm;
+        } else {
+            source = source.replace(
+                &format!("Choice::C{index} => {{}}"),
+                &format!("Choice::C{index} => {{ {arm} }}"),
+            );
         }
+    }
+    if deep {
+        source = source.replace("Choice::C0 => {}", &format!("Choice::C0 => {{ {nested} }}"));
+    }
+    source = source.replace("have n > 0 by close();", "let shared = loop(0).head;");
+    let (result, events) = crate::instrumentation::collect(|| {
+        crate::surface::verify_c_sources(&source, &[("count.c", C)])
+    });
+    result.unwrap_or_else(|error| panic!("size {size}, deep {deep}: {}", error.report()));
+    let bindings = events
+        .iter()
+        .filter(|event| {
+            matches!(
+                event,
+                VerificationEvent::TacticFinished { tactic, .. } if tactic.tactic_name == "let"
+            )
+        })
+        .count();
+    assert_eq!(bindings, size + 1, "size {size}, deep {deep}");
+}
+
+#[test]
+fn nested_partial_joins_run_each_binding_once() {
+    for size in [3, 6] {
+        check_partial_join_bindings(size, true);
+    }
+}
+
+#[test]
+fn wide_partial_joins_run_each_binding_once() {
+    for size in [3, 6] {
+        check_partial_join_bindings(size, false);
+    }
+}
+
+#[cfg(not(feature = "fast-gate"))]
+#[test]
+#[ignore = "nightly: larger partial join binding counts"]
+fn large_partial_joins_run_each_binding_once() {
+    for deep in [false, true] {
+        check_partial_join_bindings(12, deep);
     }
 }
