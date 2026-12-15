@@ -4253,6 +4253,15 @@ fn synthesize_surface_atomic_proposition(
         {
             return Some(comparison);
         }
+        // An equality of two Bool values is the comparison the source
+        // writes, `result == (a and b)`, not a test of its reified value.
+        if let Some([left, right]) = operand.equality() {
+            return Some(SyntaxProposition::Comparison {
+                left: raise_kernel_term(left.root(), parameter_binding, state, bound_variables)?,
+                operator: equality,
+                right: raise_kernel_term(right.root(), parameter_binding, state, bound_variables)?,
+            });
+        }
         if operand.variable().is_some() || operand.is_bool_value_form() {
             let term =
                 raise_kernel_term(operand.root(), parameter_binding, state, bound_variables)?;
