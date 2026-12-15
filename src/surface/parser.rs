@@ -14122,7 +14122,10 @@ impl Parser {
             self.resource_parameters.contains_key(name)
                 || self.empty_resource_token_len(self.position).is_some()
                 || (name == "memory" && self.peek_next() == Some(&Token::LParen))
+                // A lexical value (such as a match arm's parameter) can
+                // shadow a resource instance in an expanded expression.
                 || (self.names.resource_bindings.contains_key(name)
+                    && !self.names.contains(NameKind::ContractBinding, name)
                     && !matches!(self.peek_next(), Some(Token::Dot | Token::LParen)))
         });
         self.position = saved;
@@ -20978,6 +20981,30 @@ mod integer_quantifier_parser_tests {
         ));
         assert!(parser.names.is_empty(NameKind::IntegerParameter));
         assert!(!parser.integer_literal_context);
+    }
+
+    #[test]
+    fn match_argument_shadows_a_resource_only_inside_its_arm() {
+        let mut parser = Parser::new(
+            "match value { Wrap::Node(path) => inspect(path), Wrap::Empty => inspect(path) }",
+        )
+        .unwrap();
+        let identity = parser.fresh_resource_identity(Some("tree"));
+        parser
+            .names
+            .bind_instance("path".into(), (identity, "tree".into()));
+        let SyntaxTerm::AlgebraicMatch { arms, .. } = parser.parse_contract_expression().unwrap()
+        else {
+            panic!("expected match");
+        };
+        let argument = |index: usize| {
+            let SyntaxTerm::Call { arguments, .. } = &arms[index].body else {
+                panic!("expected inspect");
+            };
+            &arguments[0]
+        };
+        assert!(matches!(argument(0), SyntaxTerm::Binding(name) if name == "path"));
+        assert!(matches!(argument(1), SyntaxTerm::Resource(_)));
     }
 
     #[test]

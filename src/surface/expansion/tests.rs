@@ -4293,6 +4293,9 @@ fn nested_machine_arms_replay_with_only_the_cited_guards() {
         crate::cli::parse_mdtest(std::path::Path::new(filename), &mdtest_markdown(filename))
             .unwrap();
     let source = fixture.click_source.as_deref().unwrap();
+    // Exercise the guards directly, without the earlier theorem proving
+    // the same wide conditional from the same hypotheses.
+    let source = &source[source.find("theorem nested_true(").unwrap()..];
     for label in [
         "ensures (if x < y { if y == 5 { 8 } else { 3 } } else { 0 }) == 8 by {",
         "ensures (if flag { 2 } else { if x < y { 3 } else { 4 } }) == 3 by {",

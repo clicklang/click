@@ -194,26 +194,21 @@ fn typed_equality_certificate_steps_ignore_unrelated_parameters() {
     )
     .unwrap();
     let proof = fixture.click_source.unwrap();
-    let mut source = String::from("import click::integer;\n");
-    for count in [4, 16, 64, 256] {
+    // Keep the available theorems fixed. Earlier copies of this exact
+    // claim would otherwise become additional candidates for deduce.
+    let work = [4, 16, 64, 256].map(|count| {
         let unused = (0..count)
             .map(|index| format!("unused{index}: uint64"))
             .collect::<Vec<_>>()
             .join(", ");
-        let theorem = proof
-            .replace("import click::integer;", "")
-            .replace("unsigned_equality_chain", &format!("chain_{count}"))
-            .replace(
-                "specification: Integer)",
-                &format!("specification: Integer, {unused})"),
-            );
-        assert_ne!(theorem, proof);
-        source.push_str(&theorem);
-    }
-    let (result, samples) =
-        crate::instrumentation::collect_tactic_work(|| verify_c_sources(&source, &[]));
-    result.unwrap();
-    let work = [4, 16, 64, 256].map(|count| {
+        let source = proof.replace(
+            "specification: Integer)",
+            &format!("specification: Integer, {unused})"),
+        );
+        assert_ne!(source, proof);
+        let (result, samples) =
+            crate::instrumentation::collect_tactic_work(|| verify_c_sources(&source, &[]));
+        result.unwrap();
         let label = crate::surface::claim_labels::claim(
             &source,
             &[],

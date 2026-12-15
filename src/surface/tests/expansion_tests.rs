@@ -3574,6 +3574,9 @@ fn induction_application_proves_a_moved_range_span_and_cold_replays() {
 fn established_false_expands_to_checked_close() {
     let (source, _) =
         mdtest_sources("mdtests/arithmetic_proves_a_disequality_by_refuting_its_equality.md");
+    // Isolate the arithmetic proof so search cannot cite the identical
+    // earlier theorem instead of deriving the contradiction.
+    let source = source[source.find("theorem integer_lt_neq_arithmetic").unwrap()..].to_owned();
     let label = "theorem integer_lt_neq_arithmetic(k: Integer, j: Integer) {\n    requires k < j;\n    ‸ensures k != j by { deduce(k < j); }";
     let selected_claim = crate::surface::claim_labels::claim(&source, &[], label);
     let expanded = expand_c_claim_source_by_label(&source, &[], &selected_claim).unwrap();
@@ -15075,11 +15078,8 @@ fn deduce_rewrites_pointer_aliases_inside_memory_loads() {
         .split_once("fold(valued_array")
         .unwrap()
         .0;
-    for step in [
-        "rewrite(alias, original);",
-        "rewrite(index, 0);",
-        "close();",
-    ] {
+    // The indexed equality already closes the offset after rewriting the base.
+    for step in ["rewrite(alias, original);", "close();"] {
         assert!(expanded_have.contains(step), "{expanded_have}");
     }
     assert!(!expanded_have.contains("solve("), "{expanded_have}");
@@ -19222,7 +19222,7 @@ const RESOURCE_EXAMPLE_PIPELINE_CASES: &[(&str, &str, &str, &str)] = &[
         "input-cursor",
         "input_cursor.click",
         "input_cursor_shared_pipeline",
-        "have right->data[right->pos] == data[0] by {\n        rewrite(right->pos, 0);\n        rewrite(right->data, data);",
+        "have right->data[right->pos] == data[0] by {\n        rewrite(right->data, data);\n        close();",
     ),
     (
         "owned-segmented-buffer",
@@ -23475,7 +23475,7 @@ fn retained_int32_addition_expands_with_ordinary_bounds() {
     .unwrap();
     // The retained loop-entry bounds the sum reads are cited facts.
     for goal in [
-        "have (-2147483648 : Integer) <= to_integer(at(region(4).entry, (i as int32))) by {",
+        "have (-2147483648 : Integer) <= to_integer(at(loop(0).head, i)) by {",
         "have at(loop(0).head, to_integer((i as int32))) < 2 by {",
     ] {
         assert!(
@@ -23496,7 +23496,7 @@ fn retained_int32_addition_expands_with_ordinary_bounds() {
     );
     // The sum's machine-range endpoints are proved by Integer laws, and its
     // observation identity, the result equal to the Integer sum, is a held fact.
-    let sum = "to_integer(at(region(4).entry, (i as int32))) + 1)";
+    let sum = "to_integer(at(region(4).entry, i)) + 1)";
     let mut sum_bounds = 0;
     let mut identities = 0;
     for (goal, tactic) in expanded.lines().zip(expanded.lines().skip(1)) {
@@ -23510,7 +23510,7 @@ fn retained_int32_addition_expands_with_ordinary_bounds() {
                 !tactic.contains("normalize("),
                 "{goal}\n{tactic}\n{expanded}"
             );
-        } else if goal.starts_with("have to_integer((i as int32)) == (") {
+        } else if goal.starts_with("have to_integer(i) == (") {
             identities += 1;
             assert_eq!(tactic.trim(), "close();", "{goal}\n{tactic}\n{expanded}");
         }

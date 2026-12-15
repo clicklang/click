@@ -39,9 +39,11 @@ fn pointer_rewrite_integer_reads_preserves_state_kind_and_scales() {
             let defining = crate::kernel::ProgramPoint::starting_at(&SymbolicMemory::new());
             let observed = crate::kernel::ProgramPoint::starting_at(&memory);
             let read = |point: &crate::kernel::ProgramPoint, pointer: &Address, kind| {
-                roots::machine_variable(
+                roots::machine_read(
                     MachineIntegerType::UInt8,
-                    crate::kernel::eval::load_variable_for_exact_cell(point, pointer, kind, 1),
+                    point.clone(),
+                    pointer.clone(),
+                    kind,
                 )
             };
             // Only the original cell has a value defined at the earlier point.
