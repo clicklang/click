@@ -13464,6 +13464,7 @@ fn scalar_brace_initialization_preserves_resolved_conversions_offline() {
         ),
         ("widen", "int64", "int32 n", "result == n"),
         ("truth", "bool", "", "result == true"),
+        ("character", "int32", "", "result == 1"),
         ("constant", "int64", "", "result == 2147483648i64"),
     ] {
         let project = Project::with_fixture("braces.cpp", name, SCALAR_BRACES_SOURCE);
@@ -13486,7 +13487,7 @@ fn scalar_braces_do_not_convert_narrowing_or_unsupported_initializers_into_casts
         ("int n", "bool{n}"),
         ("int n", "int{n, 1}"),
         ("int n", "int{}"),
-        ("int n", "char{1}"),
+        ("int n", "char{n}"),
         ("int n", "int{1.0}"),
         ("int n", "int{missing()}"),
         ("int n", "int{++n}"),

@@ -202,6 +202,8 @@ pub(super) fn extract_crate(
             &mut generated,
         )?);
         let files = sources.ok_or("missing crate source copy")?;
+        // Diagnose missing and extra configured sources before checking generated inputs.
+        super::crate_inputs::check_closure(&c.files, &observed)?;
         if files.len() != observed.len() + generated.len()
             || generated
                 .iter()
@@ -209,7 +211,6 @@ pub(super) fn extract_crate(
         {
             return Err("generated input closure changed".into());
         }
-        super::crate_inputs::check_closure(&c.files, &observed)?;
     }
     // Historical metadata labels remain stable so naming cleanup does not
     // rewrite frozen artifacts. They are not the frontend's product identity.

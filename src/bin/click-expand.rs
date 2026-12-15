@@ -1488,8 +1488,9 @@ theorem unchecked_cast_bound(x: uint64) {
             "{expanded}"
         );
         let expanded = check(&range, "ensures viewable((p as (uint8 *))[0..4])").unwrap();
+        // Both ranges cover the same bytes, so this is direct closure.
         assert!(
-            expanded.contains("separation::viewable_restrict"),
+            expanded.contains("ensures viewable((p as (uint8 *))[0..4]) by {\n        close();"),
             "{expanded}"
         );
 
