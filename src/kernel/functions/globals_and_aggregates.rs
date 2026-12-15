@@ -82,6 +82,146 @@ fn stage_static_storage(memory: SymbolicMemory, state: &mut ExecutionState, stag
     *staged = true;
 }
 
+enum StaticContents<'a> {
+    Array(ProgramType, &'a crate::kernel::ArrayContents),
+    Aggregate(&'a AggregateLayout, &'a [AggregateInitializer]),
+    AggregateArray(&'a AggregateLayout, u32, &'a [AggregateInitializer]),
+}
+
+struct StaticObject<'a> {
+    kernel_name: &'a BindingName,
+    source_name: &'a str,
+    constant: bool,
+    contents: StaticContents<'a>,
+}
+
+/// File-scope and function-local declarations have different addresses and
+/// access classes, but install the same blocks and bind the same shapes.
+fn install_static_object(
+    state: &mut ExecutionState,
+    staged: &mut bool,
+    initialize: bool,
+    bind: bool,
+    function: Option<&str>,
+    declared_class: impl FnOnce() -> Option<crate::kernel::effective_type::CAccessClass>,
+    object: StaticObject<'_>,
+) {
+    use StaticContents::*;
+    let StaticObject {
+        kernel_name,
+        source_name,
+        constant,
+        contents,
+    } = object;
+    let slot = match function {
+        Some(name) => SymbolicMemory::static_pointer(name, kernel_name),
+        None => SymbolicMemory::global_pointer(kernel_name),
+    };
+    let bytes = match contents {
+        Array(element, values) => {
+            register_block_alignment(&slot.base, element.abi_alignment());
+            values
+                .length()
+                .checked_mul(element.byte_width())
+                .expect(if function.is_some() {
+                    "validated C static local array size"
+                } else {
+                    "validated C global array size"
+                })
+        }
+        Aggregate(layout, _) => {
+            register_block_alignment(&slot.base, layout.alignment_bytes());
+            layout.size_bytes()
+        }
+        AggregateArray(layout, length, _) => {
+            register_block_alignment(&slot.base, layout.alignment_bytes());
+            length
+                .checked_mul(layout.size_bytes())
+                .expect(if function.is_some() {
+                    "validated C static aggregate array size"
+                } else {
+                    "validated C global aggregate array size"
+                })
+        }
+    };
+    if !state.memory().has_block(&slot.base) {
+        stage_static_storage(
+            state.memory().clone().with_classed_block_or_read_only(
+                slot.base.clone(),
+                declared_class(),
+                bytes,
+                constant,
+            ),
+            state,
+            staged,
+        );
+        if initialize || constant {
+            let memory = state.memory().clone();
+            let initialized = match contents {
+                Array(element, values) => store_array_contents(memory, &slot, element, values),
+                Aggregate(layout, initializers) => {
+                    stage_static_storage(
+                        zero_aggregate_fields(memory, &slot, layout),
+                        state,
+                        staged,
+                    );
+                    initialize_aggregate_fields(state.memory().clone(), &slot, initializers)
+                }
+                AggregateArray(layout, length, initializers) => {
+                    stage_static_storage(
+                        zero_aggregate_array_fields(memory, &slot, layout, length),
+                        state,
+                        staged,
+                    );
+                    initialize_aggregate_fields(state.memory().clone(), &slot, initializers)
+                }
+            };
+            stage_static_storage(initialized, state, staged);
+        }
+    }
+    // Storage installed for a callee binds nothing in this frame.
+    if !bind {
+        return;
+    }
+    match contents {
+        Array(element, values) => bind_array_object(
+            state,
+            kernel_name,
+            source_name,
+            element,
+            values.length(),
+            slot,
+            constant,
+        ),
+        AggregateArray(..) => bind_array_object(
+            state,
+            kernel_name,
+            source_name,
+            ProgramType::UInt8,
+            bytes,
+            slot,
+            constant,
+        ),
+        Aggregate(layout, _) => {
+            state.locals.set_aggregate_object_at_with_constant(
+                kernel_name.clone(),
+                layout.clone(),
+                slot.clone(),
+                constant,
+            );
+            if kernel_name.named() != Some(source_name) && !state.locals.contains_name(source_name)
+            {
+                state.locals.set_aggregate_object_at_with_constant(
+                    source_name.to_string(),
+                    layout.clone(),
+                    slot,
+                    constant,
+                );
+            }
+        }
+    }
+}
+
 /// The state with `function`'s static storage staged, and whether anything
 /// was staged. When `bind`, the frame also names the storage and holds its
 /// literals; otherwise only its memory is installed.
@@ -202,158 +342,56 @@ fn initialize_program_function_globals_with(
             );
         }
     }
-    for global_array in function.global_arrays() {
-        let slot = SymbolicMemory::global_pointer(global_array.kernel_name());
-        register_block_alignment(&slot.base, global_array.element_type().abi_alignment());
-        let bytes = global_array
-            .length()
-            .checked_mul(global_array.element_type().byte_width())
-            .expect("validated C global array size");
-        if !state.memory().has_block(&slot.base) {
-            stage_static_storage(
-                state.memory().clone().with_classed_block_or_read_only(
-                    slot.base.clone(),
-                    global_array.declared_class(),
-                    bytes,
-                    global_array.is_constant(),
-                ),
-                &mut state,
-                &mut staged,
-            );
-            if initialize_missing_storage || global_array.is_constant() {
-                stage_static_storage(
-                    store_array_contents(
-                        state.memory().clone(),
-                        &slot,
-                        global_array.element_type(),
-                        global_array.initial_values(),
-                    ),
-                    &mut state,
-                    &mut staged,
-                );
-            }
-        }
-        // Storage installed for a callee binds nothing in this frame.
-        if !bind {
-            continue;
-        }
-        bind_array_object(
+    for object in function.global_arrays() {
+        install_static_object(
             &mut state,
-            global_array.kernel_name(),
-            global_array.name(),
-            global_array.element_type(),
-            global_array.length(),
-            slot,
-            global_array.is_constant(),
+            &mut staged,
+            initialize_missing_storage,
+            bind,
+            None,
+            || object.declared_class(),
+            StaticObject {
+                kernel_name: object.kernel_name(),
+                source_name: object.name(),
+                constant: object.is_constant(),
+                contents: StaticContents::Array(object.element_type(), object.initial_values()),
+            },
         );
     }
-    for global_aggregate in function.global_aggregates() {
-        let slot = SymbolicMemory::global_pointer(global_aggregate.kernel_name());
-        register_block_alignment(&slot.base, global_aggregate.layout().alignment_bytes());
-        if !state.memory().has_block(&slot.base) {
-            stage_static_storage(
-                state.memory().clone().with_classed_block_or_read_only(
-                    slot.base.clone(),
-                    global_aggregate.declared_class.clone(),
-                    global_aggregate.layout().size_bytes(),
-                    global_aggregate.is_constant(),
-                ),
-                &mut state,
-                &mut staged,
-            );
-            if initialize_missing_storage || global_aggregate.is_constant() {
-                stage_static_storage(
-                    zero_aggregate_fields(state.memory().clone(), &slot, global_aggregate.layout()),
-                    &mut state,
-                    &mut staged,
-                );
-                stage_static_storage(
-                    initialize_aggregate_fields(
-                        state.memory().clone(),
-                        &slot,
-                        global_aggregate.initializers(),
-                    ),
-                    &mut state,
-                    &mut staged,
-                );
-            }
-        }
-        // Storage installed for a callee binds nothing in this frame.
-        if !bind {
-            continue;
-        }
-        state.locals.set_aggregate_object_at_with_constant(
-            global_aggregate.kernel_name().clone(),
-            global_aggregate.layout().clone(),
-            slot.clone(),
-            global_aggregate.is_constant(),
-        );
-        if global_aggregate.kernel_name().named() != Some(global_aggregate.source_name())
-            && !state.locals.contains_name(global_aggregate.source_name())
-        {
-            state.locals.set_aggregate_object_at_with_constant(
-                global_aggregate.source_name().to_string(),
-                global_aggregate.layout().clone(),
-                slot,
-                global_aggregate.is_constant(),
-            );
-        }
-    }
-    for global_aggregate_array in function.global_aggregate_arrays() {
-        let slot = SymbolicMemory::global_pointer(global_aggregate_array.kernel_name());
-        register_block_alignment(
-            &slot.base,
-            global_aggregate_array.layout().alignment_bytes(),
-        );
-        let bytes = global_aggregate_array
-            .length()
-            .checked_mul(global_aggregate_array.layout().size_bytes())
-            .expect("validated C global aggregate array size");
-        if !state.memory().has_block(&slot.base) {
-            stage_static_storage(
-                state.memory().clone().with_classed_block_or_read_only(
-                    slot.base.clone(),
-                    global_aggregate_array.declared_class.clone(),
-                    bytes,
-                    global_aggregate_array.is_constant(),
-                ),
-                &mut state,
-                &mut staged,
-            );
-            if initialize_missing_storage || global_aggregate_array.is_constant() {
-                stage_static_storage(
-                    zero_aggregate_array_fields(
-                        state.memory().clone(),
-                        &slot,
-                        global_aggregate_array.layout(),
-                        global_aggregate_array.length(),
-                    ),
-                    &mut state,
-                    &mut staged,
-                );
-                stage_static_storage(
-                    initialize_aggregate_fields(
-                        state.memory().clone(),
-                        &slot,
-                        global_aggregate_array.initializers(),
-                    ),
-                    &mut state,
-                    &mut staged,
-                );
-            }
-        }
-        // Storage installed for a callee binds nothing in this frame.
-        if !bind {
-            continue;
-        }
-        bind_array_object(
+    for object in function.global_aggregates() {
+        install_static_object(
             &mut state,
-            global_aggregate_array.kernel_name(),
-            global_aggregate_array.source_name(),
-            ProgramType::UInt8,
-            bytes,
-            slot,
-            global_aggregate_array.is_constant(),
+            &mut staged,
+            initialize_missing_storage,
+            bind,
+            None,
+            || object.declared_class.clone(),
+            StaticObject {
+                kernel_name: object.kernel_name(),
+                source_name: object.source_name(),
+                constant: object.is_constant(),
+                contents: StaticContents::Aggregate(object.layout(), object.initializers()),
+            },
+        );
+    }
+    for object in function.global_aggregate_arrays() {
+        install_static_object(
+            &mut state,
+            &mut staged,
+            initialize_missing_storage,
+            bind,
+            None,
+            || object.declared_class.clone(),
+            StaticObject {
+                kernel_name: object.kernel_name(),
+                source_name: object.source_name(),
+                constant: object.is_constant(),
+                contents: StaticContents::AggregateArray(
+                    object.layout(),
+                    object.length(),
+                    object.initializers(),
+                ),
+            },
         );
     }
     for static_local in function.static_variables() {
@@ -418,156 +456,56 @@ fn initialize_program_function_globals_with(
             );
         }
     }
-    for static_array in function.static_arrays() {
-        let slot = SymbolicMemory::static_pointer(function.name(), static_array.kernel_name());
-        register_block_alignment(&slot.base, static_array.element_type().abi_alignment());
-        let bytes = static_array
-            .length()
-            .checked_mul(static_array.element_type().byte_width())
-            .expect("validated C static local array size");
-        if !state.memory().has_block(&slot.base) {
-            stage_static_storage(
-                state.memory().clone().with_block_or_read_only(
-                    slot.base.clone(),
-                    bytes,
-                    static_array.is_constant(),
-                ),
-                &mut state,
-                &mut staged,
-            );
-            if initialize_missing_storage || static_array.is_constant() {
-                stage_static_storage(
-                    store_array_contents(
-                        state.memory().clone(),
-                        &slot,
-                        static_array.element_type(),
-                        static_array.initial_values(),
-                    ),
-                    &mut state,
-                    &mut staged,
-                );
-            }
-        }
-        // Storage installed for a callee binds nothing in this frame.
-        if !bind {
-            continue;
-        }
-        bind_array_object(
+    for object in function.static_arrays() {
+        install_static_object(
             &mut state,
-            static_array.kernel_name(),
-            static_array.source_name(),
-            static_array.element_type(),
-            static_array.length(),
-            slot,
-            static_array.is_constant(),
+            &mut staged,
+            initialize_missing_storage,
+            bind,
+            Some(function.name()),
+            || None,
+            StaticObject {
+                kernel_name: object.kernel_name(),
+                source_name: object.source_name(),
+                constant: object.is_constant(),
+                contents: StaticContents::Array(object.element_type(), object.initial_values()),
+            },
         );
     }
-    for static_aggregate in function.static_aggregates() {
-        let slot = SymbolicMemory::static_pointer(function.name(), static_aggregate.kernel_name());
-        register_block_alignment(&slot.base, static_aggregate.layout().alignment_bytes());
-        if !state.memory().has_block(&slot.base) {
-            stage_static_storage(
-                state.memory().clone().with_block_or_read_only(
-                    slot.base.clone(),
-                    static_aggregate.layout().size_bytes(),
-                    static_aggregate.is_constant(),
-                ),
-                &mut state,
-                &mut staged,
-            );
-            if initialize_missing_storage || static_aggregate.is_constant() {
-                stage_static_storage(
-                    zero_aggregate_fields(state.memory().clone(), &slot, static_aggregate.layout()),
-                    &mut state,
-                    &mut staged,
-                );
-                stage_static_storage(
-                    initialize_aggregate_fields(
-                        state.memory().clone(),
-                        &slot,
-                        static_aggregate.initializers(),
-                    ),
-                    &mut state,
-                    &mut staged,
-                );
-            }
-        }
-        // Storage installed for a callee binds nothing in this frame.
-        if !bind {
-            continue;
-        }
-        state.locals.set_aggregate_object_at_with_constant(
-            static_aggregate.kernel_name().clone(),
-            static_aggregate.layout().clone(),
-            slot.clone(),
-            static_aggregate.is_constant(),
-        );
-        if static_aggregate.kernel_name().named() != Some(static_aggregate.source_name())
-            && !state.locals.contains_name(static_aggregate.source_name())
-        {
-            state.locals.set_aggregate_object_at_with_constant(
-                static_aggregate.source_name().to_string(),
-                static_aggregate.layout().clone(),
-                slot,
-                static_aggregate.is_constant(),
-            );
-        }
-    }
-    for static_aggregate_array in function.static_aggregate_arrays() {
-        let slot =
-            SymbolicMemory::static_pointer(function.name(), static_aggregate_array.kernel_name());
-        register_block_alignment(
-            &slot.base,
-            static_aggregate_array.layout().alignment_bytes(),
-        );
-        let bytes = static_aggregate_array
-            .length()
-            .checked_mul(static_aggregate_array.layout().size_bytes())
-            .expect("validated C static aggregate array size");
-        if !state.memory().has_block(&slot.base) {
-            stage_static_storage(
-                state.memory().clone().with_block_or_read_only(
-                    slot.base.clone(),
-                    bytes,
-                    static_aggregate_array.is_constant(),
-                ),
-                &mut state,
-                &mut staged,
-            );
-            if initialize_missing_storage || static_aggregate_array.is_constant() {
-                stage_static_storage(
-                    zero_aggregate_array_fields(
-                        state.memory().clone(),
-                        &slot,
-                        static_aggregate_array.layout(),
-                        static_aggregate_array.length(),
-                    ),
-                    &mut state,
-                    &mut staged,
-                );
-                stage_static_storage(
-                    initialize_aggregate_fields(
-                        state.memory().clone(),
-                        &slot,
-                        static_aggregate_array.initializers(),
-                    ),
-                    &mut state,
-                    &mut staged,
-                );
-            }
-        }
-        // Storage installed for a callee binds nothing in this frame.
-        if !bind {
-            continue;
-        }
-        bind_array_object(
+    for object in function.static_aggregates() {
+        install_static_object(
             &mut state,
-            static_aggregate_array.kernel_name(),
-            static_aggregate_array.source_name(),
-            ProgramType::UInt8,
-            bytes,
-            slot,
-            static_aggregate_array.is_constant(),
+            &mut staged,
+            initialize_missing_storage,
+            bind,
+            Some(function.name()),
+            || None,
+            StaticObject {
+                kernel_name: object.kernel_name(),
+                source_name: object.source_name(),
+                constant: object.is_constant(),
+                contents: StaticContents::Aggregate(object.layout(), object.initializers()),
+            },
+        );
+    }
+    for object in function.static_aggregate_arrays() {
+        install_static_object(
+            &mut state,
+            &mut staged,
+            initialize_missing_storage,
+            bind,
+            Some(function.name()),
+            || None,
+            StaticObject {
+                kernel_name: object.kernel_name(),
+                source_name: object.source_name(),
+                constant: object.is_constant(),
+                contents: StaticContents::AggregateArray(
+                    object.layout(),
+                    object.length(),
+                    object.initializers(),
+                ),
+            },
         );
     }
     (state, staged)
@@ -629,92 +567,32 @@ pub(super) fn aggregate_zero_fields(
 ) -> Vec<(u32, u32, u32, ProgramValue)> {
     let mut zero_fields = Vec::with_capacity(layout.fields().len());
     for field in layout.fields() {
-        let (element_type, element_count) = match field.program_type() {
-            ProgramType::Int8 => (field.program_type(), 1),
-            ProgramType::Int16
-            | ProgramType::Int32
-            | ProgramType::UInt8
-            | ProgramType::UInt16
-            | ProgramType::UInt32
-            | ProgramType::Int64
-                | ProgramType::Int128
-            | ProgramType::UInt64
-                | ProgramType::UInt128
-            | ProgramType::Float32
-            | ProgramType::Float64
-            | ProgramType::VoidPointer
-            | ProgramType::Int128Pointer
-            | ProgramType::UInt128Pointer
-            | ProgramType::Int128PointerPointer
-            | ProgramType::UInt128PointerPointer
-            | ProgramType::Int32Pointer
-            | ProgramType::UInt8Pointer
-            | ProgramType::UInt32Pointer
-            // A signed plain `char` pointer field is an `int8*` cell.
-            | ProgramType::Int8Pointer
-            | ProgramType::Float32Pointer
-            | ProgramType::Float64Pointer
-            | ProgramType::Int32PointerPointer
-            | ProgramType::UInt8PointerPointer
-            | ProgramType::Int8PointerPointer
-            | ProgramType::Float32PointerPointer
-            | ProgramType::Float64PointerPointer
-            // Static storage zero-initializes a callback field to a null
-            // function pointer, just like a data-pointer field.
-            | ProgramType::FunctionPointer(_) => (field.program_type(), 1),
-            ProgramType::Int32Array(length) => (ProgramType::Int32, length),
-            // A signed plain `char` array field holds `int8` cells.
-            ProgramType::Int8Array(length) => (ProgramType::Int8, length),
-            ProgramType::Int64Array(length) => (ProgramType::Int64, length),
-            ProgramType::Int128Array(length) => (ProgramType::Int128, length),
-            ProgramType::UInt64Array(length) => (ProgramType::UInt64, length),
-            ProgramType::UInt128Array(length) => (ProgramType::UInt128, length),
-            ProgramType::UInt8Array(length) => (ProgramType::UInt8, length),
-            ProgramType::Float32Array(length) => (ProgramType::Float32, length),
-            ProgramType::Float64Array(length) => (ProgramType::Float64, length),
-            ProgramType::PointerArray(element, length) => (element.pointer_type(), length),
-            _ => continue,
-        };
-        let zero = if matches!(field.program_type(), ProgramType::PointerArray(_, _)) {
-            ProgramValue::typed_pointer(Address::null(), element_type)
+        let ty = field.program_type();
+        // These inline arrays have no modeled zero, even though their
+        // element types have scalar zeros.
+        if matches!(
+            ty,
+            ProgramType::Int16Array(_) | ProgramType::UInt16Array(_) | ProgramType::UInt32Array(_)
+        ) {
+            continue;
+        }
+        let (element_type, element_count) = ty.array_elements().unwrap_or((ty, 1));
+        let zero = if let Some(integer) = MachineIntegerType::from_program_type(element_type) {
+            integer
+                .constant_value(MachineIntegerConstant::from_term_bits(integer.format(), 0))
+                .expect("zero has the element format")
         } else {
-            match element_type {
-                ProgramType::Parameter(_)
-                | ProgramType::ParameterPointer(_)
-                | ProgramType::SlicePointer(_) => {
-                    unreachable!("an array element is a machine type")
-                }
-                ProgramType::Bool => ProgramValue::bool_constant(false),
-                ProgramType::Int8 => int8(0),
-                ProgramType::Int16 => int16(0),
-                ProgramType::Int32 => int32(0),
-                ProgramType::UInt8 => uint8(0),
-                ProgramType::UInt16 => uint16(0),
-                ProgramType::UInt32 => uint32(0),
-                ProgramType::Int64 => ProgramValue::int64_literal(0),
-                ProgramType::UInt64 => ProgramValue::uint64_literal(0),
-                ProgramType::Int128 => MachineIntegerType::Int128
-                    .constant_value(
-                        MachineIntegerConstant::from_signed(MachineIntegerType::Int128.format(), 0)
-                            .unwrap(),
-                    )
-                    .unwrap(),
-                ProgramType::UInt128 => MachineIntegerType::UInt128
-                    .constant_value(
-                        MachineIntegerConstant::from_unsigned(
-                            MachineIntegerType::UInt128.format(),
-                            0,
-                        )
-                        .unwrap(),
-                    )
-                    .unwrap(),
-                ProgramType::Float32 => {
+            match ty {
+                ProgramType::Float32 | ProgramType::Float32Array(_) => {
                     crate::kernel::float32(crate::kernel::FloatWord::int32_bits(0))
                 }
-                ProgramType::Float64 => {
+                ProgramType::Float64 | ProgramType::Float64Array(_) => {
                     crate::kernel::float64(crate::kernel::FloatWord::uint64_bits(0))
                 }
-                ProgramType::Int128Pointer
+                // Every pointer array uses its element's typed null. Only
+                // the listed scalar pointer fields have modeled cells.
+                ProgramType::PointerArray(_, _)
+                | ProgramType::Int128Pointer
                 | ProgramType::UInt128Pointer
                 | ProgramType::Int128PointerPointer
                 | ProgramType::UInt128PointerPointer
@@ -729,39 +607,10 @@ pub(super) fn aggregate_zero_fields(
                 | ProgramType::Int8PointerPointer
                 | ProgramType::Float32PointerPointer
                 | ProgramType::Float64PointerPointer
-                | ProgramType::Pointer
                 | ProgramType::FunctionPointer(_) => {
                     ProgramValue::typed_pointer(Address::null(), element_type)
                 }
-                ProgramType::Int8Array(_) => {
-                    continue;
-                }
-                ProgramType::PointerArray(_, _) => continue,
-                ProgramType::Int16Array(_)
-                | ProgramType::Int32Array(_)
-                | ProgramType::UInt8Array(_)
-                | ProgramType::UInt16Array(_)
-                | ProgramType::UInt32Array(_)
-                | ProgramType::Int128Array(_)
-                | ProgramType::Int64Array(_)
-                | ProgramType::UInt128Array(_)
-                | ProgramType::UInt64Array(_)
-                | ProgramType::Float32Array(_)
-                | ProgramType::Float64Array(_)
-                | ProgramType::Void
-                | ProgramType::VoidPointer
-                | ProgramType::VoidPointerPointer => {
-                    continue;
-                }
-                ProgramType::Int16Pointer
-                | ProgramType::UInt16Pointer
-                | ProgramType::Int64Pointer
-                | ProgramType::UInt64Pointer
-                | ProgramType::Int16PointerPointer
-                | ProgramType::UInt16PointerPointer
-                | ProgramType::UInt32PointerPointer
-                | ProgramType::Int64PointerPointer
-                | ProgramType::UInt64PointerPointer => continue,
+                _ => continue,
             }
         };
         zero_fields.push((
@@ -1008,6 +857,38 @@ pub(super) fn aggregate_argument_read_refusal(
     None
 }
 
+/// The concrete field cells shared by copy and its uninitialized-read check.
+fn aggregate_copy_elements(ty: ProgramType) -> Option<(ProgramType, u32)> {
+    Some(match ty {
+        ProgramType::Int8 => (ty, 1),
+        ProgramType::Int16
+        | ProgramType::Int32
+        | ProgramType::UInt8
+        | ProgramType::UInt16
+        | ProgramType::UInt32
+        | ProgramType::Int64
+        | ProgramType::Int128
+        | ProgramType::UInt64
+        | ProgramType::UInt128
+        | ProgramType::Float32
+        | ProgramType::Float64 => (ty, 1),
+        ProgramType::Int32Array(length) => (ProgramType::Int32, length),
+        ProgramType::UInt32Array(length) => (ProgramType::UInt32, length),
+        ProgramType::Int64Array(length) => (ProgramType::Int64, length),
+        ProgramType::Int128Array(length) => (ProgramType::Int128, length),
+        ProgramType::UInt64Array(length) => (ProgramType::UInt64, length),
+        ProgramType::UInt128Array(length) => (ProgramType::UInt128, length),
+        ProgramType::UInt8Array(length) => (ProgramType::UInt8, length),
+        ProgramType::Int32Pointer
+        | ProgramType::UInt8Pointer
+        | ProgramType::UInt32Pointer
+        | ProgramType::Int32PointerPointer
+        | ProgramType::UInt8PointerPointer
+        | ProgramType::FunctionPointer(_) => (ty, 1),
+        _ => return None,
+    })
+}
+
 /// Whole-struct assignment copies every member (C11 6.5.16.1p2), but
 /// `copy_aggregate_fields` skips a carried field with no source cell. Copying
 /// from never-written source storage would then leave the destination's own
@@ -1048,33 +929,9 @@ pub(super) fn aggregate_copy_reads_uninitialized(
             }
         }
 
-        let (element_type, element_count) = match field.program_type() {
-            ProgramType::Int8 => (field.program_type(), 1),
-            ProgramType::Int16
-            | ProgramType::Int32
-            | ProgramType::UInt8
-            | ProgramType::UInt16
-            | ProgramType::UInt32
-            | ProgramType::Int64
-            | ProgramType::Int128
-            | ProgramType::UInt64
-            | ProgramType::UInt128
-            | ProgramType::Float32
-            | ProgramType::Float64 => (field.program_type(), 1),
-            ProgramType::Int32Array(length) => (ProgramType::Int32, length),
-            ProgramType::UInt32Array(length) => (ProgramType::UInt32, length),
-            ProgramType::Int64Array(length) => (ProgramType::Int64, length),
-            ProgramType::Int128Array(length) => (ProgramType::Int128, length),
-            ProgramType::UInt64Array(length) => (ProgramType::UInt64, length),
-            ProgramType::UInt128Array(length) => (ProgramType::UInt128, length),
-            ProgramType::UInt8Array(length) => (ProgramType::UInt8, length),
-            ProgramType::Int32Pointer
-            | ProgramType::UInt8Pointer
-            | ProgramType::UInt32Pointer
-            | ProgramType::Int32PointerPointer
-            | ProgramType::UInt8PointerPointer
-            | ProgramType::FunctionPointer(_) => (field.program_type(), 1),
-            _ => continue,
+        let Some((element_type, element_count)) = aggregate_copy_elements(field.program_type())
+        else {
+            continue;
         };
         // A scalar field of a symbolic layout is at its `offsetof`; only
         // arrays, which a symbolic layout does not hold, need byte offsets.
@@ -1344,42 +1201,17 @@ pub(super) fn copy_aggregate_fields_from(
             }
         }
 
-        let (element_type, element_count) = match field.program_type() {
-            ProgramType::Int8 => (field.program_type(), 1),
-            ProgramType::Int16
-            | ProgramType::Int32
-            | ProgramType::UInt8
-            | ProgramType::UInt16
-            | ProgramType::UInt32
-            | ProgramType::Int64
-                | ProgramType::Int128
-            | ProgramType::UInt64
-                | ProgramType::UInt128
-            | ProgramType::Float32
-            | ProgramType::Float64
-            // A generic struct's field of an abstract type parameter.
-            | ProgramType::Parameter(_) => (field.program_type(), 1),
-            ProgramType::Int32Array(length) => (ProgramType::Int32, length),
-            ProgramType::UInt32Array(length) => (ProgramType::UInt32, length),
-            ProgramType::Int64Array(length) => (ProgramType::Int64, length),
-            ProgramType::Int128Array(length) => (ProgramType::Int128, length),
-            ProgramType::UInt64Array(length) => (ProgramType::UInt64, length),
-            ProgramType::UInt128Array(length) => (ProgramType::UInt128, length),
-            ProgramType::UInt8Array(length) => (ProgramType::UInt8, length),
-            ProgramType::Int32Pointer
-            | ProgramType::UInt8Pointer
-            | ProgramType::UInt32Pointer
-            | ProgramType::Int32PointerPointer
-            | ProgramType::UInt8PointerPointer
-            // A callback field is an eight-byte pointer value; carry it so a
-            // copied table still dispatches to the same concrete target.
-            | ProgramType::FunctionPointer(_) => (field.program_type(), 1),
+        let ty = field.program_type();
+        let (element_type, element_count) = match aggregate_copy_elements(ty) {
+            Some(elements) => elements,
+            // Only the copy itself carries generic fields.
+            None if matches!(ty, ProgramType::Parameter(_)) => (ty, 1),
             // A field this copy cannot carry must not leave the destination's
             // previous value in place: C copies every member, so a stale cell
             // would be readable as the destination's old contents. Drop those
             // cells instead, which reads back as unknown rather than wrong.
-            unsupported => {
-                memory = memory.without_field_cells(destination, field.offset_bytes(), unsupported);
+            None => {
+                memory = memory.without_field_cells(destination, field.offset_bytes(), ty);
                 continue;
             }
         };

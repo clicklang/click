@@ -648,49 +648,8 @@ pub(crate) fn symbolic_call_result(program_type: ProgramType, variable: Variable
         // A `bool` is a binder of the kernel sort `Bool` (Stage 5), carried
         // as its cast (rule C1), so the binder is the parameter's own name.
         ProgramType::Bool => ProgramValue::bool_variable(variable),
-        ProgramType::VoidPointer | ProgramType::VoidPointerPointer | ProgramType::Pointer => {
-            ProgramValue::typed_pointer(Address::symbolic(variable), program_type)
-        }
-        ProgramType::Int8 => MachineIntegerType::Int8.symbolic_value(variable),
-        ProgramType::Int16 => MachineIntegerType::Int16.symbolic_value(variable),
-        ProgramType::Int32 => MachineIntegerType::Int32.symbolic_value(variable),
-        ProgramType::UInt8 => MachineIntegerType::UInt8.symbolic_value(variable),
-        ProgramType::UInt16 => MachineIntegerType::UInt16.symbolic_value(variable),
-        ProgramType::UInt32 => MachineIntegerType::UInt32.symbolic_value(variable),
-        ProgramType::Int64 => MachineIntegerType::Int64.symbolic_value(variable),
-        ProgramType::UInt64 => MachineIntegerType::UInt64.symbolic_value(variable),
-        ProgramType::Int128 => MachineIntegerType::Int128.symbolic_value(variable),
-        ProgramType::UInt128 => MachineIntegerType::UInt128.symbolic_value(variable),
         ProgramType::Float32 => crate::kernel::float32(variable),
         ProgramType::Float64 => crate::kernel::float64(variable),
-        ProgramType::Int8Pointer | ProgramType::Int8PointerPointer => {
-            ProgramValue::typed_pointer(Address::symbolic(variable), program_type)
-        }
-        ProgramType::ParameterPointer(_)
-        | ProgramType::Int16Pointer
-        | ProgramType::UInt16Pointer
-        | ProgramType::Int32Pointer
-        | ProgramType::UInt8Pointer
-        | ProgramType::UInt32Pointer
-        | ProgramType::Int128Pointer
-        | ProgramType::Int64Pointer
-        | ProgramType::UInt128Pointer
-        | ProgramType::UInt64Pointer
-        | ProgramType::Int16PointerPointer
-        | ProgramType::UInt16PointerPointer
-        | ProgramType::Int32PointerPointer
-        | ProgramType::UInt8PointerPointer
-        | ProgramType::UInt32PointerPointer
-        | ProgramType::Int128PointerPointer
-        | ProgramType::Int64PointerPointer
-        | ProgramType::UInt128PointerPointer
-        | ProgramType::UInt64PointerPointer
-        | ProgramType::Float32Pointer
-        | ProgramType::Float64Pointer
-        | ProgramType::Float32PointerPointer
-        | ProgramType::Float64PointerPointer => {
-            ProgramValue::typed_pointer(Address::symbolic(variable), program_type)
-        }
         ProgramType::FunctionPointer(_) => {
             ProgramValue::typed_pointer(Address::symbolic_function(variable), program_type)
         }
@@ -703,25 +662,16 @@ pub(crate) fn symbolic_call_result(program_type: ProgramType, variable: Variable
                 .with_element_count_variable(variable.element_count())
                 .with_type(program_type),
         ),
-        ProgramType::Int8Array(_) => {
+        // Pointer arrays have a pointee, but cannot be returned by value.
+        ty if ty.array_elements().is_some() => {
             unreachable!("C functions cannot return array values")
         }
-        ProgramType::Int32Array(_)
-        | ProgramType::UInt8Array(_)
-        | ProgramType::Int16Array(_)
-        | ProgramType::UInt16Array(_)
-        | ProgramType::UInt32Array(_)
-        | ProgramType::Int128Array(_)
-        | ProgramType::Int64Array(_)
-        | ProgramType::UInt128Array(_)
-        | ProgramType::UInt64Array(_)
-        | ProgramType::Float32Array(_)
-        | ProgramType::Float64Array(_) => {
-            unreachable!("C functions cannot return array values")
+        ty if ty.is_object_pointer() => {
+            ProgramValue::typed_pointer(Address::symbolic(variable), ty)
         }
-        ProgramType::PointerArray(_, _) => {
-            unreachable!("C functions cannot return array values")
-        }
+        ty => MachineIntegerType::from_program_type(ty)
+            .expect("remaining scalar return type is a machine integer")
+            .symbolic_value(variable),
     }
 }
 
