@@ -5933,10 +5933,10 @@ fn lower_spec_memory_loadable_at_state_in(
             ))
         };
         if enforce_range_guards {
-            let (range_start, range_end) = (start.old_form().clone(), end.old_form().clone());
-            match crate::kernel::memory_range_byte_count_span(
-                range_start.clone(),
-                range_end.clone(),
+            let endpoints = [start.operand_view(), end.operand_view()];
+            match crate::kernel::memory_range_byte_count_span_views(
+                endpoints[0],
+                endpoints[1],
                 element_width,
             ) {
                 crate::kernel::MemoryRangeSpan::ConstantValid => {}
@@ -5959,21 +5959,15 @@ fn lower_spec_memory_loadable_at_state_in(
                     // the signed count bound, which is the spelling a
                     // proof can write and a refusal can print.
                     let guards = if element_width > 1 {
-                        crate::kernel::memory_range_span_guards(
-                            &MemoryRange::new_with_element_width(
-                                base.clone(),
-                                crate::kernel::MachineOperandView::Old(&range_start),
-                                crate::kernel::MachineOperandView::Old(&range_end),
-                                element_width,
-                            ),
-                        )
+                        crate::kernel::memory_range_span_guards(&range)
                     } else {
                         guards
                     };
                     let ordered = Proposition::condition_is(
-                        StoredConditionTerm::signed_less_equal(
-                            range_start.clone(),
-                            range_end.clone(),
+                        StoredConditionTerm::word32_compare_views(
+                            MachineIntegerType::Int32,
+                            CompareRelation::LessEqual,
+                            endpoints,
                         ),
                         true,
                     );

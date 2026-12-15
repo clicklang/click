@@ -494,7 +494,7 @@ mod tests {
     }
 
     /// The byte count `(end - start) * width` of an `int32` range whose
-    /// start is zero, as `memory_range_byte_count` folds it.
+    /// start is zero, as `MemoryRange::loadable_byte_count` folds it.
     fn byte_count(end: &KernelTerm, width: u32) -> KernelTerm {
         crate::kernel::test_terms::folded_multiply(end.clone(), int32_literal(width))
     }

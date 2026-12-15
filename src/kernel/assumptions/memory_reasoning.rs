@@ -1600,7 +1600,7 @@ impl PureFactContext {
     /// fact as "the elements `a..b`" is only legitimate while that product is
     /// the true count of bytes. The rule therefore requires the assumed fact's
     /// own byte-count guards —
-    /// [`crate::kernel::memory_range_byte_count_span`], the one definition
+    /// [`crate::kernel::memory_range_byte_count_span_views`], the one definition
     /// of "this element range is a valid 32-bit byte span": `a <= b` signed,
     /// and `(b - a) <= u32::MAX / w` unsigned. With those established,
     /// `0 <= b - a` and `(b - a) * w` does not wrap, so the fact's span is
@@ -1688,7 +1688,7 @@ impl PureFactContext {
 
     /// Whether the assumed range is established here to be a valid 32-bit byte
     /// span — the side condition
-    /// [`crate::kernel::memory_range_byte_count_span`] states wherever a
+    /// [`crate::kernel::memory_range_byte_count_span_views`] states wherever a
     /// contract supplies a range.
     ///
     /// Constant endpoints are decided by that shared definition, so a constant

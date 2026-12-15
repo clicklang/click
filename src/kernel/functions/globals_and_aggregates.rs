@@ -946,9 +946,8 @@ pub(super) fn local_view_range_within_block(range: &MemoryRange, memory: &Symbol
     else {
         return true;
     };
-    // An empty range names no storage, and `end < start` is how a range says
-    // so: `memory_range_byte_count` scales the signed count, so this is the
-    // same reading the span guards use.
+    // The span guards and `MemoryRange::loadable_byte_count` use a signed
+    // element count. An empty or reversed range names no storage.
     if end <= start {
         return true;
     }

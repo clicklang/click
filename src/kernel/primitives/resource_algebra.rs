@@ -13499,9 +13499,9 @@ fn memory_range_definitely_shorter(available: &MemoryRange, required: &MemoryRan
 /// A constant range as the pair an address statement is made of: the signed
 /// index of its first element, and how many elements it holds.
 ///
-/// A range is never read as its two endpoints. `p[start..end)` is
-/// `memory_range_byte_count` bytes from the *address* of element `start`, so
-/// its element count is the signed value of the 32-bit term `end - start` —
+/// A range `p[start..end)` begins at the address of element `start`.
+/// [`MemoryRange::loadable_byte_count`] scales the signed 32-bit difference
+/// `end - start`, which gives the element count from
 /// the residue, read as `int32`. `end` is `start + count` only while that add
 /// does not carry, and `p[i32::MAX..i32::MIN]` is a forward range of exactly
 /// one element. Taking the count by the wrapping subtraction and the start by

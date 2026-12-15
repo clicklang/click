@@ -1,6 +1,4 @@
 use super::*;
-use crate::kernel::binary_node;
-use crate::kernel::binary_term;
 use crate::kernel::constant_u32;
 use crate::kernel::{CompareRelation, MachineIntegerType};
 use crate::kernel::{MachineCastSpelling, OldMachineTerm};
@@ -3331,7 +3329,7 @@ impl MemoryRange {
     /// That this range's memory is live in `memory`. An `Int32` range
     /// counts its bytes in 32 bits. A wide one states the wide fact: its
     /// count is the unsigned 64-bit `(end - start) * width`, written by
-    /// [`wide_loadable_byte_count`] and read back by
+    /// [`Self::loadable_byte_count`] and read back by
     /// [`wide_loadable_element_count`].
     pub(crate) fn loadable_fact(
         &self,
@@ -3347,31 +3345,13 @@ impl MemoryRange {
         )
     }
 
-    /// Keep the existing native count spelling while retaining shared bounds.
+    /// Scale the canonical endpoint difference in the range's index type.
+    /// A wide count keeps the width on the right so a loadable fact can
+    /// recover both operands. Callers establish the span guards separately.
     pub(crate) fn loadable_byte_count(&self) -> StoredMachineTerm {
         let wide = self.kind == RangeIndexKind::UInt64;
         let format = self.kind.machine_format();
         let (start, end) = self.retained_bounds();
-        if start.root().is_none() && end.root().is_none() {
-            return StoredMachineTerm::from_written_word(
-                format,
-                if wide {
-                    wide_loadable_byte_count(
-                        OldMachineTerm::uint64_subtract(
-                            end.old_form().clone(),
-                            start.old_form().clone(),
-                        ),
-                        self.element_width,
-                    )
-                } else {
-                    memory_range_byte_count(
-                        start.old_form().clone(),
-                        end.old_form().clone(),
-                        self.element_width,
-                    )
-                },
-            );
-        }
         let root =
             |view: MachineOperandView<'_>| KernelTerm::retained_machine_operand(format, view);
         let mut left = end.operand_view();
@@ -3858,40 +3838,6 @@ pub(crate) fn is_unnamed_footprint_base(base: &Address) -> bool {
 /// never allocated to a program value, so no fact constrains it.
 pub(crate) const UNNAMED_FOOTPRINT_BLOCK: super::Variable = super::Variable(u64::MAX - 0x666f_6f74);
 
-/// Convert a logical element range to a physical byte count in the kernel's
-/// 32-bit memory model. Callers must carry
-/// [`memory_range_byte_count_guards`] whenever the range is supplied by a
-/// contract or resource clause, since the arithmetic itself is modular.
-pub(crate) fn memory_range_byte_count(
-    start: OldMachineTerm,
-    end: OldMachineTerm,
-    element_width: u32,
-) -> OldMachineTerm {
-    assert!(element_width > 0, "memory element width must be positive");
-    let element_count = canonical_subtract(end, start);
-    canonical_multiply(element_count, OldMachineTerm::constant(element_width))
-}
-
-fn canonical_subtract(left: OldMachineTerm, right: OldMachineTerm) -> OldMachineTerm {
-    match (&left, &right) {
-        (left_word, right_word)
-            if let Some(left) = &left_word.written_word32_bits()
-                && let Some(right) = &right_word.written_word32_bits() =>
-        {
-            OldMachineTerm::constant(constant_u32(*left).wrapping_sub(constant_u32(*right)))
-        }
-        (_, literal_word) if let Some(0) = literal_word.written_word32_bits() => left,
-        _ if left == right => OldMachineTerm::constant(0),
-        (
-            binary_term!(Int32, Add, left_base, left_addend),
-            binary_term!(Int32, Add, right_base, right_addend),
-        ) if left_base == right_base => {
-            canonical_subtract(left_addend.as_ref().clone(), right_addend.as_ref().clone())
-        }
-        _ => binary_node!(Int32, Subtract, left, right),
-    }
-}
-
 /// The endpoint subtraction used in stated range guards. Cancel only the
 /// common left addend of two sums, as in the written range constructor.
 fn canonical_span_difference<'a>(
@@ -3926,34 +3872,6 @@ fn canonical_span_difference<'a>(
     }
 }
 
-fn canonical_multiply(left: OldMachineTerm, right: OldMachineTerm) -> OldMachineTerm {
-    match (&left, &right) {
-        (left_word, right_word)
-            if let Some(left) = &left_word.written_word32_bits()
-                && let Some(right) = &right_word.written_word32_bits() =>
-        {
-            OldMachineTerm::constant(constant_u32(*left).wrapping_mul(constant_u32(*right)))
-        }
-        (_, literal_word) if let Some(1) = literal_word.written_word32_bits() => left,
-        (literal_word, _)
-            if let Some((crate::kernel::MachineIntegerType::Int32, 1)) =
-                literal_word.written_literal_bits() =>
-        {
-            right
-        }
-        (_, literal_word) if let Some(0) = literal_word.written_word32_bits() => {
-            OldMachineTerm::constant(0)
-        }
-        (literal_word, _)
-            if let Some((crate::kernel::MachineIntegerType::Int32, 0)) =
-                literal_word.written_literal_bits() =>
-        {
-            OldMachineTerm::constant(0)
-        }
-        _ => binary_node!(Int32, Multiply, left, right),
-    }
-}
-
 /// The largest element count a range of `element_width`-byte elements may have
 /// and still name a valid 32-bit byte span. This is the bound the `fits`
 /// guard below states, and the one definition of it: a rule that needs the
@@ -3964,7 +3882,7 @@ pub(crate) fn memory_range_element_count_limit(element_width: u32) -> u32 {
 }
 
 /// A range's element count as a term: the same difference
-/// [`memory_range_byte_count`] scales, unscaled.
+/// [`MemoryRange::loadable_byte_count`] scales, before multiplying by the width.
 pub(in crate::kernel) fn memory_range_element_count_view(range: &MemoryRange) -> KernelTerm {
     canonical_span_difference(range.end_operand(), range.start_operand())
 }
@@ -3980,7 +3898,7 @@ pub(crate) fn element_count_limit_constrains_int32(element_width: u32) -> bool {
 /// The valid-byte-span condition written over a range's element count, in
 /// the spelling a proof can state.
 ///
-/// This is [`memory_range_byte_count_guards`] for a caller that holds the
+/// This is [`memory_range_byte_count_guard_views`] for a caller that holds the
 /// count rather than the two endpoints, and it is the same condition. Over a
 /// count the unsigned `fits` comparison becomes a signed one, because
 /// `0 <= count` already pins the count below `2^31` and the limit is itself
@@ -3991,13 +3909,6 @@ pub(crate) fn element_count_limit_constrains_int32(element_width: u32) -> bool {
 /// Click's surface has no unsigned comparison, so this is also the only form
 /// of the condition a user can write down, and the form every diagnostic about
 /// a missing span should print.
-pub(crate) fn memory_range_element_count_guards(
-    element_count: OldMachineTerm,
-    element_width: u32,
-) -> Vec<Proposition> {
-    memory_range_element_count_guard_views((&element_count).into(), element_width)
-}
-
 pub(in crate::kernel) fn memory_range_element_count_guard_views(
     count: MachineOperandView<'_>,
     element_width: u32,
@@ -4013,11 +3924,11 @@ pub(in crate::kernel) fn memory_range_element_count_guard_views(
             true,
         )
     };
-    let zero = OldMachineTerm::constant(0);
-    let limit = OldMachineTerm::constant(memory_range_element_count_limit(element_width));
-    let mut guards = vec![bound((&zero).into(), count)];
+    let zero = KernelTerm::int32_literal(0);
+    let mut guards = vec![bound(MachineOperandView::Shared(&zero), count)];
     if element_count_limit_constrains_int32(element_width) {
-        guards.push(bound(count, (&limit).into()));
+        let limit = KernelTerm::int32_literal(memory_range_element_count_limit(element_width));
+        guards.push(bound(count, MachineOperandView::Shared(&limit)));
     }
     guards
 }
@@ -4043,14 +3954,6 @@ pub(crate) enum MemoryRangeSpan {
 /// The side conditions needed before a logical element range can be used as
 /// a 32-bit physical byte span. Ranges must be forward and fit in `u32`
 /// bytes after scaling by their element width.
-pub(crate) fn memory_range_byte_count_span(
-    start: OldMachineTerm,
-    end: OldMachineTerm,
-    element_width: u32,
-) -> MemoryRangeSpan {
-    memory_range_byte_count_span_views((&start).into(), (&end).into(), element_width)
-}
-
 pub(in crate::kernel) fn memory_range_byte_count_span_views(
     start: MachineOperandView<'_>,
     end: MachineOperandView<'_>,
@@ -4089,11 +3992,14 @@ pub(in crate::kernel) fn memory_range_byte_count_span_views(
     let element_count = canonical_span_difference(end, start);
     let unsigned = element_count
         .checking_legacy_machine_conversion(MachineIntegerType::Int32, MachineIntegerType::UInt32);
-    let limit = OldMachineTerm::constant(memory_range_element_count_limit(element_width));
+    let limit = KernelTerm::int32_literal(memory_range_element_count_limit(element_width));
     let fits = StoredConditionTerm::machine_compare_views(
         MachineIntegerType::UInt32,
         CompareRelation::LessEqual,
-        [MachineOperandView::Shared(&unsigned), (&limit).into()],
+        [
+            MachineOperandView::Shared(&unsigned),
+            MachineOperandView::Shared(&limit),
+        ],
     );
     MemoryRangeSpan::Guards(vec![
         Proposition::condition_is(forward, true),
@@ -4105,8 +4011,8 @@ pub(in crate::kernel) fn memory_range_byte_count_span_views(
 /// positive constant factor. A segment `p[x..y]` of `w`-byte elements lowers
 /// its span to `(y - x) * w`, so recovering `w` is what lets a span be
 /// read back at element granularity. The inverse of
-/// [`memory_range_byte_count`], on the term only: it neither simplifies nor
-/// consults facts.
+/// [`MemoryRange::loadable_byte_count`]. This inspects the written product
+/// without simplifying it or consulting facts.
 pub(crate) fn scaled_span_element_width(bytes: MachineOperandView<'_>) -> Option<u32> {
     let Some((MachineIntegerType::Int32, MachineBinaryOp::Multiply, [left, right])) =
         bytes.binary()
@@ -4128,8 +4034,8 @@ pub(crate) fn scaled_span_element_width(bytes: MachineOperandView<'_>) -> Option
 /// unscaled one is a byte range. A constant count is neither: a cell's width
 /// or a constant range's size is already a true count of bytes, and its
 /// validity is decided where it was lowered.
-pub(crate) fn stated_span_element_width(bytes: &OldMachineTerm) -> Option<u32> {
-    scaled_span_element_width(bytes.into()).or_else(|| bytes.as_const().is_none().then_some(1))
+fn stated_span_element_width(bytes: MachineOperandView<'_>) -> Option<u32> {
+    scaled_span_element_width(bytes).or_else(|| bytes.word32_constant().is_none().then_some(1))
 }
 
 /// The byte-count guards a stated range-loadable proposition carries.
@@ -4196,27 +4102,31 @@ fn collect_stated_loadable_span_guards(
             if !every_spelling {
                 return;
             }
-            let (elements, width) = match bytes.old_form() {
-                OldMachineTerm::RetainedBinary {
-                    format: MachineIntegerType::UInt64,
-                    op: MachineBinaryOp::Multiply,
-                    left: elements,
-                    right: width,
-                } => {
-                    match width
-                        .uint64_as_const()
+            let bytes = bytes.operand_view();
+            let (elements, width) = match bytes.binary() {
+                Some((
+                    MachineIntegerType::UInt64,
+                    MachineBinaryOp::Multiply,
+                    [elements, width],
+                )) => {
+                    match crate::kernel::written_uint64_constant(width)
                         .and_then(|width| u32::try_from(width).ok())
                     {
-                        Some(width) if width > 1 => (elements.as_ref(), width),
+                        Some(width) if width > 1 => (elements, width),
                         _ => return,
                     }
                 }
-                _ => (bytes.old_form(), 1),
+                _ => (bytes, 1),
             };
+            let limit = KernelTerm::machine_word(
+                MachineIntegerType::UInt64,
+                (i64::MAX as u64 / u64::from(width)).into(),
+            );
             let guard = Proposition::condition_is(
-                StoredConditionTerm::uint64_less_equal(
-                    elements.clone(),
-                    OldMachineTerm::uint64_constant(i64::MAX as u64 / u64::from(width)),
+                StoredConditionTerm::written_unsigned_word64_order_views(
+                    CompareRelation::LessEqual,
+                    elements,
+                    MachineOperandView::Shared(&limit),
                 ),
                 true,
             );
@@ -4225,31 +4135,26 @@ fn collect_stated_loadable_span_guards(
             }
         }
         Proposition::MemoryLoadable { bytes, .. } => {
-            let Some(element_width) = stated_span_element_width(bytes.old_form()) else {
+            let bytes = bytes.operand_view();
+            let Some(element_width) = stated_span_element_width(bytes) else {
                 return;
             };
-            // TODO(M5-delete): B — the byte-count guards below take written words.
-            let Some(element_count) = crate::kernel::reasoning::element_count_from_byte_operand(
-                bytes.operand_view(),
-                element_width,
-            )
-            .map(|count| {
-                crate::kernel::MachineOperandView::Shared(&count)
-                    .written_predicate_operand()
-                    .into_owned()
-            }) else {
+            let Some(element_count) =
+                crate::kernel::reasoning::element_count_from_byte_operand(bytes, element_width)
+            else {
                 return;
             };
+            let count = MachineOperandView::Shared(&element_count);
             let endpoints = if every_spelling {
-                memory_range_byte_count_guards(
-                    OldMachineTerm::constant(0),
-                    element_count.clone(),
+                memory_range_byte_count_guard_views(
+                    MachineOperandView::Shared(&KernelTerm::int32_literal(0)),
+                    count,
                     element_width,
                 )
             } else {
                 Vec::new()
             };
-            for guard in memory_range_element_count_guards(element_count, element_width)
+            for guard in memory_range_element_count_guard_views(count, element_width)
                 .into_iter()
                 .chain(endpoints)
             {
@@ -4441,21 +4346,6 @@ pub(crate) fn range_element_address(
     base.with_offset(AddressOffset::add(base.offset.clone(), displacement))
 }
 
-/// The byte count of a wide liveness fact over `elements` elements of
-/// `width` bytes: the count itself at width one, and otherwise the product
-/// with the width on the right, so the two parts can be read back.
-pub(crate) fn wide_loadable_byte_count(elements: OldMachineTerm, width: u32) -> OldMachineTerm {
-    if width == 1 {
-        return elements;
-    }
-    OldMachineTerm::written_binary(
-        MachineIntegerType::UInt64,
-        MachineBinaryOp::Multiply,
-        elements,
-        OldMachineTerm::uint64_constant(u64::from(width)),
-    )
-}
-
 /// The element count of a wide liveness fact's byte count, for elements of
 /// `width` bytes; nothing when the count was not written for that width.
 pub(crate) fn wide_loadable_element_count(
@@ -4486,7 +4376,10 @@ fn wide_memory_range_span_guards(range: &MemoryRange) -> Option<Vec<Proposition>
         return None;
     }
     let (start, end) = range.retained_bounds();
-    let limit = OldMachineTerm::uint64_constant(i64::MAX as u64 / u64::from(range.element_width()));
+    let limit = KernelTerm::machine_word(
+        MachineIntegerType::UInt64,
+        (i64::MAX as u64 / u64::from(range.element_width())).into(),
+    );
     Some(vec![
         Proposition::condition_is(
             StoredConditionTerm::unsigned_word64_order_views(
@@ -4500,7 +4393,7 @@ fn wide_memory_range_span_guards(range: &MemoryRange) -> Option<Vec<Proposition>
             StoredConditionTerm::unsigned_word64_order_views(
                 CompareRelation::LessEqual,
                 end.operand_view(),
-                MachineOperandView::Old(&limit),
+                MachineOperandView::Shared(&limit),
             ),
             true,
         ),
@@ -4539,19 +4432,8 @@ pub(crate) fn admitted_memory_range_span_facts(range: &MemoryRange) -> Vec<Propo
     guards
 }
 
-/// [`memory_range_byte_count_span`] as a flat guard list: an invalid
-/// constant range becomes the impossible guard, which refuses wherever the
-/// caller discharges guards.
-pub(crate) fn memory_range_byte_count_guards(
-    start: OldMachineTerm,
-    end: OldMachineTerm,
-    element_width: u32,
-) -> Vec<Proposition> {
-    memory_range_byte_count_guard_views((&start).into(), (&end).into(), element_width)
-}
-
-/// [`memory_range_byte_count_guards`] over endpoints that already have a
-/// producer, so a retained range bound is read without an old-format word.
+/// Flatten the guard list from [`memory_range_byte_count_span_views`].
+/// An invalid constant range produces an impossible guard.
 pub(in crate::kernel) fn memory_range_byte_count_guard_views(
     start: MachineOperandView<'_>,
     end: MachineOperandView<'_>,
@@ -5753,106 +5635,120 @@ mod identical_bound_terms_tests {
 #[cfg(test)]
 mod retained_loadable_count_tests {
     use super::*;
-    use crate::kernel::{ExecutionValue, KernelTerm, VerificationSession};
+    use crate::kernel::{KernelTerm, VerificationSession, test_terms as t};
 
     #[test]
-    fn retained_loadable_counts_match_native_canonical_spelling() {
+    fn loadable_counts_preserve_the_endpoint_spelling_and_index_width() {
+        use MachineBinaryOp::{Add, Multiply, Subtract};
         let _session = VerificationSession::enter();
-        for wide in [false, true] {
-            let format = if wide {
-                MachineIntegerType::UInt64
-            } else {
-                MachineIntegerType::Int32
-            };
-            let constant = |x| {
-                if wide {
-                    OldMachineTerm::uint64_constant(x)
-                } else {
-                    OldMachineTerm::constant(x as u32)
+        let base = Address::symbolic(Variable(10993701));
+        let verify = |kind: RangeIndexKind, start, end, width, expected: KernelTerm| {
+            let range = MemoryRange::from_bound_operands(
+                base.clone(),
+                t::stored(start),
+                t::stored(end),
+                width,
+                kind,
+            );
+            let exports = KernelTermExport::machine_export_count();
+            let bytes = range.loadable_byte_count();
+            assert_eq!(bytes.root(), Some(&expected));
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            assert!(!bytes.has_written_output());
+            assert!(
+                range
+                    .stored_bounds()
+                    .into_iter()
+                    .all(|bound| !bound.has_written_output())
+            );
+        };
+        for kind in [RangeIndexKind::Int32, RangeIndexKind::UInt64] {
+            let ty = kind.machine_format();
+            let var = t::machine_variable(ty, Variable(10993700));
+            let number = |n| KernelTerm::machine_word(ty, n);
+            let binary = |op, a, b| KernelTerm::machine_binary_shared(ty, op, [a, b]);
+            let plus = |n| binary(Add, var.clone(), number(n));
+            verify(kind, number(0), var.clone(), 1, var.clone());
+            verify(kind, var.clone(), var.clone(), 1, number(0));
+            verify(
+                kind,
+                number(1),
+                var.clone(),
+                1,
+                binary(Subtract, var.clone(), number(1)),
+            );
+            verify(
+                kind,
+                number(0),
+                plus(7),
+                8,
+                binary(Multiply, plus(7), number(8)),
+            );
+            match kind {
+                RangeIndexKind::Int32 => {
+                    // Only a common left addend cancels from both endpoints.
+                    verify(kind, plus(1), plus(7), 4, number(24));
+                    verify(
+                        kind,
+                        number(7),
+                        number(1),
+                        4,
+                        number(u128::from((-24i32) as u32)),
+                    );
+                    verify(
+                        kind,
+                        number(0),
+                        binary(Add, number(1), number(7)),
+                        2,
+                        binary(Multiply, binary(Add, number(1), number(7)), number(2)),
+                    );
                 }
-            };
-            let x = OldMachineTerm::var(Variable(10993700));
-            let add = |a, b| OldMachineTerm::written_binary(format, MachineBinaryOp::Add, a, b);
-            let mut inputs = vec![
-                constant(0),
-                constant(1),
-                constant(7),
-                OldMachineTerm::uint32_constant(0),
-                OldMachineTerm::uint32_constant(1),
-                OldMachineTerm::uint32_constant(7),
-                x.clone(),
-                add(x.clone(), constant(1)),
-                add(x.clone(), constant(7)),
-            ];
-            if !wide {
-                inputs.push(add(constant(1), constant(7)));
-            }
-            for width in [1, 2, 4, 8] {
-                for start in &inputs {
-                    for end in &inputs {
-                        let expected = if wide {
-                            wide_loadable_byte_count(
-                                OldMachineTerm::uint64_subtract(end.clone(), start.clone()),
-                                width,
-                            )
-                        } else {
-                            memory_range_byte_count(start.clone(), end.clone(), width)
-                        };
-                        for retain_start in [false, true] {
-                            for retain_end in [false, true] {
-                                let mut range = if wide {
-                                    MemoryRange::new_wide(
-                                        Address::symbolic(Variable(10993701)),
-                                        crate::kernel::MachineOperandView::Old(start),
-                                        crate::kernel::MachineOperandView::Old(end),
-                                        width,
-                                    )
-                                } else {
-                                    MemoryRange::new_with_element_width(
-                                        Address::symbolic(Variable(10993701)),
-                                        crate::kernel::MachineOperandView::Old(start),
-                                        crate::kernel::MachineOperandView::Old(end),
-                                        width,
-                                    )
-                                };
-                                let retained = |term: &OldMachineTerm| {
-                                    StoredMachineTerm::from_value(ExecutionValue::Shared(
-                                        KernelTerm::retained_machine_operand(
-                                            format,
-                                            MachineOperandView::Old(term),
-                                        ),
-                                    ))
-                                    .unwrap()
-                                };
-                                if retain_start {
-                                    range.start_bound = retained(start);
-                                }
-                                if retain_end {
-                                    range.end_bound = retained(end);
-                                }
-                                let actual = range.loadable_byte_count();
-                                assert_eq!(
-                                    actual.old_form(),
-                                    &expected,
-                                    "wide={wide}, width={width}, start={start:?}, end={end:?}"
-                                );
-                                let typed = range.start_bound.root().is_some()
-                                    || range.end_bound.root().is_some()
-                                    || MachineOperandView::from(&expected).written_leaf().is_some();
-                                assert_eq!(actual.root().is_some(), typed);
-                                let expected_constant =
-                                    if wide { None } else { expected.as_const() };
-                                assert_eq!(
-                                    range.constant_byte_count(),
-                                    expected_constant,
-                                    "wide={wide}, width={width}, start={start:?}, end={end:?}"
-                                );
-                            }
-                        }
-                    }
+                RangeIndexKind::UInt64 => {
+                    // A wide product retains its scale even for literal counts.
+                    verify(kind, number(1), plus(1), 1, var);
+                    verify(
+                        kind,
+                        number(7),
+                        number((1 << 35) + 7),
+                        4,
+                        binary(Multiply, number(1 << 35), number(4)),
+                    );
+                    verify(kind, number(1), number(0), 1, number(u64::MAX.into()));
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_wide_loadable_cites_the_element_limit_without_exporting_the_product() {
+        let _session = VerificationSession::enter();
+        let count = t::uint64_var(Variable(10993703));
+        let range = t::uint64_range(
+            Address::symbolic(Variable(10993704)),
+            t::uint64_literal(0),
+            count.clone(),
+            8,
+        );
+        let fact = range.loadable_fact(&SymbolicMemory::new(), Default::default());
+        let Proposition::MemoryLoadable {
+            bytes, wide: true, ..
+        } = &fact
+        else {
+            panic!("wide loadable fact");
+        };
+        let exports = KernelTermExport::machine_export_count();
+        assert!(stated_loadable_span_guards(&fact).is_empty());
+        let spellings = stated_loadable_span_guard_spellings(&fact);
+        assert!(!bytes.has_written_output());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        let limit = t::uint64_literal(i64::MAX as u64 / 8);
+        assert_eq!(
+            spellings,
+            [Proposition::condition_is(
+                t::root_condition::uint64_less_equal(count, limit),
+                true
+            )]
+        );
     }
 
     #[test]
