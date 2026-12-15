@@ -244,7 +244,7 @@ pub(in crate::surface::proof) fn merge_phase_path_aligned_certificates(
 fn merge_path_aligned_certificates_with_match_policy(
     claim_label: &str,
     paths: Vec<PathCertificate>,
-    retain_common_match_cases: bool,
+    within_iteration: bool,
 ) -> Result<ProofCertificate, ClickError> {
     // Each cursor borrows the checked certificate and advances through its
     // cases and steps. No recursive level converts or copies its suffix.
@@ -364,7 +364,7 @@ fn merge_path_aligned_certificates_with_match_policy(
     fn merge(
         claim_label: &str,
         mut paths: Vec<Cursor<'_>>,
-        retain_common_match_cases: bool,
+        within_iteration: bool,
     ) -> Result<ProofCertificate, ClickError> {
         if paths.is_empty() {
             return Err(ClickError::new(format!(
@@ -372,8 +372,7 @@ fn merge_path_aligned_certificates_with_match_policy(
             )));
         }
         while let Some(first) = paths[0].choices().first() {
-            if first.loop_guard.is_some() || retain_common_match_cases && first.match_arm.is_some()
-            {
+            if first.loop_guard.is_some() || within_iteration && first.match_arm.is_some() {
                 break;
             }
             crate::instrumentation::record_deterministic_work(paths.len());
@@ -389,7 +388,7 @@ fn merge_path_aligned_certificates_with_match_policy(
         }
         if paths.iter().any(|path| path.choices().is_empty()) {
             if paths.iter().any(|path| !path.choices().is_empty()) {
-                if retain_common_match_cases {
+                if within_iteration {
                     let (joined, departures) = paths
                         .into_iter()
                         .partition(|path| path.choices().is_empty());
@@ -533,12 +532,10 @@ fn merge_path_aligned_certificates_with_match_policy(
             otherwise.steps_mut().push(ProofStep::Finish);
             otherwise
                 .steps_mut()
-                .extend(merge(claim_label, finishing, retain_common_match_cases)?.into_steps());
+                .extend(merge(claim_label, finishing, within_iteration)?.into_steps());
             prefix.push(ProofStep::Loop(clause));
             if !continuing.is_empty() {
-                prefix.extend(
-                    merge(claim_label, continuing, retain_common_match_cases)?.into_steps(),
-                );
+                prefix.extend(merge(claim_label, continuing, within_iteration)?.into_steps());
             }
         } else if let Some(header) = match_header {
             let mut arm_paths: Vec<Vec<Cursor<'_>>> =
@@ -595,7 +592,7 @@ fn merge_path_aligned_certificates_with_match_policy(
                         ))
                     })?
                 } else {
-                    let checked = merge(claim_label, paths, retain_common_match_cases)?;
+                    let checked = merge(claim_label, paths, within_iteration)?;
                     if continuing_prefixes.is_some() {
                         let mut steps = vec![ProofStep::Finish];
                         steps.extend(checked.into_steps());
@@ -618,7 +615,7 @@ fn merge_path_aligned_certificates_with_match_policy(
                 Some(Box::new(merge(
                     claim_label,
                     continuation_paths,
-                    retain_common_match_cases,
+                    within_iteration,
                 )?))
             };
             prefix.push(ProofStep::Match {
@@ -649,11 +646,18 @@ fn merge_path_aligned_certificates_with_match_policy(
             } else {
                 ProofCaseCondition::If(condition)
             };
-            prefix.push(split.step(
-                None,
-                merge(claim_label, then_paths, retain_common_match_cases)?,
-                merge(claim_label, else_paths, retain_common_match_cases)?,
-            ));
+            // These paths extend to separate iteration leaves. A split
+            // that actually rejoins is already a step in a shared path.
+            // Spell out the independent back-edge proofs so replay does
+            // not join their states before checking the loop obligations.
+            let arm = |paths| {
+                let mut proof = merge(claim_label, paths, within_iteration)?;
+                if within_iteration {
+                    proof.steps_mut().insert(0, ProofStep::Finish);
+                }
+                Ok::<_, ClickError>(proof)
+            };
+            prefix.push(split.step(None, arm(then_paths)?, arm(else_paths)?));
         }
         // Every prefix came from a checked certificate and every new control
         // node contains checked children. Revalidating their whole subtrees
@@ -670,7 +674,7 @@ fn merge_path_aligned_certificates_with_match_policy(
             step: 0,
         })
         .collect();
-    merge(claim_label, cursors, retain_common_match_cases)
+    merge(claim_label, cursors, within_iteration)
 }
 
 /// The certificate offsets at which a path took its proof-level cases, as the
