@@ -632,7 +632,7 @@ fn retained_match_pointer_add_operands<'a>(
     right: &'a ExecutionValue,
     left_step_width: Option<u32>,
     right_step_width: Option<u32>,
-) -> Option<(Pointer, MachineOperandView<'a>, u32)> {
+) -> Option<(Pointer, &'a KernelTerm, u32)> {
     for (pointer, index, step_width) in [
         (left, right, left_step_width),
         (right, left, right_step_width),
@@ -646,7 +646,7 @@ fn retained_match_pointer_add_operands<'a>(
         {
             return Some((
                 pointer.clone(),
-                MachineOperandView::Shared(root),
+                root,
                 pointer_value_step_width(pointer, step_width)?,
             ));
         }
@@ -876,7 +876,7 @@ pub(in crate::kernel) fn apply_program_add(
             pointer_offset_by_index_paths(
                 state,
                 pointer,
-                index,
+                &index,
                 byte_width,
                 facts,
                 obligations,
@@ -901,7 +901,7 @@ pub(in crate::kernel) fn apply_program_add(
             pointer_offset_by_index_paths(
                 state,
                 pointer,
-                index,
+                &index,
                 byte_width,
                 facts,
                 obligations,
@@ -2388,23 +2388,26 @@ fn pointer_difference_offsets<'a>(
 /// divided by the element width. C defines the result only for pointers into
 /// one array object (C11 6.5.6p9), where the distance is a whole number of
 /// elements, so the truncating quotient is exact.
-fn symbolic_pointer_difference(left: &Address, right: &Address, byte_width: u32) -> OldMachineTerm {
-    let bytes = OldMachineTerm::int64_from_uint64_bits(OldMachineTerm::uint64_subtract(
-        crate::kernel::KernelTerm::written_object_pointer_word(
-            MachineIntegerType::UInt64,
-            left,
-            None,
-        ),
-        crate::kernel::KernelTerm::written_object_pointer_word(
-            MachineIntegerType::UInt64,
-            right,
-            None,
-        ),
-    ));
+fn symbolic_pointer_difference(left: &Address, right: &Address, byte_width: u32) -> KernelTerm {
+    let [left, right] = [left, right].map(|address| {
+        KernelTerm::rewritten_integer_address(MachineIntegerType::UInt64, address, None)
+    });
+    let difference = folded_word(
+        MachineIntegerType::UInt64,
+        MachineBinaryOp::Subtract,
+        &left,
+        &right,
+    );
+    let bytes = KernelTerm::int64_from_uint64_bits(MachineOperandView::Shared(&difference));
     if byte_width == 1 {
         bytes
     } else {
-        OldMachineTerm::int64_divide(bytes, OldMachineTerm::int64_constant(i64::from(byte_width)))
+        folded_word(
+            MachineIntegerType::Int64,
+            MachineBinaryOp::Divide,
+            &bytes,
+            &int64_literal(i64::from(byte_width)),
+        )
     }
 }
 
@@ -2462,13 +2465,13 @@ fn apply_pointer_difference(
                 value: true,
             });
             let signed = value.checking_cast_operand(MachineIntegerType::Int64);
-            return Some(SharedMachineIntegerTerm::intern(
+            let result = folded_word(
                 MachineIntegerType::Int64,
-                OldMachineTerm::int64_add(
-                    signed.value().clone(),
-                    OldMachineTerm::int64_constant(advance),
-                ),
-            ));
+                MachineBinaryOp::Add,
+                &signed.producer_root(),
+                &int64_literal(advance),
+            );
+            return Some(MachineOperandView::Shared(&result).retain(MachineIntegerType::Int64));
         }
         let mut sum: Option<SharedMachineIntegerTerm> = None;
         for offset in offsets.into_iter().rev() {
@@ -2483,12 +2486,7 @@ fn apply_pointer_difference(
                 ),
             });
         }
-        Some(sum.unwrap_or_else(|| {
-            SharedMachineIntegerTerm::intern(
-                MachineIntegerType::Int64,
-                OldMachineTerm::int64_constant(0),
-            )
-        }))
+        Some(sum.unwrap_or_else(|| signed_coordinate(0)))
     };
     let indices = pointer_difference_offsets(left, right)
         .and_then(|(left, right)| Some((index(left)?, index(right)?)));
@@ -2498,8 +2496,8 @@ fn apply_pointer_difference(
         // their addresses in elements, whatever the facts say; the proof
         // relates it to their offsets. Same-object provenance was already
         // decided or owed by the caller's guard.
-        let written = symbolic_pointer_difference(left, right, byte_width);
-        let Some(result) = RetainedInt64::from_exact_word(written) else {
+        let distance = symbolic_pointer_difference(left, right, byte_width);
+        let Ok(result) = RetainedInt64::from_operator_result(distance) else {
             return vec![pointer_difference_refusal(
                 "its address distance is not an admitted program word",
                 facts,
@@ -2529,10 +2527,7 @@ fn apply_pointer_difference(
         assumptions,
         move |facts, obligations| {
             let admit = |word: &SharedMachineIntegerTerm| {
-                word.shared_operand()
-                    .cloned()
-                    .and_then(|root| RetainedInt64::from_operator_result(root).ok())
-                    .or_else(|| RetainedInt64::from_exact_word(word.value().clone()))
+                RetainedInt64::from_exact_root(&word.producer_root())
             };
             let Some(left) = admit(&left) else {
                 return vec![pointer_difference_refusal(
@@ -2574,6 +2569,41 @@ fn apply_pointer_difference(
             )
         },
     )
+}
+
+#[test]
+fn symbolic_pointer_distances_keep_the_unsigned_difference_and_signed_element_width() {
+    use crate::kernel::{KernelTermExport, KernelType};
+    let _session = crate::kernel::VerificationSession::enter();
+    let left = Address::symbolic(Variable(997_131));
+    let right = Address::symbolic(Variable(997_132));
+    let exports = KernelTermExport::machine_export_count();
+    for width in [1, 4, 16] {
+        let distance = symbolic_pointer_difference(&left, &right, width);
+        assert_eq!(distance.ty(), &KernelType::Program(ProgramType::Int64));
+        let result = RetainedInt64::from_operator_result(distance.clone()).unwrap();
+        assert_eq!(result.operand_root(), &distance);
+        let value = MachineOperandView::Shared(&distance);
+        let bytes = if width == 1 {
+            value
+        } else {
+            let (format, op, [bytes, divisor]) = value.binary().expect("element distance");
+            assert_eq!(
+                (format, op),
+                (MachineIntegerType::Int64, MachineBinaryOp::Divide)
+            );
+            assert_eq!(divisor.int64_constant(), Some(i64::from(width)));
+            bytes
+        };
+        let (format, op, [a, b]) = bytes.binary().expect("byte distance");
+        assert_eq!(
+            (format, op),
+            (MachineIntegerType::UInt64, MachineBinaryOp::Subtract)
+        );
+        assert_eq!(a.integer_address(), Some(left.shared()));
+        assert_eq!(b.integer_address(), Some(right.shared()));
+    }
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
 }
 
 fn order_relation(operator: ComparisonOperator) -> CompareRelation {
@@ -3237,12 +3267,12 @@ pub(in crate::kernel) fn apply_program_subtract(
             pointer_offset_by_elements_paths(
                 state,
                 pointer,
-                MachineOperandView::Shared(&folded_word(
+                &folded_word(
                     MachineIntegerType::Int32,
                     MachineBinaryOp::Subtract,
                     &KernelTerm::machine_word(MachineIntegerType::Int32, 0),
                     &right,
-                )),
+                ),
                 byte_width,
                 false,
                 false,
@@ -3262,48 +3292,22 @@ pub(in crate::kernel) fn apply_program_subtract(
                 return vec![program_type_mismatch_expression_path(facts, obligations)];
             };
             let pointer = gnu_void_arithmetic_operand(pointer);
-            // TODO(M5-delete): A. `pointer_offset_by_elements_paths`' index
-            // guard reads a shared offset at int32 even when it is wide, and
-            // excludes only a written literal zero offset; a shared offset
-            // here would change the guard. Unify those arms first.
-            let (offset, unsigned) = match right {
-                ProgramValue::UInt32(value) => {
-                    let Some(word) = value.export_written_word() else {
-                        return vec![program_type_mismatch_expression_path(facts, obligations)];
-                    };
-                    (OldMachineTerm::uint64_from_32(word), true)
-                }
-                ProgramValue::Int64(value) => (
-                    MachineOperandView::Shared(value.operand_root())
-                        .written_predicate_operand()
-                        .into_owned(),
-                    false,
-                ),
-                value @ ProgramValue::UInt64(_) => {
-                    let Some(word) = crate::kernel::spec::program_value_bitvector_term(&value)
-                    else {
-                        return vec![program_type_mismatch_expression_path(facts, obligations)];
-                    };
-                    (word, true)
-                }
-                _ => unreachable!(),
-            };
-            // Negate the mathematical displacement, not a wrapping unsigned
-            // C value. Guard the conversion/negation before reusing addition's
-            // pointer formation and object-bound checks.
+            let (offset, unsigned) = pointer_wide_index_term(right).expect("wide index operand");
+            let zero = int64_literal(0);
             let guard = if unsigned {
                 PointerFormationGuard {
-                    condition: StoredConditionTerm::uint64_less_equal(
-                        offset.clone(),
-                        OldMachineTerm::uint64_constant(i64::MAX as u64),
+                    condition: StoredConditionTerm::written_unsigned_word64_order_views(
+                        CompareRelation::LessEqual,
+                        MachineOperandView::Shared(&offset),
+                        MachineOperandView::Shared(&uint64_literal(i64::MAX as u64)),
                     ),
                     value: true,
                 }
             } else {
                 PointerFormationGuard {
                     condition: StoredConditionTerm::int64_signed_subtract_overflows(
-                        &OldMachineTerm::int64_constant(0),
-                        &offset,
+                        MachineOperandView::Shared(&zero),
+                        MachineOperandView::Shared(&offset),
                     ),
                     value: false,
                 }
@@ -3315,12 +3319,24 @@ pub(in crate::kernel) fn apply_program_subtract(
                 obligations,
                 assumptions,
             );
-            let offset = if unsigned {
-                OldMachineTerm::int64_from_uint64_bits(offset)
+            let signed = if unsigned {
+                KernelTerm::int64_from_uint64_bits(MachineOperandView::Shared(&offset))
             } else {
                 offset
             };
-            let negated = OldMachineTerm::int64_subtract(OldMachineTerm::int64_constant(0), offset);
+            let negated = folded_word(
+                MachineIntegerType::Int64,
+                MachineBinaryOp::Subtract,
+                &zero,
+                &signed,
+            );
+            // Preserve the zero displacement used by ordinary pointer addition.
+            // Every other index uses the same read selection as a wide addend.
+            let index = if MachineOperandView::Shared(&negated).int64_constant() == Some(0) {
+                PointerIndex::Int32(int32_literal(0))
+            } else {
+                PointerIndex::Wide(negated, false)
+            };
             guarded
                 .into_iter()
                 .flat_map(|path| {
@@ -3330,18 +3346,11 @@ pub(in crate::kernel) fn apply_program_subtract(
                     };
                     // Keep the existing zero-displacement treatment for null and
                     // otherwise unbounded pointers independent of integer width.
-                    let (negated, wide) = if negated.int64_as_const() == Some(0) {
-                        (OldMachineTerm::constant(0), false)
-                    } else {
-                        (negated.clone(), true)
-                    };
-                    pointer_offset_by_elements_paths(
+                    pointer_offset_by_index_paths(
                         state,
                         pointer,
-                        MachineOperandView::Old(&negated),
+                        &index,
                         byte_width,
-                        false,
-                        wide,
                         path.facts,
                         path.obligations,
                         assumptions,
@@ -3488,7 +3497,7 @@ fn pointer_wide_index_term(value: ProgramValue) -> Option<(KernelTerm, bool)> {
 fn pointer_offset_by_index_paths(
     state: &ExecutionState,
     pointer: Pointer,
-    index: PointerIndex,
+    index: &PointerIndex,
     byte_width: u32,
     facts: ExecutionFacts,
     obligations: Vec<ProofObligation>,
@@ -3498,7 +3507,7 @@ fn pointer_offset_by_index_paths(
         PointerIndex::Int32(root) => pointer_offset_by_elements_paths(
             state,
             pointer,
-            MachineOperandView::Shared(&root),
+            root,
             byte_width,
             false,
             false,
@@ -3509,9 +3518,9 @@ fn pointer_offset_by_index_paths(
         PointerIndex::Wide(root, unsigned) => pointer_add_wide_index_paths(
             state,
             pointer,
-            &root,
+            root,
             byte_width,
-            unsigned,
+            *unsigned,
             facts,
             obligations,
             assumptions,
@@ -3567,7 +3576,7 @@ fn pointer_add_wide_index_paths(
     pointer_offset_by_elements_paths(
         state,
         pointer,
-        offset.operand_view(),
+        &offset.producer_root(),
         byte_width,
         unsigned,
         true,
@@ -3580,7 +3589,7 @@ fn pointer_add_wide_index_paths(
 fn pointer_offset_by_elements_paths(
     state: &ExecutionState,
     pointer: Pointer,
-    offset: MachineOperandView<'_>,
+    index: &KernelTerm,
     byte_width: u32,
     unsigned: bool,
     wide: bool,
@@ -3605,41 +3614,21 @@ fn pointer_offset_by_elements_paths(
     // offset and compared unequal to null, which decided a branch C leaves
     // undefined. Displacing by zero is left alone: it is the shape real code
     // writes, and C23 defines it.
-    let zero_term = match (wide, unsigned) {
-        (true, true) => OldMachineTerm::uint64_constant(0),
-        (true, false) => OldMachineTerm::int64_constant(0),
-        (false, _) => OldMachineTerm::constant(0),
+    let offset = MachineOperandView::Shared(index);
+    let format = match (wide, unsigned) {
+        (true, true) => MachineIntegerType::UInt64,
+        (true, false) => MachineIntegerType::Int64,
+        (false, _) => MachineIntegerType::Int32,
     };
-    let zero = match offset {
-        MachineOperandView::Old(offset) => {
-            let condition = if wide {
-                StoredConditionTerm::int64_equal(offset.clone(), zero_term)
-            } else {
-                StoredConditionTerm::int32_equal(offset.clone(), zero_term)
-            };
-            crate::kernel::canonical_condition_fact(&Proposition::condition_is(condition, true))
-        }
-        MachineOperandView::Shared(_) => {
-            // A root index is compared at its own format.
-            let format = match (wide, unsigned) {
-                (true, true) => MachineIntegerType::UInt64,
-                (true, false) => MachineIntegerType::Int64,
-                (false, _) => MachineIntegerType::Int32,
-            };
-            let zero = KernelTerm::written_machine_literal(format, 0);
-            Proposition::condition_is(
-                StoredConditionTerm::machine_compare_views(
-                    format,
-                    CompareRelation::Equal,
-                    [offset, MachineOperandView::Shared(&zero)],
-                ),
-                true,
-            )
-        }
-    };
-    // A C machine index needs scalar equality evidence, not alpha matching
-    // against logical requirements. The latter forces the deferred identity
-    // index for every ambient fact even when this zero test misses.
+    let zero = KernelTerm::written_machine_literal(format, 0);
+    let zero = Proposition::condition_is(
+        StoredConditionTerm::machine_compare_views(
+            format,
+            CompareRelation::Equal,
+            [offset, MachineOperandView::Shared(&zero)],
+        ),
+        true,
+    );
     let zero_is_known = |context: &PureFactContext| {
         context.proves_exact(&zero)
             || context.contains_known(&zero)
@@ -3677,26 +3666,11 @@ fn pointer_offset_by_elements_paths(
     // an offset the facts prove zero keeps its written displacement.
     let result = if literally_zero {
         pointer.clone()
+    } else if wide {
+        pointer.offset_by_typed_elements(offset, byte_width, unsigned, true)
     } else {
-        match offset {
-            MachineOperandView::Old(offset) => pointer.offset_by_typed_elements(
-                crate::kernel::MachineOperandView::Old(offset),
-                byte_width,
-                unsigned,
-                wide,
-            ),
-            MachineOperandView::Shared(_) if wide => {
-                pointer.offset_by_typed_elements(offset, byte_width, unsigned, wide)
-            }
-            MachineOperandView::Shared(_) => pointer
-                .offset_by_shared_elements(offset.retain(MachineIntegerType::Int32), byte_width),
-        }
+        pointer.offset_by_shared_elements(offset.retain(MachineIntegerType::Int32), byte_width)
     };
-    // A byte displacement `i * K` keeps its written spelling. When the facts
-    // decide the product does not wrap, the path keeps that it is defined,
-    // as the range of its exact value, so the equality graph relates the
-    // byte offset to element `i` at stride `K` (`byte_product_offsets`).
-    // The term is the same either way.
     let mut facts = facts;
     let defined = if literally_zero || wide || unsigned {
         None
@@ -3732,35 +3706,28 @@ fn pointer_offset_by_elements_paths(
     let written_zero = int32_literal(0);
     if let Some(index) = pointer_index_from_offset(&pointer, byte_width)
         && index != written_zero
-        && !matches!(offset, MachineOperandView::Old(_) if offset.written_literal_bits() == Some((MachineIntegerType::Int32, 0)))
+        && offset.written_literal_bits() != Some((MachineIntegerType::Int32, 0))
         && !small_unsigned
     {
         let index_view = MachineOperandView::Shared(&index);
-        let condition = match offset {
-            // A wide offset reads the index widened to int64.
-            _ if wide => {
-                let index = KernelTerm::machine_cast_folded(
-                    crate::kernel::MachineCastSpelling::Int64From32,
-                    MachineIntegerType::Int32,
-                    MachineIntegerType::Int64,
-                    index_view,
-                );
-                overflow_condition(
-                    MachineIntegerType::Int64,
-                    OverflowOperation::Add,
-                    [MachineOperandView::Shared(&index), offset],
-                )
-            }
-            MachineOperandView::Old(_) => overflow_condition(
+        let condition = if wide {
+            let index = KernelTerm::machine_cast_folded(
+                MachineCastSpelling::Int64From32,
+                MachineIntegerType::Int32,
+                MachineIntegerType::Int64,
+                index_view,
+            );
+            overflow_condition(
+                MachineIntegerType::Int64,
+                OverflowOperation::Add,
+                [MachineOperandView::Shared(&index), offset],
+            )
+        } else {
+            StoredConditionTerm::machine_overflows_views(
                 MachineIntegerType::Int32,
                 OverflowOperation::Add,
                 [index_view, offset],
-            ),
-            MachineOperandView::Shared(_) => StoredConditionTerm::machine_overflows_views(
-                MachineIntegerType::Int32,
-                OverflowOperation::Add,
-                [index_view, offset],
-            ),
+            )
         };
         guards.push(PointerFormationGuard {
             condition,
@@ -3890,24 +3857,12 @@ fn byte_product_defined(
     if !(2..=i32::MAX as u32).contains(&stride) {
         return None;
     }
-    // Written products use their resolved reads for the overflow query.
-    // A selected product already names its operands. In either case the
-    // path fact below refers to the two operands of the original product.
-    let resolved;
-    let inputs = if matches!(offset, MachineOperandView::Old(_)) {
-        resolved = [left, right].map(|view| {
-            let input = view.retain(MachineIntegerType::Int32);
-            crate::kernel::memory_history::normalize_exact_machine_operand(&input, assumptions)
-                .unwrap_or(input)
-        });
-        resolved.each_ref().map(|value| value.operand_view())
-    } else {
-        [left, right]
-    };
+    // The overflow query and its resulting bounds use the same selected
+    // factors, even when a read has an equal value in the current state.
     let decided = StoredConditionTerm::machine_overflows_views(
         MachineIntegerType::Int32,
         OverflowOperation::Multiply,
-        inputs,
+        [left, right],
     );
     if decide_stored_with_facts(assumptions, facts, &decided) != Some(false) {
         return None;
@@ -4053,6 +4008,10 @@ fn pointer_offset_contains_int64_scaled(offset: &AddressOffset) -> bool {
     }
 }
 
+fn signed_coordinate(value: i64) -> SharedMachineIntegerTerm {
+    MachineOperandView::Shared(&int64_literal(value)).retain(MachineIntegerType::Int64)
+}
+
 /// Build the selected exact byte-coordinate operation and its ordinary range
 /// obligations. This is checking reconstruction, never Surface lowering.
 fn exact_offset_operation(
@@ -4066,23 +4025,13 @@ fn exact_offset_operation(
     // A wide coordinate uses signed bits after its unsigned maximum-index
     // guard. Keep literal observations in that format too; the stored operand
     // retains its written unsigned spelling.
-    let signed_literal = |value: MachineOperandView<'_>| {
-        value
-            .literal()?
-            .int64_as_const()
-            .map(OldMachineTerm::int64_constant)
-    };
+    let signed_literal =
+        |value: MachineOperandView<'_>| value.written_literal()?.signed64().map(int64_literal);
     let a_literal = signed_literal(left);
     let b_literal = signed_literal(right);
     let observed = [
-        a_literal
-            .as_ref()
-            .map(MachineOperandView::Old)
-            .unwrap_or(left),
-        b_literal
-            .as_ref()
-            .map(MachineOperandView::Old)
-            .unwrap_or(right),
+        a_literal.as_ref().map_or(left, MachineOperandView::Shared),
+        b_literal.as_ref().map_or(right, MachineOperandView::Shared),
     ];
     let (a, b) = (left.int64_constant(), right.int64_constant());
     let bounds = if let (Some(a), Some(b)) = (a, b) {
@@ -4124,19 +4073,12 @@ fn exact_offset_operation(
             return right.retain(ty);
         }
         if a == Some(0) || b == Some(0) {
-            return SharedMachineIntegerTerm::intern(ty, OldMachineTerm::int64_constant(0));
+            return signed_coordinate(0);
         }
     }
     if let (Some(a), Some(b)) = (a, b) {
-        return SharedMachineIntegerTerm::intern(
-            ty,
-            OldMachineTerm::machine_binary(
-                ty,
-                op,
-                OldMachineTerm::int64_constant(a),
-                OldMachineTerm::int64_constant(b),
-            ),
-        );
+        let value = folded_word(ty, op, &int64_literal(a), &int64_literal(b));
+        return MachineOperandView::Shared(&value).retain(ty);
     }
     let result = KernelTerm::machine_binary_shared(
         ty,
@@ -4164,10 +4106,7 @@ fn exact_pointer_index_i64_with_guards(
     let width = i64::from(element_width.unwrap_or(1));
     let scale = |bytes: i64| (width > 0 && bytes % width == 0).then(|| bytes / width);
     match offset.view() {
-        OffsetView::Constant(value) => Some(SharedMachineIntegerTerm::intern(
-            T::Int64,
-            OldMachineTerm::int64_constant(scale(value)?),
-        )),
+        OffsetView::Constant(value) => Some(signed_coordinate(scale(value)?)),
         OffsetView::Variable(_) => None,
         OffsetView::Add(left, right) => {
             let left = exact_pointer_index_i64_with_guards(left, element_width, guards)?;
@@ -4198,10 +4137,7 @@ fn exact_pointer_index_i64_with_guards(
                 guards,
             ))
         }
-        OffsetView::Int64Scaled { byte_width: 0, .. } => Some(SharedMachineIntegerTerm::intern(
-            T::Int64,
-            OldMachineTerm::int64_constant(0),
-        )),
+        OffsetView::Int64Scaled { byte_width: 0, .. } => Some(signed_coordinate(0)),
         OffsetView::Int64Scaled {
             index: value,
             byte_width,

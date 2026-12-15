@@ -602,6 +602,21 @@ fn wide_pointer_subtraction_preserves_unsigned_magnitude_and_bounds() {
         } else {
             1
         };
+        for zero in [
+            crate::kernel::program_expression::uint32_literal(0),
+            crate::kernel::program_expression::uint64_literal(0),
+            crate::kernel::program_expression::int64_literal(0),
+        ] {
+            let one_past = crate::kernel::program_expression::typed_pointer_value(at(16), ty);
+            let result = value(
+                &state,
+                crate::kernel::program_expression::subtract(
+                    crate::kernel::program_expression::cast(one_past, ty),
+                    zero,
+                ),
+            );
+            assert_eq!(result, ProgramValue::typed_pointer(at(16), ty));
+        }
         for offset in [
             crate::kernel::program_expression::uint32_literal(1),
             crate::kernel::program_expression::uint64_literal(1),
