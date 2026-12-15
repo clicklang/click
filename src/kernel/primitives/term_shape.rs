@@ -1,7 +1,5 @@
-//! The arithmetic shape of a [`OldMachineTerm`]: which operator a node
-//! applies and to which operands. Traversals that rebuild or describe every
-//! node keep their own arms for the variants they treat specially and handle
-//! the uniform arithmetic variants through this split and its rebuild.
+//! Arithmetic operators and their selected operands. A traversal handles
+//! expressions with a binder or guard separately from these operations.
 
 use super::*;
 use crate::kernel::MachineCastSpelling;
@@ -9,7 +7,7 @@ use crate::kernel::MachineCastSpelling;
 use crate::kernel::cast_op;
 use crate::kernel::{CompareRelation, MachineBinaryOp, MachineUnaryOp, OverflowOperation};
 
-/// A two-operand arithmetic [`OldMachineTerm`] operator.
+/// A two-operand arithmetic operator.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub(crate) enum BitvectorBinaryOp {
     /// A format-carrying machine operator ([`OldMachineTerm::RetainedBinary`]).
@@ -18,7 +16,7 @@ pub(crate) enum BitvectorBinaryOp {
     Float64(FloatBinaryOperator),
 }
 
-/// A one-operand arithmetic [`OldMachineTerm`] operator or conversion.
+/// A one-operand arithmetic operator or conversion.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub(crate) enum BitvectorUnaryOp {
     /// A format-carrying machine operator ([`OldMachineTerm::RetainedUnary`]).
@@ -31,6 +29,36 @@ pub(crate) enum BitvectorUnaryOp {
     },
     Float32Negate,
     Float64Negate,
+}
+
+impl<'a> MachineOperandView<'a> {
+    /// Keep retained arithmetic children on their producer roots. Floating
+    /// operations still supply the words expected by load comparisons.
+    pub(in crate::kernel) fn bitvector_binary(self) -> Option<(BitvectorBinaryOp, [Self; 2])> {
+        if let Some((format, op, operands)) = self.binary() {
+            return Some((BitvectorBinaryOp::Machine(format, op), operands));
+        }
+        // TODO(M5-delete): pass float operands directly once load matching accepts float reads.
+        let crate::kernel::FloatOperandView::Native(_, input) = self.float_operation()? else {
+            return None;
+        };
+        let (op, left, right) = input.as_binary()?;
+        Some((op, [Self::Old(left), Self::Old(right)]))
+    }
+
+    pub(in crate::kernel) fn bitvector_unary(self) -> Option<(BitvectorUnaryOp, Self)> {
+        if let Some((format, op, operand)) = self.unary() {
+            return Some((BitvectorUnaryOp::Machine(format, op), operand));
+        }
+        if let Some((spelling, from, to, operand)) = self.cast() {
+            return Some((BitvectorUnaryOp::Cast { spelling, from, to }, operand));
+        }
+        let crate::kernel::FloatOperandView::Native(_, input) = self.float_operation()? else {
+            return None;
+        };
+        let (op, operand) = input.as_unary()?;
+        Some((op, Self::Old(operand)))
+    }
 }
 
 impl OldMachineTerm {
