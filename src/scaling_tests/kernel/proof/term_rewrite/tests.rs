@@ -1,3 +1,4 @@
+use crate::kernel::test_terms as roots;
 // Scaling tests of `src/kernel/proof/term_rewrite.rs` (module `tests`): deterministic work measured at several
 // input sizes. Included into its `scaling_tests` module; see "Scaling
 // tests" in `docs/internals/testing.md`.
@@ -2402,7 +2403,8 @@ fn resource_read_collection_scales_with_selected_arguments() {
         let memory = crate::kernel::intern_memory(SymbolicMemory::new());
         let arguments = (0..size)
             .map(|index| {
-                AlgebraicValue::Program(crate::kernel::int32(OldMachineTerm::read_named(
+                AlgebraicValue::Program(roots::int32_value(roots::read_root(
+                    MachineIntegerType::Int32,
                     ProgramPoint::at(&memory),
                     Box::new(Address::symbolic(Variable(3_219_100 + index as u64))),
                     LoadKind::Int32,
@@ -2444,7 +2446,8 @@ fn one_proposition_read_comparison_batch_scales_with_selected_reads() {
         let memory = crate::kernel::intern_memory(SymbolicMemory::new());
         let reads: Vec<_> = (0..size)
             .map(|index| {
-                OldMachineTerm::read_named(
+                roots::read_root(
+                    MachineIntegerType::Int32,
                     ProgramPoint::at(&memory),
                     Box::new(Address::symbolic(Variable(4_021_000 + index as u64))),
                     LoadKind::Int32,
@@ -2454,9 +2457,7 @@ fn one_proposition_read_comparison_batch_scales_with_selected_reads() {
         let arguments = reads
             .iter()
             .map(|read| {
-                let shared = KernelTermImport::default()
-                    .machine_arithmetic(MachineIntegerType::Int32, read)
-                    .expect("shared read");
+                let shared = read.clone();
                 AlgebraicValue::Integer(IntegerTerm::Machine(
                     SharedMachineIntegerTerm::from_shared(MachineIntegerType::Int32, shared)
                         .unwrap(),
@@ -2476,7 +2477,7 @@ fn one_proposition_read_comparison_batch_scales_with_selected_reads() {
             TermRewrite::comparison_read_batch(
                 &goal,
                 reads.iter().enumerate().map(|(index, read)| {
-                    let (read, kind) = crate::kernel::MachineOperandView::Old(read)
+                    let (read, kind) = crate::kernel::MachineOperandView::Shared(read)
                         .written_cell()
                         .expect("written read");
                     (
@@ -2595,27 +2596,15 @@ fn compound_exact_replacement_ignores_only_call_argument_carrier() {
 
 #[test]
 fn narrowing_rewrite_visits_scale_with_selected_expression() {
-    let from = OldMachineTerm::var(Variable(91));
-    let to = OldMachineTerm::var(Variable(92));
-    let make = |value: &OldMachineTerm, size| {
-        Term::Bitvector32(crate::kernel::StoredMachineTerm::from_written_word(
-            crate::kernel::MachineIntegerType::Int32,
-            OldMachineTerm::ClickFunctionApplication {
-                name: "many".into(),
-                arguments: vec![
-                    PureFunctionArgument::Value(ProgramValue::UInt32(
-                        crate::kernel::RetainedUInt32::from_written_word(
-                            OldMachineTerm::legacy_cast(
-                                MachineCastSpelling::UInt32From64,
-                                Box::new(value.clone())
-                            )
-                        )
-                    ));
-                    size
-                ],
-                declared: crate::kernel::DeclaredResultType::int32(),
-            },
-        ))
+    let from = roots::uint64_var(Variable(91));
+    let to = roots::uint64_var(Variable(92));
+    let make = |value: &KernelTerm, size| {
+        let cast = roots::legacy_cast(MachineCastSpelling::UInt32From64, value.clone());
+        Term::Bitvector32(roots::stored(roots::click_call(
+            "many",
+            vec![PureFunctionArgument::Value(roots::uint32_value(cast)); size],
+            crate::kernel::DeclaredResultType::int32(),
+        )))
     };
     let declared = KernelTerm::variable(
         crate::kernel::KernelType::Program(ProgramType::UInt64),
@@ -2642,34 +2631,26 @@ fn conditional_reduction_work_scales_with_selected_expression() {
     let condition = crate::kernel::StoredConditionTerm::variable(Variable(51));
     let conditions = HashMap::from([(condition.clone(), true)]);
     for size in [16, 64, 256] {
-        let input = Term::Bitvector32(crate::kernel::StoredMachineTerm::from_written_word(
-            crate::kernel::MachineIntegerType::Int32,
-            OldMachineTerm::ClickFunctionApplication {
-                name: "many".into(),
-                arguments: vec![
-                    PureFunctionArgument::Value(int32_value(machine_if(
-                        &condition.clone(),
-                        int32_literal(7),
-                        int32_literal(0)
-                    ),));
-                    size
-                ],
-                declared: crate::kernel::DeclaredResultType::int32(),
-            },
-        ));
-        let expected = Term::Bitvector32(crate::kernel::StoredMachineTerm::from_written_word(
-            crate::kernel::MachineIntegerType::Int32,
-            OldMachineTerm::ClickFunctionApplication {
-                name: "many".into(),
-                arguments: vec![
-                    PureFunctionArgument::Value(
-                        crate::kernel::test_terms::int32_literal_value(7)
-                    );
-                    size
-                ],
-                declared: crate::kernel::DeclaredResultType::int32(),
-            },
-        ));
+        let input = Term::Bitvector32(roots::stored(roots::click_call(
+            "many",
+            vec![
+                PureFunctionArgument::Value(int32_value(machine_if(
+                    &condition.clone(),
+                    int32_literal(7),
+                    int32_literal(0)
+                ),));
+                size
+            ],
+            crate::kernel::DeclaredResultType::int32(),
+        )));
+        let expected = Term::Bitvector32(roots::stored(roots::click_call(
+            "many",
+            vec![
+                PureFunctionArgument::Value(crate::kernel::test_terms::int32_literal_value(7));
+                size
+            ],
+            crate::kernel::DeclaredResultType::int32(),
+        )));
         let native = HashMap::new();
         let mut rewrite = TermRewrite::for_decided_guards(&native, &conditions);
         assert_eq!(rewrite.term(&input), expected);
