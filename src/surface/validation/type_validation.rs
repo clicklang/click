@@ -3806,52 +3806,19 @@ fn resource_types_compatible(
         && index == 0
         && expected == InterfaceType::Int32Pointer
     {
-        return matches!(
-            actual,
-            InterfaceType::VoidPointer
-                | InterfaceType::Int8Pointer
-                | InterfaceType::Int16Pointer
-                | InterfaceType::UInt16Pointer
-                | InterfaceType::Int32Pointer
-                | InterfaceType::CharPointer(_)
-                | InterfaceType::UInt8Pointer
-                | InterfaceType::UInt32Pointer
-                | InterfaceType::Int128Pointer
-                | InterfaceType::Int64Pointer(_)
-                | InterfaceType::UInt128Pointer
-                | InterfaceType::UInt64Pointer(_)
-                | InterfaceType::Int8PointerPointer
-                | InterfaceType::Int16PointerPointer
-                | InterfaceType::UInt16PointerPointer
-                | InterfaceType::Int32PointerPointer
-                | InterfaceType::CharPointerPointer(_)
-                | InterfaceType::UInt8PointerPointer
-                | InterfaceType::UInt32PointerPointer
-                | InterfaceType::Int128PointerPointer
-                | InterfaceType::Int64PointerPointer(_)
-                | InterfaceType::UInt128PointerPointer
-                | InterfaceType::UInt64PointerPointer(_)
+        return type_is_data_pointer(actual)
+            || matches!(
+                actual,
+                InterfaceType::VoidPointer
+                // An abstract value in its own allocation, such as Box<T>.
+                | InterfaceType::ParameterPointer(_)
                 | InterfaceType::Float32Pointer
                 | InterfaceType::Float64Pointer
                 | InterfaceType::Float32PointerPointer
                 | InterfaceType::Float64PointerPointer
-                // A value of an abstract type in its own allocation, a
-                // `Box<T>`'s.
-                | InterfaceType::ParameterPointer(_)
-                | InterfaceType::Int32Array(_)
-                | InterfaceType::CharArray(_, _)
-                | InterfaceType::UInt8Array(_)
-                | InterfaceType::Int8Array(_)
-                | InterfaceType::Int16Array(_)
-                | InterfaceType::UInt16Array(_)
-                | InterfaceType::UInt32Array(_)
-                | InterfaceType::Int128Array(_)
-                | InterfaceType::Int64Array(_, _)
-                | InterfaceType::UInt128Array(_)
-                | InterfaceType::UInt64Array(_, _)
                 | InterfaceType::Float32Array(_)
                 | InterfaceType::Float64Array(_)
-        );
+            );
     }
     click_argument_types_compatible(actual, expected)
 }
