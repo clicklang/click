@@ -3340,9 +3340,9 @@ impl PureFactContext {
                         byte_width: right_width,
                     },
                 ) if left_width == right_width => {
-                    collect_index_candidates(
-                        left.operand_view(),
-                        right.operand_view(),
+                    collect_operand_candidates(
+                        MachineOperandView::Shared(&left.producer_root()),
+                        MachineOperandView::Shared(&right.producer_root()),
                         bound,
                         candidates,
                     );
@@ -3353,13 +3353,11 @@ impl PureFactContext {
                         byte_width,
                     },
                     OffsetView::Constant(bytes),
-                ) if byte_width != 0 && bytes % byte_width == 0 => {
+                ) if bytes.checked_rem(byte_width) == Some(0) => {
                     let elements = bytes / byte_width;
-                    collect_index_candidates(
-                        left.operand_view(),
-                        MachineOperandView::Old(&OldMachineTerm::constant(
-                            (elements as i32) as u32,
-                        )),
+                    collect_operand_candidates(
+                        MachineOperandView::Shared(&left.producer_root()),
+                        MachineOperandView::Shared(&KernelTerm::int32_literal(elements as u32)),
                         bound,
                         candidates,
                     );
@@ -3376,9 +3374,9 @@ impl PureFactContext {
                         unsigned: right_unsigned,
                     },
                 ) if left_width == right_width && left_unsigned == right_unsigned => {
-                    collect_index_candidates(
-                        left.operand_view(),
-                        right.operand_view(),
+                    collect_operand_candidates(
+                        MachineOperandView::Shared(&left.producer_root()),
+                        MachineOperandView::Shared(&right.producer_root()),
                         bound,
                         candidates,
                     );
@@ -3390,19 +3388,25 @@ impl PureFactContext {
                         unsigned,
                     },
                     OffsetView::Constant(bytes),
-                ) if byte_width != 0 && bytes % byte_width == 0 => {
+                ) if bytes.checked_rem(byte_width) == Some(0) => {
                     let elements = bytes / byte_width;
                     let value = if unsigned {
                         let Ok(elements) = u64::try_from(elements) else {
                             return;
                         };
-                        OldMachineTerm::uint64_constant(elements)
+                        KernelTerm::machine_word(MachineIntegerType::UInt64, elements.into())
                     } else {
-                        OldMachineTerm::int64_constant(elements)
+                        KernelTerm::machine_word(
+                            MachineIntegerType::Int64,
+                            (elements as u64).into(),
+                        )
                     };
-                    collect_index_candidates(
-                        left.operand_view(),
-                        MachineOperandView::Old(&value),
+                    // The witness slot is int32. Preserve the wide literal's
+                    // written signedness and all its bits in that slot.
+                    let value = value.with_machine_observation_type(MachineIntegerType::Int32);
+                    collect_operand_candidates(
+                        MachineOperandView::Shared(&left.producer_root()),
+                        MachineOperandView::Shared(&value),
                         bound,
                         candidates,
                     );
@@ -3420,7 +3424,7 @@ impl PureFactContext {
                 collect_offset_candidates(&pattern.offset, &target.offset, bound, candidates);
             }
         }
-        fn collect_index_candidates(
+        fn collect_operand_candidates(
             pattern: MachineOperandView<'_>,
             target: MachineOperandView<'_>,
             bound: Variable,
@@ -3443,8 +3447,14 @@ impl PureFactContext {
                     candidates.insert(selected);
                     continue;
                 }
-                if let (Some(a), Some(b)) = (pattern.read_source(), target.read_source()) {
-                    collect_term_candidates(&a, &b, bound, candidates);
+                if let Some(a) = crate::kernel::eval::written_read_operand(pattern)
+                    && let Some(b) = crate::kernel::eval::written_read_operand(target)
+                {
+                    let (_, left, left_kind) = a.written_read_parts();
+                    let (_, right, right_kind) = b.written_read_parts();
+                    if left_kind == right_kind {
+                        collect_pointer_candidates(left, right, bound, candidates);
+                    }
                 } else if let (Some((af, ao, [al, ar])), Some((bf, bo, [bl, br]))) =
                     (pattern.binary(), target.binary())
                 {
@@ -3475,90 +3485,6 @@ impl PureFactContext {
             }
         }
 
-        fn collect_term_candidates(
-            pattern: &OldMachineTerm,
-            target: &OldMachineTerm,
-            bound: Variable,
-            candidates: &mut BTreeSet<StoredMachineTerm>,
-        ) {
-            if pattern.written_variable() == Some(&bound) {
-                candidates.insert(crate::kernel::StoredMachineTerm::from_written_word(
-                    crate::kernel::MachineIntegerType::Int32,
-                    target.clone(),
-                ));
-                return;
-            }
-            // A load variable represents a load. Match it as that load so a
-            // universal over array cells
-            // instantiates against a cell read under the creation-time
-            // invariant exactly as against a load term.
-            if let (Some(pattern_read), Some(target_read)) = (
-                crate::kernel::eval::viewed_as_written_read(pattern),
-                crate::kernel::eval::viewed_as_written_read(target),
-            ) {
-                let (_, left_pointer, left_kind) = pattern_read.written_read_parts();
-                let (_, right_pointer, right_kind) = target_read.written_read_parts();
-                if left_kind == right_kind {
-                    collect_pointer_candidates(left_pointer, right_pointer, bound, candidates);
-                }
-                return;
-            }
-            if std::mem::discriminant(pattern) != std::mem::discriminant(target)
-                || pattern.machine_operator() != target.machine_operator()
-            {
-                return;
-            }
-            fn binary(term: &OldMachineTerm) -> Option<(&OldMachineTerm, &OldMachineTerm)> {
-                match term {
-                    crate::kernel::binary_bitvector32_term!(left, right) => {
-                        Some((left.as_ref(), right.as_ref()))
-                    }
-                    _ => None,
-                }
-            }
-            match (pattern, target) {
-                (OldMachineTerm::RetainedUnary(left), OldMachineTerm::RetainedUnary(right))
-                    if left.parts().0 == right.parts().0
-                        && left.parts().0.format().bits() == 32 =>
-                {
-                    collect_term_candidates(
-                        left.written_child(),
-                        right.written_child(),
-                        bound,
-                        candidates,
-                    );
-                }
-                // A conversion is one structural node: the same conversion on
-                // both sides matches through its operand, so a promoted
-                // comparison of a narrow read (`widen(p[k]) != 121`)
-                // instantiates as the read itself does. Constant work per
-                // matched node.
-                (
-                    OldMachineTerm::Cast {
-                        spelling: MachineCastSpelling::Generic,
-                        value: left,
-                        from: left_source,
-                        to: left_destination,
-                    },
-                    OldMachineTerm::Cast {
-                        spelling: MachineCastSpelling::Generic,
-                        value: right,
-                        from: right_source,
-                        to: right_destination,
-                    },
-                ) if left_source == right_source && left_destination == right_destination => {
-                    collect_term_candidates(left, right, bound, candidates)
-                }
-                (left, right) => {
-                    if let (Some((left_a, left_b)), Some((right_a, right_b))) =
-                        (binary(left), binary(right))
-                    {
-                        collect_term_candidates(left_a, right_a, bound, candidates);
-                        collect_term_candidates(left_b, right_b, bound, candidates);
-                    }
-                }
-            }
-        }
         fn collect_pointer_condition_candidates(
             pattern: &StoredConditionTerm,
             target: &StoredConditionTerm,
@@ -3619,19 +3545,13 @@ impl PureFactContext {
             if format != MachineIntegerType::Int32 {
                 return candidates;
             }
-            let written = operands.map(MachineOperandView::written_predicate_operand);
             visit_conclusion_conditions(conclusion, |field| {
                 if let Some((pattern_format, pattern_op, pattern)) =
                     field.producer_view().overflow()
                     && (pattern_format, pattern_op) == (format, op)
                 {
-                    for (pattern, target) in pattern.into_iter().zip(&written) {
-                        collect_term_candidates(
-                            &pattern.written_predicate_operand(),
-                            target,
-                            var,
-                            &mut candidates,
-                        );
+                    for (pattern, target) in pattern.into_iter().zip(operands) {
+                        collect_operand_candidates(pattern, target, var, &mut candidates);
                     }
                 }
             });
@@ -3639,7 +3559,6 @@ impl PureFactContext {
         }
 
         if let Some((format, relation, operands)) = target.comparison() {
-            let written = operands.map(MachineOperandView::written_predicate_operand);
             // Orders can use intermediate bounds. For narrow and word32 equalities
             // only a bound occurrence in the conclusion supplies a witness.
             if relation != CompareRelation::Equal || format.format().bits() > 32 {
@@ -3656,23 +3575,13 @@ impl PureFactContext {
             }
             // Compare a narrow condition at the signed int32 widening of its exact
             // operands (K8). Promotion may fold the whole comparison to a literal.
-            fn widen(
-                format: MachineIntegerType,
-                relation: CompareRelation,
-                operands: [&OldMachineTerm; 2],
-            ) -> Option<StoredConditionTerm> {
-                (format.format().bits() < 32).then(|| {
-                    crate::kernel::machine_integer::comparison::widen_written_narrow_comparison(
-                        format, relation, operands,
-                    )
-                })
-            }
-            let operands = written.each_ref().map(|value| value.as_ref());
-            let widened = widen(format, relation, operands);
-            let Some((format, relation, [left, right])) = widened.as_ref().map_or(
-                Some((format, relation, operands)),
-                StoredConditionTerm::written_comparison_operands,
-            ) else {
+            let widen = crate::kernel::machine_integer::comparison::narrow_comparison_as_int32;
+            let widened = widen(target);
+            let Some((format, relation, [left, right])) = widened
+                .as_ref()
+                .map_or(target, StoredConditionTerm::producer_view)
+                .comparison()
+            else {
                 return candidates;
             };
             let symmetric = relation == CompareRelation::Equal;
@@ -3682,26 +3591,23 @@ impl PureFactContext {
                 return candidates;
             }
             visit_conclusion_conditions(conclusion, |pattern| {
-                let Some((format_in, relation_in, operands)) =
-                    pattern.written_comparison_operands()
+                let pattern = pattern.producer_view();
+                let widened = widen(pattern);
+                let Some((pattern_format, pattern_relation, [a, b])) = widened
+                    .as_ref()
+                    .map_or(pattern, StoredConditionTerm::producer_view)
+                    .comparison()
                 else {
-                    return;
-                };
-                let widened = widen(format_in, relation_in, operands);
-                let Some((pattern_format, pattern_relation, [a, b])) = widened.as_ref().map_or(
-                    Some((format_in, relation_in, operands)),
-                    StoredConditionTerm::written_comparison_operands,
-                ) else {
                     return;
                 };
                 if (pattern_format, pattern_relation) != (format, relation) {
                     return;
                 }
-                collect_term_candidates(a, left, var, &mut candidates);
-                collect_term_candidates(b, right, var, &mut candidates);
+                collect_operand_candidates(a, left, var, &mut candidates);
+                collect_operand_candidates(b, right, var, &mut candidates);
                 if symmetric {
-                    collect_term_candidates(a, right, var, &mut candidates);
-                    collect_term_candidates(b, left, var, &mut candidates);
+                    collect_operand_candidates(a, right, var, &mut candidates);
+                    collect_operand_candidates(b, left, var, &mut candidates);
                 }
             });
             return candidates;
@@ -4915,6 +4821,7 @@ mod guided_condition_instantiation_tests {
             array_read(variable(998_101), LoadKind::Int32),
             crate::kernel::test_terms::int32_literal(0),
         );
+        let before = crate::kernel::KernelTermExport::machine_export_count();
         assert_eq!(
             PureFactContext::guided_forall_condition_candidates(
                 Variable(998_100),
@@ -4938,9 +4845,10 @@ mod guided_condition_instantiation_tests {
             )
             .is_empty()
         );
-        let Proposition::ConditionIs(_pattern, _) = &body else {
-            unreachable!()
-        };
+        assert_eq!(
+            crate::kernel::KernelTermExport::machine_export_count(),
+            before
+        );
     }
 
     #[test]
@@ -4980,11 +4888,22 @@ mod guided_condition_instantiation_tests {
             let context = PureFactContext::new().assume_proposition(quantified.clone());
             let select = |target: &StoredConditionTerm| {
                 let goal = Proposition::condition_is(target.clone(), true);
+                let before = crate::kernel::KernelTermExport::machine_export_count();
+                let witnesses =
+                    crate::kernel::forall_guided_instantiation_candidate_values(&quantified, &goal);
+                assert_eq!(
+                    crate::kernel::KernelTermExport::machine_export_count(),
+                    before
+                );
+                let [witness] = witnesses.as_slice() else {
+                    panic!("one cell index")
+                };
                 let evidence = context
                     .select_forall_int32_instantiation_evidence(&goal)
                     .expect("selected witness");
                 assert_eq!(evidence.quantified, quantified);
                 let selected = evidence.argument.clone();
+                assert_eq!(witness.root(), selected.root());
                 let evidence = AtomicPropositionDerivationEvidence::ForallInt32Instantiation(
                     Box::new(evidence),
                 );

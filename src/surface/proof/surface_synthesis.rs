@@ -1657,21 +1657,9 @@ pub(in crate::surface) fn synthesize_store_index_disequality(
     })
 }
 
-/// The source spelling of one machine term, for a diagnostic that has to name
-/// the written subterm a generated condition came from.
-///
-/// This is the same bounded reconstruction [`synthesize_surface_proposition`]
-/// performs on a proposition's operands, exposed so a message can print
-/// `hi - 1` instead of `v2 - 1`. It is read-only: nothing here is offered to a
-/// proof step, so no candidate needs validating against a kernel form.
-pub(in crate::surface) fn synthesize_surface_machine_expression(
-    term: &OldMachineTerm,
-    parameter_binding: ParameterBinding<'_>,
-    state: &ExecutionState,
-) -> Option<SyntaxTerm> {
-    synthesize_surface_machine_operand_expression(term.into(), parameter_binding, state)
-}
-
+/// Raise one selected machine operand in the caller's state. Diagnostic
+/// callers can print this spelling directly. Tactics check it through
+/// ordinary instantiation before using it in a proof.
 pub(super) fn synthesize_surface_machine_operand_expression(
     operand: MachineOperandView<'_>,
     parameter_binding: ParameterBinding<'_>,

@@ -138,12 +138,10 @@ use surface_certificates::*;
 pub(in crate::surface) use surface_synthesis::raise_program_slice_operation;
 #[cfg(test)]
 pub(super) use surface_synthesis::synthesize_surface_proposition_at_entry_and_post;
+use surface_synthesis::synthesize_surface_proposition_with_bound_variable_names;
 #[cfg(test)]
 use surface_synthesis::{SURFACE_SYNTHESIS_DEPTH_LIMIT, bitvector_term_is_load_free};
 pub(super) use surface_synthesis::{callback_source_name, synthesize_surface_proposition};
-use surface_synthesis::{
-    synthesize_surface_machine_expression, synthesize_surface_proposition_with_bound_variable_names,
-};
 use theorem_application::*;
 use timing::TacticTiming;
 pub(super) use timing::{SourceSiteKind, source_site_kind};

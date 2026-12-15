@@ -13066,30 +13066,24 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             }
             for surface in surfaces {
                 for value in candidate_values.iter() {
-                    let argument = match value {
-                        word if let Some(bits) =
-                            crate::kernel::MachineOperandView::from(word).written_word32() =>
-                        {
+                    let word = value.operand_view();
+                    let argument = match word.written_literal_bits() {
+                        Some((MachineIntegerType::Int32 | MachineIntegerType::UInt32, bits)) => {
                             Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
-                                crate::kernel::int32(bits),
+                                crate::kernel::int32(bits as u32),
                             )))
                         }
-                        word if let Some((MachineIntegerType::UInt64, bits)) =
-                            word.written_literal_bits() =>
-                        {
+                        Some((MachineIntegerType::UInt64, bits)) => {
                             Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
                                 ProgramValue::uint64_literal(bits as u64),
                             )))
                         }
-                        word if let Some((MachineIntegerType::Int64, bits)) =
-                            word.written_literal_bits() =>
-                        {
+                        Some((MachineIntegerType::Int64, bits)) => {
                             Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
                                 ProgramValue::int64_literal(bits as i64),
                             )))
                         }
-                        OldMachineTerm::RetainedVariable(variable) => {
-                            let variable = variable.variable();
+                        _ if let Some(variable) = word.variable() => {
                             let Some(goal) = search_input.proposition_obligation() else {
                                 continue;
                             };
@@ -13112,8 +13106,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                             return None;
                         }
                         let view = search_input.premise_fixed_state_view()?;
-                        super::surface_synthesis::synthesize_surface_machine_expression(
-                            value,
+                        super::surface_synthesis::synthesize_surface_machine_operand_expression(
+                            word,
                             view.parameter_binding,
                             view.fixed_state.state,
                         )
@@ -13121,14 +13115,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     let Some(argument) = argument else {
                         continue;
                     };
-                    let instantiated = substitute_int32_variable_in_proposition(
-                        body,
-                        **var,
-                        crate::kernel::StoredMachineTerm::from_written_word(
-                            crate::kernel::MachineIntegerType::Int32,
-                            value.clone(),
-                        ),
-                    );
+                    let instantiated =
+                        substitute_int32_variable_in_proposition(body, **var, value.clone());
                     let mut guard_facts = Vec::new();
                     let mut current = &instantiated;
                     let mut guards_available = true;

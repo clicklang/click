@@ -22,3 +22,37 @@ fn guided_condition_instantiation_skips_unrelated_target_variables_scaling() {
         );
     }
 }
+
+#[test]
+fn guided_candidates_visit_each_shared_arithmetic_pair_once() {
+    use crate::kernel::{KernelTermExport, MachineBinaryOp, test_terms as t};
+
+    let format = MachineIntegerType::Int32;
+    for depth in [4, 16, 64, 256] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let binder = Variable(998_110);
+        let actual = variable(998_111);
+        let condition = |leaf| {
+            let sum = (0..depth).fold(leaf, |child: KernelTerm, _| {
+                t::machine_binary(format, MachineBinaryOp::Add, child.clone(), child)
+            });
+            t::root_condition::int32_equal(sum, t::int32_literal(0))
+        };
+        let pattern = Proposition::condition_is(condition(t::int32_var(binder)), true);
+        let target = condition(actual.clone());
+        let before = KernelTermExport::machine_export_count();
+        let (candidates, work) = crate::instrumentation::measure_deterministic_work(|| {
+            PureFactContext::guided_forall_condition_candidates(
+                binder,
+                &pattern,
+                target.producer_view(),
+            )
+        });
+        assert_eq!(KernelTermExport::machine_export_count(), before);
+        assert_eq!(candidates.len(), 1);
+        assert_eq!(candidates.first().unwrap().root(), Some(&actual));
+        // Both edges of each addition point at the same child. Unfolding
+        // those edges as a tree would visit 2^depth occurrences.
+        assert!(work <= 4 * depth + 48, "depth {depth}, work {work}");
+    }
+}
