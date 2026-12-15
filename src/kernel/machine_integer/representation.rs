@@ -327,19 +327,6 @@ pub(crate) fn has_legacy_conversions(ty: MachineIntegerType) -> bool {
     matches!(word(ty), Word::Bits32 | Word::Signed64 | Word::Unsigned64) && ty.format().bits() >= 32
 }
 
-/// The 32-bit word a 32- or 64-bit value's low bits ride in: the value
-/// itself at 32 bits, its `UInt32From64` narrowing at 64. `None` for a
-/// narrow or 128-bit format.
-pub(crate) fn low_word(ty: MachineIntegerType, value: &OldMachineTerm) -> Option<OldMachineTerm> {
-    match (word(ty), ty.format().bits()) {
-        (Word::Bits32, 32) => Some(value.clone()),
-        (Word::Signed64 | Word::Unsigned64, _) => {
-            Some(OldMachineTerm::uint32_from_64(value.clone()))
-        }
-        _ => None,
-    }
-}
-
 /// The mask and, for a signed format, the sign bit that spell an 8- or
 /// 16-bit format's canonical carrier of a word's low bits (rule K7,
 /// [`narrow_cast_word`]): `(2^w - 1, None)` unsigned, `(2^w - 1, Some(2^(w-1)))`
