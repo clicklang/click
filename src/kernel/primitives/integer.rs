@@ -2300,7 +2300,7 @@ impl SharedMachineIntegerTerm {
     pub(crate) fn literal_conversion_value(&self) -> Option<MachineIntegerConstant> {
         if self.observed_address().is_some()
             || self.captured_machine_application().is_some()
-            || self.written_call_slot().is_some()
+            || self.written_call_parts().is_some()
         {
             return None;
         }
@@ -2341,7 +2341,7 @@ impl SharedMachineIntegerTerm {
     pub fn value_reading(&self) -> Option<&IntegerTerm> {
         if self.observed_address().is_some()
             || self.captured_machine_application().is_some()
-            || self.written_call_slot().is_some()
+            || self.written_call_parts().is_some()
         {
             return None;
         }
