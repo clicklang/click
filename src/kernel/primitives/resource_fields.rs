@@ -570,6 +570,7 @@ impl<'a> From<&ResourceFieldValue<'a>> for ResourceFieldValue<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::kernel::test_terms as roots;
     use crate::kernel::{KernelType, MachineBinaryOp, MachineIntegerType, VerificationSession};
 
     fn schema(ty: ProgramType) -> ResourceFieldSchema {
@@ -595,25 +596,22 @@ mod tests {
     #[test]
     fn field_views_preserve_native_identity_order_hash_and_debug() {
         let _session = VerificationSession::enter();
-        let word = OldMachineTerm::var(Variable(10993302));
+        let word = roots::uint32_var(Variable(10993302));
         let call = |arg| {
-            AlgebraicValue::Program(ProgramValue::UInt32(
-                crate::kernel::RetainedUInt32::from_written_word(
-                    OldMachineTerm::ClickFunctionApplication {
-                        name: "field_input".into(),
-                        arguments: vec![arg],
-                        declared: crate::kernel::DeclaredResultType::int32(),
-                    },
-                ),
-            ))
+            AlgebraicValue::Program(roots::uint32_value(roots::click_call(
+                "field_input",
+                vec![arg],
+                crate::kernel::DeclaredResultType::int32(),
+            )))
         };
         let values = vec![
-            call(PureFunctionArgument::Value(ProgramValue::UInt32(
-                crate::kernel::RetainedUInt32::from_written_word(word.clone()),
+            call(PureFunctionArgument::Value(roots::uint32_value(
+                word.clone(),
             ))),
-            call(PureFunctionArgument::SharedMachine(
-                SharedMachineIntegerTerm::intern(MachineIntegerType::UInt32, word),
-            )),
+            call(PureFunctionArgument::SharedMachine(roots::shared_machine(
+                MachineIntegerType::UInt32,
+                word,
+            ))),
             AlgebraicValue::Program(crate::kernel::test_terms::bool_literal_value(
                 crate::kernel::MachineIntegerType::UInt8,
                 2,
@@ -702,18 +700,11 @@ mod tests {
             ProgramType::UInt32,
         ] {
             let _session = VerificationSession::enter();
-            let wrap = |bits| match ty {
-                ProgramType::Int8 => crate::kernel::int8(bits),
-                ProgramType::UInt8 => crate::kernel::uint8(bits),
-                ProgramType::Int16 => crate::kernel::int16(bits),
-                ProgramType::UInt16 => crate::kernel::uint16(bits),
-                ProgramType::Int32 => crate::kernel::int32(bits),
-                ProgramType::UInt32 => crate::kernel::uint32(bits),
-                _ => unreachable!(),
-            };
+            let format = MachineIntegerType::from_program_type(ty).unwrap();
+            let wrap = |root| roots::machine_value(format, root);
             let variable = Variable(10993307);
             let fields = ResourceFieldValues::from_minted(vec![AlgebraicValue::Program(wrap(
-                OldMachineTerm::var(variable),
+                roots::machine_variable(format, variable),
             ))]);
             let root = fields.program_value(0).unwrap().shared().unwrap().clone();
             let proposition = Proposition::ResourceViewable {
@@ -722,13 +713,16 @@ mod tests {
                 resource: Box::new(Resource::Instance(instance(fields, ty))),
             };
             for (from, expected) in [
-                (Variable(10993308), wrap(OldMachineTerm::var(variable))),
-                (variable, wrap(OldMachineTerm::constant(7))),
+                (
+                    Variable(10993308),
+                    wrap(roots::machine_variable(format, variable)),
+                ),
+                (variable, wrap(roots::machine_literal(format, 7))),
             ] {
                 let mapped = crate::kernel::substitute_int32_variable_in_proposition(
                     &proposition,
                     from,
-                    crate::kernel::StoredMachineTerm::from(7),
+                    roots::stored(roots::int32_literal(7)),
                 );
                 let Proposition::ResourceViewable { resource, .. } = mapped else {
                     unreachable!()
@@ -795,17 +789,13 @@ mod tests {
     #[test]
     fn a_field_value_has_one_identity_as_input_root_and_rebuilt_export() {
         let _session = VerificationSession::enter();
-        let word = OldMachineTerm::var(Variable(10993401));
-        let call = |argument| {
-            AlgebraicValue::Program(ProgramValue::UInt32(
-                crate::kernel::RetainedUInt32::from_written_word(
-                    OldMachineTerm::ClickFunctionApplication {
-                        name: "field_identity".into(),
-                        arguments: vec![argument],
-                        declared: crate::kernel::DeclaredResultType::int32(),
-                    },
-                ),
-            ))
+        let word = roots::uint32_var(Variable(10993401));
+        let call = |arg| {
+            AlgebraicValue::Program(roots::uint32_value(roots::click_call(
+                "field_identity",
+                vec![arg],
+                crate::kernel::DeclaredResultType::int32(),
+            )))
         };
         let values = vec![
             (
@@ -816,9 +806,7 @@ mod tests {
             ),
             (
                 "variable",
-                AlgebraicValue::Program(ProgramValue::UInt32(
-                    crate::kernel::RetainedUInt32::from_written_word(word.clone()),
-                )),
+                AlgebraicValue::Program(roots::uint32_value(word.clone())),
             ),
             (
                 "pointer",
@@ -839,15 +827,16 @@ mod tests {
             ),
             (
                 "call result over a written word",
-                call(PureFunctionArgument::Value(ProgramValue::UInt32(
-                    crate::kernel::RetainedUInt32::from_written_word(word.clone()),
+                call(PureFunctionArgument::Value(roots::uint32_value(
+                    word.clone(),
                 ))),
             ),
             (
                 "call result over a shared word",
-                call(PureFunctionArgument::SharedMachine(
-                    SharedMachineIntegerTerm::intern(MachineIntegerType::UInt32, word),
-                )),
+                call(PureFunctionArgument::SharedMachine(roots::shared_machine(
+                    MachineIntegerType::UInt32,
+                    word,
+                ))),
             ),
             (
                 "integer",
@@ -875,9 +864,9 @@ mod tests {
         // `ProgramStorageKey::for_value` keys it by its captured
         // application when it has one, else by its conversion leaf, while
         // the native export a caller rebuilds is keyed by its written word.
-        let word = SharedMachineIntegerTerm::intern(
+        let word = roots::shared_machine(
             MachineIntegerType::UInt32,
-            OldMachineTerm::var(Variable(10993404)),
+            roots::uint32_var(Variable(10993404)),
         );
         for (case, argument) in [
             (
