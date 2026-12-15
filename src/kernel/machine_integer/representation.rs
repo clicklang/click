@@ -298,7 +298,6 @@ pub(crate) enum Division {
 /// read at `ty`. The operation's signedness is the format's: an unsigned
 /// format's quotient is `Divide` at that format, as a signed one's is. Narrow
 /// and 128-bit formats have none.
-
 pub(crate) fn view_division(
     ty: MachineIntegerType,
     value: crate::kernel::MachineOperandView<'_>,

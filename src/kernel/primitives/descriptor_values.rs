@@ -753,6 +753,7 @@ impl<const SIGNED: bool> RetainedWord64<SIGNED> {
     }
 
     /// Return the selected written word for APIs that still take native syntax.
+    #[cfg(test)]
     pub(crate) fn export_written_word(&self) -> Option<OldMachineTerm> {
         KernelTermExport::condition_machine_operand(self.operand_root()).ok()
     }

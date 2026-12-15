@@ -114,7 +114,6 @@ pub(in crate::surface::proof) fn region_naming_returned_read<'a>(
 }
 
 /// The written comparison and its polarity without opening native operands.
-
 struct ComparisonRead {
     point: ProgramPoint,
     address: Address,
@@ -11823,9 +11822,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             CompareRelation::LessEqual => false,
             _ => return None,
         };
-        let Some(goal_bits) = goal_bound.written_word32() else {
-            return None;
-        };
+        let goal_bits = goal_bound.written_word32()?;
         let goal_constant = goal_bits as i32;
         let (surface_lower, surface_upper) = surface_nonstrict_parts(&surface_goal)?;
         let (surface_value, surface_goal_constant) = if lower_bound {
@@ -13596,6 +13593,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let cited = search_input.cite_premises(surfaces, "deduce premise").ok();
         // An explicitly cited goal needs no discovery. Check the entire
         // list even when the first citation already supplies the goal.
+        let driver = search_input.driver();
         if let Some(premises) = &cited
             && let Some(goal) = search_input.goal()
             && premises.iter().any(|premise| {
@@ -13611,7 +13609,25 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     .facts()
                     .listed_premise_available(&premise.kernel, &[], false)
             })
-            && let Ok(closed) = search_input.driver().apply_step(ProofStep::CloseByFact)
+            && let Ok(closed) = driver.apply_step(ProofStep::CloseByFact)
+        {
+            return Some(closed);
+        }
+        // The two bounds identify the predecessor theorem directly. Check
+        // that application before trying more general order theorems.
+        if let Some(premises) = &cited
+            && premises.len() == 2
+            && let Some(goal) = search_input.goal()
+            && signed_nonstrict_parts(goal).is_some()
+            && let Some(tactics) = plan_explicit_predecessor_upper_bound(
+                goal,
+                &premises
+                    .iter()
+                    .map(|premise| (premise.kernel.clone(), premise.spelling.clone()))
+                    .collect::<Vec<_>>(),
+            )
+            && let Ok(Some(closed)) = driver.try_generated_linear_script(&tactics)
+            && closed.focused_discharged()
         {
             return Some(closed);
         }
