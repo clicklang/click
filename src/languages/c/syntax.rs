@@ -12655,6 +12655,36 @@ impl Parser {
         }
     }
 
+    fn register_local_qualifiers_and_signature(
+        &mut self,
+        name: &BindingName,
+        parsed_type: &ParsedType,
+    ) {
+        if let Some(signature) = &parsed_type.function_pointer_signature {
+            self.variable_function_pointers
+                .insert(name.clone(), signature.clone());
+        }
+        let object_volatile = parsed_type.object_is_volatile();
+        let pointee_volatile = parsed_type.pointee_is_volatile();
+        if object_volatile {
+            self.variable_object_volatiles.insert(name.clone());
+        }
+        if object_volatile || pointee_volatile {
+            self.volatile_locals.insert(name.clone());
+        }
+        let object_constant = parsed_type.is_constant;
+        let pointee_constant = parsed_type.pointee_constant;
+        if object_constant {
+            self.variable_constants.insert(name.clone());
+        }
+        if pointee_constant {
+            self.variable_pointee_constants.insert(name.clone());
+        }
+        if pointee_volatile {
+            self.variable_pointee_volatiles.insert(name.clone());
+        }
+    }
+
     fn parse_local_declaration(&mut self) -> Result<CStatement, CSyntaxError> {
         let parsed_type = self.parse_type()?;
         if parsed_type
@@ -12893,29 +12923,11 @@ impl Parser {
                 .entry(name.clone())
                 .and_modify(|existing| *existing &= pointer)
                 .or_insert(pointer);
-            if let Some(signature) = &parsed_type.function_pointer_signature {
-                self.variable_function_pointers
-                    .insert(name.clone(), signature.clone());
-            }
+            self.register_local_qualifiers_and_signature(&name, &parsed_type);
             let object_volatile = parsed_type.object_is_volatile();
             let pointee_volatile = parsed_type.pointee_is_volatile();
-            if object_volatile {
-                self.variable_object_volatiles.insert(name.clone());
-            }
-            if object_volatile || pointee_volatile {
-                self.volatile_locals.insert(name.clone());
-            }
             let object_constant = parsed_type.is_constant;
             let pointee_constant = parsed_type.pointee_constant;
-            if object_constant {
-                self.variable_constants.insert(name.clone());
-            }
-            if pointee_constant {
-                self.variable_pointee_constants.insert(name.clone());
-            }
-            if pointee_volatile {
-                self.variable_pointee_volatiles.insert(name.clone());
-            }
             if let Some(shape) = array_shape.clone() {
                 self.variable_array_shapes.insert(name.clone(), shape);
             }
@@ -13737,29 +13749,11 @@ impl Parser {
             let name = self.declare_name(&source_name)?;
             self.variable_types
                 .insert(name.clone(), parsed_type.interface_type);
-            if let Some(signature) = &parsed_type.function_pointer_signature {
-                self.variable_function_pointers
-                    .insert(name.clone(), signature.clone());
-            }
+            self.register_local_qualifiers_and_signature(&name, &parsed_type);
             let object_volatile = parsed_type.object_is_volatile();
             let pointee_volatile = parsed_type.pointee_is_volatile();
-            if object_volatile {
-                self.variable_object_volatiles.insert(name.clone());
-            }
-            if object_volatile || pointee_volatile {
-                self.volatile_locals.insert(name.clone());
-            }
             let object_constant = parsed_type.is_constant;
             let pointee_constant = parsed_type.pointee_constant;
-            if object_constant {
-                self.variable_constants.insert(name.clone());
-            }
-            if pointee_constant {
-                self.variable_pointee_constants.insert(name.clone());
-            }
-            if pointee_volatile {
-                self.variable_pointee_volatiles.insert(name.clone());
-            }
             if self.peek() != Some(&Token::Equal) {
                 return Err(self.error_here("for-loop declarations require an initializer"));
             }
