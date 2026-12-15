@@ -5263,6 +5263,24 @@ line feed, form feed, carriage return and space. It excludes vertical tab.
 
 **Verified use:** `mdtests/stdlib_every_symbol.md`.
 
+### `bytes::ascii_trim`
+
+```click
+predicate ascii_trim(data: uint8[], len: uint64, lo: uint64, hi: uint64) {
+    lo <= hi and hi <= len and
+    (forall (i: uint64) { i < lo implies bytes::ascii_whitespace(data[i]) }) and
+    (forall (i: uint64) { hi <= i and i < len implies bytes::ascii_whitespace(data[i]) }) and
+    (lo == hi or
+        (not bytes::ascii_whitespace(data[lo]) and not bytes::ascii_whitespace(data[hi - 1u64])))
+}
+```
+
+The retained range is `[lo, hi)`. Every discarded byte is ASCII whitespace
+and a nonempty result starts and ends with a non-whitespace byte.
+For all-whitespace input any empty subrange qualifies.
+
+**Verified use:** `mdtests/ascii_trim.md`.
+
 ### `bytes::contains`
 
 ```click
@@ -9968,6 +9986,24 @@ Compares all UTF-8 bytes, including embedded zeros. Logical equality of string s
 
 **Verified use:** `mdtests/byte_content_equality.md`.
 
+### `str::trimmed_ascii`
+
+```click
+predicate trimmed_ascii(s: Str, trimmed: Str) {
+    exists (lo: uint64, hi: uint64) {
+        lo <= hi and hi <= str::len(s) and
+        bytes::ascii_trim(str::as_ptr(s), str::len(s), lo, hi) and
+        str::len(trimmed) == hi - lo and str::as_ptr(trimmed) == str::as_ptr(s) + lo
+    }
+}
+```
+
+The result borrows the exact [trimmed byte range](#bytesascii_trim)
+of the input. Its pointer and length identify the entire interior, including
+any whitespace between two non-whitespace bytes.
+
+**Verified use:** `mdtests/ascii_trim.md`.
+
 ## Rust core interfaces
 
 Source: `library/rust/core.interface.click`. This file is not a module: the Rust
@@ -10411,10 +10447,13 @@ method over the slice's bytes. Each supported call supplies
 returns true exactly at [code point boundaries](#utf8boundary), including
 the byte length. Indices past the end return false. `str::is_ascii`
 returns true exactly when every byte is below 128, including for an empty
-string, as defined by [`utf8::ascii`](#utf8ascii).
+string, as defined by [`utf8::ascii`](#utf8ascii). The result of
+`str::trim_ascii` satisfies [`str::trimmed_ascii`](#strtrimmed_ascii)
+and is valid UTF-8.
 
 ```click
 fn str::len(s: &str) -> usize { ensures result == s.len(); ensures click::utf8::valid(s.as_ptr(), s.len()); }
+fn str::trim_ascii(s: &str) -> &str { ensures click::utf8::valid(s.as_ptr(), s.len()); ensures click::utf8::valid(result.as_ptr(), result.len()); ensures result.len() <= s.len(); ensures click::rust::str::trimmed_ascii(s, result); }
 fn str::is_ascii(s: &str) -> bool { ensures click::utf8::valid(s.as_ptr(), s.len()); ensures result implies click::utf8::ascii(s.as_ptr(), s.len()); ensures not result implies not click::utf8::ascii(s.as_ptr(), s.len()); }
 fn str::is_empty(s: &str) -> bool { ensures result == (s.len() == 0u64); ensures click::utf8::valid(s.as_ptr(), s.len()); }
 fn str::as_bytes(s: &str) -> &[u8] { ensures result == click::rust::str::as_bytes(s); ensures click::utf8::valid(s.as_ptr(), s.len()); }
@@ -10446,7 +10485,7 @@ bytes. No call transfers ownership.
 The standard `PartialEq` calls compare content through [`str::equal`](#strequal).
 The caller can use the result without assuming pointer identity.
 
-**Verified use:** [`tests/rust_import.rs`](https://github.com/clicklang/click/blob/master/tests/rust_import.rs) verifies both outcomes of `s.is_ascii()` in `charon_str_ascii_uses_declared_interface`. It verifies `byte_len`, `blank`, `longer` and `width` in [`tests/fixtures/rust-verification/str-views/strs.rs`](https://github.com/clicklang/click/blob/master/tests/fixtures/rust-verification/str-views/strs.rs) in `charon_str_views_read_as_byte_slices`, and refuses claims about a length the calls do not give. It verifies `byte_count` and `first_byte` in [`tests/fixtures/rust-verification/str-bytes/bytes.rs`](https://github.com/clicklang/click/blob/master/tests/fixtures/rust-verification/str-bytes/bytes.rs), which read a string's length and index its first byte through `s.as_bytes()`, in `charon_str_as_bytes_reads_the_same_bytes`, and refuses a claim about a length the view does not have and an index into a string that may be empty. The test `charon_str_comparisons_use_contents_without_implying_identity` verifies [string comparisons](https://github.com/clicklang/click/blob/master/tests/fixtures/rust-verification/str-equality/eq.rs). The [boundary fixture](https://github.com/clicklang/click/blob/master/tests/fixtures/rust-verification/str-boundary/checks.rs) checks validity and byte offsets inside, at the end of and past a two-byte character. The [range fixture](https://github.com/clicklang/click/blob/master/tests/fixtures/rust-verification/str-ranges/ranges.rs) exercises `split_at` and all six forms of range indexing.
+**Verified use:** [`tests/rust_import.rs`](https://github.com/clicklang/click/blob/master/tests/rust_import.rs) checks `s.trim_ascii()` in `charon_str_trim_ascii` and verifies both outcomes of `s.is_ascii()` in `charon_str_ascii_uses_declared_interface`. It verifies `byte_len`, `blank`, `longer` and `width` in [`tests/fixtures/rust-verification/str-views/strs.rs`](https://github.com/clicklang/click/blob/master/tests/fixtures/rust-verification/str-views/strs.rs) in `charon_str_views_read_as_byte_slices`, and refuses claims about a length the calls do not give. It verifies `byte_count` and `first_byte` in [`tests/fixtures/rust-verification/str-bytes/bytes.rs`](https://github.com/clicklang/click/blob/master/tests/fixtures/rust-verification/str-bytes/bytes.rs), which read a string's length and index its first byte through `s.as_bytes()`, in `charon_str_as_bytes_reads_the_same_bytes`, and refuses a claim about a length the view does not have and an index into a string that may be empty. The test `charon_str_comparisons_use_contents_without_implying_identity` verifies [string comparisons](https://github.com/clicklang/click/blob/master/tests/fixtures/rust-verification/str-equality/eq.rs). The [boundary fixture](https://github.com/clicklang/click/blob/master/tests/fixtures/rust-verification/str-boundary/checks.rs) checks validity and byte offsets inside, at the end of and past a two-byte character. The [range fixture](https://github.com/clicklang/click/blob/master/tests/fixtures/rust-verification/str-ranges/ranges.rs) exercises `split_at` and all six forms of range indexing.
 
 ## `click::separation`
 

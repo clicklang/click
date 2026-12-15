@@ -8,6 +8,8 @@ remain complete.
 The shared UTF-8 operations `utf8::continuation`, `utf8::multibyte`, `utf8::valid_range`, `utf8::valid`, `utf8::ascii`, `utf8::boundary`, `utf8::ascii_valid`, `utf8::empty`, `utf8::endpoints`, `utf8::cover`, `utf8::single`, `utf8::interior`, `utf8::ascii_boundaries`, `utf8::slice`, `utf8::concat` are exercised in
 [utf8_ranges.md](utf8_ranges.md).
 
+[ASCII trimming](ascii_trim.md) checks `bytes::ascii_trim` and `str::trimmed_ascii`.
+
 The C `strcmp` contract is exercised in [strcmp_content.md](strcmp_content.md).
 
 The range fold laws `fold::int32_empty`,

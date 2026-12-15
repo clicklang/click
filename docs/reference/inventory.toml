@@ -2408,6 +2408,10 @@ id = "library.predicate.bytes::ascii_whitespace"
 path = "reference/library/index.md#bytesascii_whitespace"
 
 [[item]]
+id = "library.predicate.bytes::ascii_trim"
+path = "reference/library/index.md#bytesascii_trim"
+
+[[item]]
 id = "library.predicate.bytes::contains"
 path = "reference/library/index.md#bytescontains"
 
@@ -3049,6 +3053,10 @@ path = "reference/library/index.md#rust-string-slice-methods"
 
 [[item]]
 id = "library.rust.str::ne"
+path = "reference/library/index.md#rust-string-slice-methods"
+
+[[item]]
+id = "library.rust.str::trim_ascii"
 path = "reference/library/index.md#rust-string-slice-methods"
 
 [[item]]
@@ -4995,6 +5003,10 @@ path = "reference/library/index.md#strfrom_utf8_unchecked"
 [[item]]
 id = "library.predicate.str::equal"
 path = "reference/library/index.md#strequal"
+
+[[item]]
+id = "library.predicate.str::trimmed_ascii"
+path = "reference/library/index.md#strtrimmed_ascii"
 
 [[item]]
 id = "library.type.Vec"
