@@ -738,20 +738,14 @@ impl PureFactContext {
         if op != if subtract { Op::Subtract } else { Op::Add } {
             return false;
         }
-        let (term_base, addend) = match (a.literal(), b.literal()) {
-            (_, Some(literal_word))
-                if let Some((crate::kernel::MachineIntegerType::Int32, n)) =
-                    literal_word.written_literal_bits() =>
-            {
-                (a, constant_u32(n))
-            }
-            (Some(literal_word), _)
-                if let Some((crate::kernel::MachineIntegerType::Int32, n)) =
-                    literal_word.written_literal_bits()
-                    && !subtract =>
-            {
-                (b, constant_u32(n))
-            }
+        let bits = |operand: V<'_>| {
+            operand
+                .direct_literal()
+                .map(|literal| literal.written_bits())
+        };
+        let (term_base, addend) = match (bits(a), bits(b)) {
+            (_, Some((MachineIntegerType::Int32, n))) => (a, constant_u32(n)),
+            (Some((MachineIntegerType::Int32, n)), _) if !subtract => (b, constant_u32(n)),
             _ => return false,
         };
         if nonnegative_int32_value(addend).is_none_or(|n| n < i64::from(strict))

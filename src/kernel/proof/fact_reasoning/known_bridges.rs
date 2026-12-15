@@ -229,8 +229,8 @@ fn identity(
     {
         for [zero, operand] in [operands, [operands[1], operands[0]]] {
             if zero
-                .literal()
-                .and_then(|n| ty.constant_from_term(&n))
+                .direct_literal()
+                .and_then(|n| n.constant_at(ty))
                 .is_some_and(|n| n.to_integer().is_zero())
             {
                 if op == MachineBinaryOp::BitwiseAnd
@@ -340,8 +340,8 @@ fn mask_bound(
     let ty = observed.ty();
     for (operand, mask) in [(left, right), (right, left)] {
         let Some(mask) = mask
-            .literal()
-            .and_then(|n| ty.constant_from_term(&n))
+            .direct_literal()
+            .and_then(|n| n.constant_at(ty))
             .map(|n| n.to_integer())
         else {
             continue;

@@ -9992,11 +9992,10 @@ fn describe_condition_with_context(
         let [left, right] = operands;
         let symbol = relation.program_symbol();
         if format == MachineIntegerType::UInt32 && relation != CompareRelation::Equal {
-            let operand =
-                |term: MachineOperandView<'_>| match term.literal().and_then(|v| v.as_const()) {
-                    Some(value) => value.to_string(),
-                    None => describe_machine_operand(term, parameter_binding),
-                };
+            let operand = |term: MachineOperandView<'_>| match term.direct_word32() {
+                Some(value) => value.to_string(),
+                None => describe_machine_operand(term, parameter_binding),
+            };
             return format!("{} {symbol} {} (unsigned)", operand(left), operand(right));
         }
         // These are the word comparisons whose operands are spelled through C parameters.

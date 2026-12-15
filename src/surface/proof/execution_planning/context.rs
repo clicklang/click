@@ -931,7 +931,7 @@ fn source_range_capability_is_supported(proposition: &Proposition) -> Option<boo
                 field.producer_view().overflow(),
                 Some((MachineIntegerType::Int32, OverflowOperation::Add, [left, right]))
                     if left.variable() == Some(&**var)
-                        && right.literal() == Some(OldMachineTerm::constant(1))
+                        && right.direct_literal().is_some_and(|literal| literal.written_bits() == (MachineIntegerType::Int32, 1))
             )
         };
         let range = if guard(left) {

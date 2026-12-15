@@ -2840,10 +2840,7 @@ impl Renderer<'_> {
         self.push(")");
     }
     fn comparison_bitvector(&mut self, value: MachineOperandView<'_>, signed: bool) {
-        if signed
-            && let Some(literal) = value.literal()
-            && let Some(bits) = literal.constant32()
-        {
+        if signed && let Some(bits) = value.direct_word32() {
             self.fmt(format_args!("{}", bits as i32));
         } else {
             self.bitvector_operand(value);

@@ -5433,8 +5433,8 @@ fn comparison_observation_format(
                 || term.integer_conversion_destination() == Some(observed)
                 || term.variable().is_some()
                 || term
-                    .literal()
-                    .is_some_and(|word| observed.constant_from_term(&word).is_some())
+                    .direct_literal()
+                    .is_some_and(|word| word.constant_at(observed).is_some())
         }))
     .then_some((observed, operator))
 }
@@ -7779,18 +7779,13 @@ fn raise_kernel_term_dispatch(
             // their payloads even beside a variable: signed casts change literals.
             use crate::kernel::MachineOperandView as V;
             let wide_equality = *relation == CompareRelation::Equal && format.format().bits() == 64;
-            let unsigned_literal = wide_equality
-                && arguments.iter().any(|term| {
-                    V::Shared(term)
-                        .literal()
-                        .is_some_and(|value| value.uint64_as_const().is_some())
-                });
+            let unsigned_literal = wide_equality && arguments.iter().any(unsigned_literal_term);
             let unsigned_cast = |operand: V<'_>| {
                 operand.cast().is_some_and(|(spelling, _, _, child)| {
                     matches!(
                         spelling,
                         MachineCastSpelling::UInt64FromInt32 | MachineCastSpelling::UInt64From32
-                    ) && (child.variable().is_some() || child.literal().is_some())
+                    ) && (child.variable().is_some() || child.direct_literal().is_some())
                         || (spelling == MachineCastSpelling::UInt64FromInt64
                             && child.variable().is_some())
                 })
@@ -11048,8 +11043,8 @@ fn place_names_read_at(value_type: ProgramType, declared: ProgramType) -> bool {
 /// Whether a shared term is a `uint64` literal.
 fn unsigned_literal_term(term: &crate::kernel::KernelTerm) -> bool {
     crate::kernel::MachineOperandView::Shared(term)
-        .literal()
-        .is_some_and(|value| value.uint64_as_const().is_some())
+        .direct_literal()
+        .is_some_and(|value| value.written_bits().0 == MachineIntegerType::UInt64)
 }
 
 /// The type a field or load spelling reads at, from its lowered load.

@@ -3025,10 +3025,12 @@ fn guarded_implication_operand_atom(
             .and_then(bitvector_equality_atom_key)
             .or_else(|| operand.variable().map(bitvector_variable_atom_key))
             .or_else(|| {
-                operand
-                    .literal()
-                    .as_ref()
-                    .and_then(bitvector_equality_atom_key)
+                let (format, bits) = operand.direct_literal()?.written_bits();
+                matches!(
+                    format,
+                    MachineIntegerType::Int32 | MachineIntegerType::UInt32
+                )
+                .then(|| BitvectorEqualityAtomKey::Constant(constant_u32(bits)))
             }),
     }
 }

@@ -335,7 +335,7 @@ pub(in crate::surface) fn asserted_condition<'s>(
         }
         _ => return None,
     };
-    if one.literal() != Some(OldMachineTerm::constant(1)) {
+    if one.direct_literal()?.written_bits() != (crate::kernel::MachineIntegerType::Int32, 1) {
         return None;
     }
     let mut pending = vec![statement];

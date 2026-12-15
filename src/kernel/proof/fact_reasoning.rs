@@ -951,7 +951,10 @@ fn constant_comparison_subject(
             .operands
             .each_ref()
             .map(|operand| operand.operand_view());
-        match (left.literal().is_some(), right.literal().is_some()) {
+        match (
+            left.direct_literal().is_some(),
+            right.direct_literal().is_some(),
+        ) {
             (false, true) => return Some(retained_subject(left)),
             (true, false) => return Some(retained_subject(right)),
             _ => {}
@@ -1808,7 +1811,7 @@ fn retained_comparison_equivalent(
                 if root.ty()
                     == &crate::kernel::KernelType::Program(machine_format.program_type())
                     && root.is_shared_machine_operand()
-                    && (a.variable().is_some() || a.literal().is_some()) =>
+                    && (a.variable().is_some() || a.direct_literal().is_some()) =>
             {
                 a
             }
@@ -1830,8 +1833,8 @@ fn retained_comparison_equivalent(
             (Some(_), None) | (None, Some(_)) => return false,
             _ => {}
         }
-        match (a.literal(), b.literal()) {
-            (Some(a), Some(b)) if a == b => return true,
+        match (a.direct_literal(), b.direct_literal()) {
+            (Some(a), Some(b)) if a.written_bits() == b.written_bits() => return true,
             (Some(_), None) | (None, Some(_)) => return false,
             _ => {}
         }

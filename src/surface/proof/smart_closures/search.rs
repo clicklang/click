@@ -12384,7 +12384,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let view = comparison_field_view(condition.producer_view(), *truth)?;
         let rewrite = match view
             .operands
-            .map(|operand| operand.operand_view().literal().is_some())
+            .map(|operand| operand.operand_view().direct_literal().is_some())
         {
             [false, true] => equality.clone(),
             [true, false] => comparison(right, left),

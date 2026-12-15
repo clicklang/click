@@ -366,9 +366,10 @@ fn guard_upper_bound(proposition: &Proposition) -> Option<(MachineIntegerType, M
         _ => return None,
     };
     let [value, endpoint] = &view.operands;
-    let endpoint = view
-        .format
-        .constant_from_term(&endpoint.operand_view().literal()?)?;
+    let endpoint = endpoint
+        .operand_view()
+        .direct_literal()?
+        .constant_at(view.format)?;
     let upper = u64::try_from(endpoint.to_i128()?)
         .ok()?
         .checked_sub(strict)?;

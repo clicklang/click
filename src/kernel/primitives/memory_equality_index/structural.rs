@@ -91,15 +91,9 @@ fn plain_origin(mut offset: &AddressOffset) -> bool {
             OffsetView::Int32Scaled { index, .. } | OffsetView::Int64Scaled { index, .. } => {
                 let value = index.operand_view();
                 return value.variable().is_some()
-                    || value.literal().is_some_and(|literal| {
-                        matches!(
-                            literal.written_literal_bits(),
-                            Some((
-                                crate::kernel::MachineIntegerType::Int32
-                                    | crate::kernel::MachineIntegerType::UInt32,
-                                _
-                            )) | Some((crate::kernel::MachineIntegerType::Int64, _))
-                        )
+                    || value.direct_literal().is_some_and(|literal| {
+                        use crate::kernel::MachineIntegerType as T;
+                        matches!(literal.written_bits().0, T::Int32 | T::UInt32 | T::Int64)
                     });
             }
             OffsetView::Add(left, right) => {
