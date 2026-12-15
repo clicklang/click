@@ -413,19 +413,20 @@ fn formation_selects_the_containing_symbolic_piece_beside_prefix_and_suffix_view
 fn null_pointer_zero_offsets_use_scalar_evidence_and_preserve_refusals() {
     for (wide, unsigned) in [(false, false), (true, false), (true, true)] {
         let _session = crate::kernel::VerificationSession::enter();
-        let offset = OldMachineTerm::var(Variable(933_000));
-        let alias = OldMachineTerm::var(Variable(933_001));
-        let constant = |n| match (wide, unsigned) {
-            (true, true) => OldMachineTerm::uint64_constant(n),
-            (true, false) => OldMachineTerm::int64_constant(n as i64),
-            (false, _) => OldMachineTerm::constant(n as u32),
+        let format = match (wide, unsigned) {
+            (true, true) => MachineIntegerType::UInt64,
+            (true, false) => MachineIntegerType::Int64,
+            (false, _) => MachineIntegerType::Int32,
         };
+        let offset = crate::kernel::test_terms::machine_variable(format, Variable(933_000));
+        let alias = crate::kernel::test_terms::machine_variable(format, Variable(933_001));
+        let constant = |bits| crate::kernel::test_terms::machine_literal(format, bits);
         let equal = |a, b| {
             Proposition::condition_is(
                 if wide {
-                    StoredConditionTerm::int64_equal(a, b)
+                    crate::kernel::test_terms::root_condition::int64_equal(a, b)
                 } else {
-                    StoredConditionTerm::int32_equal(a, b)
+                    crate::kernel::test_terms::root_condition::int32_equal(a, b)
                 },
                 true,
             )
@@ -451,7 +452,7 @@ fn null_pointer_zero_offsets_use_scalar_evidence_and_preserve_refusals() {
             let result = pointer_offset_by_elements_paths(
                 &ExecutionState::new(),
                 Pointer::new(Address::null(), ProgramType::Int32Pointer),
-                (&offset).into(),
+                &offset,
                 4,
                 unsigned,
                 wide,
@@ -498,12 +499,7 @@ fn a_registered_zero_index_permits_null_pointer_formation() {
     let result = pointer_offset_by_elements_paths(
         &ExecutionState::new(),
         Pointer::new(Address::null(), ProgramType::Int32Pointer),
-        (&OldMachineTerm::read_named(
-            ProgramPoint::at(&memory),
-            Box::new(address),
-            LoadKind::Int32,
-        ))
-            .into(),
+        &crate::kernel::test_terms::int32_read(ProgramPoint::at(&memory), address),
         4,
         false,
         false,
