@@ -568,15 +568,15 @@ impl<const SIGNED: bool> std::fmt::Debug for RetainedWord64<SIGNED> {
 }
 
 #[test]
-fn typed_uint64_literal_matches_written_word_without_opening_output() {
+fn uint64_literal_preserves_its_typed_leaf_bucket_without_opening_output() {
     use std::hash::{DefaultHasher, Hash, Hasher};
 
     let _session = crate::kernel::VerificationSession::enter();
     let exports = KernelTermExport::machine_export_count();
     for bits in [0, 1, 1 << 63, u64::MAX] {
         let retained = RetainedUInt64::literal(bits);
-        let written = RetainedUInt64::from_exact_word(OldMachineTerm::uint64_constant(bits))
-            .expect("legacy UInt64 literal");
+        let root = crate::kernel::test_terms::uint64_literal(bits);
+        let written = RetainedUInt64::from_exact_root(&root).expect("uint64 literal producer");
         let hash = |value: &RetainedUInt64| {
             let mut state = DefaultHasher::new();
             value.hash(&mut state);
@@ -587,19 +587,11 @@ fn typed_uint64_literal_matches_written_word_without_opening_output() {
         assert_eq!(hash(&retained), hash(&written));
         let local =
             crate::kernel::StoredExecutionValue::from(ProgramValue::UInt64(retained.clone()));
-        assert_eq!(
-            local.held_word_fingerprint(),
-            Some(crate::kernel::held_term_fingerprint(
-                &OldMachineTerm::uint64_constant(bits)
-            ))
-        );
-        assert_eq!(
-            local.written_machine_leaf(),
-            Some(WrittenMachineLeaf::Literal(
-                MachineIntegerType::UInt64,
-                u128::from(bits)
-            ))
-        );
+        let expected = WrittenMachineLeaf::Literal(MachineIntegerType::UInt64, u128::from(bits));
+        let mut state = DefaultHasher::new();
+        expected.hash(&mut state);
+        assert_eq!(local.held_word_fingerprint(), Some(state.finish()));
+        assert_eq!(local.written_machine_leaf(), Some(expected));
         assert_eq!(retained.operand_root(), written.operand_root());
         assert!(!retained.operand_root().has_cached_native_argument());
     }
