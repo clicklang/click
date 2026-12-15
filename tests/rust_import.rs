@@ -4777,12 +4777,11 @@ fn charon_str_starts_with() {
     let error = chars.refresh().unwrap_err();
     assert!(error.contains("requires a shared &str pattern"), "{error}");
 
-    let p = Project::new(
+    check_str_pattern(
         r#"pub fn check(s: &str, p: &str) -> bool { s.starts_with(p) }
          pub fn empty(s: &str) -> bool { let p = ""; s.starts_with(p) }
          pub fn unicode() -> bool { let s = "éxyz"; let p = "é"; s.starts_with(p) }"#,
-    );
-    let sidecar = r#"import click::bytes;
+        r#"import click::bytes;
 verifying "borrow.rs";
 
 fn check(s: &str, p: &str) -> bool {
@@ -4812,7 +4811,55 @@ fn unicode() -> bool {
         reveal(bytes::equal(s.as_ptr(), 0u64, p.as_ptr(), 0u64, 2u64));
         close();
     }
-}"#;
+}"#,
+    );
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: capture suffix patterns and reject the inverted comparison"]
+fn charon_str_ends_with() {
+    check_str_pattern(
+        r#"pub fn check(s: &str, p: &str) -> bool { s.ends_with(p) }
+         pub fn empty(s: &str) -> bool { let p = ""; s.ends_with(p) }
+         pub fn unicode() -> bool { let s = "xyzé"; let p = "é"; s.ends_with(p) }"#,
+        r#"import click::bytes;
+verifying "borrow.rs";
+
+fn check(s: &str, p: &str) -> bool {
+    ensures result implies click::rust::str::ends_with(s, p);
+    ensures not result implies not click::rust::str::ends_with(s, p);
+    ensures result implies p.len() <= s.len();
+}
+
+fn empty(s: &str) -> bool {
+    ensures result;
+} by {
+    step_until(statement(1).call(str::ends_with, 0).entry);
+    step();
+    have bytes::ends_with(s.as_ptr(), s.len(), p.as_ptr(), 0u64) by {
+        reveal(bytes::ends_with(s.as_ptr(), s.len(), p.as_ptr(), 0u64));
+        reveal(bytes::equal(s.as_ptr(), s.len() - 0u64, p.as_ptr(), 0u64, 0u64));
+        close();
+    }
+}
+fn unicode() -> bool {
+    ensures result;
+} by {
+    step_until(statement(2).call(str::ends_with, 0).entry);
+    step();
+    have bytes::ends_with(s.as_ptr(), 5u64, p.as_ptr(), 2u64) by {
+        reveal(bytes::ends_with(s.as_ptr(), 5u64, p.as_ptr(), 2u64));
+        reveal(bytes::equal(s.as_ptr(), 5u64 - 2u64, p.as_ptr(), 0u64, 2u64));
+        close();
+    }
+}"#,
+    );
+}
+
+#[cfg(not(feature = "fast-gate"))]
+fn check_str_pattern(source: &str, sidecar: &str) {
+    let p = Project::new(source);
     fs::write(p.root.join("borrow.click"), sidecar).unwrap();
     p.refresh().unwrap();
     let prepared = p.prepared().unwrap();

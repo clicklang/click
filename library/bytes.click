@@ -130,3 +130,7 @@ predicate ascii_trim(data: uint8[], len: uint64, lo: uint64, hi: uint64) {
 predicate starts_with(data: uint8[], len: uint64, pattern: uint8[], n: uint64) {
     n <= len and bytes::equal(data, 0u64, pattern, 0u64, n)
 }
+
+predicate ends_with(data: uint8[], len: uint64, pattern: uint8[], n: uint64) {
+    n <= len and bytes::equal(data, len - n, pattern, 0u64, n)
+}

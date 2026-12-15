@@ -2412,6 +2412,10 @@ id = "library.predicate.bytes::starts_with"
 path = "reference/library/index.md#bytesstarts_with"
 
 [[item]]
+id = "library.predicate.bytes::ends_with"
+path = "reference/library/index.md#bytesends_with"
+
+[[item]]
 id = "library.predicate.bytes::ascii_trim"
 path = "reference/library/index.md#bytesascii_trim"
 
@@ -3061,6 +3065,10 @@ path = "reference/library/index.md#rust-string-slice-methods"
 
 [[item]]
 id = "library.rust.str::starts_with"
+path = "reference/library/index.md#rust-string-slice-methods"
+
+[[item]]
+id = "library.rust.str::ends_with"
 path = "reference/library/index.md#rust-string-slice-methods"
 
 [[item]]
@@ -5015,6 +5023,10 @@ path = "reference/library/index.md#strequal"
 [[item]]
 id = "library.predicate.str::starts_with"
 path = "reference/library/index.md#strstarts_with"
+
+[[item]]
+id = "library.predicate.str::ends_with"
+path = "reference/library/index.md#strends_with"
 
 [[item]]
 id = "library.predicate.str::trimmed_ascii"
