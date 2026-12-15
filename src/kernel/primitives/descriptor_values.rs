@@ -2954,14 +2954,20 @@ impl StoredConditionTerm {
         )
     }
 
-    pub(super) fn written_word_comparison(
+    /// Written pairs carry the original read spelling. Equality also retains
+    /// the selected read for later load lookup. Mixed pairs keep their roots.
+    pub(super) fn word64_comparison(
         format: MachineIntegerType,
         relation: CompareRelation,
-        left: &OldMachineTerm,
-        right: &OldMachineTerm,
+        operands: [MachineOperandView<'_>; 2],
     ) -> Self {
-        // Rebuild indexed read equalities as lowering does. Declaration-bearing
-        // blocks keep their producer's payload even when their read keys match.
+        let [
+            MachineOperandView::Old(left),
+            MachineOperandView::Old(right),
+        ] = operands
+        else {
+            return Self::written_machine_comparison(format, relation, operands);
+        };
         let operands = [left, right].map(|word| match word {
             OldMachineTerm::MemoryLoad(_, cell, _)
                 if relation == CompareRelation::Equal && cell.base.block_payload().is_none() =>

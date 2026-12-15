@@ -111,6 +111,33 @@ fn preservation_work_is_linear_in_explicit_steps() {
     assert!(costs.windows(2).all(|p| p[1].1 == p[0].1 * 4), "{costs:?}");
 }
 
+fn observed_word_goal(
+    after: &ProgramPoint,
+    before: &ProgramPoint,
+    address: &Address,
+    value_type: ProgramType,
+) -> Proposition {
+    let words = [after, before].map(|point| {
+        let value = tests::observe_point(point, address, value_type);
+        let (format, root) = value.written_integer_root().unwrap();
+        if value_type == ProgramType::UInt8 {
+            assert_eq!(format, MachineIntegerType::UInt8);
+            crate::kernel::test_terms::machine_cast(format, MachineIntegerType::Int32, root.clone())
+        } else {
+            assert_eq!(format, MachineIntegerType::Int32);
+            root.clone()
+        }
+    });
+    Proposition::condition_is(
+        StoredConditionTerm::from_written_machine_comparison(
+            MachineIntegerType::Int32,
+            crate::kernel::CompareRelation::Equal,
+            words.each_ref().map(MachineOperandView::Shared),
+        ),
+        true,
+    )
+}
+
 #[test]
 fn preservation_scalar_names_do_not_walk_prior_memory_history() {
     for value_type in [ProgramType::Int32, ProgramType::UInt8] {
@@ -136,29 +163,7 @@ fn preservation_scalar_names_do_not_walk_prior_memory_history() {
             ));
             // A byte read is compared through its `int32` widening, as C
             // promotes it.
-            let read = |point: &ProgramPoint| {
-                let bits = integer_bits(tests::observe_point(point, &address, value_type)).unwrap();
-                Box::new(if value_type == ProgramType::UInt8 {
-                    OldMachineTerm::machine_integer_cast(
-                        MachineIntegerType::UInt8,
-                        MachineIntegerType::Int32,
-                        bits,
-                    )
-                } else {
-                    bits
-                })
-            };
-            let goal = Proposition::condition_is(
-                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-                    MachineIntegerType::Int32,
-                    CompareRelation::Equal,
-                    [
-                        crate::kernel::MachineOperandView::Old(read(&after).as_ref()),
-                        crate::kernel::MachineOperandView::Old(read(&before).as_ref()),
-                    ],
-                ),
-                true,
-            );
+            let goal = observed_word_goal(&after, &before, &address, value_type);
             preservation.result = goal.clone();
             let (result, cost) =
                 crate::instrumentation::measure_deterministic_work(|| preservation.apply(|_| true));
@@ -166,15 +171,7 @@ fn preservation_scalar_names_do_not_walk_prior_memory_history() {
             if value_type == ProgramType::UInt8 {
                 // A one-byte separation must not preserve a four-byte read,
                 // even when both read types are present at the same address.
-                let wider = Proposition::condition_is(
-                    StoredConditionTerm::int32_equal(
-                        integer_bits(tests::observe_point(&after, &address, ProgramType::Int32))
-                            .unwrap(),
-                        integer_bits(tests::observe_point(&before, &address, ProgramType::Int32))
-                            .unwrap(),
-                    ),
-                    true,
-                );
+                let wider = observed_word_goal(&after, &before, &address, ProgramType::Int32);
                 preservation.result = wider;
                 assert!(
                     preservation
@@ -222,13 +219,7 @@ fn interior_preservation_work_ignores_range_size_and_memory_history() {
             let base = Address::symbolic(Variable(8_310_000));
             let address = base.offset_by_bytes(4 * (size as u32 - u32::from(inside)));
             let (before, after) = preservation.points();
-            let read = |point: &ProgramPoint| {
-                integer_bits(tests::observe_point(point, &address, ProgramType::Int32)).unwrap()
-            };
-            let goal = Proposition::condition_is(
-                StoredConditionTerm::int32_equal(read(after), read(before)),
-                true,
-            );
+            let goal = observed_word_goal(after, before, &address, ProgramType::Int32);
             let Proposition::ResourceSeparate { right, .. } = &mut preservation.separation else {
                 unreachable!()
             };

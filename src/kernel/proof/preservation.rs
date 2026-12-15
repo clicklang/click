@@ -3,7 +3,7 @@
 use super::fact_reasoning::mirrored_equality_leaf;
 use crate::kernel::eval::typed_reads::{self, ReadType, SharedAddressMiss};
 use crate::kernel::prelude::*;
-use crate::kernel::{IntegerComparisonOperator, KernelTerm, KernelTermImport, StoredConditionTerm};
+use crate::kernel::{IntegerComparisonOperator, KernelTerm, StoredConditionTerm};
 
 pub(crate) fn observation_resource(
     fp: &Resource,
@@ -425,54 +425,25 @@ fn preserve_field(
             crate::kernel::ResourceFieldValue::Program(ProgramValue::Pointer(b)),
         ) => StoredConditionTerm::logical_pointer_equal(a, b),
         (
-            crate::kernel::ResourceFieldValue::Program(ProgramValue::Int32(a)),
-            crate::kernel::ResourceFieldValue::Program(ProgramValue::Int32(b)),
-        ) => integer_equality(
-            MachineIntegerType::Int32,
-            a.export_written_word()?,
-            b.export_written_word()?,
-        )?,
-        // The byte equality uses the written unsigned carrier.
-        (
-            crate::kernel::ResourceFieldValue::Program(ProgramValue::UInt8(a)),
-            crate::kernel::ResourceFieldValue::Program(ProgramValue::UInt8(b)),
-        ) => integer_equality(
-            MachineIntegerType::UInt8,
-            a.export_written_word()?,
-            b.export_written_word()?,
-        )?,
-        (
-            crate::kernel::ResourceFieldValue::Program(ProgramValue::UInt32(a)),
-            crate::kernel::ResourceFieldValue::Program(ProgramValue::UInt32(b)),
-        ) => integer_equality(
-            MachineIntegerType::UInt32,
-            a.export_written_word()?,
-            b.export_written_word()?,
-        )?,
-        (
-            crate::kernel::ResourceFieldValue::Program(ProgramValue::Int64(a)),
-            crate::kernel::ResourceFieldValue::Program(ProgramValue::Int64(b)),
-        ) => integer_equality(
-            MachineIntegerType::Int64,
-            crate::kernel::MachineOperandView::Shared(a.operand_root())
-                .written_predicate_operand()
-                .into_owned(),
-            crate::kernel::MachineOperandView::Shared(b.operand_root())
-                .written_predicate_operand()
-                .into_owned(),
-        )?,
-        (
-            crate::kernel::ResourceFieldValue::Program(ProgramValue::UInt64(a)),
-            crate::kernel::ResourceFieldValue::Program(ProgramValue::UInt64(b)),
-        ) => integer_equality(
-            MachineIntegerType::UInt64,
-            crate::kernel::MachineOperandView::Shared(a.operand_root())
-                .written_predicate_operand()
-                .into_owned(),
-            crate::kernel::MachineOperandView::Shared(b.operand_root())
-                .written_predicate_operand()
-                .into_owned(),
-        )?,
+            crate::kernel::ResourceFieldValue::Program(a),
+            crate::kernel::ResourceFieldValue::Program(b),
+        ) => {
+            let (format, left) = a.written_integer_root()?;
+            let (other, right) = b.written_integer_root()?;
+            if format != other
+                || !matches!(
+                    format,
+                    MachineIntegerType::Int32
+                        | MachineIntegerType::UInt8
+                        | MachineIntegerType::UInt32
+                        | MachineIntegerType::Int64
+                        | MachineIntegerType::UInt64
+                )
+            {
+                return None;
+            }
+            integer_equality(format, [left, right])?
+        }
         _ => return None,
     };
     Some(Proposition::condition_is(condition, true))
@@ -515,41 +486,26 @@ fn observation_equality(
 ) -> Option<Proposition> {
     let after = typed_reads::get_at(&footprint.after_point, &address, kind)?;
     let before = typed_reads::get_at(&footprint.before_point, &address, kind)?;
-    if let ReadType::Integer(format @ (MachineIntegerType::Int64 | MachineIntegerType::UInt64)) =
-        kind
-        && comparison == kind
-        && (after.value().shared().is_some() || before.value().shared().is_some())
-        && let (Some((after_format, after_word)), Some((before_format, before_word))) =
-            (after.value().machine(), before.value().machine())
-        && after_format.format().bits() == 64
-        && before_format.format().bits() == 64
-    {
-        let condition = crate::kernel::machine_integer::comparison::stored_logical_comparison(
-            format,
-            CompareRelation::Equal,
-            [after_word, before_word].map(crate::kernel::MachineOperandView::Shared),
-            false,
-        );
+    if let ReadType::Integer(format) = kind {
+        // The registry selects the format at both endpoints. Its 64-bit key
+        // intentionally admits either signedness of the same machine word.
+        let operands = [after.value().machine()?.1, before.value().machine()?.1];
+        let condition = if comparison == ReadType::Integer(MachineIntegerType::Int32)
+            && format != MachineIntegerType::Int32
+        {
+            stored_word_equality(
+                MachineIntegerType::Int32,
+                operands.map(|word| {
+                    word.with_machine_observation_type(format)
+                        .promote_narrow_to_int32(format)
+                }),
+            )
+        } else {
+            integer_equality(format, operands)?
+        };
         return Some(Proposition::condition_is(condition, true));
     }
     let [after, before] = [after.old_form(), before.old_form()];
-    // A promoted comparison compares the narrow reads' widenings.
-    if let (ReadType::Integer(narrow), ReadType::Integer(MachineIntegerType::Int32)) =
-        (kind, comparison)
-        && narrow != MachineIntegerType::Int32
-    {
-        let comparison = MachineIntegerType::Int32;
-        let mut import = KernelTermImport::for_exact_field_inputs();
-        let operands = [integer_bits(after.clone())?, integer_bits(before.clone())?].map(|word| {
-            import
-                .machine(narrow, &word)
-                .promote_narrow_to_int32(narrow)
-        });
-        return Some(Proposition::condition_is(
-            stored_word_equality(comparison, operands),
-            true,
-        ));
-    }
     let condition = match (kind, after, before) {
         (ReadType::Boolean, ProgramValue::Bool(a), ProgramValue::Bool(b)) => {
             let root = KernelTerm::boolean_equal([a.truth(), b.truth()]);
@@ -566,34 +522,9 @@ fn observation_equality(
         {
             StoredConditionTerm::algebraic_equal(a, b)
         }
-        (ReadType::Integer(format), a, b) => {
-            integer_equality(format, integer_bits(a.clone())?, integer_bits(b.clone())?)?
-        }
         _ => return None,
     };
     Some(Proposition::condition_is(condition, true))
-}
-
-fn integer_bits(value: ProgramValue) -> Option<OldMachineTerm> {
-    match value {
-        ProgramValue::Int32(word) => word.export_written_word(),
-        ProgramValue::UInt32(word) => word.export_written_word(),
-        value @ (ProgramValue::Int8(_)
-        | ProgramValue::UInt8(_)
-        | ProgramValue::Int16(_)
-        | ProgramValue::UInt16(_)
-        | ProgramValue::Int64(_)
-        | ProgramValue::UInt64(_)
-        | ProgramValue::Int128(_)
-        | ProgramValue::UInt128(_)) => Some(
-            value
-                .written_integer_operand()?
-                .1
-                .written_predicate_operand()
-                .into_owned(),
-        ),
-        _ => None,
-    }
 }
 
 fn stored_word_equality(
@@ -606,8 +537,7 @@ fn stored_word_equality(
 
 fn integer_equality(
     format: MachineIntegerType,
-    left: OldMachineTerm,
-    right: OldMachineTerm,
+    operands: [&KernelTerm; 2],
 ) -> Option<StoredConditionTerm> {
     Some(match format {
         MachineIntegerType::Int8
@@ -615,28 +545,24 @@ fn integer_equality(
         | MachineIntegerType::Int16
         | MachineIntegerType::UInt16
         | MachineIntegerType::Int32
-        | MachineIntegerType::UInt32 => {
-            let mut import = KernelTermImport::for_exact_field_inputs();
-            stored_word_equality(
+        | MachineIntegerType::UInt32 => stored_word_equality(
+            format,
+            operands.map(|word| word.with_machine_observation_type(format)),
+        ),
+        MachineIntegerType::Int64 | MachineIntegerType::UInt64 => {
+            crate::kernel::machine_integer::comparison::stored_logical_comparison(
                 format,
-                [
-                    import.machine(format, &left),
-                    import.machine(format, &right),
-                ],
+                crate::kernel::CompareRelation::Equal,
+                operands.map(MachineOperandView::Shared),
+                false,
             )
         }
-        MachineIntegerType::Int64 | MachineIntegerType::UInt64 => {
-            // The produced equality must have the same shape as its logical
-            // goal, including reflexive variables and closed literal operands.
-            StoredConditionTerm::logical_word64_equality(format, left, right, false)
-        }
         MachineIntegerType::Int128 | MachineIntegerType::UInt128 => {
+            let [left, right] = operands.map(MachineOperandView::Shared);
             StoredConditionTerm::integer_comparison(
                 IntegerComparisonOperator::Equal,
-                IntegerTerm::from_machine(format, crate::kernel::MachineOperandView::Old(&left))?
-                    .into(),
-                IntegerTerm::from_machine(format, crate::kernel::MachineOperandView::Old(&right))?
-                    .into(),
+                IntegerTerm::from_machine(format, left)?.into(),
+                IntegerTerm::from_machine(format, right)?.into(),
             )
         }
     })
@@ -648,11 +574,11 @@ mod tests {
 
     #[test]
     fn preserved_wide_integer_equalities_keep_the_observation_format() {
-        use crate::kernel::{IntegerComparisonOperator, KernelTermNode, MachineIntegerConstant};
+        use crate::kernel::{IntegerComparisonOperator, KernelTermNode};
         let _session = crate::kernel::VerificationSession::enter();
         for format in [MachineIntegerType::Int128, MachineIntegerType::UInt128] {
-            let word = OldMachineTerm::var(Variable(983424));
-            let symbolic = integer_equality(format, word.clone(), word.clone()).unwrap();
+            let word = crate::kernel::test_terms::machine_variable(format, Variable(983424));
+            let symbolic = integer_equality(format, [&word, &word]).unwrap();
             let root = symbolic.root().unwrap();
             assert!(!root.has_cached_native_argument());
             let KernelTermNode::IntegerCompare {
@@ -666,17 +592,19 @@ mod tests {
             assert!(
                 matches!(arguments[0].node(), KernelTermNode::MachineObservation { format: ty, .. } if *ty == format)
             );
-            let literal = |bits| {
-                OldMachineTerm::machine_constant(
-                    MachineIntegerConstant::from_bits(format.format(), bits).unwrap(),
-                )
-            };
+            let literal = |bits| crate::kernel::test_terms::machine_literal(format, bits);
             for (right, expected) in [(1u128 << 127, true), (0, false)] {
                 let folded =
-                    integer_equality(format, literal(1u128 << 127), literal(right)).unwrap();
+                    integer_equality(format, [&literal(1u128 << 127), &literal(right)]).unwrap();
                 assert_eq!(folded.operand_view().constant(), Some(expected));
             }
-            assert!(integer_equality(format, word, OldMachineTerm::constant(0)).is_none());
+            assert!(
+                integer_equality(
+                    format,
+                    [&word, &crate::kernel::test_terms::int32_literal(0)]
+                )
+                .is_none()
+            );
         }
     }
 
@@ -685,15 +613,24 @@ mod tests {
         use MachineIntegerType as T;
         let _session = crate::kernel::VerificationSession::enter();
         let widen = |source, variable| {
-            OldMachineTerm::machine_integer_cast(source, T::Int32, OldMachineTerm::var(variable))
+            crate::kernel::test_terms::machine_cast(
+                source,
+                T::Int32,
+                crate::kernel::test_terms::machine_variable(source, variable),
+            )
         };
         for (right_type, expected) in [
             (T::UInt8, Some(ReadType::Integer(T::UInt8))),
             (T::Int8, None),
         ] {
-            let written = StoredConditionTerm::int32_equal(
-                widen(T::UInt8, Variable(983411)),
-                widen(right_type, Variable(983412)),
+            let written = StoredConditionTerm::machine_compare(
+                T::Int32,
+                crate::kernel::CompareRelation::Equal,
+                [
+                    &widen(T::UInt8, Variable(983411)),
+                    &widen(right_type, Variable(983412)),
+                ]
+                .map(MachineOperandView::Shared),
             );
             let root = written.kernel_operand();
             let stored = StoredConditionTerm::from_root(root.clone()).unwrap();
@@ -1486,7 +1423,13 @@ mod tests {
                 panic!("expected a typed integer read");
             };
             typed_reads::record_at(&state.program_point(), &slot, &value);
-            integer_bits(value).unwrap()
+            let (actual, root) = value.written_integer_root().unwrap();
+            if load_kind == LoadKind::Bits64 {
+                assert_eq!(actual.format().bits(), 64);
+            } else {
+                assert_eq!(actual, format);
+            }
+            root.clone()
         };
         let before_read = read(&before);
         let after_read = read(&after);
@@ -1499,44 +1442,49 @@ mod tests {
             _ => format,
         };
         let comparison_type = ReadType::Integer(comparison);
-        let operand = |bits| OldMachineTerm::machine_integer_cast(format, comparison, bits);
+        let inputs = [&after_read, &before_read];
         let condition = match bytes {
             16 => crate::kernel::IntegerComparisonOperator::Equal.condition(
-                IntegerTerm::from_machine(
-                    format,
-                    crate::kernel::MachineOperandView::Old(&after_read.clone()),
+                IntegerTerm::from_machine(format, MachineOperandView::Shared(&after_read)).unwrap(),
+                IntegerTerm::from_machine(format, MachineOperandView::Shared(&before_read))
+                    .unwrap(),
+            ),
+            8 => {
+                let observed = inputs.map(|root| root.with_machine_observation_type(comparison));
+                StoredConditionTerm::from_written_machine_comparison(
+                    comparison,
+                    CompareRelation::Equal,
+                    observed.each_ref().map(MachineOperandView::Shared),
                 )
-                .unwrap(),
-                IntegerTerm::from_machine(
-                    format,
-                    crate::kernel::MachineOperandView::Old(&before_read.clone()),
+            }
+            _ => {
+                let observed = inputs.map(|root| {
+                    if format == comparison {
+                        root.clone()
+                    } else {
+                        crate::kernel::test_terms::machine_cast(format, comparison, root.clone())
+                    }
+                });
+                StoredConditionTerm::machine_compare(
+                    comparison,
+                    CompareRelation::Equal,
+                    observed.each_ref().map(MachineOperandView::Shared),
                 )
-                .unwrap(),
-            ),
-            8 => crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-                comparison,
-                CompareRelation::Equal,
-                [
-                    crate::kernel::MachineOperandView::Old(&after_read),
-                    crate::kernel::MachineOperandView::Old(&before_read),
-                ],
-            ),
-            _ => StoredConditionTerm::machine_compare(
-                comparison,
-                CompareRelation::Equal,
-                [
-                    crate::kernel::MachineOperandView::Old(&operand(after_read.clone())),
-                    crate::kernel::MachineOperandView::Old(&operand(before_read.clone())),
-                ],
-            ),
+            }
         };
         let expected = Proposition::condition_is(condition, true);
         let observed = observation_type(comparison_type, bytes, &expected).unwrap();
         let observed_format = if bytes == 8 { comparison } else { format };
         assert_eq!(observed, ReadType::Integer(observed_format));
         if bytes <= 8 {
+            let exports = crate::kernel::KernelTermExport::machine_export_count();
             let derived =
                 observation_equality(&footprint, slot.clone(), observed, comparison_type).unwrap();
+            assert_eq!(
+                crate::kernel::KernelTermExport::machine_export_count(),
+                exports,
+                "{format:?}"
+            );
             let Proposition::ConditionIs(stored, true) = &derived else {
                 panic!("expected stored word equality");
             };
@@ -1563,9 +1511,18 @@ mod tests {
                 _ => unreachable!("narrow test format"),
             };
             let mixed = Proposition::condition_is(
-                StoredConditionTerm::int32_equal(
-                    operand(after_read),
-                    OldMachineTerm::machine_integer_cast(other_format, comparison, before_read),
+                StoredConditionTerm::machine_compare(
+                    comparison,
+                    CompareRelation::Equal,
+                    [
+                        &crate::kernel::test_terms::machine_cast(format, comparison, after_read),
+                        &crate::kernel::test_terms::machine_cast(
+                            other_format,
+                            comparison,
+                            before_read.with_machine_observation_type(other_format),
+                        ),
+                    ]
+                    .map(MachineOperandView::Shared),
                 ),
                 true,
             );

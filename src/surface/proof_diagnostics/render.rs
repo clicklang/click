@@ -4303,11 +4303,14 @@ mod tests {
             (&first, &second, "first_local", "second_local"),
             (&second, &first, "second_local", "first_local"),
         ] {
-            let condition = written_comparison(
-                MachineIntegerType::UInt64,
-                CompareRelation::GreaterThan,
-                [left, right],
-            );
+            let condition =
+                crate::kernel::machine_integer::comparison::logical_condition_for_operand_views(
+                    MachineIntegerType::UInt64,
+                    CompareRelation::GreaterThan,
+                    [left, right].map(MachineOperandView::Shared),
+                );
+            assert!(!left.has_cached_machine_leaf());
+            assert!(!right.has_cached_machine_leaf());
             let _root = condition.root().unwrap().clone();
 
             let fact = Proposition::condition_is(condition.clone(), false);

@@ -311,6 +311,11 @@ pub(in crate::kernel) fn stored_logical_comparison(
     in_conditional: bool,
 ) -> crate::kernel::StoredConditionTerm {
     use crate::kernel::{CompareRelation, MachineOperandView};
+    if let Some(arguments) =
+        retained_comparison_operands(format, relation, operands, in_conditional)
+    {
+        return retained_compare(format, relation, arguments);
+    }
     if format.format().bits() == 64
         && relation == CompareRelation::Equal
         && let [
@@ -318,16 +323,15 @@ pub(in crate::kernel) fn stored_logical_comparison(
             MachineOperandView::Old(right),
         ] = operands
     {
-        return StoredConditionTerm::logical_word64_equality(
-            format,
-            left.clone(),
-            right.clone(),
-            in_conditional,
-        );
-    }
-    if let Some(arguments) =
-        retained_comparison_operands(format, relation, operands, in_conditional)
-    {
+        // A logical equality keeps identical operands as a proposition. The
+        // executable comparison is also allowed to fold reflexivity.
+        if left != right
+            && let Some(condition) = StoredConditionTerm::reduced_word64_equality(operands)
+        {
+            return condition;
+        }
+        let mut import = KernelTermImport::for_exact_field_inputs();
+        let arguments = [left, right].map(|word| import.machine(MachineIntegerType::Int64, word));
         return retained_compare(format, relation, arguments);
     }
     condition_for_operand_views_in(format, relation, operands, true)
@@ -395,7 +399,11 @@ pub(in crate::kernel) fn retained_comparison_operands(
         && left == right
     {
         // `address(p) == address(p)` names one address word twice.
-        return Some([left, right].map(|word| import_comparison_leaf(observation, word)));
+        // Address equality ignores the declaration spelling. Keep the
+        // producer from each side when constructing the comparison.
+        return Some(
+            operands.map(|operand| KernelTerm::retained_machine_operand(observation, operand)),
+        );
     }
     if operands
         .iter()
@@ -502,21 +510,15 @@ pub(crate) fn is_bounded_machine_comparison(condition: BooleanOperandView<'_>) -
 }
 
 /// An address word `address(p)` as its comparison atom.
-fn pointer_address_operand(
-    operand: crate::kernel::MachineOperandView<'_>,
-) -> Option<OldMachineTerm> {
-    use crate::kernel::MachineOperandView as V;
+fn pointer_address_operand(operand: MachineOperandView<'_>) -> Option<&crate::kernel::Address> {
     match operand {
-        V::Shared(root)
-            if matches!(
-                root.node(),
-                crate::kernel::KernelTermNode::IntegerAddress { .. }
-            ) =>
-        {
-            root.machine_conversion_leaf().cloned()
+        MachineOperandView::Shared(root) => {
+            let KernelTermNode::IntegerAddress { address, .. } = root.node() else {
+                return None;
+            };
+            Some(address.written().expect("address observation"))
         }
-        V::Old(term @ OldMachineTerm::IntegerAddress(..)) => Some(term.clone()),
-        _ => None,
+        MachineOperandView::Old(_) => operand.written_integer_address(),
     }
 }
 
