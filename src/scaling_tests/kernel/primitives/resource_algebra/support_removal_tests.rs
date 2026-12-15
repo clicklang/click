@@ -168,9 +168,7 @@ fn returned_symbolic_cell_rejoins_without_scanning_unrelated_ownership() {
 
 #[test]
 fn shared_pointer_load_footprints_keep_depth_refusal_without_tree_expansion() {
-    use crate::kernel::{
-        KernelTerm, KernelTermExport, MachineOperandView as V, SharedMachineIntegerTerm as S,
-    };
+    use crate::kernel::{KernelTerm, KernelTermExport, SharedMachineIntegerTerm as S};
     let mut costs = Vec::new();
     for depth in [8, 16, 32, 65] {
         let _session = crate::kernel::VerificationSession::enter();
@@ -178,13 +176,8 @@ fn shared_pointer_load_footprints_keep_depth_refusal_without_tree_expansion() {
         let memory = crate::kernel::intern_memory(
             SymbolicMemory::new().store(address.clone(), crate::kernel::int32(7)),
         );
-        let load = OldMachineTerm::read_named(
-            ProgramPoint::at(&memory),
-            Box::new(address.clone()),
-            crate::kernel::LoadKind::Int32,
-        );
         let mut root =
-            KernelTerm::retained_machine_operand(MachineIntegerType::Int32, V::Old(&load));
+            crate::kernel::test_terms::int32_read(ProgramPoint::at(&memory), address.clone());
         for _ in 0..depth {
             root = KernelTerm::machine_binary_shared(
                 MachineIntegerType::Int32,

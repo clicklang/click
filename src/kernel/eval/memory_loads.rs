@@ -7025,20 +7025,11 @@ pub(in crate::kernel) fn operand_mentions_a_memory_load(
         };
         return term_mentions_a_memory_load(term);
     };
-    if let Some(may_read) = retained_call_may_read(root) {
-        return may_read;
-    }
     if let Some(may_read) = written_machine_leaf_may_read(root) {
         return may_read;
     }
     if operand.read().is_some() {
         return true;
-    }
-    if matches!(root.node(), KernelTermNode::FloatConvert { .. }) {
-        return shared_float_mentions_a_memory_load(root);
-    }
-    if let Some(leaf) = root.machine_conversion_leaf() {
-        return term_mentions_a_memory_load(leaf);
     }
     let checkpoint = || !crate::instrumentation::deadline_exceeded_with_work(1);
     let Some(reads) = crate::kernel::shared_machine_read_leaves(root, checkpoint) else {
@@ -7050,52 +7041,71 @@ pub(in crate::kernel) fn operand_mentions_a_memory_load(
     let Some(leaves) = crate::kernel::shared_machine_conversion_leaves(root, checkpoint) else {
         return true;
     };
-    leaves.iter().any(|(_, leaf)| {
-        if let Some(may_read) = retained_call_may_read(leaf) {
-            return may_read;
+    leaves
+        .iter()
+        .any(|(_, leaf)| written_machine_leaf_may_read(leaf).expect("machine conversion leaf"))
+}
+
+/// Return a decision for an atomic producer. Arithmetic and conditionals
+/// use the memoized read and conversion summaries above.
+fn written_machine_leaf_may_read(root: &KernelTerm) -> Option<bool> {
+    use KernelTermNode as Node;
+    let slots = |root: &KernelTerm| {
+        if let Some(slot) = root.node().written_word_slot() {
+            return written_call_slot_may_read(slot);
         }
-        if let Some(may_read) = written_machine_leaf_may_read(leaf) {
-            return may_read;
+        let (_, slots) = root.node().written_word_slots().expect("written call");
+        slots.iter().any(written_call_slot_may_read)
+    };
+    Some(match root.node() {
+        Node::MemoryLoad { .. }
+        | Node::IntegerToMachine { .. }
+        | Node::ApplicationCount(_)
+        | Node::Fold(_)
+        | Node::Match(_) => true,
+        Node::MachineLiteral(_) | Node::Variable(_) | Node::ThreadHandle(_) => false,
+        Node::BoolCast { operand, .. } => shared_condition_mentions_a_memory_load(operand),
+        Node::IntegerAddress { address, .. } => address.written().map_or(true, |address| {
+            offset_mentions_a_memory_load(&address.offset)
+        }),
+        Node::FloatConvert { .. } => shared_float_mentions_a_memory_load(root),
+        Node::Call { .. } => {
+            matches!(root.ty(), KernelType::Program(ty) if MachineIntegerType::from_program_type(*ty).is_some())
         }
-        matches!(
-            leaf.node(),
-            KernelTermNode::Fold(_) | KernelTermNode::Match(_)
-        ) || if matches!(leaf.node(), KernelTermNode::FloatConvert { .. }) {
-            shared_float_mentions_a_memory_load(leaf)
-        } else {
-            term_mentions_a_memory_load(leaf.machine_conversion_leaf().expect("conversion leaf"))
+        Node::WrittenMachine(_) | Node::ImportedScalar(_) => slots(root),
+        Node::MachineObservationInput { observation, .. } => observation_may_read(observation),
+        Node::ObservedArgument(_) | Node::CallArgument(_) | Node::NativeDescriptor(_) => {
+            if let Some(producer) = root
+                .written_machine_slot()
+                .and_then(|slot| slot.written_operand_root())
+            {
+                return Some(operand_mentions_a_memory_load(MachineOperandView::Shared(
+                    producer,
+                )));
+            }
+            match root.written_argument()? {
+                crate::kernel::PureFunctionArgument::SharedMachine(value) => {
+                    observation_may_read(value)
+                }
+                crate::kernel::PureFunctionArgument::Value(value) => {
+                    operand_mentions_a_memory_load(value.written_integer_operand()?.1)
+                }
+                _ => return None,
+            }
         }
+        _ => return root.held_written_machine_read().map(|_| true),
     })
 }
 
-/// Read dependencies that are already available on a written machine leaf.
-/// Compound arithmetic still uses the bounded summaries or the caller's
-/// existing fallback.
-fn written_machine_leaf_may_read(root: &KernelTerm) -> Option<bool> {
-    match root.node() {
-        KernelTermNode::MemoryLoad { .. } | KernelTermNode::IntegerToMachine { .. } => Some(true),
-        KernelTermNode::MachineLiteral(_) | KernelTermNode::Variable(_) => Some(false),
-        KernelTermNode::BoolCast { operand, .. } => {
-            Some(shared_condition_mentions_a_memory_load(operand))
-        }
-        KernelTermNode::IntegerAddress { address, .. } => address
-            .borrow_written_address()
-            .map(|address| offset_mentions_a_memory_load(&address.offset)),
-        _ => root.held_written_machine_read().map(|_| true),
+fn observation_may_read(observation: &crate::kernel::SharedMachineIntegerTerm) -> bool {
+    if observation.captured_machine_application().is_some() {
+        return true;
     }
-}
-
-fn retained_call_may_read(root: &KernelTerm) -> Option<bool> {
-    if opaque_machine_call_may_read(root) {
-        return Some(true);
+    if let Some(slot) = observation.written_slot() {
+        return written_call_slot_may_read(slot);
     }
-    let (_, slots) = match root.node() {
-        KernelTermNode::MachineObservationInput { observation, .. } => {
-            observation.written_call_parts()
-        }
-        node => node.written_word_slots(),
-    }?;
-    Some(slots.iter().any(written_call_slot_may_read))
+    let producer = observation.written_root().expect("selected word producer");
+    operand_mentions_a_memory_load(MachineOperandView::Shared(producer))
 }
 
 fn written_call_slot_may_read(slot: &WrittenWordSlot) -> bool {
@@ -7112,23 +7122,13 @@ fn written_call_slot_may_read(slot: &WrittenWordSlot) -> bool {
             Part::Fold(..) => true,
             Part::Cast(..) | Part::Match(..) | Part::Atom(_) => false,
         }),
-        _ => term_mentions_a_memory_load(slot.written()),
-    }
-}
-
-fn opaque_machine_call_may_read(root: &KernelTerm) -> bool {
-    match root.node() {
-        KernelTermNode::Call { .. } => {
-            matches!(root.ty(), KernelType::Program(ty) if MachineIntegerType::from_program_type(*ty).is_some())
+        WrittenWordSlot::Address(address, ..) => offset_mentions_a_memory_load(&address.offset),
+        WrittenWordSlot::IntegerConversion(..) => true,
+        WrittenWordSlot::BoolCast(_, guard, _) => {
+            guard_mentions_a_memory_load(guard.producer_view())
         }
-        KernelTermNode::MachineObservationInput { observation, .. } => {
-            observation.captured_machine_application().is_some()
-        }
-        KernelTermNode::ApplicationCount(_) => true,
-        _ => matches!(
-            root.node().written_word_slot(),
-            Some(WrittenWordSlot::MixedCall(_))
-        ),
+        WrittenWordSlot::Float(root) => shared_float_mentions_a_memory_load(root),
+        WrittenWordSlot::Leaf(..) => false,
     }
 }
 
@@ -7144,8 +7144,8 @@ fn shared_float_mentions_a_memory_load(root: &KernelTerm) -> bool {
             KernelTermNode::FloatRead(_)
             | KernelTermNode::MemoryLoad { .. }
             | KernelTermNode::FloatCall(_) => return true,
-            KernelTermNode::ImportedScalar(input) => {
-                if term_mentions_a_memory_load(input.value()) {
+            KernelTermNode::ImportedScalar(_) => {
+                if written_machine_leaf_may_read(term).expect("scalar input") {
                     return true;
                 }
             }
@@ -7167,14 +7167,11 @@ fn shared_float_mentions_a_memory_load(root: &KernelTerm) -> bool {
                 pending.extend(&arguments[1..]);
             }
             _ => {
-                if let Some(view) = FloatOperandView::from_shared(term) {
-                    if view.old_form().is_none_or(term_mentions_a_memory_load) {
+                if FloatOperandView::from_shared(term).is_some() {
+                    let Some(argument) = FloatOperandView::argument_root(term) else {
                         return true;
-                    }
-                } else if let Some(input) = term.written_machine_input() {
-                    if term_mentions_a_memory_load(input) {
-                        return true;
-                    }
+                    };
+                    pending.push(argument);
                 } else if operand_mentions_a_memory_load(crate::kernel::MachineOperandView::Shared(
                     term,
                 )) {
@@ -7186,7 +7183,7 @@ fn shared_float_mentions_a_memory_load(root: &KernelTerm) -> bool {
     false
 }
 
-pub(in crate::kernel) fn term_mentions_a_memory_load(term: &OldMachineTerm) -> bool {
+fn term_mentions_a_memory_load(term: &OldMachineTerm) -> bool {
     match term {
         OldMachineTerm::SharedLeaf(_) => false,
         OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::RetainedVariable(_) => false,
@@ -7227,16 +7224,11 @@ pub(in crate::kernel) fn term_mentions_a_memory_load(term: &OldMachineTerm) -> b
         OldMachineTerm::BoolCast { value, .. } => {
             guard_mentions_a_memory_load(value.producer_view())
         }
-        term => {
-            if let Some((_, left, right)) = term.as_binary() {
-                term_mentions_a_memory_load(left) || term_mentions_a_memory_load(right)
-            } else {
-                let (_, value) = term
-                    .as_unary()
-                    .expect("every other term is binary or unary");
-                term_mentions_a_memory_load(value)
-            }
-        }
+        OldMachineTerm::Cast { value, .. } => term_mentions_a_memory_load(value),
+        OldMachineTerm::FloatArithmetic(operation) => operation
+            .operands()
+            .iter()
+            .any(shared_float_mentions_a_memory_load),
     }
 }
 
@@ -7256,12 +7248,7 @@ fn guard_mentions_a_memory_load(view: BooleanOperandView<'_>) -> bool {
             root.machine_predicate_roots()
         {
             return operands.into_iter().any(|operand| {
-                retained_call_may_read(operand)
-                    .or_else(|| written_machine_leaf_may_read(operand))
-                    .unwrap_or_else(|| {
-                        KernelTermExport::condition_machine_operand(operand)
-                            .map_or(true, |written| term_mentions_a_memory_load(&written))
-                    })
+                operand_mentions_a_memory_load(MachineOperandView::Shared(operand))
             });
         }
         if let Some(predicate) = leaf.float_predicate() {
@@ -13750,17 +13737,18 @@ mod structural_read_connective_tests {
     fn memory_load_presence_stops_at_a_nested_pure_call_read() {
         let _session = VerificationSession::enter();
         let point = ProgramPoint::of_memory(&SymbolicMemory::new()).for_exact_read();
-        let read = OldMachineTerm::read_named(
+        let read = crate::kernel::test_terms::read_word(
             point,
             Address::symbolic(Variable(989_039)),
             LoadKind::UInt16,
         );
+        let slot = |root| WrittenWordSlot::rewritten_argument(root).unwrap();
         let format = MachineIntegerType::UInt32;
         let work = [2, 256].map(|arity| {
             let inner = WrittenWordSlot::untyped_call(
                 "inner".into(),
-                std::iter::once(read.clone().into())
-                    .chain((1..arity).map(|_| OldMachineTerm::constant(3).into())),
+                std::iter::once(slot(read.clone()))
+                    .chain((1..arity).map(|_| slot(KernelTerm::int32_literal(3)))),
             );
             let root = KernelTerm::written_word_call(format, "outer".into(), [inner]);
             let (_, [WrittenWordSlot::Call(inner)]) = root.node().written_word_slots().unwrap()
@@ -13787,7 +13775,7 @@ mod structural_read_connective_tests {
         });
         assert_eq!(work[0], work[1]);
 
-        let bare = OldMachineTerm::var(Variable(989_039)).into();
+        let bare = slot(crate::kernel::test_terms::int32_variable(989_039));
         let call = KernelTerm::written_word_call(format, "read_free".into(), [bare]);
         let guard = KernelTerm::boolean_overflow_raw(
             format,
@@ -13800,24 +13788,9 @@ mod structural_read_connective_tests {
 
     #[test]
     fn memory_load_presence_keeps_mixed_machine_call_outputs_cold() {
-        use crate::kernel::{
-            IntegerTerm, KernelType, MachineOperandView, SharedMachineIntegerTerm,
-        };
-
+        use crate::kernel::{KernelType, MachineOperandView, SharedMachineIntegerTerm};
         let _session = VerificationSession::enter();
         let format = MachineIntegerType::Int32;
-        let word = OldMachineTerm::ClickFunctionApplication {
-            name: "opaque_read".into(),
-            arguments: vec![
-                PureFunctionArgument::Integer(IntegerTerm::Variable(Variable(989_038)).into()),
-                PureFunctionArgument::Value(crate::kernel::test_terms::int32_literal_value(3)),
-            ],
-            declared: crate::kernel::DeclaredResultType::int32(),
-        };
-        assert!(term_mentions_a_memory_load(&word));
-        let observation = SharedMachineIntegerTerm::intern(format, word);
-        let application = observation.captured_machine_application().unwrap().clone();
-        let observed = KernelTerm::machine_observation_leaf(format, observation);
         let typed = KernelTerm::fixture_call(
             KernelType::Program(ProgramType::Int32),
             "opaque_read".into(),
@@ -13826,6 +13799,20 @@ mod structural_read_connective_tests {
                 KernelTerm::int32_literal(3),
             ],
         );
+        let application = crate::kernel::SharedPureApplication::intern_carried(
+            "opaque_read".into(),
+            vec![
+                PureFunctionArgument::Integer(
+                    crate::kernel::IntegerTerm::var(Variable(989_038)).into(),
+                ),
+                PureFunctionArgument::Value(crate::kernel::test_terms::int32_literal_value(3)),
+            ],
+            crate::kernel::DeclaredResultType::int32(),
+        );
+        let captured = crate::kernel::KernelTermImport::click_call_root(format, &application);
+        let observation = SharedMachineIntegerTerm::from_shared(format, captured).unwrap();
+        let application = observation.captured_machine_application().unwrap().clone();
+        let observed = KernelTerm::machine_observation_leaf(format, observation);
         let outputs = KernelTermExport::machine_export_count();
         for call in [&observed, &typed] {
             assert!(operand_mentions_a_memory_load(MachineOperandView::Shared(
@@ -14269,28 +14256,45 @@ mod float_conversion_load_tests {
 
     #[test]
     fn retained_float_conversion_load_detection_keeps_opaque_integer_source_payloads() {
+        use crate::kernel::{MachineOperandView as View, test_terms as t};
         let _session = crate::kernel::VerificationSession::enter();
-        let read = crate::kernel::OldMachineTerm::read_named(
-            ProgramPoint::at(&(crate::kernel::intern_memory(SymbolicMemory::new()))),
+        let read = t::read_word(
+            ProgramPoint::of_memory(&SymbolicMemory::new()).for_exact_read(),
             Address::symbolic(Variable(999977)),
             LoadKind::Int32,
         );
-        for (source, mentions_load) in
-            [(read, true), (OldMachineTerm::var(Variable(999978)), false)]
-        {
-            let expression = OldMachineTerm::add(
-                OldMachineTerm::PureFunctionApplication {
-                    name: "opaque_integer_source".into(),
-                    // A typed `int32` argument: C call arguments have formats.
-                    arguments: vec![OldMachineTerm::add(source, OldMachineTerm::constant(2))],
-                },
-                OldMachineTerm::constant(1),
+        let word = MachineIntegerType::Int32;
+        for (source, mentions_load) in [(read, true), (t::int32_variable(999978), false)] {
+            let call = t::written_word_call(
+                word,
+                "opaque_integer_source",
+                [t::int32_sum(source, KernelTerm::int32_literal(2))],
+            );
+            let expression = t::int32_sum(call.clone(), KernelTerm::int32_literal(1));
+            let overflow = KernelTerm::boolean_overflow_raw(
+                word,
+                crate::kernel::OverflowOperation::Add,
+                [expression.clone(), KernelTerm::int32_literal(1)],
+            );
+            let exports = KernelTermExport::machine_export_count();
+            assert_eq!(
+                shared_condition_mentions_a_memory_load(&overflow),
+                mentions_load
             );
             for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
-                let input = KernelTermImport::for_exact_field_inputs()
-                    .machine(MachineIntegerType::Int32, &expression);
                 let converted =
-                    KernelTerm::float_convert(format, ProgramType::Int32, input).unwrap();
+                    KernelTerm::float_convert(format, ProgramType::Int32, expression.clone())
+                        .unwrap();
+                let root = KernelTerm::numeric_float_convert(
+                    ProgramType::Int32,
+                    format.program_type(),
+                    converted.clone(),
+                )
+                .unwrap();
+                assert_eq!(
+                    operand_mentions_a_memory_load(View::Shared(&root)),
+                    mentions_load
+                );
                 let guard = KernelTerm::float_classify(format, FloatClassification::Nan, converted)
                     .unwrap();
                 assert_eq!(
@@ -14312,21 +14316,8 @@ mod float_conversion_load_tests {
                     mentions_load
                 );
             }
-            let native = OldMachineTerm::opaque_conversion(
-                "c_float32_to_int32",
-                OldMachineTerm::opaque_conversion("c_int32_to_float32", expression),
-            );
-            let root = crate::kernel::KernelTermImport::default()
-                .machine(MachineIntegerType::Int32, &native);
-            let exports = crate::kernel::KernelTermExport::machine_export_count();
-            assert_eq!(
-                operand_mentions_a_memory_load(crate::kernel::MachineOperandView::Shared(&root)),
-                term_mentions_a_memory_load(&native)
-            );
-            assert_eq!(
-                crate::kernel::KernelTermExport::machine_export_count(),
-                exports
-            );
+            assert!(!call.node().written_call_has_native_output());
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
         }
     }
 }

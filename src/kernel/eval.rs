@@ -183,7 +183,6 @@ pub(crate) use memory_loads::registered_load_read_for_variable;
 pub(crate) use memory_loads::registered_load_term_for_variable;
 #[cfg(test)]
 pub(crate) use memory_loads::scalar_read_for_exact_cell;
-pub(in crate::kernel) use memory_loads::term_mentions_a_memory_load;
 pub(in crate::kernel) use memory_loads::viewed_as_written_read;
 pub(in crate::kernel) use memory_loads::with_read_over_write_operand;
 pub(crate) use memory_loads::written_read_operand;

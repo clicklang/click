@@ -4044,8 +4044,9 @@ fn collect_call_bound_variables(
     }
 }
 
-fn collect_written_call_bound_variables(
-    slots: &[crate::kernel::WrittenWordSlot],
+fn collect_word_slot_bound_variables<'a>(
+    slots: &'a [crate::kernel::WrittenWordSlot],
+    roots: &mut Vec<&'a KernelTerm>,
     variables: &mut BTreeSet<Variable>,
 ) {
     use crate::kernel::{ApplicationSlot, WrittenCompoundPart as Part, WrittenWordSlot as Slot};
@@ -4061,22 +4062,30 @@ fn collect_written_call_bound_variables(
         };
         match slot {
             Slot::Call(call) => pending.push(call.parts().1.iter()),
-            Slot::Produced(producer)
-                if let MachineOperandView::Shared(root) = producer.operand_view()
-                    && (root.node().written_word_slots().is_some()
-                        || matches!(
-                            root.node(),
-                            KernelTermNode::MachineWordCall { .. } | KernelTermNode::Match(_)
-                        )) =>
-            {
-                collect_shared_bound_variables(root, variables);
+            Slot::Produced(producer) => roots.push(producer.operand_root()),
+            Slot::Float(root) => roots.push(root),
+            Slot::Leaf(..) => {}
+            Slot::BoolCast(_, guard, _) => {
+                let BooleanOperandView::Shared(root) = guard.operand_view();
+                roots.push(root);
+            }
+            Slot::Read(read, _) => {
+                let (point, address, _) = read.written_read_parts();
+                collect_memory_bitvector_variables(point.seen_memory().memory(), variables);
+                collect_pointer_offset_bound_variables(&address.offset, variables);
+            }
+            Slot::Address(address, ..) => {
+                collect_pointer_offset_bound_variables(&address.offset, variables);
+            }
+            Slot::IntegerConversion(integer, ..) => {
+                collect_shared_integer_bound_variables(integer, variables);
             }
             Slot::MixedCall(call) => {
                 for slot in call.parts().1 {
                     match slot {
                         ApplicationSlot::Scalar { producer, .. } => {
                             if let Some(root) = slot.retained_compound_machine_argument() {
-                                collect_shared_bound_variables(root, variables);
+                                roots.push(root);
                             } else {
                                 collect_expression_value_bound_variables(
                                     producer.value(),
@@ -4093,12 +4102,7 @@ fn collect_written_call_bound_variables(
             Slot::Compound(compound) => {
                 for part in compound.parts() {
                     match part {
-                        Part::Leaf(slot) => {
-                            collect_written_call_bound_variables(
-                                std::slice::from_ref(slot),
-                                variables,
-                            );
-                        }
+                        Part::Leaf(slot) => pending.push(std::slice::from_ref(slot).iter()),
                         Part::Choice(condition) => collect_condition_view_bound_variables(
                             condition.variable_collection_view(),
                             variables,
@@ -4121,7 +4125,6 @@ fn collect_written_call_bound_variables(
                     }
                 }
             }
-            _ => collect_bitvector_bound_variables(slot.written(), variables),
         }
     }
 }
@@ -4291,18 +4294,27 @@ fn collect_shared_bound_variables(root: &KernelTerm, variables: &mut BTreeSet<Va
                     .iter()
                     .filter(|argument| argument.ty() != &crate::kernel::KernelType::Integer),
             ),
-            KernelTermNode::MachineObservationInput { observation, .. }
-                if let Some(application) = observation.captured_machine_application() =>
-            {
-                collect_application_bound_variables(application, variables);
+            KernelTermNode::MachineObservationInput { observation, .. } => {
+                if let Some(application) = observation.captured_machine_application() {
+                    collect_application_bound_variables(application, variables);
+                } else if let Some(slot) = observation.written_slot() {
+                    collect_word_slot_bound_variables(
+                        std::slice::from_ref(slot),
+                        &mut pending,
+                        variables,
+                    );
+                } else {
+                    pending.push(observation.written_root().expect("selected word producer"));
+                }
             }
-            KernelTermNode::MachineObservationInput { observation, .. }
-                if let Some((_, slots)) = observation.written_call_parts() =>
-            {
-                collect_written_call_bound_variables(slots, variables);
-            }
-            node if let Some((_, slots)) = node.written_word_slots() => {
-                collect_written_call_bound_variables(slots, variables);
+            node @ (KernelTermNode::WrittenMachine(_) | KernelTermNode::ImportedScalar(_)) => {
+                let slots = match node.written_word_slots() {
+                    Some((_, arguments)) => arguments,
+                    None => {
+                        std::slice::from_ref(node.written_word_slot().expect("selected word input"))
+                    }
+                };
+                collect_word_slot_bound_variables(slots, &mut pending, variables);
             }
             KernelTermNode::Fold(fold) => {
                 variables.extend([fold.accumulator, fold.item]);
@@ -4385,27 +4397,22 @@ fn collect_shared_bound_variables(root: &KernelTerm, variables: &mut BTreeSet<Va
             | KernelTermNode::FloatNegate { operand } => pending.push(operand),
             KernelTermNode::FloatBinary { arguments, .. } => pending.extend(arguments),
             KernelTermNode::Call { arguments, .. } => pending.extend(arguments),
-            KernelTermNode::ImportedScalar(input) => {
-                collect_bitvector_bound_variables(input.value(), variables);
-            }
             KernelTermNode::ThreadHandle(_)
             | KernelTermNode::MachineLiteral(_)
             | KernelTermNode::FloatLiteral { .. } => {}
             KernelTermNode::NativeDescriptor(_)
             | KernelTermNode::ObservedArgument(_)
             | KernelTermNode::CallArgument(_) => {
-                if let Some(argument) = root.written_argument() {
+                if let Some(producer) = root
+                    .written_machine_slot()
+                    .and_then(|value| value.written_operand_root())
+                {
+                    pending.push(producer);
+                } else if let Some(argument) = root.written_argument() {
                     collect_call_argument_bound_variables(argument, variables);
                 }
             }
-            _ => {
-                // A retained native input is its own selected payload.
-                let word = root
-                    .retained_machine_input()
-                    .or_else(|| root.written_machine_input())
-                    .expect("machine payload");
-                collect_bitvector_bound_variables(word, variables);
-            }
+            _ => unreachable!("unexpected bound-variable input {:?}", root.ty()),
         }
     }
 }
@@ -12130,7 +12137,24 @@ fn stored_machine_freshness_collects_binders_in_guards_and_arms() {
         panic!("expected a shared machine conditional");
     };
     let guard = StoredConditionTerm::from_root(arguments[0].clone()).unwrap();
+    let format = MachineIntegerType::Int32;
+    let call = t::written_word_call(format, "with_arms", [root.clone()]);
+    let cast = KernelTerm::bool_cast(format, arguments[0].clone()).unwrap();
+    let slot = crate::kernel::WrittenWordSlot::rewritten_argument(cast).unwrap();
+    let cast_call = KernelTerm::written_word_call(format, "with_guard".into(), [slot]);
     let before = crate::kernel::KernelTermExport::machine_export_count();
+    for (input, binders) in [
+        (&call, expected.clone()),
+        (
+            &cast_call,
+            BTreeSet::from([Variable(999971), Variable(999972)]),
+        ),
+    ] {
+        let mut actual = BTreeSet::new();
+        collect_shared_bound_variables(input, &mut actual);
+        assert_eq!(actual, binders);
+        assert!(!input.node().written_call_has_native_output());
+    }
     for (term, binders) in [
         (
             Term::Bitvector32(StoredMachineTerm::from_value(value.clone()).unwrap()),

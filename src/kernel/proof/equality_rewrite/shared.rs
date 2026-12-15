@@ -1029,33 +1029,17 @@ pub(super) fn rewrite_at(
     wide_equality: bool,
 ) -> Option<KernelTerm> {
     let from = MachineOperandView::Shared(from_root);
-    let from_has_load = match from_root.node() {
-        KernelTermNode::BoolCast { operand, .. } => {
-            crate::kernel::eval::shared_condition_mentions_a_memory_load(operand)
-        }
-        _ => crate::kernel::eval::operand_mentions_a_memory_load(from),
-    };
+    let from_has_load = crate::kernel::eval::operand_mentions_a_memory_load(from);
     let root_has_load = root.has_machine_reads()
         || if root.has_machine_conversions() {
             crate::kernel::shared_machine_conversion_leaves(root, || {
                 !crate::instrumentation::deadline_exceeded()
             })?
             .iter()
-            .any(|(_, node)| match node.node() {
-                KernelTermNode::Fold(_)
-                | KernelTermNode::Match(_)
-                | KernelTermNode::IntegerToMachine { .. } => true,
-                KernelTermNode::BoolCast { operand, .. } => {
-                    crate::kernel::eval::shared_condition_mentions_a_memory_load(operand)
-                }
-                KernelTermNode::FloatConvert { .. } => {
-                    crate::kernel::eval::operand_mentions_a_memory_load(MachineOperandView::Shared(
-                        node,
-                    ))
-                }
-                _ => node
-                    .machine_conversion_leaf()
-                    .is_some_and(crate::kernel::eval::term_mentions_a_memory_load),
+            .any(|(_, node)| {
+                crate::kernel::eval::operand_mentions_a_memory_load(MachineOperandView::Shared(
+                    node,
+                ))
             })
         } else {
             false
