@@ -4885,27 +4885,16 @@ mod tests {
     #[test]
     fn signed_wide_arithmetic_preserves_checked_paths_and_retained_results() {
         let _session = crate::kernel::VerificationSession::enter();
+        use crate::kernel::test_terms::{int64_literal, int64_var};
         for (left, right) in [
-            (
-                OldMachineTerm::int64_constant(-5),
-                OldMachineTerm::int64_constant(3),
-            ),
-            (
-                OldMachineTerm::int64_constant(i64::MAX),
-                OldMachineTerm::int64_constant(2),
-            ),
-            (
-                OldMachineTerm::int64_constant(i64::MIN),
-                OldMachineTerm::int64_constant(1),
-            ),
-            (
-                OldMachineTerm::var(Variable(991113)),
-                OldMachineTerm::int64_constant(3),
-            ),
+            (int64_literal(-5), int64_literal(3)),
+            (int64_literal(i64::MAX), int64_literal(2)),
+            (int64_literal(i64::MIN), int64_literal(1)),
+            (int64_var(Variable(991113)), int64_literal(3)),
         ] {
-            let expr = |word| {
+            let expr = |word: &KernelTerm| {
                 Box::new(ProgramExpression::value(ProgramValue::Int64(
-                    crate::kernel::RetainedInt64::from_test_word(word),
+                    crate::kernel::RetainedInt64::from_exact_root(word).unwrap(),
                 )))
             };
             for build in [
@@ -4913,7 +4902,7 @@ mod tests {
                 ProgramExpression::Subtract,
                 ProgramExpression::Multiply,
             ] {
-                let operation = build(expr(left.clone()), expr(right.clone()));
+                let operation = build(expr(&left), expr(&right));
                 let expected = super::super::expression::evaluate_native_expression_paths(
                     &ExecutionState::new(),
                     &operation,
@@ -4974,27 +4963,32 @@ mod tests {
     #[test]
     fn retained_bitwise_and_preserves_tag_facts_and_missing_bound_refusals() {
         let _session = crate::kernel::VerificationSession::enter();
-        let word = OldMachineTerm::var(Variable(998272));
-        let tag = OldMachineTerm::var(Variable(998273));
-        let lower = StoredConditionTerm::signed_less_equal(0u32.into(), tag.clone());
-        let upper = StoredConditionTerm::signed_less_equal(tag.clone(), 1u32.into());
+        use crate::kernel::test_terms as t;
+        let word = t::uint64_var(Variable(998272));
+        let tag = t::int32_var(Variable(998273));
+        let lower = t::conditions::signed_less_equal(t::int32_literal(0), tag.clone());
+        let upper = t::conditions::signed_less_equal(tag.clone(), t::int32_literal(1));
         let empty = PureFactContext::new();
         let nonnegative = empty.clone().assume_condition_field(lower, true);
         let bounded = nonnegative
             .clone()
             .assume_condition_field(upper.clone(), true);
         let upper_only = empty.clone().assume_condition_field(upper, true);
-        let left = ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
-            OldMachineTerm::uint64_bitwise_or(word.clone(), OldMachineTerm::uint64_from_int32(tag)),
+        let left = t::uint64_value(t::uint64_binary(
+            Op::BitwiseOr,
+            word.clone(),
+            t::legacy_cast(crate::kernel::MachineCastSpelling::UInt64FromInt32, tag),
         ));
         let right = ProgramValue::UInt64(crate::kernel::RetainedUInt64::literal(!3));
-        let added = ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
-            OldMachineTerm::uint64_add(word.clone(), OldMachineTerm::uint64_constant(1)),
+        let added = t::uint64_value(t::uint64_binary(
+            Op::Add,
+            word.clone(),
+            t::uint64_literal(1),
         ));
         let clear = empty.clone().assume_condition_field(
-            StoredConditionTerm::uint64_equal(
-                OldMachineTerm::uint64_bitwise_and(word, OldMachineTerm::uint64_constant(1)),
-                OldMachineTerm::uint64_constant(0),
+            t::conditions::uint64_equal(
+                t::uint64_binary(Op::BitwiseAnd, word, t::uint64_literal(1)),
+                t::uint64_literal(0),
             ),
             true,
         );

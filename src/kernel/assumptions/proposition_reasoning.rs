@@ -5060,59 +5060,34 @@ mod annotated_alignment_conflict_tests {
             StoredConditionTerm::pointer_aligned(pointer.clone(), 8),
             true,
         );
-        let masked_address = OldMachineTerm::uint64_bitwise_and(
-            OldMachineTerm::object_pointer_address(pointer, Some(class)),
-            OldMachineTerm::uint64_constant(7),
-        );
-        let zero = OldMachineTerm::uint64_constant(0);
+        use crate::kernel::{
+            AddressObjectClass, MachineBinaryOp, MachineOperandView as View, test_terms as t,
+        };
+        let masked = |class| {
+            t::uint64_binary(
+                MachineBinaryOp::BitwiseAnd,
+                t::numeric_address(&pointer, AddressObjectClass::new(class)),
+                t::uint64_literal(7),
+            )
+        };
+        let masked_address = masked(Some(class));
+        let zero = t::uint64_literal(0);
         assert_eq!(
             aligned,
             Proposition::condition_is(
-                StoredConditionTerm::uint64_equal(masked_address.clone(), zero.clone()),
-                true
+                t::conditions::uint64_equal(masked_address.clone(), zero.clone()),
+                true,
             ),
         );
-        // An address's class is not part of its identity, so the classed
-        // spelling is the same term as the bare one and cannot hide a fact.
-        assert_eq!(
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+        let equal = |left: &crate::kernel::KernelTerm, right: &crate::kernel::KernelTerm| {
+            StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::Int64,
                 CompareRelation::Equal,
-                [
-                    crate::kernel::MachineOperandView::Old(&masked_address),
-                    crate::kernel::MachineOperandView::Old(&zero)
-                ]
-            ),
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-                MachineIntegerType::Int64,
-                CompareRelation::Equal,
-                [
-                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_bitwise_and(
-                        OldMachineTerm::object_pointer_address(
-                            Address::symbolic(Variable(970_001)),
-                            None,
-                        ),
-                        OldMachineTerm::uint64_constant(7),
-                    )),
-                    crate::kernel::MachineOperandView::Old(&zero)
-                ]
-            ),
-        );
-        // The context's same-key insertion replaces its prior value. Admit
-        // a distinct spelling (operands swapped) to exercise congruence
-        // conflict handling; the factory's canonical spelling was checked
-        // above.
-        let not_aligned = Proposition::condition_is(
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-                MachineIntegerType::Int64,
-                CompareRelation::Equal,
-                [
-                    crate::kernel::MachineOperandView::Old(&zero),
-                    crate::kernel::MachineOperandView::Old(&masked_address),
-                ],
-            ),
-            false,
-        );
+                [View::Shared(left), View::Shared(right)],
+            )
+        };
+        assert_eq!(equal(&masked_address, &zero), equal(&masked(None), &zero));
+        let not_aligned = Proposition::condition_is(equal(&zero, &masked_address), false);
         let base = PureFactContext::new().assume_proposition(aligned.clone());
         let branch = base.clone().assume_proposition(not_aligned.clone());
         assert!(branch.is_inconsistent());
@@ -5429,18 +5404,14 @@ mod shared_wide_order_evidence_tests {
     fn shared_pointer_word_evidence_replays_only_its_selected_relation() {
         let _session = crate::kernel::VerificationSession::enter();
         let format = MachineIntegerType::UInt64;
-        let x = OldMachineTerm::var(Variable(992570));
-        let tagged = OldMachineTerm::uint64_add(
-            OldMachineTerm::integer_address(Address::symbolic(Variable(992571))),
-            OldMachineTerm::uint64_constant(1),
-        );
+        use crate::kernel::test_terms as t;
+        let x = t::uint64_var(Variable(992570));
+        let successor = |word| t::uint64_binary(MachineBinaryOp::Add, word, t::uint64_literal(1));
+        let tagged = successor(t::integer_address(&Address::symbolic(Variable(992571))));
         let source =
-            Proposition::condition_is(StoredConditionTerm::uint64_equal(x.clone(), tagged), true);
+            Proposition::condition_is(t::conditions::uint64_equal(x.clone(), tagged), true);
         let context = SelectedFacts::from_propositions(&[source]);
-        let next = OldMachineTerm::uint64_add(x.clone(), OldMachineTerm::uint64_constant(1));
-        let roots = [&x, &next].map(|term| {
-            KernelTerm::retained_machine_operand(format, MachineOperandView::Old(term))
-        });
+        let roots = [x.clone(), successor(x)];
         let condition = crate::kernel::machine_integer::comparison::condition_for_operand_views(
             format,
             CompareRelation::Equal,

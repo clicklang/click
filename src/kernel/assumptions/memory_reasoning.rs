@@ -6890,25 +6890,26 @@ mod shared_range_index_tests {
     #[test]
     fn shared_wide_coordinates_require_full_width_bounds() {
         let _session = VerificationSession::enter();
-        let wide = OldMachineTerm::var(Variable(1018320));
-        let narrow = OldMachineTerm::add(
-            OldMachineTerm::uint32_from_64(wide.clone()),
-            OldMachineTerm::constant(1),
+        let wide = t::uint64_var(Variable(1018320));
+        let truncated_word = t::legacy_cast(
+            crate::kernel::MachineCastSpelling::UInt32From64,
+            wide.clone(),
         );
-        let root =
-            crate::kernel::KernelTermImport::default().machine(MachineIntegerType::Int32, &narrow);
+        let root = t::binary(
+            MachineIntegerType::Int32,
+            MachineBinaryOp::Add,
+            truncated_word.clone(),
+            t::int32_literal(1),
+        );
         let empty = PureFactContext::new();
         let bounded = empty.clone().assume_condition_field(
-            StoredConditionTerm::uint64_less_equal(
-                wide.clone(),
-                OldMachineTerm::uint64_constant(i32::MAX as u64 - 1),
-            ),
+            t::conditions::uint64_less_equal(wide.clone(), t::uint64_literal(i32::MAX as u64 - 1)),
             true,
         );
         let truncated = empty.clone().assume_condition_field(
-            StoredConditionTerm::unsigned_less_equal(
-                OldMachineTerm::uint32_from_64(wide.clone()),
-                OldMachineTerm::constant(i32::MAX as u32 - 1),
+            t::conditions::unsigned_less_equal(
+                truncated_word,
+                t::uint32_literal(i32::MAX as u32 - 1),
             ),
             true,
         );
@@ -6932,11 +6933,9 @@ mod shared_range_index_tests {
             &bounded,
         )
         .unwrap();
+        let expected = t::uint64_binary(MachineBinaryOp::Add, wide, t::uint64_literal(1));
+        assert_eq!(result.shared_operand(), Some(&expected));
         assert_eq!(KernelTermExport::machine_export_count(), exports);
-        assert_eq!(
-            result.structural_value(),
-            &OldMachineTerm::uint64_add(wide, OldMachineTerm::uint64_constant(1))
-        );
     }
 
     #[test]

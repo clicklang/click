@@ -14317,10 +14317,16 @@ mod annotated_numeric_pointer_condition_tests {
         let _session = crate::kernel::VerificationSession::enter();
         let p = Address::symbolic(Variable(995_100));
         let q = Address::symbolic(Variable(995_101));
-        let address = |p: Address| {
-            OldMachineTerm::object_pointer_address(p, Some(CAccessClass::Scalar(CScalarClass::Int)))
+        use crate::kernel::test_terms as t;
+        let address = |p: &Address| {
+            t::numeric_address(
+                p,
+                crate::kernel::AddressObjectClass::new(Some(CAccessClass::Scalar(
+                    CScalarClass::Int,
+                ))),
+            )
         };
-        let source = StoredConditionTerm::uint64_equal(address(p.clone()), address(q.clone()));
+        let source = t::conditions::uint64_equal(address(&p), address(&q));
         let target =
             crate::kernel::eval::program_pointer_comparison_condition(p.clone(), q.clone());
         for value in [false, true] {

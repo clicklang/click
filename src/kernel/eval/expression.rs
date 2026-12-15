@@ -5622,16 +5622,17 @@ mod pointer_integer_tests {
             cast(member_word.clone(), ProgramType::VoidPointer, &context).unwrap(),
             ProgramValue::Pointer(member.with_type(ProgramType::VoidPointer))
         );
-        let variable = OldMachineTerm::var(Variable(991_003));
+        use crate::kernel::test_terms as t;
+        let variable = t::uint64_var(Variable(991_003));
+        let ProgramValue::UInt64(member_bits) = member_word.numeric_value() else {
+            panic!("expected the numeric uint64 member address")
+        };
         let context = context.assume_condition_field(
-            StoredConditionTerm::uint64_equal(
-                variable.clone(),
-                program_value_bitvector_term(&member_word).unwrap(),
-            ),
+            t::conditions::uint64_equal(variable.clone(), member_bits.operand_root().clone()),
             true,
         );
         let ProgramValue::Pointer(opaque) = cast(
-            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(variable)),
+            t::uint64_value(variable),
             ProgramType::Int32Pointer,
             &context,
         )
@@ -5744,11 +5745,11 @@ mod pointer_integer_cast_identity_tests {
             Address::symbolic(Variable(997_001)),
             ProgramType::Int32Pointer,
         );
-        let bits = OldMachineTerm::integer_address(source.address().clone());
+        let bits = crate::kernel::test_terms::integer_address(source.address());
         let context = PureFactContext::new();
         let cast = |origin| {
             cast_program_value_to_type_with_integer_origin(
-                ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(bits.clone())),
+                crate::kernel::test_terms::uint64_value(bits.clone()),
                 ProgramType::Int32Pointer,
                 IntegerConversion::Modular,
                 &mut Vec::new(),
@@ -5828,22 +5829,22 @@ mod packed_word_contract_tests {
 
     #[test]
     fn complete_word_narrowing_uses_its_numeric_equality() {
-        let bits = OldMachineTerm::var(Variable(997_020));
+        use crate::kernel::test_terms as t;
+        let bits = t::uint64_var(Variable(997_020));
         let context = PureFactContext::new().assume_condition_field(
-            StoredConditionTerm::uint64_equal(bits.clone(), OldMachineTerm::uint64_constant(41)),
+            t::conditions::uint64_equal(bits.clone(), t::uint64_literal(41)),
             true,
         );
-        let word = ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(bits))
-            .complete_word(Address::symbolic(Variable(997_021)));
+        let word = t::uint64_value(bits).complete_word(Address::symbolic(Variable(997_021)));
         let narrowed =
             coerce_program_value_to_type(word, ProgramType::Int32, &mut Vec::new(), &context)
                 .unwrap();
-        let term = crate::kernel::spec::program_value_bitvector_term(&narrowed).unwrap();
+        let ProgramValue::Int32(term) = narrowed.numeric_value() else {
+            panic!("expected a narrowed int32")
+        };
+        let equal = t::conditions::int32_equal(term.operand_root().clone(), t::int32_literal(41));
         assert_eq!(
-            context.decide_boolean_operand(
-                StoredConditionTerm::int32_equal(term, OldMachineTerm::constant(41))
-                    .producer_view()
-            ),
+            context.decide_boolean_operand(equal.producer_view()),
             Some(true)
         );
     }
@@ -5851,12 +5852,11 @@ mod packed_word_contract_tests {
     #[test]
     fn incoming_word_carriers_need_full_equality() {
         let _session = crate::kernel::VerificationSession::enter();
-        let bits = OldMachineTerm::var(Variable(997_001));
-        let word =
-            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(bits.clone()))
-                .complete_word(Address::symbolic(Variable(997_002)));
-        let other = ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(bits))
-            .complete_word(Address::symbolic(Variable(997_003)));
+        let bits = crate::kernel::test_terms::uint64_variable_value(997_001);
+        let word = bits
+            .clone()
+            .complete_word(Address::symbolic(Variable(997_002)));
+        let other = bits.complete_word(Address::symbolic(Variable(997_003)));
         let empty = PureFactContext::new();
         let reconstructed = cast(word, &empty);
         let unrelated = cast(other, &empty);
