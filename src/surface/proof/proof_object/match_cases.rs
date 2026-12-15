@@ -555,7 +555,7 @@ impl<'a> Proof<'a> {
         )
         .map_err(|message| {
             self.step_error(format!(
-                "could not lower the scrutinee of a `match` after execution: {message}"
+                "could not lower the scrutinee of a `match`: {message}"
             ))
         })
     }
@@ -1619,14 +1619,12 @@ pub(in crate::surface::proof) struct PureMatchPlan {
     site: ProofStepSite,
     induction_case: bool,
     fixed_state_frontier: bool,
-    join: Option<
-        crate::kernel::proof::PropositionMatchSplit<ProofLocals, Obligation, ExecutionProofState>,
-    >,
+    join: crate::kernel::proof::PropositionMatchSplit<ProofLocals, Obligation, ExecutionProofState>,
 }
 
 impl PureMatchPlan {
-    pub(in crate::surface::proof) fn joining_arms(&self) -> Option<&[BranchId]> {
-        self.join.as_ref().map(|record| record.branches())
+    pub(in crate::surface::proof) fn joining_arms(&self) -> &[BranchId] {
+        self.join.branches()
     }
 }
 
@@ -1634,13 +1632,7 @@ impl<'a> Proof<'a> {
     pub(in crate::surface::proof) fn prepare_pure_match(
         &self,
         source: &Arc<ProofMatch>,
-        joining: bool,
     ) -> Result<(Self, PureMatchPlan), ClickError> {
-        if source.ensuring.is_some() {
-            return Err(self.step_error(
-                "pure proof `match` proves the current goal and does not take `ensuring`",
-            ));
-        }
         let (value, order, induction_case) = if let Some(outcome) = self.focused_outcome_data() {
             let execution = self.execution().ok_or_else(|| {
                 self.step_error("a proposition match at return lost its execution state")
@@ -1653,8 +1645,13 @@ impl<'a> Proof<'a> {
             )?;
             let order = self.match_case_indices(source, &value, outcome.core.state.locals())?;
             (value, order, false)
-        } else if let ProofContext::FixedState(context) = self.context.as_ref() {
-            let frame = context.fixed_state;
+        } else if let Some(frame) = match self.context.as_ref() {
+            ProofContext::FixedState(context) => Some(context.fixed_state),
+            ProofContext::Execution(_) => self
+                .execution_proposition_fixed_state_view()
+                .map(|view| view.fixed_state),
+            ProofContext::Pure(_) => None,
+        } {
             let value = self.outcome_match_scrutinee(
                 source,
                 frame.state,
@@ -1724,7 +1721,7 @@ impl<'a> Proof<'a> {
                     .is_some_and(|setup| setup.structural_root.as_ref() == Some(&value));
             (value, order, induction_case)
         };
-        let fixed_state_frontier = joining && self.is_fixed_state_frontier();
+        let fixed_state_frontier = self.is_fixed_state_frontier();
         let presentation = match self.focused_obligation() {
             Some(Obligation::Proposition(goal)) => goal.presentation.clone(),
             Some(Obligation::Frontier(_)) if fixed_state_frontier => {
@@ -1732,24 +1729,14 @@ impl<'a> Proof<'a> {
             }
             _ => return Err(self.step_error("pure match requires a proposition goal")),
         };
-        let (state, join) = if joining {
-            let (state, record) = self
-                .state
-                .split_proposition_match(
-                    &value,
-                    &order,
-                    fixed_state_frontier.then(|| presentation.clone()),
-                )
-                .map_err(|message| self.step_error(message))?;
-            (state, Some(record))
-        } else {
-            (
-                self.state
-                    .refine_proposition_algebraic_match(&value, &order)
-                    .map_err(|message| self.step_error(message))?,
-                None,
+        let (state, join) = self
+            .state
+            .split_proposition_match(
+                &value,
+                &order,
+                fixed_state_frontier.then(|| presentation.clone()),
             )
-        };
+            .map_err(|message| self.step_error(message))?;
         // The match opens the same marker as an execution match, recording
         // the branch it runs on: a checkpoint of the incoming node would name
         // the branch of its last step, which after an `if` arm is a sibling.
@@ -1773,10 +1760,7 @@ impl<'a> Proof<'a> {
         root: &Self,
         common: impl IntoIterator<Item = (Proposition, SyntaxProposition)>,
     ) -> Result<Self, ClickError> {
-        let record = plan
-            .join
-            .as_ref()
-            .ok_or_else(|| self.step_error("constructor arms lost their checked split"))?;
+        let record = &plan.join;
         let common = common
             .into_iter()
             .filter(|(fact, surface)| root.join_fact_in_scope(fact, surface))
@@ -1798,24 +1782,6 @@ impl<'a> Proof<'a> {
             joined = joined.with_local_surface_fact(&surface, &fact)?;
         }
         Ok(joined)
-    }
-
-    pub(in crate::surface::proof) fn split_pure_match_group(
-        &self,
-    ) -> Result<(Self, SplitId, [BranchId; 2]), ClickError> {
-        let (state, split, ids) = self
-            .state
-            .split_proposition_both(|parent, _| parent.clone())
-            .map_err(|message| self.step_error(message))?
-            .into_parts();
-        Ok((
-            Self {
-                node: ProofNode::marker(&self.node, self.focused_branch_id(), ids.to_vec()),
-                ..self.with_kernel_state(state)
-            },
-            split,
-            ids,
-        ))
     }
 
     pub(in crate::surface::proof) fn enter_pure_match_case(
@@ -1911,11 +1877,8 @@ impl<'a> Proof<'a> {
                 &plan.source.scrutinee,
                 &plan.source.arms[index],
             )?;
-            entered = entered.refine_structural_case_goal(
-                &plan.source.scrutinee,
-                &plan.source.arms[index],
-                false,
-            )?;
+            entered = entered
+                .refine_structural_case_goal(&plan.source.scrutinee, &plan.source.arms[index])?;
         }
         entered.node = ProofNode::marker(
             &proof.node,
@@ -1979,58 +1942,6 @@ impl<'a> Proof<'a> {
         })
     }
 
-    pub(in crate::surface::proof) fn leave_pure_match_case(
-        &self,
-        plan: &PureMatchPlan,
-        index: usize,
-    ) -> Result<Self, ClickError> {
-        if !self.uses_structural_induction() {
-            return Ok(self.with_kernel_state(self.state.with_locals(plan.locals.clone())));
-        }
-        let proof = if plan.induction_case {
-            self.refine_structural_case_goal(
-                &plan.source.scrutinee,
-                &plan.source.arms[index],
-                true,
-            )?
-        } else {
-            self.clone()
-        };
-        let mut locals = plan.locals.clone();
-        let mut values = PersistentBinderMap::default();
-        let mut algebraic = PersistentBinderMap::default();
-        let mut integers = PersistentBinderMap::default();
-        for name in &plan.source.arms[index].bindings {
-            if let Some(value) = proof.state().locals().values.get(name) {
-                values.insert(name.clone(), value.clone());
-            }
-            if let Some(value) = proof.local_algebraic_values().get(name) {
-                algebraic.insert(name.clone(), value.clone());
-                locals
-                    .retained_match_algebraic
-                    .insert(name.clone(), value.clone());
-            }
-            if let Some(value) = proof.local_integer_values().get(name) {
-                integers.insert(name.clone(), value.clone());
-                locals
-                    .retained_match_integers
-                    .insert(name.clone(), value.clone());
-            }
-        }
-        locals
-            .value_names
-            .update_values(&PersistentBinderMap::default(), &values);
-        locals
-            .value_names
-            .update_algebraics(&PersistentBinderMap::default(), &algebraic);
-        locals
-            .value_names
-            .update_integers(&PersistentBinderMap::default(), &integers);
-        Ok(proof.with_kernel_state(proof.state.with_locals(locals)))
-    }
-}
-
-impl<'a> Proof<'a> {
     pub(in crate::surface::proof) fn new_pure_match_trace(
         &self,
         source: &ProofMatch,

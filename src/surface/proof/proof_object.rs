@@ -550,10 +550,6 @@ struct ProofLocals {
     next_choice_variable: u64,
     /// Induction declarations and case witnesses belong to the current proof
     /// scope, independently of other open branches.
-    /// Producer names needed to spell retained facts after a match arm ends.
-    /// These are distinct from the authored lexical bindings in `values`.
-    retained_match_algebraic: PersistentBinderMap<crate::kernel::SpecAlgebraicExpression>,
-    retained_match_integers: PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
     induction_active: bool,
     structural_induction_setup: Option<Arc<PureStructuralInductionBranchSetup>>,
 }
@@ -3244,27 +3240,13 @@ impl<'a> Proof<'a> {
         values
     }
 
-    pub(in crate::surface::proof) fn retained_match_algebraic_values(
-        &self,
-    ) -> &PersistentBinderMap<crate::kernel::SpecAlgebraicExpression> {
-        &self.state().locals().retained_match_algebraic
-    }
-
-    pub(in crate::surface::proof) fn retained_match_integer_values(
-        &self,
-    ) -> &PersistentBinderMap<crate::kernel::SpecIntegerExpression> {
-        &self.state().locals().retained_match_integers
-    }
-
     pub(in crate::surface::proof) fn known_algebraic_value<
         Q: crate::surface::binders::BinderKey + ?Sized,
     >(
         &self,
         name: &Q,
     ) -> Option<&crate::kernel::SpecAlgebraicExpression> {
-        self.local_algebraic_values()
-            .get(name)
-            .or_else(|| self.state().locals().retained_match_algebraic.get(name))
+        self.local_algebraic_values().get(name)
     }
 
     pub(super) fn local_algebraic_values(

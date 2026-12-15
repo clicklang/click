@@ -1278,9 +1278,9 @@ the same proof state, followed like every script by the implicit tail. A
 with the frontier it stands at; the end of a body is one `step()` of its own
 (`mdtests/solve_before_exit_in_arm_names_the_frontier.md`).
 
-Inside a `have` body, a tactic that has closed the goal may be followed by
-`close()`, which asserts the completed judgment without emitting a step.
-Any other tactic after closure names the tactic that discharged the goal
+Every explicit `close()` needs an open goal. Consecutive closers can
+discharge successive contract goals. Once a proposition is proved, a
+further tactic in its block names the tactic that discharged the goal
 (`mdtests/tactic_after_closed_goal_is_named.md`).
 
 Scalar `induct` is available only in a pure theorem and may follow earlier
@@ -2856,10 +2856,9 @@ take raw fold expressions and justify the library proofs.
 
 **Form:** `match value [ensuring { ... }] { Type::Variant(fields) => { ... } ... }`
 
-**Core.** In a pure proposition proof (including structural-induction arms), or
-at any execution frontier the proof has reached — unchanged function entry,
-after executed statements, or a loop's `maintain` body — split an ADT of any
-width into exhaustive execution proofs, one arm per constructor.
+**Core.** Split a datatype into one arm per constructor. This works in
+theorems, in a `have` proof before or after return, and at an execution
+frontier, including a loop's `maintain` body.
 
 The live arms are joined by a balanced tree of frontier splits, so three or more
 constructors need no extra wrapper functions. Fields are fresh typed, arm-local
@@ -2917,8 +2916,8 @@ enclosing proposition and leaves the join. When the match ends the block,
 the ordinary implicit closer handles any remaining goal after the join.
 
 Payload names are local to the written arm, including when tactics follow the
-match. The kernel reduces the goal to universally quantified constructor
-implications and checks their complete conjunction. An impossible arm may
+match. The kernel creates one branch per constructor with a universally
+quantified constructor implication as its goal. An impossible arm may
 end with `close()` once that case holds `false`. The arm can establish
 `false` with a checked proof prefix, such as `unfold(r)` to expose a fact
 from an owned resource. This works at function exit in a `match ... ensuring`
@@ -3169,8 +3168,8 @@ simple work or expandable automation from its body.
 **Form:** `if P [ensuring { ... } then] { ... } else { ... }`
 
 **Core.** Split reasoning into contexts containing `P` and `not P`.
-In a proposition proof, `ensuring { ... } then` gives both arms the listed
-facts to prove. The continuation can use those facts and any other facts
+In a proposition proof, `ensuring { ... } then` gives each continuing arm
+the listed facts to prove. The continuation can use those facts and any other facts
 proved by both arms. A bare split rejoins the arms that still owe the
 enclosing proposition. An arm that finishes the proposition leaves the
 join. In a function proof, arms that reach the same live
@@ -3235,7 +3234,7 @@ obligation solver tries to prove it. For example, `x == 0 or x == y` and
 a proposition you choose, since `P or not P` always holds.
 
 Each arm assumes its own disjunct. In a proposition proof, an
-`ensuring` interface lists the facts every arm establishes. The continuation
+`ensuring` interface lists the facts every continuing arm establishes. The continuation
 keeps those and the facts the arms already share. Bare proposition cases
 rejoin the arms that still owe the enclosing proposition. In an execution
 proof the interface can also name owned resources and views. The arms can execute

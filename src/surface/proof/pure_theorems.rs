@@ -4364,7 +4364,6 @@ mod tests {
                         instantiate(forall (k: int32) { k <= 0 }, x);
                         close();
                     }
-                    close();
                 }
             }
         "#;
@@ -4372,8 +4371,8 @@ mod tests {
             .replace("if flag == 0 {", "cases {\n flag == 0 => {")
             .replace("} else {", "}\n flag != 0 => {")
             .replace(
-                "                    }\n                    close();",
-                "                    }\n }\n                    close();",
+                "                    }\n                }",
+                "                    }\n }\n                }",
             );
         for source in [source, cases.as_str()] {
             let verified = verify_instantiation_theorem(source).unwrap();

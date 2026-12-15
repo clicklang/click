@@ -247,13 +247,11 @@ impl<'a> Proof<'a> {
         }
     }
 
-    /// Preserve constructor-specific goals inside the arm and return to the
-    /// original scrutinee spelling before running a shared continuation.
+    /// The arm proves the goal with its constructor substituted. The join restores the parent goal.
     pub(in crate::surface::proof) fn refine_structural_case_goal(
         &self,
         source: &SyntaxTerm,
         arm: &ProofInductionArm,
-        reverse: bool,
     ) -> Result<Self, ClickError> {
         if self
             .goal()
@@ -261,10 +259,7 @@ impl<'a> Proof<'a> {
         {
             return Ok(self.clone());
         }
-        let mut equality = self.structural_case_equality(source, arm);
-        if reverse && let SyntaxProposition::Comparison { left, right, .. } = &mut equality {
-            std::mem::swap(left, right);
-        }
+        let equality = self.structural_case_equality(source, arm);
         if self
             .surface_goal()
             .and_then(|goal| rewrite_click_proposition_by_surface_equality(goal, &equality))
@@ -275,17 +270,7 @@ impl<'a> Proof<'a> {
         let mut transition = self.apply_pure_rewrite(&equality)?;
         transition.clear_existential_projection();
         let state = self.publish_checked_transition(transition)?;
-        let mut proof = self.with_kernel_state(state);
-        if reverse {
-            // Expansion moves the shared continuation into each arm. Retain
-            // this already checked rewrite so replay reaches that same goal.
-            proof.node = ProofNode::step_child(
-                &self.node,
-                self.focused_branch_id(),
-                Arc::new(ProofStep::Rewrite(equality)),
-            );
-        }
-        Ok(proof)
+        Ok(self.with_kernel_state(state))
     }
 
     /// Constructor coverage and fresh field identities come from the ordinary

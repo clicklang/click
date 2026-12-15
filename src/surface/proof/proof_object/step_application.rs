@@ -1960,11 +1960,12 @@ impl<'a> Proof<'a> {
         for fact in &added {
             facts = facts.with_kernel_checked_fact(fact.clone());
         }
-        let complete = self.goal().is_some_and(|goal| facts.contains(goal));
+        // Like scalar induction, this publishes the instance even when
+        // the current goal is already known. Only a closer discharges it.
         Ok(self.checked_fact_transition(
             self.state().locals().clone(),
             facts,
-            complete,
+            false,
             added.clone(),
             added,
         ))

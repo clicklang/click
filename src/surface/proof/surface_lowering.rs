@@ -182,7 +182,6 @@ fn integer_values_for_surface_proposition(
     proposition: &SyntaxProposition,
     theorem_values: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
     local_values: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
-    retained_values: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
 ) -> PersistentBinderMap<crate::kernel::SpecIntegerExpression> {
     let mut referenced = BinderSet::new();
     collect_click_proposition_referenced_binders(proposition, &mut referenced);
@@ -190,7 +189,6 @@ fn integer_values_for_surface_proposition(
     for name in referenced {
         if let Some(value) = local_values
             .get(&name)
-            .or_else(|| retained_values.get(&name))
             .or_else(|| theorem_values.get(&name))
         {
             values = values.with_inserted(name, value.clone());
@@ -203,7 +201,6 @@ fn algebraic_values_for_surface_proposition(
     proposition: &SyntaxProposition,
     theorem_values: &PersistentBinderMap<crate::kernel::SpecAlgebraicExpression>,
     local_values: &PersistentBinderMap<crate::kernel::SpecAlgebraicExpression>,
-    retained_values: &PersistentBinderMap<crate::kernel::SpecAlgebraicExpression>,
 ) -> PersistentBinderMap<crate::kernel::SpecAlgebraicExpression> {
     // Generated binders are selected with written ones: an `intro` of a
     // raised quantifier binds its typed generated name as a proof local.
@@ -214,7 +211,6 @@ fn algebraic_values_for_surface_proposition(
         .filter_map(|name| {
             local_values
                 .get(&name)
-                .or_else(|| retained_values.get(&name))
                 .or_else(|| theorem_values.get(&name))
                 .cloned()
                 .map(|value| (name, value))
@@ -549,13 +545,11 @@ impl<'a> Proof<'a> {
                         .map(|setup| &setup.algebraic_values)
                         .unwrap_or(&empty_algebraic_values),
                     self.local_algebraic_values(),
-                    self.retained_match_algebraic_values(),
                 );
                 let integer_values = integer_values_for_surface_proposition(
                     surface,
                     &context.theorem_context.integer_values,
                     &self.local_integer_values(),
-                    self.retained_match_integer_values(),
                 );
                 // The premises in scope at this point of the proof: the
                 // theorem's `requires` and every fact already proved, exactly
@@ -587,7 +581,6 @@ impl<'a> Proof<'a> {
                     &surface,
                     &Default::default(),
                     self.local_algebraic_values(),
-                    self.retained_match_algebraic_values(),
                 );
                 if allow_recorded
                     && !proposition_contains_old_expression(&surface)
@@ -634,7 +627,6 @@ impl<'a> Proof<'a> {
                     &surface,
                     &Default::default(),
                     self.local_algebraic_values(),
-                    self.retained_match_algebraic_values(),
                 );
                 let elaborated = self.elaborate_outcome_clause(
                     context,
@@ -695,7 +687,6 @@ impl<'a> Proof<'a> {
                     &surface,
                     &Default::default(),
                     self.local_algebraic_values(),
-                    self.retained_match_algebraic_values(),
                 );
                 let pre_state =
                     context.old_reference_state(&execution.core.frontier, &execution.core.state);
@@ -830,7 +821,6 @@ impl<'a> Proof<'a> {
                         .map(|setup| &setup.algebraic_values)
                         .unwrap_or(&empty_algebraic_values),
                     self.local_algebraic_values(),
-                    self.retained_match_algebraic_values(),
                 );
                 // A newly stated pure goal's evaluation conditions are
                 // discharged against the premises in scope where it is
@@ -860,7 +850,6 @@ impl<'a> Proof<'a> {
                     &surface,
                     &Default::default(),
                     self.local_algebraic_values(),
-                    self.retained_match_algebraic_values(),
                 );
                 let elaborated = self.elaborate_fixed_state_clause(
                     context,
@@ -898,7 +887,6 @@ impl<'a> Proof<'a> {
                     &surface,
                     &Default::default(),
                     self.local_algebraic_values(),
-                    self.retained_match_algebraic_values(),
                 );
                 let elaborated = self.elaborate_outcome_clause(
                     context,

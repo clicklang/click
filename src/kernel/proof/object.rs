@@ -1807,36 +1807,6 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
         ))
     }
 
-    /// Constructor exhaustion reduces a proposition to one universally
-    /// quantified implication per constructor. Payloads remain bound until
-    /// ordinary `intro` freshens them; no free case equation is admitted.
-    pub(crate) fn refine_proposition_algebraic_match(
-        &self,
-        value: &crate::kernel::AlgebraicTerm,
-        order: &[usize],
-    ) -> Result<Self, &'static str> {
-        let (goal, facts) = self
-            .focused_proposition()
-            .ok_or("match requires a proposition goal")?;
-        let obligations =
-            Self::proposition_match_obligations(value, order, goal.proposition(), facts)?;
-        fn conjunction(items: &[Proposition]) -> Proposition {
-            if let [only] = items {
-                return only.clone();
-            }
-            let middle = items.len() / 2;
-            Proposition::And(
-                Box::new(conjunction(&items[..middle])),
-                Box::new(conjunction(&items[middle..])),
-            )
-        }
-        let mut refined =
-            super::PropositionObligation::new(conjunction(&obligations), goal.presentation.clone());
-        refined.outcome = goal.outcome.clone();
-        self.replace_focused_obligation(ProofObligation::Proposition(refined))
-            .map_err(|_| "match requires an open proposition goal")
-    }
-
     pub(crate) fn split_proposition_match(
         &self,
         value: &crate::kernel::AlgebraicTerm,
@@ -2192,14 +2162,17 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
                 ) | (ProofObligation::Frontier(_), ProofObligation::Frontier(_))
             )
         };
-        // Outcome propositions borrow an immutable checked execution.
-        // Arms can extend the proof's presentation, for example with a
-        // local mark, while keeping that execution and outcome state.
+        // A proposition can borrow the current execution inside a nested
+        // proof or at an outcome. Every continuing arm must retain that
+        // exact execution below. A live execution frontier has its own join.
         let outcome = match &before.obligation {
             ProofObligation::Proposition(goal) => goal.outcome.as_deref(),
             _ => None,
         };
-        if (before.state.execution.is_some() && outcome.is_none()) || !accepts(&before.obligation) {
+        if !accepts(&before.obligation)
+            || (before.state.execution.is_some()
+                && matches!(before.obligation, ProofObligation::Frontier(_)))
+        {
             return Err("proposition join requires a fixed-state frontier or proposition goal");
         }
         let candidates = children

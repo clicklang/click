@@ -988,14 +988,10 @@ impl<'a> ProofScope<'a> {
                             }
                             updated.outcome = Some(Arc::new(data));
                             obligation = Obligation::Proposition(updated);
-                        } else if let Some(frontier) = &execution {
-                            let mut updated = (**frontier).clone();
-                            updated
-                                .presentation
-                                .surface_propositions
-                                .record_lowering(&proposition, &kernel)?;
-                            execution = Some(Arc::new(updated));
                         } else {
+                            // A nested proposition borrows the frontier. Keep
+                            // its spellings local so the join sees the exact
+                            // execution that entered the split.
                             local_spellings.push((proposition.clone(), kernel.clone()));
                             local_spellings.extend(shared_spellings);
                         }
