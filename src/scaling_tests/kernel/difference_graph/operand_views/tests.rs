@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::test_terms as roots;
 use crate::kernel::{KernelTerm, KernelType};
 #[test]
 fn graph_overflow_queries_visit_shared_dag_nodes_once() {
@@ -16,13 +17,16 @@ fn graph_overflow_queries_visit_shared_dag_nodes_once() {
             );
         }
         let operand = SharedMachineIntegerTerm::from_shared(ty, root).unwrap();
-        let zero = OldMachineTerm::constant(0);
-        let query =
-            OverflowQueryView::from_operands(ty, Op::Add, [operand.operand_view(), V::Old(&zero)])
-                .unwrap();
+        let zero = roots::int32_literal(0);
+        let query = OverflowQueryView::from_operands(
+            ty,
+            Op::Add,
+            [operand.operand_view(), V::Shared(&zero)],
+        )
+        .unwrap();
         let mut graph = DifferenceGraph::new();
         graph.assume_stored_condition(
-            &StoredConditionTerm::int32_equal(OldMachineTerm::var(variable), zero),
+            &roots::conditions::int32_equal(roots::int32_var(variable), zero),
             true,
         );
         let before = KernelTermExport::machine_export_count();
@@ -56,18 +60,16 @@ fn check_changing_context_prefixes(bounded: bool) {
         let ty = MachineIntegerType::Int32;
         let mut root =
             KernelTerm::variable(KernelType::Program(ty.program_type()), Variable(998301));
-        let zero = KernelTermImport::default()
-            .machine_arithmetic(ty, &0u32.into())
-            .unwrap();
+        let zero = roots::int32_literal(0);
         let mut graph = DifferenceGraph::new();
         if bounded {
-            let base = OldMachineTerm::var(Variable(998301));
+            let base = roots::int32_var(Variable(998301));
             graph.assume_stored_condition(
-                &StoredConditionTerm::signed_less_equal(0u32.into(), base.clone()),
+                &roots::conditions::signed_less_equal(roots::int32_literal(0), base.clone()),
                 true,
             );
             graph.assume_stored_condition(
-                &StoredConditionTerm::signed_less_equal(base, 10u32.into()),
+                &roots::conditions::signed_less_equal(base, roots::int32_literal(10)),
                 true,
             );
         }
@@ -93,7 +95,7 @@ fn check_changing_context_prefixes(bounded: bool) {
                         ComparisonOperand::Observation(
                             SharedMachineIntegerTerm::from_shared(ty, root.clone()).unwrap(),
                         ),
-                        ComparisonOperand::Owned(10u32.into()),
+                        ComparisonOperand::Literal(roots::stored(roots::int32_literal(10))),
                     ],
                 };
                 assert_eq!(graph.decide_shared_order(&query), bounded.then_some(true));
@@ -116,9 +118,7 @@ fn growing_shared_order_sources_are_indexed_without_exporting_prefixes() {
         let ty = MachineIntegerType::Int32;
         let mut root =
             KernelTerm::variable(KernelType::Program(ty.program_type()), Variable(998701));
-        let one = KernelTermImport::default()
-            .machine_arithmetic(ty, &1u32.into())
-            .unwrap();
+        let one = roots::int32_literal(1);
         let upper = KernelTerm::variable(KernelType::Program(ty.program_type()), Variable(998702));
         let mut graph = DifferenceGraph::new();
         let exports = KernelTermExport::machine_export_count();

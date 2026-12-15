@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::test_terms as roots;
 
 #[test]
 fn growing_order_paths_reuse_shared_prefixes() {
@@ -10,12 +11,7 @@ fn growing_order_paths_reuse_shared_prefixes() {
             let variable =
                 |id| KernelTerm::variable(KernelType::Program(ty.program_type()), Variable(id));
             let mut root = variable(988001);
-            let zero = crate::kernel::KernelTermImport::default().machine(
-                ty,
-                &OldMachineTerm::machine_constant(
-                    crate::kernel::MachineIntegerConstant::from_signed(ty.format(), 0).unwrap(),
-                ),
-            );
+            let zero = roots::machine_literal(ty, 0);
             let observe = |term| {
                 IntegerTerm::Machine(SharedMachineIntegerTerm::from_shared(ty, term).unwrap())
             };

@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::test_terms as roots;
 use crate::kernel::{
     IntegerTerm, KernelTerm, KernelType, MachineBinaryOp, ProgramType, SharedMachineIntegerTerm,
 };
@@ -97,7 +98,7 @@ fn shared_word_prefix_bounds_do_not_materialize_operands() {
 }
 
 #[test]
-fn native_order_premises_select_retained_promoted_call_bounds() {
+fn written_order_premises_select_retained_promoted_call_bounds() {
     use crate::kernel::{KernelTermExport, PureFunctionArgument};
     for format in [
         MachineIntegerType::Int32,
@@ -106,40 +107,31 @@ fn native_order_premises_select_retained_promoted_call_bounds() {
     ] {
         for truth in [false, true] {
             let _session = crate::kernel::VerificationSession::enter();
-            let call = OldMachineTerm::ClickFunctionApplication {
-                name: "indexed_digit".into(),
-                arguments: vec![PureFunctionArgument::Value(ProgramValue::UInt64(
+            let call = roots::click_call(
+                "indexed_digit",
+                vec![PureFunctionArgument::Value(ProgramValue::UInt64(
                     crate::kernel::RetainedUInt64::literal(7),
                 ))],
-                declared: crate::kernel::DeclaredResultType::int32(),
-            };
-            let endpoint =
-                OldMachineTerm::machine_integer_cast(MachineIntegerType::UInt8, format, call);
+                crate::kernel::DeclaredResultType::int32(),
+            );
+            let endpoint = roots::machine_cast(MachineIntegerType::UInt8, format, call);
             let literal = if format == MachineIntegerType::Int64 {
-                OldMachineTerm::int64_constant(48)
+                roots::int64_literal(48)
             } else {
-                OldMachineTerm::constant(48)
+                roots::int32_literal(48)
             };
             let fact = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 format,
                 CompareRelation::LessEqual,
                 [
-                    crate::kernel::MachineOperandView::Old(&literal),
-                    crate::kernel::MachineOperandView::Old(&endpoint),
+                    crate::kernel::MachineOperandView::Shared(&literal),
+                    crate::kernel::MachineOperandView::Shared(&endpoint),
                 ],
             );
             let mut index = CheckedOrderBounds::default();
             index.adjust(&fact.clone(), truth);
-            let root = KernelTerm::retained_native_machine_operand(format, &endpoint);
+            let root = endpoint;
             let exports = KernelTermExport::machine_export_count();
-            let native = if format == MachineIntegerType::Int64 {
-                index.signed_wide_interval_view(crate::kernel::MachineOperandView::Old(&endpoint))
-            } else {
-                index.interval_view(
-                    crate::kernel::MachineOperandView::Old(&endpoint),
-                    format == MachineIntegerType::UInt32,
-                )
-            };
             let shared = if format == MachineIntegerType::Int64 {
                 index.signed_wide_interval_view(MachineOperandView::Shared(&root))
             } else {
@@ -148,13 +140,17 @@ fn native_order_premises_select_retained_promoted_call_bounds() {
                     format == MachineIntegerType::UInt32,
                 )
             };
-            assert!(native.is_some(), "{format:?}/{truth}");
-            assert_eq!(native, shared, "{format:?}/{truth}");
-            if truth {
-                assert_eq!(shared.unwrap().0, 48);
-            } else {
-                assert_eq!(shared.unwrap().1, 47);
-            }
+            let (min, max) = match format {
+                MachineIntegerType::Int64 => (i64::MIN, i64::MAX),
+                MachineIntegerType::UInt32 => (0, i64::from(u32::MAX)),
+                MachineIntegerType::Int32 => (i64::from(i32::MIN), i64::from(i32::MAX)),
+                _ => unreachable!(),
+            };
+            assert_eq!(
+                shared,
+                Some(if truth { (48, max) } else { (min, 47) }),
+                "{format:?}/{truth}"
+            );
             if format != MachineIntegerType::Int64 {
                 assert_eq!(
                     index.interval_view(

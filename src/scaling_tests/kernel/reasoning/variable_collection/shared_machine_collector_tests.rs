@@ -1,3 +1,4 @@
+use crate::kernel::test_terms as roots;
 #[test]
 fn shared_machine_collector_dag_work_is_linear() {
     use crate::kernel::{KernelTerm, KernelType};
@@ -106,20 +107,15 @@ fn shared_conversion_collectors_visit_common_integer_payloads_once() {
         for _ in 0..size {
             common = IntegerTerm::Add(common.clone(), common).into();
         }
-        let mut importer = KernelTermImport::default();
-        let mut root = importer
-            .machine_arithmetic(format, &OldMachineTerm::constant(0))
-            .unwrap();
+        let mut root = roots::machine_literal(format, 0);
         for index in 0..size {
-            let conversion = OldMachineTerm::IntegerToMachine {
-                destination: format,
-                value: IntegerTerm::Add(
+            let leaf = roots::integer_to_machine(
+                format,
+                IntegerTerm::Add(
                     common.clone(),
                     IntegerTerm::constant_i64(index as i64).into(),
-                )
-                .into(),
-            };
-            let leaf = importer.machine_arithmetic(format, &conversion).unwrap();
+                ),
+            );
             root = KernelTerm::machine_binary_shared(format, MachineBinaryOp::Add, [root, leaf]);
         }
         let term =

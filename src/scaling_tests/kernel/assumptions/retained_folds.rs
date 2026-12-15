@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::test_terms as roots;
 use crate::kernel::{
     ExecutionValue, KernelFoldIndex, KernelIntegerOperator, KernelTermExport, KernelTermImport,
 };
@@ -13,9 +14,9 @@ fn common_fold_read_dependencies_visit_shared_bodies_once_and_recheck_states() {
             pointer.clone(),
             crate::kernel::test_terms::int32_literal_value(1),
         );
-        let read = IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
+        let read = IntegerTerm::Machine(roots::shared_machine(
             MachineIntegerType::Int32,
-            OldMachineTerm::read_named(
+            roots::read_word(
                 ProgramPoint::at(&(crate::kernel::intern_memory_ref(&current))),
                 Box::new(pointer.clone()),
                 LoadKind::Int32,
@@ -55,23 +56,19 @@ fn common_fold_read_dependencies_visit_shared_bodies_once_and_recheck_states() {
 
 #[test]
 fn nested_machine_fold_dependencies_share_initial_and_body_subgraphs() {
-    use crate::kernel::{KernelTerm, KernelType, MachineBinaryOp, MachineOperandView};
+    use crate::kernel::{KernelTerm, KernelType, MachineBinaryOp};
     for size in [4, 8, 16] {
         let _session = crate::kernel::VerificationSession::enter();
         let memory = SymbolicMemory::new();
         let pointer = Address::symbolic(Variable(972010));
-        let read = OldMachineTerm::read_named(
+        let read = roots::read_word(
             ProgramPoint::at(&(crate::kernel::intern_memory_ref(&memory))),
             Box::new(pointer.clone()),
             LoadKind::Int32,
         );
         let format = MachineIntegerType::Int32;
-        let mut child =
-            KernelTerm::retained_machine_operand(format, MachineOperandView::Old(&read));
-        let zero = KernelTerm::retained_machine_operand(
-            format,
-            MachineOperandView::Old(&OldMachineTerm::constant(0)),
-        );
+        let mut child = read;
+        let zero = roots::int32_literal(0);
         let bound = KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(972011));
         let mut last = None;
         for _ in 0..size {

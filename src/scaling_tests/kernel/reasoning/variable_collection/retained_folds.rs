@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::test_terms as roots;
 use crate::kernel::{KernelFoldIndex, KernelIntegerOperator, KernelTermExport};
 
 #[test]
@@ -223,13 +224,13 @@ fn float_arithmetic_reader_summaries_visit_shared_operands_once() {
 fn cached_integer_condition_variable_readers_reuse_the_produced_operands() {
     use crate::kernel::{
         BooleanOperandView, IntegerComparisonOperator, IntegerTerm, KernelTermImport,
-        MachineIntegerType, OldMachineTerm,
+        MachineIntegerType,
     };
     for size in [16, 64, 256] {
         let _session = crate::kernel::VerificationSession::enter();
         let machine = IntegerTerm::from_machine(
             MachineIntegerType::UInt64,
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(979101))),
+            crate::kernel::MachineOperandView::Shared(&roots::uint64_var(Variable(979101))),
         )
         .unwrap();
         let mut operand = KernelTerm::integer_operation(
