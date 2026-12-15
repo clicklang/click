@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::kernel::StoredConditionTerm;
+use crate::kernel::test_terms as roots;
 
 #[test]
 fn close_on_exact_contradiction_uses_bounded_work() {
@@ -715,9 +716,9 @@ fn literal_constructor_field_known_work_scales_with_the_goal() {
                 )],
             ))),
         };
-        let field = |value| AlgebraicValue::Program(crate::kernel::int32(value));
+        let field = |value| AlgebraicValue::Program(roots::int32_value(value));
         let constructor = |last| {
-            let mut fields = vec![field(OldMachineTerm::constant(0)); count - 1];
+            let mut fields = vec![field(roots::int32_literal(0)); count - 1];
             fields.push(field(last));
             AlgebraicTerm {
                 algebraic_type: ty.clone(),
@@ -730,20 +731,20 @@ fn literal_constructor_field_known_work_scales_with_the_goal() {
         let goal = |last| {
             Proposition::condition_is(
                 crate::kernel::StoredConditionTerm::algebraic_equal(
-                    &constructor(OldMachineTerm::constant(0)),
+                    &constructor(roots::int32_literal(0)),
                     &constructor(last),
                 ),
                 false,
             )
         };
-        let distinct = goal(OldMachineTerm::constant(1));
-        let symbolic = goal(OldMachineTerm::var(Variable(970103)));
+        let distinct = goal(roots::int32_literal(1));
+        let symbolic = goal(roots::int32_var(Variable(970103)));
         let mut samples = [Vec::new(), Vec::new()];
         for size in [0, 16, 64, 256] {
             let facts = (0..size)
                 .flat_map(|index| {
                     [
-                        goal(OldMachineTerm::var(Variable(970104 + index))),
+                        goal(roots::int32_var(Variable(970104 + index))),
                         Proposition::Predicate {
                             name: format!("unrelated_{index}"),
                             arguments: vec![],
@@ -863,32 +864,32 @@ fn strict_literal_remainder_bound_known_work_ignores_context_growth() {
     for size in [16, 64, 256] {
         let _session = crate::kernel::VerificationSession::enter();
         let format = MachineIntegerType::UInt64;
-        let dividend = OldMachineTerm::var(Variable(970500));
+        let dividend = roots::uint64_var(Variable(970500));
         let strict_bound = |left, right| {
             Proposition::condition_is(
                 StoredConditionTerm::machine_compare(
                     format,
                     CompareRelation::LessThan,
                     [
-                        crate::kernel::MachineOperandView::Old(&left),
-                        crate::kernel::MachineOperandView::Old(&right),
+                        crate::kernel::MachineOperandView::Shared(&left),
+                        crate::kernel::MachineOperandView::Shared(&right),
                     ],
                 ),
                 true,
             )
         };
-        let remainder = OldMachineTerm::written_binary(
+        let remainder = roots::binary(
             format,
             MachineBinaryOp::Remainder,
             dividend.clone(),
-            OldMachineTerm::uint64_constant(1000),
+            roots::uint64_literal(1000),
         );
         let facts = (0..size)
             .flat_map(|index| {
                 [
                     strict_bound(
                         dividend.clone(),
-                        OldMachineTerm::var(Variable(971000 + index)),
+                        roots::uint64_var(Variable(971000 + index)),
                     ),
                     Proposition::Predicate {
                         name: format!("unrelated_{index}"),
@@ -900,7 +901,7 @@ fn strict_literal_remainder_bound_known_work_ignores_context_growth() {
         let facts = PureFactStore::from_ordered(&facts);
         for ((bound, expected), costs) in [(1000, true), (999, false)].into_iter().zip(&mut samples)
         {
-            let goal = strict_bound(remainder.clone(), OldMachineTerm::uint64_constant(bound));
+            let goal = strict_bound(remainder.clone(), roots::uint64_literal(bound));
             let proof = known_computation_proof(goal, facts.clone());
             let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
                 proof.apply_close_by_fact(PropositionKnownContext::Exact)
@@ -924,31 +925,25 @@ fn unsigned_remainder_dividend_bound_known_work_ignores_context_growth() {
     for size in [16, 64, 256] {
         let _session = crate::kernel::VerificationSession::enter();
         let ty = MachineIntegerType::UInt64;
-        let dividend = OldMachineTerm::var(Variable(975_500));
-        let divisor = OldMachineTerm::var(Variable(975_501));
+        let dividend = roots::uint64_var(Variable(975_500));
+        let divisor = roots::uint64_var(Variable(975_501));
         let relation = |relation, left, right| {
             Proposition::condition_is(
                 StoredConditionTerm::machine_compare(
                     ty,
                     relation,
                     [
-                        crate::kernel::MachineOperandView::Old(&left),
-                        crate::kernel::MachineOperandView::Old(&right),
+                        crate::kernel::MachineOperandView::Shared(&left),
+                        crate::kernel::MachineOperandView::Shared(&right),
                     ],
                 ),
                 true,
             )
         };
-        let positive = |value| {
-            relation(
-                CompareRelation::LessThan,
-                OldMachineTerm::uint64_constant(0),
-                value,
-            )
-        };
+        let positive = |value| relation(CompareRelation::LessThan, roots::uint64_literal(0), value);
         let goal = relation(
             CompareRelation::LessEqual,
-            OldMachineTerm::written_binary(
+            roots::binary(
                 ty,
                 MachineBinaryOp::Remainder,
                 dividend.clone(),
@@ -962,7 +957,7 @@ fn unsigned_remainder_dividend_bound_known_work_ignores_context_growth() {
                     relation(
                         CompareRelation::LessThan,
                         divisor.clone(),
-                        OldMachineTerm::var(Variable(976_000 + index)),
+                        roots::uint64_var(Variable(976_000 + index)),
                     ),
                     Proposition::Predicate {
                         name: format!("unrelated_{index}"),
@@ -1003,17 +998,17 @@ fn signed_quotient_sign_known_work_ignores_context_growth() {
     for size in [8, 32, 64] {
         let _session = crate::kernel::VerificationSession::enter();
         let ty = MachineIntegerType::Int32;
-        let n = OldMachineTerm::var(Variable(977_500));
-        let d = OldMachineTerm::var(Variable(977_501));
-        let zero = OldMachineTerm::constant(0);
+        let n = roots::int32_var(Variable(977_500));
+        let d = roots::int32_var(Variable(977_501));
+        let zero = roots::int32_literal(0);
         let relation = |relation, left, right, truth| {
             Proposition::condition_is(
                 StoredConditionTerm::machine_compare(
                     ty,
                     relation,
                     [
-                        crate::kernel::MachineOperandView::Old(&left),
-                        crate::kernel::MachineOperandView::Old(&right),
+                        crate::kernel::MachineOperandView::Shared(&left),
+                        crate::kernel::MachineOperandView::Shared(&right),
                     ],
                 ),
                 truth,
@@ -1022,7 +1017,7 @@ fn signed_quotient_sign_known_work_ignores_context_growth() {
         let goal = relation(
             CompareRelation::LessEqual,
             zero.clone(),
-            OldMachineTerm::written_binary(ty, MachineBinaryOp::Divide, n.clone(), d.clone()),
+            roots::binary(ty, MachineBinaryOp::Divide, n.clone(), d.clone()),
             true,
         );
         let mut facts = vec![
@@ -1033,7 +1028,7 @@ fn signed_quotient_sign_known_work_ignores_context_growth() {
             facts.push(relation(
                 CompareRelation::LessThan,
                 d.clone(),
-                OldMachineTerm::var(Variable(978_000 + index)),
+                roots::int32_var(Variable(978_000 + index)),
                 true,
             ));
             facts.push(Proposition::Predicate {
@@ -1047,7 +1042,7 @@ fn signed_quotient_sign_known_work_ignores_context_growth() {
                 facts.with_fact(relation(
                     CompareRelation::Equal,
                     n.clone(),
-                    OldMachineTerm::constant(i32::MIN as u32),
+                    roots::int32_literal(i32::MIN as u32),
                     false,
                 ))
             } else {
@@ -1073,8 +1068,8 @@ fn signed_quotient_sign_known_work_ignores_context_growth() {
 fn unchanged_machine_fold_known_work_ignores_context_growth() {
     use crate::kernel::{CompareRelation, MachineIntegerType};
     let _session = crate::kernel::VerificationSession::enter();
-    let seed = OldMachineTerm::var(Variable(984_001));
-    let end = OldMachineTerm::var(Variable(984_002));
+    let seed = roots::int32_var(Variable(984_001));
+    let end = roots::int32_var(Variable(984_002));
     let accumulator = Variable(984_003);
     let item = Variable(984_004);
     let comparison = |relation, left, right| {
@@ -1083,8 +1078,8 @@ fn unchanged_machine_fold_known_work_ignores_context_growth() {
                 MachineIntegerType::Int32,
                 relation,
                 [
-                    crate::kernel::MachineOperandView::Old(&left),
-                    crate::kernel::MachineOperandView::Old(&right),
+                    crate::kernel::MachineOperandView::Shared(&left),
+                    crate::kernel::MachineOperandView::Shared(&right),
                 ],
             ),
             true,
@@ -1097,7 +1092,7 @@ fn unchanged_machine_fold_known_work_ignores_context_growth() {
                     comparison(
                         CompareRelation::LessEqual,
                         end.clone(),
-                        OldMachineTerm::var(Variable(985_000 + index)),
+                        roots::int32_var(Variable(985_000 + index)),
                     ),
                     Proposition::Predicate {
                         name: format!("unrelated_{index}"),
@@ -1108,14 +1103,14 @@ fn unchanged_machine_fold_known_work_ignores_context_growth() {
             .collect::<Vec<_>>();
         let facts = PureFactStore::from_ordered(&facts);
         [accumulator, item].map(|body| {
-            let fold = OldMachineTerm::RangeFold {
-                start: Box::new(OldMachineTerm::constant(0)),
-                end: Box::new(end.clone()),
-                initial: Box::new(seed.clone()),
+            let fold = roots::int32_fold_node(
+                roots::int32_literal(0),
+                end.clone(),
+                seed.clone(),
                 accumulator,
                 item,
-                body: Box::new(OldMachineTerm::var(body)),
-            };
+                roots::int32_var(body),
+            );
             let goal = comparison(CompareRelation::Equal, fold, seed.clone());
             let proof = known_computation_proof(goal, facts.clone());
             let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -1137,25 +1132,21 @@ fn unfolded_machine_range_known_work_ignores_context_growth() {
     use crate::kernel::{CompareRelation, MachineBinaryOp, MachineIntegerType};
     let _session = crate::kernel::VerificationSession::enter();
     let ty = MachineIntegerType::UInt64;
-    let input = OldMachineTerm::var(Variable(996_001));
-    let word = OldMachineTerm::uint64_constant;
+    let input = roots::uint64_var(Variable(996_001));
+    let word = roots::uint64_literal;
     let guard = StoredConditionTerm::machine_compare(
         ty,
         CompareRelation::LessThan,
         [
-            crate::kernel::MachineOperandView::Old(&input),
-            crate::kernel::MachineOperandView::Old(&word(10)),
+            crate::kernel::MachineOperandView::Shared(&input),
+            crate::kernel::MachineOperandView::Shared(&word(10)),
         ],
     );
-    let decimal_length = OldMachineTerm::logical_machine_binary(
+    let decimal_length = roots::binary(
         ty,
         MachineBinaryOp::Add,
         word(1),
-        OldMachineTerm::If {
-            condition: guard,
-            then_term: word(0).into(),
-            else_term: word(1).into(),
-        },
+        roots::machine_if(&guard, word(0), word(1)),
     );
     let samples = [8, 32, 64].map(|count| {
         let facts = (0..count)
@@ -1166,8 +1157,8 @@ fn unfolded_machine_range_known_work_ignores_context_growth() {
                             ty,
                             CompareRelation::LessEqual,
                             [
-                                crate::kernel::MachineOperandView::Old(&input),
-                                crate::kernel::MachineOperandView::Old(&word(100 + i)),
+                                crate::kernel::MachineOperandView::Shared(&input),
+                                crate::kernel::MachineOperandView::Shared(&word(100 + i)),
                             ],
                         ),
                         true,
@@ -1186,8 +1177,8 @@ fn unfolded_machine_range_known_work_ignores_context_growth() {
                     ty,
                     CompareRelation::LessEqual,
                     [
-                        crate::kernel::MachineOperandView::Old(&decimal_length),
-                        crate::kernel::MachineOperandView::Old(&word(bound)),
+                        crate::kernel::MachineOperandView::Shared(&decimal_length),
+                        crate::kernel::MachineOperandView::Shared(&word(bound)),
                     ],
                 ),
                 true,
@@ -1496,20 +1487,20 @@ fn known_compound_comparison_work_is_linear_in_selected_clauses() {
         let _session = crate::kernel::VerificationSession::enter();
         let clause = |id: u64, shared| {
             let leaf = |bound| {
-                let native = StoredConditionTerm::int32_equal(
-                    OldMachineTerm::written_binary(
+                let written = roots::conditions::int32_equal(
+                    roots::binary(
                         crate::kernel::MachineIntegerType::Int32,
                         crate::kernel::MachineBinaryOp::Add,
-                        OldMachineTerm::var(Variable(989_000 + id)),
-                        OldMachineTerm::constant(1),
+                        roots::int32_var(Variable(989_000 + id)),
+                        roots::int32_literal(1),
                     ),
-                    OldMachineTerm::constant(bound),
+                    roots::int32_literal(bound),
                 );
                 Proposition::condition_is(
                     if shared {
-                        retained_arithmetic_comparison(native.producer_view()).unwrap()
+                        retained_arithmetic_comparison(written.producer_view()).unwrap()
                     } else {
-                        native
+                        written
                     },
                     true,
                 )
@@ -1620,29 +1611,31 @@ fn automatic_object_separation_ignores_ambient_address_facts() {
 fn selected_match_conditionals_known_work_ignores_context_growth() {
     use crate::kernel::{CompareRelation, MachineIntegerType};
     let _session = crate::kernel::VerificationSession::enter();
-    let payload = OldMachineTerm::var(Variable(986_000));
-    let expected = OldMachineTerm::var(Variable(986_001));
+    let payload = roots::int32_var(Variable(986_000));
+    let expected = roots::int32_var(Variable(986_001));
     let compare = |relation, left, right| {
         StoredConditionTerm::machine_compare(
             MachineIntegerType::Int32,
             relation,
             [
-                crate::kernel::MachineOperandView::Old(&left),
-                crate::kernel::MachineOperandView::Old(&right),
+                crate::kernel::MachineOperandView::Shared(&left),
+                crate::kernel::MachineOperandView::Shared(&right),
             ],
         )
     };
-    let conditional = |left, right, then_term| OldMachineTerm::If {
-        condition: crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-            MachineIntegerType::Int32,
-            CompareRelation::Equal,
-            [
-                crate::kernel::MachineOperandView::Old(&left),
-                crate::kernel::MachineOperandView::Old(&right),
-            ],
-        ),
-        then_term: Box::new(then_term),
-        else_term: Box::new(OldMachineTerm::constant(0)),
+    let conditional = |left, right, then_term| {
+        roots::int32_if(
+            &crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                [
+                    crate::kernel::MachineOperandView::Shared(&left),
+                    crate::kernel::MachineOperandView::Shared(&right),
+                ],
+            ),
+            then_term,
+            roots::int32_literal(0),
+        )
     };
     let measurements = [8, 32, 64].map(|size| {
         let facts = (0..size)
@@ -1652,7 +1645,7 @@ fn selected_match_conditionals_known_work_ignores_context_growth() {
                         compare(
                             CompareRelation::LessEqual,
                             payload.clone(),
-                            OldMachineTerm::var(Variable(987_000 + index)),
+                            roots::int32_var(Variable(987_000 + index)),
                         ),
                         true,
                     ),
@@ -1671,11 +1664,11 @@ fn selected_match_conditionals_known_work_ignores_context_growth() {
                 conditional(
                     payload.clone(),
                     guard_value.clone(),
-                    OldMachineTerm::constant(1),
+                    roots::int32_literal(1),
                 ),
             );
             let goal = Proposition::condition_is(
-                compare(CompareRelation::Equal, nested, OldMachineTerm::constant(1)),
+                compare(CompareRelation::Equal, nested, roots::int32_literal(1)),
                 true,
             );
             let proof = known_computation_proof(goal, facts.clone());
@@ -1755,36 +1748,43 @@ fn pointer_index_projection_looks_up_only_its_full_width_bound() {
 #[test]
 fn known_constructor_order_looks_up_only_the_selected_payload_bound() {
     use crate::kernel::{
-        AlgebraicBitvectorMatchArm, AlgebraicTermNode, AlgebraicValue, AlgebraicValueType,
-        CompareRelation, KernelMatch, MachineIntegerType, ProgramType,
+        AlgebraicTermNode, AlgebraicValue, AlgebraicValueType, CompareRelation, KernelMatch,
+        KernelMatchArm, MachineIntegerType, ProgramType,
     };
     let _session = crate::kernel::VerificationSession::enter();
-    let payload = OldMachineTerm::var(Variable(986_001));
-    let binding = OldMachineTerm::var(Variable(986_002));
-    let field = |term| AlgebraicValue::Program(crate::kernel::int32(term));
+    let payload = roots::int32_var(Variable(986_001));
+    let binding = roots::int32_var(Variable(986_002));
+    let field = |term| AlgebraicValue::Program(roots::int32_value(term));
     let mut scrutinee =
         KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(ProgramType::Int32)]);
     scrutinee.node = AlgebraicTermNode::Constructor {
         variant: "Arm".into(),
         fields: vec![field(payload.clone())],
     };
-    let matched = OldMachineTerm::AlgebraicMatch {
-        scrutinee: Box::new(scrutinee),
-        arms: vec![AlgebraicBitvectorMatchArm {
-            variant: "Arm".into(),
-            bindings: vec![field(binding.clone())],
-            body: binding,
-            binding_names: Default::default(),
-        }],
-    };
+    let scrutinee = crate::kernel::KernelTermImport::default()
+        .argument(&crate::kernel::PureFunctionArgument::algebraic(scrutinee));
+    let matched = KernelMatch::new(
+        crate::kernel::KernelType::Program(ProgramType::Int32),
+        scrutinee,
+        vec![(
+            KernelMatchArm {
+                variant: "Arm".into(),
+                bindings: vec![binding.clone()],
+                binding_names: Default::default(),
+            },
+            binding,
+        )],
+    )
+    .unwrap()
+    .into_term();
     let bound = |term, upper| {
         Proposition::condition_is(
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::LessThan,
                 [
-                    crate::kernel::MachineOperandView::Old(&term),
-                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(upper)),
+                    crate::kernel::MachineOperandView::Shared(&term),
+                    crate::kernel::MachineOperandView::Shared(&roots::int32_literal(upper)),
                 ],
             ),
             true,
@@ -1795,7 +1795,7 @@ fn known_constructor_order_looks_up_only_the_selected_payload_bound() {
         for index in 0..size {
             premises.push(bound(payload.clone(), 100 + index));
             premises.push(bound(
-                OldMachineTerm::var(Variable(987_000 + u64::from(index))),
+                roots::int32_var(Variable(987_000 + u64::from(index))),
                 9,
             ));
         }
@@ -1807,14 +1807,14 @@ fn known_constructor_order_looks_up_only_the_selected_payload_bound() {
                 .clone()
                 .assume_proposition(written)
                 .indexed_constant_interval_view(
-                    crate::kernel::MachineOperandView::Old(&payload),
+                    crate::kernel::MachineOperandView::Shared(&payload),
                     false,
                 )
         });
         assert_eq!(interval, Some((i64::from(i32::MIN), 8)));
         assert_eq!(
             context.indexed_constant_interval_view(
-                crate::kernel::MachineOperandView::Old(&payload),
+                crate::kernel::MachineOperandView::Shared(&payload),
                 false
             ),
             Some((i64::from(i32::MIN), 99))
