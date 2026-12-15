@@ -3391,79 +3391,41 @@ pub(super) fn evaluate_program_lvalue_paths_with_bounds(
             facts: Vec::new().into(),
             obligations: Vec::new(),
         }],
-        ProgramExpression::Load(pointer_expression) => {
-            let Some(value_type) = program_expression_pointee_type(state, pointer_expression)
-            else {
-                return Ok(vec![LValuePath {
-                    outcome: LValueOutcome::RuntimeError(RuntimeError::IndeterminatePointeeType),
-                    facts: Vec::new().into(),
-                    obligations: Vec::new(),
-                }]);
-            };
-            let mut paths = Vec::new();
-            for pointer_path in retained_expression::evaluate_access_address_paths(
-                state,
-                pointer_expression,
-                result_use,
-                assumptions,
-                budget,
-            )? {
-                let outcome = pointer_path
-                    .outcome
-                    .map_value(|value| value.pointer().cloned());
-                paths.push(match outcome {
-                    // A dereference reads through a thin pointer; a slice's
-                    // elements are read through `s.as_ptr()`.
-                    ExpressionOutcome::Value(Some(pointer)) if pointer.is_wide() => LValuePath {
-                        outcome: LValueOutcome::RuntimeError(RuntimeError::ThinPointerRequired {
-                            operation: "a dereference",
-                        }),
-                        facts: pointer_path.facts,
-                        obligations: pointer_path.obligations,
-                    },
-                    ExpressionOutcome::Value(Some(pointer)) => LValuePath {
-                        outcome: LValueOutcome::LValue(
-                            LValue::memory_with_volatile(
-                                pointer.address().clone(),
-                                value_type,
-                                false,
-                            )
-                            .with_bounds_of(&pointer)
-                            .with_access_class(CAccessClass::of_kernel_type(value_type)),
-                        ),
-                        facts: pointer_path.facts,
-                        obligations: pointer_path.obligations,
-                    },
-                    ExpressionOutcome::Value(None) => LValuePath {
-                        outcome: LValueOutcome::RuntimeError(RuntimeError::TypeMismatch),
-                        facts: pointer_path.facts,
-                        obligations: pointer_path.obligations,
-                    },
-                    ExpressionOutcome::UndefinedBehavior(undefined_behavior) => LValuePath {
-                        outcome: LValueOutcome::UndefinedBehavior(undefined_behavior),
-                        facts: pointer_path.facts,
-                        obligations: pointer_path.obligations,
-                    },
-                    ExpressionOutcome::RuntimeError(error) => LValuePath {
-                        outcome: LValueOutcome::RuntimeError(error),
-                        facts: pointer_path.facts,
-                        obligations: pointer_path.obligations,
-                    },
-                });
-            }
-            paths
-        }
-        ProgramExpression::TypedLoad {
+        ProgramExpression::Load(pointer_expression)
+        | ProgramExpression::TypedLoad {
             pointer: pointer_expression,
-            value_type,
-            volatile,
-            pointee_constant,
-            access_class,
             ..
         } => {
-            let access_class = access_class
-                .clone()
-                .or_else(|| CAccessClass::of_kernel_type(*value_type));
+            let (value_type, volatile, pointee_constant, access_class) =
+                if let ProgramExpression::TypedLoad {
+                    value_type,
+                    volatile,
+                    pointee_constant,
+                    access_class,
+                    ..
+                } = expression
+                {
+                    (
+                        *value_type,
+                        *volatile,
+                        *pointee_constant,
+                        access_class.clone(),
+                    )
+                } else {
+                    let Some(value_type) =
+                        program_expression_pointee_type(state, pointer_expression)
+                    else {
+                        return Ok(vec![LValuePath {
+                            outcome: LValueOutcome::RuntimeError(
+                                RuntimeError::IndeterminatePointeeType,
+                            ),
+                            facts: Vec::new().into(),
+                            obligations: Vec::new(),
+                        }]);
+                    };
+                    (value_type, false, false, None)
+                };
+            let access_class = access_class.or_else(|| CAccessClass::of_kernel_type(value_type));
             let mut paths = Vec::new();
             for pointer_path in retained_expression::evaluate_access_address_paths(
                 state,
@@ -3472,48 +3434,38 @@ pub(super) fn evaluate_program_lvalue_paths_with_bounds(
                 assumptions,
                 budget,
             )? {
-                let outcome = pointer_path
+                let outcome = match pointer_path
                     .outcome
-                    .map_value(|value| value.pointer().cloned());
-                paths.push(match outcome {
-                    // A dereference reads through a thin pointer; a slice's
-                    // elements are read through `s.as_ptr()`.
-                    ExpressionOutcome::Value(Some(pointer)) if pointer.is_wide() => LValuePath {
-                        outcome: LValueOutcome::RuntimeError(RuntimeError::ThinPointerRequired {
+                    .map_value(|value| value.pointer().cloned())
+                {
+                    // A slice's elements are read through its thin data pointer.
+                    ExpressionOutcome::Value(Some(pointer)) if pointer.is_wide() => {
+                        LValueOutcome::RuntimeError(RuntimeError::ThinPointerRequired {
                             operation: "a dereference",
-                        }),
-                        facts: pointer_path.facts,
-                        obligations: pointer_path.obligations,
-                    },
-                    ExpressionOutcome::Value(Some(pointer)) => LValuePath {
-                        outcome: LValueOutcome::LValue(
-                            LValue::memory_with_volatile(
-                                pointer.address().clone(),
-                                *value_type,
-                                *volatile,
-                            )
-                            .with_pointee_constant(*pointee_constant)
-                            .with_bounds_of(&pointer)
-                            .with_access_class(access_class.clone()),
-                        ),
-                        facts: pointer_path.facts,
-                        obligations: pointer_path.obligations,
-                    },
-                    ExpressionOutcome::Value(None) => LValuePath {
-                        outcome: LValueOutcome::RuntimeError(RuntimeError::TypeMismatch),
-                        facts: pointer_path.facts,
-                        obligations: pointer_path.obligations,
-                    },
-                    ExpressionOutcome::UndefinedBehavior(undefined_behavior) => LValuePath {
-                        outcome: LValueOutcome::UndefinedBehavior(undefined_behavior),
-                        facts: pointer_path.facts,
-                        obligations: pointer_path.obligations,
-                    },
-                    ExpressionOutcome::RuntimeError(error) => LValuePath {
-                        outcome: LValueOutcome::RuntimeError(error),
-                        facts: pointer_path.facts,
-                        obligations: pointer_path.obligations,
-                    },
+                        })
+                    }
+                    ExpressionOutcome::Value(Some(pointer)) => LValueOutcome::LValue(
+                        LValue::memory_with_volatile(
+                            pointer.address().clone(),
+                            value_type,
+                            volatile,
+                        )
+                        .with_pointee_constant(pointee_constant)
+                        .with_bounds_of(&pointer)
+                        .with_access_class(access_class.clone()),
+                    ),
+                    ExpressionOutcome::Value(None) => {
+                        LValueOutcome::RuntimeError(RuntimeError::TypeMismatch)
+                    }
+                    ExpressionOutcome::UndefinedBehavior(error) => {
+                        LValueOutcome::UndefinedBehavior(error)
+                    }
+                    ExpressionOutcome::RuntimeError(error) => LValueOutcome::RuntimeError(error),
+                };
+                paths.push(LValuePath {
+                    outcome,
+                    facts: pointer_path.facts,
+                    obligations: pointer_path.obligations,
                 });
             }
             paths
