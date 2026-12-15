@@ -459,18 +459,7 @@ impl Parser {
         if !self.verifies_rust() {
             return name;
         }
-        match name.as_str() {
-            "int8" => "i8",
-            "int16" => "i16",
-            "int32" => "i32",
-            "int64" => "i64",
-            "uint8" => "u8",
-            "uint16" => "u16",
-            "uint32" => "u32",
-            "uint64" => "u64",
-            other => other,
-        }
-        .to_string()
+        crate::surface::diagnostics::rust_integer_name(&name).to_owned()
     }
 
     /// The value of `let name: interface_type = value;`: an unsuffixed literal, or

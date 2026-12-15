@@ -9175,13 +9175,8 @@ fn describe_additive_contract_expression(expression: &SyntaxTerm) -> String {
     output
 }
 
-/// A `let` annotation as the file's language spells it.
-fn describe_let_type(click_type: &ClickType) -> String {
-    let name = describe_click_type(click_type);
-    if !rust_spelling() {
-        return name;
-    }
-    match name.as_str() {
+pub(in crate::surface) fn rust_integer_name(type_name: &str) -> &str {
+    match type_name {
         "int8" => "i8",
         "int16" => "i16",
         "int32" => "i32",
@@ -9190,9 +9185,20 @@ fn describe_let_type(click_type: &ClickType) -> String {
         "uint16" => "u16",
         "uint32" => "u32",
         "uint64" => "u64",
+        other => other,
+    }
+}
+
+/// A `let` annotation as the file's language spells it.
+fn describe_let_type(click_type: &ClickType) -> String {
+    let name = describe_click_type(click_type);
+    if !rust_spelling() {
+        return name;
+    }
+    match name.as_str() {
         "int128" => "i128",
         "uint128" => "u128",
-        other => other,
+        other => rust_integer_name(other),
     }
     .to_string()
 }
