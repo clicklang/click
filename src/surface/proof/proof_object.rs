@@ -3692,14 +3692,52 @@ impl<'a> Proof<'a> {
                         .entry(variable)
                         .or_insert_with(|| SurfaceBinder::from("exception"));
                 }
+                // A returned 8- or 16-bit machine operation, which a Rust
+                // function computes at its own width, has no Surface
+                // spelling: contract arithmetic promotes narrow operands to
+                // `int`. It is named `result` by its identity, where it was
+                // introduced. Every other returned term keeps its own
+                // spelling.
+                let result_term = if result_variable.is_some() {
+                    None
+                } else {
+                    view.fixed_state
+                        .result
+                        .map(crate::surface::FixedStateResult::to_stored)
+                        .as_ref()
+                        .and_then(|value| value.shared().cloned())
+                        .map(|term| match term.node() {
+                            crate::kernel::KernelTermNode::ProgramParameter { operand } => {
+                                operand.clone()
+                            }
+                            _ => term,
+                        })
+                        .filter(|term| {
+                            matches!(
+                                term.node(),
+                                crate::kernel::KernelTermNode::MachineBinary {
+                                    format: crate::kernel::MachineIntegerType::Int8
+                                        | crate::kernel::MachineIntegerType::Int16
+                                        | crate::kernel::MachineIntegerType::UInt8
+                                        | crate::kernel::MachineIntegerType::UInt16,
+                                    ..
+                                }
+                            )
+                        })
+                };
                 synthesis::with_synthesis_result_variable(result_variable, || {
-                    synthesis::with_proof_binder_names(std::sync::Arc::new(binder_names), || {
-                        synthesis::synthesize_surface_proposition_at_entry_post_with_bound_variable_names(
-                            goal,
-                            view.parameter_binding,
-                            view.fixed_state.pre_state,
-                            view.fixed_state.state,
-                            &bound_variable_names,
+                    synthesis::with_synthesis_result_term(result_term, || {
+                        synthesis::with_proof_binder_names(
+                            std::sync::Arc::new(binder_names),
+                            || {
+                                synthesis::synthesize_surface_proposition_at_entry_post_with_bound_variable_names(
+                                goal,
+                                view.parameter_binding,
+                                view.fixed_state.pre_state,
+                                view.fixed_state.state,
+                                &bound_variable_names,
+                            )
+                            },
                         )
                     })
                 })
