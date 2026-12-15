@@ -908,19 +908,14 @@ pub(super) fn parse_file_items_for_module(
     Ok((file, models))
 }
 
-/// Whether `name` is the leading word of a built-in tactic or proof form, which
+/// Whether `name` names a built-in tactic or proof form that
 /// a user-defined tactic may not shadow.
 fn is_builtin_tactic_spelling(name: &str) -> bool {
-    matches!(name, "let" | "by" | "sorry")
+    matches!(name, "by" | "sorry")
         || removed_tactic_refusal(name).is_some()
-        || crate::surface::PUBLIC_TACTIC_FORMS.iter().any(|form| {
-            form.id != "user-tactic"
-                && form
-                    .syntax
-                    .split(|character: char| !(character.is_alphanumeric() || character == '_'))
-                    .next()
-                    == Some(name)
-        })
+        || crate::surface::PUBLIC_TACTIC_FORMS
+            .iter()
+            .any(|form| form.builtin_name == Some(name))
 }
 
 /// Turn the default `have P;` simplification into the same one-step script
@@ -11901,16 +11896,14 @@ impl Parser {
         }
         let output = self.parse_let_output_pattern()?;
         self.expect(Token::Equal)?;
-        if self.peek_ident() == Some("obtain") && !self.tactic_names.contains("obtain") {
+        if self.peek_ident() == Some("obtain") {
             self.position += 1;
             let CallOutputPattern::Single(name) = output else {
                 return Err(self.error("use positional witness names on the left of `obtain`"));
             };
             return self.parse_obtain(vec![name]);
         }
-        if matches!(self.peek_ident(), Some("intro" | "induct"))
-            && !self.tactic_names.contains(self.peek_ident().unwrap())
-        {
+        if matches!(self.peek_ident(), Some("intro" | "induct")) {
             let tactic = self.expect_ident("binding-producing tactic")?;
             let CallOutputPattern::Single(name) = output else {
                 return Err(self.error(format!(
@@ -21499,6 +21492,20 @@ mod tactic_classification_tests {
                 .message()
                 .contains("application takes no `using` list")
         );
+    }
+
+    #[test]
+    fn binding_tactics_reserve_their_own_names() {
+        for name in ["induct", "obtain"] {
+            let source = format!("tactic {name}() {{}} by {{}}");
+            let error = crate::surface::parse(&source).unwrap_err();
+            assert!(
+                error
+                    .message()
+                    .contains(&format!("tactic `{name}` would shadow")),
+                "{error:?}"
+            );
+        }
     }
 
     /// Catches a tactic whose class is stored inconsistently: the registry

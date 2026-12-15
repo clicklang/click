@@ -693,6 +693,7 @@ impl PureFactStore {
         self.presentation.iter()
     }
 
+    #[cfg(test)]
     pub(crate) fn occurrence(&self, index: usize) -> Option<&Proposition> {
         self.presentation.get(index)
     }

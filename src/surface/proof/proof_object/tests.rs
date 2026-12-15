@@ -3770,10 +3770,10 @@ fn universal_intro_binding_is_local_to_its_focused_sibling_branch() {
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.5s in the parallel gate"]
-fn fixed_state_choose_uses_indexed_requirement_and_persistent_local_bindings() {
+fn fixed_state_obtain_uses_indexed_fact_and_persistent_local_bindings() {
     let click_file = crate::surface::parse(
         r#"
-            int32 choose_source(int32 x) {
+            int32 obtain_source(int32 x) {
                 requires exists (k: int32) { k == x };
                 ensures result == x by { close(); }
             }
@@ -3781,7 +3781,7 @@ fn fixed_state_choose_uses_indexed_requirement_and_persistent_local_bindings() {
     )
     .expect("existential requirement should parse");
     let function_block = &click_file.function_blocks()[0];
-    let parsed_function = syntax::parse_function("int32 choose_source(int32 x) { return x; }")
+    let parsed_function = syntax::parse_function("int32 obtain_source(int32 x) { return x; }")
         .expect("test function should parse");
     let state = ExecutionState::new().with_local("x", int32_value(7));
     let arguments = vec![ProgramExpression::value(int32_value(7))];
@@ -3790,42 +3790,23 @@ fn fixed_state_choose_uses_indexed_requirement_and_persistent_local_bindings() {
     let predicate_environment = PredicateEnvironment::new(&[]);
     let click_function_environment = ClickFunctionEnvironment::new(&[]);
     let theorem_environment = TheoremEnvironment::new(&[]);
-    let source_variable = Variable(9_200_000);
-    let source_fact = crate::kernel::quantifiers::test_exists(
-        "source_value".to_string(),
-        source_variable,
-        Sort::ProgramInt32,
-        Proposition::condition_is(
-            raw_root_comparison(
-                MachineIntegerType::Int32,
-                CompareRelation::Equal,
-                &int32_var(source_variable),
-                &int32_literal(7),
-            ),
-            true,
-        ),
-    );
-    let goal_variable = Variable(9_200_001);
-    let goal = crate::kernel::quantifiers::test_exists(
-        "witness".to_string(),
-        goal_variable,
-        Sort::ProgramInt32,
-        Proposition::condition_is(
-            raw_root_comparison(
-                MachineIntegerType::Int32,
-                CompareRelation::Equal,
-                &int32_var(goal_variable),
-                &int32_literal(7),
-            ),
-            true,
-        ),
-    );
-
+    let Requirement::Proposition(source_surface) = &function_block.requires()[0] else {
+        unreachable!()
+    };
+    let source_fact = lower_fixed_state_proposition_with_assumptions(
+        source_surface,
+        &PureFactContext::new(),
+        ParameterBinding::new(parsed_function.parameters(), &arguments),
+        FixedStateFrame::new(&state, &state, None, &RecordedStates::new()),
+        SpecDefinitions::new(&predicate_environment, &click_function_environment),
+    )
+    .unwrap();
+    let goal = source_fact.clone();
     for size in LOCAL_PROOF_FACT_SIZES {
         let mut facts = vec![source_fact.clone()];
         facts.extend((0..size).map(indexed_fact));
-        let root = Proof::for_fixed_state_goal_with_requirements(
-            crate::surface::ClaimId::test("persistent choose"),
+        let root = Proof::for_fixed_state_goal_in_frame(
+            crate::surface::ClaimId::test("persistent obtain"),
             0,
             &facts,
             goal.clone(),
@@ -3836,50 +3817,53 @@ fn fixed_state_choose_uses_indexed_requirement_and_persistent_local_bindings() {
             SpecDefinitions::new(&predicate_environment, &click_function_environment),
             &theorem_environment,
             &[],
-            function_block.requires(),
         );
         let retained_root = root.clone();
-        let missing = root
-            .driver()
-            .apply_step(ProofStep::Choose(ProofChoice {
-                name: "candidate".to_string(),
-                source: ProofFactSource::Requirement(1),
-            }))
-            .err()
-            .expect("an out-of-range requirement must reject the candidate");
-        assert!(missing.message().contains("is out of range"));
-        assert!(root.state.shares_state_with(&retained_root.state));
-
-        let choice = ProofChoice {
-            name: "candidate".to_string(),
-            source: ProofFactSource::Requirement(0),
+        let binding = ProofLetSatisfy {
+            bindings: vec![(
+                "candidate".to_string(),
+                Some(ClickType::Program(InterfaceType::Int32)),
+            )],
+            proposition: source_surface.clone(),
         };
+        let mut extra = binding.clone();
+        extra.bindings.push(("extra".to_string(), None));
+        let error = root
+            .driver()
+            .apply_step(ProofStep::LetSatisfy(extra))
+            .err()
+            .expect("a second binder must be rejected");
+        assert!(error.message().contains("more binders"));
+        assert!(root.state.shares_state_with(&retained_root.state));
         let before = fact_node_allocations();
         let chosen = root
             .driver()
-            .apply_step(ProofStep::Choose(choice.clone()))
+            .apply_step(ProofStep::LetSatisfy(binding.clone()))
             .expect("the indexed existential requirement should introduce one local");
         let allocations = fact_node_allocations() - before;
         let logarithmic_height = (u32::BITS - size.leading_zeros()) as usize;
         let allocation_bound = 48 * logarithmic_height + 64;
         assert!(
             allocations <= allocation_bound,
-            "size {size} choose allocated {allocations} persistent nodes (bound {allocation_bound})"
+            "size {size} obtain allocated {allocations} persistent nodes (bound {allocation_bound})"
         );
         assert_eq!(
             chosen.certificate().steps(),
-            &[ProofStep::Choose(choice.clone())]
+            &[ProofStep::LetSatisfy(binding.clone())]
         );
         assert_eq!(chosen.state.locals().values.len(), 1);
         assert!(root.state.locals().values.is_empty());
 
         let duplicate = chosen
             .driver()
-            .apply_step(ProofStep::Choose(choice.clone()))
+            .apply_step(ProofStep::LetSatisfy(binding.clone()))
             .err()
             .expect("a duplicate local name must reject transactionally");
         assert!(duplicate.message().contains("already in scope"));
-        assert_eq!(chosen.certificate().steps(), &[ProofStep::Choose(choice)]);
+        assert_eq!(
+            chosen.certificate().steps(),
+            &[ProofStep::LetSatisfy(binding)]
+        );
 
         let completed = chosen
             .driver()
@@ -3896,7 +3880,7 @@ fn fixed_state_choose_uses_indexed_requirement_and_persistent_local_bindings() {
         assert!(matches!(
             completed.certificate().steps(),
             [
-                ProofStep::Choose(_),
+                ProofStep::LetSatisfy(_),
                 ProofStep::Witness(_),
                 ProofStep::CloseByFact
             ]
@@ -6332,7 +6316,7 @@ fn result_aware_fixed_state_apply_scales_with_unrelated_facts() {
 
     for size in LOCAL_PROOF_FACT_SIZES {
         let facts = (0..size).map(indexed_fact).collect::<Vec<_>>();
-        let root = Proof::for_fixed_state_goal_with_requirements(
+        let root = Proof::for_fixed_state_goal_in_frame(
             crate::surface::ClaimId::test("persistent result-aware theorem search"),
             0,
             &facts,
@@ -6344,7 +6328,6 @@ fn result_aware_fixed_state_apply_scales_with_unrelated_facts() {
             SpecDefinitions::new(&predicate_environment, &click_function_environment),
             &theorem_environment,
             &[],
-            function_block.requires(),
         );
         let before = fact_node_allocations();
         let complete = root
@@ -9965,7 +9948,7 @@ fn execution_unfold_forks_persistently_and_ignores_unrelated_facts() {
 }
 
 #[test]
-fn choose_body_leaves_support_have_and_reject_other_binders_and_epochs() {
+fn obtain_body_leaves_support_have_and_reject_other_binders_and_epochs() {
     let click_file = crate::surface::parse(
         r#"
             int32 identity(int32 x) {
@@ -10056,11 +10039,20 @@ fn choose_body_leaves_support_have_and_reject_other_binders_and_epochs() {
     let chosen = scope
         .body()
         .driver()
-        .apply_step(ProofStep::Choose(ProofChoice {
-            name: "candidate".to_string(),
-            source: ProofFactSource::Requirement(0),
+        .apply_step(ProofStep::LetSatisfy(ProofLetSatisfy {
+            bindings: vec![(
+                "candidate".to_string(),
+                Some(ClickType::Program(InterfaceType::Int32)),
+            )],
+            proposition: SyntaxProposition::At {
+                selector: ProgramPointSelector::ProgramPoint(ProgramPointRef {
+                    region: CodeRegionRef::Function,
+                    kind: ProgramPointKind::Entry,
+                }),
+                proposition: Box::new(source_surface.clone()),
+            },
         }))
-        .expect("choose should use the selected existential");
+        .expect("obtain should use the selected existential");
     let leaf_surface = SyntaxProposition::Comparison {
         left: SyntaxTerm::At {
             selector: ProgramPointSelector::ProgramPoint(ProgramPointRef {
@@ -10130,10 +10122,10 @@ fn choose_body_leaves_support_have_and_reject_other_binders_and_epochs() {
     let extracted = chosen
         .driver()
         .apply_step(known_have_step(leaf_surface.clone()))
-        .expect("extract should consume the checked chosen-body leaf");
+        .expect("have should consume the checked witness fact");
     assert!(matches!(
         extracted.certificate().steps(),
-        [ProofStep::Choose(_), ProofStep::Have { .. }]
+        [ProofStep::LetSatisfy(_), ProofStep::Have { .. }]
     ));
 }
 

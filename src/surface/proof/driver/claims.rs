@@ -2840,7 +2840,7 @@ struct OpenedClaimProof<'a> {
     proof: Proof<'a>,
     /// An `intro` opened a scope: a later `have` extends this proof, and a
     /// closer that does not apply to it is read against the claims instead.
-    /// A proof only `choose` or `witness` opened commits to that
+    /// A proof only `witness` opened commits to that
     /// choice, so a closer that does not apply to it is an error: reading it
     /// against the claims could close one without the witness.
     introduces_scope: bool,
@@ -4208,8 +4208,7 @@ fn no_open_goal(closer: &str) -> String {
 fn opens_outcome_claim_scope(tactic: &ProofTactic) -> bool {
     matches!(
         tactic,
-        ProofTactic::Choose(_)
-            | ProofTactic::Witness(_)
+        ProofTactic::Witness(_)
             | ProofTactic::Intro
             | ProofTactic::IntroAs(_)
             | ProofTactic::IntroBinder(_)
@@ -4809,7 +4808,7 @@ pub(super) fn finish_ordered_proof<'a>(
                     let path_requirements = outcome_proof
                         .as_ref()
                         .map_or_else(|| proof.facts().clone(), |root| root.facts().clone());
-                    // An ungrouped top-level `choose`/`witness` refines one
+                    // An ungrouped top-level `witness` refines one
                     // result-aware claim. Retain that typed judgment between
                     // source operations; syntax is recorded only for surface
                     // attribution, never reapplied as a candidate certificate.
@@ -6277,7 +6276,7 @@ pub(super) fn finish_ordered_proof<'a>(
                             .refresh_outcome_from(required_outcome(&outcome_proof)?)?;
                         match crate::kernel::search::ProofSearch::try_direct_logical_closure(&(proof))? {
                             Some(completed) if completed.is_complete() => {
-                                // The source's choose/witness steps are already
+                                // The source's witness steps are already
                                 // retained in the path surface stream. The
                                 // ordinary implicit closer contributes no
                                 // additional syntax.

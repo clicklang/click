@@ -84,6 +84,7 @@ impl PureFactList {
     pub(crate) fn len(&self) -> usize {
         self.facts.len()
     }
+    #[cfg(test)]
     pub(crate) fn get(&self, index: usize) -> Option<&Proposition> {
         self.facts.occurrence(index)
     }

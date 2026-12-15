@@ -289,7 +289,7 @@ pub(in crate::surface) struct FixedStateLoweringOptions<'a> {
     pub(in crate::surface) resource_values:
         Option<&'a PersistentBinderMap<crate::kernel::Resource>>,
     /// Proof-local machine values the written proposition names, bound as
-    /// lexical values: a match arm's fields, `unfold` and `choose`
+    /// lexical values: a match arm's fields, `unfold` and `obtain`
     /// witnesses, and `step` results, each captured where it was introduced.
     pub(in crate::surface) local_values:
         Option<&'a PersistentBinderMap<crate::kernel::SpecExpression>>,

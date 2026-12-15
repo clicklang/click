@@ -217,7 +217,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                         let mut fixed = Proof::for_fixed_state(
                             context.claim_label,
                             written.map_or(context.tactic_index, |source| source.tactic_index),
-                            FixedStateFacts::Slice(&[]),
+                            facts.clone(),
                             OpenBranch::frontier,
                             context.parameter_binding(),
                             FixedStateFrame {
@@ -229,8 +229,6 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                             context.spec_definitions,
                             context.theorem_environment,
                             &execution.core.effect_facts,
-                            context.function_block.requires(),
-                            Some(facts.clone()),
                         )
                         .with_observation_environment(
                             context.function,

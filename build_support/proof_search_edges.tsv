@@ -76,7 +76,7 @@ src/surface/proof/driver/execution.rs	driver	::advance_linear_open_scope	driver	
 src/surface/proof/driver/execution.rs	driver	::advance_linear_open_scope	try_execute_to_exit	1
 src/surface/proof/driver/execution.rs	driver	::advance_linear_open_scope	try_execute_until	1
 src/surface/proof/driver/execution.rs	driver	::advance_preservation_region	driver	5
-src/surface/proof/driver/execution.rs	driver	::apply_frontier_source_tactic	driver	6
+src/surface/proof/driver/execution.rs	driver	::apply_frontier_source_tactic	driver	5
 src/surface/proof/driver/execution.rs	driver	::source_application	driver	1
 src/surface/proof/driver/execution.rs	driver	::apply_frontier_source_tactic	try_execute_to_exit	1
 src/surface/proof/driver/execution.rs	driver	::apply_source_step_proofs	driver	3

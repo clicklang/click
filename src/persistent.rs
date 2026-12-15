@@ -94,6 +94,7 @@ struct Node<K, V> {
     left: Option<Arc<Node<K, V>>>,
     right: Option<Arc<Node<K, V>>>,
     height: u16,
+    #[cfg(test)]
     subtree_len: usize,
 }
 
@@ -220,6 +221,7 @@ impl<K: Ord, V> PersistentMap<K, V> {
         self.get(key).is_some()
     }
 
+    #[cfg(test)]
     /// Select by ordinal without enumerating the prefix.
     pub(crate) fn get_index(&self, mut index: usize) -> Option<(&K, &V)> {
         let mut node = self.root.as_deref();
@@ -986,6 +988,7 @@ fn make_node<K, V>(
         key,
         value,
         height: 1 + node_height(left.as_ref()).max(node_height(right.as_ref())),
+        #[cfg(test)]
         subtree_len: 1
             + left.as_ref().map_or(0, |node| node.subtree_len)
             + right.as_ref().map_or(0, |node| node.subtree_len),

@@ -1493,15 +1493,6 @@ fn write_tactic(output: &mut String, tactic: &ProofTactic, indent: usize, follow
                     .join(", ")
             ),
         ),
-        ProofTactic::Choose(choice) => line(
-            output,
-            &prefix,
-            &format!(
-                "choose({} from {});",
-                choice.name,
-                format_fact_source(&choice.source)
-            ),
-        ),
         ProofTactic::LetSatisfy(binding) => {
             let names = binding
                 .bindings
@@ -1813,12 +1804,6 @@ fn format_theorem_application(application: &TheoremApplication) -> String {
             .collect::<Vec<_>>()
             .join(", ")
     )
-}
-
-fn format_fact_source(source: &ProofFactSource) -> String {
-    match source {
-        ProofFactSource::Requirement(index) => format!("requirement {index}"),
-    }
 }
 
 /// Wrap certificate entries and premises without splitting tokens or literals.

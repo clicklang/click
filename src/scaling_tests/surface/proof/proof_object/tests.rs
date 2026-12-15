@@ -46,7 +46,7 @@ fn a_missing_premise_spelling_walks_recorded_history_only_once() {
             region: CodeRegionRef::Region(size - 1),
             kind: ProgramPointKind::Entry,
         };
-        let root = Proof::for_fixed_state_goal_with_requirements(
+        let root = Proof::for_fixed_state_goal_in_frame(
             crate::surface::ClaimId::test("missing premise raising"),
             0,
             &facts,
@@ -57,7 +57,6 @@ fn a_missing_premise_spelling_walks_recorded_history_only_once() {
             &surfaces,
             SpecDefinitions::new(&predicates, &functions),
             &theorems,
-            &[],
             &[],
         );
         let (spelled, events) = crate::instrumentation::collect(|| {
@@ -243,7 +242,7 @@ fn same_block_offset_rewrite_work(
         region: CodeRegionRef::Region(state_count - 1),
         kind: ProgramPointKind::Entry,
     };
-    let root = Proof::for_fixed_state_goal_with_requirements(
+    let root = Proof::for_fixed_state_goal_in_frame(
         crate::surface::ClaimId::test("same-block offset equality"),
         0,
         &facts,
@@ -260,7 +259,6 @@ fn same_block_offset_rewrite_work(
         &surfaces,
         SpecDefinitions::new(&predicates, &functions),
         &theorems,
-        &[],
         &[],
     );
     let (closed, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -483,17 +481,7 @@ fn loop_entry_solve_keeps_checked_unraisable_assumptions_and_scales() {
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.7s in the parallel gate"]
-fn choose_body_indexing_scales_with_selected_body_size() {
-    let click_file = crate::surface::parse(
-        r#"
-            int32 identity(int32 x) {
-                requires exists (k: int32) { k == x };
-                ensures result == x;
-            }
-        "#,
-    )
-    .expect("the existential requirement should parse");
-    let function_block = &click_file.function_blocks()[0];
+fn obtain_body_indexing_scales_with_selected_body_size() {
     let parsed_function = syntax::parse_function("int32 identity(int32 x) { return x; }")
         .expect("test function should parse");
     let function = parsed_function.to_kernel_function();
@@ -505,47 +493,35 @@ fn choose_body_indexing_scales_with_selected_body_size() {
     let state = ExecutionState::new();
     let arguments = vec![ProgramExpression::value(int32(7))];
 
-    fn balanced_and(mut leaves: Vec<Proposition>) -> Proposition {
-        while leaves.len() > 1 {
-            let mut next = Vec::with_capacity(leaves.len().div_ceil(2));
-            let mut pairs = leaves.into_iter();
-            while let Some(left) = pairs.next() {
-                let Some(right) = pairs.next() else {
-                    next.push(left);
-                    break;
-                };
-                next.push(Proposition::And(Box::new(left), Box::new(right)));
-            }
-            leaves = next;
+    fn body(start: u32, size: u32) -> String {
+        if size == 1 {
+            return format!("k == {start}");
         }
-        leaves
-            .pop()
-            .expect("a selected body must have at least one leaf")
+        let half = size / 2;
+        format!(
+            "({} and {})",
+            body(start, half),
+            body(start + half, size - half)
+        )
     }
 
     let run = |size: u32| {
-        let chosen_variable = Variable(9_300_000);
-        let body = balanced_and(
-            (0..size)
-                .map(|index| {
-                    Proposition::condition_is(
-                        raw_machine_comparison(
-                            MachineIntegerType::Int32,
-                            CompareRelation::Equal,
-                            &OldMachineTerm::var(chosen_variable),
-                            &OldMachineTerm::constant(index),
-                        ),
-                        true,
-                    )
-                })
-                .collect(),
-        );
-        let source = crate::kernel::quantifiers::test_exists(
-            "source_value".to_string(),
-            chosen_variable,
-            Sort::ProgramInt32,
-            body,
-        );
+        let click_file = crate::surface::parse(&format!(
+            "int32 identity(int32 x) {{ requires exists (k: int32) {{ {} }}; ensures result == x; }}",
+            body(0, size)
+        )).unwrap();
+        let function_block = &click_file.function_blocks()[0];
+        let Requirement::Proposition(source_surface) = &function_block.requires()[0] else {
+            unreachable!()
+        };
+        let source = lower_fixed_state_proposition_with_assumptions(
+            source_surface,
+            &PureFactContext::new(),
+            ParameterBinding::new(parsed_function.parameters(), &arguments),
+            FixedStateFrame::new(&state, &state, None, &RecordedStates::new()),
+            SpecDefinitions::new(&predicates, &click_functions),
+        )
+        .unwrap();
         let owner = CallerSourceOwnerId::ordinary("test.c", "identity");
         let entry_origins = vec![EntryFactOrigin::Requirement {
             source_id: RequirementSourceId {
@@ -594,9 +570,18 @@ fn choose_body_indexing_scales_with_selected_body_size() {
         );
         let chosen = root
             .driver()
-            .apply_step(ProofStep::Choose(ProofChoice {
-                name: "candidate".to_string(),
-                source: ProofFactSource::Requirement(0),
+            .apply_step(ProofStep::LetSatisfy(ProofLetSatisfy {
+                bindings: vec![(
+                    "candidate".to_string(),
+                    Some(ClickType::Program(InterfaceType::Int32)),
+                )],
+                proposition: SyntaxProposition::At {
+                    selector: ProgramPointSelector::ProgramPoint(ProgramPointRef {
+                        region: CodeRegionRef::Function,
+                        kind: ProgramPointKind::Entry,
+                    }),
+                    proposition: Box::new(source_surface.clone()),
+                },
             }))
             .expect("the selected existential should check");
         assert!(chosen.local_binding(&"candidate".to_string()).is_some());
@@ -609,7 +594,7 @@ fn choose_body_indexing_scales_with_selected_body_size() {
         // The counter also includes the fixed cost of opening the execution frontier.
         assert!(
             allocations <= 32 * size as usize * index_height + 96,
-            "choose indexing exceeded the selected-body bound at {size}: {allocations}"
+            "obtain indexing exceeded the selected-body bound at {size}: {allocations}"
         );
     }
 }
@@ -1581,7 +1566,7 @@ fn indexed_rewrite_does_not_spell_registered_read_definitions() {
         let sum = reads.iter().cloned().fold(int32_literal(0), int32_add);
         let goal =
             Proposition::condition_is(root_condition::int32_equal(sum, int32_literal(7)), true);
-        let root = Proof::for_fixed_state_goal_with_requirements(
+        let root = Proof::for_fixed_state_goal_in_frame(
             crate::surface::ClaimId::test("registered read rewrite candidates"),
             0,
             &facts,
@@ -1592,7 +1577,6 @@ fn indexed_rewrite_does_not_spell_registered_read_definitions() {
             &surfaces,
             SpecDefinitions::new(&predicates, &functions),
             &theorems,
-            &[],
             &[],
         );
         let ((closed, work), events) = crate::instrumentation::collect(|| {
@@ -1633,7 +1617,7 @@ fn indexed_rewrite_does_not_spell_registered_read_definitions() {
             .record_lowering(&alias_surface, &alias)
             .unwrap();
         for (premises, expected) in [(&alias_facts, true), (&facts, false)] {
-            let proof = Proof::for_fixed_state_goal_with_requirements(
+            let proof = Proof::for_fixed_state_goal_in_frame(
                 crate::surface::ClaimId::test("different reads remain usable"),
                 0,
                 premises,
@@ -1644,7 +1628,6 @@ fn indexed_rewrite_does_not_spell_registered_read_definitions() {
                 &alias_surfaces,
                 SpecDefinitions::new(&predicates, &functions),
                 &theorems,
-                &[],
                 &[],
             );
             assert_eq!(
@@ -1701,7 +1684,7 @@ fn current_scalar_premise_spelling_ignores_unrelated_recorded_states() {
             region: CodeRegionRef::Region(size - 1),
             kind: ProgramPointKind::Entry,
         };
-        let root = Proof::for_fixed_state_goal_with_requirements(
+        let root = Proof::for_fixed_state_goal_in_frame(
             crate::surface::ClaimId::test("current scalar premise"),
             0,
             &facts,
@@ -1712,7 +1695,6 @@ fn current_scalar_premise_spelling_ignores_unrelated_recorded_states() {
             &surfaces,
             SpecDefinitions::new(&predicates, &functions),
             &theorems,
-            &[],
             &[],
         );
         let (surface, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -1813,7 +1795,7 @@ fn mixed_entry_and_current_premise_spelling_ignores_unrelated_states() {
         )
         .unwrap();
         let facts = [kernel.clone()];
-        let root = Proof::for_fixed_state_goal_with_requirements(
+        let root = Proof::for_fixed_state_goal_in_frame(
             crate::surface::ClaimId::test("mixed entry/current premise"),
             0,
             &facts,
@@ -1824,7 +1806,6 @@ fn mixed_entry_and_current_premise_spelling_ignores_unrelated_states() {
             &surfaces,
             SpecDefinitions::new(&predicates, &functions),
             &theorems,
-            &[],
             &[],
         );
         let (spelled, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -1999,7 +1980,7 @@ fn indexed_rewrite_does_not_search_history_for_unrecorded_store_facts() {
             ),
             true,
         );
-        let root = Proof::for_fixed_state_goal_with_requirements(
+        let root = Proof::for_fixed_state_goal_in_frame(
             crate::surface::ClaimId::test("stored read rewrite candidates"),
             0,
             &facts,
@@ -2010,7 +1991,6 @@ fn indexed_rewrite_does_not_search_history_for_unrecorded_store_facts() {
             &surfaces,
             SpecDefinitions::new(&predicates, &functions),
             &theorems,
-            &[],
             &[],
         );
         let ((closed, work), events) = crate::instrumentation::collect(|| {
@@ -2084,7 +2064,7 @@ fn indexed_rewrite_does_not_search_history_for_unrecorded_store_facts() {
                 store_state.clone(),
             );
         }
-        let recorded = Proof::for_fixed_state_goal_with_requirements(
+        let recorded = Proof::for_fixed_state_goal_in_frame(
             crate::surface::ClaimId::test("retained store source"),
             0,
             &facts,
@@ -2100,7 +2080,6 @@ fn indexed_rewrite_does_not_search_history_for_unrecorded_store_facts() {
             &recorded_surfaces,
             SpecDefinitions::new(&predicates, &functions),
             &theorems,
-            &[],
             &[],
         );
         assert_eq!(
@@ -2130,7 +2109,7 @@ fn indexed_rewrite_does_not_search_history_for_unrecorded_store_facts() {
             .record_lowering(&alias_surface, &alias)
             .unwrap();
         for (premises, expected) in [(&alias_facts, true), (&facts, false)] {
-            let proof = Proof::for_fixed_state_goal_with_requirements(
+            let proof = Proof::for_fixed_state_goal_in_frame(
                 crate::surface::ClaimId::test("different reads remain usable"),
                 0,
                 premises,
@@ -2141,7 +2120,6 @@ fn indexed_rewrite_does_not_search_history_for_unrecorded_store_facts() {
                 &alias_surfaces,
                 SpecDefinitions::new(&predicates, &functions),
                 &theorems,
-                &[],
                 &[],
             );
             assert_eq!(
@@ -2557,7 +2535,7 @@ fn fixed_state_goal_opening_ignores_load_equality_buckets() {
                     let proof = Proof::for_fixed_state(
                         crate::surface::ClaimId::test("load equality"),
                         0,
-                        FixedStateFacts::Slice(&[]),
+                        facts,
                         |state| OpenBranch::proposition_in(state, goal.clone()),
                         ParameterBinding::default(),
                         FixedStateFrame::new(&state, &state, None, &retained_states),
@@ -2566,8 +2544,6 @@ fn fixed_state_goal_opening_ignores_load_equality_buckets() {
                         SpecDefinitions::new(&predicates, &functions),
                         &theorems,
                         &[],
-                        &[],
-                        Some(facts),
                     );
                     proof.apply_close_by_fact().is_ok()
                 });
@@ -3039,7 +3015,7 @@ fn retained_conditional_premise_spelling_does_not_search_state_history() {
             region: CodeRegionRef::Region(size - 1),
             kind: ProgramPointKind::Entry,
         };
-        let root = Proof::for_fixed_state_goal_with_requirements(
+        let root = Proof::for_fixed_state_goal_in_frame(
             crate::surface::ClaimId::test("retained conditional spelling"),
             0,
             &facts,
@@ -3050,7 +3026,6 @@ fn retained_conditional_premise_spelling_does_not_search_state_history() {
             &surfaces,
             SpecDefinitions::new(&predicates, &functions),
             &theorems,
-            &[],
             &[],
         );
         let ((spelled, work), events) = crate::instrumentation::collect(|| {

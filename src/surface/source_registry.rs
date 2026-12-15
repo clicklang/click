@@ -85,8 +85,7 @@ pub(in crate::surface) struct CallerRequirementSelection {
 #[derive(Clone, Debug, Eq, PartialEq, Default)]
 pub(in crate::surface) struct CallerRequirementIndex {
     buckets: PersistentMap<CallerRequirementKey, CallerRequirementBucket>,
-    /// Exact source-ID view used by checked `Choose`.  The key is never an
-    /// array offset; an `None` value is a permanent ambiguity tombstone.
+    /// Exact source-ID lookup. A missing selection records permanent ambiguity.
     by_source: PersistentMap<RequirementSourceId, Option<CallerRequirementSelection>>,
 }
 

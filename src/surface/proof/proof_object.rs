@@ -528,7 +528,7 @@ struct NamedFact {
 }
 
 /// Proof-local surface names introduced by checked refinements such as
-/// `choose`. The persistent map makes forks and one local binding logarithmic;
+/// `obtain`. The persistent map makes forks and one local binding logarithmic;
 /// the counter is branch-local scalar freshness state.
 #[derive(Clone, Default)]
 struct ProofLocals {
@@ -1512,7 +1512,7 @@ impl DiagnosticNaming {
     }
 }
 
-/// The C values the proof's own binders name: `let`, `choose`, `obtain`
+/// The C values the proof's own binders name: `let`, `obtain`
 /// and `unfold` bindings. Diagnostics and premise raising both name values
 /// through these, so a report and a citation agree.
 fn proof_local_program_values(
@@ -2843,8 +2843,6 @@ pub(in crate::surface::proof) struct FixedStateOperationView<'p> {
     pub(in crate::surface::proof) surface_propositions: &'p SurfacePropositionMap,
     pub(in crate::surface::proof) spec_definitions: SpecDefinitions<'p>,
     pub(in crate::surface::proof) theorem_environment: &'p TheoremEnvironment,
-    pub(in crate::surface::proof) original_requirements: &'p [Requirement],
-    pub(in crate::surface::proof) requirement_facts: FixedStateFacts<'p>,
 }
 
 impl<'p> FixedStateOperationView<'p> {
@@ -2861,8 +2859,6 @@ impl<'p> FixedStateOperationView<'p> {
             surface_propositions: context.surface_propositions,
             spec_definitions: context.spec_definitions.without_termination(),
             theorem_environment: context.theorem_environment,
-            original_requirements: context.original_requirements,
-            requirement_facts: context.requirement_facts,
         }
     }
 }
@@ -2884,10 +2880,6 @@ pub(in crate::surface::proof) struct OutcomeProofPresentation {
     /// The statement-entry anchor for premises naming a C local after it
     /// left scope, captured from the frontier at derivation.
     pub(in crate::surface::proof) premise_anchor: Option<ProgramPointRef>,
-    /// The lowered function-requirement facts in declaration order, captured
-    /// as the raw prefix of the drain's working set at derivation: `choose`
-    /// selects its source by requirement index, which persistent
-    /// deduplication would misalign.
     branch_decisions: ExecutionBranchDecisions,
     /// The checked call edges this outcome took, outermost `outcomes` first.
     /// `true` selects `returned`.
@@ -4497,7 +4489,6 @@ fn proof_step_source_name(step: &ProofStep) -> &'static str {
         ProofStep::CloseUnreachable => "close",
         ProofStep::Witness(_) => "witness",
         ProofStep::LetSatisfy(_) => "obtain",
-        ProofStep::Choose(_) => "choose",
         ProofStep::Reveal(_) => "reveal",
         ProofStep::UnfoldResource(_) | ProofStep::UnfoldWitnesses { .. } => "unfold",
         ProofStep::FoldResource(_) => "fold",

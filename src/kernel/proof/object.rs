@@ -1301,39 +1301,6 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
         Ok(variable)
     }
 
-    /// Checks and instantiates an Integer existential fact for a checked proof
-    /// transition. The returned witness proposition is the only fact the
-    /// surface driver may publish; freshness is checked against the complete
-    /// kernel fact index before substitution.
-    pub(crate) fn check_integer_exists_choice(
-        &self,
-        source: &Proposition,
-        hint: Variable,
-    ) -> Result<(Proposition, Variable), PropositionCloseError> {
-        let (_, facts) = self
-            .focused_proposition()
-            .ok_or(PropositionCloseError::NotProposition)?;
-        if !facts.contains_top_level(source) {
-            return Err(PropositionCloseError::IntegerChoiceSourceUnavailable);
-        }
-        let Proposition::Exists {
-            var,
-            sort: Sort::Integer,
-            body,
-            ..
-        } = source
-        else {
-            return Err(PropositionCloseError::IntegerChoiceWrongSort);
-        };
-        let variable = self.fresh_existential_witness(body, hint)?;
-        let witness = crate::kernel::IntegerTerm::var(variable);
-        let fact = super::super::reasoning::substitute_integer_variable_in_pure_proposition(
-            body, **var, &witness,
-        )
-        .map_err(|_| PropositionCloseError::IntegerChoiceFresheningExhausted)?;
-        Ok((fact, variable))
-    }
-
     /// Opens exactly the stated, available existential. Each binder adds a
     /// fresh variable and its instantiated body; no requirement index or
     /// search for an implied existential is involved.
@@ -1351,8 +1318,7 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
         let facts = &branch.state.facts;
         // Lowering a written binder gives it a different internal identity
         // from an otherwise identical established fact. Select the retained
-        // fact through the kernel's indexed, alpha-checked quantified lookup;
-        // do not loosen the older index-addressed `choose` rule above.
+        // fact through the kernel's indexed, alpha-checked quantified lookup.
         // Each leaf conjunct of a fact is itself an available fact, so an
         // existential held as one conjunct of a requirement opens as one held
         // alone does.
@@ -3539,7 +3505,7 @@ mod tests {
     }
 
     #[test]
-    fn integer_choices_and_obtain_choose_witnesses() {
+    fn obtain_allocates_integer_witnesses_within_budget() {
         let source = unused_integer_existential();
         let goal =
             Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true);
@@ -3553,11 +3519,6 @@ mod tests {
             Variable((1 << 40) + 8),
             Variable::witness(8),
         ] {
-            let (_, chosen) = proof
-                .check_integer_exists_choice(&source, hint)
-                .ok()
-                .expect("choice");
-            assert!(crate::kernel::ExecutionBudget::is_universal_witness_variable(chosen));
             let opened = proof
                 .check_exists_bindings(&source, 1, hint)
                 .ok()
@@ -3565,15 +3526,12 @@ mod tests {
             assert!(crate::kernel::ExecutionBudget::is_universal_witness_variable(opened[0].1));
         }
         let ceiling = crate::kernel::ExecutionBudget::UNIVERSAL_WITNESS_LIMIT;
-        let (_, last) = proof
-            .check_integer_exists_choice(&source, Variable::witness(ceiling - 1))
+        let last = proof
+            .check_exists_bindings(&source, 1, Variable::witness(ceiling - 1))
             .ok()
-            .expect("last witness");
+            .expect("last witness")[0]
+            .1;
         assert_eq!(last, Variable::witness(ceiling - 1));
-        assert!(matches!(
-            proof.check_integer_exists_choice(&source, Variable::witness(ceiling)),
-            Err(PropositionCloseError::IntegerChoiceFresheningExhausted)
-        ));
         assert!(matches!(
             proof.check_exists_bindings(&source, 1, Variable::witness(ceiling)),
             Err(PropositionCloseError::IntegerChoiceFresheningExhausted)
@@ -3585,7 +3543,7 @@ mod tests {
             Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true),
         );
         assert!(matches!(
-            exhausted.check_integer_exists_choice(&source, Variable(3_000_000)),
+            exhausted.check_exists_bindings(&source, 1, Variable(3_000_000)),
             Err(PropositionCloseError::IntegerChoiceFresheningExhausted)
         ));
     }
@@ -3616,10 +3574,11 @@ mod tests {
             .ok()
             .expect("intro");
         let introduced = introduced.expect("universal witness");
-        let (_, chosen) = proof
-            .check_integer_exists_choice(&source, Variable(3_000_000))
+        let chosen = proof
+            .check_exists_bindings(&source, 1, Variable(3_000_000))
             .ok()
-            .expect("choice");
+            .expect("choice")[0]
+            .1;
         assert_ne!(chosen, introduced);
         assert!(crate::kernel::ExecutionBudget::is_universal_witness_variable(chosen));
     }
@@ -3691,8 +3650,8 @@ mod tests {
                 },
             ),
         );
-        let (_, witness) = match proof.check_integer_exists_choice(&source, collision) {
-            Ok(choice) => choice,
+        let witness = match proof.check_exists_bindings(&source, 1, collision) {
+            Ok(opened) => opened[0].1,
             Err(_) => panic!("the kernel should freshen a choice colliding with the focused goal"),
         };
         assert_ne!(witness, collision);
@@ -3728,12 +3687,14 @@ mod tests {
                 },
             ),
         );
-        let (_, first) = proof
-            .check_integer_exists_choice(&source, Variable(0))
-            .unwrap_or_else(|_| panic!("the first choice is issued"));
-        let (_, second) = proof
-            .check_integer_exists_choice(&source, Variable(0))
-            .unwrap_or_else(|_| panic!("the second choice is issued"));
+        let first = proof
+            .check_exists_bindings(&source, 1, Variable(0))
+            .unwrap_or_else(|_| panic!("the first choice is issued"))[0]
+            .1;
+        let second = proof
+            .check_exists_bindings(&source, 1, Variable(0))
+            .unwrap_or_else(|_| panic!("the second choice is issued"))[0]
+            .1;
         assert_ne!(first, second);
     }
 
@@ -3771,8 +3732,8 @@ mod tests {
                     },
                 ),
             );
-        let (_, witness) = match proof.check_integer_exists_choice(&source, ambient) {
-            Ok(choice) => choice,
+        let witness = match proof.check_exists_bindings(&source, 1, ambient) {
+            Ok(opened) => opened[0].1,
             Err(_) => panic!("the kernel should retain ambient reservations across subgoals"),
         };
         assert_ne!(witness, ambient);
