@@ -1305,54 +1305,21 @@ impl LoweringContext<'_> {
                 callee,
                 arguments,
                 ..
-            } => {
-                let place = self.place(object)?;
-                let (_, offset) = self.records.resolve_path(
-                    &place.value_type,
-                    object
-                        .projections
-                        .iter()
-                        .map(super::schema::CppProjection::as_ref)
-                        .chain(std::iter::once(super::schema::ProjectionRef::Field(field))),
-                )?;
-                let destination = crate::kernel::program_expression::cast(
-                    crate::kernel::program_expression::pointer_offset_bytes(
-                        crate::kernel::program_expression::variable(self.variable_name(object)),
-                        offset,
-                    ),
-                    ProgramType::Int32Pointer,
-                );
-                let mut lowered = vec![destination];
-                lowered.extend(self.lower_call_arguments(callee, arguments)?);
-                Ok(self.coerced(program_call(self.callee_name(callee)?, lowered)))
-            }
+            } => self.construct_subobject(
+                object,
+                super::schema::ProjectionRef::Field(field),
+                callee,
+                arguments,
+            ),
             CppStatement::BaseDestruct {
                 object,
                 base,
                 callee,
                 ..
             } => {
-                // The base subobject's address: the base destructor runs on
-                // it after the class's own destructor body.
-                let place = self.place(object)?;
-                let (_, offset) = self.records.resolve_path(
-                    &place.value_type,
-                    object
-                        .projections
-                        .iter()
-                        .map(super::schema::CppProjection::as_ref)
-                        .chain(std::iter::once(super::schema::ProjectionRef::Base(base))),
-                )?;
-                Ok(program_call(
-                    self.callee_name(callee)?,
-                    vec![crate::kernel::program_expression::cast(
-                        crate::kernel::program_expression::pointer_offset_bytes(
-                            crate::kernel::program_expression::variable(self.variable_name(object)),
-                            offset,
-                        ),
-                        ProgramType::Int32Pointer,
-                    )],
-                ))
+                let destination =
+                    self.subobject_address(object, super::schema::ProjectionRef::Base(base))?;
+                Ok(program_call(self.callee_name(callee)?, vec![destination]))
             }
             CppStatement::BaseConstruct {
                 object,
@@ -1360,29 +1327,12 @@ impl LoweringContext<'_> {
                 callee,
                 arguments,
                 ..
-            } => {
-                // The base subobject's address: the base constructor runs on
-                // it, before the class's own members.
-                let place = self.place(object)?;
-                let (_, offset) = self.records.resolve_path(
-                    &place.value_type,
-                    object
-                        .projections
-                        .iter()
-                        .map(super::schema::CppProjection::as_ref)
-                        .chain(std::iter::once(super::schema::ProjectionRef::Base(base))),
-                )?;
-                let destination = crate::kernel::program_expression::cast(
-                    crate::kernel::program_expression::pointer_offset_bytes(
-                        crate::kernel::program_expression::variable(self.variable_name(object)),
-                        offset,
-                    ),
-                    ProgramType::Int32Pointer,
-                );
-                let mut lowered = vec![destination];
-                lowered.extend(self.lower_call_arguments(callee, arguments)?);
-                Ok(self.coerced(program_call(self.callee_name(callee)?, lowered)))
-            }
+            } => self.construct_subobject(
+                object,
+                super::schema::ProjectionRef::Base(base),
+                callee,
+                arguments,
+            ),
             CppStatement::MemberStore {
                 object,
                 field,
@@ -3074,6 +3024,41 @@ impl LoweringContext<'_> {
                 }),
             ),
         )
+    }
+
+    fn subobject_address(
+        &self,
+        object: &CppPlaceReference,
+        projection: super::schema::ProjectionRef<'_>,
+    ) -> Result<ProgramExpression, String> {
+        let place = self.place(object)?;
+        let (_, offset) = self.records.resolve_path(
+            &place.value_type,
+            object
+                .projections
+                .iter()
+                .map(super::schema::CppProjection::as_ref)
+                .chain(std::iter::once(projection)),
+        )?;
+        Ok(crate::kernel::program_expression::cast(
+            crate::kernel::program_expression::pointer_offset_bytes(
+                crate::kernel::program_expression::variable(self.variable_name(object)),
+                offset,
+            ),
+            ProgramType::Int32Pointer,
+        ))
+    }
+
+    fn construct_subobject(
+        &mut self,
+        object: &CppPlaceReference,
+        projection: super::schema::ProjectionRef<'_>,
+        callee: &super::CppFunctionReference,
+        arguments: &[CppCallArgument],
+    ) -> Result<ProgramStatement, String> {
+        let mut lowered = vec![self.subobject_address(object, projection)?];
+        lowered.extend(self.lower_call_arguments(callee, arguments)?);
+        Ok(self.coerced(program_call(self.callee_name(callee)?, lowered)))
     }
 
     fn lower_member_pointer(
