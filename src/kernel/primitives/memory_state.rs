@@ -3685,14 +3685,6 @@ impl MemoryBlock {
         }
     }
 
-    /// The block's byte count. A comparison whose width matters reads it
-    /// through [`Self::allocation_size`].
-    // TODO(M5-delete): A/B — `block_size` callers in eval, functions, api and
-    // borrows read the written word.
-    pub fn size(&self) -> &OldMachineTerm {
-        self.size.bytes()
-    }
-
     /// The block's byte count when it is a 32-bit literal. Any other count
     /// is read through [`Self::allocation_size`].
     pub fn constant_size(&self) -> Option<u32> {
@@ -9812,10 +9804,6 @@ impl SymbolicMemory {
             .is_some_and(MemoryBlock::is_read_only)
     }
 
-    pub(in crate::kernel) fn block_size(&self, block: &AddressBase) -> Option<&OldMachineTerm> {
-        self.blocks.get(block).map(MemoryBlock::size)
-    }
-
     /// The block's byte count with its format; see [`MemoryBlock::allocation_size`].
     pub(in crate::kernel) fn block_allocation_size(
         &self,
@@ -12687,7 +12675,10 @@ impl ExecutionState {
     ) -> Option<RuntimeError> {
         self.borrow_ledger
             .as_ref()?
-            .automatic_storage_retirement_refusal(block, self.state_at().memory.block_size(block)?)
+            .automatic_storage_retirement_refusal(
+                block,
+                self.state_at().memory.block_allocation_size(block)?,
+            )
             .map(|refusal| RuntimeError::BorrowRefusal(Box::new(refusal)))
     }
 
@@ -14398,6 +14389,38 @@ mod kept_range_identity_tests {
 #[cfg(test)]
 mod cell_label_tests {
     use super::*;
+
+    #[test]
+    fn retiring_symbolic_local_storage_keeps_the_layout_query_and_its_index_width() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let base = SymbolicMemory::local_pointer("local_symbolic_size");
+        let layout = crate::kernel::SymbolicLayoutName::intern(
+            "LocalStorageCount",
+            vec![("byte".into(), ProgramType::UInt8)],
+        );
+        let memory = SymbolicMemory::new().with_block(base.base.clone(), LayoutSize::Of(layout));
+        let size = memory.block_allocation_size(&base.base).unwrap();
+        assert_eq!(size.constant_bytes(), None);
+        let exports = crate::kernel::KernelTermExport::machine_export_count();
+        let local = size.local_storage_range(base.clone());
+        assert_eq!(local.kind(), crate::kernel::RangeIndexKind::Int32);
+        assert_eq!(local.constant_start(), Some(0));
+        assert_eq!(local.element_width(), 1);
+        let wide = size.byte_range(base);
+        assert_eq!(wide.kind(), crate::kernel::RangeIndexKind::UInt64);
+        for range in [local, wide] {
+            let end = range.retained_bounds().1;
+            assert_eq!(
+                end.operand_view().word_call().unwrap().0,
+                layout.value_type().size_call_name()
+            );
+            assert!(!end.has_written_output());
+        }
+        assert_eq!(
+            crate::kernel::KernelTermExport::machine_export_count(),
+            exports
+        );
+    }
 
     #[test]
     fn ending_a_local_lifetime_does_not_export_its_stored_read() {

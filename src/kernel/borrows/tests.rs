@@ -1,6 +1,7 @@
 use super::*;
 use crate::kernel::{
-    Address, AddressOffset, OffsetTree, Resource, ResourceFact, StoredConditionTerm, Variable,
+    Address, AddressOffset, OffsetTree, OldMachineTerm, Resource, ResourceFact,
+    StoredConditionTerm, Variable,
 };
 
 fn owned(name: &str) -> ResourceFact {

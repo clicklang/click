@@ -1548,15 +1548,10 @@ fn stage_aggregate_step_lifetimes(
         ) {
             return Err(error);
         }
-        let Some(bytes) = next.memory().block_size(&pointer.base).cloned() else {
+        let Some(bytes) = next.memory().block_allocation_size(&pointer.base) else {
             continue;
         };
-        let range = MemoryRange::new_with_element_width(
-            pointer.clone(),
-            crate::kernel::MachineOperandView::Old(&0.into()),
-            crate::kernel::MachineOperandView::Old(&bytes),
-            1,
-        );
+        let range = bytes.local_storage_range(pointer.clone());
         if let Some(error) = next.automatic_storage_borrow_refusal(&pointer.base) {
             return Err(error);
         }
@@ -4188,17 +4183,10 @@ fn stage_scope_automatic_lifetimes(
             {
                 return Err(error);
             }
-            let range = MemoryRange::new_with_element_width(
-                slot.clone(),
-                crate::kernel::MachineOperandView::Old(&0.into()),
-                crate::kernel::MachineOperandView::Old(
-                    &memory
-                        .block_size(&slot.base)
-                        .expect("live local block")
-                        .clone(),
-                ),
-                1,
-            );
+            let range = memory
+                .block_allocation_size(&slot.base)
+                .expect("live local block")
+                .local_storage_range(slot.clone());
             if let Some(error) = state.automatic_storage_borrow_refusal(&slot.base) {
                 return Err(error);
             }
@@ -4722,8 +4710,8 @@ fn execute_execution_statement_leaf_paths(
                         if let Some(slot) = next.locals.slot(name)
                             && let Some(bytes) = next
                                 .memory()
-                                .block_size(&slot.base)
-                                .and_then(OldMachineTerm::as_const)
+                                .block_allocation_size(&slot.base)
+                                .and_then(AllocationSize::constant_bytes)
                         {
                             next.pending_thread_create = Some(pending.with_delta(
                                 super::super::threads::PendingThreadMemoryDelta::Declare {
@@ -6647,17 +6635,24 @@ fn local_declaration_pointer(
         {
             return Err(error);
         }
-        let end = state
+        let old_range = state
             .memory()
-            .block_size(&previous.base)
-            .cloned()
-            .unwrap_or(OldMachineTerm::var(Variable(u64::MAX)));
-        let old_range = MemoryRange::new_with_element_width(
-            previous.clone(),
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
-            crate::kernel::MachineOperandView::Old(&end),
-            1,
-        );
+            .block_allocation_size(&previous.base)
+            .map_or_else(
+                || {
+                    MemoryRange::from_bound_operands(
+                        previous.clone(),
+                        0u32.into(),
+                        crate::kernel::StoredMachineTerm::variable(
+                            crate::kernel::MachineIntegerType::Int32,
+                            Variable(u64::MAX),
+                        ),
+                        1,
+                        crate::kernel::RangeIndexKind::Int32,
+                    )
+                },
+                |size| size.local_storage_range(previous.clone()),
+            );
         if let Some(error) = state.automatic_storage_borrow_refusal(&previous.base) {
             return Err(error);
         }
@@ -6784,8 +6779,8 @@ fn zero_fill_declared_array(
         .ok_or(RuntimeError::TypeMismatch)?;
     if state
         .memory()
-        .block_size(&slot.base)
-        .and_then(OldMachineTerm::as_const)
+        .block_allocation_size(&slot.base)
+        .and_then(AllocationSize::constant_bytes)
         != Some(object_bytes)
     {
         return Err(RuntimeError::TypeMismatch);

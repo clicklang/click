@@ -145,7 +145,11 @@ fn wide_address_arrays_use_sixteen_byte_stride_and_preserve_endpoint_values() {
             unreachable!()
         };
         assert_eq!(
-            state.memory().block_size(&base.base).unwrap().as_const(),
+            state
+                .memory()
+                .block_allocation_size(&base.base)
+                .unwrap()
+                .constant_bytes(),
             Some(48)
         );
         assert_eq!(array_ty.abi_alignment(), 16);

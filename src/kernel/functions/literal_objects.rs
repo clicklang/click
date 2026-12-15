@@ -15,7 +15,10 @@ fn string_literal_objects_do_not_create_local_bindings() {
     let stored = state.literal_values.get(&id).expect("literal object");
     let pointer = stored.pointer().unwrap().address();
     assert!(state.memory().is_read_only_block(&pointer.base));
-    assert_eq!(state.memory().block_size(&pointer.base), Some(&3.into()));
+    assert_eq!(
+        state.memory().block_allocation_size(&pointer.base),
+        Some(&crate::kernel::AllocationSize::int32(3u32))
+    );
     let expression = ProgramExpression::StringLiteral(id);
     let paths = crate::kernel::eval::evaluate_expression_value_paths(
         &state,
@@ -109,8 +112,8 @@ fn literal_storage_uses_exact_byte_extents_including_empty() {
             .base;
         assert!(state.memory().is_read_only_block(base));
         assert_eq!(
-            state.memory().block_size(base),
-            Some(&(bytes.len() as u32).into())
+            state.memory().block_allocation_size(base),
+            Some(&crate::kernel::AllocationSize::int32(bytes.len() as u32))
         );
     }
 }

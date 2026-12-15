@@ -24320,19 +24320,13 @@ pub(super) fn function_outcome_from_body(
                 .as_ref()
                 .expect("a returning state has memory")
                 .memory
-                .block_size(block)
-                .cloned()
+                .block_allocation_size(block)
             else {
                 continue;
             };
             crate::kernel::eval::retire_automatic_storage_owner(
                 &mut caller_state,
-                &MemoryRange::new_with_element_width(
-                    Address::new(block.clone(), AddressOffset::constant(0)),
-                    crate::kernel::MachineOperandView::Old(&0.into()),
-                    crate::kernel::MachineOperandView::Old(&bytes),
-                    1,
-                ),
+                &bytes.local_storage_range(Address::new(block.clone(), AddressOffset::constant(0))),
             );
         }
         caller_state.population_access = state.population_access.clone();
