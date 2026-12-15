@@ -1307,16 +1307,17 @@ mod tests {
                 OldMachineTerm::add(formatted.clone(), OldMachineTerm::constant(1)),
                 OldMachineTerm::constant(bits.wrapping_add(1))
             );
-            assert_eq!(
-                M::UInt32.value_from_term(word.clone()),
-                Some(ProgramValue::UInt32(
-                    crate::kernel::RetainedUInt32::from_written_word(formatted.clone())
-                ))
-            );
-            assert_eq!(
-                M::Int32.value_from_term(formatted.clone()),
-                Some(crate::kernel::int32(word.clone()))
-            );
+            for (source, target) in [(M::Int32, M::UInt32), (M::UInt32, M::Int32)] {
+                let root = machine_literal(source, u128::from(bits));
+                let converted = root.checking_legacy_machine_conversion(source, target);
+                let value = crate::kernel::wrap_machine_root(target, &converted).unwrap();
+                let (carrier, operand) = value.written_integer_operand().unwrap();
+                assert_eq!(carrier, target);
+                assert_eq!(
+                    operand.written_literal_bits(),
+                    Some((target, u128::from(bits)))
+                );
+            }
         }
         // A narrow constant is a native constant of its own width, and a
         // 32-bit word is not one.
@@ -1421,20 +1422,15 @@ mod tests {
             let (min, max) = source.format().bounds();
             for intermediate in types {
                 for destination in types {
-                    let inner = OldMachineTerm::machine_integer_cast(
-                        source,
-                        intermediate,
-                        OldMachineTerm::var(variable),
-                    );
-                    let term =
-                        OldMachineTerm::machine_integer_cast(intermediate, destination, inner);
+                    let input = machine_variable(source, variable);
+                    let inner = input.checking_machine_cast(source, intermediate);
+                    let term = inner.checking_machine_cast(intermediate, destination);
                     let extension = |from, to| {
                         crate::kernel::machine_integer::conversion::extension_encoding(from, to)
                             .is_some()
                     };
-                    let value = destination
-                        .value_from_term(term.clone())
-                        .expect("written test cast");
+                    let value = crate::kernel::wrap_machine_root(destination, &term)
+                        .expect("nested modulo conversion");
                     // A 32-to-64-bit extension is its typed node instead.
                     if source != intermediate
                         && intermediate != destination
@@ -1444,18 +1440,25 @@ mod tests {
                             || intermediate.carrier_bytes() > 4
                             || destination.carrier_bytes() > 4)
                     {
-                        assert!(
-                            matches!(&term, OldMachineTerm::Cast { spelling: MachineCastSpelling::Generic,
-                            value, from: outer_source, to: outer_destination,
-                        } if *outer_source == intermediate && *outer_destination == destination
-                            && matches!(value.as_ref(), OldMachineTerm::Cast { spelling: MachineCastSpelling::Generic, .. }))
-                        );
                         use crate::kernel::KernelTermNode::MachineCast;
                         let (_, root) = value.written_integer_root().unwrap();
-                        let MachineCast { operand, .. } = root.node() else {
+                        let MachineCast {
+                            encoding: MachineCastSpelling::Generic,
+                            source: from,
+                            destination: to,
+                            operand,
+                        } = root.node()
+                        else {
                             panic!("missing outer cast: {root:?}");
                         };
-                        assert!(matches!(operand.node(), MachineCast { .. }));
+                        assert_eq!((*from, *to), (intermediate, destination));
+                        assert_eq!(operand, &inner);
+                        assert!(matches!(operand.node(), MachineCast {
+                            encoding: MachineCastSpelling::Generic,
+                            source: from,
+                            destination: to,
+                            operand,
+                        } if (*from, *to) == (source, intermediate) && operand == &input));
                     }
                     for input in [min.clone(), max.clone(), 0.into(), 1.into()] {
                         let constant =

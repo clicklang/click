@@ -2158,21 +2158,37 @@ mod tests {
             v.hash(&mut h);
             h.finish()
         }
+        let variable = Variable(10993613);
         let values = [
-            OldMachineTerm::constant(7),
-            OldMachineTerm::uint32_constant(7),
-            OldMachineTerm::uint64_constant(7),
-            OldMachineTerm::var(Variable(10993613)),
+            (OldMachineTerm::constant(7), KernelTerm::int32_literal(7)),
+            (
+                OldMachineTerm::uint32_constant(7),
+                KernelTerm::written_machine_literal(MachineIntegerType::UInt32, 7),
+            ),
+            (
+                OldMachineTerm::uint64_constant(7),
+                KernelTerm::written_machine_literal(MachineIntegerType::UInt64, 7),
+            ),
+            (
+                OldMachineTerm::var(variable),
+                crate::kernel::test_terms::int32_var(variable),
+            ),
         ];
         for ty in [MachineIntegerType::Int32, MachineIntegerType::UInt64] {
-            for value in &values {
+            for (value, leaf) in &values {
                 let stored = StoredMachineTerm::from_written_word(ty, value.clone());
-                let wrapped = StoredMachineTerm::from_value(
-                    crate::kernel::wrap_exact_machine_value(ty, value.clone())
-                        .expect("written test value")
-                        .into(),
-                )
-                .unwrap();
+                let input = leaf.with_machine_observation_type(ty);
+                // An exact field can carry a wider literal than its observation.
+                let native = match ty {
+                    MachineIntegerType::Int32 => {
+                        ProgramValue::Int32(RetainedInt32::from_admitted_root(input))
+                    }
+                    MachineIntegerType::UInt64 => {
+                        ProgramValue::UInt64(RetainedUInt64::from_exact_root(&input).unwrap())
+                    }
+                    _ => unreachable!(),
+                };
+                let wrapped = StoredMachineTerm::from_value(native.into()).unwrap();
                 assert_eq!(stored, wrapped);
                 let root = stored.root().expect("typed descriptor leaf");
                 assert_eq!(root.ty(), &KernelType::Program(ty.program_type()));
@@ -2184,7 +2200,7 @@ mod tests {
                 assert!(!root.has_cached_native_argument());
                 assert_eq!(stored.old_form(), value);
                 assert_eq!(format!("{stored:?}"), format!("{value:?}"));
-                for other in &values {
+                for (other, _) in &values {
                     let other_stored = StoredMachineTerm::from_written_word(ty, other.clone());
                     assert_eq!(stored == other_stored, value == other);
                     assert_eq!(stored.cmp(&other_stored), value.cmp(other));
@@ -5329,9 +5345,14 @@ mod checked_uint64_constructor_tests {
         assert_eq!(exact_key.cmp(&shared_key), raw.cmp(&shared));
         assert_ne!(exact_key, shared_key);
 
-        let exact =
-            super::super::kernel_term::wrap_exact_machine_value(format, raw.clone()).unwrap();
-        let normalized = format.value_from_term(raw.clone()).unwrap();
+        // The exact input keeps its unsigned spelling. A conversion at the
+        // program carrier instead gives the same bits the signed word spelling.
+        let source = KernelTerm::written_machine_literal(MachineIntegerType::UInt32, 19)
+            .with_machine_observation_type(format);
+        let exact = crate::kernel::wrap_machine_root(format, &source).unwrap();
+        assert_eq!(exact, ProgramValue::UInt64(exact_key));
+        let converted = source.checking_legacy_machine_conversion(format, format);
+        let normalized = crate::kernel::wrap_machine_root(format, &converted).unwrap();
         let (carrier, exact_view) = exact.written_integer_operand().unwrap();
         let (normalized_carrier, normalized_view) = normalized.written_integer_operand().unwrap();
         assert_eq!((carrier, normalized_carrier), (format, format));
@@ -5359,10 +5380,7 @@ mod checked_uint64_constructor_tests {
         let wide = OldMachineTerm::machine_constant(
             MachineIntegerConstant::from_bits(MachineIntegerType::UInt128.format(), 19).unwrap(),
         );
-        assert!(
-            super::super::kernel_term::wrap_exact_machine_value(format, wide.clone()).is_none()
-        );
-        let input = KernelTerm::owned_imported_scalar(ProgramType::UInt64, wide.clone());
+        let input = KernelTerm::owned_imported_scalar(ProgramType::UInt64, wide);
         let KernelTermNode::ImportedScalar(imported) = input.node() else {
             unreachable!()
         };
@@ -5371,7 +5389,7 @@ mod checked_uint64_constructor_tests {
         let overwide = KernelTerm::machine_word(MachineIntegerType::UInt128, 19)
             .with_machine_observation_type(format);
         assert!(RetainedUInt64::from_exact_root(&overwide).is_none());
-        assert!(format.value_from_term(wide).is_none());
+        assert!(crate::kernel::wrap_machine_root(format, &overwide).is_none());
     }
 
     #[test]
@@ -5525,7 +5543,8 @@ mod checked_uint64_constructor_tests {
             Box::new(address),
             LoadKind::of_type(ProgramType::UInt32).unwrap(),
         );
-        assert!(format.value_from_term(wrong.into_word()).is_none());
+        let root = KernelTerm::from_owned_machine_read(format, wrong);
+        assert!(crate::kernel::wrap_machine_root(format, &root).is_none());
     }
 
     #[test]
