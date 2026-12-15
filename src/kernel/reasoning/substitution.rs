@@ -229,7 +229,12 @@ impl<'a> BitvectorSubstitution<'a> {
         let Some(source) = pointer.counted_application() else {
             return pointer.map_pointers(
                 |address| self.pointer(address),
-                |count| self.stored_integer_root(count.clone()),
+                |count| {
+                    // Slice metadata is a usize word, even when the pointer
+                    // appears inside a mathematical function argument.
+                    let word = StoredMachineTerm::new(MachineIntegerType::UInt64, count.clone());
+                    self.stored_word(&word).operand_root().clone()
+                },
             );
         };
         let count = self.counted_application(source);
@@ -7511,6 +7516,28 @@ fn count_argument_bound_variables_keep_both_nested_fold_binders() {
         assert_eq!(reserved, variables.into());
     }
     assert_eq!(KernelTermExport::machine_export_count(), before);
+}
+
+#[cfg(test)]
+#[test]
+fn slice_count_substitution_preserves_the_unsigned_word() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let from = Variable(84001);
+    let slice =
+        Pointer::new(Address::null(), ProgramType::Int32Pointer).with_element_count_variable(from);
+    let length = crate::kernel::test_terms::uint64_literal(1 << 40);
+    let change = BitvectorSubstitution::from_operand(from, &length);
+    let unchanged = BitvectorSubstitution::from_operand(Variable(84002), &length);
+    assert_eq!(
+        unchanged.pointer_value(&slice).element_count(),
+        slice.element_count()
+    );
+    let replaced = change.pointer_value(&slice);
+    assert_eq!(replaced.element_count(), Some(&length));
+    assert_eq!(
+        change.pointer_value(&replaced).element_count(),
+        Some(&length)
+    );
 }
 
 #[cfg(test)]

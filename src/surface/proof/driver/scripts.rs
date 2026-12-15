@@ -113,6 +113,15 @@ struct ConjunctArms<'proof, 'a, 'source> {
 }
 
 impl<'proof, 'a, 'source> ConjunctArms<'proof, 'a, 'source> {
+    // Definedness of signed arithmetic can lower to a conjunction of
+    // bounds. Match its label before splitting those bounds into leaves.
+    fn may_group(label: &SyntaxProposition) -> bool {
+        matches!(
+            label,
+            SyntaxProposition::And(..) | SyntaxProposition::Defined { .. }
+        )
+    }
+
     fn new(parent: &'proof Proof<'a>, arms: &'source [ProofAllArm]) -> Self {
         let mut written = HashMap::<_, VecDeque<_>>::new();
         let mut grouped = 0;
@@ -122,10 +131,7 @@ impl<'proof, 'a, 'source> ConjunctArms<'proof, 'a, 'source> {
                 .entry(&arm.proposition)
                 .or_default()
                 .push_back(index);
-            grouped += usize::from(matches!(
-                parent.fact_spelling(&arm.proposition),
-                SyntaxProposition::And(..)
-            ));
+            grouped += usize::from(Self::may_group(parent.fact_spelling(&arm.proposition)));
         }
         Self {
             parent,
@@ -153,10 +159,7 @@ impl<'proof, 'a, 'source> ConjunctArms<'proof, 'a, 'source> {
         let index = written.or_else(|| self.take_lowered(goal))?;
         self.used[index] = true;
         let arm = &self.arms[index];
-        self.grouped -= usize::from(matches!(
-            self.parent.fact_spelling(&arm.proposition),
-            SyntaxProposition::And(..)
-        ));
+        self.grouped -= usize::from(Self::may_group(self.parent.fact_spelling(&arm.proposition)));
         Some((index, arm))
     }
 
