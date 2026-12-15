@@ -31,7 +31,22 @@ theorem subtract_from_sum(total: int32, left: int32, right: int32, amount: int32
     requires defined(left + right);
     requires defined(total - amount);
     ensures defined(left + (right - amount)) and
-            total - amount == left + (right - amount);
+            total - amount == left + (right - amount) by {
+        have defined(right - amount) by deduce(0 <= amount, amount <= right);
+        have to_integer(right - amount) == to_integer(right) - to_integer(amount);
+        have to_integer(total) == to_integer(left) + to_integer(right);
+        have to_integer(total) - to_integer(amount) ==
+             to_integer(left) + to_integer(right - amount) by {
+            rewrite(to_integer(right - amount), to_integer(right) - to_integer(amount));
+            rewrite(to_integer(total), to_integer(left) + to_integer(right));
+            close();
+        }
+        have defined(left + (right - amount)) by {
+            rewrite(to_integer(left) + to_integer(right - amount), to_integer(total) - to_integer(amount));
+            close();
+        }
+        close();
+    }
 }
 
 authorized resource slot(owner: struct owner*) {

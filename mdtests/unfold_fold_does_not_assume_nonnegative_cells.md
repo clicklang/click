@@ -22,5 +22,5 @@ theorem icount_needs_a_range_guard(p: int32[], lo: int32, hi: int32) {
 ```
 
 ```expect
-fail: could not establish `0 <= (icount(p, lo, (hi - 1)) + to_integer(p[(hi - 1)]))`
+fail: could not establish `0 <= (icount(p, lo, (hi - 1)) + to_integer((load<int32>((p + (hi - 1))) as int32)))`
 ```
