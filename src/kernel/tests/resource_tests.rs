@@ -5576,7 +5576,7 @@ fn distinct_heap_allocations_never_merge_under_contradictory_assumptions() {
 /// constant-arithmetic arms used to read one as an unsigned residue: the
 /// fact-pinned arm read every endpoint through `as_const`, which answers
 /// `u32`, and the structural arm folded the base delta into each endpoint with
-/// the modular `OldMachineTerm::add`. Both drew a *positive containment*
+/// modular 32-bit addition. Both drew a *positive containment*
 /// conclusion from it, which is the direction a residue cannot support.
 mod constant_range_containment {
     use super::*;
@@ -5743,7 +5743,7 @@ mod owned_quantity_sign {
 
 /// A population count is a mathematical natural number, so the merge that
 /// composes two owned quantities into one must state the total exactly or
-/// decline. Composing them with the modular `OldMachineTerm::add` made two
+/// decline. Composing them with modular 32-bit addition made two
 /// `produces 2000000000 of tok(o)` clauses a population of `-294967296`, and
 /// `ensures count(tok(o)) < 0` verified over four billion produced units.
 mod population_quantity_totals {
@@ -6012,7 +6012,7 @@ mod concrete_partition_sweep {
 
 /// `split_memory_range` states the residues in the owner's coordinates, so the
 /// requirement's endpoints cross a base delta to get there. That join used the
-/// modular `OldMachineTerm::add` and installed the result as the residues'
+/// modular 32-bit addition and installed the result as the residues'
 /// own bounds, so a carry left the holder an owned fact over cells the
 /// requirement had taken — and `consumed_range_is_well_formed` cannot see it,
 /// because it compares the same two wrapped terms with each other.
@@ -6207,7 +6207,7 @@ fn named_population_members_keep_identity_and_fields_independent_of_count() {
                     &block,
                     &description,
                     true,
-                    &old_word(&quantity),
+                    &quantity,
                     &assumptions
                 )
                 .is_err(),

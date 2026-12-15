@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::test_terms as roots;
 
 #[test]
 fn section_read_supply_preserves_zero_and_unknown_owned_quantities() {
@@ -6,17 +7,12 @@ fn section_read_supply_preserves_zero_and_unknown_owned_quantities() {
     let range = crate::kernel::test_terms::int32_literal_range(base.clone(), 0, 1);
     let facts = PureFactContext::new();
     for (quantity, readable) in [
-        (OldMachineTerm::constant(0), false),
-        (OldMachineTerm::var(Variable(8_991_701)), false),
-        (OldMachineTerm::constant(1), true),
+        (roots::int32_literal(0), false),
+        (roots::int32_var(Variable(8_991_701)), false),
+        (roots::int32_literal(1), true),
     ] {
-        let supplied = ResourceFact::own_quantity(
-            Resource::Memory(range.clone()),
-            crate::kernel::StoredMachineTerm::from_written_word(
-                crate::kernel::MachineIntegerType::Int32,
-                quantity,
-            ),
-        );
+        let supplied =
+            ResourceFact::own_quantity(Resource::Memory(range.clone()), roots::stored(quantity));
         let supply =
             resource_clause_section_supply(&ExecutionState::new(), &[supplied], &[], &facts);
         assert_eq!(supply.permits_memory_read(&base, 4, &facts), readable);
