@@ -384,13 +384,12 @@ pub(super) fn apply(
         }
     } else if matches!(op, MachineBinaryOp::Divide | MachineBinaryOp::Remainder) {
         if division == SpecDivision::CDefined {
-            let zero =
-                crate::kernel::machine_integer::range::constant_word(format, &0.into()).unwrap();
+            let zero = KernelTerm::machine_word(format, 0);
             domain.push(Proposition::condition_is(
                 crate::kernel::machine_integer::comparison::condition_for_operand_views(
                     format,
                     CompareRelation::Equal,
-                    [right_view, MachineOperandView::Old(&zero)],
+                    [right_view, MachineOperandView::Shared(&zero)],
                 ),
                 false,
             ));

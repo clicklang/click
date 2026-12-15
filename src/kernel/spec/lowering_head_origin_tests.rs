@@ -163,11 +163,11 @@ fn a_definedness_guard_under_an_existential_stays_under_its_binder() {
         panic!("the lowered goal is an existential, got {goal:?}");
     };
     assert!(var.is_bound());
-    let overflows = Proposition::signed_arithmetic_domain(
+    let overflows = Proposition::signed_arithmetic_domain_views(
         crate::kernel::MachineIntegerType::Int32,
         crate::kernel::MachineBinaryOp::Add,
-        &OldMachineTerm::var(**var),
-        &OldMachineTerm::constant(1),
+        (&crate::kernel::test_terms::int32_var(**var)).into(),
+        (&crate::kernel::test_terms::int32_literal(1)).into(),
     );
     // A guard restricts an existential's witness, so it is a conjunct of
     // the quantified body, not an antecedent: an implication would make

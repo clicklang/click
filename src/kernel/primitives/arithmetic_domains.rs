@@ -5,15 +5,6 @@ use super::*;
 impl StoredConditionTerm {
     /// The two ordinary equalities describing the exceptional signed quotient
     /// or remainder pair. C promotes narrow operands before reaching this helper.
-    #[cfg(test)]
-    pub(crate) fn signed_division_exception_tests(
-        format: MachineIntegerType,
-        left: &OldMachineTerm,
-        right: &OldMachineTerm,
-    ) -> [crate::kernel::StoredConditionTerm; 2] {
-        Self::signed_division_exception_views(format, left.into(), right.into())
-    }
-
     pub(crate) fn signed_division_exception_views(
         format: MachineIntegerType,
         left: MachineOperandView<'_>,
@@ -26,45 +17,18 @@ impl StoredConditionTerm {
     }
 }
 
-fn signed_division_exception_constants(format: MachineIntegerType) -> [OldMachineTerm; 2] {
-    let (minimum, minus_one) = match format {
-        MachineIntegerType::Int8 | MachineIntegerType::Int16 => {
-            let bits = format.format().bits();
-            (
-                OldMachineTerm::narrow_constant(format, 1 << (bits - 1)),
-                OldMachineTerm::narrow_constant(format, (1 << bits) - 1),
-            )
-        }
-        MachineIntegerType::Int32 => (
-            OldMachineTerm::constant(i32::MIN as u32),
-            OldMachineTerm::constant(u32::MAX),
-        ),
-        MachineIntegerType::Int64 => (
-            OldMachineTerm::int64_constant(i64::MIN),
-            OldMachineTerm::int64_constant(-1),
-        ),
-        _ => unreachable!("unsupported signed division format"),
-    };
-    [minimum, minus_one]
+fn signed_division_exception_constants(format: MachineIntegerType) -> [KernelTerm; 2] {
+    use MachineIntegerType::{Int8, Int16, Int32, Int64};
+    assert!(
+        matches!(format, Int8 | Int16 | Int32 | Int64),
+        "unsupported signed division format"
+    );
+    let signed = format.format();
+    [1u128 << (signed.bits() - 1), signed.mask()].map(|bits| KernelTerm::machine_word(format, bits))
 }
 
 impl Proposition {
-    #[cfg(test)]
-    pub(crate) fn signed_division_exclusion(
-        format: MachineIntegerType,
-        left: &OldMachineTerm,
-        right: &OldMachineTerm,
-    ) -> Self {
-        let [minimum, minus_one] =
-            StoredConditionTerm::signed_division_exception_tests(format, left, right);
-        Self::Or(
-            Box::new(Self::condition_is(minimum, false)),
-            Box::new(Self::condition_is(minus_one, false)),
-        )
-    }
-
-    /// The same exclusion over retained operands; constructing a domain never
-    /// materializes the arithmetic prefixes it constrains.
+    /// Exclude the one signed pair whose quotient cannot be represented.
     pub(crate) fn signed_division_exclusion_views(
         format: MachineIntegerType,
         left: MachineOperandView<'_>,
@@ -82,33 +46,6 @@ impl Proposition {
         Self::Or(
             Box::new(Self::condition_is(minimum, false)),
             Box::new(Self::condition_is(minus_one, false)),
-        )
-    }
-
-    #[cfg(test)]
-    pub(crate) fn signed_division_defined(
-        format: MachineIntegerType,
-        left: &OldMachineTerm,
-        right: &OldMachineTerm,
-    ) -> Self {
-        let zero = match format {
-            MachineIntegerType::Int32 => OldMachineTerm::constant(0),
-            MachineIntegerType::Int64 => OldMachineTerm::int64_constant(0),
-            _ => unreachable!("native signed division uses int32 or int64"),
-        };
-        Self::And(
-            Box::new(Self::condition_is(
-                StoredConditionTerm::machine_compare(
-                    format,
-                    CompareRelation::Equal,
-                    [
-                        crate::kernel::MachineOperandView::Old(right),
-                        crate::kernel::MachineOperandView::Old(&zero),
-                    ],
-                ),
-                false,
-            )),
-            Box::new(Self::signed_division_exclusion(format, left, right)),
         )
     }
 }
@@ -130,21 +67,6 @@ impl Proposition {
         let [upper, lower] =
             crate::kernel::machine_integer::definedness::ordinary_bounds(format, exact);
         Self::And(Box::new(upper), Box::new(lower))
-    }
-
-    #[cfg(test)]
-    pub(crate) fn signed_arithmetic_domain(
-        format: MachineIntegerType,
-        op: MachineBinaryOp,
-        left: &OldMachineTerm,
-        right: &OldMachineTerm,
-    ) -> Self {
-        Self::signed_arithmetic_domain_views(
-            format,
-            op,
-            MachineOperandView::Old(left),
-            MachineOperandView::Old(right),
-        )
     }
 
     pub(crate) fn signed_arithmetic_domain_views(
@@ -252,13 +174,7 @@ impl StoredConditionTerm {
             (MachineIntegerType::Int64, true) => MachineIntegerType::UInt64,
             _ => format,
         };
-        let constant = |n: u64| {
-            KernelTerm::retained_native_machine_operand(
-                comparison_format,
-                &crate::kernel::machine_integer::range::constant_word(comparison_format, &n.into())
-                    .expect("shift bound fits"),
-            )
-        };
+        let constant = |n: u64| KernelTerm::machine_word(comparison_format, u128::from(n));
         let operation = |op, left: KernelTerm, right: KernelTerm| {
             if let (Some(a), Some(b)) = (
                 left.machine_constant_reading(),
@@ -362,7 +278,12 @@ mod construction_tests {
     fn domain_construction_retains_symbolic_truths_for_obligation_discharge() {
         let value = IntegerTerm::from_machine(
             MachineIntegerType::Int64,
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(987000))),
+            crate::kernel::MachineOperandView::Shared(
+                &crate::kernel::test_terms::machine_variable(
+                    MachineIntegerType::Int64,
+                    Variable(987000),
+                ),
+            ),
         )
         .unwrap();
         // An already written symbolic bound stays a proposition. The domain
@@ -419,7 +340,9 @@ mod construction_tests {
         ] {
             let value = IntegerTerm::from_machine(
                 source,
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(987001))),
+                crate::kernel::MachineOperandView::Shared(
+                    &crate::kernel::test_terms::machine_variable(source, Variable(987001)),
+                ),
             )
             .unwrap();
             let range = Proposition::arithmetic_result_range(destination, value);
@@ -448,39 +371,40 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         use MachineIntegerType::{Int64, UInt64};
         for bits in [0, 1, 7, i64::MAX as u64, 1u64 << 63, u64::MAX - 6, u64::MAX] {
-            let raw = OldMachineTerm::uint64_constant(bits);
-            let root = KernelTermImport::default().machine(Int64, &raw);
-            let signed = OldMachineTerm::int64_constant(bits as i64);
+            let raw = KernelTerm::machine_word(UInt64, bits.into());
+            let root = raw.with_machine_observation_type(Int64);
+            let signed = KernelTerm::machine_word(Int64, bits.into());
             for op in [
                 MachineBinaryOp::Add,
                 MachineBinaryOp::Subtract,
                 MachineBinaryOp::Multiply,
             ] {
                 for swapped in [false, true] {
-                    let other = OldMachineTerm::var(Variable(1_990_000));
-                    let (left, right) = if swapped {
-                        (
-                            MachineOperandView::Old(&other),
-                            MachineOperandView::Shared(&root),
-                        )
+                    let other =
+                        crate::kernel::test_terms::machine_variable(Int64, Variable(1_990_000));
+                    let [left, right] = if swapped {
+                        [&other, &root]
                     } else {
-                        (
-                            MachineOperandView::Shared(&root),
-                            MachineOperandView::Old(&other),
-                        )
+                        [&root, &other]
                     };
-                    let expected = if swapped {
-                        Proposition::signed_arithmetic_domain(Int64, op, &other, &signed)
+                    let [a, b] = if swapped {
+                        [&other, &signed]
                     } else {
-                        Proposition::signed_arithmetic_domain(Int64, op, &signed, &other)
+                        [&signed, &other]
                     };
+                    let expected =
+                        Proposition::signed_arithmetic_domain_views(Int64, op, a.into(), b.into());
+                    let (left, right) = (left.into(), right.into());
                     assert_eq!(
                         Proposition::signed_arithmetic_domain_views(Int64, op, left, right),
                         expected
                     );
                 }
             }
-            assert_eq!(KernelTermExport::machine(&root).unwrap(), raw);
+            assert_eq!(
+                MachineOperandView::Shared(&root).written_literal_bits(),
+                Some((UInt64, u128::from(bits)))
+            );
             assert_eq!(
                 root.with_machine_observation_type(UInt64).node(),
                 root.node()

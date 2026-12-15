@@ -7119,39 +7119,20 @@ fn checked_int32_reassociated_add_domain_as_written(
         }
     }
     let checks = |a: View<'_>, [b, c]: [View<'_>; 2]| {
+        let ty = MachineIntegerType::Int32;
+        // Written inputs use the ordinary folding rules. A retained guard
+        // cites the original addition with its two selected producers.
         let sum = match [a, b] {
-            [View::Old(a), View::Old(b)] => crate::kernel::SharedMachineIntegerTerm::intern(
-                MachineIntegerType::Int32,
-                OldMachineTerm::add(a.clone(), b.clone()),
-            ),
-            operands => {
-                let roots = operands.map(|operand| match operand {
-                    View::Shared(root) => root.clone(),
-                    View::Old(value) => crate::kernel::KernelTermImport::default()
-                        .machine(MachineIntegerType::Int32, value),
-                });
-                crate::kernel::SharedMachineIntegerTerm::from_shared(
-                    MachineIntegerType::Int32,
-                    crate::kernel::KernelTerm::machine_binary_shared(
-                        MachineIntegerType::Int32,
-                        MachineBinaryOp::Add,
-                        roots,
-                    ),
-                )
-                .unwrap_or_else(|| {
-                    // Opaque legacy families still use their existing producer
-                    // boundary until they acquire shared operand identities.
-                    crate::kernel::SharedMachineIntegerTerm::intern(
-                        MachineIntegerType::Int32,
-                        OldMachineTerm::add(
-                            a.retain(MachineIntegerType::Int32).value().clone(),
-                            b.retain(MachineIntegerType::Int32).value().clone(),
-                        ),
-                    )
-                })
+            words @ [View::Old(_), View::Old(_)] => {
+                KernelTerm::machine_binary_folded(ty, MachineBinaryOp::Add, words)
             }
+            operands => KernelTerm::machine_binary_shared(
+                ty,
+                MachineBinaryOp::Add,
+                operands.map(|value| KernelTerm::retained_machine_operand(ty, value)),
+            ),
         };
-        [[a, b], [sum.operand_view(), c], [b, c]]
+        [[a, b], [View::Shared(&sum), c], [b, c]]
             .into_iter()
             .all(|pair| {
                 [pair, [pair[1], pair[0]]].into_iter().any(|pair| {
@@ -7916,10 +7897,7 @@ pub fn integer_range_fold_predecessor_application(
         {
             let format = endpoint.ty();
             let root = KernelTerm::retained_machine_operand(format, endpoint.operand_view());
-            let one = KernelTerm::retained_native_machine_operand(
-                format,
-                &crate::kernel::machine_integer::range::constant_word(format, &1.into()).unwrap(),
-            );
+            let one = KernelTerm::machine_word(format, 1);
             let operands = [root, one];
             let node = KernelTerm::machine_binary_shared(
                 format,

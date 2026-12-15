@@ -32,11 +32,11 @@ fn signed_literal_domain_reading_ignores_unrelated_terms_and_parents() {
         });
         assert_eq!(
             domain,
-            Proposition::signed_arithmetic_domain(
+            Proposition::signed_arithmetic_domain_views(
                 MachineIntegerType::Int64,
                 MachineBinaryOp::Add,
-                &OldMachineTerm::int64_constant(-7),
-                &variable,
+                (&crate::kernel::test_terms::int64_literal(-7)).into(),
+                (&variable).into(),
             )
         );
         assert_eq!(KernelTermExport::machine_export_count(), exports);

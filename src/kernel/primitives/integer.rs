@@ -2087,6 +2087,11 @@ impl SharedMachineIntegerTerm {
         }))
     }
 
+    /// Retain a bit pattern at the specified machine width without a written input.
+    pub(in crate::kernel) fn literal(ty: MachineIntegerType, bits: u128) -> Self {
+        Self::from_shared(ty, KernelTerm::machine_word(ty, bits)).expect("typed machine literal")
+    }
+
     pub(crate) fn from_shared(ty: MachineIntegerType, term: KernelTerm) -> Option<Self> {
         if term.ty() != &KernelType::Program(ty.program_type()) || !term.is_shared_machine_operand()
         {

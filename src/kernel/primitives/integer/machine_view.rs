@@ -2578,11 +2578,11 @@ mod cast_tests {
             );
             if outer == Int32 {
                 // Builds its operands' observations; it panicked before.
-                crate::kernel::Proposition::signed_arithmetic_domain(
+                crate::kernel::Proposition::signed_arithmetic_domain_views(
                     Int32,
                     MachineBinaryOp::Add,
-                    &twice,
-                    &OldMachineTerm::constant(0),
+                    MachineOperandView::Shared(&root),
+                    MachineOperandView::Shared(&KernelTerm::int32_literal(0)),
                 );
             }
         }

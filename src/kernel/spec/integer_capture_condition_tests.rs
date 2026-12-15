@@ -50,11 +50,11 @@ fn hi_is_positive() -> PureFactContext {
 }
 
 fn subtraction_is_defined() -> Proposition {
-    Proposition::signed_arithmetic_domain(
+    Proposition::signed_arithmetic_domain_views(
         MachineIntegerType::Int32,
         MachineBinaryOp::Subtract,
-        &OldMachineTerm::var(HI),
-        &OldMachineTerm::constant(1),
+        (&crate::kernel::test_terms::int32_var(HI)).into(),
+        (&crate::kernel::test_terms::int32_literal(1)).into(),
     )
 }
 

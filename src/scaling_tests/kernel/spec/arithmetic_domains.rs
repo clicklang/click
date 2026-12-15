@@ -195,11 +195,11 @@ fn structural_signed_addition_keeps_its_debt_independent_of_ambient_facts() {
                 assert_eq!(paths[0].obligations.len(), 1);
                 assert_eq!(
                     paths[0].obligations[0].proposition(),
-                    &Proposition::signed_arithmetic_domain(
+                    &Proposition::signed_arithmetic_domain_views(
                         crate::kernel::MachineIntegerType::Int32,
                         crate::kernel::MachineBinaryOp::Add,
-                        &variable,
-                        &OldMachineTerm::constant(1),
+                        (&variable).into(),
+                        (&crate::kernel::test_terms::int32_literal(1)).into(),
                     )
                 );
             }
@@ -351,11 +351,11 @@ fn complete_arithmetic_domain_checks_ignore_related_alias_stars() {
                     true,
                 );
             }
-            let domain = Proposition::signed_arithmetic_domain(
+            let domain = Proposition::signed_arithmetic_domain_views(
                 crate::kernel::MachineIntegerType::Int32,
                 crate::kernel::MachineBinaryOp::Add,
-                &value,
-                &OldMachineTerm::constant(1),
+                (&value).into(),
+                (&crate::kernel::test_terms::int32_literal(1)).into(),
             );
             let (proved, work) = crate::instrumentation::measure_deterministic_work(|| {
                 context.settles_exactly(&domain)

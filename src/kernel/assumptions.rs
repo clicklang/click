@@ -16039,31 +16039,45 @@ pub(in crate::kernel) fn wide_index_comparison(
     )
 }
 
+/// Fold index literals without looking up expression prefixes. The literal
+/// constructor masks the result at the index width, including underflow.
+fn literal_index_binary(
+    format: MachineIntegerType,
+    op: MachineBinaryOp,
+    [a, b]: [u128; 2],
+) -> SharedMachineIntegerTerm {
+    let result = match op {
+        MachineBinaryOp::Add => a.wrapping_add(b),
+        MachineBinaryOp::Subtract => a.wrapping_sub(b),
+        _ => {
+            let operands = [a, b].map(|bits| KernelTerm::machine_word(format, bits));
+            let root = KernelTerm::machine_binary_folded(
+                format,
+                op,
+                operands.each_ref().map(MachineOperandView::Shared),
+            );
+            return MachineOperandView::Shared(&root).retain(format);
+        }
+    };
+    SharedMachineIntegerTerm::literal(format, result)
+}
+
 pub(in crate::kernel) fn wide_index_binary(
     op: MachineBinaryOp,
     left: MachineOperandView<'_>,
     right: MachineOperandView<'_>,
 ) -> SharedMachineIntegerTerm {
-    // Fixed-size literals need neither prefix import nor the arithmetic memo.
-    // Construct their retained result directly so cold and warm queries pay
-    // the same work, just as the native literal operation does.
-    if let (Some(left), Some(right)) = (left.uint64_constant(), right.uint64_constant()) {
-        let value = OldMachineTerm::machine_binary(
-            MachineIntegerType::UInt64,
-            op,
-            OldMachineTerm::uint64_constant(left),
-            OldMachineTerm::uint64_constant(right),
-        );
-        let root = KernelTerm::retained_native_machine_operand(MachineIntegerType::UInt64, &value);
-        return MachineOperandView::Shared(&root).retain(MachineIntegerType::UInt64);
+    let format = MachineIntegerType::UInt64;
+    if let (Some(a), Some(b)) = (left.uint64_constant(), right.uint64_constant()) {
+        return literal_index_binary(format, op, [a, b].map(u128::from));
     }
     let root = crate::kernel::proof::term_rewrite::TermRewrite::machine_binary_reading(
-        MachineIntegerType::UInt64,
+        format,
         op,
-        KernelTerm::retained_machine_operand(MachineIntegerType::UInt64, left),
-        KernelTerm::retained_machine_operand(MachineIntegerType::UInt64, right),
+        KernelTerm::retained_machine_operand(format, left),
+        KernelTerm::retained_machine_operand(format, right),
     );
-    MachineOperandView::Shared(&root).retain(MachineIntegerType::UInt64)
+    MachineOperandView::Shared(&root).retain(format)
 }
 
 pub(in crate::kernel) fn index_binary(
@@ -16071,45 +16085,23 @@ pub(in crate::kernel) fn index_binary(
     left: MachineOperandView<'_>,
     right: MachineOperandView<'_>,
 ) -> SharedMachineIntegerTerm {
-    if let (Some(left), Some(right)) = (left.word32_constant(), right.word32_constant()) {
-        let bits = match op {
-            MachineBinaryOp::Add => Some(left.wrapping_add(right)),
-            MachineBinaryOp::Subtract => Some(left.wrapping_sub(right)),
-            _ => None,
-        };
-        if let Some(bits) = bits {
-            return SharedMachineIntegerTerm::from_shared(
-                MachineIntegerType::Int32,
-                KernelTerm::int32_literal(bits),
-            )
-            .expect("word index");
-        }
-        return SharedMachineIntegerTerm::intern(
-            MachineIntegerType::Int32,
-            OldMachineTerm::machine_binary(
-                MachineIntegerType::Int32,
-                op,
-                OldMachineTerm::constant(left),
-                OldMachineTerm::constant(right),
-            ),
-        );
+    let format = MachineIntegerType::Int32;
+    if let (Some(a), Some(b)) = (left.word32_constant(), right.word32_constant()) {
+        return literal_index_binary(format, op, [a, b].map(u128::from));
     }
     if op == MachineBinaryOp::Subtract
         && let (MachineOperandView::Shared(a), MachineOperandView::Shared(b)) = (left, right)
         && a == b
     {
-        return SharedMachineIntegerTerm::intern(
-            MachineIntegerType::Int32,
-            OldMachineTerm::constant(0),
-        );
+        return SharedMachineIntegerTerm::literal(format, 0);
     }
     let root = crate::kernel::proof::term_rewrite::TermRewrite::machine_binary_reading(
-        MachineIntegerType::Int32,
+        format,
         op,
-        KernelTerm::retained_machine_operand(MachineIntegerType::Int32, left),
-        KernelTerm::retained_machine_operand(MachineIntegerType::Int32, right),
+        KernelTerm::retained_machine_operand(format, left),
+        KernelTerm::retained_machine_operand(format, right),
     );
-    MachineOperandView::Shared(&root).retain(MachineIntegerType::Int32)
+    MachineOperandView::Shared(&root).retain(format)
 }
 
 /// Walk each retained node once, then propagate coefficients in DAG order.

@@ -2182,18 +2182,23 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     return false;
                 }
                 let required = -claim.constant / coefficient;
-                let Some(constant) =
-                    crate::kernel::machine_integer::range::constant_word(machine.ty(), &required)
-                else {
+                let Some(constant) = crate::kernel::MachineIntegerConstant::from_integer(
+                    machine.ty().format(),
+                    &required,
+                ) else {
                     return true;
                 };
+                let literal = crate::kernel::KernelTerm::written_machine_literal(
+                    machine.ty(),
+                    constant.bits(),
+                );
                 assumptions.decide_boolean_operand(
                     StoredConditionTerm::machine_compare(
                         machine.ty(),
                         CompareRelation::Equal,
                         [
-                            crate::kernel::MachineOperandView::Old(&machine.value().clone()),
-                            crate::kernel::MachineOperandView::Old(&constant),
+                            machine.operand_view_preserving_casts(),
+                            crate::kernel::MachineOperandView::Shared(&literal),
                         ],
                     )
                     .producer_view(),

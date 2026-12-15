@@ -5838,14 +5838,11 @@ fn integer_item_operand(
             .to_i64()
             .filter(|value| (i64::from(i32::MIN)..=i64::from(i32::MAX)).contains(value))
             .map(|value| {
-                SharedMachineIntegerTerm::intern(
-                    item_type,
-                    OldMachineTerm::constant(value as i32 as u32),
-                )
+                SharedMachineIntegerTerm::literal(item_type, u128::from(value as i32 as u32))
             }),
-        (IntegerTerm::Constant(value), MachineIntegerType::UInt64) => value.to_u64().map(|value| {
-            SharedMachineIntegerTerm::intern(item_type, OldMachineTerm::uint64_constant(value))
-        }),
+        (IntegerTerm::Constant(value), MachineIntegerType::UInt64) => value
+            .to_u64()
+            .map(|value| SharedMachineIntegerTerm::literal(item_type, u128::from(value))),
         _ => None,
     }
 }
