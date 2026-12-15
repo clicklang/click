@@ -343,6 +343,18 @@ struct ImplicationCandidate {
     whole: Option<Arc<Proposition>>,
 }
 
+impl ImplicationCandidate {
+    fn source(&self) -> Proposition {
+        let conclusion = self.whole.as_deref().unwrap_or(&self.consequent);
+        self.antecedents
+            .iter()
+            .rev()
+            .fold(conclusion.clone(), |rest, antecedent| {
+                Proposition::Implies(Box::new(antecedent.clone()), Box::new(rest))
+            })
+    }
+}
+
 #[derive(Clone)]
 struct IntegerConditionAlphaCandidate {
     key: IntegerConditionAlphaKey,
@@ -2152,15 +2164,7 @@ impl PureFactStore {
             {
                 return None;
             }
-            let fact =
-                candidate
-                    .antecedents
-                    .iter()
-                    .rev()
-                    .fold(whole.clone(), |rest, antecedent| {
-                        Proposition::Implies(Box::new(antecedent.clone()), Box::new(rest))
-                    });
-            Some((fact, whole.clone()))
+            Some((candidate.source(), whole.clone()))
         })
     }
 
@@ -2186,18 +2190,7 @@ impl PureFactStore {
                 candidate.consequent == *required
                     || quantified_binder_equivalent(required, &candidate.consequent)
             })
-            .map(|candidate| {
-                candidate.antecedents.iter().rev().fold(
-                    candidate
-                        .whole
-                        .as_deref()
-                        .unwrap_or(&candidate.consequent)
-                        .clone(),
-                    |rest, antecedent| {
-                        Proposition::Implies(Box::new(antecedent.clone()), Box::new(rest))
-                    },
-                )
-            })
+            .map(ImplicationCandidate::source)
             .collect()
     }
 
@@ -3683,13 +3676,13 @@ fn index_implication_consequents(
         }
         let key = implication_consequent_key(consequent);
         let mut bucket = index.get(&key).cloned().unwrap_or_default();
-        bucket.push(candidate.clone());
-        index = index.with_inserted(key, bucket);
         if let Some(key) = quantified_equivalence_index_key(consequent) {
-            let mut bucket = quantified_index.get(&key).cloned().unwrap_or_default();
-            bucket.push(candidate);
-            quantified_index = quantified_index.with_inserted(key, bucket);
+            let mut quantified = quantified_index.get(&key).cloned().unwrap_or_default();
+            quantified.push(candidate.clone());
+            quantified_index = quantified_index.with_inserted(key, quantified);
         }
+        bucket.push(candidate);
+        index = index.with_inserted(key, bucket);
         current = consequent;
     }
     (index, quantified_index)
