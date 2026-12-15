@@ -467,7 +467,7 @@ fn ledger_storage_write_refusal(
     assumptions: &PureFactContext,
     include_consumed: bool,
 ) -> Option<super::RuntimeError> {
-    if !ledger.has_any_mutex() || write.bound_terms().0 == write.bound_terms().1 {
+    if !ledger.has_any_mutex() || write.has_identical_bound_terms() {
         return None;
     }
     let block = &write.base().base;

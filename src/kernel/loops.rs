@@ -7298,11 +7298,7 @@ pub(super) fn collect_loop_effect_check_obligations(
                         check,
                         format!(
                             "a call in the loop body may write {} outside the loop's mutable footprint ({})",
-                            describe_loop_footprint_range(
-                                range.bound_terms().0,
-                                range.bound_terms().1,
-                                range.element_width
-                            ),
+                            describe_loop_footprint_range(range),
                             describe_loop_footprint_segments(&segments)
                         ),
                     ),
@@ -7763,11 +7759,9 @@ pub(super) fn is_loop_effect_relevant_pointer(pointer: &Address) -> bool {
 /// internal spelling of its base: the kernel has no source names here, and a
 /// `Debug` of the pointer or of symbolic bounds is lowering state rather than
 /// anything the reader wrote. Constant bounds are the one part worth printing.
-fn describe_loop_footprint_range(
-    start: &OldMachineTerm,
-    end: &OldMachineTerm,
-    element_width: u32,
-) -> String {
+fn describe_loop_footprint_range(range: &MemoryRange) -> String {
+    let element_width = range.element_width();
+    let [start, end] = range.stored_bounds();
     match (start.as_const(), end.as_const()) {
         (Some(start), Some(end)) => format!(
             "elements {}..{} of a {element_width}-byte-element range",
@@ -9084,7 +9078,7 @@ pub(crate) fn memory_range_bounds_refusal(
     else {
         return None;
     };
-    let (start, end) = range.bound_terms();
+    let [start, end] = range.stored_bounds().map(|bound| bound.operand_view());
     let element_width = range.element_width();
     let kind = range.kind();
     let refusal = || {
@@ -9139,39 +9133,41 @@ pub(crate) fn memory_range_bounds_refusal(
     };
     match kind {
         RangeIndexKind::Int32 => {
-            let start = OldMachineTerm::int64_from_32(start.clone());
-            let end = OldMachineTerm::int64_from_32(end.clone());
-            if proves(crate::kernel::StoredConditionTerm::int64_signed_less_equal(
-                end.clone(),
-                start.clone(),
+            use crate::kernel::proof::term_rewrite::TermRewrite;
+            let wide = MachineIntegerType::Int64;
+            let widen = |bound| {
+                KernelTerm::retained_machine_operand(MachineIntegerType::Int32, bound)
+                    .checking_legacy_machine_conversion(MachineIntegerType::Int32, wide)
+            };
+            let literal = |n: i64| KernelTerm::machine_word(wide, u128::from(n as u64));
+            let [start, end] = [start, end].map(widen);
+            if proves(StoredConditionTerm::signed_word64_order_views(
+                CompareRelation::LessEqual,
+                MachineOperandView::Shared(&end),
+                MachineOperandView::Shared(&start),
             )) {
                 return None;
             }
-            let byte = |index: OldMachineTerm| {
-                let product = OldMachineTerm::int64_multiply(
+            let byte = |index| {
+                let product = TermRewrite::machine_binary_reading(
+                    wide,
+                    MachineBinaryOp::Multiply,
                     index,
-                    OldMachineTerm::int64_constant(element_width),
+                    literal(element_width),
                 );
-                let root = crate::kernel::proof::term_rewrite::TermRewrite::machine_binary_reading(
-                    MachineIntegerType::Int64,
+                TermRewrite::machine_binary_reading(
+                    wide,
                     MachineBinaryOp::Add,
-                    crate::kernel::KernelTerm::retained_machine_operand(
-                        MachineIntegerType::Int64,
-                        offset.operand_view(),
-                    ),
-                    crate::kernel::KernelTerm::retained_machine_operand(
-                        MachineIntegerType::Int64,
-                        MachineOperandView::Old(&product),
-                    ),
-                );
-                MachineOperandView::Shared(&root).retain(MachineIntegerType::Int64)
+                    KernelTerm::retained_machine_operand(wide, offset.operand_view()),
+                    product,
+                )
             };
             let inside = proves(compare(
-                MachineOperandView::Old(&OldMachineTerm::int64_constant(0)),
-                byte(start).operand_view(),
+                MachineOperandView::Shared(&literal(0)),
+                MachineOperandView::Shared(&byte(start)),
             )) && proves(compare(
-                byte(end).operand_view(),
-                MachineOperandView::Old(&OldMachineTerm::int64_constant(width)),
+                MachineOperandView::Shared(&byte(end)),
+                MachineOperandView::Shared(&literal(width)),
             ));
             (!inside).then(refusal).flatten()
         }
@@ -9180,9 +9176,11 @@ pub(crate) fn memory_range_bounds_refusal(
         RangeIndexKind::UInt64 => {
             let offset = offset.operand_view().int64_constant()?.max(0);
             let room = u64::try_from((width - offset) / element_width.max(1)).ok()?;
-            let inside = proves(StoredConditionTerm::uint64_less_equal(
-                end.clone(),
-                OldMachineTerm::uint64_constant(room),
+            let room = KernelTerm::machine_word(MachineIntegerType::UInt64, room.into());
+            let inside = proves(StoredConditionTerm::written_unsigned_word64_order_views(
+                CompareRelation::LessEqual,
+                end,
+                MachineOperandView::Shared(&room),
             ));
             (!inside).then(refusal).flatten()
         }
