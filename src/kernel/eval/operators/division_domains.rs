@@ -18,14 +18,11 @@ pub(super) fn decide_zero(
         if operator == MachineBinaryOp::BitwiseXor {
             crate::instrumentation::record_deterministic_work(1);
             for (operand, literal) in [(left, right), (right, left)] {
-                let Some(literal) = literal.literal() else {
+                if literal.written_literal_bits().is_none() {
                     continue;
-                };
-                let equal = condition_for_operand_views(
-                    format,
-                    CompareRelation::Equal,
-                    [operand, MachineOperandView::Old(&literal)],
-                );
+                }
+                let equal =
+                    condition_for_operand_views(format, CompareRelation::Equal, [operand, literal]);
                 if let Some(value) = indexed_condition_value(assumptions, facts, &equal) {
                     return Some(value);
                 }

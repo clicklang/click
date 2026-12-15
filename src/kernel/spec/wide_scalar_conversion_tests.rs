@@ -4,16 +4,17 @@ fn wide_multiply_integer_capture_requires_both_native_product_bounds() {
     let left = crate::kernel::MachineIntegerType::Int128.symbolic_value(Variable(150_011));
     let right = crate::kernel::MachineIntegerType::Int128.symbolic_value(Variable(150_012));
     let product = IntegerTerm::multiply(
-        IntegerTerm::from_machine(
-            MachineIntegerType::Int128,
-            crate::kernel::MachineOperandView::Old(&program_value_bitvector_term(&left).unwrap()),
-        )
-        .unwrap(),
-        IntegerTerm::from_machine(
-            MachineIntegerType::Int128,
-            crate::kernel::MachineOperandView::Old(&program_value_bitvector_term(&right).unwrap()),
-        )
-        .unwrap(),
+        left.written_integer_operand()
+            .unwrap()
+            .1
+            .observe(MachineIntegerType::Int128)
+            .unwrap(),
+        right
+            .written_integer_operand()
+            .unwrap()
+            .1
+            .observe(MachineIntegerType::Int128)
+            .unwrap(),
     );
     let (min, max) = MachineIntegerType::Int128.format().bounds();
     let bounds = [
