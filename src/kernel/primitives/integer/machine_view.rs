@@ -290,7 +290,7 @@ pub(crate) fn shared_machine_read_uses(
                 KernelTermNode::MachineBinary {
                     format, arguments, ..
                 } => {
-                    // Preserve binary_wide_term!'s native carrier classification.
+                    // The native carrier groups non-word32 operators at eight bytes.
                     let width = if !matches!(
                         format,
                         MachineIntegerType::Int32 | MachineIntegerType::UInt32

@@ -2061,42 +2061,6 @@ macro_rules! binary_bitvector32_term {
 }
 pub(crate) use binary_bitvector32_term;
 
-/// Matches every two-operand [`OldMachineTerm`] operation that is not at a 32-bit format, binding
-/// the operands to `$left` and `$right`. Only the 64-bit formats, signed or unsigned, are built
-/// there (see [`OldMachineTerm::RetainedBinary`]); the others are listed so that this and
-/// [`binary_bitvector32_term`] together match every `Binary` node.
-macro_rules! binary_wide_term {
-    (..) => {
-        $crate::kernel::OldMachineTerm::RetainedBinary {
-            format: $crate::kernel::MachineIntegerType::Int64
-                | $crate::kernel::MachineIntegerType::UInt64
-                | $crate::kernel::MachineIntegerType::Int8
-                | $crate::kernel::MachineIntegerType::Int16
-                | $crate::kernel::MachineIntegerType::UInt8
-                | $crate::kernel::MachineIntegerType::UInt16
-                | $crate::kernel::MachineIntegerType::Int128
-                | $crate::kernel::MachineIntegerType::UInt128,
-            ..
-        }
-    };
-    ($left:pat, $right:pat) => {
-        $crate::kernel::OldMachineTerm::RetainedBinary {
-            format: $crate::kernel::MachineIntegerType::Int64
-                | $crate::kernel::MachineIntegerType::UInt64
-                | $crate::kernel::MachineIntegerType::Int8
-                | $crate::kernel::MachineIntegerType::Int16
-                | $crate::kernel::MachineIntegerType::UInt8
-                | $crate::kernel::MachineIntegerType::UInt16
-                | $crate::kernel::MachineIntegerType::Int128
-                | $crate::kernel::MachineIntegerType::UInt128,
-            left: $left,
-            right: $right,
-            ..
-        }
-    };
-}
-pub(crate) use binary_wide_term;
-
 /// Matches every two-operand [`OldMachineTerm`] operation of any width, binding the operands to
 /// `$left` and `$right`.
 macro_rules! binary_machine_term {
