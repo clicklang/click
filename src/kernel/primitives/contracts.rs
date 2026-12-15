@@ -233,6 +233,32 @@ impl Global {
     }
 }
 
+fn checked_array_contents(
+    storage: &str,
+    element_type: ProgramType,
+    length: u32,
+    initial_values: impl Into<ArrayContents>,
+) -> ArrayContents {
+    assert!(
+        MachineIntegerType::from_program_type(element_type).is_some() || element_type.is_pointer(),
+        "C {storage} arrays require supported scalar or pointer elements"
+    );
+    assert!(length > 0, "C {storage} arrays must have positive length");
+    let values = initial_values.into();
+    assert_eq!(
+        values.length(),
+        length,
+        "C {storage} array initializer must cover its declared length"
+    );
+    assert!(
+        values
+            .values()
+            .all(|value| value.program_type() == element_type),
+        "C {storage} array initializers must match their declared element type"
+    );
+    values
+}
+
 impl GlobalArray {
     pub fn new_with_kernel_name(
         source_name: impl Into<String>,
@@ -241,35 +267,7 @@ impl GlobalArray {
         length: u32,
         initial_values: impl Into<ArrayContents>,
     ) -> Self {
-        assert!(
-            matches!(
-                element_type,
-                ProgramType::Int8
-                    | ProgramType::Int16
-                    | ProgramType::Int32
-                    | ProgramType::UInt8
-                    | ProgramType::UInt16
-                    | ProgramType::UInt32
-                    | ProgramType::Int64
-                    | ProgramType::UInt64
-                    | ProgramType::Int128
-                    | ProgramType::UInt128
-            ) || element_type.is_pointer(),
-            "C global arrays require supported scalar or pointer elements"
-        );
-        assert!(length > 0, "C global arrays must have positive length");
-        let initial_values = initial_values.into();
-        assert_eq!(
-            initial_values.length(),
-            length,
-            "C global array initializer must cover its declared length"
-        );
-        assert!(
-            initial_values
-                .values()
-                .all(|value| value.program_type() == element_type),
-            "C global array initializers must match their declared element type"
-        );
+        let initial_values = checked_array_contents("global", element_type, length, initial_values);
         Self {
             source_name: source_name.into(),
             kernel_name: BindingDeclaration::from(kernel_name.into()),
@@ -604,38 +602,8 @@ impl StaticArray {
         length: u32,
         initial_values: impl Into<ArrayContents>,
     ) -> Self {
-        assert!(
-            matches!(
-                element_type,
-                ProgramType::Int8
-                    | ProgramType::Int16
-                    | ProgramType::Int32
-                    | ProgramType::UInt8
-                    | ProgramType::UInt16
-                    | ProgramType::UInt32
-                    | ProgramType::Int64
-                    | ProgramType::UInt64
-                    | ProgramType::Int128
-                    | ProgramType::UInt128
-            ) || element_type.is_pointer(),
-            "C static local arrays require supported scalar or pointer elements"
-        );
-        assert!(
-            length > 0,
-            "C static local arrays must have positive length"
-        );
-        let initial_values = initial_values.into();
-        assert_eq!(
-            initial_values.length(),
-            length,
-            "C static local array initializer must cover its declared length"
-        );
-        assert!(
-            initial_values
-                .values()
-                .all(|value| value.program_type() == element_type),
-            "C static local array initializers must match their declared element type"
-        );
+        let initial_values =
+            checked_array_contents("static local", element_type, length, initial_values);
         Self {
             source_name: source_name.into(),
             kernel_name: BindingDeclaration::from(kernel_name.into()),
