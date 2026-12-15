@@ -3,7 +3,8 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
-use crate::surface::tests::raw_machine_comparison;
+use crate::kernel::test_terms as t;
+use crate::surface::tests::raw_root_comparison;
 
 #[test]
 fn folded_constructor_raising_uses_one_live_field_lookup() {
@@ -171,9 +172,8 @@ fn boolean_local_synthesis_round_trips_and_scales_with_local_population() {
         };
         state = state.with_local("z_bool", value.clone());
         let (surface, work) = crate::instrumentation::measure_deterministic_work(|| {
-            raise_old_word(
-                None,
-                term.old_form(),
+            raise_written_word(
+                term.operand_view(),
                 ParameterBinding::default(),
                 &state,
                 &BTreeMap::new(),
@@ -563,17 +563,11 @@ fn boolean_synthesis_tracks_expression_size_not_unrelated_names() {
 
 #[test]
 fn common_arithmetic_names_ignore_unrelated_locals_without_exports() {
-    use crate::kernel::{KernelTermExport, KernelTermImport, VerificationSession};
+    use crate::kernel::{KernelTermExport, VerificationSession};
     for size in [16, 64, 256] {
         let _session = VerificationSession::enter();
-        let native = OldMachineTerm::logical_machine_binary(
-            MachineIntegerType::Int32,
-            MachineBinaryOp::Add,
-            OldMachineTerm::var(Variable(993410)),
-            OldMachineTerm::constant(1),
-        );
-        let root = KernelTermImport::default().machine(MachineIntegerType::Int32, &native);
-        let mut state = ExecutionState::new().with_local("current", crate::kernel::int32(native));
+        let root = t::int32_add(t::int32_variable(993410), t::int32_literal(1));
+        let mut state = ExecutionState::new().with_local("current", t::int32_value(root.clone()));
         for index in 0..size {
             state = state.with_local(
                 format!("noise_{index}"),
@@ -601,33 +595,27 @@ fn nested_fold_surface_raising_scales_without_ambient_local_scan() {
     for unrelated in [0, 64, 256] {
         for size in [3, 9, 27] {
             let _session = crate::kernel::VerificationSession::enter();
-            let n = OldMachineTerm::var(Variable(720000));
-            let mut state = ExecutionState::new().with_local("n", crate::kernel::int32(n.clone()));
+            let n = t::int32_variable(720000);
+            let mut state = ExecutionState::new().with_local("n", t::int32_value(n.clone()));
             for i in 0..unrelated {
                 state = state.with_local(
                     format!("unused_{i}"),
                     crate::kernel::test_terms::int32_variable_value(730000 + i),
                 );
             }
-            let mut term = OldMachineTerm::var(Variable(720001));
+            let mut term = t::int32_variable(720001);
             for _ in 0..size {
-                term = OldMachineTerm::RangeFold {
-                    start: Box::new(OldMachineTerm::constant(0)),
-                    end: Box::new(n.clone()),
-                    initial: Box::new(OldMachineTerm::constant(0)),
-                    accumulator: Variable(720001),
-                    item: Variable(720002),
-                    body: Box::new(term),
-                };
+                term = t::int32_fold_node(
+                    t::int32_literal(0),
+                    n.clone(),
+                    t::int32_literal(0),
+                    Variable(720001),
+                    Variable(720002),
+                    term,
+                );
             }
             let (surface, work) = crate::instrumentation::measure_deterministic_work(|| {
-                raise_old_word(
-                    None,
-                    &term,
-                    ParameterBinding::default(),
-                    &state,
-                    &BTreeMap::new(),
-                )
+                raise_kernel_term(&term, ParameterBinding::default(), &state, &BTreeMap::new())
             });
             assert!(surface.is_some(), "size={size}");
             if unrelated == 0 {
@@ -707,8 +695,8 @@ fn nested_fold_match_call_surface_work_ignores_unrelated_locals() {
     for unrelated in [0, 64, 256] {
         for depth in [3, 9, 27] {
             let _session = crate::kernel::VerificationSession::enter();
-            let n = OldMachineTerm::var(Variable(992000));
-            let mut state = ExecutionState::new().with_local("n", crate::kernel::int32(n.clone()));
+            let n = t::int32_variable(992000);
+            let mut state = ExecutionState::new().with_local("n", t::int32_value(n.clone()));
             for i in 0..unrelated {
                 state = state.with_local(
                     format!("unused_{i}"),
@@ -720,8 +708,8 @@ fn nested_fold_match_call_surface_work_ignores_unrelated_locals() {
                 KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(ProgramType::Int32)]),
             ));
             let ty = KernelType::Program(ProgramType::Int32);
-            let zero = import.machine(MachineIntegerType::Int32, &OldMachineTerm::constant(0));
-            let end = import.machine(MachineIntegerType::Int32, &n);
+            let zero = t::int32_literal(0);
+            let end = n;
             let declaration = KernelTerm::variable(ty.clone(), Variable(992003));
             let mut root = KernelTerm::variable(ty.clone(), Variable(992001));
             for _ in 0..depth {
@@ -941,25 +929,19 @@ fn nested_shared_constructors_and_named_leaf_do_not_export() {
 
 #[test]
 fn shared_overflow_spelling_does_not_export_growing_operands() {
-    use crate::kernel::{KernelTerm, KernelTermExport, KernelTermImport, OverflowOperation};
+    use crate::kernel::{KernelTerm, KernelTermExport, OverflowOperation};
     for size in [8, 32, 64] {
         let _session = crate::kernel::VerificationSession::enter();
         let variable = Variable(999987);
-        let mut operand = OldMachineTerm::var(variable);
+        let x = t::int32_var(variable);
+        let mut operand = x.clone();
         for _ in 0..size {
-            operand = OldMachineTerm::logical_machine_binary(
-                MachineIntegerType::Int32,
-                MachineBinaryOp::Add,
-                operand,
-                OldMachineTerm::constant(1),
-            );
+            operand = t::int32_add(operand, t::int32_literal(1));
         }
-        let format = MachineIntegerType::Int32;
-        let mut import = KernelTermImport::default();
         let root = KernelTerm::boolean_overflow_raw(
-            format,
+            MachineIntegerType::Int32,
             OverflowOperation::Add,
-            [&operand, &OldMachineTerm::var(variable)].map(|word| import.machine(format, word)),
+            [operand, x],
         );
         let names = (BTreeMap::<_, String>::from([(variable, "x".into())]))
             .into_iter()
@@ -1034,11 +1016,9 @@ fn narrow_literal_comparison_spelling_ignores_unrelated_locals() {
             for index in 0..size {
                 state = state.with_local(format!("unused_{index}"), int32(index));
             }
-            let word = |n: i64| {
-                crate::kernel::machine_integer::range::constant_word(format, &n.into()).unwrap()
-            };
+            let word = |bits| t::machine_literal(format, bits);
             let proposition = Proposition::condition_is(
-                raw_machine_comparison(format, R::LessEqual, &word(9), &word(100)),
+                raw_root_comparison(format, R::LessEqual, &word(9), &word(100)),
                 true,
             );
             let (raised, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -1061,11 +1041,9 @@ fn narrow_comparison_spelling_scales_with_the_selected_proposition() {
     for size in [8, 32, 128, 512] {
         let _session = crate::kernel::VerificationSession::enter();
         let state = ExecutionState::new();
-        let word = |n: i64| {
-            crate::kernel::machine_integer::range::constant_word(T::UInt8, &n.into()).unwrap()
-        };
+        let word = |bits| t::machine_literal(T::UInt8, bits);
         let atom = Proposition::condition_is(
-            raw_machine_comparison(T::UInt8, R::GreaterEqual, &word(9), &word(5)),
+            raw_root_comparison(T::UInt8, R::GreaterEqual, &word(9), &word(5)),
             true,
         );
         // Grow explicit input without hitting the independent spelling-depth
@@ -1106,11 +1084,7 @@ fn pthread_handle_names_ignore_unrelated_live_and_recorded_handles() {
         for id in 0..size {
             state = state.with_local(
                 format!("other_{id}"),
-                ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
-                    crate::kernel::KernelTerm::thread_handle(ThreadHandleId(id))
-                        .retained_machine_leaf()
-                        .unwrap(),
-                )),
+                t::uint64_value(KernelTerm::thread_handle(ThreadHandleId(id))),
             );
             points.insert(
                 ProgramPointSelector::test_entry(format!("other_{id}")),
@@ -1434,7 +1408,7 @@ fn a_loop_head_value_is_spelled_at_its_introduction_not_by_a_holding_field() {
         kind: ProgramPointKind::Head,
     };
     let variable = Variable(1_205_000);
-    let term = OldMachineTerm::var(variable);
+    let term = t::int32_var(variable);
     let word = MachineIntegerType::Int32.symbolic_value(variable);
     let mut points = RecordedStates::new();
     points.insert(
@@ -1485,7 +1459,7 @@ fn a_loop_head_value_is_spelled_at_its_introduction_not_by_a_holding_field() {
             let current = current.with_memory(memory);
             let binding = ParameterBinding::new(&parameters, &arguments);
             let (spelled, work) = crate::instrumentation::measure_deterministic_work(|| {
-                raise_old_word(None, &term, binding, &current, &BTreeMap::new())
+                raise_kernel_term(&term, binding, &current, &BTreeMap::new())
             });
             match spelled {
                 Some(SyntaxTerm::At { selector, .. }) => {
@@ -1508,13 +1482,10 @@ fn a_loop_head_value_is_spelled_at_its_introduction_not_by_a_holding_field() {
 // locals, holding other values, the state has.
 #[test]
 fn an_unheld_variable_is_refused_without_walking_aggregate_locals() {
-    use crate::kernel::{AggregateField, AggregateLayout, MachineOperandView};
+    use crate::kernel::{AggregateField, AggregateLayout};
     let _session = crate::kernel::VerificationSession::enter();
     let variable = Variable(7_650_000);
-    let root = KernelTerm::written_machine_operand_view(
-        MachineIntegerType::Int32,
-        MachineOperandView::Old(&OldMachineTerm::var(variable)),
-    );
+    let root = t::int32_var(variable);
     let layout = AggregateLayout::new(
         16,
         4,
@@ -1564,13 +1535,10 @@ fn an_unheld_variable_is_refused_without_walking_aggregate_locals() {
 // values, the point's state has.
 #[test]
 fn a_recorded_aggregate_field_is_named_without_walking_aggregate_locals() {
-    use crate::kernel::{AggregateField, AggregateLayout, MachineOperandView};
+    use crate::kernel::{AggregateField, AggregateLayout};
     let _session = crate::kernel::VerificationSession::enter();
     let variable = Variable(7_650_001);
-    let root = KernelTerm::written_machine_operand_view(
-        MachineIntegerType::Int32,
-        MachineOperandView::Old(&OldMachineTerm::var(variable)),
-    );
+    let root = t::int32_var(variable);
     let layout = AggregateLayout::new(
         16,
         4,
@@ -1648,7 +1616,7 @@ fn a_recorded_aggregate_field_is_named_without_walking_aggregate_locals() {
 // many other reads the point's cells hold.
 #[test]
 fn a_recorded_read_is_named_without_walking_colliding_reads() {
-    use crate::kernel::{AggregateField, AggregateLayout, LoadKind};
+    use crate::kernel::{AggregateField, AggregateLayout};
     let _session = crate::kernel::VerificationSession::enter();
     let layout = AggregateLayout::new(
         4,
@@ -1685,15 +1653,13 @@ fn a_recorded_read_is_named_without_walking_colliding_reads() {
         let entry = state.clone().with_memory(memory.clone());
         let at = entry.program_point();
         let reads = (0..size)
-            .map(|owner| {
-                OldMachineTerm::read_named(at.clone(), Box::new(source(owner)), LoadKind::Int32)
-            })
+            .map(|owner| t::int32_read(at.clone(), source(owner)))
             .collect::<Vec<_>>();
         let held = reads
             .iter()
             .enumerate()
             .fold(memory, |memory, (owner, read)| {
-                memory.store(local(owner as u64), int32(read.clone()))
+                memory.store(local(owner as u64), t::int32_value(read.clone()))
             });
         let mut recorded = RecordedStates::new();
         recorded.insert(point(0), entry);
@@ -1702,8 +1668,8 @@ fn a_recorded_read_is_named_without_walking_colliding_reads() {
         let _scope = SurfaceSynthesisScope::enter();
         let target = &reads[(size / 2) as usize];
         let (spelled, work) = crate::instrumentation::measure_deterministic_work(|| {
-            synthesize_recorded_cell_value_with(MachineOperandView::Old(target), |cell_state| {
-                synthesize_local_aggregate_field(MachineOperandView::Old(target), cell_state)
+            synthesize_recorded_cell_value_with(MachineOperandView::Shared(target), |cell_state| {
+                synthesize_local_aggregate_field(MachineOperandView::Shared(target), cell_state)
             })
         });
         assert_eq!(
@@ -1722,12 +1688,11 @@ fn a_recorded_read_is_named_without_walking_colliding_reads() {
     );
 }
 
-// The same read, raised as a wide written word, keys its holding from the
-// kernel term: naming it in a recorded local aggregate's field reads that
-// read's entry, at the same work however many other reads the point holds.
+// Raising a written word slot uses its read's recorded aggregate field.
+// Adding other reads at that point must not change the cost of naming it.
 #[test]
 fn a_wide_written_read_is_named_without_walking_colliding_reads() {
-    use crate::kernel::{AggregateField, AggregateLayout, KernelTerm, LoadKind};
+    use crate::kernel::{AggregateField, AggregateLayout};
     let _session = crate::kernel::VerificationSession::enter();
     let layout = AggregateLayout::new(
         4,
@@ -1764,25 +1729,27 @@ fn a_wide_written_read_is_named_without_walking_colliding_reads() {
         let entry = state.clone().with_memory(memory.clone());
         let at = entry.program_point();
         let reads = (0..size)
-            .map(|owner| {
-                OldMachineTerm::read_named(at.clone(), Box::new(source(owner)), LoadKind::Int32)
-            })
+            .map(|owner| t::int32_read(at.clone(), source(owner)))
             .collect::<Vec<_>>();
         let held = reads
             .iter()
             .enumerate()
             .fold(memory, |memory, (owner, read)| {
-                memory.store(local(owner as u64), int32(read.clone()))
+                memory.store(local(owner as u64), t::int32_value(read.clone()))
             });
         let mut recorded = RecordedStates::new();
         recorded.insert(point(0), entry);
         recorded.insert(point(1), state.clone().with_memory(held));
         let _points = SynthesisRecordedPointsScope::enter(&recorded);
         let _scope = SurfaceSynthesisScope::enter();
-        let root = KernelTerm::written_machine_operand_view(
+        let root = t::written_slot(
             MachineIntegerType::Int32,
-            MachineOperandView::Old(&reads[(size / 2) as usize]),
+            reads[(size / 2) as usize].clone(),
         );
+        assert!(matches!(
+            root.node(),
+            crate::kernel::KernelTermNode::WrittenMachine(_)
+        ));
         let (spelled, work) = crate::instrumentation::measure_deterministic_work(|| {
             raise_kernel_term(&root, ParameterBinding::default(), &state, &BTreeMap::new())
         });

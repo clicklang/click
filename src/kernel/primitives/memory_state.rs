@@ -2931,6 +2931,18 @@ fn held_value_is_kernel_integer(held: &StoredExecutionValue, term: &KernelTerm) 
                     || read.producer(format) == *term);
         }
         root.with_machine_observation_type(format) == *term
+    } else if let Some(ProgramValue::Bool(byte)) = held.native_payload()
+        && let Some((destination, guard)) = byte.cast_operand()
+        && let KernelTermNode::BoolCast {
+            destination: other,
+            operand,
+        } = term.node()
+    {
+        // Boolean holdings have the written guard's identity. Compare that
+        // guard directly, without rebuilding it for each candidate.
+        destination == *other
+            && StoredConditionTerm::from_root(guard.clone()).expect("held Boolean cast")
+                == StoredConditionTerm::from_root(operand.clone()).expect("requested Boolean cast")
     } else {
         held.native_payload()
             .and_then(recorded_integer_operand)

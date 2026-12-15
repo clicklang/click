@@ -2377,6 +2377,20 @@ fn raise_written_word(
 ) -> Option<SyntaxTerm> {
     match operand {
         crate::kernel::MachineOperandView::Shared(root) => {
+            // A normalized Boolean local holds the byte cast of its truth
+            // condition. Name that byte before descending into the guard.
+            if matches!(
+                root.node(),
+                crate::kernel::KernelTermNode::BoolCast {
+                    destination: MachineIntegerType::UInt8,
+                    ..
+                }
+            ) && let Some(name) = synthesize_named_integer_local(
+                state,
+                state.locals().names_holding_kernel_integer(root),
+            ) {
+                return Some(name);
+            }
             // The predicate can read a literal at a different format than it
             // was written, such as an unsigned word in a signed guard.
             if let crate::kernel::KernelTermNode::MachineLiteral(literal) = root.node()
