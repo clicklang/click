@@ -87,6 +87,20 @@ pub(crate) fn integer_observation(
     .map(crate::kernel::IntegerTerm::Machine)
 }
 
+/// Apply the UInt64 constructor's folding rules to two producers.
+pub(crate) fn uint64_binary(
+    op: crate::kernel::MachineBinaryOp,
+    left: KernelTerm,
+    right: KernelTerm,
+) -> KernelTerm {
+    use crate::kernel::MachineOperandView::Shared;
+    KernelTerm::machine_binary_folded(
+        MachineIntegerType::UInt64,
+        op,
+        [Shared(&left), Shared(&right)],
+    )
+}
+
 /// The folding `int32` sum, the root `OldMachineTerm::add` builds.
 pub(crate) fn folded_add(left: KernelTerm, right: KernelTerm) -> KernelTerm {
     use crate::kernel::MachineOperandView::Shared;

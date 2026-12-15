@@ -18,7 +18,6 @@
 
 use super::operators::BitwiseOperation;
 use super::*;
-use crate::kernel::OldMachineTerm;
 use crate::kernel::{CompareRelation, MachineIntegerType, MachineOperandView};
 
 #[derive(Clone)]
@@ -115,12 +114,6 @@ fn tag_binary(
     right: MachineOperandView<'_>,
 ) -> crate::kernel::SharedMachineIntegerTerm {
     let format = MachineIntegerType::UInt64;
-    if let (MachineOperandView::Old(left), MachineOperandView::Old(right)) = (left, right) {
-        return crate::kernel::SharedMachineIntegerTerm::intern(
-            format,
-            OldMachineTerm::machine_binary(format, op, left.clone(), right.clone()),
-        );
-    }
     let root = crate::kernel::KernelTerm::machine_binary_shared(
         format,
         op,
@@ -578,17 +571,10 @@ fn structural_form_of(
     used: &mut UsedFacts,
     through_facts: bool,
 ) -> Result<Option<TaggedAddress>, Refuted> {
-    let leaf = match term {
-        MachineOperandView::Shared(root) => root
-            .machine_conversion_leaf()
-            .map(MachineOperandView::Old)
-            .unwrap_or(term),
-        _ => term,
-    };
-    if let MachineOperandView::Old(OldMachineTerm::IntegerAddress(pointer, class)) = leaf {
+    if let Some((address, class)) = term.integer_address_parts() {
         return Ok(Some(TaggedAddress {
-            pointer: pointer.as_ref().clone(),
-            object_class: class.class(),
+            pointer: address.export().expect("address observation"),
+            object_class: class.cloned(),
             tag: tag_constant(0),
         }));
     }
@@ -742,14 +728,6 @@ pub(in crate::kernel) fn tagged_address_form_view(
     form_of(term, assumptions, &mut Undecided::Reject, used, true)
         .ok()
         .flatten()
-}
-
-pub(in crate::kernel) fn tagged_address_form(
-    term: &OldMachineTerm,
-    assumptions: &PureFactContext,
-    used: &mut UsedFacts,
-) -> Option<TaggedAddress> {
-    tagged_address_form_view(MachineOperandView::Old(term), assumptions, used)
 }
 
 thread_local! {
@@ -927,21 +905,6 @@ pub(in crate::kernel) fn discharge_word_tag_check(
     .ok_or_else(|| format!("{context}; it is refuted"))
 }
 
-#[cfg(test)]
-pub(in crate::kernel) fn cast_tagged_address_to_pointer(
-    term: &OldMachineTerm,
-    assumptions: &PureFactContext,
-    obligations: &mut Vec<ProofObligation>,
-    target_type: ProgramType,
-) -> Result<Option<Pointer>, String> {
-    cast_tagged_address_to_pointer_view(
-        MachineOperandView::Old(term),
-        assumptions,
-        obligations,
-        target_type,
-    )
-}
-
 pub(in crate::kernel) fn cast_tagged_address_to_pointer_view(
     term: MachineOperandView<'_>,
     assumptions: &PureFactContext,
@@ -998,48 +961,38 @@ pub(in crate::kernel) fn cast_tagged_address_to_pointer_view(
 #[cfg(test)]
 mod exact_word_address_tests {
     use super::*;
+    use crate::kernel::test_terms as t;
 
     #[test]
     fn direct_shared_read_tag_bound_cites_only_its_exact_state() {
-        use crate::kernel::{KernelTermExport, KernelTermImport};
+        use crate::kernel::KernelTermExport;
         let _session = crate::kernel::VerificationSession::enter();
         let pointer = Address::symbolic(Variable(985_331));
         let memory = SymbolicMemory::new();
         let read = |memory| {
-            OldMachineTerm::read_named(
-                ProgramPoint::at(&(crate::kernel::intern_memory(memory))),
+            crate::kernel::WrittenMachineRead::named(
+                ProgramPoint::at(&crate::kernel::intern_memory(memory)),
                 Box::new(pointer.clone()),
                 LoadKind::Bits64,
             )
+            .producer(MachineIntegerType::UInt64)
         };
         let raw = read(memory.clone());
         let other = read(memory.with_block("other-tag-retained_state", 0));
-        let import = |term: &OldMachineTerm| {
-            KernelTermImport::default()
-                .machine_arithmetic(MachineIntegerType::UInt64, term)
-                .unwrap()
-        };
-        let shared = import(&raw);
-        let other = import(&other);
-        let bound =
-            StoredConditionTerm::uint64_less_equal(raw.clone(), OldMachineTerm::uint64_constant(3));
+        let bound = t::root_condition::uint64_less_equal(raw.clone(), t::uint64_literal(3));
         let context = PureFactContext::new().assume_condition_field(bound.clone(), true);
         let exports = KernelTermExport::machine_export_count();
-        for value in [
-            MachineOperandView::Old(&raw),
-            MachineOperandView::Shared(&shared),
-        ] {
-            let mut used = UsedFacts::new();
-            assert_eq!(tag_bound_citing(value, &context, &mut used), Some(3));
-            assert!(
-                used.premises
-                    .contains(&Proposition::condition_is(bound.clone(), true))
-            );
-            assert_eq!(
-                tag_bound_citing(value, &PureFactContext::new(), &mut UsedFacts::new()),
-                None
-            );
-        }
+        let value = MachineOperandView::Shared(&raw);
+        let mut used = UsedFacts::new();
+        assert_eq!(tag_bound_citing(value, &context, &mut used), Some(3));
+        assert!(
+            used.premises
+                .contains(&Proposition::condition_is(bound.clone(), true))
+        );
+        assert_eq!(
+            tag_bound_citing(value, &PureFactContext::new(), &mut UsedFacts::new()),
+            None
+        );
         assert_eq!(
             tag_bound_citing(
                 MachineOperandView::Shared(&other),
@@ -1053,13 +1006,11 @@ mod exact_word_address_tests {
 
     #[test]
     fn tag_bound_views_preserve_literal_masks_and_unknown_shapes() {
-        use crate::kernel::{KernelTermExport, KernelTermImport};
+        use crate::kernel::KernelTermExport;
         let _session = crate::kernel::VerificationSession::enter();
-        let variable = || OldMachineTerm::var(Variable(985301));
-        let constant = OldMachineTerm::uint64_constant;
-        let binary = |format, op, left: OldMachineTerm, right: OldMachineTerm| {
-            OldMachineTerm::written_binary(format, op, left, right)
-        };
+        let variable = || t::uint64_var(Variable(985301));
+        let constant = t::uint64_literal;
+        let binary = t::binary;
         let and = |left, right| {
             binary(
                 MachineIntegerType::UInt64,
@@ -1123,20 +1074,13 @@ mod exact_word_address_tests {
                 None,
             ),
         ];
-        for (native, expected) in cases {
-            let root = KernelTermImport::default()
-                .machine_arithmetic(MachineIntegerType::UInt64, &native)
-                .unwrap();
+        for (root, expected) in cases {
+            let root = root.with_machine_observation_type(MachineIntegerType::UInt64);
             let exports = KernelTermExport::machine_export_count();
             assert_eq!(
                 tag_bound(MachineOperandView::Shared(&root)),
                 expected,
-                "shared {native:?}"
-            );
-            assert_eq!(
-                tag_bound(MachineOperandView::Old(&native)),
-                expected,
-                "native {native:?}"
+                "{root:?}"
             );
             assert_eq!(KernelTermExport::machine_export_count(), exports);
         }
@@ -1153,16 +1097,17 @@ mod exact_word_address_tests {
             .assume_condition_field(StoredConditionTerm::pointer_aligned(p.clone(), 8), true)
             .assume_condition_field(StoredConditionTerm::pointer_aligned(q.clone(), 8), true);
         let word = |pointer: Address, tag| {
-            OldMachineTerm::uint64_add(
-                OldMachineTerm::integer_address(pointer),
-                OldMachineTerm::uint64_constant(tag),
+            t::uint64_binary(
+                MachineBinaryOp::Add,
+                t::integer_address(&pointer),
+                t::uint64_literal(tag),
             )
         };
         let mut used = UsedFacts::new();
         assert_eq!(
             aligned.decide_pointer_word_equality_citing(
-                crate::kernel::MachineOperandView::Old(&word(p.clone(), 1)),
-                crate::kernel::MachineOperandView::Old(&word(q.clone(), 0)),
+                crate::kernel::MachineOperandView::Shared(&word(p.clone(), 1)),
+                crate::kernel::MachineOperandView::Shared(&word(q.clone(), 0)),
                 &mut used,
             ),
             Some(false)
@@ -1172,16 +1117,16 @@ mod exact_word_address_tests {
         // Neither missing alignment nor equal tags establish inequality.
         assert_eq!(
             bare.decide_pointer_word_equality_citing(
-                crate::kernel::MachineOperandView::Old(&word(p.clone(), 1)),
-                crate::kernel::MachineOperandView::Old(&word(q.clone(), 0)),
+                crate::kernel::MachineOperandView::Shared(&word(p.clone(), 1)),
+                crate::kernel::MachineOperandView::Shared(&word(q.clone(), 0)),
                 &mut UsedFacts::new(),
             ),
             None
         );
         assert_eq!(
             aligned.decide_pointer_word_equality_citing(
-                crate::kernel::MachineOperandView::Old(&word(p, 1)),
-                crate::kernel::MachineOperandView::Old(&word(q, 1)),
+                crate::kernel::MachineOperandView::Shared(&word(p, 1)),
+                crate::kernel::MachineOperandView::Shared(&word(q, 1)),
                 &mut UsedFacts::new(),
             ),
             None
@@ -1189,31 +1134,36 @@ mod exact_word_address_tests {
     }
 
     #[test]
-    fn classed_and_bare_spellings_of_one_address_are_one_term() {
+    fn classed_and_bare_addresses_have_one_numeric_identity() {
+        use crate::kernel::SharedMachineIntegerTerm;
         use crate::kernel::effective_type::{CAccessClass, CStructClass};
         use std::hash::{Hash, Hasher};
         let _session = crate::kernel::VerificationSession::enter();
         let pointer = Address::symbolic(Variable(980120));
         let other = Address::symbolic(Variable(980121));
         let class = CAccessClass::Struct(CStructClass::opaque("node"));
-        let classed = OldMachineTerm::object_pointer_address(pointer.clone(), Some(class.clone()));
-        let bare = OldMachineTerm::integer_address(pointer.clone());
-        assert_eq!(classed, bare);
-        assert_eq!(classed.cmp(&bare), std::cmp::Ordering::Equal);
-        let hash = |term: &OldMachineTerm| {
+        let classed = KernelTerm::rewritten_integer_address(
+            MachineIntegerType::UInt64,
+            &pointer,
+            Some(class.clone()),
+        );
+        let bare = t::integer_address(&pointer);
+        assert_ne!(classed, bare);
+        let observed = |root: &KernelTerm| {
+            SharedMachineIntegerTerm::observe_shared(MachineIntegerType::UInt64, root.clone())
+                .expect("numeric address observation")
+        };
+        let (first, second) = (observed(&classed), observed(&bare));
+        assert_eq!(first, second);
+        assert_eq!(first.cmp(&second), std::cmp::Ordering::Equal);
+        let hash = |term: &SharedMachineIntegerTerm| {
             let mut hasher = std::collections::hash_map::DefaultHasher::new();
             term.hash(&mut hasher);
             hasher.finish()
         };
-        assert_eq!(hash(&classed), hash(&bare));
-        // A premise stated over the classed spelling is the exact fact a
-        // query over the bare spelling asks for, in either polarity.
-        let stated = StoredConditionTerm::uint64_equal(
-            classed.clone(),
-            OldMachineTerm::integer_address(other.clone()),
-        );
-        let asked =
-            StoredConditionTerm::uint64_equal(bare.clone(), OldMachineTerm::integer_address(other));
+        assert_eq!(hash(&first), hash(&second));
+        let stated = t::root_condition::uint64_equal(classed.clone(), t::integer_address(&other));
+        let asked = t::root_condition::uint64_equal(bare.clone(), t::integer_address(&other));
         let assumptions = PureFactContext::new().assume_condition_field(stated, false);
         assert!(
             crate::kernel::reasoning::path_facts::required_obligation_is_exactly_discharged(
@@ -1222,10 +1172,20 @@ mod exact_word_address_tests {
             )
         );
         // The class is evidence for decoding, and identity never erases it.
-        let OldMachineTerm::IntegerAddress(_, retained) = &classed else {
-            panic!("an address term");
-        };
-        assert_eq!(retained.class(), Some(class));
+        assert_eq!(
+            MachineOperandView::Shared(&classed)
+                .integer_address_parts()
+                .unwrap()
+                .1,
+            Some(&class)
+        );
+        assert_eq!(
+            MachineOperandView::Shared(&bare)
+                .integer_address_parts()
+                .unwrap()
+                .1,
+            None
+        );
     }
 
     #[test]
@@ -1234,12 +1194,17 @@ mod exact_word_address_tests {
         let _session = crate::kernel::VerificationSession::enter();
         let pointer = Address::symbolic(Variable(980110));
         let class = CAccessClass::Struct(CStructClass::opaque("node"));
-        let premise = StoredConditionTerm::uint64_equal(
-            OldMachineTerm::uint64_bitwise_and(
-                OldMachineTerm::object_pointer_address(pointer.clone(), Some(class.clone())),
-                OldMachineTerm::uint64_constant(7),
+        let premise = t::root_condition::uint64_equal(
+            t::uint64_binary(
+                MachineBinaryOp::BitwiseAnd,
+                KernelTerm::rewritten_integer_address(
+                    MachineIntegerType::UInt64,
+                    &pointer,
+                    Some(class.clone()),
+                ),
+                t::uint64_literal(7),
             ),
-            OldMachineTerm::uint64_constant(0),
+            t::uint64_literal(0),
         );
         let assumptions = PureFactContext::new().assume_condition_field(premise.clone(), true);
         let (aligned, cited) = assumptions
@@ -1248,15 +1213,20 @@ mod exact_word_address_tests {
         assert!(aligned);
         assert_eq!(cited, Some(Proposition::condition_is(premise, true)));
         for address in [
-            OldMachineTerm::integer_address(pointer.clone()),
-            OldMachineTerm::object_pointer_address(pointer.clone(), Some(class.clone())),
+            t::integer_address(&pointer),
+            KernelTerm::rewritten_integer_address(
+                MachineIntegerType::UInt64,
+                &pointer,
+                Some(class.clone()),
+            ),
         ] {
-            let tagged = StoredConditionTerm::uint64_equal(
-                OldMachineTerm::uint64_bitwise_or(
+            let tagged = t::root_condition::uint64_equal(
+                t::uint64_binary(
+                    MachineBinaryOp::BitwiseOr,
                     address.clone(),
-                    OldMachineTerm::uint64_constant(1),
+                    t::uint64_literal(1),
                 ),
-                OldMachineTerm::uint64_add(address, OldMachineTerm::uint64_constant(1)),
+                t::uint64_binary(MachineBinaryOp::Add, address, t::uint64_literal(1)),
             );
             assert_eq!(
                 assumptions.decide_boolean_operand(tagged.producer_view()),
@@ -1301,22 +1271,28 @@ mod exact_word_address_tests {
         let ProgramValue::UInt64(address) = encoded.numeric_value() else {
             panic!("encoded address")
         };
-        let address = address
-            .export_written_word()
-            .expect("written pointer projection");
-        let tagged =
-            OldMachineTerm::uint64_bitwise_or(address.clone(), OldMachineTerm::uint64_constant(1));
-        let cleared =
-            OldMachineTerm::uint64_bitwise_and(tagged.clone(), OldMachineTerm::uint64_constant(!3));
-        let subtracted = OldMachineTerm::uint64_subtract(
-            OldMachineTerm::uint64_add(address.clone(), OldMachineTerm::uint64_constant(1)),
-            OldMachineTerm::uint64_constant(1),
+        let address = address.operand_root().clone();
+        let exports = crate::kernel::KernelTermExport::machine_export_count();
+        let tagged = t::uint64_binary(
+            MachineBinaryOp::BitwiseOr,
+            address.clone(),
+            t::uint64_literal(1),
+        );
+        let cleared = t::uint64_binary(
+            MachineBinaryOp::BitwiseAnd,
+            tagged.clone(),
+            t::uint64_literal(!3),
+        );
+        let subtracted = t::uint64_binary(
+            MachineBinaryOp::Subtract,
+            t::uint64_binary(MachineBinaryOp::Add, address.clone(), t::uint64_literal(1)),
+            t::uint64_literal(1),
         );
         for word in [address.clone(), cleared, subtracted] {
             // The numeric decoder recovers only coordinates and object class.
             // A cast producer separately supplies the complete value identity.
-            let decoded = cast_tagged_address_to_pointer(
-                &word,
+            let decoded = cast_tagged_address_to_pointer_view(
+                MachineOperandView::Shared(&word),
                 &assumptions,
                 &mut obligations,
                 ProgramType::Float64Pointer,
@@ -1328,22 +1304,23 @@ mod exact_word_address_tests {
             assert_eq!(decoded.program_type(), ProgramType::Float64Pointer);
         }
         assert!(
-            cast_tagged_address_to_pointer(
-                &tagged,
+            cast_tagged_address_to_pointer_view(
+                MachineOperandView::Shared(&tagged),
                 &assumptions,
                 &mut obligations,
                 ProgramType::Int32Pointer
             )
             .is_err()
         );
+        assert_eq!(
+            crate::kernel::KernelTermExport::machine_export_count(),
+            exports
+        );
         assert!(obligations.is_empty());
         assert_eq!(
             assumptions.decide_boolean_operand(
-                StoredConditionTerm::uint64_equal(
-                    address,
-                    OldMachineTerm::integer_address(pointer)
-                )
-                .producer_view()
+                t::root_condition::uint64_equal(address, t::integer_address(&pointer))
+                    .producer_view()
             ),
             Some(true)
         );
@@ -1355,19 +1332,23 @@ mod exact_word_address_tests {
         let _session = crate::kernel::VerificationSession::enter();
         let pointer = Address::symbolic(Variable(980020));
         let class = CAccessClass::Scalar(CScalarClass::Int);
-        let word = OldMachineTerm::var(Variable(980021));
+        let word = t::uint64_var(Variable(980021));
         let premise = Proposition::condition_is(
-            StoredConditionTerm::uint64_equal(
+            t::root_condition::uint64_equal(
                 word.clone(),
-                OldMachineTerm::object_pointer_address(pointer.clone(), Some(class.clone())),
+                KernelTerm::rewritten_integer_address(
+                    MachineIntegerType::UInt64,
+                    &pointer,
+                    Some(class.clone()),
+                ),
             ),
             true,
         );
         let parent = PureFactContext::new();
         let branch = parent.clone().assume_proposition(premise.clone());
         let mut obligations = Vec::new();
-        let decoded = cast_tagged_address_to_pointer(
-            &word,
+        let decoded = cast_tagged_address_to_pointer_view(
+            MachineOperandView::Shared(&word),
             &branch,
             &mut obligations,
             ProgramType::Float64Pointer,
@@ -1378,8 +1359,8 @@ mod exact_word_address_tests {
         assert_eq!(decoded.object_class(), Some(class));
         for context in [parent, branch.restricted_to_facts(&[], &[])] {
             assert!(
-                cast_tagged_address_to_pointer(
-                    &word,
+                cast_tagged_address_to_pointer_view(
+                    MachineOperandView::Shared(&word),
                     &context,
                     &mut obligations,
                     ProgramType::Float64Pointer
@@ -1388,8 +1369,8 @@ mod exact_word_address_tests {
                 .is_none()
             );
         }
-        let bare = cast_tagged_address_to_pointer(
-            &OldMachineTerm::integer_address(pointer),
+        let bare = cast_tagged_address_to_pointer_view(
+            MachineOperandView::Shared(&t::integer_address(&pointer)),
             &PureFactContext::new(),
             &mut obligations,
             ProgramType::Float64Pointer,
@@ -1407,22 +1388,23 @@ mod exact_word_address_tests {
     #[test]
     fn compound_word_address_requires_origin_and_stops_at_cyclic_equations() {
         let _session = crate::kernel::VerificationSession::enter();
-        let expression = OldMachineTerm::uint64_bitwise_and(
-            OldMachineTerm::var(Variable(980001)),
-            OldMachineTerm::uint64_constant(!3),
+        let expression = t::uint64_binary(
+            MachineBinaryOp::BitwiseAnd,
+            t::uint64_var(Variable(980001)),
+            t::uint64_literal(!3),
         );
-        let alias = OldMachineTerm::var(Variable(980002));
+        let alias = t::uint64_var(Variable(980002));
         for assumptions in [
             PureFactContext::new(),
             PureFactContext::new().assume_condition_field(
-                StoredConditionTerm::uint64_equal(expression.clone(), alias),
+                t::root_condition::uint64_equal(expression.clone(), alias),
                 true,
             ),
         ] {
             let mut obligations = Vec::new();
             assert_eq!(
-                cast_tagged_address_to_pointer(
-                    &expression,
+                cast_tagged_address_to_pointer_view(
+                    MachineOperandView::Shared(&expression),
                     &assumptions,
                     &mut obligations,
                     ProgramType::Int32Pointer
@@ -1436,7 +1418,7 @@ mod exact_word_address_tests {
 
     #[test]
     fn shared_tag_bound_guards_preserve_sources_width_and_scope() {
-        use crate::kernel::{KernelTermExport, KernelTermImport};
+        use crate::kernel::KernelTermExport;
         use MachineCastSpelling as E;
         use MachineIntegerType as T;
         for (format, encoding, signed) in [
@@ -1446,19 +1428,13 @@ mod exact_word_address_tests {
         ] {
             for mirrored in [false, true] {
                 let _session = crate::kernel::VerificationSession::enter();
-                let value = OldMachineTerm::written_binary(
+                let value = t::binary(
                     format,
                     MachineBinaryOp::Add,
-                    OldMachineTerm::var(Variable(985321)),
-                    OldMachineTerm::var(Variable(985322)),
+                    t::machine_variable(format, Variable(985321)),
+                    t::machine_variable(format, Variable(985322)),
                 );
-                let constant = |n| {
-                    crate::kernel::machine_integer::range::constant_word(
-                        format,
-                        &num_bigint::BigInt::from(n),
-                    )
-                    .unwrap()
-                };
+                let constant = |bits| t::machine_literal(format, bits);
                 let bound = |left, right| {
                     let (relation, operands) = if mirrored {
                         (CompareRelation::GreaterEqual, [right, left])
@@ -1468,17 +1444,12 @@ mod exact_word_address_tests {
                     StoredConditionTerm::from_written_machine_comparison(
                         format,
                         relation,
-                        operands
-                            .each_ref()
-                            .map(crate::kernel::MachineOperandView::Old),
+                        operands.each_ref().map(MachineOperandView::Shared),
                     )
                 };
                 let lower = bound(constant(0), value.clone());
                 let upper = bound(value.clone(), constant(3));
-                let converted = OldMachineTerm::legacy_cast(encoding, value.into());
-                let shared = KernelTermImport::default()
-                    .machine_arithmetic(T::UInt64, &converted)
-                    .unwrap();
+                let shared = t::legacy_cast(encoding, value);
                 for lower_truth in [None, Some(false), Some(true)] {
                     if !signed && lower_truth.is_some() {
                         continue;
@@ -1496,42 +1467,33 @@ mod exact_word_address_tests {
                             && (!signed || lower_truth == Some(true)))
                         .then_some(3);
                         let exports = KernelTermExport::machine_export_count();
-                        for view in [
-                            MachineOperandView::Shared(&shared),
-                            MachineOperandView::Old(&converted),
-                        ] {
-                            let mut used = UsedFacts::new();
-                            assert_eq!(
-                                tag_bound_citing(view, &context, &mut used),
-                                expected,
-                                "{format:?}, {lower_truth:?}, {upper_truth:?}, mirrored={mirrored}"
+                        let view = MachineOperandView::Shared(&shared);
+                        let mut used = UsedFacts::new();
+                        assert_eq!(
+                            tag_bound_citing(view, &context, &mut used),
+                            expected,
+                            "{format:?}, {lower_truth:?}, {upper_truth:?}, mirrored={mirrored}"
+                        );
+                        if expected.is_some() {
+                            assert!(
+                                used.premises
+                                    .contains(&Proposition::condition_is(upper.clone(), true))
                             );
-                            if expected.is_some() {
+                            if signed {
                                 assert!(
                                     used.premises
-                                        .contains(&Proposition::condition_is(upper.clone(), true))
-                                );
-                                if signed {
-                                    assert!(
-                                        used.premises.contains(&Proposition::condition_is(
-                                            lower.clone(),
-                                            true
-                                        ))
-                                    );
-                                }
-                                assert!(
-                                    used.complete
-                                        && used
-                                            .premises
-                                            .iter()
-                                            .all(|p| context.contains_assumed_exact(p))
+                                        .contains(&Proposition::condition_is(lower.clone(), true))
                                 );
                             }
-                            assert_eq!(
-                                tag_bound_citing(view, &parent, &mut UsedFacts::new()),
-                                None
+                            assert!(
+                                used.complete
+                                    && used
+                                        .premises
+                                        .iter()
+                                        .all(|p| context.contains_assumed_exact(p))
                             );
                         }
+                        assert_eq!(tag_bound_citing(view, &parent, &mut UsedFacts::new()), None);
                         assert_eq!(KernelTermExport::machine_export_count(), exports);
                     }
                 }
@@ -1542,13 +1504,13 @@ mod exact_word_address_tests {
     #[test]
     fn symbolic_tag_bounds_require_nonnegative_and_upper_premises() {
         let _session = crate::kernel::VerificationSession::enter();
-        let tag = OldMachineTerm::var(Variable(980_011));
-        let converted = OldMachineTerm::legacy_cast(
-            MachineCastSpelling::UInt64FromInt32,
-            Box::new(tag.clone()),
+        let tag = t::int32_variable(980_011);
+        let converted = t::legacy_cast(
+            crate::kernel::MachineCastSpelling::UInt64FromInt32,
+            tag.clone(),
         );
-        let lower = StoredConditionTerm::signed_less_equal(0u32.into(), tag.clone());
-        let upper = StoredConditionTerm::signed_less_equal(tag, 1u32.into());
+        let lower = t::root_condition::signed_less_equal(t::int32_literal(0), tag.clone());
+        let upper = t::root_condition::signed_less_equal(tag, t::int32_literal(1));
         for context in [
             PureFactContext::new(),
             PureFactContext::new().assume_condition_field(lower.clone(), true),
@@ -1556,7 +1518,7 @@ mod exact_word_address_tests {
         ] {
             assert_eq!(
                 tag_bound_citing(
-                    MachineOperandView::Old(&converted),
+                    MachineOperandView::Shared(&converted),
                     &context,
                     &mut UsedFacts::new()
                 ),
@@ -1571,14 +1533,16 @@ mod exact_word_address_tests {
                 StoredConditionTerm::pointer_aligned(pointer.clone(), 8),
                 true,
             );
-        let tagged = OldMachineTerm::uint64_bitwise_or(
-            OldMachineTerm::integer_address(pointer.clone()),
+        let tagged = t::uint64_binary(
+            MachineBinaryOp::BitwiseOr,
+            t::integer_address(&pointer),
             converted,
         );
-        let cleared =
-            OldMachineTerm::uint64_bitwise_and(tagged, OldMachineTerm::uint64_constant(!3));
+        let cleared = t::uint64_binary(MachineBinaryOp::BitwiseAnd, tagged, t::uint64_literal(!3));
         let mut used = UsedFacts::new();
-        let form = tagged_address_form(&cleared, &context, &mut used).unwrap();
+        let form =
+            tagged_address_form_view(MachineOperandView::Shared(&cleared), &context, &mut used)
+                .unwrap();
         assert_eq!(form.pointer, pointer);
         assert_eq!(form.tag.operand_view().uint64_constant(), Some(0));
         assert!(used.complete);
@@ -1599,7 +1563,8 @@ mod exact_word_address_tests {
 #[cfg(test)]
 mod retained_tag_tests {
     use super::*;
-    use crate::kernel::{KernelTerm, KernelTermExport, KernelTermImport};
+    use crate::kernel::test_terms as t;
+    use crate::kernel::{KernelTerm, KernelTermExport};
 
     #[test]
     fn word_tag_check_retains_the_selected_read_until_discharge() {
@@ -1650,44 +1615,30 @@ mod retained_tag_tests {
     }
 
     #[test]
-    fn mixed_tag_retains_native_payload_shared_suffix_and_exact_evidence() {
+    fn mixed_tag_retains_address_payload_shared_suffix_and_exact_evidence() {
         let _session = crate::kernel::VerificationSession::enter();
         let ty = MachineIntegerType::UInt64;
         let p = Address::symbolic(Variable(986001));
         let q = Address::symbolic(Variable(986002));
-        let x = OldMachineTerm::var(Variable(986003));
-        let y = OldMachineTerm::var(Variable(986004));
-        let opaque = OldMachineTerm::integer_address(q);
+        let x = t::uint64_var(Variable(986003));
+        let y = t::uint64_var(Variable(986004));
+        let opaque = t::integer_address(&q);
         let source = Proposition::condition_is(
-            StoredConditionTerm::uint64_equal(
+            t::root_condition::uint64_equal(
                 x.clone(),
-                OldMachineTerm::uint64_add(
-                    OldMachineTerm::integer_address(p.clone()),
-                    opaque.clone(),
-                ),
+                t::uint64_binary(MachineBinaryOp::Add, t::integer_address(&p), opaque.clone()),
             ),
             true,
         );
         let parent = PureFactContext::new().assume_condition_field(
-            StoredConditionTerm::uint64_equal(
-                OldMachineTerm::var(Variable(986005)),
-                OldMachineTerm::integer_address(Address::symbolic(Variable(986006))),
+            t::root_condition::uint64_equal(
+                t::uint64_var(Variable(986005)),
+                t::integer_address(&Address::symbolic(Variable(986006))),
             ),
             true,
         );
         let branch = parent.clone().assume_proposition(source.clone());
-        let shared = KernelTerm::machine_binary_shared(
-            ty,
-            MachineBinaryOp::Add,
-            [
-                KernelTermImport::default()
-                    .machine_arithmetic(ty, &x)
-                    .unwrap(),
-                KernelTermImport::default()
-                    .machine_arithmetic(ty, &y)
-                    .unwrap(),
-            ],
-        );
+        let shared = KernelTerm::machine_binary_shared(ty, MachineBinaryOp::Add, [x, y.clone()]);
         let exports = KernelTermExport::machine_export_count();
         let mut tags = Vec::new();
         for _ in 0..2 {
@@ -1710,24 +1661,26 @@ mod retained_tag_tests {
         );
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         assert_eq!(tags[0], tags[1]);
-        assert_eq!(tags[0].value(), &OldMachineTerm::uint64_add(opaque, y));
+        let expected = KernelTerm::machine_binary_shared(ty, MachineBinaryOp::Add, [opaque, y]);
+        assert_eq!(tags[0].written_root(), Some(&expected));
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]
     fn equal_mixed_tags_preserve_pointer_equality_evidence() {
         let _session = crate::kernel::VerificationSession::enter();
-        let ty = MachineIntegerType::UInt64;
         let p = Address::symbolic(Variable(986040));
         let q = Address::symbolic(Variable(986041));
-        let opaque = OldMachineTerm::integer_address(Address::symbolic(Variable(986042)));
-        let x = OldMachineTerm::var(Variable(986043));
-        let y = OldMachineTerm::var(Variable(986044));
-        let suffix = OldMachineTerm::var(Variable(986045));
+        let opaque = t::integer_address(&Address::symbolic(Variable(986042)));
+        let x = t::uint64_var(Variable(986043));
+        let y = t::uint64_var(Variable(986044));
+        let suffix = t::uint64_var(Variable(986045));
         let source = |word, pointer| {
-            StoredConditionTerm::uint64_equal(
+            t::root_condition::uint64_equal(
                 word,
-                OldMachineTerm::uint64_add(
-                    OldMachineTerm::integer_address(pointer),
+                t::uint64_binary(
+                    MachineBinaryOp::Add,
+                    t::integer_address(&pointer),
                     opaque.clone(),
                 ),
             )
@@ -1737,35 +1690,24 @@ mod retained_tag_tests {
             .assume_condition_field(source(x.clone(), p), true)
             .assume_condition_field(source(y.clone(), q), true)
             .assume_condition_field(equality.clone(), true);
-        let word = |value: OldMachineTerm| OldMachineTerm::uint64_add(value, suffix.clone());
-        let native = [word(x), word(y)];
-        let shared = native.each_ref().map(|value| {
-            KernelTermImport::default()
-                .machine_arithmetic(ty, value)
-                .unwrap()
-        });
-        for mixed in [false, true] {
-            let exports = KernelTermExport::machine_export_count();
-            let mut used = UsedFacts::new();
-            assert_eq!(
-                context.decide_uint64_equality_extras_views(
-                    MachineOperandView::Shared(&shared[0]),
-                    if mixed {
-                        MachineOperandView::Old(&native[1])
-                    } else {
-                        MachineOperandView::Shared(&shared[1])
-                    },
-                    &mut used
-                ),
-                Some(true)
-            );
-            assert!(used.complete);
-            assert!(
-                used.premises
-                    .contains(&Proposition::condition_is(equality.clone(), true))
-            );
-            assert_eq!(KernelTermExport::machine_export_count(), exports);
-        }
+        let [left, right] =
+            [x, y].map(|word| t::uint64_binary(MachineBinaryOp::Add, word, suffix.clone()));
+        let exports = KernelTermExport::machine_export_count();
+        let mut used = UsedFacts::new();
+        assert_eq!(
+            context.decide_uint64_equality_extras_views(
+                MachineOperandView::Shared(&left),
+                MachineOperandView::Shared(&right),
+                &mut used,
+            ),
+            Some(true)
+        );
+        assert!(used.complete);
+        assert!(
+            used.premises
+                .contains(&Proposition::condition_is(equality, true))
+        );
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     /// A cast of a word whose address only a fact names: without facts the
@@ -1774,18 +1716,15 @@ mod retained_tag_tests {
     #[test]
     fn a_cast_whose_address_a_fact_names_is_reported_as_fact_chosen() {
         let _session = crate::kernel::VerificationSession::enter();
-        let word = OldMachineTerm::var(Variable(992590));
+        let word = t::uint64_var(Variable(992590));
         let pointer = Address::symbolic(Variable(992591));
         let facts = PureFactContext::new().assume_condition_field(
-            StoredConditionTerm::uint64_equal(
-                word.clone(),
-                OldMachineTerm::integer_address(pointer.clone()),
-            ),
+            t::root_condition::uint64_equal(word.clone(), t::integer_address(&pointer)),
             true,
         );
         let cast = |assumptions: &PureFactContext| {
-            cast_tagged_address_to_pointer(
-                &word,
+            cast_tagged_address_to_pointer_view(
+                MachineOperandView::Shared(&word),
                 assumptions,
                 &mut Vec::new(),
                 ProgramType::Int32Pointer,
@@ -1821,15 +1760,12 @@ mod retained_tag_tests {
         );
         // A shared word's form is memoized; a later lookup that reuses it
         // still notes the route the facts chose.
-        let root = KernelTermImport::default()
-            .machine_arithmetic(MachineIntegerType::UInt64, &word)
-            .unwrap();
         let mut reused = Vec::new();
         crate::kernel::fact_stability::capture(|| {
             for _ in 0..2 {
                 let scope = crate::kernel::fact_stability::ChoiceScope::enter();
                 let form = tagged_address_form_view(
-                    MachineOperandView::Shared(&root),
+                    MachineOperandView::Shared(&word),
                     &facts,
                     &mut UsedFacts::new(),
                 )
@@ -1854,36 +1790,36 @@ mod retained_tag_tests {
     }
 
     #[test]
-    fn native_word_reads_a_retained_address_equation() {
+    fn retained_word_reads_only_its_own_address_equation() {
         let _session = crate::kernel::VerificationSession::enter();
         let ty = MachineIntegerType::UInt64;
-        let word = OldMachineTerm::var(Variable(992580));
+        let word = t::uint64_var(Variable(992580));
         let pointer = Address::symbolic(Variable(992581));
-        let tagged = OldMachineTerm::uint64_add(
-            OldMachineTerm::integer_address(pointer.clone()),
-            OldMachineTerm::uint64_constant(1),
+        let tagged = t::uint64_binary(
+            MachineBinaryOp::Add,
+            t::integer_address(&pointer),
+            t::uint64_literal(1),
         );
-        let roots = [&word, &tagged]
-            .map(|value| KernelTerm::retained_machine_operand(ty, MachineOperandView::Old(value)));
         let source = Proposition::condition_is(
             crate::kernel::machine_integer::comparison::condition_for_operand_views(
                 ty,
                 CompareRelation::Equal,
-                roots.each_ref().map(MachineOperandView::Shared),
+                [&word, &tagged].map(MachineOperandView::Shared),
             ),
             true,
         );
         let context = PureFactContext::new().assume_proposition(source.clone());
         let exports = KernelTermExport::machine_export_count();
         let mut used = UsedFacts::new();
-        let form = tagged_address_form(&word, &context, &mut used).unwrap();
+        let form = tagged_address_form_view(MachineOperandView::Shared(&word), &context, &mut used)
+            .unwrap();
         assert_eq!(form.pointer, pointer);
         assert_eq!(form.tag.operand_view().uint64_constant(), Some(1));
         assert_eq!(used.premises, vec![source]);
         assert!(used.complete);
         assert!(
-            tagged_address_form(
-                &OldMachineTerm::var(Variable(992582)),
+            tagged_address_form_view(
+                MachineOperandView::Shared(&t::uint64_var(Variable(992582))),
                 &context,
                 &mut UsedFacts::new()
             )
@@ -1899,40 +1835,35 @@ mod retained_tag_tests {
         let pointer = Address::symbolic(Variable(986030));
         let memory = SymbolicMemory::new().with_block("tag-cell", 8);
         let read = |memory| {
-            OldMachineTerm::read_named(
-                ProgramPoint::at(&(crate::kernel::intern_memory(memory))),
+            crate::kernel::WrittenMachineRead::named(
+                ProgramPoint::at(&crate::kernel::intern_memory(memory)),
                 Box::new(cell.clone()),
                 LoadKind::Bits64,
             )
+            .producer(MachineIntegerType::UInt64)
         };
         let raw = read(memory.clone());
         let other = read(memory.with_block("other-tag-cell", 8));
         let source = Proposition::condition_is(
-            StoredConditionTerm::uint64_equal(
+            t::root_condition::uint64_equal(
                 raw,
-                OldMachineTerm::uint64_add(
-                    OldMachineTerm::integer_address(pointer.clone()),
-                    OldMachineTerm::uint64_constant(1),
+                t::uint64_binary(
+                    MachineBinaryOp::Add,
+                    t::integer_address(&pointer),
+                    t::uint64_literal(1),
                 ),
             ),
             true,
         );
         let context = PureFactContext::new().assume_proposition(source.clone());
-        let root = KernelTermImport::default()
-            .machine_arithmetic(MachineIntegerType::UInt64, &other)
-            .unwrap();
         let exports = KernelTermExport::machine_export_count();
-        for view in [
-            MachineOperandView::Old(&other),
-            MachineOperandView::Shared(&root),
-        ] {
-            let mut used = UsedFacts::new();
-            let form = tagged_address_form_view(view, &context, &mut used).unwrap();
-            assert_eq!(form.pointer, pointer);
-            assert_eq!(form.tag.operand_view().uint64_constant(), Some(1));
-            assert!(used.complete);
-            assert_eq!(used.premises, vec![source.clone()]);
-        }
+        let view = MachineOperandView::Shared(&other);
+        let mut used = UsedFacts::new();
+        let form = tagged_address_form_view(view, &context, &mut used).unwrap();
+        assert_eq!(form.pointer, pointer);
+        assert_eq!(form.tag.operand_view().uint64_constant(), Some(1));
+        assert!(used.complete);
+        assert_eq!(used.premises, vec![source.clone()]);
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
@@ -1943,50 +1874,40 @@ mod retained_tag_tests {
         let ty = MachineIntegerType::UInt64;
         let p = Address::symbolic(Variable(986010));
         let class = CAccessClass::Scalar(CScalarClass::Int);
-        let address = OldMachineTerm::object_pointer_address(p.clone(), Some(class.clone()));
-        let aligned = PureFactContext::new()
-            .assume_condition_field(StoredConditionTerm::pointer_aligned(p.clone(), 8), true);
-        let bare = KernelTerm::retained_machine_operand(
-            ty,
-            MachineOperandView::Old(&OldMachineTerm::integer_address(p.clone())),
-        );
-        let root = KernelTerm::retained_machine_operand(ty, MachineOperandView::Old(&address));
+        let facts = PureFactContext::new();
+        let bare = t::integer_address(&p);
+        let root = KernelTerm::rewritten_integer_address(ty, &p, Some(class.clone()));
+        let exports = KernelTermExport::machine_export_count();
         assert_ne!(
             bare, root,
             "numerically equal addresses must retain their own evidence"
         );
-        assert_eq!(
-            tagged_address_form_view(
-                MachineOperandView::Shared(&bare),
-                &aligned,
-                &mut UsedFacts::new()
-            )
-            .unwrap()
-            .object_class,
-            None
-        );
-        for op in [
-            MachineBinaryOp::Add,
-            MachineBinaryOp::Subtract,
-            MachineBinaryOp::BitwiseOr,
-            MachineBinaryOp::BitwiseAnd,
+        // Examine the unannotated address before adding an alignment premise
+        // whose own mask contains that very same address.
+        let direct = tagged_address_form_view(
+            MachineOperandView::Shared(&bare),
+            &facts,
+            &mut UsedFacts::new(),
+        )
+        .unwrap();
+        assert_eq!(direct.pointer, p);
+        assert_eq!(direct.object_class, None);
+        assert_eq!(MachineOperandView::Shared(&bare).root_width(), None);
+        assert!(!bare.has_cached_machine_leaf());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+
+        let aligned =
+            facts.assume_condition_field(StoredConditionTerm::pointer_aligned(p.clone(), 8), true);
+        let exports = KernelTermExport::machine_export_count();
+        assert!(!root.has_cached_machine_leaf());
+        for (op, bits, expected) in [
+            (MachineBinaryOp::Add, 1, 1),
+            (MachineBinaryOp::Subtract, 1, u64::MAX),
+            (MachineBinaryOp::BitwiseOr, 1, 1),
+            (MachineBinaryOp::BitwiseAnd, !7, 0),
         ] {
-            let constant = OldMachineTerm::uint64_constant(if op == MachineBinaryOp::BitwiseAnd {
-                !7
-            } else {
-                1
-            });
-            let shared = KernelTerm::machine_binary_shared(
-                ty,
-                op,
-                [
-                    root.clone(),
-                    KernelTerm::retained_machine_operand(ty, MachineOperandView::Old(&constant)),
-                ],
-            );
-            let native = OldMachineTerm::machine_binary(ty, op, address.clone(), constant);
-            let expected = tagged_address_form(&native, &aligned, &mut UsedFacts::new()).unwrap();
-            let exports = KernelTermExport::machine_export_count();
+            let shared =
+                KernelTerm::machine_binary_shared(ty, op, [root.clone(), t::uint64_literal(bits)]);
             let form = tagged_address_form_view(
                 MachineOperandView::Shared(&shared),
                 &aligned,
@@ -1995,15 +1916,9 @@ mod retained_tag_tests {
             .unwrap();
             assert_eq!(form.pointer, p);
             assert_eq!(form.object_class, Some(class.clone()));
-            assert_eq!(
-                form.tag.operand_view().uint64_constant(),
-                expected.tag.operand_view().uint64_constant()
-            );
-            // Checking the tag may materialize the fixed-size alignment mask twice.
-            assert!(
-                KernelTermExport::machine_export_count() - exports <= 6,
-                "{op:?}"
-            );
+            assert_eq!(form.tag.operand_view().uint64_constant(), Some(expected));
         }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(!root.has_cached_machine_leaf());
     }
 }
