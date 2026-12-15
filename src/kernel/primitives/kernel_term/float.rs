@@ -225,8 +225,11 @@ impl<'a> FloatOperandView<'a> {
             Self::Native(_, word) => word.written_literal_bits(),
             Self::Shared(root) => match root.node() {
                 KernelTermNode::FloatLiteral { carrier, bits } => Some((*carrier, *bits)),
-                KernelTermNode::ImportedScalar(input) => {
-                    Self::Native(self.format(), input.value()).literal()
+                KernelTermNode::ImportedScalar(_) => {
+                    match root.node().written_word_slot()?.written_leaf()? {
+                        WrittenMachineLeaf::Literal(carrier, bits) => Some((carrier, bits)),
+                        _ => None,
+                    }
                 }
                 KernelTermNode::ObservedArgument(_) | KernelTermNode::CallArgument(_) => {
                     Self::Shared(Self::argument_root(root)?).literal()
@@ -241,17 +244,21 @@ impl<'a> FloatOperandView<'a> {
         self.format().carrier_bits(carrier, bits)
     }
     pub(crate) fn variable(self) -> Option<Variable> {
-        if let Self::Shared(root) = self {
-            if let KernelTermNode::Variable(variable) = root.node() {
-                return Some(*variable);
-            }
-            if let Some(producer) = Self::selected_operand(root) {
-                return producer.variable();
-            }
-        }
-        match self.written_input()? {
-            OldMachineTerm::RetainedVariable(variable) => Some(*variable.variable()),
-            _ => None,
+        match self {
+            Self::Native(_, word) => MachineOperandView::Old(word).variable().copied(),
+            Self::Shared(root) => match root.node() {
+                KernelTermNode::Variable(variable) => Some(*variable),
+                KernelTermNode::ImportedScalar(_) => {
+                    match root.node().written_word_slot()?.written_leaf()? {
+                        WrittenMachineLeaf::Variable(variable) => Some(variable),
+                        _ => None,
+                    }
+                }
+                KernelTermNode::ObservedArgument(_) | KernelTermNode::CallArgument(_) => {
+                    Self::Shared(Self::argument_root(root)?).variable()
+                }
+                _ => None,
+            },
         }
     }
     /// Read a supplied word. Legacy consumers of an exact call slot may explicitly

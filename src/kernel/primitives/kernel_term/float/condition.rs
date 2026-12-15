@@ -12,6 +12,7 @@ impl KernelFloatType {
 
     /// Evaluate closed scalar inputs at their written width and otherwise retain
     /// the exact operand producers in a Boolean root.
+    // TODO(M5-delete): loadable_span_graph_tests and surface diagnostics still pass words.
     #[cfg(test)]
     pub(crate) fn comparison(
         self,
@@ -25,6 +26,7 @@ impl KernelFloatType {
         StoredConditionTerm::from_root(root).expect("float comparison is Boolean")
     }
 
+    // TODO(M5-delete): spec/float_comparison_tests still classifies written inputs.
     #[cfg(test)]
     pub(crate) fn classification(
         self,
@@ -519,12 +521,10 @@ impl<'a> FloatCondition<FloatOperandView<'a>> {
 
 impl<'a> FloatOperandView<'a> {
     pub(crate) fn written_operand(self) -> Option<&'a OldMachineTerm> {
-        self.old_form().or_else(|| {
-            let Self::Shared(root) = self else {
-                return None;
-            };
-            root.float_written_word()
-        })
+        match self {
+            Self::Native(_, word) => Some(word),
+            Self::Shared(root) => root.float_written_word(),
+        }
     }
 
     pub(crate) fn same_written_operand(self, other: Self) -> bool {

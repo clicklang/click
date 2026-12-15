@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::test_terms::{int32_fold, int32_literal, int32_read, view};
 
 #[test]
 fn external_displacements_and_heap_indexes_use_only_their_selected_storage() {
@@ -569,17 +570,13 @@ fn fold_cell_instantiation_keeps_the_entry_point_across_disjoint_stores() {
         let point = source
             .entry_integer_version(address, LoadKind::Int32)
             .unwrap();
-        OldMachineTerm::read_named(point, Box::new(address.clone()), LoadKind::Int32)
+        int32_read(point, address.clone())
     };
-    let observation = |term: OldMachineTerm| {
-        IntegerTerm::from_machine(
-            MachineIntegerType::Int32,
-            crate::kernel::MachineOperandView::Old(&term),
-        )
-        .unwrap()
+    let observation = |term: &crate::kernel::KernelTerm| {
+        IntegerTerm::from_machine(MachineIntegerType::Int32, view(term)).unwrap()
     };
     let expected = read(&entry.program_point(), &cell);
-    let expected_integer = observation(expected.clone());
+    let expected_integer = observation(&expected);
     let mut samples = Vec::new();
     for count in [4, 16, 64, 256] {
         let mut state = declared.clone();
@@ -590,12 +587,12 @@ fn fold_cell_instantiation_keeps_the_entry_point_across_disjoint_stores() {
             ));
         }
         let body = read(&state.program_point(), &symbolic_cell);
-        let integer_body = observation(body.clone());
+        let integer_body = observation(&body);
         let ((native, integer), work) = crate::instrumentation::measure_deterministic_work(|| {
-            let native = crate::kernel::KernelFold::checked_machine_word(
-                OldMachineTerm::constant(1),
-                OldMachineTerm::constant(2),
-                OldMachineTerm::constant(0),
+            let native = int32_fold(
+                int32_literal(1),
+                int32_literal(2),
+                int32_literal(0),
                 accumulator,
                 item,
                 body.clone(),
@@ -945,9 +942,6 @@ fn observations_fold_into_the_point_they_observe() {
 #[test]
 fn interned_reads_compare_without_reading_the_node_table() {
     use std::hash::{Hash, Hasher};
-    let import = |read: &OldMachineTerm| {
-        KernelTermImport::default().machine(MachineIntegerType::Int32, read)
-    };
     let hash = |point: &ProgramPoint| {
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         point.hash(&mut hasher);
@@ -964,11 +958,12 @@ fn interned_reads_compare_without_reading_the_node_table() {
         assert!(super::super::session_nodes::len() >= count as usize);
         let point = state.program_point();
         let read_point = point.clone().for_exact_read();
-        let read = OldMachineTerm::read_named(read_point.clone(), super::slot(), LoadKind::Int32);
-        let interned = import(&read);
+        let address = super::slot();
+        let read = || int32_read(read_point.clone(), address.clone());
+        let interned = read();
         let (work, lookups) = super::super::session_nodes::lookups_in(|| {
             let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
-                assert_eq!(import(&read), interned);
+                assert_eq!(read(), interned);
             });
             work
         });

@@ -47,9 +47,8 @@ impl<'a> FloatOperandView<'a> {
 
     pub(crate) fn is_call(self) -> bool {
         match self {
-            Self::Native(_, OldMachineTerm::ClickFunctionApplication { .. }) => true,
+            Self::Native(_, word) => MachineOperandView::Old(word).is_click_function_call(),
             Self::Shared(root) => matches!(root.node(), KernelTermNode::FloatCall(_)),
-            _ => false,
         }
     }
 }
@@ -123,17 +122,21 @@ mod tests {
                         ),
                     ],
                 );
-                let source = OldMachineTerm::ClickFunctionApplication {
-                    name: "float_result".into(),
-                    arguments: vec![
-                        argument,
-                        PureFunctionArgument::Value(format.retain(seed.clone())),
-                    ],
-                    declared: DeclaredResultType::declared(KernelType::Program(
-                        format.program_type(),
-                    )),
-                };
-                let root = KernelTermImport::default().float(format, &source);
+                let expected = vec![
+                    argument,
+                    PureFunctionArgument::Value(format.retain(seed.clone())),
+                ];
+                let declared =
+                    DeclaredResultType::declared(KernelType::Program(format.program_type()));
+                let root = WrittenWordSlot::mixed_call(
+                    "float_result".into(),
+                    expected.clone(),
+                    declared.clone(),
+                )
+                .into_numeric_operand(format.program_type());
+                let (name, children) = FloatOperandView::Shared(&root).call().unwrap();
+                assert_eq!(name, "float_result");
+                assert_eq!(children.len(), 2);
                 assert!(matches!(root.node(), KernelTermNode::FloatCall(_)));
                 assert!(matches!(
                     root.children()[1].node(),
@@ -141,11 +144,21 @@ mod tests {
                 ));
                 assert_eq!(root.children()[1].id(), seed.id());
                 let exported = KernelTermExport::float_machine(&root).unwrap();
-                assert_eq!(exported, source);
-                assert_eq!(format!("{exported:?}"), format!("{source:?}"));
+                let OldMachineTerm::ClickFunctionApplication {
+                    name,
+                    arguments,
+                    declared: result,
+                } = &exported
+                else {
+                    panic!("float call output")
+                };
+                assert_eq!(name, "float_result");
+                assert_eq!(arguments, &expected);
+                assert_eq!(format!("{arguments:?}"), format!("{expected:?}"));
+                assert_eq!(result, &declared);
                 assert!(
                     FloatOperandView::Shared(&root)
-                        .syntax_equal(FloatOperandView::Native(format, &source))
+                        .syntax_equal(FloatOperandView::Native(format, &exported))
                 );
                 root
             });

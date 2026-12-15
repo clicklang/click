@@ -3,6 +3,19 @@
 use super::*;
 use crate::kernel::primitives::float_conversion::numeric_float_conversion_types;
 
+// TODO(M5-delete): float/arithmetic.rs still schedules native operands in
+// KernelTermImport::float. Both import directions recognize the same signature.
+fn native_conversion(term: &OldMachineTerm) -> Option<(ProgramType, ProgramType, &OldMachineTerm)> {
+    let OldMachineTerm::PureFunctionApplication { name, arguments } = term else {
+        return None;
+    };
+    let [operand] = arguments.as_slice() else {
+        return None;
+    };
+    let (source, target) = numeric_float_conversion_types(name)?;
+    Some((source, target, operand))
+}
+
 #[derive(Clone, Copy)]
 pub(crate) enum FloatConversionOperand<'a> {
     Native(ProgramType, &'a OldMachineTerm),
@@ -71,11 +84,8 @@ impl<'a> FloatOperandView<'a> {
 
     pub(crate) fn conversion(self) -> Option<FloatConversionOperand<'a>> {
         match self {
-            Self::Native(format, OldMachineTerm::PureFunctionApplication { name, arguments }) => {
-                let [operand] = arguments.as_slice() else {
-                    return None;
-                };
-                let (source, target) = numeric_float_conversion_types(name)?;
+            Self::Native(format, term) => {
+                let (source, target, operand) = native_conversion(term)?;
                 (target == format.program_type())
                     .then_some(FloatConversionOperand::Native(source, operand))
             }
@@ -85,7 +95,6 @@ impl<'a> FloatOperandView<'a> {
                 }
                 _ => None,
             },
-            _ => None,
         }
     }
 }
@@ -158,13 +167,7 @@ impl KernelTermImport {
         target: MachineIntegerType,
         term: &OldMachineTerm,
     ) -> Option<KernelTerm> {
-        let OldMachineTerm::PureFunctionApplication { name, arguments } = term else {
-            return None;
-        };
-        let [operand] = arguments.as_slice() else {
-            return None;
-        };
-        let (source, destination) = numeric_float_conversion_types(name)?;
+        let (source, destination, operand) = native_conversion(term)?;
         MachineIntegerType::from_program_type(destination)?;
         let format = KernelFloatType::from_program_type(source)?;
         let operand = self.float(format, operand);
@@ -252,26 +255,27 @@ mod tests {
     }
 
     #[test]
-    fn float_to_machine_import_preserves_unrecognized_signatures() {
-        // A name that is not a C float conversion is an opaque word call.
+    fn float_to_machine_rebuild_preserves_unrecognized_signatures() {
+        use crate::kernel::test_terms::{int32_add, int32_literal, int32_variable, stored};
+        let _session = crate::kernel::VerificationSession::enter();
         for (name, target) in [
             ("c_float64_to_int128", MachineIntegerType::Int128),
             ("c_int32_to_int64", MachineIntegerType::Int64),
         ] {
-            // A typed `int32` argument: C call arguments have formats.
-            let native = OldMachineTerm::PureFunctionApplication {
-                name: name.into(),
-                arguments: vec![OldMachineTerm::add(
-                    OldMachineTerm::var(Variable(999971)),
-                    OldMachineTerm::constant(1),
-                )],
+            let input = int32_add(int32_variable(999971), int32_literal(1));
+            let root = KernelTerm::rebuilt_machine_word_call(
+                target,
+                name.into(),
+                vec![stored(input.clone()).into()],
+            );
+            let (actual, slots) = root.node().written_word_slots().unwrap();
+            assert_eq!(actual, name);
+            let [WrittenWordSlot::Produced(arg)] = slots else {
+                panic!("one typed argument")
             };
-            let root = KernelTermImport::default().machine(target, &native);
-            assert!(matches!(
-                root.node(),
-                KernelTermNode::MachineWordCall { .. }
-            ));
-            assert_eq!(KernelTermExport::machine(&root).unwrap(), native);
+            assert_eq!(arg.producer_root(), Some(input));
+            assert_eq!(root.ty(), &KernelType::Program(target.program_type()));
+            assert!(!root.has_cached_machine_leaf());
         }
     }
 
@@ -337,23 +341,37 @@ mod tests {
 
     #[test]
     fn float_conversion_recognition_preserves_unknown_and_mismatched_calls() {
-        for (name, arguments) in [
-            ("ordinary_call", vec![OldMachineTerm::constant(1)]),
-            ("c_int128_to_float32", vec![OldMachineTerm::constant(1)]),
-            ("c_float32_to_float32", vec![OldMachineTerm::constant(1)]),
-            ("c_int32_to_float64", vec![OldMachineTerm::constant(1)]),
-            (
-                "c_int32_to_float32",
-                vec![OldMachineTerm::constant(1), OldMachineTerm::constant(2)],
-            ),
+        let _session = crate::kernel::VerificationSession::enter();
+        for (name, values) in [
+            ("ordinary_call", &[1][..]),
+            ("c_int128_to_float32", &[1]),
+            ("c_bool_to_float32", &[1]),
+            ("c_int32_to_float32", &[]),
+            ("c_float32_to_float32", &[1]),
+            ("c_int32_to_float64", &[1]),
+            ("c_int32_to_float32", &[1, 2]),
         ] {
-            let native = OldMachineTerm::PureFunctionApplication {
-                name: name.into(),
-                arguments,
-            };
-            let root = KernelTermImport::default().float(KernelFloatType::Float32, &native);
+            let arguments = values.iter().map(|&v| {
+                WrittenWordSlot::rewritten_argument(KernelTerm::int32_literal(v)).unwrap()
+            });
+            let root = WrittenWordSlot::untyped_call(name.into(), arguments)
+                .into_numeric_operand(ProgramType::Float32);
             assert!(matches!(root.node(), KernelTermNode::ImportedScalar(_)));
-            assert_eq!(KernelTermExport::float_machine(&root).unwrap(), native);
+            assert!(FloatOperandView::Shared(&root).conversion().is_none());
+            let (actual, slots) = root.node().written_word_slots().unwrap();
+            assert_eq!(actual, name);
+            assert_eq!(slots.len(), values.len());
+            for (slot, &bits) in slots.iter().zip(values) {
+                let Some(WrittenMachineLeaf::Literal(carrier, actual)) = slot.written_leaf() else {
+                    panic!("expected a literal")
+                };
+                assert_eq!(
+                    (carrier, actual),
+                    (MachineIntegerType::Int32, u128::from(bits))
+                );
+            }
+            assert!(!root.has_cached_machine_leaf());
+            assert!(!root.node().written_call_has_native_output());
         }
         let operand =
             KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(999961));
