@@ -241,10 +241,18 @@ pub(super) fn word_cast_operand(
 /// variable naming one) holds exactly one byte, zero-extended, whatever
 /// produced the term, so its range is structural rather than a fact. Other
 /// operands are folded forward but never inverted.
-pub(super) fn signed_byte_load_operand(term: &OldMachineTerm) -> Option<&OldMachineTerm> {
-    let operand = term.signed_byte_operand()?;
-    let read = crate::kernel::eval::viewed_as_written_read(operand)?;
-    (read.borrowed_identity().1 == crate::kernel::LoadKind::UInt8).then_some(operand)
+/// Only a conversion of the corresponding unsigned byte load registers
+/// the inverse load in the equality graph.
+pub(super) fn has_byte_load_inverse(
+    source: MachineIntegerType,
+    destination: MachineIntegerType,
+    operand: crate::kernel::MachineOperandView<'_>,
+) -> bool {
+    source == MachineIntegerType::UInt8
+        && destination == MachineIntegerType::Int8
+        && operand.has_read_source()
+        && crate::kernel::eval::written_read_operand(operand)
+            .is_some_and(|read| read.borrowed_identity().1 == crate::kernel::LoadKind::UInt8)
 }
 
 impl TermClasses {

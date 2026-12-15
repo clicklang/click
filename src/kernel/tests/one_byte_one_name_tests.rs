@@ -15,10 +15,15 @@ fn byte(offset: i64) -> Address {
 
 fn read(offset: i64, kind: LoadKind) -> KernelTerm {
     let memory = crate::kernel::intern_memory(SymbolicMemory::new());
-    let format = kind.written_integer_format().expect("an integer load kind");
-    old_root(
-        format,
-        &OldMachineTerm::memory_read(memory, byte(offset), kind),
+    read_word(ProgramPoint::at(&memory), byte(offset), kind)
+}
+
+fn signed_byte(unsigned: &KernelTerm) -> KernelTerm {
+    KernelTerm::machine_cast_folded(
+        crate::kernel::MachineCastSpelling::Generic,
+        MachineIntegerType::UInt8,
+        MachineIntegerType::Int8,
+        view(unsigned),
     )
 }
 
@@ -76,8 +81,8 @@ fn a_signed_byte_read_is_its_own_load() {
     assert!(!signed.has_cached_machine_leaf());
     // The native sign cast still folds a constant: the byte 0xC8 is -56.
     assert_eq!(
-        OldMachineTerm::signed_byte(old_word(&constant(MachineIntegerType::UInt8, 0xC8))),
-        old_word(&constant(MachineIntegerType::Int8, -56))
+        signed_byte(&constant(MachineIntegerType::UInt8, 0xC8)),
+        constant(MachineIntegerType::Int8, -56)
     );
 }
 
@@ -110,13 +115,7 @@ fn signed_and_unsigned_symbolic_reads_of_one_byte_are_two_loads() {
     let ProgramValue::Int8(signed) = read(ProgramType::Int8) else {
         panic!("a signed byte read is int8");
     };
-    assert_eq!(
-        signed
-            .export_written_word()
-            .expect("written signed byte")
-            .signed_byte_operand(),
-        None,
-    );
+    assert!(signed.operand_view().cast().is_none());
 }
 
 /// R-mem: a constant known of either read of a byte decides the other, and
@@ -189,11 +188,8 @@ fn reads_of_different_bytes_are_not_related() {
 fn a_native_sign_cast_constant_decides_its_operand() {
     use MachineIntegerType::{Int8, UInt8};
     let _session = crate::kernel::VerificationSession::enter();
-    let operand = int32_var(Variable(612_201));
-    let signed = old_root(
-        Int8,
-        &OldMachineTerm::signed_byte(old_word(&operand.clone())),
-    );
+    let operand = machine_variable(UInt8, Variable(612_201));
+    let signed = signed_byte(&operand);
     for (signed_value, unsigned_value) in BYTE_PAIRS {
         let context = PureFactContext::new().assume_condition_field(
             equal(Int8, signed.clone(), constant(Int8, signed_value)),

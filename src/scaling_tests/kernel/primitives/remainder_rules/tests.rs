@@ -94,6 +94,44 @@ fn division_bound_lookup_ignores_unrelated_conditions() {
 }
 
 #[test]
+fn division_bound_probes_against_leaf_guards_skip_the_dividend() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let bound = int32_literal(65535);
+    for count in [0, 4, 16, 64] {
+        let mut n = int32_var(Variable(100));
+        for i in 0..count {
+            n = binary(
+                MachineIntegerType::Int32,
+                MachineBinaryOp::Add,
+                n,
+                int32_var(Variable(1000 + i)),
+            );
+        }
+        let goal = conditions::signed_less_equal(
+            binary(
+                MachineIntegerType::UInt32,
+                MachineBinaryOp::Divide,
+                n,
+                int32_var(Variable(101)),
+            ),
+            bound.clone(),
+        );
+        // Force both probe directions independently of the map's random seed.
+        for leaf in [int32_literal(0), int32_var(Variable(100))] {
+            let guard = conditions::signed_less_equal(leaf, bound.clone());
+            let (order, work) = crate::instrumentation::measure_deterministic_work(|| {
+                (goal.cmp(&guard), guard.cmp(&goal))
+            });
+            assert_eq!(
+                order,
+                (std::cmp::Ordering::Greater, std::cmp::Ordering::Less)
+            );
+            assert_eq!(work, 0, "dividend with {count} additions");
+        }
+    }
+}
+
+#[test]
 fn division_bound_work_scales_with_its_selected_expression() {
     let _session = crate::kernel::VerificationSession::enter();
     let mut measured = Vec::new();

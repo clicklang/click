@@ -111,6 +111,10 @@ impl ScalarAtom {
         Self::Constant(format, bits)
     }
 
+    pub(in crate::kernel) fn cmp_word_binary(&self) -> Ordering {
+        self.rank().cmp(&WORD_BINARY_RANK)
+    }
+
     fn rank(&self) -> u8 {
         match self {
             Self::Constant(..) => 0,

@@ -1985,28 +1985,6 @@ impl OldMachineTerm {
                 .expect("masked bits fit the format"),
         )
     }
-
-    /// The bits of a native constant of the 8- or 16-bit `format`, if this
-    /// term is one. One match on the root.
-    pub(crate) fn narrow_constant_bits(&self, format: MachineIntegerType) -> Option<u128> {
-        match self {
-            literal_word
-                if let Some((
-                    constant_format @ (crate::kernel::MachineIntegerType::Int8
-                    | crate::kernel::MachineIntegerType::UInt8
-                    | crate::kernel::MachineIntegerType::Int16
-                    | crate::kernel::MachineIntegerType::UInt16
-                    | crate::kernel::MachineIntegerType::Int128
-                    | crate::kernel::MachineIntegerType::UInt128),
-                    bits,
-                )) = &literal_word.written_literal_bits()
-                    && *constant_format == format =>
-            {
-                Some(*bits)
-            }
-            _ => None,
-        }
-    }
 }
 
 impl CompareRelation {

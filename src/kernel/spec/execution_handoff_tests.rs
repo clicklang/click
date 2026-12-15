@@ -807,30 +807,6 @@ fn float_lowering_conversions_preserve_bits_roots_and_path_context() {
 
 #[test]
 fn mixed_call_assembly_preserves_typed_roots_without_exports() {
-    // Oracle-only normalization of the pre-existing numeric argument carrier
-    // difference. Production call assembly keeps its shared numeric handles.
-    fn native_call_value(value: SpecValue) -> ProgramValue {
-        let value = value.into_native();
-        let Some(format) = MachineIntegerType::from_program_type(value.program_type()) else {
-            return value;
-        };
-        let Some(OldMachineTerm::ClickFunctionApplication {
-            name, arguments, ..
-        }) = program_value_bitvector_term(&value)
-        else {
-            return value;
-        };
-        let arguments = arguments
-            .into_iter()
-            .map(|argument| match argument {
-                PureFunctionArgument::SharedMachine(value) => PureFunctionArgument::Value(
-                    roots::machine_value(value.ty(), value.producer_root().into_owned()),
-                ),
-                argument => argument,
-            })
-            .collect();
-        ProgramValue::machine_call(format, name, arguments).expect("typed mixed call")
-    }
     let _session = crate::kernel::VerificationSession::enter();
     let algebraic_type = AlgebraicType::parameter("T".into());
     let algebraic = AlgebraicTerm {
@@ -906,9 +882,11 @@ fn mixed_call_assembly_preserves_typed_roots_without_exports() {
             .pop()
             .unwrap()
         };
+        let words = KernelTermExport::machine_export_count();
         let floats = KernelTermExport::float_export_count();
         let algebraics = KernelTermExport::algebraic_export_count();
         let actual = evaluate(false);
+        assert_eq!(KernelTermExport::machine_export_count(), words);
         assert_eq!(KernelTermExport::float_export_count(), floats);
         assert_eq!(KernelTermExport::algebraic_export_count(), algebraics);
         let call = actual.value.shared().expect("retained mixed call");
@@ -958,10 +936,11 @@ fn mixed_call_assembly_preserves_typed_roots_without_exports() {
         }
         assert_eq!(actual.facts, old.facts);
         assert_eq!(actual.obligations, old.obligations);
-        assert_eq!(
-            native_call_value(actual.value),
-            native_call_value(old.value)
-        );
+        let native = actual.value.clone().into_native();
+        if let Some(format) = MachineIntegerType::from_program_type(result_type) {
+            assert_eq!(native.written_integer_root(), Some((format, call)));
+        }
+        assert_eq!(native, old.value.into_native());
     }
     for value in [
         ProgramValue::Void,

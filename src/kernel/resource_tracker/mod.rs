@@ -1068,7 +1068,10 @@ fn collect_term_reads(term: &Term, reads: &mut Vec<ResourceRead>) {
             collect_condition_operand_reads(condition.producer_view(), reads)
         }
         Term::Bitvector32(term) => collect_operand_reads(term.operand_view(), reads),
-        Term::Integer(term) => collect_integer_term_reads(term.old_form(), reads),
+        Term::Integer(term) => match term.root() {
+            Some(root) => collect_integer_reads(&SharedIntegerTerm::from_root(root.clone()), reads),
+            None => collect_integer_term_reads(term.old_form(), reads),
+        },
         Term::PointerOffset(offset) => {
             collect_shared_offset_reads(offset.root(), reads);
         }
@@ -1077,7 +1080,10 @@ fn collect_term_reads(term: &Term, reads: &mut Vec<ResourceRead>) {
                 collect_operand_reads(crate::kernel::MachineOperandView::Shared(root), reads)
             });
         }
-        Term::ProgramValue(value) => collect_value_reads(value.old_form(), reads),
+        Term::ProgramValue(value) => match value.value().written_machine() {
+            Some((_, operand)) => collect_operand_reads(operand, reads),
+            None => collect_value_reads(value.old_form(), reads),
+        },
         _ => {}
     }
 }
@@ -1314,8 +1320,10 @@ fn collect_value_reads(value: &ProgramValue, reads: &mut Vec<ResourceRead>) {
     match value {
         ProgramValue::Pointer(pointer) => collect_pointer_reads(pointer.address(), reads),
         _ => {
-            if let Some(term) = crate::kernel::spec::program_value_bitvector_term(value) {
-                collect_operand_reads(crate::kernel::MachineOperandView::Old(&term), reads);
+            if let Some(operand) =
+                crate::kernel::spec::program_value_bitvector_input(value.numeric_value())
+            {
+                collect_operand_reads(operand, reads);
             }
         }
     }

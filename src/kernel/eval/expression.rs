@@ -457,7 +457,7 @@ pub(in crate::kernel) fn coerce_program_value_to_type_as(
         {
             let observed = crate::kernel::SharedIntegerTerm::from(IntegerTerm::from_machine(
                 source,
-                crate::kernel::MachineOperandView::Old(&program_value_bitvector_term(&value)?),
+                crate::kernel::spec::program_value_bitvector_input(&value)?,
             )?);
             let (min, max) = destination.format().bounds();
             use crate::kernel::IntegerComparisonOperator::{GreaterEqual, LessEqual};
@@ -673,8 +673,8 @@ fn machine_root_value(root: KernelTerm) -> Option<ProgramValue> {
 /// cannot masquerade as one inside it. Inside that range the node denotes
 /// its operand: the reasoning layer replaces it by the operand's carrier
 /// once the context proves the range (`narrowed_cast_identity`), in search
-/// and checker alike. A byte converted from an unsigned byte is the
-/// one-byte-one-name signed read of that byte, `OldMachineTerm::signed_byte`.
+/// and checker alike. Converting an unsigned byte to a signed byte keeps
+/// its eight bits. Direct signed and unsigned loads have distinct names.
 /// Into `int32` the low word already is the value modulo 2^32, and into
 /// `int64` the same 64 bits read as signed.
 ///

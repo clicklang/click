@@ -228,13 +228,19 @@ fn aggregate_copy_names_uncached_scalar_fields_at_the_caller_versions() {
         );
         let value = copied.known_value(&target.offset_by_bytes(offset)).unwrap();
         assert_eq!(value.program_type(), ty);
-        let Some(OldMachineTerm::MemoryLoad(point, address, kind)) =
-            crate::kernel::spec::program_value_bitvector_term(&value)
+        let exports = crate::kernel::KernelTermExport::machine_export_count();
+        let Some((point, address, kind)) =
+            crate::kernel::spec::program_value_bitvector_input(value.numeric_value())
+                .and_then(|word| word.written_read_parts())
         else {
             panic!("expected a typed source read");
         };
+        assert_eq!(
+            crate::kernel::KernelTermExport::machine_export_count(),
+            exports
+        );
         assert_eq!(point.read_version_id(), expected);
-        assert_eq!(*address, source.offset_by_bytes(offset));
+        assert_eq!(address, &source.offset_by_bytes(offset));
         assert_eq!(Some(kind), LoadKind::of_type(ty));
     }
 }
@@ -306,13 +312,19 @@ fn aggregate_copy_names_forgotten_integer_fields_by_their_typed_stores() {
         .unwrap();
         let value = copied.known_value(&target).unwrap();
         assert_eq!(value.program_type(), ty);
-        let Some(OldMachineTerm::MemoryLoad(point, address, kind)) =
-            crate::kernel::spec::program_value_bitvector_term(&value)
+        let exports = crate::kernel::KernelTermExport::machine_export_count();
+        let Some((point, address, kind)) =
+            crate::kernel::spec::program_value_bitvector_input(value.numeric_value())
+                .and_then(|word| word.written_read_parts())
         else {
             panic!("expected a typed source read");
         };
+        assert_eq!(
+            crate::kernel::KernelTermExport::machine_export_count(),
+            exports
+        );
         assert_eq!(point.read_version_id(), stored.observation_point_id());
-        assert_eq!(*address, source);
+        assert_eq!(address, &source);
         assert_eq!(Some(kind), LoadKind::of_type(ty));
     }
 }

@@ -113,8 +113,11 @@ impl<'a> ScalarReadDescriptor<'a> {
             .seen_memory()
             .memory()
             .known_value(address)
-            .and_then(|value| crate::kernel::spec::program_value_bitvector_term(&value))
-            .and_then(|value| viewed_as_written_read(&value))
+            .and_then(|value| {
+                let operand =
+                    crate::kernel::spec::program_value_bitvector_input(value.numeric_value())?;
+                written_read_operand(operand)
+            })
             .filter(same_cell)
             .or(Some(canonical))
     }

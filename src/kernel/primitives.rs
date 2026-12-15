@@ -1878,23 +1878,21 @@ impl Ord for PredicateOperand<'_> {
         {
             return std::cmp::Ordering::Equal;
         }
-        // A probe of the ordered fact index must not build storage keys
-        // for unrelated leaves, or walk both trees for a single binary step.
+        // Hash-table probes may compare a bound on a quotient against a
+        // bound on a variable. Their ranks decide this without building
+        // a storage key for the quotient and all its operands.
+        let compare_leaf = |leaf, term: MachineOperandView<'_>| {
+            let atom = ScalarAtom::written(leaf);
+            if term.binary_roots().is_some() {
+                atom.cmp_word_binary()
+            } else {
+                term.written_scalar_key().cmp_atom(&atom).reverse()
+            }
+        };
         match (self.0.written_leaf(), other.0.written_leaf()) {
             (Some(a), Some(b)) => return ScalarAtom::written(a).cmp(&ScalarAtom::written(b)),
-            (Some(a), None) => {
-                return other
-                    .0
-                    .written_scalar_key()
-                    .cmp_atom(&ScalarAtom::written(a))
-                    .reverse();
-            }
-            (None, Some(b)) => {
-                return self
-                    .0
-                    .written_scalar_key()
-                    .cmp_atom(&ScalarAtom::written(b));
-            }
+            (Some(a), None) => return compare_leaf(a, other.0),
+            (None, Some(b)) => return compare_leaf(b, self.0).reverse(),
             (None, None) => {}
         }
         if let (Some((af, ao, [a, b])), Some((bf, bo, [c, d]))) =

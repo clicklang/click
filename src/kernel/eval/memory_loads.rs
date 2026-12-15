@@ -1264,7 +1264,8 @@ fn holds_its_own_read(stored: &ProgramValue, pointer: &Address) -> bool {
 fn retained_cell_holds_its_own_read(value: &ExecutionValue, pointer: &Address) -> bool {
     use crate::kernel::execution_value::storage_keys::AddressKey;
     let own_address = |read: WrittenMachineRead| read.written_read_parts().1 == pointer;
-    let native_read = |word| viewed_as_written_read(word).is_some_and(own_address);
+    let native_read =
+        |word| written_read_operand(MachineOperandView::Old(word)).is_some_and(own_address);
     let Some(root) = value.shared() else {
         return holds_its_own_read(value.native_payload().expect("native cell"), pointer);
     };
@@ -1360,30 +1361,33 @@ fn retain_indexed_scalar_cell_value(
     let ExpressionOutcome::Value(value) = &path.outcome else {
         return;
     };
-    if crate::kernel::spec::program_value_bitvector_input(value.numeric_value()).is_none() {
+    let Some(read) = crate::kernel::spec::program_value_bitvector_input(value.numeric_value())
+    else {
         return;
-    }
+    };
     let address = logical_memory_load_address(memory, pointer.clone(), value_type, assumptions);
     if address == *pointer {
         return;
     }
-    let Some(stored) = memory
+    let Some(cell) = memory
         .known_value(&address)
         .and_then(|value| value_type.read_cell(&value))
-        .and_then(|value| crate::kernel::spec::program_value_bitvector_term(&value))
     else {
         return;
     };
-    // The read's written word is exported only once another cell is known
-    // to hold it.
-    let Some(read) = crate::kernel::spec::program_value_bitvector_term(value) else {
+    let Some(stored) = crate::kernel::spec::program_value_bitvector_input(cell.numeric_value())
+    else {
         return;
     };
-    if read != stored {
+    if !crate::kernel::machine_operand_syntax_cmp(read, stored).is_eq() {
         path.facts.push(ExecutionPureFact {
             logical_read_equation: true,
             ..ExecutionPureFact::certified(Proposition::condition_is(
-                StoredConditionTerm::int32_equal(read, stored),
+                StoredConditionTerm::word32_compare_views(
+                    MachineIntegerType::Int32,
+                    CompareRelation::Equal,
+                    [read, stored],
+                ),
                 true,
             ))
         });
@@ -6216,13 +6220,6 @@ pub(crate) fn loaded_pointer_read_heap_identities(load: &Load) -> Option<Vec<u64
     Some(pointer_load_origin(load)?.allocated_heap_identities())
 }
 
-/// Select a written load for a consumer that owns read descriptors.
-pub(in crate::kernel) fn viewed_as_written_read(
-    term: &OldMachineTerm,
-) -> Option<WrittenMachineRead> {
-    written_read_operand(MachineOperandView::Old(term))
-}
-
 /// Keep a held descriptor intact when a comparison receives a shared read.
 pub(crate) fn written_read_operand(operand: MachineOperandView<'_>) -> Option<WrittenMachineRead> {
     if let Some(variable) = operand.variable() {
@@ -8069,16 +8066,15 @@ fn name_written_load_uncached(read: &WrittenMachineRead) -> Variable {
         // the canonical state is projected from, holds it, so the cell is
         // asked of the canonical state. Only a read of the same address
         // and kind qualifies, so no stored value replaces a read.
-        if let Some(OldMachineTerm::RetainedVariable(held)) = memory
-            .seen_memory()
-            .memory()
-            .known_value(pointer)
-            .and_then(|value| crate::kernel::spec::program_value_bitvector_term(&value))
-            && is_load_variable(held.variable())
-            && registered_load_for_variable(held.variable()).is_some_and(|(_, at)| at == *pointer)
-            && registered_load_kind_for_variable(held.variable()) == Some(kind)
+        if let Some(value) = memory.seen_memory().memory().known_value(pointer)
+            && let Some(operand) =
+                crate::kernel::spec::program_value_bitvector_input(value.numeric_value())
+            && let Some(held) = operand.variable()
+            && is_load_variable(held)
+            && registered_load_for_variable(held).is_some_and(|(_, at)| at == *pointer)
+            && registered_load_kind_for_variable(held) == Some(kind)
         {
-            return *held.variable();
+            return *held;
         }
         return load_variable_for_cell_with_origin(
             memory,
@@ -11374,13 +11370,13 @@ mod tests {
         );
         assert_eq!(logical.len(), 1);
         assert_eq!(program.len(), 1);
-        let numeric = |outcome: &ExpressionOutcome| match outcome {
-            ExpressionOutcome::Value(value) => {
-                crate::kernel::spec::program_value_bitvector_term(value.numeric_value())
-                    .expect("a scalar read")
-            }
-            _ => panic!("the read should denote a scalar value"),
-        };
+        fn numeric(outcome: &ExpressionOutcome) -> MachineOperandView<'_> {
+            let ExpressionOutcome::Value(value) = outcome else {
+                panic!("the read should denote a scalar value");
+            };
+            crate::kernel::spec::program_value_bitvector_input(value.numeric_value())
+                .expect("a scalar read")
+        }
         // The logical read keeps its written address: its term is the same
         // whether or not the alias is known (lowering is fact-stable).
         let unrelated = evaluate_logical_memory_load_paths(
@@ -11397,7 +11393,7 @@ mod tests {
         assert!(
             context
                 .equality_graph
-                .are_uint64_equal(&numeric(&program[0].outcome), &numeric(&logical[0].outcome))
+                .are_uint64_equal(numeric(&program[0].outcome), numeric(&logical[0].outcome))
         );
         let program_without_alias = evaluate_memory_load_paths(
             &memory,
@@ -11423,10 +11419,9 @@ mod tests {
             &context,
         );
         assert!(
-            !context.equality_graph.are_uint64_equal(
-                &numeric(&displaced[0].outcome),
-                &numeric(&logical[0].outcome)
-            ),
+            !context
+                .equality_graph
+                .are_uint64_equal(numeric(&displaced[0].outcome), numeric(&logical[0].outcome)),
             "different field offsets must retain different load identities"
         );
     }

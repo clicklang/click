@@ -2081,14 +2081,20 @@ mod native_observation_tests {
         let _session = crate::kernel::VerificationSession::enter();
         let sources = [T::Int8, T::UInt8, T::Int16, T::UInt16, T::Int32, T::UInt32];
         for (index, source) in sources.into_iter().enumerate() {
-            let value = source.symbolic_value(Variable(997_200 + index as u64));
-            let written = IntegerTerm::from_machine(
+            let variable = Variable(997_200 + index as u64);
+            let value = source.symbolic_value(variable);
+            let expected = crate::kernel::test_terms::integer_observation(
                 source,
-                crate::kernel::MachineOperandView::Old(
-                    &program_value_bitvector_term(&value).expect("written word"),
-                ),
+                crate::kernel::test_terms::machine_variable(source, variable),
+            )
+            .expect("declared integer variable");
+            let exports = KernelTermExport::machine_export_count();
+            assert_eq!(
+                SpecValue::Native(value).observe(),
+                Some(expected),
+                "{source:?}"
             );
-            assert_eq!(SpecValue::Native(value).observe(), written, "{source:?}");
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
         }
     }
 }

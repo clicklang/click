@@ -1556,7 +1556,11 @@ impl TermClasses {
                         pending.push(Work::NarrowCast {
                             source: *source,
                             destination: *destination,
-                            inverse: constants::signed_byte_load_operand(term).is_some(),
+                            inverse: constants::has_byte_load_inverse(
+                                *source,
+                                *destination,
+                                crate::kernel::MachineOperandView::Old(value),
+                            ),
                         });
                         pending.push(Work::Machine(value, W::of_machine_type(*source)));
                         continue;
@@ -1576,7 +1580,11 @@ impl TermClasses {
                                     (
                                         Int32Unary::Cast(source, destination),
                                         value,
-                                        constants::signed_byte_load_operand(term).is_some(),
+                                        constants::has_byte_load_inverse(
+                                            source,
+                                            destination,
+                                            crate::kernel::MachineOperandView::Old(value),
+                                        ),
                                         W::of_machine_type(source),
                                     )
                                 },

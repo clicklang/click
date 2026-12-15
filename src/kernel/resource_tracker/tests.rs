@@ -564,6 +564,35 @@ fn scaled_int32_cell(memory: &crate::kernel::SharedMemory, name: &str) -> Addres
 }
 
 #[test]
+fn stored_scalar_dependencies_visit_the_selected_cells_in_order_without_export() {
+    use crate::kernel::{ExecutionValue, KernelTermExport, StoredIntegerTerm, test_terms as t};
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let memory = intern_memory(entry_memory());
+    let point = ProgramPoint::at(&memory);
+    let first = int32_cell(&memory, "global:g");
+    let second = int32_cell(&memory, "global:h");
+    let root = t::int32_sum(t::int32_sum(first.clone(), second), first);
+    let program = Term::ProgramValue(ExecutionValue::Shared(root.clone()).into());
+    let integer =
+        SharedIntegerTerm::from(t::integer_observation(MachineIntegerType::Int32, root).unwrap());
+    let observed = Term::Integer(StoredIntegerTerm::from_root(integer.root().clone()).unwrap());
+    let expected = [
+        word_cell_read("global:g", &point),
+        word_cell_read("global:h", &point),
+    ];
+    for term in [program, observed] {
+        let machine_exports = KernelTermExport::machine_export_count();
+        let integer_exports = KernelTermExport::integer_export_count();
+        let mut reads = Vec::new();
+        collect_term_reads(&term, &mut reads);
+        assert_eq!(reads, expected);
+        assert_eq!(KernelTermExport::machine_export_count(), machine_exports);
+        assert_eq!(KernelTermExport::integer_export_count(), integer_exports);
+    }
+}
+
+#[test]
 fn retained_boolean_dependencies_keep_read_order_and_opaque_calls() {
     use crate::kernel::PureFunctionArgument;
     use crate::kernel::test_terms::{binary_root, int32_literal, int32_read_value, root_condition};

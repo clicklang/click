@@ -140,21 +140,14 @@ fn check_shift_parity(rust: bool) {
                             }
                             .unwrap();
                             assert_eq!(KernelTermExport::machine_export_count(), exports);
-                            let expected_word =
-                                crate::kernel::spec::program_value_bitvector_term(&expected_value)
-                                    .expect("written shift result");
-                            let result_format = MachineIntegerType::from_program_type(
-                                expected_value.program_type(),
-                            )
-                            .unwrap();
-                            if let Some(imported) = KernelTermImport::default()
-                                .machine_arithmetic(result_format, &expected_word)
-                            {
-                                assert_eq!(
-                                    result.value, imported,
-                                    "native shared identity {a:?}/{b:?} {op:?} for {expected_word:?}"
-                                );
-                            }
+                            let (format, expected_word) = expected_value
+                                .written_integer_root()
+                                .expect("written shift result");
+                            assert_eq!(
+                                result.value,
+                                expected_word.with_machine_observation_type(format),
+                                "native shared identity {a:?}/{b:?} {op:?} for {expected_word:?}"
+                            );
                             assert_eq!(
                                 SpecValue::Shared(result.value).into_native(),
                                 expected_value,

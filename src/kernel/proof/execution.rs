@@ -6494,8 +6494,8 @@ pub(super) fn checked_interface_wide_read_equality(
             return Some(graph.are_uint64_equal(MachineOperandView::Shared(&word), expected));
         }
         let decoded = kind.read_cell(cell.native())?;
-        let word = crate::kernel::spec::program_value_bitvector_term(&decoded)?;
-        Some(graph.are_uint64_equal(MachineOperandView::Old(&word), expected))
+        let word = crate::kernel::spec::program_value_bitvector_input(decoded.numeric_value())?;
+        Some(graph.are_uint64_equal(word, expected))
     };
     [(left, right), (right, left)]
         .into_iter()

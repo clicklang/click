@@ -696,17 +696,6 @@ impl OldMachineTerm {
         WrittenMachineRead::named(point.into(), pointer.into(), kind).into_word()
     }
 
-    /// The `signed char` value of the byte whose `unsigned char` value is
-    /// `unsigned`: its eight bits read in two's complement.
-    #[cfg(test)]
-    pub(crate) fn signed_byte(unsigned: Self) -> Self {
-        Self::machine_integer_cast(
-            MachineIntegerType::UInt8,
-            MachineIntegerType::Int8,
-            unsigned,
-        )
-    }
-
     /// The 32-bit sign cast σ: `value`, an `int32` or `uint32` term, read at
     /// the other one of the two. It folds a constant (`machine_integer_cast`)
     /// and keeps σ of σ as written; R0 relates σ(σ(x)) to `x` in the
@@ -843,18 +832,6 @@ impl OldMachineTerm {
     #[track_caller]
     pub(crate) fn into_word32(self) -> Self {
         self.constant_word32()
-    }
-
-    pub(crate) fn signed_byte_operand(&self) -> Option<&Self> {
-        match self {
-            Self::Cast {
-                spelling: MachineCastSpelling::Generic,
-                value,
-                from: MachineIntegerType::UInt8,
-                to: MachineIntegerType::Int8,
-            } => Some(value),
-            _ => None,
-        }
     }
 
     /// Fold only a constant at the operand root. Symbolic conversion records
@@ -1529,27 +1506,29 @@ mod tests {
                     if destination.format().is_signed() && expected >= (&modulus >> 1) {
                         expected -= &modulus;
                     }
-                    let term = crate::kernel::spec::program_value_bitvector_term(actual.old_form())
+                    let (result_type, term) = actual
+                        .value()
+                        .written_machine()
                         .expect("written machine value");
-                    let observed = match (
-                        destination.format().bits(),
-                        destination.format().is_signed(),
-                    ) {
-                        (64, true) => term.int64_as_const().map(BigInt::from),
-                        (64, false) => term.uint64_as_const().map(BigInt::from),
-                        // An 8- or 16-bit result is a native constant.
-                        (8 | 16, _) => term.narrow_constant_bits(destination).map(|bits| {
-                            MachineIntegerConstant::from_bits(destination.format(), bits)
-                                .unwrap()
-                                .to_integer()
-                        }),
-                        (_, true) => term.as_const().map(|bits| BigInt::from(bits as i32)),
-                        (_, false) => term.as_const().map(BigInt::from),
+                    assert_eq!(result_type, destination);
+                    // A signed 64-bit result can retain an unsigned bit pattern.
+                    // Observe the destination's value without changing its producer.
+                    let observed = match destination {
+                        MachineIntegerType::Int64 => term.int64_constant().map(BigInt::from),
+                        MachineIntegerType::UInt64 => term.uint64_constant().map(BigInt::from),
+                        MachineIntegerType::Int32 => {
+                            term.word32_constant().map(|bits| BigInt::from(bits as i32))
+                        }
+                        MachineIntegerType::UInt32 => term.word32_constant().map(BigInt::from),
+                        _ => term
+                            .written_literal()
+                            .and_then(|literal| literal.constant_at(destination))
+                            .map(|constant| constant.to_integer()),
                     };
                     assert_eq!(
                         observed.as_ref(),
                         Some(&expected),
-                        "{source:?} -> {destination:?}: {integer}; {term:?}"
+                        "{source:?} -> {destination:?} for {integer}"
                     );
                 }
             }
