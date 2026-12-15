@@ -71,21 +71,28 @@ fn continuity_refuses_allocation_sizes_of_different_formats() {
     else {
         panic!("symbolic sizes are undecided");
     };
-    let (operator, operands) = field.written_machine_predicate_operands().unwrap();
+    let (format, relation, operands) = field.producer_view().comparison().unwrap();
     assert!(field.root().is_some());
-    assert!(matches!(
-        operator,
-        BitvectorComparisonOp::Compare(MachineIntegerType::UInt64, CompareRelation::Equal)
-    ));
-    assert_eq!(operands, [wide.bytes(), other_wide.bytes()]);
+    assert_eq!(
+        (format, relation),
+        (MachineIntegerType::UInt64, CompareRelation::Equal)
+    );
+    let sizes = [wide.byte_operand(), other_wide.byte_operand()];
+    for (actual, expected) in operands.into_iter().zip(sizes) {
+        let (
+            crate::kernel::MachineOperandView::Shared(actual),
+            crate::kernel::MachineOperandView::Shared(expected),
+        ) = (actual, expected)
+        else {
+            panic!("retained allocation sizes")
+        };
+        assert_eq!(actual, expected);
+    }
     let unequal = assumptions.clone().assume_condition_field(
         crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             MachineIntegerType::UInt64,
             CompareRelation::Equal,
-            [
-                crate::kernel::MachineOperandView::Old(&wide.bytes().clone()),
-                crate::kernel::MachineOperandView::Old(&other_wide.bytes().clone()),
-            ],
+            sizes,
         ),
         false,
     );

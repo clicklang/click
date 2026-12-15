@@ -296,25 +296,17 @@ fn float_load_index_keeps_the_written_fact_and_skips_boolean_call_arguments() {
     let memory = crate::kernel::intern_memory(SymbolicMemory::new());
     let visible = Address::symbolic(Variable(591));
     let hidden = Address::symbolic(Variable(592));
+    let format = crate::kernel::KernelFloatType::Float32;
     let read = |address: &Address| {
-        OldMachineTerm::read_named(
-            ProgramPoint::at(&memory),
-            address.clone(),
-            LoadKind::Float32,
-        )
+        KernelTerm::float_read(format, ProgramPoint::at(&memory), address.shared().clone())
     };
     let mut import = KernelTermImport::default();
     let argument = import.boolean_call_operand(PureFunctionArgument::Value(
-        crate::kernel::float32(crate::kernel::KernelTerm::float_read(
-            crate::kernel::KernelFloatType::Float32,
-            ProgramPoint::at(&memory),
-            hidden.shared().clone(),
-        )),
+        crate::kernel::float32(read(&hidden)),
     ));
     let call = KernelTerm::checked_call(KernelType::Bool, "contains_read".into(), vec![argument]);
-    let comparison = crate::kernel::KernelFloatType::Float32
-        .classification(read(&visible), FloatClassification::Finite)
-        .kernel_operand();
+    let comparison =
+        KernelTerm::float_classify(format, FloatClassification::Finite, read(&visible)).unwrap();
     let equality = KernelTerm::boolean_equal_raw([call.clone(), comparison]);
     let stored = StoredConditionTerm::from_root(equality.clone()).unwrap();
     let mut context = PureFactContext::new();
