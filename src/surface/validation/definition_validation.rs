@@ -1451,8 +1451,8 @@ fn validate_resource_definition<'a>(
             &format!("composite resource `{}` body", definition.name()),
         )?;
     }
-    let mut prior_facts = Vec::new();
-    for fact in composite_body.facts() {
+    let facts = composite_body.facts();
+    for (index, fact) in facts.iter().enumerate() {
         reject_held_outside_execution(fact, &format!("resource `{}` fact", definition.name()))?;
         if proposition_contains_old_expression(fact) {
             return Err(ClickError::new(format!(
@@ -1489,12 +1489,11 @@ fn validate_resource_definition<'a>(
             definition,
             composite_body,
             fact,
-            &prior_facts,
+            &facts[..index],
             predicate_definitions,
             click_function_definitions,
             spec_definitions,
         )?;
-        prior_facts.push(fact);
     }
     Ok(())
 }
@@ -1750,7 +1749,7 @@ fn validate_resource_fact_memory_read_authority(
     definition: &ResourceDefinition,
     composite_body: &CompositeResourceBody,
     fact: &SyntaxProposition,
-    prior_facts: &[&SyntaxProposition],
+    prior_facts: &[SyntaxProposition],
     predicate_definitions: &BTreeMap<&str, &PredicateDefinition>,
     click_function_definitions: &BTreeMap<&str, &ClickFunctionDefinition>,
     spec_definitions: SpecDefinitions<'_>,
@@ -1774,53 +1773,43 @@ fn validate_resource_fact_memory_read_authority(
             ),
         );
     }
-    let bound_names = definition
+    use crate::languages::interface::ImportedParameter;
+    let validation_parameters = definition
         .parameters()
         .iter()
         .map(|parameter| {
-            (
-                parameter.name().to_string(),
+            ImportedParameter::new(
                 parameter.interface_type(),
-                parameter.struct_name().map(str::to_string),
+                parameter.name().to_owned(),
+                parameter.struct_name().map(str::to_owned),
             )
         })
-        .chain(
-            composite_body
-                .witnesses()
-                .iter()
-                .map(|witness| (witness.name().to_string(), witness.interface_type(), None)),
-        )
+        .chain(composite_body.witnesses().iter().map(|witness| {
+            ImportedParameter::new(witness.interface_type(), witness.name().to_owned(), None)
+        }))
         .collect::<Vec<_>>();
-    let arguments = bound_names
+    let arguments = validation_parameters
         .iter()
-        .map(|(name, _, _)| {
+        .map(|parameter| {
             ProgramExpression::value(
                 values
-                    .get(name)
+                    .get(parameter.name())
                     .expect("resource parameter value should exist")
                     .clone(),
             )
         })
         .collect::<Vec<_>>();
-    let substitutions = bound_names
+    let substitutions = validation_parameters
         .iter()
-        .map(|(name, _, _)| {
+        .map(|parameter| {
             (
-                name.clone(),
-                SyntaxTerm::ProgramExpression(ProgramExpression::Variable((name.clone()).into())),
+                parameter.name().to_owned(),
+                SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                    parameter.binding_name().clone(),
+                )),
             )
         })
         .collect();
-    let validation_parameters = bound_names
-        .iter()
-        .map(|(name, interface_type, struct_name)| {
-            crate::languages::interface::ImportedParameter::new(
-                *interface_type,
-                name.clone(),
-                struct_name.clone(),
-            )
-        })
-        .collect::<Vec<_>>();
     // A contained resource's formation domains are part of the assumed body
     // while checking its fact declarations. Actual fold/use still owes them.
     // Set up one root before lowering the body and use it for declared facts.

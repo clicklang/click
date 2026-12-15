@@ -2606,21 +2606,8 @@ impl PureFactContext {
         term: MachineOperandView<'_>,
     ) -> impl Iterator<Item = (MachineOperandView<'a>, MachineOperandView<'a>, bool, bool)> + use<'a>
     {
-        use super::checked_scalar_facts::ScalarOperandKey as Key;
-        let direct = self.signed_order_bounds.get_operand(term);
-        let format = MachineIntegerType::Int32;
-        let key = Key::for_format(format, term);
-        let canonical = Key::canonical(format, term);
-        let alias = (canonical != key)
-            .then(|| {
-                self.signed_order_bounds
-                    .get_operand(canonical.operand_view())
-            })
-            .flatten();
-        direct
-            .into_iter()
-            .chain(alias)
-            .flat_map(|bounds| bounds.operand_keys())
+        self.signed_order_bounds
+            .bound_views(MachineIntegerType::Int32, term)
     }
 
     /// The `uint32` counterpart of [`Self::signed_order_bound_views`], read
@@ -2630,21 +2617,8 @@ impl PureFactContext {
         term: MachineOperandView<'_>,
     ) -> impl Iterator<Item = (MachineOperandView<'a>, MachineOperandView<'a>, bool, bool)> + use<'a>
     {
-        use super::checked_scalar_facts::ScalarOperandKey as Key;
-        let direct = self.uint32_order_bounds.get_operand(term);
-        let format = MachineIntegerType::UInt32;
-        let key = Key::for_format(format, term);
-        let canonical = Key::canonical(format, term);
-        let alias = (canonical != key)
-            .then(|| {
-                self.uint32_order_bounds
-                    .get_operand(canonical.operand_view())
-            })
-            .flatten();
-        direct
-            .into_iter()
-            .chain(alias)
-            .flat_map(|bounds| bounds.operand_keys())
+        self.uint32_order_bounds
+            .bound_views(MachineIntegerType::UInt32, term)
     }
 
     fn exact_direct_strict_upper_bound_step(

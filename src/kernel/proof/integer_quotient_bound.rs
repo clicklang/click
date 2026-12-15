@@ -1,7 +1,7 @@
 //! Bound a truncating quotient by an exact Integer multiple of a positive divisor.
 //! Reads two named premises only; it infers no native safety or operand ranges.
 use super::arithmetic_special::ArithmeticRuleError as Error;
-use super::integer_product_bounds::order;
+use super::integer_interval_bounds::order;
 use crate::kernel::{IntegerTerm, Proposition};
 use num_traits::{One, Zero};
 
