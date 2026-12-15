@@ -4,7 +4,7 @@ use crate::kernel::StoredConditionTerm;
 use crate::kernel::test_terms::{
     binary, binary_root, canonical_load, canonical_load_at, float32_value, float64_value,
     folded_add, int32_literal, int32_literal_value, int32_value, int32_var, int64_literal,
-    integer_observation, old_word, read_word, retained_int64, retained_uint32, retained_uint64,
+    integer_observation, read_word, retained_int64, retained_uint32, retained_uint64,
     root_condition, scale_int32_root, scaled_int32_root, scaled_int64_root, shared_machine, stored,
     uint32_literal, uint64_literal,
 };
@@ -6649,20 +6649,6 @@ fn check_common_machine_call_formats(formats: &[(MachineIntegerType, &str)]) {
             let text = diagnostics::describe_contract_expression(&surface);
             let restored = lower(&parse_expression(&text, result_type));
             assert_eq!(restored, root, "{spelling}: {expression} => {text}");
-            if format.format().bits() == 32 && expression.contains(" as ") {
-                let legacy = KernelTermExport::machine(&root).unwrap();
-                let surface = raise_old_word(
-                    None,
-                    &legacy,
-                    ParameterBinding::default(),
-                    &state,
-                    &BTreeMap::new(),
-                )
-                .unwrap_or_else(|| panic!("legacy cast: {expression}"));
-                let text = diagnostics::describe_contract_expression(&surface);
-                let restored = lower(&parse_expression(&text, result_type));
-                assert_eq!(restored, root, "legacy cast: {expression} => {text}");
-            }
         }
     }
 }
@@ -10303,16 +10289,13 @@ fn narrow_comparison_literals_preserve_format_polarity_and_builtin_truth() {
 
 #[test]
 fn retained_narrow_literal_comparisons_raise_without_filing_native_operands() {
-    use crate::kernel::{
-        KernelTerm, KernelTermImport, MachineIntegerType as T, StoredConditionTerm,
-    };
+    use crate::kernel::{KernelTerm, MachineIntegerType as T, StoredConditionTerm};
 
     let _session = crate::kernel::VerificationSession::enter();
     let state = ExecutionState::new();
     for format in [T::Int8, T::UInt8, T::Int16, T::UInt16] {
-        let mut import = KernelTermImport::for_exact_field_inputs();
         let operands = [format.format().mask(), 0]
-            .map(|bits| import.machine(format, &OldMachineTerm::literal_word(format, bits)));
+            .map(|bits| crate::kernel::test_terms::machine_literal(format, bits));
         let root = KernelTerm::boolean_comparison_raw(
             format,
             CompareRelation::LessEqual,
@@ -11673,24 +11656,14 @@ fn call_capture_names_the_selected_result_at_its_declared_type() {
         0,
     )]));
 
-    let raise = |points: &RecordedStates, sought: &OldMachineTerm, state: &ExecutionState| {
+    let raise = |points: &RecordedStates, sought: &KernelTerm, state: &ExecutionState| {
         let _scope = SynthesisRecordedPointsScope::enter(points);
-        raise_old_word(
-            None,
-            sought,
-            ParameterBinding::default(),
-            state,
-            &BTreeMap::new(),
-        )
+        raise_kernel_term(sought, ParameterBinding::default(), state, &BTreeMap::new())
     };
     let before = ProgramPointSelector::test_entry("before".into());
     points.insert(before.clone(), ExecutionState::new());
     points.record_call_result(0, Some(value.clone()));
-    assert_eq!(
-        // TODO(M5-delete): bridge for a callee that still takes the old word
-        raise(&points, &old_word(&term), &state),
-        Some(expected.clone())
-    );
+    assert_eq!(raise(&points, &term, &state), Some(expected.clone()));
     let saved = ProgramPointSelector::test_entry("saved".into());
     points.insert(saved.clone(), state.clone());
 
@@ -11704,16 +11677,8 @@ fn call_capture_names_the_selected_result_at_its_declared_type() {
         selector: saved,
         expression: Box::new(expected.clone()),
     };
-    assert_eq!(
-        // TODO(M5-delete): bridge for a callee that still takes the old word
-        raise(&points, &old_word(&newer), &current),
-        Some(expected.clone())
-    );
-    assert_eq!(
-        // TODO(M5-delete): bridge for a callee that still takes the old word
-        raise(&points, &old_word(&term), &current),
-        Some(historical.clone())
-    );
+    assert_eq!(raise(&points, &newer, &current), Some(expected.clone()));
+    assert_eq!(raise(&points, &term, &current), Some(historical.clone()));
 
     let lower = |expression| {
         crate::surface::lowering::elaborate_fixed_state_expression(
@@ -11745,8 +11710,7 @@ fn call_capture_names_the_selected_result_at_its_declared_type() {
     assert!(lower(&missing).unwrap_err().contains("at `before.entry`"));
 
     points.record_call_result(0, Some(ProgramValue::UInt32(retained_uint32(term.clone()))));
-    // TODO(M5-delete): bridge for a callee that still takes the old word
-    assert_ne!(raise(&points, &old_word(&term), &state), Some(expected));
+    assert_ne!(raise(&points, &term, &state), Some(expected));
 }
 
 #[test]
@@ -12016,31 +11980,19 @@ fn captured_word_diagnostics_name_the_declaration_at_its_own_carrier() {
 
 #[test]
 fn recorded_boolean_scalar_names_keep_the_written_carriers_without_export() {
-    use crate::kernel::{
-        AlgebraicBitvectorMatchArm, ExecutionValue, KernelMatch, KernelTerm, KernelType,
-        MachineOperandView,
-    };
+    use crate::kernel::{ExecutionValue, KernelMatch, KernelTerm, KernelType, MachineOperandView};
 
     let _session = crate::kernel::VerificationSession::enter();
     let variable = Variable(1_083_995);
     let logical = KernelTerm::variable(KernelType::Bool, variable);
     let raw = KernelTerm::variable(KernelType::Program(ProgramType::Bool), variable);
     let literal = KernelTerm::boolean_literal(true);
-    let guard = OldMachineTerm::BoolCast {
-        to: MachineIntegerType::UInt8,
-        value: StoredConditionTerm::variable(variable),
-    };
+    let guard = KernelTerm::boolean_cast(MachineIntegerType::UInt8, logical.clone());
     let raw_word = int32_var(variable);
-    let matched = OldMachineTerm::AlgebraicMatch {
-        scrutinee: Box::new(KernelMatch::test_scrutinee(Vec::new())),
-        arms: vec![AlgebraicBitvectorMatchArm {
-            variant: "Arm".into(),
-            bindings: Vec::new(),
-            // TODO(M5-delete): bridge for a callee that still takes the old word
-            body: old_word(&raw_word.clone()),
-            binding_names: Default::default(),
-        }],
-    };
+    let scrutinee = crate::kernel::KernelTermImport::default()
+        .algebraic(&KernelMatch::test_scrutinee(Vec::new()));
+    let matched =
+        KernelMatch::test_arm(scrutinee, vec![], Default::default(), raw_word.clone()).into_term();
     let (raw_match, _) = KernelMatch::test_boolean(ProgramValue::Bool(
         crate::kernel::RetainedBool::byte_variable(variable),
     ));
@@ -12052,11 +12004,10 @@ fn recorded_boolean_scalar_names_keep_the_written_carriers_without_export() {
     };
     let mut points = RecordedStates::new();
     for (index, (root, written)) in [
-        (&logical, &guard),
-        // TODO(M5-delete): bridge for a callee that still takes the old word
-        (&raw, &old_word(&raw_word)),
-        (&literal, one.old_form()),
-        (&raw_match, &matched),
+        (&logical, MachineOperandView::Shared(&guard)),
+        (&raw, MachineOperandView::Shared(&raw_word)),
+        (&literal, one.operand_view()),
+        (&raw_match, MachineOperandView::Shared(&matched)),
     ]
     .into_iter()
     .enumerate()
@@ -12064,14 +12015,14 @@ fn recorded_boolean_scalar_names_keep_the_written_carriers_without_export() {
         points
             .record_retained_call_result(index, Some(ExecutionValue::Shared(root.clone()).into()));
         assert_eq!(
-            points.call_result_naming_integer(MachineOperandView::Old(written)),
+            points.call_result_naming_integer(written),
             Some(CodeRegionRef::Region(index))
         );
         assert!(!root.has_cached_native_argument());
     }
     assert!(
         points
-            .call_result_naming_integer(MachineOperandView::Old(zero.old_form()))
+            .call_result_naming_integer(zero.operand_view())
             .is_none()
     );
 }
@@ -14240,26 +14191,16 @@ fn an_integer_address_root_raises_as_its_pointer_cast() {
         "p",
         ProgramValue::typed_pointer(address.clone(), ProgramType::Int32Pointer),
     );
-    let word =
-        OldMachineTerm::IntegerAddress(Box::new(address), crate::kernel::AddressObjectClass::NONE);
-    let root =
-        crate::kernel::KernelTermImport::default().machine(MachineIntegerType::UInt64, &word);
+    let root = crate::kernel::test_terms::numeric_address(
+        &address,
+        crate::kernel::AddressObjectClass::NONE,
+    );
     assert!(matches!(
         root.node(),
         crate::kernel::KernelTermNode::IntegerAddress { .. }
     ));
     let raised = raise_kernel_term(&root, ParameterBinding::default(), &state, &BTreeMap::new())
         .expect("the pointer is named");
-    let written = raise_old_word(
-        None,
-        root.machine_conversion_leaf()
-            .expect("written integer address"),
-        ParameterBinding::default(),
-        &state,
-        &BTreeMap::new(),
-    )
-    .expect("the written word is named");
-    assert_eq!(raised, written);
     assert!(
         matches!(
             &raised,
@@ -14273,10 +14214,9 @@ fn an_integer_address_root_raises_as_its_pointer_cast() {
 #[test]
 fn a_load_through_a_displaced_integer_address_keeps_its_byte_offset() {
     let _session = crate::kernel::VerificationSession::enter();
-    // TODO(M5-delete): bridge for a callee that still takes the old word
-    let address = Address::from_integer_address(crate::kernel::MachineOperandView::Old(&old_word(
+    let address = Address::from_integer_address(crate::kernel::MachineOperandView::Shared(
         &uint64_literal(32),
-    )))
+    ))
     .expect("an integer-derived address")
     .with_offset(AddressOffset::constant(8));
     let (load, ty) = synthesize_cell_place(
@@ -15294,61 +15234,39 @@ mod wide_written_holdings {
     }
 }
 
-/// The written-slot arm's last fallback raises the slot's old word through
-/// `raise_old_word`, which spells a word call as a call before any import,
-/// so raising ends instead of re-entering the same arm.
 #[test]
-fn a_written_slot_raises_its_old_word_without_reentering_itself() {
+fn a_written_call_slot_raises_with_its_bound_argument_without_reentering_itself() {
     let _session = crate::kernel::VerificationSession::enter();
     let _scope = SurfaceSynthesisScope::enter();
     let variable = Variable(1_017_301);
     let bound = BTreeMap::from([(variable, SurfaceBinder::from("x"))]);
-    let format = MachineIntegerType::Int64;
-    {
-        let word = OldMachineTerm::PureFunctionApplication {
-            name: "opaque_word".into(),
-            // TODO(M5-delete): bridge for a callee that still takes the old word
-            arguments: vec![old_word(&int32_var(variable))],
-        };
-        let slot = crate::kernel::KernelTerm::written_machine_operand_view(
-            format,
-            MachineOperandView::Old(&word),
-        );
-        assert!(
-            matches!(
-                slot.node(),
-                crate::kernel::KernelTermNode::WrittenMachine(_)
-            ),
-            "{word:?} is held in a written slot"
-        );
-        // The import is that same written slot; raising an old word call
-        // spells it as a call before importing, so the slot is not re-entered.
-        let imported = crate::kernel::KernelTermImport::default().machine(format, &word);
-        assert_eq!(imported, slot);
-        let raised = raise_kernel_term(
-            &slot,
-            ParameterBinding::default(),
-            &ExecutionState::new(),
-            &bound,
-        );
-        assert!(raised.is_some(), "{word:?} raises from its written slot");
-        assert_eq!(
-            raise_old_word(
-                Some(format),
-                &word,
-                ParameterBinding::default(),
-                &ExecutionState::new(),
-                &bound
-            ),
-            raised
-        );
-    }
+    let slot = crate::kernel::test_terms::written_word_call(
+        MachineIntegerType::Int64,
+        "opaque_word",
+        [int32_var(variable)],
+    );
+    assert!(matches!(
+        slot.node(),
+        crate::kernel::KernelTermNode::WrittenMachine(_)
+    ));
+    let exports = crate::kernel::KernelTermExport::machine_export_count();
+    let raised = raise_kernel_term(
+        &slot,
+        ParameterBinding::default(),
+        &ExecutionState::new(),
+        &bound,
+    )
+    .expect("a written call with a bound argument");
+    assert_eq!(
+        crate::kernel::KernelTermExport::machine_export_count(),
+        exports
+    );
+    assert_eq!(
+        crate::surface::diagnostics::describe_contract_expression(&raised),
+        "opaque_word(x)"
+    );
 }
 
-/// An unbound boolean variable is spelled only by a holding of its byte.
-/// Its byte cast imports to the kernel cast of the same variable, which
-/// raises back through the boolean branch; with no holding, both routes
-/// refuse instead of re-entering each other.
 #[test]
 fn an_unbound_boolean_variable_without_a_holding_is_refused_without_reentering() {
     let _session = crate::kernel::VerificationSession::enter();
@@ -15366,15 +15284,9 @@ fn an_unbound_boolean_variable_without_a_holding_is_refused_without_reentering()
         ),
         None
     );
-    let byte = OldMachineTerm::bool_cast_stored(MachineIntegerType::UInt8, condition.clone());
+    let byte = KernelTerm::boolean_cast(MachineIntegerType::UInt8, condition.kernel_operand());
     assert_eq!(
-        raise_old_word(
-            Some(MachineIntegerType::UInt8),
-            &byte,
-            ParameterBinding::default(),
-            &state,
-            &unbound
-        ),
+        raise_kernel_term(&byte, ParameterBinding::default(), &state, &unbound),
         None
     );
     let bound = BTreeMap::from([(variable, SurfaceBinder::from("flag"))]);

@@ -1869,7 +1869,7 @@ mod aggregate_binding_tests;
 #[cfg(test)]
 mod retained_capture_tests {
     use super::*;
-    use crate::kernel::{ExecutionValue, KernelTerm, KernelTermExport, OldMachineTerm, Variable};
+    use crate::kernel::{ExecutionValue, KernelTerm, KernelTermExport, Variable};
 
     fn capture(expression: &SyntaxTerm) -> Result<(KernelTerm, Vec<Proposition>), String> {
         let state = ExecutionState::new();
@@ -1920,8 +1920,7 @@ mod retained_capture_tests {
     fn a_narrow_scalar_refused_as_an_array_keeps_its_written_spelling() {
         let _session = crate::kernel::VerificationSession::enter();
         let format = crate::kernel::MachineIntegerType::UInt16;
-        let root = crate::kernel::KernelTermImport::for_exact_field_inputs()
-            .machine(format, &OldMachineTerm::literal_word(format, 7));
+        let root = crate::kernel::test_terms::machine_literal(format, 7);
         let mut values = ProgramValueBindings::new();
         values.insert_retained("count".into(), ExecutionValue::Shared(root.clone()));
         let state = ExecutionState::new();

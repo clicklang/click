@@ -173,6 +173,7 @@ mod tests {
     fn retained_program_values_preserve_native_call_forms_bits_and_metadata() {
         use crate::kernel::{
             AlgebraicTerm, AlgebraicTermNode, PureFunctionArgument, TypeParameterName,
+            test_terms as t,
         };
         let _session = crate::kernel::VerificationSession::enter();
         let values = [
@@ -182,11 +183,12 @@ mod tests {
             ),
             crate::kernel::float32(crate::kernel::FloatWord::uint32_bits(0x7fc00123)),
             crate::kernel::float64(crate::kernel::FloatWord::uint64_bits(0x8000000000000000)),
-            crate::kernel::int32(OldMachineTerm::ClickFunctionApplication {
-                name: "retained_argument".into(),
-                arguments: vec![PureFunctionArgument::Value(ProgramValue::uint64_literal(9))],
-                declared: crate::kernel::DeclaredResultType::int32(),
-            }),
+            t::int32_value(t::written_mixed_call(
+                MachineIntegerType::Int32,
+                "retained_argument",
+                vec![PureFunctionArgument::Value(ProgramValue::uint64_literal(9))],
+                crate::kernel::DeclaredResultType::int32(),
+            )),
             ProgramValue::typed_pointer(
                 Address::symbolic(Variable(996937)),
                 ProgramType::Int32Pointer,
@@ -209,21 +211,19 @@ mod tests {
     fn calls_over_either_word_argument_form_are_one_stored_value() {
         use crate::kernel::{PureFunctionArgument, SharedMachineIntegerTerm};
         let _session = crate::kernel::VerificationSession::enter();
-        let word = OldMachineTerm::var(Variable(996939));
+        use crate::kernel::test_terms as t;
+        let word = t::uint32_var(Variable(996939));
         let call = |argument| {
-            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                OldMachineTerm::ClickFunctionApplication {
-                    name: "retained_call_identity".into(),
-                    arguments: vec![argument],
-                    declared: crate::kernel::DeclaredResultType::int32(),
-                },
+            t::uint32_value(t::written_mixed_call(
+                MachineIntegerType::UInt32,
+                "retained_call_identity",
+                vec![argument],
+                crate::kernel::DeclaredResultType::int32(),
             ))
         };
-        let a = call(PureFunctionArgument::Value(ProgramValue::UInt32(
-            crate::kernel::RetainedUInt32::from_written_word(word.clone()),
-        )));
+        let a = call(PureFunctionArgument::Value(t::uint32_value(word.clone())));
         let b = call(PureFunctionArgument::SharedMachine(
-            SharedMachineIntegerTerm::intern(MachineIntegerType::UInt32, word),
+            SharedMachineIntegerTerm::from_shared(MachineIntegerType::UInt32, word).unwrap(),
         ));
         assert_eq!(a, b);
         let stored_a = RetainedProgramValue::from(a.clone());

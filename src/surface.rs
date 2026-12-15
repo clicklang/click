@@ -6521,7 +6521,7 @@ impl RecordedStates {
             }
             crate::instrumentation::record_deterministic_work(1);
             if let Some(state) = self.get_exact(selector)
-                && state.locals().holds_integer(name, term)
+                && state.locals().holds_integer(name, term.clone())
                 && accepts(name, state)
             {
                 return Some((selector, name, state));

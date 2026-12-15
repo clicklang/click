@@ -52,7 +52,7 @@ fn proof_binder_names_require_the_selected_declaration() {
 fn recorded_boolean_source_names_keep_raw_reads_without_exporting_matches() {
     use crate::kernel::{
         Address, ExecutionValue, KernelMatch, KernelTermExport, KernelTermImport, LoadKind,
-        MachineOperandView, PureFunctionArgument,
+        PureFunctionArgument,
     };
     let _session = crate::kernel::VerificationSession::enter();
     let cell = Address::symbolic(Variable(985_405));
@@ -60,10 +60,15 @@ fn recorded_boolean_source_names_keep_raw_reads_without_exporting_matches() {
         .begin_function_entry_memory()
         .program_point();
     let byte = crate::kernel::test_terms::bool_byte_read(&point, &cell);
-    let expected =
-        MachineOperandView::Old(&OldMachineTerm::read_named(point, cell, LoadKind::UInt8))
-            .written_cell()
-            .expect("a written read");
+    let expected = (
+        crate::kernel::KernelMemoryRead::at(
+            point
+                .point_for_read(&cell, LoadKind::UInt8)
+                .expect("the byte version"),
+            &cell,
+        ),
+        LoadKind::UInt8,
+    );
     let read = KernelTermImport::default().argument(&PureFunctionArgument::Value(byte.clone()));
     let (matched, _) = KernelMatch::test_boolean(byte);
     let exports = KernelTermExport::machine_export_count();
@@ -171,12 +176,9 @@ fn recorded_complete_word_names_keep_the_selected_operand_and_outer_type() {
     ));
     assert_eq!(diagnostic_result_variable(&declaration), Some(variable));
 
-    let converted = ExecutionValue::Native(complete(old_root(
+    let converted = ExecutionValue::Native(complete(KernelTerm::boolean_cast(
         MachineIntegerType::UInt64,
-        &OldMachineTerm::BoolCast {
-            to: MachineIntegerType::UInt64,
-            value: StoredConditionTerm::variable(variable),
-        },
+        StoredConditionTerm::variable(variable).kernel_operand(),
     )));
     assert_eq!(diagnostic_result_variable(&converted), Some(variable));
     assert!(DiagnosticSourceValue::of(&converted).is_none());
