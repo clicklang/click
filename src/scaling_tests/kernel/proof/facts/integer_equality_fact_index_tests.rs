@@ -325,6 +325,7 @@ fn proper_conjunct_index_walks_deep_conjunction_iteratively() {
     for _ in 0..10_000 {
         fact = Proposition::And(Box::new(leaf.clone()), Box::new(fact));
     }
+    assert_eq!(atomic_conjuncts(&fact).count(), 10_001);
     let (indexed, work) = crate::instrumentation::measure_deterministic_work(|| {
         index_proper_conjuncts(PersistentSet::default(), &fact)
     });

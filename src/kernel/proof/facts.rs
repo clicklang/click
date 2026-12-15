@@ -892,10 +892,8 @@ impl PureFactStore {
             by_predicate = index_predicate_fact(by_predicate, fact);
             if matches!(**fact, Proposition::And(_, _)) {
                 proper_conjuncts = index_proper_conjuncts(proper_conjuncts, fact);
-                let mut conjuncts = Vec::new();
-                collect_owned_atomic_conjuncts(fact, &mut conjuncts);
-                for conjunct in conjuncts {
-                    let conjunct = Arc::new(conjunct);
+                for conjunct in atomic_conjuncts(fact) {
+                    let conjunct = Arc::new(conjunct.clone());
                     quantified_proper_conjuncts =
                         index_quantified_fact(quantified_proper_conjuncts, &conjunct);
                     by_quantified_identity =
@@ -1253,10 +1251,8 @@ impl PureFactStore {
             );
         if matches!(*fact, Proposition::And(_, _)) {
             proper_conjuncts = index_proper_conjuncts(proper_conjuncts, &fact);
-            let mut conjuncts = Vec::new();
-            collect_owned_atomic_conjuncts(&fact, &mut conjuncts);
-            for conjunct in conjuncts {
-                let conjunct = Arc::new(conjunct);
+            for conjunct in atomic_conjuncts(&fact) {
+                let conjunct = Arc::new(conjunct.clone());
                 quantified_proper_conjuncts =
                     index_quantified_fact(quantified_proper_conjuncts, &conjunct);
                 by_quantified_identity =
@@ -1542,14 +1538,13 @@ impl PureFactStore {
     pub(crate) fn holds_contradiction_fact(&self, fact: &Proposition) -> bool {
         // An introduced guard is held conjunct by conjunct, so a
         // contradiction written over the whole guard finds it that way.
-        let mut conjuncts = Vec::new();
-        super::fact_reasoning::atomic_conjuncts(fact, &mut conjuncts);
         self.contains(fact)
             || self.contains_opposite_constant_polarity(fact)
             || super::fact_reasoning::order_claim_forms(fact)
                 .iter()
                 .any(|form| self.contains(form))
-            || (conjuncts.len() > 1 && conjuncts.iter().all(|conjunct| self.contains(conjunct)))
+            || (matches!(fact, Proposition::And(..))
+                && atomic_conjuncts(fact).all(|conjunct| self.contains(conjunct)))
     }
 
     pub(crate) fn contradicts(&self, fact: &Proposition) -> bool {
@@ -3774,10 +3769,8 @@ fn index_implication_consequents(
         // whole consequent, so a goal that is one conjunct finds the
         // implication in one probe.
         if matches!(consequent.as_ref(), Proposition::And(..)) {
-            let mut conjuncts = Vec::new();
             let whole = Arc::new(consequent.as_ref().clone());
-            collect_owned_atomic_conjuncts(consequent, &mut conjuncts);
-            for conjunct in &conjuncts {
+            for conjunct in atomic_conjuncts(consequent) {
                 let key = implication_consequent_key(conjunct);
                 let mut bucket = index.get(&key).cloned().unwrap_or_default();
                 bucket.push(ImplicationCandidate {
@@ -3924,16 +3917,6 @@ fn collect_fact_predicate_names(fact: &Proposition, names: &mut BTreeSet<String>
         | Proposition::ForAll { body, .. }
         | Proposition::Exists { body, .. } => collect_fact_predicate_names(body, names),
         _ => {}
-    }
-}
-
-fn collect_owned_atomic_conjuncts(fact: &Proposition, output: &mut Vec<Proposition>) {
-    match fact {
-        Proposition::And(left, right) => {
-            collect_owned_atomic_conjuncts(left, output);
-            collect_owned_atomic_conjuncts(right, output);
-        }
-        _ => output.push(fact.clone()),
     }
 }
 

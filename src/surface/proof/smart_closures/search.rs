@@ -13091,9 +13091,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     let mut current = &instantiated;
                     let mut guards_available = true;
                     while let Proposition::Implies(guard, consequent) = current {
-                        let mut conjuncts = Vec::new();
-                        atomic_conjuncts(guard, &mut conjuncts);
-                        for conjunct in conjuncts {
+                        for conjunct in atomic_conjuncts(guard) {
                             if matches!(
                                 normalize_proposition(conjunct),
                                 NormalizedProposition::True

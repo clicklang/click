@@ -265,15 +265,13 @@ pub(super) fn instantiation_guard_tactics(
     instance: &Proposition,
     premises: &[(Proposition, SyntaxProposition)],
 ) -> Option<Vec<ProofTactic>> {
-    let mut available = Vec::new();
-    for (premise, _) in premises {
-        atomic_conjuncts(premise, &mut available);
-    }
+    let available = premises
+        .iter()
+        .flat_map(|(premise, _)| atomic_conjuncts(premise))
+        .collect::<Vec<_>>();
     let guard_available = |guard: &Proposition| {
-        let mut conjuncts = Vec::new();
-        atomic_conjuncts(guard, &mut conjuncts);
-        conjuncts.iter().all(|guard| {
-            if available.iter().any(|fact| fact == guard) {
+        atomic_conjuncts(guard).all(|guard| {
+            if available.contains(&guard) {
                 return true;
             }
             let Proposition::ConditionIs(condition, expected) = guard else {
