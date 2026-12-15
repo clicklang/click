@@ -21,7 +21,6 @@ use crate::kernel::{
 #[cfg(test)]
 use crate::kernel::{CompareRelation, Pointer};
 use crate::kernel::{IntegerFoldNode, IntegerNode};
-use crate::kernel::{MachineCastSpelling, cast_term};
 use crate::kernel::{OffsetTree, OffsetView};
 use crate::kernel::{constant_i64, constant_u32, constant_u64};
 use num_bigint::BigInt;
@@ -962,43 +961,18 @@ enum AlphaBitvectorKey {
     UInt64Constant(u64),
     MachineIntegerConstant(crate::kernel::MachineIntegerConstant),
     Variable(AlphaVariableKey),
-    Binary(BitvectorBinaryOp, Box<Self>, Box<Self>),
-    BitwiseNot(Box<Self>),
-    Unary(MachineIntegerType, MachineUnaryOp, Box<Self>),
-    Float32Negate(Box<Self>),
-    Float64Negate(Box<Self>),
-    If {
-        condition: Box<AlphaConditionKey>,
-        then_term: Box<Self>,
-        else_term: Box<Self>,
-    },
     RangeFold {
         start: Box<AlphaMachineKey>,
         end: Box<AlphaMachineKey>,
         initial: Box<AlphaMachineKey>,
         body: Box<AlphaMachineKey>,
     },
-    PureFunctionApplication {
-        name: String,
-        arguments: Vec<Self>,
-    },
-    ClickFunctionApplication {
-        name: String,
-        arguments: Vec<AlphaPureFunctionArgumentKey>,
-    },
     Load(Box<AlphaAddressKey>, LoadKind),
     IndexedLoad(AlphaStateKey, Box<AlphaAddressKey>, LoadKind),
     RegisteredLoad(AlphaRegisteredLoadId),
     Address(Box<AlphaAddressKey>),
     IntegerToMachine(MachineIntegerType, AlphaIntegerKey),
-    MachineIntegerCast(MachineIntegerType, MachineIntegerType, Box<Self>),
     BoolCast(MachineIntegerType, Box<AlphaConditionKey>),
-    Int64From32(Box<Self>),
-    UInt64From32(Box<Self>),
-    UInt32From64(Box<Self>),
-    Int64FromUInt32(Box<Self>),
-    UInt64FromInt32(Box<Self>),
-    UInt64FromInt64(Box<Self>),
     /// A slice application's count, keyed by its application's call.
     PureApplicationCount {
         name: String,
@@ -1418,9 +1392,18 @@ struct AlphaMachineKey {
     root: usize,
 }
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
+enum AlphaCallArgument {
+    Scalar(ProgramType, usize),
+    Other(Box<AlphaPureFunctionArgumentKey>),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 enum AlphaMachineNode {
     Leaf(AlphaBitvectorKey),
+    MixedCall(String, Vec<AlphaCallArgument>),
     WordCall(String, Vec<usize>),
+    FloatNegate(ProgramType, usize),
+    FloatConversion(ProgramType, ProgramType, usize),
     If(Box<AlphaConditionKey>, [usize; 2]),
     Binary(
         MachineIntegerType,
@@ -1460,6 +1443,149 @@ fn alpha_machine_key<const ALLOW_LOADS: bool>(
 
     // Calls share the same node table as arithmetic. A repeated argument
     // contributes an edge to the existing child, even inside a nested call.
+    use crate::kernel::{ApplicationArgumentView as Argument, KernelType};
+
+    // Machine and floating calls share the same argument language. Keep the
+    // scalar edges in this index so two arguments can refer to one producer.
+    enum Input<'a> {
+        Argument(Argument<'a>),
+        Root(&'a KernelTerm),
+        Machine(&'a crate::kernel::SharedMachineIntegerTerm),
+    }
+
+    fn mixed<'a, const ALLOW_LOADS: bool>(
+        name: &str,
+        inputs: impl ExactSizeIterator<Item = Input<'a>>,
+        bindings: &mut AlphaBindings,
+        next_binder: &mut usize,
+        index: &mut Index,
+    ) -> Option<AlphaMachineNode> {
+        alpha_work_checkpoint(bindings, 1)?;
+        let mut arguments = Vec::with_capacity(inputs.len());
+        let outer = *next_binder;
+        for input in inputs {
+            let input = match input {
+                Input::Root(root) if let Some(slot) = root.written_scalar_slot() => {
+                    Input::Argument(Argument::Scalar(slot))
+                }
+                Input::Root(root) if let Some(argument) = root.written_argument() => {
+                    Input::Argument(Argument::Descriptor(argument))
+                }
+                other => other,
+            };
+            let scalar = match input {
+                Input::Machine(value)
+                | Input::Argument(Argument::Descriptor(PureFunctionArgument::SharedMachine(
+                    value,
+                ))) => Some((value.ty().program_type(), value.operand_view(), 1)),
+                Input::Argument(Argument::Scalar(producer)) => {
+                    retained_scalar(producer).map(|(ty, operand)| (ty, operand, 2))
+                }
+                Input::Argument(Argument::Descriptor(PureFunctionArgument::Value(value))) => {
+                    program_scalar(value).map(|(ty, operand)| (ty, operand, 2))
+                }
+                Input::Root(root)
+                    if let KernelType::Program(ty) = root.ty()
+                        && (MachineIntegerType::from_program_type(*ty).is_some()
+                            || crate::kernel::KernelFloatType::from_program_type(*ty)
+                                .is_some()) =>
+                {
+                    Some((*ty, V::Shared(root), 2))
+                }
+                _ => None,
+            };
+            arguments.push(if let Some((ty, operand, units)) = scalar {
+                alpha_work_checkpoint(bindings, units)?;
+                AlphaCallArgument::Scalar(
+                    ty,
+                    node::<ALLOW_LOADS>(operand, bindings, next_binder, index)?,
+                )
+            } else {
+                let key = match input {
+                    Input::Argument(argument) => {
+                        alpha_application_slot_key::<ALLOW_LOADS>(argument, bindings, next_binder)?
+                    }
+                    Input::Root(root) if root.ty() == &KernelType::Integer => {
+                        alpha_work_checkpoint(bindings, 1)?;
+                        AlphaPureFunctionArgumentKey::Integer(fold_keys::integer_operand_key(
+                            root,
+                            bindings,
+                            next_binder,
+                        )?)
+                    }
+                    Input::Root(root) => {
+                        alpha_pure_function_argument_key_with_bindings::<ALLOW_LOADS>(
+                            &crate::kernel::KernelTermExport::default()
+                                .argument(root)
+                                .ok()?,
+                            bindings,
+                            next_binder,
+                        )?
+                    }
+                    Input::Machine(_) => unreachable!("scalar argument"),
+                };
+                AlphaCallArgument::Other(Box::new(key))
+            });
+        }
+        *next_binder = outer;
+        Some(AlphaMachineNode::MixedCall(name.to_owned(), arguments))
+    }
+
+    fn slot_id<const ALLOW_LOADS: bool>(
+        slot: &Slot,
+        bindings: &mut AlphaBindings,
+        next_binder: &mut usize,
+        index: &mut Index,
+    ) -> Option<usize> {
+        let key = match slot {
+            Slot::Call(application) => {
+                let (name, slots) = application.parts();
+                call::<ALLOW_LOADS>(
+                    name,
+                    MachineCallWords::Written(slots),
+                    bindings,
+                    next_binder,
+                    index,
+                )?
+            }
+            Slot::MixedCall(application) => {
+                use crate::kernel::ApplicationSlot;
+                let (name, slots) = application.parts();
+                let inputs = slots.iter().map(|slot| {
+                    Input::Argument(match slot {
+                        ApplicationSlot::Input(argument) => Argument::Descriptor(argument),
+                        ApplicationSlot::Scalar { producer, .. } => Argument::Scalar(producer),
+                    })
+                });
+                mixed::<ALLOW_LOADS>(name, inputs, bindings, next_binder, index)?
+            }
+            Slot::Float(root) => {
+                return node::<ALLOW_LOADS>(V::Shared(root), bindings, next_binder, index);
+            }
+            Slot::Compound(word) => {
+                return node::<ALLOW_LOADS>(
+                    V::Shared(&word.argument_root()),
+                    bindings,
+                    next_binder,
+                    index,
+                );
+            }
+            Slot::Produced(_) | Slot::Leaf(..) => {
+                return node::<ALLOW_LOADS>(slot.argument().1, bindings, next_binder, index);
+            }
+            Slot::Read(..)
+            | Slot::Address(..)
+            | Slot::BoolCast(..)
+            | Slot::IntegerConversion(..) => {
+                let outer = *next_binder;
+                let leaf = alpha_written_word_slot_key::<ALLOW_LOADS>(slot, bindings, next_binder)?;
+                *next_binder = outer;
+                AlphaMachineNode::Leaf(leaf)
+            }
+        };
+        Some(index.insert(key))
+    }
+
     fn call<const ALLOW_LOADS: bool>(
         name: &str,
         words: MachineCallWords<'_>,
@@ -1470,35 +1596,127 @@ fn alpha_machine_key<const ALLOW_LOADS: bool>(
         alpha_work_checkpoint(bindings, 1)?;
         let mut arguments = Vec::with_capacity(words.len());
         for i in 0..words.len() {
-            let id = if let Some((name, inner)) = words.retained_untyped_call(i) {
-                let nested = call::<ALLOW_LOADS>(name, inner, bindings, next_binder, index)?;
-                index.insert(nested)
-            } else {
-                match words.retained_word_slot(i) {
-                    Some(Slot::Compound(word)) => node::<ALLOW_LOADS>(
-                        V::Shared(&word.argument_root()),
-                        bindings,
-                        next_binder,
-                        index,
-                    )?,
-                    Some(Slot::Produced(_) | Slot::Leaf(..)) | None => {
-                        node::<ALLOW_LOADS>(words.get(i)?, bindings, next_binder, index)?
-                    }
-                    Some(slot) => {
-                        let outer = *next_binder;
-                        let leaf = alpha_written_word_slot_key::<ALLOW_LOADS>(
-                            slot,
-                            bindings,
-                            next_binder,
-                        )?;
-                        *next_binder = outer;
-                        index.insert(AlphaMachineNode::Leaf(leaf))
-                    }
-                }
+            let id = match words.retained_word_slot(i) {
+                Some(slot) => slot_id::<ALLOW_LOADS>(slot, bindings, next_binder, index)?,
+                None => node::<ALLOW_LOADS>(words.get(i)?, bindings, next_binder, index)?,
             };
             arguments.push(id);
         }
+        if let [input] = arguments.as_slice()
+            && let Some((source, target)) =
+                crate::kernel::primitives::float_conversion::numeric_float_conversion_types(name)
+        {
+            return Some(AlphaMachineNode::FloatConversion(source, target, *input));
+        }
         Some(AlphaMachineNode::WordCall(name.to_owned(), arguments))
+    }
+
+    fn leaf<const ALLOW_LOADS: bool>(
+        view: V<'_>,
+        bindings: &mut AlphaBindings,
+        next_binder: &mut usize,
+    ) -> Option<AlphaBitvectorKey> {
+        if let V::Shared(root) = view
+            && let N::Match(matched) = root.node()
+        {
+            return match_keys::retained_machine::<ALLOW_LOADS>(matched, bindings, next_binder);
+        }
+        // A written input has an extra selection step. Shared counts,
+        // folds and handles already paid for their producer in node().
+        if matches!(view, V::Old(_)) {
+            alpha_work_checkpoint(bindings, 1)?;
+        }
+        if let Some((accumulator, item, arguments)) = view.fold() {
+            return fold_keys::machine_fold_key::<ALLOW_LOADS>(
+                arguments,
+                accumulator,
+                item,
+                bindings,
+                next_binder,
+            );
+        }
+        if let Some(application) = view.counted_application() {
+            return alpha_application_count_key::<ALLOW_LOADS>(application, bindings, next_binder);
+        }
+        if let Some(id) = view.thread_handle() {
+            return Some(AlphaBitvectorKey::ThreadHandle(id));
+        }
+        if matches!(view, V::Shared(_)) {
+            alpha_work_checkpoint(bindings, 1)?;
+        }
+        match view {
+            V::Old(OldMachineTerm::AlgebraicMatch { scrutinee, arms }) => {
+                return match_keys::machine::<ALLOW_LOADS>(scrutinee, arms, bindings, next_binder);
+            }
+            V::Old(_) => {
+                if let Some((point, address, kind)) = view.written_read_parts() {
+                    return alpha_machine_read_key::<ALLOW_LOADS>(
+                        point,
+                        address,
+                        kind,
+                        bindings,
+                        next_binder,
+                    );
+                }
+            }
+            V::Shared(root) => match root.node() {
+                N::FloatLiteral { carrier, bits } => {
+                    return alpha_machine_literal_key(
+                        &crate::kernel::KernelMachineLiteral::from_term_bits(*carrier, *bits),
+                    );
+                }
+                N::MemoryLoad { .. } => {
+                    let (point, address, kind) = root.written_read_descriptor()?;
+                    return alpha_machine_read_key::<ALLOW_LOADS>(
+                        point,
+                        &address,
+                        kind,
+                        bindings,
+                        next_binder,
+                    );
+                }
+                N::FloatRead(_) => {
+                    let (point, address, kind) = root.float_read_parts()?;
+                    return alpha_machine_read_key::<ALLOW_LOADS>(
+                        point,
+                        address,
+                        kind,
+                        bindings,
+                        next_binder,
+                    );
+                }
+                _ => {}
+            },
+        }
+        if let Some((destination, operand)) = view.integer_conversion() {
+            return Some(AlphaBitvectorKey::IntegerToMachine(
+                destination,
+                fold_keys::integer_operand_key(operand, bindings, next_binder)?,
+            ));
+        }
+        if let Some((destination, guard)) = view.boolean_conversion() {
+            return Some(AlphaBitvectorKey::BoolCast(
+                destination,
+                Box::new(alpha_condition_view_key::<ALLOW_LOADS>(
+                    guard.producer_view(),
+                    bindings,
+                    next_binder,
+                )?),
+            ));
+        }
+        let address = match view {
+            V::Shared(root) if let N::IntegerAddress { address, .. } = root.node() => {
+                Some(address.written().ok()?)
+            }
+            V::Old(_) => view.written_integer_address(),
+            _ => None,
+        };
+        if let Some(address) = address {
+            return Some(AlphaBitvectorKey::Address(Box::new(
+                alpha_pointer_key_with_bindings::<ALLOW_LOADS>(address, bindings, next_binder)?,
+            )));
+        }
+        alpha_machine_scalar_key::<ALLOW_LOADS>(view, bindings, next_binder)
     }
 
     fn node<const ALLOW_LOADS: bool>(
@@ -1507,39 +1725,117 @@ fn alpha_machine_key<const ALLOW_LOADS: bool>(
         next_binder: &mut usize,
         index: &mut Index,
     ) -> Option<usize> {
+        use crate::kernel::FloatOperandView;
+        let view = match view {
+            V::Shared(root) => V::Shared(root.retained_observation_producer()),
+            other => other,
+        };
         let shared_id = match view {
             V::Shared(term) => Some(term.id()),
             V::Old(_) => None,
         };
-        if let Some(id) = shared_id.and_then(|id| index.shared.get(&id)) {
-            return Some(*id);
+        if let V::Shared(root) = view {
+            if let Some(id) = index.shared.get(&root.id()) {
+                return Some(*id);
+            }
+            let slot = match root.node() {
+                N::MachineObservationInput { observation, .. } => observation.written_slot(),
+                other => other.written_word_slot(),
+            };
+            if let Some(slot) = slot {
+                if matches!(
+                    slot,
+                    Slot::Read(..)
+                        | Slot::Address(..)
+                        | Slot::BoolCast(..)
+                        | Slot::IntegerConversion(..)
+                        | Slot::MixedCall(_)
+                        | Slot::Call(_)
+                ) {
+                    alpha_work_checkpoint(bindings, 1)?;
+                }
+                let id = slot_id::<ALLOW_LOADS>(slot, bindings, next_binder, index)?;
+                index.shared.insert(root.id(), id);
+                return Some(id);
+            }
+            if matches!(
+                root.node(),
+                N::CallArgument(_) | N::ObservedArgument(_) | N::NativeDescriptor(_)
+            ) {
+                let operand = if let Some(producer) = root.written_scalar_slot() {
+                    retained_scalar(producer)?.1
+                } else {
+                    match root.written_argument()? {
+                        PureFunctionArgument::Value(value) => program_scalar(value)?.1,
+                        PureFunctionArgument::SharedMachine(machine) => machine.operand_view(),
+                        _ => return None,
+                    }
+                };
+                let id = node::<ALLOW_LOADS>(operand, bindings, next_binder, index)?;
+                index.shared.insert(root.id(), id);
+                return Some(id);
+            }
         }
         alpha_work_checkpoint(bindings, 1)?;
         let mut child = |view| node::<ALLOW_LOADS>(view, bindings, next_binder, index);
         let value = if let V::Shared(root) = view
-            && matches!(root.node(), N::WrittenMachine(_))
-            && let Some(read) = root.held_written_machine_read()
+            && let N::FloatConvert {
+                source,
+                destination,
+                operand,
+            } = root.node()
         {
-            alpha_work_checkpoint(bindings, 1)?;
-            let (point, address, kind) = read.written_read_parts();
-            let outer_next_binder = *next_binder;
-            let leaf =
-                alpha_machine_read_key::<ALLOW_LOADS>(point, address, kind, bindings, next_binder)?;
-            *next_binder = outer_next_binder;
-            AlphaMachineNode::Leaf(leaf)
+            AlphaMachineNode::FloatConversion(*source, *destination, child(V::Shared(operand))?)
+        } else if let Some(operation) = match view {
+            V::Shared(root)
+                if matches!(root.node(), N::FloatNegate { .. } | N::FloatBinary { .. }) =>
+            {
+                FloatOperandView::from_shared(root)
+            }
+            V::Old(_) => view.float_operation(),
+            _ => None,
+        } {
+            // This key admits unary floating negation only. A binary floating
+            // operation still refuses the alpha route.
+            let FloatOperandView::Shared(operand) = operation.negate()? else {
+                unreachable!("retained floating operand")
+            };
+            AlphaMachineNode::FloatNegate(
+                operation.format().program_type(),
+                child(V::Shared(operand))?,
+            )
+        } else if let Some((name, arguments)) = view.mixed_call() {
+            mixed::<ALLOW_LOADS>(
+                name,
+                arguments.map(Input::Argument),
+                bindings,
+                next_binder,
+                index,
+            )?
         } else if let V::Shared(root) = view
-            && matches!(root.node(), N::WrittenMachine(_))
-            && let Some(
-                slot @ (crate::kernel::WrittenWordSlot::MixedCall(_)
-                | crate::kernel::WrittenWordSlot::Address(..)
-                | crate::kernel::WrittenWordSlot::BoolCast(..)
-                | crate::kernel::WrittenWordSlot::IntegerConversion(..)),
-            ) = root.node().written_word_slot()
+            && let N::FloatCall(call) = root.node()
         {
-            let outer_next_binder = *next_binder;
-            let leaf = alpha_written_word_slot_key::<ALLOW_LOADS>(slot, bindings, next_binder)?;
-            *next_binder = outer_next_binder;
-            AlphaMachineNode::Leaf(leaf)
+            let inputs = call
+                .arguments
+                .iter()
+                .zip(&call.shared_machine_arguments)
+                .map(|(root, carrier)| match carrier {
+                    Some(machine) => Input::Machine(machine),
+                    None => Input::Root(root),
+                });
+            mixed::<ALLOW_LOADS>(&call.name, inputs, bindings, next_binder, index)?
+        } else if let V::Shared(root) = view
+            && let N::Call { name, arguments } = root.node()
+            && let KernelType::Program(ty) = root.ty()
+            && MachineIntegerType::from_program_type(*ty).is_some()
+        {
+            mixed::<ALLOW_LOADS>(
+                name,
+                arguments.iter().map(Input::Root),
+                bindings,
+                next_binder,
+                index,
+            )?
         } else if let Some((name, words)) = view.word_call() {
             call::<ALLOW_LOADS>(name, words, bindings, next_binder, index)?
         } else if let Some((condition, [left, right])) = view.conditional_view() {
@@ -1557,118 +1853,13 @@ fn alpha_machine_key<const ALLOW_LOADS: bool>(
             )
         } else if let Some((encoding, source, destination, operand)) = view.cast() {
             AlphaMachineNode::Cast(encoding as u8, source, destination, child(operand)?)
+        } else if let Some((format, operator, operand)) = view.unary() {
+            AlphaMachineNode::Unary(format, operator, child(operand)?)
         } else {
-            let unary = view.unary();
-            if let Some((format, operator, operand)) = unary {
-                AlphaMachineNode::Unary(format, operator, child(operand)?)
-            } else {
-                // Binders introduced inside an opaque machine leaf are local
-                // to that leaf. Reuse their ordinals across sibling leaves so
-                // a repeated DAG child and repeated native syntax have the
-                // same key; neither may advance the enclosing binder scope.
-                let outer_next_binder = *next_binder;
-                let leaf = match view {
-                    V::Old(term) => alpha_bitvector_key_with_bindings::<ALLOW_LOADS>(
-                        term,
-                        bindings,
-                        next_binder,
-                    )?,
-                    V::Shared(root) if matches!(root.node(), N::Match(_)) => {
-                        let N::Match(matched) = root.node() else {
-                            unreachable!()
-                        };
-                        match_keys::retained_machine::<ALLOW_LOADS>(matched, bindings, next_binder)?
-                    }
-                    V::Shared(root) if let N::ApplicationCount(count) = root.node() => {
-                        alpha_application_count_key::<ALLOW_LOADS>(
-                            &count.application,
-                            bindings,
-                            next_binder,
-                        )?
-                    }
-                    V::Shared(root) if matches!(root.node(), N::Fold(_)) => {
-                        let N::Fold(fold) = root.node() else {
-                            unreachable!()
-                        };
-                        fold_keys::machine_fold_key::<ALLOW_LOADS>(
-                            fold.arguments.each_ref().map(V::Shared),
-                            fold.accumulator,
-                            fold.item,
-                            bindings,
-                            next_binder,
-                        )?
-                    }
-                    V::Shared(root) if matches!(root.node(), N::FloatConvert { .. }) => {
-                        alpha_bitvector_key_with_bindings::<ALLOW_LOADS>(
-                            &crate::kernel::KernelTermExport::machine(root).ok()?,
-                            bindings,
-                            next_binder,
-                        )?
-                    }
-                    V::Shared(root) if matches!(root.node(), N::MemoryLoad { .. }) => {
-                        alpha_work_checkpoint(bindings, 1)?;
-                        let (point, address, kind) = root.written_read_descriptor()?;
-                        alpha_machine_read_key::<ALLOW_LOADS>(
-                            point,
-                            &address,
-                            kind,
-                            bindings,
-                            next_binder,
-                        )?
-                    }
-                    V::Shared(root)
-                        if let N::IntegerAddress { address, .. } = root.node()
-                            && let Some(written) = address.borrow_written_address() =>
-                    {
-                        alpha_work_checkpoint(bindings, 1)?;
-                        AlphaBitvectorKey::Address(Box::new(alpha_pointer_key_with_bindings::<
-                            ALLOW_LOADS,
-                        >(
-                            written, bindings, next_binder
-                        )?))
-                    }
-                    V::Shared(root)
-                        if let N::IntegerToMachine {
-                            destination,
-                            operand,
-                        } = root.node() =>
-                    {
-                        alpha_work_checkpoint(bindings, 1)?;
-                        AlphaBitvectorKey::IntegerToMachine(
-                            *destination,
-                            fold_keys::integer_operand_key(operand, bindings, next_binder)?,
-                        )
-                    }
-                    V::Shared(root) if matches!(root.node(), N::BoolCast { .. }) => {
-                        alpha_work_checkpoint(bindings, 1)?;
-                        let (destination, guard) = view.boolean_conversion()?;
-                        AlphaBitvectorKey::BoolCast(
-                            destination,
-                            Box::new(alpha_condition_view_key::<ALLOW_LOADS>(
-                                guard.producer_view(),
-                                bindings,
-                                next_binder,
-                            )?),
-                        )
-                    }
-                    V::Shared(root) if let N::ThreadHandle(id) = root.node() => {
-                        AlphaBitvectorKey::ThreadHandle(*id)
-                    }
-                    V::Shared(root) if root.machine_conversion_leaf().is_some() => {
-                        alpha_bitvector_key_with_bindings::<ALLOW_LOADS>(
-                            root.machine_conversion_leaf().expect("conversion leaf"),
-                            bindings,
-                            next_binder,
-                        )?
-                    }
-                    V::Shared(_) => {
-                        alpha_work_checkpoint(bindings, 1)?;
-                        alpha_machine_scalar_key::<ALLOW_LOADS>(view, bindings, next_binder)?
-                    }
-                };
-                *next_binder = outer_next_binder;
-                AlphaMachineNode::Leaf(leaf)
-            }
+            let outer = *next_binder;
+            let key = leaf::<ALLOW_LOADS>(view, bindings, next_binder)?;
+            *next_binder = outer;
+            AlphaMachineNode::Leaf(key)
         };
         let id = index.insert(value);
         if let Some(shared_id) = shared_id {
@@ -2568,11 +2759,24 @@ fn alpha_pointer_key_with_bindings<const ALLOW_LOADS: bool>(
     })
 }
 
-fn alpha_retained_program_value_key<const ALLOW_LOADS: bool>(
+fn program_scalar(
+    value: &ProgramValue,
+) -> Option<(ProgramType, crate::kernel::MachineOperandView<'_>)> {
+    use crate::kernel::MachineOperandView::Shared;
+    Some(match value.numeric_value() {
+        ProgramValue::Bool(term) => (ProgramType::Bool, term.operand_view()),
+        ProgramValue::Float32(term) => (ProgramType::Float32, Shared(term.root())),
+        ProgramValue::Float64(term) => (ProgramType::Float64, Shared(term.root())),
+        integer => {
+            let (format, operand) = integer.written_integer_operand()?;
+            (format.program_type(), operand)
+        }
+    })
+}
+
+fn retained_scalar(
     mut producer: &crate::kernel::RetainedProgramValue,
-    bindings: &mut AlphaBindings,
-    next_binder: &mut usize,
-) -> Option<AlphaProgramValueKey> {
+) -> Option<(ProgramType, crate::kernel::MachineOperandView<'_>)> {
     // Like a native program value, a pointer-sized integer contributes its
     // numeric projection. Follow the producer without writing the pointer
     // or reconstructing a call argument around the selected operand.
@@ -2585,10 +2789,30 @@ fn alpha_retained_program_value_key<const ALLOW_LOADS: bool>(
             break;
         }
     }
+    if let Some(value) = producer.stored_native_value() {
+        return program_scalar(value);
+    }
     if let Some((format, operand)) = producer.value().written_machine() {
+        return Some((format.program_type(), operand));
+    }
+    let crate::kernel::FloatOperandView::Shared(root) = producer.value().float()? else {
+        unreachable!("retained floating producer")
+    };
+    Some((
+        producer.program_type(),
+        crate::kernel::MachineOperandView::Shared(root),
+    ))
+}
+
+fn alpha_retained_program_value_key<const ALLOW_LOADS: bool>(
+    producer: &crate::kernel::RetainedProgramValue,
+    bindings: &mut AlphaBindings,
+    next_binder: &mut usize,
+) -> Option<AlphaProgramValueKey> {
+    if let Some((ty, operand)) = retained_scalar(producer) {
         alpha_work_checkpoint(bindings, 1)?;
         return Some(AlphaProgramValueKey::Scalar(
-            format.program_type(),
+            ty,
             alpha_machine_key::<ALLOW_LOADS>(operand, bindings, next_binder)?,
         ));
     }
@@ -2663,41 +2887,7 @@ fn alpha_program_value_key_with_bindings<const ALLOW_LOADS: bool>(
             ),
         },
         other => {
-            let other = other.numeric_value();
-            if let Some((format, operand)) = other.written_integer_operand() {
-                return Some(AlphaProgramValueKey::Scalar(
-                    format.program_type(),
-                    alpha_machine_key::<ALLOW_LOADS>(operand, bindings, next_binder)?,
-                ));
-            }
-            let (ty, term) = match other {
-                ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
-
-                ProgramValue::Bool(term) => (ProgramType::Bool, term.operand_view()),
-                ProgramValue::Int32(_)
-                | ProgramValue::UInt32(_)
-                | ProgramValue::Int8(_)
-                | ProgramValue::UInt8(_)
-                | ProgramValue::Int16(_)
-                | ProgramValue::UInt16(_)
-                | ProgramValue::Int64(_)
-                | ProgramValue::UInt64(_)
-                | ProgramValue::Int128(_)
-                | ProgramValue::UInt128(_) => {
-                    unreachable!("written integer operand")
-                }
-                ProgramValue::Float32(term) => (
-                    ProgramType::Float32,
-                    crate::kernel::MachineOperandView::Old(term.old_form()),
-                ),
-                ProgramValue::Float64(term) => (
-                    ProgramType::Float64,
-                    crate::kernel::MachineOperandView::Old(term.old_form()),
-                ),
-                ProgramValue::Void | ProgramValue::Pointer(_) | ProgramValue::Parameter(_) => {
-                    unreachable!()
-                }
-            };
+            let (ty, term) = program_scalar(other)?;
             AlphaProgramValueKey::Scalar(
                 ty,
                 alpha_machine_key::<ALLOW_LOADS>(term, bindings, next_binder)?,
@@ -2884,32 +3074,6 @@ fn alpha_application_arguments<const ALLOW_LOADS: bool>(
         .collect()
 }
 
-fn alpha_written_mixed_call_key<const ALLOW_LOADS: bool>(
-    name: &str,
-    slots: &[crate::kernel::ApplicationSlot],
-    bindings: &mut AlphaBindings,
-    next_binder: &mut usize,
-) -> Option<AlphaBitvectorKey> {
-    use crate::kernel::{ApplicationArgumentView, ApplicationSlot};
-    alpha_work_checkpoint(bindings, 1)?;
-    let arguments = slots
-        .iter()
-        .map(|slot| {
-            let view = match slot {
-                ApplicationSlot::Input(argument) => ApplicationArgumentView::Descriptor(argument),
-                ApplicationSlot::Scalar { producer, .. } => {
-                    ApplicationArgumentView::Scalar(producer)
-                }
-            };
-            alpha_application_slot_key::<ALLOW_LOADS>(view, bindings, next_binder)
-        })
-        .collect::<Option<_>>()?;
-    Some(AlphaBitvectorKey::ClickFunctionApplication {
-        name: name.to_owned(),
-        arguments,
-    })
-}
-
 fn alpha_written_word_slot_key<const ALLOW_LOADS: bool>(
     slot: &crate::kernel::WrittenWordSlot,
     bindings: &mut AlphaBindings,
@@ -2917,10 +3081,6 @@ fn alpha_written_word_slot_key<const ALLOW_LOADS: bool>(
 ) -> Option<AlphaBitvectorKey> {
     use crate::kernel::WrittenWordSlot;
     match slot {
-        WrittenWordSlot::MixedCall(call) => {
-            let (name, slots) = call.parts();
-            alpha_written_mixed_call_key::<ALLOW_LOADS>(name, slots, bindings, next_binder)
-        }
         WrittenWordSlot::Read(read, _) => {
             alpha_work_checkpoint(bindings, 1)?;
             let (point, address, kind) = read.written_read_parts();
@@ -2950,10 +3110,9 @@ fn alpha_written_word_slot_key<const ALLOW_LOADS: bool>(
                 alpha_shared_integer_key_with_bindings(value, bindings, next_binder)?,
             ))
         }
-        WrittenWordSlot::Float(_) => {
-            alpha_bitvector_key_with_bindings::<ALLOW_LOADS>(slot.written(), bindings, next_binder)
-        }
-        WrittenWordSlot::Call(_)
+        WrittenWordSlot::MixedCall(_)
+        | WrittenWordSlot::Float(_)
+        | WrittenWordSlot::Call(_)
         | WrittenWordSlot::Produced(_)
         | WrittenWordSlot::Compound(_)
         | WrittenWordSlot::Leaf(..) => {
@@ -3052,7 +3211,12 @@ fn alpha_machine_scalar_key<const ALLOW_LOADS: bool>(
             }
         });
     }
-    let literal = view.direct_literal()?;
+    alpha_machine_literal_key(view.direct_literal()?)
+}
+
+fn alpha_machine_literal_key(
+    literal: &crate::kernel::KernelMachineLiteral,
+) -> Option<AlphaBitvectorKey> {
     let (format, bits) = literal.written_bits();
     Some(match format {
         // A uint32 constant is its word's Constant (rule K1).
@@ -3062,229 +3226,6 @@ fn alpha_machine_scalar_key<const ALLOW_LOADS: bool>(
         MachineIntegerType::Int64 => AlphaBitvectorKey::Int64Constant(constant_i64(bits)),
         MachineIntegerType::UInt64 => AlphaBitvectorKey::UInt64Constant(constant_u64(bits)),
         _ => AlphaBitvectorKey::MachineIntegerConstant(literal.constant_at(format)?),
-    })
-}
-
-fn alpha_bitvector_key_with_bindings<const ALLOW_LOADS: bool>(
-    term: &OldMachineTerm,
-    bindings: &mut AlphaBindings,
-    next_binder: &mut usize,
-) -> Option<AlphaBitvectorKey> {
-    alpha_work_checkpoint(bindings, 1)?;
-    Some(match term {
-        OldMachineTerm::SharedLeaf(leaf) => AlphaBitvectorKey::ThreadHandle(
-            crate::kernel::MachineOperandView::Shared(leaf.root()).thread_handle()?,
-        ),
-        OldMachineTerm::BoolCast { to, value } => AlphaBitvectorKey::BoolCast(
-            *to,
-            Box::new(alpha_condition_view_key::<ALLOW_LOADS>(
-                value.producer_view(),
-                bindings,
-                next_binder,
-            )?),
-        ),
-        OldMachineTerm::Cast {
-            spelling: MachineCastSpelling::Generic,
-            value,
-            from: source,
-            to: destination,
-        } => AlphaBitvectorKey::MachineIntegerCast(
-            *source,
-            *destination,
-            Box::new(alpha_bitvector_key_with_bindings::<ALLOW_LOADS>(
-                value,
-                bindings,
-                next_binder,
-            )?),
-        ),
-
-        OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::RetainedVariable(_) => {
-            alpha_machine_scalar_key::<ALLOW_LOADS>(
-                crate::kernel::MachineOperandView::Old(term),
-                bindings,
-                next_binder,
-            )?
-        }
-        crate::kernel::OldMachineTerm::RetainedUnary(unary)
-            if unary.parts().0 == crate::kernel::MachineIntegerType::Int32 =>
-        {
-            let body = unary.written_child();
-            AlphaBitvectorKey::BitwiseNot(Box::new(
-                alpha_bitvector_key_with_bindings::<ALLOW_LOADS>(body, bindings, next_binder)?,
-            ))
-        }
-        OldMachineTerm::RetainedUnary(unary) => {
-            let (format, op, _) = unary.parts();
-            AlphaBitvectorKey::Unary(
-                format,
-                op,
-                Box::new(alpha_bitvector_key_with_bindings::<ALLOW_LOADS>(
-                    unary.written_child(),
-                    bindings,
-                    next_binder,
-                )?),
-            )
-        }
-        OldMachineTerm::FloatArithmetic(operation) => {
-            let (_, value) = operation.unary_spelling()?;
-            let key = Box::new(alpha_bitvector_key_with_bindings::<ALLOW_LOADS>(
-                value,
-                bindings,
-                next_binder,
-            )?);
-            match operation.format() {
-                crate::kernel::KernelFloatType::Float32 => AlphaBitvectorKey::Float32Negate(key),
-                crate::kernel::KernelFloatType::Float64 => AlphaBitvectorKey::Float64Negate(key),
-            }
-        }
-
-        OldMachineTerm::If {
-            condition,
-            then_term,
-            else_term,
-        } => AlphaBitvectorKey::If {
-            condition: Box::new(alpha_condition_view_key::<ALLOW_LOADS>(
-                condition.producer_view(),
-                bindings,
-                next_binder,
-            )?),
-            then_term: Box::new(alpha_bitvector_key_with_bindings::<ALLOW_LOADS>(
-                then_term,
-                bindings,
-                next_binder,
-            )?),
-            else_term: Box::new(alpha_bitvector_key_with_bindings::<ALLOW_LOADS>(
-                else_term,
-                bindings,
-                next_binder,
-            )?),
-        },
-        OldMachineTerm::RangeFold {
-            start,
-            end,
-            initial,
-            accumulator,
-            item,
-            body,
-        } => fold_keys::machine_fold_key::<ALLOW_LOADS>(
-            [
-                start.as_ref(),
-                end.as_ref(),
-                initial.as_ref(),
-                body.as_ref(),
-            ]
-            .map(crate::kernel::MachineOperandView::Old),
-            *accumulator,
-            *item,
-            bindings,
-            next_binder,
-        )?,
-        OldMachineTerm::PureFunctionApplication { name, arguments } => {
-            AlphaBitvectorKey::PureFunctionApplication {
-                name: name.clone(),
-                arguments: arguments
-                    .iter()
-                    .map(|argument| {
-                        alpha_bitvector_key_with_bindings::<ALLOW_LOADS>(
-                            argument,
-                            bindings,
-                            next_binder,
-                        )
-                    })
-                    .collect::<Option<Vec<_>>>()?,
-            }
-        }
-        OldMachineTerm::ClickFunctionApplication {
-            name, arguments, ..
-        } => AlphaBitvectorKey::ClickFunctionApplication {
-            name: name.clone(),
-            arguments: arguments
-                .iter()
-                .map(|argument| {
-                    alpha_pure_function_argument_key_with_bindings::<ALLOW_LOADS>(
-                        argument,
-                        bindings,
-                        next_binder,
-                    )
-                })
-                .collect::<Option<Vec<_>>>()?,
-        },
-        OldMachineTerm::PureApplicationCount(application) => {
-            alpha_application_count_key::<ALLOW_LOADS>(application, bindings, next_binder)?
-        }
-        OldMachineTerm::AlgebraicMatch { scrutinee, arms } => {
-            match_keys::machine::<ALLOW_LOADS>(scrutinee, arms, bindings, next_binder)?
-        }
-        OldMachineTerm::MemoryLoad(point, pointer, kind) => alpha_machine_read_key::<ALLOW_LOADS>(
-            point.point(),
-            pointer.address(),
-            *kind,
-            bindings,
-            next_binder,
-        )?,
-        OldMachineTerm::IntegerAddress(pointer, _) => AlphaBitvectorKey::Address(Box::new(
-            alpha_pointer_key_with_bindings::<ALLOW_LOADS>(pointer, bindings, next_binder)?,
-        )),
-        OldMachineTerm::IntegerToMachine { value, destination } => {
-            AlphaBitvectorKey::IntegerToMachine(
-                *destination,
-                alpha_shared_integer_key_with_bindings(value, bindings, next_binder)?,
-            )
-        }
-        cast_term!(Int64From32, value) => {
-            AlphaBitvectorKey::Int64From32(Box::new(alpha_bitvector_key_with_bindings::<
-                ALLOW_LOADS,
-            >(value, bindings, next_binder)?))
-        }
-        cast_term!(UInt64From32, value) => {
-            AlphaBitvectorKey::UInt64From32(Box::new(alpha_bitvector_key_with_bindings::<
-                ALLOW_LOADS,
-            >(value, bindings, next_binder)?))
-        }
-        cast_term!(UInt32From64, value) => {
-            AlphaBitvectorKey::UInt32From64(Box::new(alpha_bitvector_key_with_bindings::<
-                ALLOW_LOADS,
-            >(value, bindings, next_binder)?))
-        }
-        cast_term!(Int64FromUInt32, value) => {
-            AlphaBitvectorKey::Int64FromUInt32(Box::new(alpha_bitvector_key_with_bindings::<
-                ALLOW_LOADS,
-            >(
-                value, bindings, next_binder
-            )?))
-        }
-        cast_term!(UInt64FromInt32, value) => {
-            AlphaBitvectorKey::UInt64FromInt32(Box::new(alpha_bitvector_key_with_bindings::<
-                ALLOW_LOADS,
-            >(
-                value, bindings, next_binder
-            )?))
-        }
-        cast_term!(UInt64FromInt64, value) => {
-            AlphaBitvectorKey::UInt64FromInt64(Box::new(alpha_bitvector_key_with_bindings::<
-                ALLOW_LOADS,
-            >(
-                value, bindings, next_binder
-            )?))
-        }
-        term => {
-            let (operator, left, right) = term
-                .as_binary()
-                .expect("every other variant has its own arm");
-            AlphaBitvectorKey::Binary(
-                operator,
-                Box::new(alpha_bitvector_key_with_bindings::<ALLOW_LOADS>(
-                    left,
-                    bindings,
-                    next_binder,
-                )?),
-                Box::new(alpha_bitvector_key_with_bindings::<ALLOW_LOADS>(
-                    right,
-                    bindings,
-                    next_binder,
-                )?),
-            )
-        }
     })
 }
 
@@ -4625,8 +4566,7 @@ mod integer_alpha_scaling_tests {
     use crate::kernel::{SharedIntegerRangeEndpoint, SharedIntegerTerm};
     use std::collections::hash_map::DefaultHasher;
 
-    /// The alpha key of a machine root with `bound` as the scope's first
-    /// binders, as `alpha_bitvector_key` keyed a written word.
+    /// The alpha key of a machine root with `bound` as the first binders in scope.
     fn root_key(root: &KernelTerm, bound: &[Variable]) -> Option<AlphaMachineKey> {
         let mut bindings = fold_keys::bindings();
         for (index, variable) in bound.iter().enumerate() {
@@ -4981,6 +4921,51 @@ mod memory_state_alpha_tests {
     };
 
     #[test]
+    fn alpha_float_conversions_keep_the_source_bits_and_refuse_binary_operations() {
+        use crate::kernel::{
+            FloatBinaryOperator, KernelFloatType, KernelTermExport, MachineOperandView,
+        };
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = KernelFloatType::Float32;
+        let negative_zero = format
+            .literal_at(MachineIntegerType::UInt32, 1 << 31)
+            .unwrap();
+        let negated = KernelTerm::float_negate(format, negative_zero.clone()).unwrap();
+        let conversion = KernelTerm::numeric_float_convert(
+            ProgramType::Int32,
+            ProgramType::Float32,
+            negated.clone(),
+        )
+        .unwrap();
+        let binary =
+            KernelTerm::float_binary(format, FloatBinaryOperator::Add, [negative_zero, negated])
+                .unwrap();
+        let exports = KernelTermExport::float_export_count();
+        let machine_exports = KernelTermExport::machine_export_count();
+        let key = |root: &KernelTerm| {
+            alpha_machine_key::<false>(
+                MachineOperandView::Shared(root),
+                &mut fold_keys::bindings(),
+                &mut 0,
+            )
+        };
+        assert_eq!(
+            key(&conversion),
+            Some(AlphaMachineKey {
+                nodes: vec![
+                    AlphaMachineNode::Leaf(AlphaBitvectorKey::Constant(1 << 31)),
+                    AlphaMachineNode::FloatNegate(ProgramType::Float32, 0),
+                    AlphaMachineNode::FloatConversion(ProgramType::Float32, ProgramType::Int32, 1),
+                ],
+                root: 2,
+            })
+        );
+        assert_eq!(key(&binary), None);
+        assert_eq!(KernelTermExport::float_export_count(), exports);
+        assert_eq!(KernelTermExport::machine_export_count(), machine_exports);
+    }
+
+    #[test]
     fn equality_overflow_and_loadable_counts_keep_the_selected_word_graph() {
         use crate::kernel::{
             KernelTermExport, MachineOperandView as V, OverflowOperation, StoredMachineTerm,
@@ -5161,17 +5146,21 @@ mod memory_state_alpha_tests {
             })
             .collect::<Vec<_>>();
         let mut written = fold_keys::bindings();
+        let key =
+            alpha_machine_key::<false>(MachineOperandView::Shared(&retained), &mut written, &mut 0)
+                .unwrap();
+        let AlphaMachineNode::MixedCall(callee, edges) = &key.nodes[key.root] else {
+            panic!("mixed call key")
+        };
+        assert_eq!(callee, name);
         assert_eq!(
-            alpha_machine_key::<false>(MachineOperandView::Shared(&retained), &mut written, &mut 0),
-            Some(AlphaMachineKey {
-                nodes: vec![AlphaMachineNode::Leaf(
-                    AlphaBitvectorKey::ClickFunctionApplication {
-                        name: name.into(),
-                        arguments: arguments_key.clone(),
-                    }
-                )],
-                root: 0,
-            }),
+            edges,
+            &[
+                AlphaCallArgument::Scalar(ProgramType::UInt64, 0),
+                AlphaCallArgument::Other(Box::new(arguments_key[1].clone())),
+                AlphaCallArgument::Scalar(ProgramType::Int64, 1),
+                AlphaCallArgument::Scalar(ProgramType::Bool, 2),
+            ]
         );
         // The operand node and the mixed call each debit one additional unit.
         assert_eq!(written.work_units, expected_work.work_units + 2);
@@ -5207,6 +5196,45 @@ mod memory_state_alpha_tests {
         assert!(!application.has_written_scalar_argument_output(0));
         assert!(!application.has_written_scalar_argument_output(2));
         assert!(!application.has_native_call_output());
+    }
+
+    #[test]
+    fn compound_alpha_keys_preserve_cast_spelling_and_both_written_arms() {
+        use crate::kernel::{MachineCastSpelling, MachineOperandView};
+        use MachineIntegerType::{Int32, UInt64};
+        let _session = crate::kernel::VerificationSession::enter();
+        let binder = Variable(1_029_532);
+        let mut scope = fold_keys::bindings();
+        scope.bitvector.insert(binder, 2);
+        let mut key = |root: &KernelTerm| {
+            let key =
+                alpha_machine_key::<false>(MachineOperandView::Shared(root), &mut scope, &mut 3)
+                    .unwrap();
+            assert!(!root.written_compound_has_native_output());
+            key
+        };
+        let cast = KernelTerm::fixture_written_cast(Int32, UInt64, int32_var(binder));
+        let bound = AlphaMachineNode::Leaf(AlphaBitvectorKey::Variable(AlphaVariableKey::Bound(2)));
+        assert_eq!(
+            key(&cast).nodes,
+            vec![
+                bound.clone(),
+                AlphaMachineNode::Cast(MachineCastSpelling::Generic as u8, Int32, UInt64, 0),
+            ]
+        );
+        let choice = KernelTerm::fixture_written_choice(
+            Int32,
+            StoredConditionTerm::constant(false),
+            [int32_var(binder), int32_literal(17)],
+        );
+        assert_eq!(
+            key(&choice).nodes,
+            vec![
+                bound,
+                AlphaMachineNode::Leaf(AlphaBitvectorKey::Constant(17)),
+                AlphaMachineNode::If(Box::new(AlphaConditionKey::Constant(false)), [0, 1]),
+            ]
+        );
     }
 
     #[test]
@@ -5254,18 +5282,10 @@ mod memory_state_alpha_tests {
                 Box::new(pointer.clone()),
                 LoadKind::Bits64,
             );
-            let word = crate::kernel::test_terms::read_root(
+            let word = KernelTerm::from_written_word_slot(
                 MachineIntegerType::Int64,
-                point.clone(),
-                Box::new(pointer.clone()),
-                LoadKind::Bits64,
+                crate::kernel::WrittenWordSlot::Read(read.clone(), Default::default()),
             );
-            let retained = word.clone();
-            assert!(!retained.has_cached_machine_leaf());
-            compare::<false>(&word, &retained, false, false);
-            compare::<true>(&word, &retained, false, true);
-            compare::<false>(&word, &retained, true, true);
-
             let held = KernelTerm::from_owned_machine_read(MachineIntegerType::Int64, read);
             // An owned Int64 read is its typed descriptor.
             assert!(matches!(
@@ -5275,6 +5295,12 @@ mod memory_state_alpha_tests {
             compare::<false>(&word, &held, false, false);
             compare::<true>(&word, &held, false, true);
             compare::<false>(&word, &held, true, true);
+            let Some(crate::kernel::WrittenWordSlot::Read(_, output)) =
+                word.node().written_word_slot()
+            else {
+                panic!("selected read slot")
+            };
+            assert!(output.get().is_none());
             assert_eq!(
                 memory_operands::operand(MachineOperandView::Shared(&held)),
                 memory_operands::operand(MachineOperandView::Shared(&word)),
@@ -5284,8 +5310,27 @@ mod memory_state_alpha_tests {
 
         let retained =
             KernelTerm::rewritten_integer_address(MachineIntegerType::Int64, &pointer, None);
-        compare::<false>(&retained, &retained, false, true);
-        compare::<false>(&retained, &retained, true, true);
+        for state_aware in [false, true] {
+            let mut bindings = AlphaBindings {
+                state_aware,
+                ..fold_keys::bindings()
+            };
+            let key = alpha_machine_key::<false>(
+                MachineOperandView::Shared(&retained),
+                &mut bindings,
+                &mut 0,
+            )
+            .unwrap();
+            let address =
+                alpha_pointer_key_with_bindings::<false>(&pointer, &mut bindings, &mut 0).unwrap();
+            assert_eq!(
+                key.nodes,
+                vec![AlphaMachineNode::Leaf(AlphaBitvectorKey::Address(
+                    Box::new(address)
+                ))]
+            );
+            assert!(!bindings.raw_state_load_seen);
+        }
         assert!(!retained.has_cached_machine_leaf());
     }
 
