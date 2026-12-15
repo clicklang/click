@@ -1179,39 +1179,16 @@ impl Parser {
         }
         self.expect(Token::RBrace)?;
 
-        if !zero_omitted {
-            return Ok(stores);
-        }
-        for child_index in 0..child_count {
-            if initialized_children.contains(&child_index) {
-                continue;
-            }
-            let flat_index = flat_prefix
-                .checked_mul(child_count)
-                .and_then(|index| index.checked_add(child_index))
-                .expect("validated embedded struct array initializer index");
-            if depth + 1 == dimensions.len() {
-                stores.extend(
-                    self.zero_struct_initializer_level(
-                        offset_field_pointer(
-                            target_pointer.clone(),
-                            flat_index
-                                .checked_mul(element_width)
-                                .expect("validated embedded struct array initializer offset"),
-                        ),
-                        struct_name,
-                    ),
-                );
-            } else {
-                stores.extend(self.zero_embedded_struct_array_initializer_level(
-                    target_pointer.clone(),
-                    struct_name,
-                    dimensions,
-                    depth + 1,
-                    flat_index,
-                    element_width,
-                ));
-            }
+        if zero_omitted {
+            self.zero_embedded_struct_array_initializer_level(
+                &target_pointer,
+                struct_name,
+                &dimensions[depth..],
+                flat_prefix,
+                element_width,
+                &initialized_children,
+                &mut stores,
+            );
         }
         Ok(stores)
     }
@@ -1292,14 +1269,17 @@ impl Parser {
                 .array_shape
                 .as_deref()
                 .expect("embedded struct array has a shape");
-            return self.zero_embedded_struct_array_initializer_level(
-                field_pointer,
+            let mut stores = Vec::new();
+            self.zero_embedded_struct_array_initializer_level(
+                &field_pointer,
                 struct_name,
                 shape,
                 0,
-                0,
                 element_width,
+                &BTreeSet::new(),
+                &mut stores,
             );
+            return stores;
         }
         if field.interface_type == InterfaceType::Int32
             && let Some(struct_name) = field.struct_name.as_deref()
@@ -1338,23 +1318,26 @@ impl Parser {
         }]
     }
 
-    pub(super) fn zero_embedded_struct_array_initializer_level(
+    fn zero_embedded_struct_array_initializer_level(
         &self,
-        target_pointer: CExpression,
+        target_pointer: &CExpression,
         struct_name: &str,
         dimensions: &[u32],
-        depth: usize,
         flat_prefix: u32,
         element_width: u32,
-    ) -> Vec<CStatement> {
-        let child_count = dimensions[depth];
-        let mut stores = Vec::new();
+        initialized_children: &BTreeSet<u32>,
+        stores: &mut Vec<CStatement>,
+    ) {
+        let child_count = dimensions[0];
         for child_index in 0..child_count {
+            if initialized_children.contains(&child_index) {
+                continue;
+            }
             let flat_index = flat_prefix
                 .checked_mul(child_count)
                 .and_then(|index| index.checked_add(child_index))
                 .expect("validated embedded struct array initializer index");
-            if depth + 1 == dimensions.len() {
+            if dimensions.len() == 1 {
                 stores.extend(
                     self.zero_struct_initializer_level(
                         offset_field_pointer(
@@ -1367,16 +1350,16 @@ impl Parser {
                     ),
                 );
             } else {
-                stores.extend(self.zero_embedded_struct_array_initializer_level(
-                    target_pointer.clone(),
+                self.zero_embedded_struct_array_initializer_level(
+                    target_pointer,
                     struct_name,
-                    dimensions,
-                    depth + 1,
+                    &dimensions[1..],
                     flat_index,
                     element_width,
-                ));
+                    &BTreeSet::new(),
+                    stores,
+                );
             }
         }
-        stores
     }
 }
