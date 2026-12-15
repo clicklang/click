@@ -1212,7 +1212,7 @@ fn annotate_surface_at_program_point(
         selector: &ProgramPointSelector,
         completed: &mut Vec<SyntaxProposition>,
     ) -> SyntaxProposition {
-        let mut child = || Box::new(completed.pop().expect("visited state child"));
+        let mut child = || completed.pop().expect("visited state child");
         match proposition {
             SyntaxProposition::Value(expression) => {
                 SyntaxProposition::Value(expression_at_program_point(expression))
@@ -1243,56 +1243,57 @@ fn annotate_surface_at_program_point(
             },
             SyntaxProposition::At { .. } => proposition.clone(),
             SyntaxProposition::And(_, _) => {
-                let right = child();
-                SyntaxProposition::And(child(), right)
+                let right = Box::new(child());
+                SyntaxProposition::And(Box::new(child()), right)
             }
             SyntaxProposition::Or(_, _) => {
-                let right = child();
-                SyntaxProposition::Or(child(), right)
+                let right = Box::new(child());
+                SyntaxProposition::Or(Box::new(child()), right)
             }
-            SyntaxProposition::Not(_) => SyntaxProposition::Not(child()),
+            SyntaxProposition::Not(_) => SyntaxProposition::Not(Box::new(child())),
             SyntaxProposition::Implies(_, _) => {
-                let right = child();
-                SyntaxProposition::Implies(child(), right)
+                let right = Box::new(child());
+                SyntaxProposition::Implies(Box::new(child()), right)
             }
             SyntaxProposition::ForAll {
-                click_type: interface_type,
+                click_type,
                 name,
+                written_name,
                 ..
-            } => SyntaxProposition::ForAll {
-                click_type: interface_type.clone(),
-                name: name.clone(),
-                written_name: proposition.written_quantifier_name().map(str::to_string),
-                body: child(),
-            },
-            SyntaxProposition::Exists {
-                click_type: interface_type,
+            }
+            | SyntaxProposition::Exists {
+                click_type,
                 name,
+                written_name,
                 ..
-            } => SyntaxProposition::Exists {
-                click_type: interface_type.clone(),
-                name: name.clone(),
-                written_name: proposition.written_quantifier_name().map(str::to_string),
-                body: child(),
-            },
+            } => typed_quantifier(
+                matches!(proposition, SyntaxProposition::ForAll { .. }),
+                click_type.clone(),
+                name.clone(),
+                written_name.clone(),
+                child(),
+            ),
             SyntaxProposition::RangeAll {
-                start, end, item, ..
-            } => SyntaxProposition::RangeAll {
-                start: expression_at_program_point(start),
-                end: expression_at_program_point(end),
-                item: item.clone(),
-                written_item: proposition.written_quantifier_name().map(str::to_string),
-                body: child(),
-            },
-            SyntaxProposition::RangeAny {
-                start, end, item, ..
-            } => SyntaxProposition::RangeAny {
-                start: expression_at_program_point(start),
-                end: expression_at_program_point(end),
-                item: item.clone(),
-                written_item: proposition.written_quantifier_name().map(str::to_string),
-                body: child(),
-            },
+                start,
+                end,
+                item,
+                written_item,
+                ..
+            }
+            | SyntaxProposition::RangeAny {
+                start,
+                end,
+                item,
+                written_item,
+                ..
+            } => range_quantifier(
+                matches!(proposition, SyntaxProposition::RangeAll { .. }),
+                expression_at_program_point(start),
+                expression_at_program_point(end),
+                item.clone(),
+                written_item.clone(),
+                child(),
+            ),
             SyntaxProposition::PredicateCall { name, arguments } => {
                 SyntaxProposition::PredicateCall {
                     name: name.clone(),

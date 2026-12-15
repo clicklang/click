@@ -229,27 +229,11 @@ pub(super) fn range_proposition(
     all: bool,
 ) -> SyntaxProposition {
     let item = SurfaceBinder::fresh();
-    let body = Box::new(SyntaxProposition::Value(SyntaxTerm::Apply {
+    let body = SyntaxProposition::Value(SyntaxTerm::Apply {
         function: Box::new(predicate),
         arguments: vec![item.reference()],
-    }));
-    if all {
-        SyntaxProposition::RangeAll {
-            start,
-            end,
-            item,
-            written_item: Some("item".into()),
-            body,
-        }
-    } else {
-        SyntaxProposition::RangeAny {
-            start,
-            end,
-            item,
-            written_item: Some("item".into()),
-            body,
-        }
-    }
+    });
+    range_quantifier(all, start, end, item, Some("item".into()), body)
 }
 
 pub(super) fn range_predicate(proposition: &SyntaxProposition) -> Option<&SyntaxTerm> {
