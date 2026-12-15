@@ -346,11 +346,11 @@ impl IteratedMemory {
     }
 
     /// Every machine operand the fact carries, excluding pointer offsets.
-    pub(crate) fn operands(&self) -> impl Iterator<Item = MachineOperandView<'_>> {
+    pub(crate) fn operand_roots(&self) -> impl Iterator<Item = &KernelTerm> {
         [&self.lower, &self.upper, &self.guard.value]
             .into_iter()
             .chain(self.holes.iter())
-            .map(StoredMachineTerm::operand_view)
+            .map(StoredMachineTerm::operand_root)
     }
 
     /// Both pointers the fact carries.

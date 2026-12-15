@@ -409,6 +409,27 @@ impl WrittenCompound {
 }
 
 #[cfg(test)]
+impl WrittenWordSlot {
+    pub(in crate::kernel) fn fixture_match_arm(
+        scrutinee: crate::kernel::AlgebraicTerm,
+        bindings: Vec<AlgebraicValue>,
+        binding_names: BindingNames,
+        body: KernelTerm,
+    ) -> Self {
+        let declaration = WrittenMatchDeclaration {
+            variant: "Arm".into(),
+            bindings: bindings.into_iter().map(Into::into).collect(),
+            binding_names,
+        };
+        let parts = vec![
+            WrittenCompoundPart::Match(scrutinee.into(), Box::new([declaration])),
+            WrittenCompoundPart::Atom(body.written_operand_leaf().expect("a written atom")),
+        ];
+        Self::Compound(Arc::new(WrittenCompound::from_parts(parts)))
+    }
+}
+
+#[cfg(test)]
 impl KernelTerm {
     /// A single written operation over atom slots, without a native tree.
     fn written_atom_operation(
