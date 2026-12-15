@@ -152,7 +152,7 @@ fn quantity_exchange_net_certification_scales_beside_unrelated_populations() {
                     &AddressBase::ExternalArgument,
                     &description,
                     false,
-                    &OldMachineTerm::constant(amount),
+                    &KernelTerm::int32_literal(amount),
                     &assumptions,
                 )
                 .unwrap()
@@ -162,7 +162,7 @@ fn quantity_exchange_net_certification_scales_beside_unrelated_populations() {
                     &AddressBase::ExternalArgument,
                     &description,
                     true,
-                    &OldMachineTerm::constant(amount - 1),
+                    &KernelTerm::int32_literal(amount - 1),
                     &assumptions,
                 )
                 .unwrap()

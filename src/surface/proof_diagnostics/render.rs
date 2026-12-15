@@ -5217,12 +5217,18 @@ pub(in crate::surface) mod float_value_tests {
                 ));
             }
         }
+        // TODO(M5-delete): Surface cannot call KernelTerm::opaque_float_replacement.
+        // This case renders imported integer syntax under a float envelope.
         let opaque = OldMachineTerm::add(
             OldMachineTerm::var(Variable(985_905)),
             OldMachineTerm::constant(1),
         );
         let imported = crate::kernel::KernelTermImport::default()
             .float(crate::kernel::KernelFloatType::Float32, &opaque);
+        assert!(matches!(
+            imported.node(),
+            crate::kernel::KernelTermNode::ImportedScalar(_)
+        ));
         shapes.push(("Float32/imported".into(), crate::kernel::float32(imported)));
         shapes
     }

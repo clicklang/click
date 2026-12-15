@@ -142,10 +142,15 @@ fn recorded_float_names_keep_the_captured_cell_kind_and_declaration() {
         assert_eq!(diagnostic_result_variable(&value), Some(variable));
         assert!(!root.has_cached_native_argument());
     }
+    // TODO(M5-delete): Surface cannot call KernelTerm::opaque_float_replacement.
     // A supplied word can carry a different load kind than its program envelope.
     let unexpected = OldMachineTerm::read_named(points[0].clone(), address, LoadKind::Int32);
     let input = crate::kernel::KernelTermImport::default()
         .float(crate::kernel::KernelFloatType::Float64, &unexpected);
+    assert!(matches!(
+        input.node(),
+        crate::kernel::KernelTermNode::ImportedScalar(_)
+    ));
     let supplied = ExecutionValue::Native(crate::kernel::float64(input));
     assert!(matches!(
         DiagnosticSourceValue::of(&supplied),

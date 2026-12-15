@@ -7183,11 +7183,9 @@ fn common_float_atoms_round_trip_printed_surface_bits() {
         float64_value(uint64_literal(0x7ff8000000000123)),
     ];
     for value in values {
-        let variable = match &value {
-            ProgramValue::Float32(word) => word.old_form().written_variable(),
-            ProgramValue::Float64(word) => word.old_form().written_variable(),
-            _ => None,
-        };
+        let variable = crate::kernel::FloatOperandView::from_value(&value)
+            .unwrap()
+            .variable();
         let values = if variable.is_some() {
             BTreeMap::from([("value".to_string(), value.clone())])
         } else {
@@ -7197,7 +7195,7 @@ fn common_float_atoms_round_trip_printed_surface_bits() {
         // Scoped float binders already have their source names. Execution-local
         // name/storage handoffs are the later 8aa boundary.
         let bindings = variable
-            .map(|var| (*var, SurfaceBinder::from("value".to_string())))
+            .map(|var| (var, SurfaceBinder::from("value".to_string())))
             .into_iter()
             .collect::<BTreeMap<_, _>>();
         let root = crate::kernel::KernelTermImport::default()
@@ -8129,7 +8127,7 @@ fn unsized_mixed_arguments_raise_without_building_the_nested_call() {
         vec![
             crate::kernel::PureFunctionArgument::Integer(IntegerTerm::constant_i64(7).into()),
             crate::kernel::PureFunctionArgument::Value(
-                crate::kernel::ExecutionValue::Shared(argument).into_native(),
+                crate::kernel::ExecutionValue::Shared(argument.clone()).into_native(),
             ),
         ],
         crate::kernel::DeclaredResultType::int32(),
@@ -8171,8 +8169,16 @@ fn unsized_mixed_arguments_raise_without_building_the_nested_call() {
     assert!(!mixed.has_native_output());
     assert!(!root.node().written_call_has_native_output());
     assert_eq!(KernelTermExport::machine_export_count(), exports);
-    let written = KernelTermExport::machine(&root).unwrap();
-    assert_eq!(import.machine(MachineIntegerType::Int32, &written), root);
+    assert_eq!(mixed.name(), "inner");
+    assert_eq!(mixed.arity(), 2);
+    assert_eq!(
+        mixed.argument(0, &mut import),
+        crate::kernel::KernelTerm::integer_literal(7.into())
+    );
+    assert_eq!(mixed.argument(1, &mut import), argument);
+    assert!(!mixed.has_native_output());
+    assert!(!root.node().written_call_has_native_output());
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
 }
 
 #[test]
@@ -8233,10 +8239,12 @@ fn pure_machine_layout_calls_raise_to_the_written_query() {
             .unwrap();
         assert_eq!(name, producer);
         assert_eq!(words.len(), 0);
-        assert_eq!(
-            value.old_form(),
-            &ProgramValue::UInt64(retained_uint64(root))
-        );
+        let Some(MachineOperandView::Shared(query)) =
+            value.machine_word(MachineIntegerType::UInt64)
+        else {
+            panic!("retained uint64 layout query")
+        };
+        assert_eq!(query, &root);
     }
 }
 
@@ -11786,10 +11794,15 @@ fn floating_call_capture_names_only_the_selected_read() {
             KernelFloatType::Float32 => crate::kernel::LoadKind::Float64,
             KernelFloatType::Float64 => crate::kernel::LoadKind::Float32,
         };
+        // TODO(M5-delete): Surface cannot call KernelTerm::opaque_float_replacement.
         // Only a written input can carry a read kind inconsistent with its declared width.
         let mismatched_read = OldMachineTerm::read_named(point.clone(), cell.clone(), wrong_kind);
-        let wrong_kind =
-            stored(crate::kernel::KernelTermImport::default().float(format, &mismatched_read));
+        let mismatched = crate::kernel::KernelTermImport::default().float(format, &mismatched_read);
+        assert!(matches!(
+            mismatched.node(),
+            KernelTermNode::ImportedScalar(_)
+        ));
+        let wrong_kind = stored(mismatched);
         let expected = SyntaxTerm::RegionResult(CodeRegionRef::Path(vec![SourcePathStep::Call(
             "get".into(),
             0,
@@ -12940,8 +12953,7 @@ fn fixed_width_opaque_field_observation_round_trips_its_store_point() {
 
 #[test]
 fn generic_parameter_cell_raises_and_lowers_its_entry_version() {
-    use crate::kernel::{AlgebraicTermNode, TypeParameterName};
-
+    use crate::kernel::{KernelTermNode, TypeParameterName};
     let _session = crate::kernel::VerificationSession::enter();
     let ty = TypeParameterName::intern("GenericEntryRead");
     let address = |id| {
@@ -13005,12 +13017,16 @@ fn generic_parameter_cell_raises_and_lowers_its_entry_version() {
     else {
         panic!("generic value equality: {original:?}");
     };
-    for term in [left.old_form(), right.old_form()] {
-        assert!(matches!(
-            &term.node,
-            AlgebraicTermNode::MemoryLoad { point, .. }
-                if point.read_version_id() == entry.observation_point_id()
-        ));
+    for term in [left, right] {
+        let KernelTermNode::AlgebraicRead(read) =
+            term.root().expect("retained generic read").node()
+        else {
+            panic!("generic entry read")
+        };
+        assert_eq!(
+            read.parts().0.read_version_id(),
+            entry.observation_point_id()
+        );
     }
     let raised = synthesize_surface_proposition_at_entry_and_post(
         &original,
