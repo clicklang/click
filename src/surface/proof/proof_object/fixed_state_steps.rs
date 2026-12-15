@@ -117,6 +117,10 @@ fn outcome_case_region_in_scope<'a>(
                 }));
                 next = Some(nodes.len() - 1);
             }
+            PostExecutionTactic::Match {
+                exclusions: Some(_),
+                ..
+            } => continue,
             PostExecutionTactic::Match { source, arms, .. } => {
                 let arms = arms
                     .iter()

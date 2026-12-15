@@ -2003,6 +2003,9 @@ pub(super) enum PostExecutionTactic {
         source: Arc<ProofMatch>,
         arms: Vec<DeferredArm>,
         routes_finish: bool,
+        /// A local join on one returned state, with previously refuted
+        /// constructors indexed by written arm.
+        exclusions: Option<Arc<[Option<ProofCertificate>]>>,
     },
     /// The implicit closer on the pending claims: `close()`, then the rest of
     /// the closer's search on each claim `close()` leaves open.
