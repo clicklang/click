@@ -3,6 +3,7 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
+use crate::kernel::test_terms as roots;
 
 #[test]
 fn heap_variable_counts_follow_local_edits_and_keep_siblings_isolated() {
@@ -113,7 +114,11 @@ fn shared_machine_variable_collection_keeps_state_deferral_and_load_addresses() 
     let leaf = crate::kernel::eval::registered_scalar_read_term(&load, format).unwrap();
     let machine = SharedMachineIntegerTerm::from_shared(
         format,
-        KernelTerm::machine_binary_shared(format, MachineBinaryOp::Add, [leaf.clone(), leaf]),
+        KernelTerm::machine_binary_shared(
+            format,
+            MachineBinaryOp::Add,
+            [leaf.clone(), leaf.clone()],
+        ),
     )
     .unwrap();
     let shared = crate::kernel::IntegerComparisonOperator::Equal.written(
@@ -121,12 +126,9 @@ fn shared_machine_variable_collection_keeps_state_deferral_and_load_addresses() 
         IntegerTerm::constant_i64(0).into(),
     );
     let written = crate::kernel::IntegerComparisonOperator::Equal.written(
-        IntegerTerm::from_machine(
-            format,
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(load)),
-        )
-        .unwrap()
-        .into(),
+        IntegerTerm::from_machine(format, roots::view(&leaf))
+            .unwrap()
+            .into(),
         IntegerTerm::constant_i64(0).into(),
     );
     let collect = |condition: &crate::kernel::StoredConditionTerm| {
@@ -134,19 +136,16 @@ fn shared_machine_variable_collection_keeps_state_deferral_and_load_addresses() 
         let deferred = collect_stored_condition_index_variables(condition, &mut variables);
         (variables, deferred)
     };
-    assert_eq!(collect(&shared), collect(&written));
-    assert!(collect(&shared).0.contains(&address));
-    assert!(collect(&shared).1);
-    assert_eq!(
-        proposition_syntax_execution_variable_ceiling(&Proposition::condition_is(
-            shared.clone(),
-            true
-        )),
-        proposition_syntax_execution_variable_ceiling(&Proposition::condition_is(
-            written.clone(),
-            true
-        ))
-    );
+    for condition in [&shared, &written] {
+        assert_eq!(collect(condition), (BTreeSet::from([address]), true));
+        assert_eq!(
+            proposition_syntax_execution_variable_ceiling(&Proposition::condition_is(
+                condition.clone(),
+                true
+            )),
+            (Some(address), true)
+        );
+    }
     assert!(!machine.has_boxed_operand());
     crate::kernel::eval::clear_load_variable_registry();
     assert_eq!(collect(&shared), (BTreeSet::from([address]), true));
@@ -159,7 +158,7 @@ fn shared_machine_variable_collection_keeps_state_deferral_and_load_addresses() 
 /// same as the state grows; a freshness ceiling still covers the state.
 #[test]
 fn read_variable_collection_does_not_walk_the_read_state() {
-    use crate::kernel::{KernelTermImport, MachineIntegerType, SharedMachineIntegerTerm};
+    use crate::kernel::{MachineIntegerType, SharedMachineIntegerTerm};
     let mut samples = Vec::new();
     for size in [16u64, 64, 256, 1024] {
         let _session = crate::kernel::VerificationSession::enter();
@@ -189,9 +188,7 @@ fn read_variable_collection_does_not_walk_the_read_state() {
             4,
         );
         let format = MachineIntegerType::Int32;
-        let root = KernelTermImport::default()
-            .machine_arithmetic(format, &OldMachineTerm::var(load))
-            .unwrap();
+        let root = crate::kernel::eval::registered_scalar_read_term(&load, format).unwrap();
         let machine = SharedMachineIntegerTerm::from_shared(format, root).unwrap();
         let mut variables = BTreeSet::new();
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {

@@ -1,3 +1,4 @@
+use crate::kernel::test_terms as roots;
 // Retained endpoint dependency collection must follow shared syntax once,
 // retaining outer scopes and Integer conversion payloads without expansion.
 #[test]
@@ -86,9 +87,9 @@ fn fold_step_substitution_retains_shared_item_replacements() {
                 SharedMachineIntegerTerm::from_shared(format, root.clone()).unwrap(),
             );
             let body = IntegerTerm::add(
-                IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
+                IntegerTerm::Machine(roots::shared_machine(
                     format,
-                    OldMachineTerm::var(item),
+                    roots::machine_variable(format, item),
                 )),
                 IntegerTerm::Variable(accumulator),
             );

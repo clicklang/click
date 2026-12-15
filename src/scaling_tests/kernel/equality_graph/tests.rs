@@ -3,6 +3,7 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
+use crate::kernel::test_terms as roots;
 
 #[test]
 fn wide_borrow_alignment_retains_both_index_widths_without_alias_scans() {
@@ -408,8 +409,8 @@ fn offset_queries_retain_typed_read_definitions_and_keep_blocks_distinct() {
     };
     let xv = variable(&p);
     let yv = variable(&q);
-    let x = Address::loaded(&OldMachineTerm::var(xv)).unwrap();
-    let y = Address::loaded(&OldMachineTerm::var(yv)).unwrap();
+    let x = Address::loaded_from_operand(roots::view(&roots::uint64_var(xv))).unwrap();
+    let y = Address::loaded_from_operand(roots::view(&roots::uint64_var(yv))).unwrap();
     // A typed read is named by its defining state and address, not by
     // its storage block or a scaled offset.
     for (value, address) in [(&x, &p), (&y, &q)] {
@@ -582,7 +583,7 @@ fn late_typed_load_merges_scale_with_existing_storage_relative_bridges() {
                 let p = at(symbolic(810_000 + i), 0);
                 let q = at(symbolic(820_000 + i), 0);
                 let old_value = |address: &Address| {
-                    Address::loaded(&OldMachineTerm::var(
+                    Address::loaded_from_operand(roots::view(&roots::uint64_var(
                         crate::kernel::load_variable_for_cell_with_origin(
                             &point,
                             address,
@@ -590,7 +591,7 @@ fn late_typed_load_merges_scale_with_existing_storage_relative_bridges() {
                             8,
                             &point,
                         ),
-                    ))
+                    )))
                     .unwrap()
                 };
                 let left = old_value(&p);

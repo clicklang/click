@@ -3,12 +3,8 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
-use crate::kernel::binary_node;
+use crate::kernel::test_terms as roots;
 
-// TODO(M5-delete): move the remaining arithmetic fixtures to retained inputs.
-fn word(index: u64) -> OldMachineTerm {
-    OldMachineTerm::var(Variable(index))
-}
 use crate::kernel::{CompareRelation, MachineIntegerType};
 
 #[test]
@@ -46,7 +42,7 @@ fn wide_condition_index_construction_charges_its_variable_entries() {
     let mut samples = Vec::new();
     for size in [4, 8, 16, 32] {
         let mut terms = (0..size)
-            .map(|index| word(40_000 + (size * 100 + index) as u64))
+            .map(|index| roots::int32_variable(40_000 + (size * 100 + index) as u64))
             .collect::<Vec<_>>();
         while terms.len() > 1 {
             terms = terms
@@ -55,7 +51,7 @@ fn wide_condition_index_construction_charges_its_variable_entries() {
                     if pair.len() == 1 {
                         pair[0].clone()
                     } else {
-                        binary_node!(Int32, Add, pair[0].clone(), pair[1].clone())
+                        roots::int32_add(pair[0].clone(), pair[1].clone())
                     }
                 })
                 .collect();
@@ -67,7 +63,7 @@ fn wide_condition_index_construction_charges_its_variable_entries() {
             crate::kernel::StoredConditionTerm::written_machine_comparison_with_raw_reads(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                [&sum, &OldMachineTerm::constant(0)].map(crate::kernel::MachineOperandView::Old),
+                [&sum, &roots::int32_literal(0)].map(crate::kernel::MachineOperandView::Shared),
             );
         let ((context, work), events) = crate::instrumentation::collect(|| {
             crate::instrumentation::measure_deterministic_work(|| {
@@ -117,8 +113,10 @@ fn state_condition_index_builds_once_and_survives_scalar_updates() {
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
                 [
-                    crate::kernel::MachineOperandView::Old(&word(20_000 + index as u64)),
-                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::read_named(
+                    crate::kernel::MachineOperandView::Shared(&roots::int32_variable(
+                        20_000 + index as u64,
+                    )),
+                    crate::kernel::MachineOperandView::Shared(&roots::read_word(
                         ProgramPoint::at(&memory),
                         Box::new(Address::new(
                             "other".into(),
@@ -157,8 +155,8 @@ fn state_condition_index_builds_once_and_survives_scalar_updates() {
             MachineIntegerType::Int32,
             CompareRelation::Equal,
             [
-                crate::kernel::MachineOperandView::Old(&word(90_000)),
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::read_named(
+                crate::kernel::MachineOperandView::Shared(&roots::int32_variable(90_000)),
+                crate::kernel::MachineOperandView::Shared(&roots::read_word(
                     ProgramPoint::at(&memory),
                     Box::new(Address::new("other".into(), AddressOffset::constant(0))),
                     crate::kernel::LoadKind::Int32,
@@ -294,8 +292,10 @@ fn covering_loadability_avoids_unrelated_adjacency_search() {
                     MachineIntegerType::Int32,
                     CompareRelation::LessThan,
                     [
-                        crate::kernel::MachineOperandView::Old(&word(10_000 + index)),
-                        crate::kernel::MachineOperandView::Old(&1000.into()),
+                        crate::kernel::MachineOperandView::Shared(&roots::int32_variable(
+                            10_000 + index,
+                        )),
+                        crate::kernel::MachineOperandView::Shared(&roots::int32_literal(1000)),
                     ],
                 ),
                 true,

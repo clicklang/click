@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::test_terms as roots;
 use crate::kernel::{KernelMatchArm, KernelTerm, KernelTermExport, KernelTermImport};
 
 #[test]
@@ -7,12 +8,12 @@ fn match_dependencies_visit_shared_arm_bodies_once() {
         let _session = crate::kernel::VerificationSession::enter();
         let current = SymbolicMemory::new();
         let pointer = Address::symbolic(Variable(991930));
-        let read = OldMachineTerm::read_named(
+        let read = roots::read_word(
             ProgramPoint::at(&(intern_memory_ref(&current))),
             Box::new(pointer.clone()),
             LoadKind::Int32,
         );
-        let mut body = KernelTermImport::default().machine(MachineIntegerType::Int32, &read);
+        let mut body = read;
         for _ in 0..size {
             body = KernelTerm::machine_binary_shared(
                 MachineIntegerType::Int32,
