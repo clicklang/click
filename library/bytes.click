@@ -88,3 +88,27 @@ theorem comparison_zero_when_equal(left: uint8[], right: uint8[], length: uint64
         close();
     }
 }
+
+// Length-delimited content ignores pointer identity. An embedded zero is a byte.
+predicate same_content(left: uint8[], left_len: uint64, right: uint8[], right_len: uint64) {
+    left_len == right_len and bytes::equal(left, 0u64, right, 0u64, left_len)
+}
+
+theorem same_content_length(left: uint8[], n: uint64, right: uint8[], m: uint64) {
+    requires bytes::same_content(left, n, right, m);
+    ensures n == m by {
+        reveal(bytes::same_content(left, n, right, m));
+        close();
+    }
+}
+
+theorem same_content_byte(left: uint8[], n: uint64, right: uint8[], m: uint64, i: uint64) {
+    requires bytes::same_content(left, n, right, m);
+    requires i < n;
+    ensures left[i] == right[i] by {
+        reveal(bytes::same_content(left, n, right, m));
+        reveal(bytes::equal(left, 0u64, right, 0u64, n));
+        instantiate((0u64..n).all(|k| { left[0u64 + k] == right[0u64 + k] }), i);
+        close();
+    }
+}

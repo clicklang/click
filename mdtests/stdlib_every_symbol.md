@@ -954,6 +954,21 @@ predicate docs_use_bytes_equal(left: uint8[], left_lo: uint64, right: uint8[], r
     bytes::equal(left, left_lo, right, right_lo, len)
 }
 
+theorem docs_use_bytes_content(left: uint8[], n: uint64, right: uint8[], m: uint64, i: uint64) {
+    requires bytes::same_content(left, n, right, m);
+    requires i < n;
+    ensures n == m by {
+        apply(bytes::same_content_length(left, n, right, m));
+    }
+    ensures left[i] == right[i] by {
+        apply(bytes::same_content_byte(left, n, right, m, i));
+    }
+}
+
+predicate docs_use_str_equal(a: Str, b: Str) {
+    str::equal(a, b)
+}
+
 predicate docs_use_bytes_equal_range(left: uint8[], right: uint8[], lo: uint64, hi: uint64) {
     bytes::equal_range(left, right, lo, hi)
 }

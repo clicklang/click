@@ -806,8 +806,7 @@ impl AnnotationLowerer<'_> {
                     definition,
                     arguments,
                 } => lowered.push(self.lower_user_predicate(definition, arguments, environment)?),
-                // Inlines a predicate with an
-                // algebraic parameter.
+                // Inlines a predicate with an algebraic or slice parameter.
                 SurfaceProposition::InlinedPredicate {
                     definition,
                     arguments,
@@ -5354,11 +5353,16 @@ impl Elaborator<'_> {
         let definition = self
             .instantiate_predicate_for_call(definition, arguments, typing)
             .ok()?;
-        if definition
-            .parameters()
-            .iter()
-            .any(|parameter| matches!(parameter.click_type(), ClickType::Algebraic(_)))
-        {
+        // A slice carries an address and a count, but no memory version.
+        // Elaborate the body at the call so reads through its data pointer
+        // acquire their array read points here. A deferred value-only
+        // predicate would reveal those reads in an empty frame.
+        if definition.parameters().iter().any(|parameter| {
+            matches!(
+                parameter.click_type(),
+                ClickType::Algebraic(_) | ClickType::Program(InterfaceType::Slice(_))
+            )
+        }) {
             return self.inlined_predicate(definition, arguments, typing);
         }
         let arguments = definition
@@ -5393,7 +5397,7 @@ impl Elaborator<'_> {
         })
     }
 
-    /// A user predicate with an algebraic parameter, as lowering inlines
+    /// A user predicate with an algebraic or slice parameter, as lowering inlines
     /// it: each argument an algebraic value, an array reference read as
     /// written, or a native value, and the body elaborated in the scope of
     /// the parameters alone. A parameter lowering refuses, of any other
