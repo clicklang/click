@@ -5484,10 +5484,7 @@ fn parameter_naming_index_picks_the_scan_s_parameter() {
     let shared_value = ProgramValue::typed_pointer(shared.clone(), ProgramType::UInt8Pointer);
     let unrelated_value = ProgramValue::typed_pointer(unrelated, ProgramType::UInt8Pointer);
     let term = int32_var(Variable(1_204_771));
-    let word = MachineIntegerType::Int32
-        // TODO(M5-delete): bridge for a callee that still takes the old word
-        .value_from_term(old_word(&term.clone()))
-        .expect("written test value");
+    let word = int32_value(term.clone());
     let parameters = [
         pointer_parameter("r"),
         pointer_parameter("p"),
@@ -8187,35 +8184,28 @@ fn mixed_observations_raise_retained_match_slots_without_exporting_their_arms() 
             unreachable!();
         };
         let x = Variable(996_111);
-        let word = OldMachineTerm::AlgebraicMatch {
-            scrutinee: Box::new(scrutinee),
-            arms: vec![crate::kernel::AlgebraicBitvectorMatchArm {
-                variant: "Arm".into(),
-                bindings: vec![],
-                binding_names: Default::default(),
-                // TODO(M5-delete): bridge for a callee that still takes the old word
-                body: old_word(&int32_var(x)),
-            }],
-        };
+        let body = crate::kernel::test_terms::machine_variable(format, x);
+        let argument = KernelMatch::test_arm(
+            crate::kernel::KernelTermImport::default().algebraic(&scrutinee),
+            vec![],
+            Default::default(),
+            body,
+        )
+        .into_term();
         let result = MachineIntegerType::Int32;
+        let input = crate::kernel::SharedPureApplication::intern_carried(
+            "inspect".into(),
+            vec![
+                PureFunctionArgument::Value(
+                    crate::kernel::ExecutionValue::Shared(argument).into_native(),
+                ),
+                PureFunctionArgument::Integer(IntegerTerm::constant_i64(7).into()),
+            ],
+            crate::kernel::DeclaredResultType::int32(),
+        );
         let observation = shared_machine(
             result,
-            // TODO(M5-delete): bridge for a callee that still takes the old word
-            old_root(
-                MachineIntegerType::Int32,
-                &OldMachineTerm::ClickFunctionApplication {
-                    name: "inspect".into(),
-                    arguments: vec![
-                        PureFunctionArgument::Value(
-                            format
-                                .value_from_term(word)
-                                .expect("test value admits its written operand"),
-                        ),
-                        PureFunctionArgument::Integer(IntegerTerm::constant_i64(7).into()),
-                    ],
-                    declared: crate::kernel::DeclaredResultType::int32(),
-                },
-            ),
+            crate::kernel::KernelTermImport::click_call_root(result, &input),
         );
         let application = observation.captured_machine_application().unwrap().clone();
         let root = KernelTerm::machine_observation_leaf(result, observation);
@@ -8254,33 +8244,27 @@ fn unsized_mixed_arguments_raise_without_building_the_nested_call() {
     let crate::kernel::AlgebraicTermNode::Variable(selector) = scrutinee.node else {
         unreachable!();
     };
-    let argument = OldMachineTerm::AlgebraicMatch {
-        scrutinee: Box::new(scrutinee),
-        arms: vec![crate::kernel::AlgebraicBitvectorMatchArm {
-            variant: "Arm".into(),
-            bindings: vec![],
-            binding_names: Default::default(),
-            // TODO(M5-delete): bridge for a callee that still takes the old word
-            body: old_word(&int32_var(Variable(996_112))),
-        }],
-    };
-    let written = OldMachineTerm::PureFunctionApplication {
-        name: "outer".into(),
-        arguments: vec![OldMachineTerm::ClickFunctionApplication {
-            name: "inner".into(),
-            arguments: vec![
-                crate::kernel::PureFunctionArgument::Integer(IntegerTerm::constant_i64(7).into()),
-                crate::kernel::PureFunctionArgument::Value(
-                    MachineIntegerType::Int128
-                        .value_from_term(argument)
-                        .unwrap(),
-                ),
-            ],
-            declared: crate::kernel::DeclaredResultType::int32(),
-        }],
-    };
     let mut import = KernelTermImport::default();
-    let root = import.machine(MachineIntegerType::Int32, &written);
+    let wide = MachineIntegerType::Int128;
+    let argument = KernelMatch::test_arm(
+        import.algebraic(&scrutinee),
+        vec![],
+        Default::default(),
+        crate::kernel::test_terms::machine_variable(wide, Variable(996_112)),
+    )
+    .into_term();
+    let root = crate::kernel::test_terms::word_call_with_mixed_argument(
+        MachineIntegerType::Int32,
+        "outer",
+        "inner",
+        vec![
+            crate::kernel::PureFunctionArgument::Integer(IntegerTerm::constant_i64(7).into()),
+            crate::kernel::PureFunctionArgument::Value(
+                crate::kernel::ExecutionValue::Shared(argument).into_native(),
+            ),
+        ],
+        crate::kernel::DeclaredResultType::int32(),
+    );
     let (_, words) = MachineOperandView::Shared(&root).word_call().unwrap();
     let mixed = words.retained_untyped_mixed_call(0).unwrap();
     let exports = KernelTermExport::machine_export_count();
@@ -8318,7 +8302,8 @@ fn unsized_mixed_arguments_raise_without_building_the_nested_call() {
     assert!(!mixed.has_native_output());
     assert!(!root.node().written_call_has_native_output());
     assert_eq!(KernelTermExport::machine_export_count(), exports);
-    assert_eq!(KernelTermExport::machine(&root).unwrap(), written);
+    let written = KernelTermExport::machine(&root).unwrap();
+    assert_eq!(import.machine(MachineIntegerType::Int32, &written), root);
 }
 
 #[test]
@@ -8634,24 +8619,25 @@ fn common_float_conversions_round_trip_existing_casts() {
 #[test]
 fn common_float_to_integer_conversions_round_trip_with_definedness() {
     let _session = crate::kernel::VerificationSession::enter();
-    let variable = int32_var(Variable(999963));
+    use crate::kernel::{ExecutionValue, KernelTerm, KernelTermExport, KernelType};
+    let variable = Variable(999963);
     let names = (BTreeMap::<_, String>::from([(Variable(999963), "x".to_string())]))
         .into_iter()
         .map(|(var, name)| (var, SurfaceBinder::from(name)))
         .collect::<BTreeMap<_, _>>();
-    for (source_spelling, source_type) in [
-        ("float", ProgramType::Float32),
-        ("double", ProgramType::Float64),
+    for (source_spelling, source_type, source_value) in [
+        (
+            "float",
+            ProgramType::Float32,
+            crate::kernel::float32(variable),
+        ),
+        (
+            "double",
+            ProgramType::Float64,
+            crate::kernel::float64(variable),
+        ),
     ] {
-        let source_value = match source_type {
-            ProgramType::Float32 => float32_value(variable.clone()),
-            ProgramType::Float64 => float64_value(variable.clone()),
-            _ => MachineIntegerType::from_program_type(source_type)
-                .unwrap()
-                // TODO(M5-delete): bridge for a callee that still takes the old word
-                .value_from_term(old_word(&variable.clone()))
-                .expect("test value admits its written operand"),
-        };
+        let operand = KernelTerm::variable(KernelType::Program(source_type), variable);
         let state = ExecutionState::new().with_local("x", source_value);
         for (format, target_spelling) in [
             (MachineIntegerType::Int8, "int8"),
@@ -8663,61 +8649,52 @@ fn common_float_to_integer_conversions_round_trip_with_definedness() {
             (MachineIntegerType::Int64, "int64"),
             (MachineIntegerType::UInt64, "uint64"),
         ] {
-            if source_type == format.program_type() {
-                continue;
-            }
-            let source = OldMachineTerm::opaque_conversion(
-                format!(
-                    "c_{}_to_{}",
-                    crate::kernel::program_type_spelling(source_type),
-                    crate::kernel::program_type_spelling(format.program_type())
+            let root = KernelTerm::numeric_float_convert(
+                format.program_type(),
+                source_type,
+                operand.clone(),
+            )
+            .unwrap();
+            let expected = ExecutionValue::Shared(root.clone()).into_native();
+            let exports = KernelTermExport::machine_export_count();
+            let surface =
+                raise_kernel_term(&root, ParameterBinding::default(), &state, &names).unwrap();
+            let text = diagnostics::describe_contract_expression(&surface);
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            let parsed = parser::parse(&format!(
+                "function probe(x: {source_spelling}) -> {target_spelling} {{ {text} }}"
+            ))
+            .unwrap_or_else(|error| panic!("{text}: {error}"));
+            let spec = crate::surface::lowering::elaborate_fixed_state_expression(
+                parsed.click_function_definitions()[0].body().unwrap(),
+                BTreeMap::new(),
+                &state,
+                None,
+                ProgramValueBindings::new(),
+                ProgramValueBindings::new(),
+                None,
+                &RecordedStates::new(),
+                SpecDefinitions::new(
+                    &PredicateEnvironment::new(&[]),
+                    &ClickFunctionEnvironment::new(&[]),
                 ),
-                // TODO(M5-delete): bridge for a callee that still takes the old word
-                old_word(&variable.clone()),
+                BTreeSet::new(),
+                BTreeMap::new(),
+            )
+            .unwrap();
+            let (value, obligations) = crate::kernel::evaluate_checked_resource_value(
+                &state,
+                &spec,
+                Some(&state),
+                &PureFactContext::new(),
+            )
+            .unwrap();
+            let value = value.into_native();
+            assert_eq!(value, expected, "{text}");
+            assert!(
+                !obligations.is_empty(),
+                "symbolic conversion must retain its definedness obligations: {text}"
             );
-            {
-                let expected = format
-                    .value_from_term(source.clone())
-                    .expect("written test value");
-                let root = crate::kernel::KernelTermImport::default().machine(format, &source);
-                let surface =
-                    raise_kernel_term(&root, ParameterBinding::default(), &state, &names).unwrap();
-                let text = diagnostics::describe_contract_expression(&surface);
-                let parsed = parser::parse(&format!(
-                    "function probe(x: {source_spelling}) -> {target_spelling} {{ {text} }}"
-                ))
-                .unwrap_or_else(|error| panic!("{text}: {error}"));
-                let spec = crate::surface::lowering::elaborate_fixed_state_expression(
-                    parsed.click_function_definitions()[0].body().unwrap(),
-                    BTreeMap::new(),
-                    &state,
-                    None,
-                    ProgramValueBindings::new(),
-                    ProgramValueBindings::new(),
-                    None,
-                    &RecordedStates::new(),
-                    SpecDefinitions::new(
-                        &PredicateEnvironment::new(&[]),
-                        &ClickFunctionEnvironment::new(&[]),
-                    ),
-                    BTreeSet::new(),
-                    BTreeMap::new(),
-                )
-                .unwrap();
-                let (value, obligations) = crate::kernel::evaluate_checked_resource_value(
-                    &state,
-                    &spec,
-                    Some(&state),
-                    &PureFactContext::new(),
-                )
-                .unwrap();
-                let value = value.into_native();
-                assert_eq!(value, expected, "{text}");
-                assert!(
-                    !obligations.is_empty(),
-                    "symbolic conversion must retain its definedness obligations: {text}"
-                );
-            }
         }
     }
 }
@@ -10545,18 +10522,8 @@ fn narrow_symbolic_comparisons_keep_their_existing_normal_forms() {
     for format in [T::Int8, T::UInt8, T::Int16, T::UInt16] {
         let _session = crate::kernel::VerificationSession::enter();
         let state = ExecutionState::new()
-            .with_local(
-                "a",
-                format
-                    .value_from_term(OldMachineTerm::var(Variable(999703)))
-                    .expect("test value admits its written operand"),
-            )
-            .with_local(
-                "b",
-                format
-                    .value_from_term(OldMachineTerm::var(Variable(999704)))
-                    .expect("test value admits its written operand"),
-            );
+            .with_local("a", format.symbolic_value(Variable(999703)))
+            .with_local("b", format.symbolic_value(Variable(999704)));
         for operator in ["<", "<=", ">", ">=", "=="] {
             // Symbolic Integer observations keep their existing canonical
             // direction. Test facts the source actually produces, separately
@@ -10821,24 +10788,9 @@ impl<'a> ConditionalRoundTrip<'a> {
     fn new(format: MachineIntegerType, spelling: &'a str) -> Self {
         let session = crate::kernel::VerificationSession::enter();
         let state = ExecutionState::new()
-            .with_local(
-                "x",
-                format
-                    .value_from_term(OldMachineTerm::var(Variable(999708)))
-                    .expect("test value admits its written operand"),
-            )
-            .with_local(
-                "y",
-                format
-                    .value_from_term(OldMachineTerm::var(Variable(999709)))
-                    .expect("test value admits its written operand"),
-            )
-            .with_local(
-                "z",
-                format
-                    .value_from_term(OldMachineTerm::var(Variable(999710)))
-                    .expect("test value admits its written operand"),
-            )
+            .with_local("x", format.symbolic_value(Variable(999708)))
+            .with_local("y", format.symbolic_value(Variable(999709)))
+            .with_local("z", format.symbolic_value(Variable(999710)))
             .with_local(
                 "flag",
                 ProgramValue::of_stored_bool(crate::kernel::StoredConditionTerm::variable(
@@ -11379,18 +11331,8 @@ fn intrinsically_decided_bitwise_guards_retain_their_conditionals() {
     ] {
         let _session = crate::kernel::VerificationSession::enter();
         let state = ExecutionState::new()
-            .with_local(
-                "z",
-                format
-                    .value_from_term(OldMachineTerm::var(Variable(999710)))
-                    .expect("test value admits its written operand"),
-            )
-            .with_local(
-                "y",
-                format
-                    .value_from_term(OldMachineTerm::var(Variable(999709)))
-                    .expect("test value admits its written operand"),
-            );
+            .with_local("z", format.symbolic_value(Variable(999710)))
+            .with_local("y", format.symbolic_value(Variable(999709)));
         for guard in [
             format!("(z & (7 as {spelling})) < (100 as {spelling})"),
             format!("(z ^ (7 as {spelling})) == (z ^ (7 as {spelling}))"),
@@ -11456,18 +11398,8 @@ fn mixed_format_integer_comparisons_of_bitwise_values_round_trip() {
     ] {
         let _session = crate::kernel::VerificationSession::enter();
         let state = ExecutionState::new()
-            .with_local(
-                "z",
-                format
-                    .value_from_term(OldMachineTerm::var(Variable(999710)))
-                    .expect("test value admits its written operand"),
-            )
-            .with_local(
-                "y",
-                format
-                    .value_from_term(OldMachineTerm::var(Variable(999709)))
-                    .expect("test value admits its written operand"),
-            );
+            .with_local("z", format.symbolic_value(Variable(999710)))
+            .with_local("y", format.symbolic_value(Variable(999709)));
         for op in ["&", "|", "^"] {
             let text = format!("(z {op} (7 as {spelling})) < y");
             let file = parser::parse(&format!(
@@ -11497,12 +11429,9 @@ fn mixed_format_integer_comparisons_of_bitwise_values_round_trip() {
                 old_root(MachineIntegerType::Int32, &right.clone()),
             )
             .unwrap();
-            let state = state.clone().with_local(
-                "y",
-                other_format
-                    .value_from_term(OldMachineTerm::var(Variable(999709)))
-                    .expect("test value admits its written operand"),
-            );
+            let state = state
+                .clone()
+                .with_local("y", other_format.symbolic_value(Variable(999709)));
             for condition in [
                 crate::kernel::IntegerComparisonOperator::LessThan
                     .condition(left.clone(), right.clone()),
@@ -11625,12 +11554,9 @@ fn variable_shift_counts_in_conditionals_round_trip_after_rewrite() {
         (T::UInt64, "uint64", "<<"),
     ] {
         let mut fixture = ConditionalRoundTrip::new(format, spelling);
-        fixture.state = fixture.state.with_local(
-            "w",
-            format
-                .value_from_term(OldMachineTerm::var(Variable(999712)))
-                .expect("test value admits its written operand"),
-        );
+        fixture.state = fixture
+            .state
+            .with_local("w", format.symbolic_value(Variable(999712)));
         for count in ["w", "3"] {
             let equality = fixture.lower(&format!("x == (z {operator} {count})"));
             for reverse in [false, true] {
@@ -11655,12 +11581,9 @@ fn signed_variable_arithmetic_in_conditionals_round_trips_after_rewrite() {
     use MachineIntegerType as T;
     for (format, spelling) in [(T::Int32, "int32"), (T::Int64, "int64")] {
         let mut fixture = ConditionalRoundTrip::new(format, spelling);
-        fixture.state = fixture.state.with_local(
-            "w",
-            format
-                .value_from_term(OldMachineTerm::var(Variable(999712)))
-                .expect("test value admits its written operand"),
-        );
+        fixture.state = fixture
+            .state
+            .with_local("w", format.symbolic_value(Variable(999712)));
         for operator in ["+", "-", "*", "&"] {
             let equality = fixture.lower(&format!("x == ((z {operator} w) as {spelling})"));
             for reverse in [false, true] {
@@ -11715,12 +11638,10 @@ fn two_variable_unsigned_arithmetic_in_conditionals_round_trips_after_rewrite() 
     use crate::kernel::MachineIntegerType as T;
     for (format, spelling) in [(T::UInt32, "uint32"), (T::UInt64, "uint64")] {
         let mut fixture = ConditionalRoundTrip::new(format, spelling);
-        fixture.state = fixture.state.clone().with_local(
-            "w",
-            format
-                .value_from_term(OldMachineTerm::var(Variable(999712)))
-                .expect("test value admits its written operand"),
-        );
+        fixture.state = fixture
+            .state
+            .clone()
+            .with_local("w", format.symbolic_value(Variable(999712)));
         for operator in ["+", "-", "*"] {
             let equality = fixture.lower(&format!("x == ((z {operator} w) as {spelling})"));
             for reverse in [false, true] {
@@ -11745,12 +11666,9 @@ fn variable_divisors_in_conditionals_round_trip_after_rewrite() {
     use MachineIntegerType as T;
     for (format, spelling) in [(T::UInt32, "uint32"), (T::UInt64, "uint64")] {
         let mut fixture = ConditionalRoundTrip::new(format, spelling);
-        fixture.state = fixture.state.with_local(
-            "w",
-            format
-                .value_from_term(OldMachineTerm::var(Variable(999712)))
-                .expect("test value admits its written operand"),
-        );
+        fixture.state = fixture
+            .state
+            .with_local("w", format.symbolic_value(Variable(999712)));
         for operator in ["/", "%"] {
             let literal = format!("(3 as {spelling})");
             for divisor in ["w", literal.as_str()] {
@@ -12115,12 +12033,9 @@ fn widening_casts_in_conditionals_round_trip_after_rewrite() {
     for (destination, spelling) in [(T::Int64, "int64"), (T::UInt64, "uint64")] {
         for source in [T::Int32, T::UInt32] {
             let mut fixture = ConditionalRoundTrip::new(destination, spelling);
-            fixture.state = fixture.state.with_local(
-                "w",
-                source
-                    .value_from_term(OldMachineTerm::var(Variable(999712)))
-                    .expect("test value admits its written operand"),
-            );
+            fixture.state = fixture
+                .state
+                .with_local("w", source.symbolic_value(Variable(999712)));
             let equality = fixture.lower(&format!("x == (w as {spelling})"));
             for reverse in [false, true] {
                 for (guard, arm) in [
@@ -12155,12 +12070,9 @@ fn signedness_casts_in_conditionals_round_trip_after_rewrite() {
         (T::Int64, T::UInt64, "uint64"),
     ] {
         let mut fixture = ConditionalRoundTrip::new(destination, spelling);
-        fixture.state = fixture.state.with_local(
-            "w",
-            source
-                .value_from_term(OldMachineTerm::var(Variable(999712)))
-                .expect("test value admits its written operand"),
-        );
+        fixture.state = fixture
+            .state
+            .with_local("w", source.symbolic_value(Variable(999712)));
         let equality = fixture.lower(&format!("x == (w as {spelling})"));
         for reverse in [false, true] {
             for (guard, arm) in [
@@ -12190,12 +12102,9 @@ fn low_word_casts_in_conditionals_round_trip_after_rewrite() {
     for (destination, spelling) in [(T::Int32, "int32"), (T::UInt32, "uint32")] {
         for source in [T::Int64, T::UInt64] {
             let mut fixture = ConditionalRoundTrip::new(destination, spelling);
-            fixture.state = fixture.state.with_local(
-                "w",
-                source
-                    .value_from_term(OldMachineTerm::var(Variable(999712)))
-                    .expect("test value admits its written operand"),
-            );
+            fixture.state = fixture
+                .state
+                .with_local("w", source.symbolic_value(Variable(999712)));
             let equality = fixture.lower(&format!("x == (w as {spelling})"));
             for reverse in [false, true] {
                 for (guard, arm) in [

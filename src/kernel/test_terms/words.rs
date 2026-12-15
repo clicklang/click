@@ -245,6 +245,19 @@ pub(crate) fn click_call(
     )
 }
 
+/// An opaque call whose single argument has its own declared result and
+/// ordered arguments of potentially different sorts.
+pub(crate) fn word_call_with_mixed_argument(
+    format: MachineIntegerType,
+    outer: &str,
+    inner: &str,
+    arguments: Vec<crate::kernel::PureFunctionArgument>,
+    declared: crate::kernel::DeclaredResultType,
+) -> KernelTerm {
+    let slot = crate::kernel::WrittenWordSlot::mixed_call(inner.into(), arguments, declared);
+    KernelTerm::written_word_call(format, outer.into(), [slot])
+}
+
 /// The typed opaque machine call `name(arguments)` at `format`
 /// (`KernelTermNode::MachineWordCall`). It is not the written word call an
 /// old `PureFunctionApplication` or `opaque_conversion` imports to: the two

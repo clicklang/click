@@ -817,6 +817,35 @@ impl KernelMachineLiteral {
         Some(MachineIntegerConstant::from_term_bits(ty.format(), bits))
     }
 
+    /// At a program value boundary the 32-bit word takes the carrier's
+    /// spelling. A promoted narrow literal must already be in range. Other
+    /// literal formats keep the bits and spelling supplied by the producer.
+    fn value_operand(&self, carrier: MachineIntegerType) -> KernelTerm {
+        use MachineIntegerType as T;
+        let literal = match self.word32() {
+            Some(word) if carrier.format().bits() < 32 => {
+                let bits = u128::from(word) & carrier.format().mask();
+                let narrow = MachineIntegerConstant::from_term_bits(carrier.format(), bits);
+                debug_assert_eq!(
+                    narrow.to_i128(),
+                    Some(if carrier.format().is_signed() {
+                        i128::from(word as i32)
+                    } else {
+                        i128::from(word)
+                    })
+                );
+                Self::from_constant(narrow)
+            }
+            Some(word) if carrier == T::UInt32 => Self::UInt32(word),
+            Some(word) => Self::Word32(word),
+            None => self.clone(),
+        };
+        KernelTerm::intern(
+            KernelType::Program(carrier.program_type()),
+            KernelTermNode::MachineLiteral(literal),
+        )
+    }
+
     fn converted_term(
         &self,
         source: MachineIntegerType,
@@ -1313,6 +1342,7 @@ pub(in crate::kernel::primitives) fn wrap_read(
     })
 }
 
+#[cfg(test)]
 pub(in crate::kernel) fn wrap_exact(
     format: MachineIntegerType,
     term: OldMachineTerm,
@@ -2443,13 +2473,57 @@ impl KernelTerm {
         )
     }
 
+    /// Convert the literal as written. Execution can observe a literal at
+    /// a different format, including an already extended 64-bit producer.
+    pub(in crate::kernel) fn cast_written_literal(
+        &self,
+        source: MachineIntegerType,
+        destination: MachineIntegerType,
+    ) -> Self {
+        use crate::kernel::machine_integer::conversion::{
+            ConversionLowering as C, ConversionPolicy, extension_encoding, lower,
+        };
+        use MachineCastSpelling as E;
+        let KernelTermNode::MachineLiteral(literal) = self.node() else {
+            unreachable!("literal operand")
+        };
+        if source == destination {
+            return self.with_machine_observation_type(destination);
+        }
+        if let Some(result) = literal.converted_term(source, destination) {
+            return result;
+        }
+        let encoding = match lower(source, destination, ConversionPolicy::Modular).lowering {
+            C::Identity => unreachable!("distinct formats"),
+            C::Cast | C::SignCast => E::Generic,
+            C::LowWord => {
+                if let Some(bits) = literal.signed64() {
+                    return Self::machine_word(destination, u128::from(bits as u32));
+                }
+                E::UInt32From64
+            }
+            C::Reinterpret64 if destination.format().is_signed() => {
+                return self.with_machine_observation_type(destination);
+            }
+            C::Reinterpret64 => E::UInt64FromInt64,
+            C::Extend64 => extension_encoding(source, destination).expect("32-bit extension"),
+        };
+        Self::machine_cast_folded(
+            encoding,
+            source,
+            destination,
+            MachineOperandView::Shared(self),
+        )
+        .with_machine_observation_type(destination)
+    }
+
     pub(crate) fn checking_legacy_machine_conversion(
         &self,
         source: MachineIntegerType,
         destination: MachineIntegerType,
     ) -> Self {
         use crate::kernel::machine_integer::conversion::{
-            ConversionLowering as C, ConversionPolicy, convert_value, lower,
+            ConversionLowering as C, ConversionPolicy, lower,
         };
         use MachineCastSpelling as E;
         assert!(self.is_shared_machine_operand());
@@ -2459,14 +2533,21 @@ impl KernelTerm {
             }
             // A literal can be observed through a different carrier. Lower
             // those conversions with the existing wrapper normalization.
-            let value = convert_value(
-                source
-                    .value_from_term(self.retained_machine_leaf().expect("literal"))
-                    .expect("supported legacy literal carrier"),
-                destination,
-            )
-            .expect("integer conversion");
-            return KernelTermImport::default().argument(&PureFunctionArgument::Value(value));
+            let operand = literal.value_operand(source);
+            // At the 128-bit boundary a literal needs an exact source
+            // reading. A narrower carrier can still hold a promoted word.
+            let (written, _) = literal.written_bits();
+            assert!(
+                source.format().bits() != 64 || written.format().bits() <= 64,
+                "wide literal at 64-bit carrier"
+            );
+            if source.format().bits() == 128 || destination.format().bits() == 128 {
+                assert!(
+                    MachineOperandView::Shared(&operand).accepts_cast_operand(source),
+                    "wide conversion source"
+                );
+            }
+            return operand.cast_written_literal(source, destination);
         }
         let value = match lower(source, destination, ConversionPolicy::Modular).lowering {
             C::Identity => self.clone(),
@@ -2506,16 +2587,39 @@ impl KernelTerm {
                 }
             }
         };
-        if let Some(word) = value.retained_machine_leaf()
-            && matches!(value.node(), KernelTermNode::MachineLiteral(_))
-        {
-            return KernelTermImport::default().machine(
-                destination,
-                &word.in_format32(destination).in_narrow_format(destination),
-            );
+        if let KernelTermNode::MachineLiteral(literal) = value.node() {
+            return literal.value_operand(destination);
         }
         value.with_machine_observation_type(destination)
     }
+}
+
+#[test]
+fn literal_conversions_preserve_promotions_and_the_written_low_word() {
+    use MachineIntegerType::*;
+    let _session = crate::kernel::VerificationSession::enter();
+    let exports = KernelTermExport::machine_export_count();
+    for (written, source, bits, destination, expected) in [
+        (Int32, Int8, u32::MAX as u128, Int64, u64::MAX as u128),
+        (UInt32, Int16, 0xffff_8000, UInt128, u128::MAX - 32767),
+        (Int32, UInt8, 0xff, UInt64, 0xff),
+        (UInt32, UInt16, 0xffff, Int32, 0xffff),
+        (Int64, UInt64, 0x8000_0001_ffff_fffe, UInt32, 0xffff_fffe),
+        (UInt64, Int64, 0x7fff_ffff_8000_0000, Int32, 0x8000_0000),
+        (Int64, UInt64, u64::MAX as u128, Int64, u64::MAX as u128),
+        (UInt64, Int64, 1 << 63, UInt64, 1 << 63),
+        (UInt64, UInt32, 1 << 62, UInt64, 1 << 62),
+    ] {
+        let input = KernelTerm::machine_word(written, bits).with_machine_observation_type(source);
+        let result = input.checking_legacy_machine_conversion(source, destination);
+        assert_eq!(
+            result,
+            KernelTerm::machine_word(destination, expected),
+            "{written:?} read at {source:?} to {destination:?}"
+        );
+        assert!(!input.has_cached_machine_leaf());
+    }
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
 }
 
 #[cfg(test)]
