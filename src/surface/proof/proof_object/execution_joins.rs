@@ -1539,6 +1539,124 @@ impl<'a> Proof<'a> {
         self.resume_parent_after_sibling_join(record, ids, parts)
     }
 
+    /// Publish the sole live child under the original branch identity.
+    /// Its sibling owns all of its remaining obligations and tactics.
+    pub(in crate::surface::proof) fn resume_after_departure(
+        &self,
+        record: &ExecutionProofCaseSplit<'a>,
+        live_then: bool,
+        ensuring: Option<&[ProofAssertion]>,
+    ) -> Result<Self, ClickError> {
+        let [left, right] =
+            self.partition_steps_since(&record.marker, record.split, record.arm_branches)?;
+        let live = self.focus_execution_if_arm(record, live_then)?;
+        let finished = self.focus_execution_if_arm(record, !live_then)?;
+        let terminal = finished
+            .execution()
+            .ok_or_else(|| self.step_error("lost finishing execution"))?;
+        let mut execution = live
+            .execution()
+            .cloned()
+            .ok_or_else(|| self.step_error("lost continuing execution"))?;
+        let paths =
+            terminal.core.frontier.execution().ok_or_else(|| {
+                self.step_error("an arm must reach its exit before leaving the join")
+            })?;
+        let mut departures = Vec::new();
+        for index in 0..paths.path_count() {
+            if let Some(id) = terminal.departure_id(index)
+                && record
+                    .parent_execution
+                    .presentation
+                    .departures
+                    .contains_key(&id)
+            {
+                continue;
+            }
+            let id = if let Some(id) = terminal.departure_id(index) {
+                id
+            } else {
+                let id = new_terminal_execution_route()?;
+                departures.push(id);
+                id
+            };
+            let mut outcome = terminal.evidence_for_outcome(index);
+            let facts = terminal
+                .core
+                .pending_loop_return_pure_facts(index)
+                .cloned()
+                .or_else(|| {
+                    outcome
+                        .checked_leaf_facts
+                        .as_ref()
+                        .map(|cache| cache.1.clone())
+                })
+                .unwrap_or_else(|| finished.facts().clone());
+            outcome.departure_tactics.get_or_insert_with(|| {
+                Arc::new(Departure {
+                    id,
+                    tactics: terminal.presentation.post_execution_tactics.clone(),
+                })
+            });
+            execution
+                .core
+                .retain_completed_path(
+                    &record.parent_execution.core,
+                    &terminal.core,
+                    index,
+                    facts,
+                    crate::kernel::proof::ExitOwner::Arm(id),
+                )
+                .map_err(|reason| {
+                    self.step_error(format!("cannot retain finished arm: {reason:?}"))
+                })?;
+            execution
+                .presentation
+                .departures
+                .insert(id, Arc::new(outcome));
+        }
+        let parent = record.marker.node.focused_branch;
+        let state = live
+            .state
+            .publish_reserved_checked_frontier_join(
+                record.split,
+                record.arm_branches,
+                parent,
+                live.facts().clone(),
+                execution,
+                Vec::new(),
+                Vec::new(),
+            )
+            .map_err(|_| self.step_error("cannot resume continuing arm"))?;
+        let mut left = ProofCertificate::from_steps(left)?;
+        let mut right = ProofCertificate::from_steps(right)?;
+        let departed = if live_then { &mut right } else { &mut left };
+        departed.departures = Some(Arc::new(departures));
+        let step = record
+            .case_condition
+            .step(ensuring.map(<[_]>::to_vec), left, right);
+        let node = ProofNode::step_child(
+            record
+                .marker
+                .node
+                .parent
+                .as_ref()
+                .expect("a split has a parent"),
+            parent,
+            Arc::new(step),
+        );
+        let joined = Self {
+            state,
+            node,
+            ..live
+        };
+        if let Some(assertions) = ensuring {
+            joined.check_sole_arm_interface(assertions)
+        } else {
+            Ok(joined)
+        }
+    }
+
     /// The sibling has its own checked iteration leaf. Return the sole
     /// continuing arm to the enclosing split under its parent's identity.
     /// Keep the case choice on the path for the loop certificate merger.
@@ -1988,9 +2106,11 @@ impl<'a> Proof<'a> {
         let trace_arm_paths = crate::surface::proof_trace::enabled_for(self.claim_label())
             .then(|| completed_arms.map(|completed| completed.path_count()));
         let can_share_publication = !call_outcomes
+            && parent_execution.presentation.departures.is_empty()
             && arms.iter().zip(completed_arms).all(|(arm, completed)| {
                 arm.execution.core.frontier_loop_rules.is_empty()
                     && arm.execution.presentation.loop_return_proofs.is_empty()
+                    && arm.execution.presentation.departures.is_empty()
                     && completed.path_count() == arm.execution.core.execution_evidence().len()
                     && arm.introduced_facts.iter().all(|fact| {
                         completed.common_facts_contain(&ExecutionPureFact::new(fact.clone()))
@@ -2059,6 +2179,20 @@ impl<'a> Proof<'a> {
                 arm_case_facts.ensure_indexed();
                 for (arm_path_index, path) in completed.paths().iter().enumerate() {
                     let mut path_evidence = arm.execution.evidence_for_outcome(arm_path_index);
+                    // A departure inherited by both arms predates this
+                    // choice. Publish it once, without either arm's facts.
+                    if let Some(id) = arm.execution.departure_id(arm_path_index)
+                        && parent_execution.presentation.departures.contains_key(&id)
+                    {
+                        if arm_index == 0 {
+                            paths.push(path.clone());
+                            execution_evidence.push(
+                                arm.execution.core.execution_evidence()[arm_path_index].clone(),
+                            );
+                            outcome_evidence.push(path_evidence);
+                        }
+                        continue;
+                    }
                     // A guard that finished before this split never takes
                     // either of these arms. Both copied its retained path.
                     if let Some(returned) = &path_evidence.loop_return
@@ -2472,9 +2606,27 @@ impl<'a> Proof<'a> {
                 .pending_loop_paths_since(&parent.core)
                 .ok_or_else(|| self.step_error("joining arm lost its inherited loop exits"))?;
             for mut path in paths {
-                let index = path
-                    .loop_index
-                    .ok_or_else(|| self.step_error("loop path has no owner"))?;
+                if let crate::kernel::proof::ExitOwner::Arm(id) = path.owner {
+                    let evidence = arm
+                        .execution
+                        .presentation
+                        .departures
+                        .get(&id)
+                        .ok_or_else(|| self.step_error("finished arm lost its outcome"))?;
+                    execution
+                        .presentation
+                        .departures
+                        .insert(id, evidence.clone());
+                    execution.core.append_checked_pending_loop_path(path);
+                    continue;
+                }
+                let crate::kernel::proof::ExitOwner::Loop {
+                    loop_index: Some(index),
+                    ref mut return_index,
+                } = path.owner
+                else {
+                    return Err(self.step_error("loop path has no owner"));
+                };
                 let planned = arm
                     .execution
                     .presentation
@@ -2492,12 +2644,12 @@ impl<'a> Proof<'a> {
                 if !Arc::ptr_eq(&merged.paths, &planned.paths) {
                     let mut proof = planned
                         .paths
-                        .get(path.return_index)
+                        .get(*return_index)
                         .ok_or_else(|| self.step_error("loop path lost its checked return proof"))?
                         .clone();
-                    path.return_index = merged.paths.len();
+                    *return_index = merged.paths.len();
                     if let Some(guard) = &mut Arc::make_mut(&mut proof).otherwise {
-                        Arc::make_mut(guard).ordinal = path.return_index;
+                        Arc::make_mut(guard).ordinal = *return_index;
                     }
                     Arc::make_mut(&mut merged.paths).push(proof);
                 }
@@ -3877,13 +4029,25 @@ impl<'a> Proof<'a> {
         &self,
         record: &ExecutionSplit<'a>,
     ) -> Result<Self, ClickError> {
+        self.finish_bounded_arm(record, self.focused_branch_id())
+    }
+    pub(in crate::surface::proof) fn finish_nested_arm(
+        &self,
+        record: &ExecutionSplit<'a>,
+        inner: &ExecutionProofCaseSplit<'a>,
+    ) -> Result<Self, ClickError> {
+        self.finish_bounded_arm(record, inner.marker.node.focused_branch)
+    }
+    fn finish_bounded_arm(
+        &self,
+        record: &ExecutionSplit<'a>,
+        owner_id: BranchId,
+    ) -> Result<Self, ClickError> {
         let owner = &record.parent_execution.core.frontier;
         if !matches!(
             owner.region,
             ExecutionRegionKind::Function | ExecutionRegionKind::LoopBody
-        ) || !record
-            .arm_branches
-            .contains(&Some(self.focused_branch_id()))
+        ) || !record.arm_branches.contains(&Some(owner_id))
         {
             return Err(self
                 .step_error("`finish()` requires a direct C branch arm in a function or loop proof")

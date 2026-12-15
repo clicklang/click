@@ -435,6 +435,7 @@ impl<'a> Proof<'a> {
     /// [`ProofCertificate::from_steps`] checks them, one step at a time as
     /// each joins a lineage; a lineage that fails either check is handed to
     /// `from_steps` itself, so the refusal is the one it always was.
+    #[cfg(test)]
     pub(in crate::surface::proof) fn path_certificate(
         &self,
     ) -> Result<ProofCertificate, ClickError> {
@@ -442,11 +443,32 @@ impl<'a> Proof<'a> {
         if steps.invalid || steps.arithmetic_using {
             return ProofCertificate::from_steps(steps.to_vec());
         }
-        Ok(ProofCertificate::from_admitted_steps(steps.to_vec()))
+        Ok(ProofCertificate::from_validated_steps(steps.to_vec()))
     }
 
-    /// The number of steps in [`Self::path_certificate`], or its refusal,
-    /// without building it.
+    /// Copy only the steps appended in the current iteration block.
+    pub(in crate::surface::proof) fn path_suffix(
+        &self,
+        start: usize,
+    ) -> Result<Vec<ProofStep>, ClickError> {
+        let path = self.node.lineage_steps(self.focused_branch_id());
+        if path.invalid || path.arithmetic_using {
+            ProofCertificate::from_steps(path.to_vec())?;
+        }
+        let mut cursor = &path;
+        if start > cursor.len {
+            return Err(self.step_error("iteration block lost its checked prefix"));
+        }
+        let mut steps = Vec::with_capacity(cursor.len - start);
+        while cursor.len > start {
+            let (step, prior) = cursor.link.as_ref().expect("nonempty checked path");
+            steps.push((**step).clone());
+            cursor = prior;
+        }
+        steps.reverse();
+        Ok(steps)
+    }
+
     pub(in crate::surface::proof) fn path_step_count(&self) -> Result<usize, ClickError> {
         let steps = self.node.lineage_steps(self.focused_branch_id());
         if steps.invalid || steps.arithmetic_using {

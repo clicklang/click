@@ -3083,6 +3083,7 @@ mod outcome_case_tests {
                 &root,
                 &mut facts,
                 OutcomeEvidence {
+                    departure_tactics: None,
                     terminal_statement_case: None,
                     checked_leaf_facts: None,
                     loop_return: None,

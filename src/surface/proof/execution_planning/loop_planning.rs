@@ -1300,34 +1300,18 @@ pub(in crate::surface::proof) fn plan_automatic_loop_preservation_body(
     )
     .with_surface_local_scope(&phase_proof_scope(environment))
     .with_loop_iterations(preservation.iterations());
-    let completed = walk_loop_body(root)?;
-    let mut paths = Vec::new();
-    for leaf in completed {
+    let mut tree = IterationProof::new();
+    let completed = walk_loop_body(root, &mut tree, 0)?;
+    for leaf in &completed {
         let context_execution = leaf.execution_view()?.execution.clone();
         if let Some(blocker) = &context_execution.presentation.surface_record.blocker {
             return Err(ClickError::new(format!(
                 "`{claim_label}` automatic preservation could not lower a body step: {blocker}"
             )));
         }
-        let case_path = context_execution
-            .presentation
-            .case_assumptions
-            .iter()
-            .map(ProofCaseChoice::from)
-            .collect::<Vec<_>>();
-        let surface_tactics = leaf.path_certificate()?.to_proof_tactics();
-        let (certificate, selected_offsets) =
-            certificate_leaf_for_case_path(claim_label.printed(), &surface_tactics, &case_path)?;
-        let case_offsets = selected_offsets
-            .or_else(|| recorded_case_offsets(&context_execution.presentation, case_path.len()));
-        paths.push(PathCertificate {
-            case_path,
-            case_offsets,
-            certificate,
-        });
     }
     Ok(AutomaticLoopBody {
-        certificate: merge_phase_path_aligned_certificates(claim_label.printed(), paths)?,
+        certificate: tree.build(vec![Some(Vec::new()); completed.len()])?,
     })
 }
 
@@ -1341,13 +1325,17 @@ pub(in crate::surface::proof) fn plan_automatic_loop_preservation_body(
 /// one of the body's ends or function exit.
 pub(in crate::surface::proof) fn walk_loop_body<'a>(
     root: Proof<'a>,
+    tree: &mut IterationProof,
+    base: usize,
 ) -> Result<Vec<Proof<'a>>, ClickError> {
-    let mut pending = vec![root];
+    let mut pending = vec![(root, tree.cursor())];
     let mut completed = Vec::new();
     let mut steps = 0usize;
     let mut splits = 0usize;
-    while let Some(proof) = pending.pop() {
+    while let Some((proof, block)) = pending.pop() {
+        tree.focus(block);
         if proof.is_at_region_boundary() || proof.execution_view()?.frontier.is_at_function_exit() {
+            tree.leaf(&proof, base + completed.len())?;
             completed.push(proof);
             continue;
         }
@@ -1360,14 +1348,14 @@ pub(in crate::surface::proof) fn walk_loop_body<'a>(
             .statement(view.frontier.next_statement_index)
             .is_some_and(|region| matches!(region.kind, SourceStatementKind::If { .. }));
         if !at_branch {
-            pending.extend(preservation_step_paths(&proof)?);
+            preservation_step_paths(&proof, tree, &mut pending)?;
             continue;
         }
         // A path may already know the condition, for example from assigning
         // a comparison to a Boolean local. Retain its checked branch step.
         let error = match preservation_smart_step(&proof) {
             Ok(stepped) => {
-                pending.push(stepped);
+                pending.push((stepped, tree.cursor()));
                 continue;
             }
             Err(error) => error,
@@ -1384,8 +1372,17 @@ pub(in crate::surface::proof) fn walk_loop_body<'a>(
             let prepared = proof.prepare_execution_match(false, 0)?;
             let plan = prepared.plan_execution_match(&split)?;
             splits += 1;
+            let slots = tree.split(&prepared, IterationSplit::Match(split.clone()))?;
+            for index in 0..split.arms.len() {
+                if let Some(cert) = plan.excluded_certificate(index) {
+                    tree.excluded(slots, index, cert);
+                }
+            }
             for index in plan.live_cases() {
-                pending.push(prepared.enter_execution_match_arm(&plan, index)?);
+                let child = prepared.enter_execution_match_arm(&plan, index)?;
+                tree.enter(slots, index, &child)?;
+                tree.finish(&child)?;
+                pending.push((child, tree.cursor()));
             }
             continue;
         }
@@ -1406,8 +1403,17 @@ pub(in crate::surface::proof) fn walk_loop_body<'a>(
         )?;
         let (split, ids) = proof.split_preservation_case(&condition, 0)?;
         splits += 1;
-        for id in ids.into_iter().flatten() {
-            pending.extend(preservation_step_paths(&split.focus_branch(id)?)?);
+        let slots = tree.split(
+            &proof,
+            IterationSplit::Logical(ProofCaseCondition::If(condition), None),
+        )?;
+        for (side, id) in ids.into_iter().enumerate() {
+            if let Some(id) = id {
+                let child = split.focus_branch(id)?;
+                tree.enter(slots, side, &child)?;
+                tree.finish(&child)?;
+                preservation_step_paths(&child, tree, &mut pending)?;
+            }
         }
     }
     Ok(completed)
@@ -1417,19 +1423,35 @@ pub(in crate::surface::proof) fn walk_loop_body<'a>(
 /// path cases, such as a comparison assigned to a local, is first split on
 /// the condition that separates them, as the implicit tail splits it, and each
 /// case is stepped.
-fn preservation_step_paths<'a>(proof: &Proof<'a>) -> Result<Vec<Proof<'a>>, ClickError> {
+fn preservation_step_paths<'a>(
+    proof: &Proof<'a>,
+    tree: &mut IterationProof,
+    pending: &mut Vec<(Proof<'a>, usize)>,
+) -> Result<(), ClickError> {
     let error = match preservation_smart_step(proof) {
-        Ok(stepped) => return Ok(vec![stepped]),
+        Ok(stepped) => {
+            pending.push((stepped, tree.cursor()));
+            return Ok(());
+        }
         Err(error) => error,
     };
     let Some(condition) = error.path_case_condition() else {
         return Err(error);
     };
     let (split, ids) = proof.split_preservation_case(condition, 0)?;
-    ids.into_iter()
-        .flatten()
-        .map(|id| preservation_smart_step(&split.focus_branch(id)?))
-        .collect()
+    let slots = tree.split(
+        proof,
+        IterationSplit::Logical(ProofCaseCondition::If(condition.clone()), None),
+    )?;
+    for (side, id) in ids.into_iter().enumerate() {
+        if let Some(id) = id {
+            let child = split.focus_branch(id)?;
+            tree.enter(slots, side, &child)?;
+            tree.finish(&child)?;
+            pending.push((preservation_smart_step(&child)?, tree.cursor()));
+        }
+    }
+    Ok(())
 }
 
 pub(in crate::surface::proof) struct LoopPreservationProofResult {
@@ -1704,7 +1726,7 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
         root.register_trace_scope_under(parent_lineage);
     }
     let mut leaves = Vec::new();
-    let mut refuted_case_paths = Vec::new();
+    let mut tree = IterationProof::new();
     let mut unfinished = Vec::new();
     advance_preservation_region(
         root,
@@ -1715,7 +1737,7 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
         owning_source_index,
         &claim_label,
         &mut leaves,
-        &mut refuted_case_paths,
+        &mut tree,
         &mut unfinished,
         None,
     )?;
@@ -1733,7 +1755,7 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
             )
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let mut certificate_paths = Vec::new();
+    let mut closers = vec![None; leaves.len()];
     let mut final_exit_candidates = Vec::new();
     let mut early_exits = Vec::new();
     // The points each leaving path recorded during its pass, from the start
@@ -1751,24 +1773,7 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
     let mut back_edge_states = Vec::new();
 
     let mut nested_loop_rules = Vec::new();
-    for (execution, path_certificate) in refuted_case_paths {
-        let case_path = execution
-            .presentation
-            .case_assumptions
-            .iter()
-            .map(ProofCaseChoice::from)
-            .collect::<Vec<_>>();
-        let source_tactics = path_certificate.to_proof_tactics();
-        let (certificate, selected_offsets) =
-            certificate_leaf_for_case_path(claim_label.printed(), &source_tactics, &case_path)?;
-        let case_offsets = selected_offsets
-            .or_else(|| recorded_case_offsets(&execution.presentation, case_path.len()));
-        certificate_paths.push(PathCertificate {
-            case_path,
-            case_offsets,
-            certificate,
-        });
-    }
+
     // A path whose script ran out of tactics is reported only after the
     // finished paths have closed their back edges below, so a wrong
     // `close_invariants` on a finished arm is named while its sibling arm
@@ -1784,6 +1789,7 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
         .map(|path| path.report(claim_label.printed(), &leaves));
     let mut selected_guards = BTreeMap::new();
     for (leaf_index, leaf) in leaves.into_iter().enumerate() {
+        let before_restore = leaf.path_step_count()?;
         let leaf = leaf.restore_maintenance_scopes()?;
         leaf.record_nested_accepted_trace(&claim_label, leaf_index);
         let context_execution = leaf.execution_view()?.execution.clone();
@@ -1796,21 +1802,16 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
             }
         }
         let context_frontier = leaf.execution_view()?.frontier.clone();
-        let case_path = context_execution
-            .presentation
-            .case_assumptions
-            .iter()
-            .map(|case| {
-                if let Some(index) = case.loop_guard
-                    && let Some(site) = proof_site_for_driver.as_ref()
-                    && capture_selects_source(expansion_capture.as_deref(), site, case.tactic_index)
-                {
-                    selected_guards.insert(case.tactic_index, index);
-                }
-                ProofCaseChoice::from(case)
-            })
-            .collect::<Vec<_>>();
-        let source_tactics = leaf.path_certificate()?.to_proof_tactics();
+        for case in &context_execution.presentation.case_assumptions {
+            if let Some(index) = case.loop_guard
+                && let Some(site) = proof_site_for_driver.as_ref()
+                && capture_selects_source(expansion_capture.as_deref(), site, case.tactic_index)
+            {
+                selected_guards.insert(case.tactic_index, index);
+            }
+        }
+
+        let mut tail = leaf.path_suffix(before_restore)?;
         // Automatically planned splits already give each path its own
         // execution tail. Request the ordinary closer on each back edge.
         let region_solve = context_execution
@@ -1986,15 +1987,21 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
         // An inner loop may return while this iteration continues. Export
         // those checked terminal paths through the outer rule as well.
         for pending in checked_execution.core.pending_loop_returns() {
-            let Some(nested) = pending
-                .loop_index
+            let crate::kernel::proof::ExitOwner::Loop {
+                loop_index: inner_loop,
+                return_index,
+            } = pending.owner
+            else {
+                return Err(ClickError::new("an iteration must own its returned paths"));
+            };
+            let Some(nested) = inner_loop
                 .and_then(|index| {
                     checked_execution
                         .presentation
                         .loop_return_proofs
                         .get(&index)
                 })
-                .and_then(|proofs| proofs.paths.get(pending.return_index))
+                .and_then(|proofs| proofs.paths.get(return_index))
             else {
                 return Err(ClickError::new("nested loop return lost its surface owner"));
             };
@@ -2070,7 +2077,6 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
                     });
                 }
                 return_proofs.push(Arc::new(LoopReturnProof {
-                    call_exit: context_execution.presentation.call_exit,
                     otherwise: None,
                     loop_index,
                     source_occurrence: Some(environment.frontier_loop_source.loop_source_index),
@@ -2082,7 +2088,7 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
                         ));
                         owners
                     },
-                    case_path: case_path.clone(),
+                    arm_route: tree.return_route(leaf_index),
                     tactics,
                     batch_captures: context_execution
                         .presentation
@@ -2241,35 +2247,17 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
                 closer_tactics.is_empty(),
             );
         }
-        if context_execution
-            .presentation
-            .call_exit
-            .is_some_and(|exit| exit.certified_in_sibling)
-        {
-            continue;
-        }
-        let (prefix, selected_offsets) =
-            certificate_leaf_for_case_path(claim_label.printed(), &source_tactics, &case_path)?;
-        let case_offsets = selected_offsets
-            .or_else(|| recorded_case_offsets(&context_execution.presentation, case_path.len()));
-        let mut leaf_tactics = prefix.to_proof_tactics().to_vec();
-        leaf_tactics.extend(closer_tactics);
-        let certificate = ProofCertificate::from_proof_tactics(&leaf_tactics).map_err(|error| {
-            ClickError::new(format!(
-                "`{claim_label}` produced an invalid preservation leaf certificate: {error}"
-            ))
-        })?;
-        certificate_paths.push(PathCertificate {
-            case_path: case_path.clone(),
-            case_offsets,
-            certificate,
-        });
+        tail.extend(
+            ProofCertificate::from_proof_tactics(&closer_tactics)
+                .expect("the loop closer is a simple proof")
+                .into_steps(),
+        );
+        closers[leaf_index] = Some(tail);
     }
     if let Some(frontier) = deferred_frontier {
         return Err(frontier);
     }
-    let certificate =
-        merge_phase_path_aligned_certificates(claim_label.printed(), certificate_paths)?;
+    let certificate = tree.build(closers)?;
     if let Some(site) = proof_site_for_driver.as_ref() {
         for (source, index) in selected_guards {
             let step = checked_loop_step(certificate.steps(), index, Some(source))

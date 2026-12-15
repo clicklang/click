@@ -43,7 +43,7 @@ pub(crate) use execution::{
     CheckedCallEvents, CheckedCallOutcomeSplit, CheckedExecutionEvent, CheckedProofCasePartition,
     CheckedResourceObservation, CompletedExecutionFacts, ContractEntryAuthority, EvidenceRefusal,
     ExceptionalContinuation, ExceptionalEntry, ExecutionEvidence, ExecutionFrontier,
-    ExecutionProofCore, ExecutionRegionKind, FrontierPosition, InstanceUnfoldError,
+    ExecutionProofCore, ExecutionRegionKind, ExitOwner, FrontierPosition, InstanceUnfoldError,
     LoopControlExit, LoopPhaseSource, OpenedContractEntry, OpenedEntryFactSource,
     OutcomeEvidenceFork, PreparedResourceObservation, PreparedResourceOpening,
     ProofExecutionContinuation, ProofExecutionState, RejectedResourceRewriteFact,

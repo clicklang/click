@@ -2243,23 +2243,15 @@ pub(super) struct PlannedLoopReturns {
     pub(super) entry_facts: PureFactStore,
 }
 
-#[derive(Clone, Copy, Debug)]
-pub(super) struct MaintenanceCallExit {
-    pub(super) offset: usize,
-    pub(super) returned: bool,
-    pub(super) certified_in_sibling: bool,
-}
-
 /// Surface ownership of one returned loop path. It grants no proof authority:
 /// finalization still checks the kernel outcome and all contract obligations.
 #[derive(Clone)]
 pub(super) struct LoopReturnProof {
-    pub(super) call_exit: Option<MaintenanceCallExit>,
     pub(super) otherwise: Option<Arc<FinishingLoopOutcome>>,
     pub(super) loop_index: usize,
     pub(super) source_occurrence: Option<usize>,
     pub(super) owners: PersistentSequence<(usize, usize)>,
-    pub(super) case_path: Vec<ProofCaseChoice>,
+    pub(super) arm_route: Vec<(usize, usize)>,
     pub(super) tactics: PersistentSequence<DeferredPostExecutionTactic>,
     pub(super) capture: Option<DeferredTacticCapture>,
     pub(super) batch_captures: imbl::OrdMap<usize, DeferredTacticCapture>,
@@ -2657,81 +2649,49 @@ pub(super) fn append_loop_return_closers(
     returns: &[LoopReturnClosure],
     claim_index: Option<usize>,
 ) -> Result<(), ClickError> {
+    // Exact addresses retained while building the iteration. Repeated
+    // conditions and two matches on the same value have distinct slots.
     fn arm<'a>(
-        steps: &'a mut Vec<ProofStep>,
-        choices: &[ProofCaseChoice],
-        mut start: usize,
+        mut steps: &'a mut Vec<ProofStep>,
+        route: &[(usize, usize)],
     ) -> Result<&'a mut Vec<ProofStep>, ClickError> {
-        let mut choices = choices;
-        while let Some((choice, rest)) = choices.split_first()
-            && let Some(loop_index) = choice.loop_guard
-        {
-            let next = steps[start..].iter().position(|step| {
-                matches!(step, ProofStep::Loop(clause) if clause.region == CodeRegion::Loop(loop_index))
-            }).map(|offset| start + offset).ok_or_else(|| {
-                ClickError::new("loop return lost its nested guard phase")
-            })?;
-            if choice.value {
-                let ProofStep::Loop(clause) = &mut steps[next] else {
-                    unreachable!()
-                };
-                let otherwise = clause.otherwise_proof.as_mut().ok_or_else(|| {
-                    ClickError::new("loop return lost its nested otherwise proof")
-                })?;
-                return arm(otherwise.steps_mut(), rest, 0);
-            }
-            choices = rest;
-            start = next + 1;
-        }
-        let Some((choice, rest)) = choices.split_first() else {
-            return Ok(steps);
-        };
-        let position = steps[start..]
-            .iter()
-            .position(|step| match step {
-                ProofStep::If { condition, .. } => {
-                    choice.match_arm.is_none() && *condition == choice.condition
+        for &(index, side) in route {
+            crate::instrumentation::record_deterministic_work(1);
+            let missing = || ClickError::new("loop return lost its checked arm");
+            let proof = match steps.get_mut(index).ok_or_else(missing)? {
+                ProofStep::If {
+                    then_proof,
+                    else_proof,
+                    ..
                 }
-                ProofStep::Match { .. } => choice.match_arm.is_some(),
-                _ => false,
-            })
-            .map(|offset| start + offset)
-            .ok_or_else(|| ClickError::new("loop return lost its preservation arm"))?;
-        match &mut steps[position] {
-            ProofStep::If {
-                then_proof,
-                else_proof,
-                ..
-            } => arm(
-                if choice.value {
-                    then_proof.steps_mut()
-                } else {
-                    else_proof.steps_mut()
-                },
-                rest,
-                0,
-            ),
-            ProofStep::Match {
-                arms, continuation, ..
-            } => {
-                let case = choice.match_arm.as_ref().expect("matched by constructor");
-                let proof = match &case.destination {
-                    ProofMatchDestination::Constructor(index) => {
-                        &mut arms
-                            .get_mut(*index)
-                            .ok_or_else(|| ClickError::new("loop return lost its match arm"))?
-                            .proof
+                | ProofStep::Branch {
+                    then_proof,
+                    else_proof,
+                    ..
+                }
+                | ProofStep::Cases {
+                    left_proof: then_proof,
+                    right_proof: else_proof,
+                    ..
+                }
+                | ProofStep::CallOutcomes {
+                    returned_proof: then_proof,
+                    threw_proof: else_proof,
+                    ..
+                } => {
+                    if side == 0 {
+                        then_proof
+                    } else {
+                        else_proof
                     }
-                    ProofMatchDestination::Continuation(_) => {
-                        continuation.as_mut().ok_or_else(|| {
-                            ClickError::new("loop return lost its match continuation")
-                        })?
-                    }
-                };
-                arm(proof.steps_mut(), rest, 0)
-            }
-            _ => unreachable!(),
+                }
+                ProofStep::Match { arms, .. } => &mut arms.get_mut(side).ok_or_else(missing)?.proof,
+                ProofStep::Loop(clause) => clause.otherwise_proof.as_mut().ok_or_else(missing)?,
+                _ => return Err(missing()),
+            };
+            steps = proof.steps_mut();
         }
+        Ok(steps)
     }
     type LoopClosers<'a> =
         BTreeMap<(usize, Option<usize>), Vec<(&'a LoopReturnProof, Vec<ProofTactic>)>>;
@@ -2760,24 +2720,7 @@ pub(super) fn append_loop_return_closers(
                             .ok_or_else(|| {
                                 ClickError::new("loop return lost its enclosing proof phase")
                             })?;
-                            let target = arm(phase.steps_mut(), &returned.case_path, 0)?;
-                            let target = if let Some(exit) = returned.call_exit {
-                                let Some(ProofStep::CallOutcomes {
-                                    returned_proof,
-                                    threw_proof,
-                                    ..
-                                }) = target.get_mut(exit.offset)
-                                else {
-                                    return Err(ClickError::new("loop exit lost its call outcome"));
-                                };
-                                if exit.returned {
-                                    returned_proof.steps_mut()
-                                } else {
-                                    threw_proof.steps_mut()
-                                }
-                            } else {
-                                target
-                            };
+                            let target = arm(phase.steps_mut(), &returned.arm_route)?;
                             let certificate = ProofCertificate::from_proof_tactics(&suffix)
                                 .map_err(|error| {
                                     ClickError::new(format!(

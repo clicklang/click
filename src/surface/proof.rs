@@ -768,6 +768,51 @@ struct IndexedTactic {
     tactic: ProofTactic,
 }
 
+/// A lowered arm can target the enclosing goal directly or contain a
+/// child that does so. Deferred outcome proofs need this distinction when
+/// selecting a goal. Neither effect changes the current execution cursor.
+/// Only reaching the actual Finish instruction transfers that cursor.
+#[derive(Clone, Copy, Default)]
+struct ArmEffect {
+    direct: bool,
+    nested: bool,
+}
+
+struct ProofContinuation {
+    next: Box<InternalProofNode>,
+    effect: ArmEffect,
+}
+impl ProofContinuation {
+    fn end() -> Self {
+        Self::new(InternalProofNode::Done, false)
+    }
+    fn new(next: InternalProofNode, direct: bool) -> Self {
+        let mut effect = next.effect();
+        effect.direct |= direct;
+        Self {
+            next: Box::new(next),
+            effect,
+        }
+    }
+    fn as_ref(&self) -> &InternalProofNode {
+        &self.next
+    }
+    fn as_mut(&mut self) -> &mut InternalProofNode {
+        &mut self.next
+    }
+}
+impl std::ops::Deref for ProofContinuation {
+    type Target = InternalProofNode;
+    fn deref(&self) -> &Self::Target {
+        &self.next
+    }
+}
+impl std::ops::DerefMut for ProofContinuation {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.next
+    }
+}
+
 enum InternalProofNode {
     Done,
     Match {
@@ -775,18 +820,18 @@ enum InternalProofNode {
         source_index: usize,
         proof_match: Arc<ProofMatch>,
         arms: Vec<InternalProofNode>,
-        continuation: Box<InternalProofNode>,
+        continuation: ProofContinuation,
     },
     Linear {
         tactics: Vec<IndexedTactic>,
-        continuation: Box<InternalProofNode>,
+        continuation: ProofContinuation,
     },
     Open {
         index: usize,
         source_index: usize,
         resource: OpenTarget,
         body: Box<InternalProofNode>,
-        continuation: Box<InternalProofNode>,
+        continuation: ProofContinuation,
     },
     If {
         index: usize,
@@ -795,7 +840,7 @@ enum InternalProofNode {
         ensuring: Option<Vec<ProofAssertion>>,
         then_branch: Box<InternalProofNode>,
         else_branch: Box<InternalProofNode>,
-        continuation: Box<InternalProofNode>,
+        continuation: ProofContinuation,
     },
     /// `cases` on two sides of an available disjunction. A wider `cases`
     /// nests on the left, as `A or B or C` parses: `then_branch` is then
@@ -808,7 +853,7 @@ enum InternalProofNode {
         ensuring: Option<Vec<ProofAssertion>>,
         then_branch: Box<InternalProofNode>,
         else_branch: Box<InternalProofNode>,
-        continuation: Box<InternalProofNode>,
+        continuation: ProofContinuation,
     },
     Branch {
         index: usize,
@@ -816,13 +861,13 @@ enum InternalProofNode {
         ensuring: Option<Vec<ProofAssertion>>,
         then_branch: Box<InternalProofNode>,
         else_branch: Box<InternalProofNode>,
-        continuation: Box<InternalProofNode>,
+        continuation: ProofContinuation,
     },
     SwitchBranch {
         index: usize,
         source_index: usize,
         branch: Arc<ProofSwitchBranch>,
-        continuation: Box<InternalProofNode>,
+        continuation: ProofContinuation,
     },
     CallOutcomes {
         index: usize,
@@ -831,7 +876,7 @@ enum InternalProofNode {
         payload_bindings: [Option<String>; 2],
         returned_branch: Box<InternalProofNode>,
         threw_branch: Box<InternalProofNode>,
-        continuation: Box<InternalProofNode>,
+        continuation: ProofContinuation,
     },
 }
 
@@ -1041,9 +1086,9 @@ fn detach_generated_suffix_from_source_indices(
 }
 
 impl InternalProofNode {
-    fn continuation(&self) -> Option<&Self> {
-        match self {
-            Self::Done => None,
+    fn effect(&self) -> ArmEffect {
+        let continuation = match self {
+            Self::Done => return ArmEffect::default(),
             Self::Match { continuation, .. }
             | Self::Linear { continuation, .. }
             | Self::Open { continuation, .. }
@@ -1051,12 +1096,13 @@ impl InternalProofNode {
             | Self::Cases { continuation, .. }
             | Self::Branch { continuation, .. }
             | Self::SwitchBranch { continuation, .. }
-            | Self::CallOutcomes { continuation, .. } => Some(continuation),
-        }
+            | Self::CallOutcomes { continuation, .. } => continuation,
+        };
+        continuation.effect
     }
 
     /// The rest of the proof after this node, or `None` for `Done`.
-    fn continuation_mut(&mut self) -> Option<&mut Box<InternalProofNode>> {
+    fn continuation_mut(&mut self) -> Option<&mut ProofContinuation> {
         match self {
             InternalProofNode::Done => None,
             InternalProofNode::Match { continuation, .. }
@@ -1097,7 +1143,10 @@ impl Clone for InternalProofNode {
                         source_index: *source_index,
                         proof_match: proof_match.clone(),
                         arms: arms.clone(),
-                        continuation: Box::new(InternalProofNode::Done),
+                        continuation: ProofContinuation::new(
+                            InternalProofNode::Done,
+                            continuation.effect.direct,
+                        ),
                     },
                     continuation,
                 ),
@@ -1107,7 +1156,10 @@ impl Clone for InternalProofNode {
                 } => (
                     InternalProofNode::Linear {
                         tactics: tactics.clone(),
-                        continuation: Box::new(InternalProofNode::Done),
+                        continuation: ProofContinuation::new(
+                            InternalProofNode::Done,
+                            continuation.effect.direct,
+                        ),
                     },
                     continuation,
                 ),
@@ -1123,7 +1175,10 @@ impl Clone for InternalProofNode {
                         source_index: *source_index,
                         resource: resource.clone(),
                         body: body.clone(),
-                        continuation: Box::new(InternalProofNode::Done),
+                        continuation: ProofContinuation::new(
+                            InternalProofNode::Done,
+                            continuation.effect.direct,
+                        ),
                     },
                     continuation,
                 ),
@@ -1143,7 +1198,10 @@ impl Clone for InternalProofNode {
                         ensuring: ensuring.clone(),
                         then_branch: then_branch.clone(),
                         else_branch: else_branch.clone(),
-                        continuation: Box::new(InternalProofNode::Done),
+                        continuation: ProofContinuation::new(
+                            InternalProofNode::Done,
+                            continuation.effect.direct,
+                        ),
                     },
                     continuation,
                 ),
@@ -1163,7 +1221,10 @@ impl Clone for InternalProofNode {
                         ensuring: ensuring.clone(),
                         then_branch: then_branch.clone(),
                         else_branch: else_branch.clone(),
-                        continuation: Box::new(InternalProofNode::Done),
+                        continuation: ProofContinuation::new(
+                            InternalProofNode::Done,
+                            continuation.effect.direct,
+                        ),
                     },
                     continuation,
                 ),
@@ -1181,7 +1242,10 @@ impl Clone for InternalProofNode {
                         ensuring: ensuring.clone(),
                         then_branch: then_branch.clone(),
                         else_branch: else_branch.clone(),
-                        continuation: Box::new(InternalProofNode::Done),
+                        continuation: ProofContinuation::new(
+                            InternalProofNode::Done,
+                            continuation.effect.direct,
+                        ),
                     },
                     continuation,
                 ),
@@ -1195,7 +1259,10 @@ impl Clone for InternalProofNode {
                         index: *index,
                         source_index: *source_index,
                         branch: branch.clone(),
-                        continuation: Box::new(InternalProofNode::Done),
+                        continuation: ProofContinuation::new(
+                            InternalProofNode::Done,
+                            continuation.effect.direct,
+                        ),
                     },
                     continuation,
                 ),
@@ -1215,7 +1282,10 @@ impl Clone for InternalProofNode {
                         payload_bindings: payload_bindings.clone(),
                         returned_branch: returned_branch.clone(),
                         threw_branch: threw_branch.clone(),
-                        continuation: Box::new(InternalProofNode::Done),
+                        continuation: ProofContinuation::new(
+                            InternalProofNode::Done,
+                            continuation.effect.direct,
+                        ),
                     },
                     continuation,
                 ),
@@ -1232,9 +1302,41 @@ impl Clone for InternalProofNode {
 fn link_proof_segments(mut segments: Vec<InternalProofNode>) -> InternalProofNode {
     let mut proof = InternalProofNode::Done;
     while let Some(mut segment) = segments.pop() {
-        **segment
+        let child_leaves = |node: &InternalProofNode| {
+            let effect = node.effect();
+            effect.direct || effect.nested
+        };
+        let nested = match &segment {
+            InternalProofNode::Match { arms, .. } => arms.iter().any(child_leaves),
+            InternalProofNode::If {
+                then_branch,
+                else_branch,
+                ..
+            }
+            | InternalProofNode::Cases {
+                then_branch,
+                else_branch,
+                ..
+            }
+            | InternalProofNode::Branch {
+                then_branch,
+                else_branch,
+                ..
+            }
+            | InternalProofNode::CallOutcomes {
+                returned_branch: then_branch,
+                threw_branch: else_branch,
+                ..
+            } => child_leaves(then_branch) || child_leaves(else_branch),
+            InternalProofNode::Open { body, .. } => child_leaves(body),
+            _ => false,
+        };
+        let tail = segment
             .continuation_mut()
-            .expect("every segment holds a continuation") = proof;
+            .expect("every segment holds a continuation");
+        tail.effect.direct |= proof.effect().direct;
+        tail.effect.nested = nested || proof.effect().nested;
+        *tail.next = proof;
         proof = segment;
     }
     proof
@@ -1285,10 +1387,11 @@ fn build_internal_proof_at(
             })
         else {
             if !tactics.is_empty() {
-                segments.push(InternalProofNode::Linear {
-                    tactics: indexed_linear_tactics(tactics, index_offset, source_index_offset),
-                    continuation: Box::new(InternalProofNode::Done),
-                });
+                segments.push(indexed_linear_tactics(
+                    tactics,
+                    index_offset,
+                    source_index_offset,
+                ));
             }
             break;
         };
@@ -1300,14 +1403,11 @@ fn build_internal_proof_at(
                 .map(source_tactic_width)
                 .sum::<usize>();
         if control_index > 0 {
-            segments.push(InternalProofNode::Linear {
-                tactics: indexed_linear_tactics(
-                    &tactics[..control_index],
-                    index_offset,
-                    source_index_offset,
-                ),
-                continuation: Box::new(InternalProofNode::Done),
-            });
+            segments.push(indexed_linear_tactics(
+                &tactics[..control_index],
+                index_offset,
+                source_index_offset,
+            ));
         }
         let control = match control_tactic {
             ProofTactic::Match(proof_match) => {
@@ -1326,7 +1426,7 @@ fn build_internal_proof_at(
                     source_index,
                     proof_match: proof_match.clone(),
                     arms,
-                    continuation: Box::new(InternalProofNode::Done),
+                    continuation: ProofContinuation::end(),
                 }
             }
             ProofTactic::If(proof_if) => {
@@ -1346,7 +1446,7 @@ fn build_internal_proof_at(
                         index + 1,
                         source_index + 1 + then_width,
                     )?),
-                    continuation: Box::new(InternalProofNode::Done),
+                    continuation: ProofContinuation::end(),
                 }
             }
             ProofTactic::Cases(proof_cases) => build_cases_node(
@@ -1373,14 +1473,14 @@ fn build_internal_proof_at(
                         index + 1,
                         source_index + 1 + then_width,
                     )?),
-                    continuation: Box::new(InternalProofNode::Done),
+                    continuation: ProofContinuation::end(),
                 }
             }
             ProofTactic::SwitchBranch(branch) => InternalProofNode::SwitchBranch {
                 index,
                 source_index,
                 branch: branch.clone(),
-                continuation: Box::new(InternalProofNode::Done),
+                continuation: ProofContinuation::end(),
             },
             ProofTactic::CallOutcomes(outcomes) => {
                 let returned_width = source_tactic_count(&outcomes.returned_tactics);
@@ -1399,7 +1499,7 @@ fn build_internal_proof_at(
                         index + 1,
                         source_index + 1 + returned_width,
                     )?),
-                    continuation: Box::new(InternalProofNode::Done),
+                    continuation: ProofContinuation::end(),
                 }
             }
             ProofTactic::Open(proof_open) => InternalProofNode::Open {
@@ -1411,7 +1511,7 @@ fn build_internal_proof_at(
                     index + 1,
                     source_index + 1,
                 )?),
-                continuation: Box::new(InternalProofNode::Done),
+                continuation: ProofContinuation::end(),
             },
             _ => unreachable!("control-tactic search only returns structured tactics"),
         };
@@ -1475,7 +1575,7 @@ fn build_cases_node(
             index + 1,
             arms_source_start + earlier_width,
         )?),
-        continuation: Box::new(InternalProofNode::Done),
+        continuation: ProofContinuation::end(),
     })
 }
 
@@ -1488,14 +1588,17 @@ fn indexed_linear_tactics(
     tactics: &[ProofTactic],
     index_offset: usize,
     source_index_offset: usize,
-) -> Vec<IndexedTactic> {
+) -> InternalProofNode {
+    let mut direct = false;
     let mut source_index = source_index_offset;
-    tactics
+    let tactics = tactics
         .iter()
         .cloned()
         .enumerate()
         .map(|(index, tactic)| {
+            direct |= matches!(tactic, ProofTactic::Finish);
             if let ProofTactic::Synthetic(inner) = tactic {
+                direct |= matches!(*inner, ProofTactic::Finish);
                 // A synthetic tactic is no source site: its index lies past
                 // every source position, so no site lookup can match it.
                 return IndexedTactic {
@@ -1512,7 +1615,11 @@ fn indexed_linear_tactics(
             source_index += source_tactic_width(&indexed.tactic);
             indexed
         })
-        .collect()
+        .collect();
+    InternalProofNode::Linear {
+        tactics,
+        continuation: ProofContinuation::new(InternalProofNode::Done, direct),
+    }
 }
 
 /// Where synthetic tactics are numbered: far past any source script.

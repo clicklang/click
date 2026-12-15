@@ -592,8 +592,8 @@ struct MaintenanceResourceScope {
 /// frontier state, certificate-construction metadata, and persistent branch evidence.
 #[derive(Clone)]
 pub(in crate::surface::proof) struct ExecutionProofPresentation {
-    pub(in crate::surface::proof) call_exit: Option<MaintenanceCallExit>,
     maintenance_scope: Option<Arc<MaintenanceResourceScope>>,
+    pub(in crate::surface::proof) departures: PersistentMap<usize, Arc<OutcomeEvidence>>,
     pub(in crate::surface::proof) loop_return_proofs: PersistentMap<usize, PlannedLoopReturns>,
     /// The immutable states recorded at program points,
     /// which `at(selector, ...)` premises resolve against.
@@ -832,7 +832,39 @@ impl ExecutionProofState {
             .into();
     }
 
+    fn departure(&self, path_index: usize) -> Option<&OutcomeEvidence> {
+        let id = self.core.departure_at(path_index)?;
+        self.presentation.departures.get(&id).map(AsRef::as_ref)
+    }
+
+    pub(in crate::surface::proof) fn departure_id(&self, index: usize) -> Option<usize> {
+        self.core.departure_at(index).or_else(|| {
+            Some(
+                self.presentation
+                    .outcome_evidence
+                    .get(index)?
+                    .departure_tactics
+                    .as_ref()?
+                    .id,
+            )
+        })
+    }
+
+    pub(in crate::surface::proof) fn departure_tactics(
+        &self,
+        path_index: usize,
+    ) -> Option<&PersistentSequence<DeferredPostExecutionTactic>> {
+        self.departure(path_index)
+            .or_else(|| self.presentation.outcome_evidence.get(path_index))?
+            .departure_tactics
+            .as_ref()
+            .map(|departure| &departure.tactics)
+    }
+
     fn evidence_for_outcome(&self, path_index: usize) -> OutcomeEvidence {
+        if let Some(departure) = self.departure(path_index) {
+            return departure.clone();
+        }
         self.presentation
             .outcome_evidence
             .get(path_index)
@@ -844,6 +876,7 @@ impl ExecutionProofState {
                 Some(evidence)
             })
             .unwrap_or_else(|| OutcomeEvidence {
+                departure_tactics: None,
                 terminal_statement_case: None,
                 checked_leaf_facts: self.presentation.checked_leaf_facts.clone(),
                 loop_return: self.loop_return_proof(path_index).cloned(),
@@ -913,8 +946,8 @@ impl ExecutionProofState {
         Self::new(
             core,
             ExecutionProofPresentation {
-                call_exit: None,
                 loop_return_proofs: PersistentMap::default(),
+                departures: PersistentMap::default(),
                 maintenance_scope: None,
                 recorded_states,
                 surface_propositions,
@@ -1417,8 +1450,14 @@ struct TerminalStatementCase {
     point: ProgramPointRef,
 }
 
+struct Departure {
+    id: usize,
+    tactics: PersistentSequence<DeferredPostExecutionTactic>,
+}
+
 #[derive(Clone)]
 pub(super) struct OutcomeEvidence {
+    departure_tactics: Option<Arc<Departure>>,
     terminal_statement_case: Option<Arc<TerminalStatementCase>>,
     checked_leaf_facts: Option<Arc<CheckedLeafFacts>>,
     loop_return: Option<Arc<LoopReturnProof>>,

@@ -4205,7 +4205,90 @@ fn no_open_goal(closer: &str) -> String {
     format!("`{closer}` has no goal to close: every claim on this path is already closed")
 }
 
+/// Resolve private suffixes by their checked arm identities in one pass.
+/// A shared continuation is appended once, outside the rejoining split.
+fn append_departures(
+    steps: &mut [ProofStep],
+    suffixes: &mut BTreeMap<usize, Vec<ProofTactic>>,
+) -> Result<(), String> {
+    fn visit(
+        proof: &mut ProofCertificate,
+        suffixes: &mut BTreeMap<usize, Vec<ProofTactic>>,
+    ) -> Result<(), String> {
+        append_departures(proof.steps_mut(), suffixes)?;
+        if let Some(ids) = proof.departures.take() {
+            let paths = ids
+                .iter()
+                .map(|id| {
+                    suffixes
+                        .remove(id)
+                        .ok_or_else(|| "missing checked departure".to_owned())
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            append_surface_tactics_by_leaf(proof.steps_mut(), &paths, None)?;
+        }
+        Ok(())
+    }
+    for step in steps {
+        crate::instrumentation::record_deterministic_work(1);
+        match step {
+            ProofStep::If {
+                then_proof,
+                else_proof,
+                ..
+            }
+            | ProofStep::Branch {
+                then_proof,
+                else_proof,
+                ..
+            }
+            | ProofStep::Cases {
+                left_proof: then_proof,
+                right_proof: else_proof,
+                ..
+            }
+            | ProofStep::CallOutcomes {
+                returned_proof: then_proof,
+                threw_proof: else_proof,
+                ..
+            } => {
+                visit(then_proof, suffixes)?;
+                visit(else_proof, suffixes)?;
+            }
+            ProofStep::Match {
+                arms, continuation, ..
+            } => {
+                for arm in arms {
+                    visit(&mut arm.proof, suffixes)?;
+                }
+                if let Some(tail) = continuation {
+                    visit(tail, suffixes)?;
+                }
+            }
+            ProofStep::Dispatch {
+                arms, continuation, ..
+            } => {
+                for arm in arms {
+                    visit(arm, suffixes)?;
+                }
+                if let Some(tail) = continuation {
+                    visit(tail, suffixes)?;
+                }
+            }
+            ProofStep::Open { proof, .. } => visit(proof, suffixes)?,
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 fn opens_outcome_claim_scope(tactic: &ProofTactic) -> bool {
+    if matches!(
+        tactic,
+        ProofTactic::If(_) | ProofTactic::Cases(_) | ProofTactic::Match(_)
+    ) {
+        return true;
+    }
     matches!(
         tactic,
         ProofTactic::Witness(_)
@@ -4613,6 +4696,8 @@ pub(super) fn finish_ordered_proof<'a>(
                     let empty_post_tactics = PersistentSequence::default();
                     let post_execution_tactics = if refuted_path {
                         &empty_post_tactics
+                    } else if let Some(tactics) = proof_execution.departure_tactics(path_index) {
+                        tactics
                     } else {
                         loop_return
                             .map_or(&proof_execution.presentation.post_execution_tactics, |p| {
@@ -5302,13 +5387,33 @@ pub(super) fn finish_ordered_proof<'a>(
                                     .proof
                                     .refresh_outcome_from(required_outcome(&outcome_proof)?)?;
                                 let before = refreshed.checkpoint();
+                                let driver = refreshed.driver();
                                 let proof = if let ProofTactic::IntroBlock { binder, body } = tactic
                                 {
-                                    refreshed.driver().apply_scoped_intro(
+                                    driver.apply_scoped_intro(
                                         binder.as_ref(),
                                         body,
                                         !implicit_solve_disabled(),
                                     )?
+                                } else if matches!(
+                                    tactic,
+                                    ProofTactic::If(_)
+                                        | ProofTactic::Cases(_)
+                                        | ProofTactic::Match(_)
+                                ) {
+                                    let mut open = None;
+                                    driver
+                                        .try_authoritative_linear_script_leaving_open(
+                                            std::slice::from_ref(tactic),
+                                            &mut open,
+                                            false,
+                                        )?
+                                        .or(open)
+                                        .ok_or_else(|| {
+                                            refreshed.step_error(
+                                                "cannot check this split on the current claim",
+                                            )
+                                        })?
                                 } else {
                                     let step =
                                         SourceContext::PostExecution.leaf_step(tactic).expect(
@@ -5317,7 +5422,9 @@ pub(super) fn finish_ordered_proof<'a>(
                                     refreshed.driver().apply_step(step)?
                                 };
                                 let certificate = proof.certificate_since(&before)?;
-                                if matches!(tactic, ProofTactic::IntroBlock { .. }) {
+                                if proof.is_complete()
+                                    || matches!(tactic, ProofTactic::IntroBlock { .. })
+                                {
                                     let claim_index = opened.claim_index;
                                     record_claim_closure(
                                         &mut outcome_proof,
@@ -6687,6 +6794,39 @@ pub(super) fn finish_ordered_proof<'a>(
                                        post: &[Vec<ProofTactic>],
                                        closers: &[Vec<ProofTactic>]|
          -> Result<(), String> {
+            if surface_post_path_indices
+                .iter()
+                .any(|&path| proof_execution.departure_id(path).is_some())
+            {
+                let mut private = BTreeMap::new();
+                let mut joined = Vec::new();
+                for ((&path, body), tail) in surface_post_path_indices.iter().zip(post).zip(closers)
+                {
+                    let suffix = body.iter().chain(tail).cloned().collect::<Vec<_>>();
+                    if let Some(id) = proof_execution.departure_id(path) {
+                        private.insert(id, suffix);
+                    } else {
+                        joined.push(suffix);
+                    }
+                }
+                append_departures(steps, &mut private)?;
+                if !private.is_empty() {
+                    return Err("finished arm lost its certificate".into());
+                }
+                return append_surface_tactics(steps, &joined);
+            }
+            if let [body] = post
+                && let [tail] = closers
+                && body.iter().any(|t| {
+                    matches!(
+                        t,
+                        ProofTactic::If(_) | ProofTactic::Cases(_) | ProofTactic::Match(_)
+                    )
+                })
+            {
+                let suffix = body.iter().chain(tail).cloned().collect::<Vec<_>>();
+                return append_surface_tactics_flat(steps, &[suffix]);
+            }
             if post.iter().any(|tactics| !tactics.is_empty()) {
                 append_surface_tactics(steps, post)?;
             }

@@ -227,25 +227,6 @@ pub(in crate::surface::proof) fn merge_path_aligned_certificates(
     claim_label: &str,
     paths: Vec<PathCertificate>,
 ) -> Result<ProofCertificate, ClickError> {
-    merge_path_aligned_certificates_with_match_policy(claim_label, paths, false)
-}
-
-/// Merges paths produced wholly inside one proof phase. Unlike callers that
-/// carry an already-selected outer path into the phase, a constructor case
-/// introduced here must remain in the certificate even when every other
-/// constructor was proved impossible: its arm binders still scope the leaf.
-pub(in crate::surface::proof) fn merge_phase_path_aligned_certificates(
-    claim_label: &str,
-    paths: Vec<PathCertificate>,
-) -> Result<ProofCertificate, ClickError> {
-    merge_path_aligned_certificates_with_match_policy(claim_label, paths, true)
-}
-
-fn merge_path_aligned_certificates_with_match_policy(
-    claim_label: &str,
-    paths: Vec<PathCertificate>,
-    within_iteration: bool,
-) -> Result<ProofCertificate, ClickError> {
     // Each cursor borrows the checked certificate and advances through its
     // cases and steps. No recursive level converts or copies its suffix.
     struct Cursor<'a> {
@@ -269,102 +250,9 @@ fn merge_path_aligned_certificates_with_match_policy(
         }
     }
 
-    // A nested split can send one arm to the back edge while the other
-    // rejoins an enclosing split. The joined certificate already contains
-    // that enclosing step. Follow its checked arm offsets down to the
-    // departure and put the separate iteration certificate there once.
-    fn attach_departures(
-        claim_label: &str,
-        joined: &mut ProofCertificate,
-        paths: Vec<Cursor<'_>>,
-        inside_arm: bool,
-    ) -> Result<(), ClickError> {
-        if paths.is_empty() {
-            return Ok(());
-        }
-        let mismatch = || {
-            ClickError::new(format!(
-                "`{claim_label}` cannot align a finishing arm with its enclosing join"
-            ))
-        };
-        let first = &paths[0];
-        let choice = first.choices().first().ok_or_else(mismatch)?.clone();
-        let offset = first
-            .offset()
-            .unwrap_or(first.step)
-            .checked_sub(first.step)
-            .ok_or_else(mismatch)?;
-        let prefix = joined.steps().get(..offset).ok_or_else(mismatch)?;
-        let mut arms = [Vec::new(), Vec::new()];
-        for mut path in paths {
-            let next = path.choices().first().ok_or_else(mismatch)?;
-            crate::instrumentation::record_deterministic_work(1 + offset);
-            if next.loop_guard.is_some()
-                || next.match_arm.is_some()
-                || next.condition != choice.condition
-                || next.disjunction != choice.disjunction
-                || path.offset().is_some_and(|n| n != path.step + offset)
-                || path.steps().get(..offset) != Some(prefix)
-            {
-                return Err(mismatch());
-            }
-            let side = usize::from(!next.value);
-            path.step += offset;
-            path.case += 1;
-            arms[side].push(path);
-        }
-        let steps = joined.steps_mut();
-        let children = match steps.get_mut(offset) {
-            Some(ProofStep::If {
-                condition,
-                then_proof,
-                else_proof,
-                ..
-            }) if !choice.disjunction && *condition == choice.condition => {
-                Some([then_proof, else_proof])
-            }
-            Some(ProofStep::Cases {
-                disjunction,
-                left_proof,
-                right_proof,
-                ..
-            }) if choice.disjunction && *disjunction == choice.condition => {
-                Some([left_proof, right_proof])
-            }
-            _ => None,
-        };
-        if let Some(children) = children {
-            for (child, departures) in children.into_iter().zip(arms) {
-                attach_departures(claim_label, child, departures, true)?;
-            }
-        } else {
-            if !inside_arm || arms[0].is_empty() == arms[1].is_empty() {
-                return Err(mismatch());
-            }
-            let side = usize::from(arms[0].is_empty());
-            let finished = merge(claim_label, std::mem::take(&mut arms[side]), true)?;
-            let mut branch = vec![ProofStep::Finish];
-            branch.extend(finished.into_steps());
-            let mut children = [
-                ProofCertificate::from_steps(branch)?,
-                ProofCertificate::from_validated_steps(Vec::new()),
-            ];
-            children.swap(0, side);
-            let [left, right] = children;
-            let split = if choice.disjunction {
-                ProofCaseCondition::Cases(choice.condition.clone())
-            } else {
-                ProofCaseCondition::If(choice.condition.clone())
-            };
-            steps.insert(offset, split.step(None, left, right));
-        }
-        Ok(())
-    }
-
     fn merge(
         claim_label: &str,
         mut paths: Vec<Cursor<'_>>,
-        within_iteration: bool,
     ) -> Result<ProofCertificate, ClickError> {
         if paths.is_empty() {
             return Err(ClickError::new(format!(
@@ -372,7 +260,7 @@ fn merge_path_aligned_certificates_with_match_policy(
             )));
         }
         while let Some(first) = paths[0].choices().first() {
-            if first.loop_guard.is_some() || within_iteration && first.match_arm.is_some() {
+            if first.loop_guard.is_some() {
                 break;
             }
             crate::instrumentation::record_deterministic_work(paths.len());
@@ -388,14 +276,6 @@ fn merge_path_aligned_certificates_with_match_policy(
         }
         if paths.iter().any(|path| path.choices().is_empty()) {
             if paths.iter().any(|path| !path.choices().is_empty()) {
-                if within_iteration {
-                    let (joined, departures) = paths
-                        .into_iter()
-                        .partition(|path| path.choices().is_empty());
-                    let mut proof = merge(claim_label, joined, true)?;
-                    attach_departures(claim_label, &mut proof, departures, false)?;
-                    return Ok(proof);
-                }
                 return Err(ClickError::new(format!(
                     "`{claim_label}` path-aligned certificates disagree after one proof path has already joined"
                 )));
@@ -532,10 +412,10 @@ fn merge_path_aligned_certificates_with_match_policy(
             otherwise.steps_mut().push(ProofStep::Finish);
             otherwise
                 .steps_mut()
-                .extend(merge(claim_label, finishing, within_iteration)?.into_steps());
+                .extend(merge(claim_label, finishing)?.into_steps());
             prefix.push(ProofStep::Loop(clause));
             if !continuing.is_empty() {
-                prefix.extend(merge(claim_label, continuing, within_iteration)?.into_steps());
+                prefix.extend(merge(claim_label, continuing)?.into_steps());
             }
         } else if let Some(header) = match_header {
             let mut arm_paths: Vec<Vec<Cursor<'_>>> =
@@ -592,7 +472,7 @@ fn merge_path_aligned_certificates_with_match_policy(
                         ))
                     })?
                 } else {
-                    let checked = merge(claim_label, paths, within_iteration)?;
+                    let checked = merge(claim_label, paths)?;
                     if continuing_prefixes.is_some() {
                         let mut steps = vec![ProofStep::Finish];
                         steps.extend(checked.into_steps());
@@ -612,11 +492,7 @@ fn merge_path_aligned_certificates_with_match_policy(
             let continuation = if continuation_paths.is_empty() {
                 None
             } else {
-                Some(Box::new(merge(
-                    claim_label,
-                    continuation_paths,
-                    within_iteration,
-                )?))
+                Some(Box::new(merge(claim_label, continuation_paths)?))
             };
             prefix.push(ProofStep::Match {
                 scrutinee: header.scrutinee.clone(),
@@ -646,18 +522,11 @@ fn merge_path_aligned_certificates_with_match_policy(
             } else {
                 ProofCaseCondition::If(condition)
             };
-            // These paths extend to separate iteration leaves. A split
-            // that actually rejoins is already a step in a shared path.
-            // Spell out the independent back-edge proofs so replay does
-            // not join their states before checking the loop obligations.
-            let arm = |paths| {
-                let mut proof = merge(claim_label, paths, within_iteration)?;
-                if within_iteration {
-                    proof.steps_mut().insert(0, ProofStep::Finish);
-                }
-                Ok::<_, ClickError>(proof)
-            };
-            prefix.push(split.step(None, arm(then_paths)?, arm(else_paths)?));
+            prefix.push(split.step(
+                None,
+                merge(claim_label, then_paths)?,
+                merge(claim_label, else_paths)?,
+            ));
         }
         // Every prefix came from a checked certificate and every new control
         // node contains checked children. Revalidating their whole subtrees
@@ -674,19 +543,10 @@ fn merge_path_aligned_certificates_with_match_policy(
             step: 0,
         })
         .collect();
-    merge(claim_label, cursors, within_iteration)
+    merge(claim_label, cursors)
 }
 
-/// The certificate offsets at which a path took its proof-level cases, as the
-/// split recorded them on the checked derivation, when every case has one.
-pub(in crate::surface::proof) fn recorded_case_offsets(
-    presentation: &ExecutionProofPresentation,
-    cases: usize,
-) -> Option<Vec<usize>> {
-    let choices = &presentation.surface_record.path_choices;
-    (choices.len() == cases).then(|| choices.iter().map(|choice| choice.tactic_offset).collect())
-}
-
+#[cfg(all(test, not(feature = "fast-gate")))]
 /// Selects the leaf's own arm of every proof `if` along `case_path`, splicing
 /// the arm's tactics in place. Also returns the offset of each case in the
 /// selected tactics, when every case corresponds to a proof `if` (cases taken
