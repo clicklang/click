@@ -675,8 +675,8 @@ mod tests {
     #[test]
     fn a_pointer_carrying_call_lowered_twice_is_one_identity() {
         use crate::kernel::{
-            DeclaredResultType, MachineIntegerType, OldMachineTerm, ProgramValue,
-            PureFunctionArgument, SharedMachineIntegerTerm,
+            DeclaredResultType, MachineIntegerType, ProgramValue, PureFunctionArgument,
+            SharedMachineIntegerTerm,
         };
         let class = CAccessClass::Scalar(CScalarClass::Int);
         for base in [
@@ -688,20 +688,20 @@ mod tests {
                 let argument = source
                     .clone()
                     .with_object_type_evidence(Some(ObjectTypeEvidence::from(class.clone())));
-                SharedMachineIntegerTerm::intern(
-                    MachineIntegerType::Int32,
-                    OldMachineTerm::ClickFunctionApplication {
-                        name: "pointer_weight".into(),
-                        arguments: vec![PureFunctionArgument::Value(ProgramValue::Pointer(
-                            argument,
-                        ))],
-                        declared: DeclaredResultType::int32(),
-                    },
-                )
+                let root = crate::kernel::test_terms::click_call(
+                    "pointer_weight",
+                    vec![PureFunctionArgument::Value(ProgramValue::Pointer(argument))],
+                    DeclaredResultType::int32(),
+                );
+                SharedMachineIntegerTerm::observe_call_root(MachineIntegerType::Int32, root)
+                    .unwrap()
             };
             let first = lower();
             let second = lower();
             assert_eq!(first.id(), second.id(), "base={base:?}");
+            let producer = first.shared_operand().expect("retained pointer call");
+            assert_eq!(producer.declared_result(), &DeclaredResultType::int32());
+            assert_eq!(producer.children().len(), 1);
             assert_eq!(
                 first.shared_operand(),
                 second.shared_operand(),
