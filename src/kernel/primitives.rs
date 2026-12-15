@@ -10423,8 +10423,12 @@ impl AllocationSize {
         parameter.matches_size_operand(self.bytes.operand_view())
     }
 
+    pub(in crate::kernel) fn byte_root(&self) -> &KernelTerm {
+        self.bytes.operand_root()
+    }
+
     pub(crate) fn byte_operand(&self) -> MachineOperandView<'_> {
-        self.bytes.operand_view()
+        MachineOperandView::Shared(self.byte_root())
     }
 
     pub fn kind(&self) -> AllocationSizeKind {

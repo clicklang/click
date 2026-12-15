@@ -2254,8 +2254,8 @@ pub(in crate::kernel) fn collect_resource_bitvector_variables(
             for pointer in iterated.pointers() {
                 collect_pointer_bitvector_variables(pointer, variables);
             }
-            for term in iterated.operands() {
-                collect_bitvector_variables(term, variables);
+            for root in iterated.operand_roots() {
+                collect_bitvector_variables(MachineOperandView::Shared(root), variables);
             }
         }
         Resource::Composite { arguments, .. } | Resource::Token { arguments, .. } => {
@@ -4404,7 +4404,7 @@ pub(in crate::kernel) fn collect_proposition_capture_variables(
 pub(super) enum ConditionInput<'a> {
     Variable(Variable),
     IntegerOperands([&'a SharedIntegerTerm; 2]),
-    MachineOperands([MachineOperandView<'a>; 2]),
+    MachineOperands([&'a KernelTerm; 2]),
     PointerEquality(&'a KernelTerm),
     FloatOperand(&'a KernelTerm),
     AlgebraicOperand(&'a AlgebraicTerm),
@@ -4447,9 +4447,7 @@ pub(super) fn visit_checked_condition_inputs(
                 crate::kernel::machine_integer::comparison::integer_comparison_field(root)
         {
             visit(ConditionInput::IntegerOperands(operands.each_ref()));
-        } else if let (BooleanOperandView::Shared(_), Some((_, operands))) =
-            (leaf, leaf.machine_arguments())
-        {
+        } else if let Some((_, operands)) = term.machine_predicate_roots() {
             visit(ConditionInput::MachineOperands(operands));
         } else if let Some(root) = pointer_equality_root(leaf) {
             visit(ConditionInput::PointerEquality(root));
@@ -4514,7 +4512,7 @@ fn collect_condition_capture_variables(
             collect_integer_comparison_capture_variables(operands, variables, integer_seen)
         }
         ConditionInput::MachineOperands(operands) => {
-            collect_machine_predicate_capture_variables(operands, variables, integer_seen);
+            collect_machine_predicate_capture_variables(operands, variables);
         }
         ConditionInput::PointerEquality(root) => {
             retained_pointers::collect_equality_capture_variables(root, variables, integer_seen)
@@ -4546,26 +4544,20 @@ fn collect_integer_comparison_capture_variables(
 }
 
 fn collect_machine_predicate_capture_variables(
-    operands: [MachineOperandView<'_>; 2],
+    operands: [&KernelTerm; 2],
     variables: &mut BTreeSet<Variable>,
-    integer_seen: &mut SeenTerms,
 ) {
     let mut summaries = Default::default();
-    for operand in operands {
-        match operand {
-            MachineOperandView::Old(word) => {
-                WordVariables::Capture(variables, integer_seen).written(word)
-            }
-            MachineOperandView::Shared(root) => variables.extend(
-                retained_folds::common_variables(
-                    root,
-                    retained_folds::FoldVariableRead::MachineCapture,
-                    &mut summaries,
-                )
-                .iter()
-                .copied(),
-            ),
-        }
+    for root in operands {
+        variables.extend(
+            retained_folds::common_variables(
+                root,
+                retained_folds::FoldVariableRead::MachineCapture,
+                &mut summaries,
+            )
+            .iter()
+            .copied(),
+        );
         if crate::instrumentation::checked_collection_exhausted() {
             return;
         }
@@ -5692,9 +5684,10 @@ fn collect_condition_scope_summary(
             ConditionInput::IntegerOperands(operands) => {
                 collect_integer_comparison_scope_summary(operands, summaries)
             }
-            ConditionInput::MachineOperands(operands) => {
-                collect_machine_predicate_scope_summary(operands, summaries)
-            }
+            ConditionInput::MachineOperands(operands) => collect_machine_predicate_scope_summary(
+                operands.map(MachineOperandView::Shared),
+                summaries,
+            ),
             ConditionInput::PointerEquality(root) => {
                 retained_pointers::equality_scope_summary(root, summaries)
             }
@@ -6200,40 +6193,27 @@ impl BinderVariables<'_> {
         self.shared_integer(right);
     }
 
-    fn machine_predicate(&mut self, operands: [MachineOperandView<'_>; 2]) {
+    fn machine_predicate(&mut self, operands: [&KernelTerm; 2]) {
         use retained_folds::FoldVariableRead::{IntegerBinders, MachineBinders};
         let mut integer_summaries = Default::default();
         let mut machine_summaries = Default::default();
-        for operand in operands {
-            match operand {
-                MachineOperandView::Old(_) => self.operand(operand),
-                MachineOperandView::Shared(root) => {
-                    if root.is_shared_machine_operand()
-                        && !root.has_machine_conversions()
-                        && !root.has_machine_reads()
-                    {
-                        continue;
-                    }
-                    self.integers.extend(
-                        retained_folds::common_variables(
-                            root,
-                            IntegerBinders,
-                            &mut integer_summaries,
-                        )
-                        .iter()
-                        .copied(),
-                    );
-                    self.machines.extend(
-                        retained_folds::common_variables(
-                            root,
-                            MachineBinders,
-                            &mut machine_summaries,
-                        )
-                        .iter()
-                        .copied(),
-                    );
-                }
+        for root in operands {
+            if root.is_shared_machine_operand()
+                && !root.has_machine_conversions()
+                && !root.has_machine_reads()
+            {
+                continue;
             }
+            self.integers.extend(
+                retained_folds::common_variables(root, IntegerBinders, &mut integer_summaries)
+                    .iter()
+                    .copied(),
+            );
+            self.machines.extend(
+                retained_folds::common_variables(root, MachineBinders, &mut machine_summaries)
+                    .iter()
+                    .copied(),
+            );
             if crate::instrumentation::checked_collection_exhausted() {
                 return;
             }
@@ -8033,7 +8013,9 @@ mod shared_read_walker_tests {
                     let ConditionInput::MachineOperands(sides) = input else {
                         panic!("expected two stored machine operands");
                     };
-                    visited.extend(sides.map(|side| *side.variable().unwrap()));
+                    visited.extend(
+                        sides.map(|root| *MachineOperandView::Shared(root).variable().unwrap()),
+                    );
                 }
             ));
             assert_eq!(visited, [Variable(994125), Variable(994126)]);
