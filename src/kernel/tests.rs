@@ -45,8 +45,8 @@ pub(in crate::kernel) fn explicit_signed_elements(
         Pointer::new(base, ty.pointer_to().unwrap()),
         ty.byte_width(),
         MachineIntegerType::Int32,
-        crate::kernel::test_terms::old_word(&i),
-        crate::kernel::test_terms::old_word(&j),
+        crate::kernel::test_terms::view(&i),
+        crate::kernel::test_terms::view(&j),
     );
     let Proposition::Implies(premise, conclusion) = law.proposition() else {
         panic!("elements law has one premise");
