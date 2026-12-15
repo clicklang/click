@@ -47,12 +47,12 @@ impl<'a> Probe<'a> {
         })
     }
 
-    pub(super) fn remember(&self, value: &SharedMachineIntegerTerm) -> bool {
+    pub(super) fn remember(&self, value: &SharedMachineIntegerTerm) {
         // The ordinary importer can change a registered variable into a
         // load, or normalize a cast's written source. Such a root is not a
         // collision witness for this input.
         if !self.matches(value) {
-            return false;
+            return;
         }
         IMPORTS.with(|imports| {
             let mut imports = imports.borrow_mut();
@@ -61,7 +61,6 @@ impl<'a> Probe<'a> {
                 entries.push(value.clone());
             }
         });
-        true
     }
 
     fn matches(&self, stored: &SharedMachineIntegerTerm) -> bool {
