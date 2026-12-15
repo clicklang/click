@@ -1083,25 +1083,15 @@ pub(super) fn constant_reading(node: &KernelTermNode) -> Option<KernelMachineLit
                 .or_else(|| value.unsigned64().map(KernelMachineLiteral::UInt64))
                 .or_else(|| value.signed64().map(KernelMachineLiteral::Int64))
         }
-        KernelTermNode::MachineObservationInput { observation, .. }
-            if observation.captured_machine_application().is_some()
-                || observation.written_call_parts().is_some() =>
-        {
-            None
-        }
-        KernelTermNode::MachineObservationInput { observation, .. }
-            if observation.written_root().is_some_and(|producer| {
-                matches!(
-                    producer.retained_observation_producer().node(),
-                    KernelTermNode::Fold(_)
-                        | KernelTermNode::ApplicationCount(_)
-                        | KernelTermNode::MemoryLoad { .. }
-                )
-            }) =>
-        {
-            // These written forms never have a literal reading. A range fold
-            // may reduce explicitly, but its unreduced spelling stays symbolic.
-            None
+        KernelTermNode::MachineObservationInput { observation, .. } => {
+            // An observation reuses the producer's checked reading. Opening its
+            // numeric output here would export even symbolic Integer conversions.
+            let value = observation.written_root()?.written_arithmetic_reading()?;
+            value
+                .unsigned64()
+                .map(KernelMachineLiteral::UInt64)
+                .or_else(|| value.signed64().map(KernelMachineLiteral::Int64))
+                .or_else(|| value.word32().map(KernelMachineLiteral::Word32))
         }
         node if node.written_word_slots().is_some()
             || matches!(
@@ -1111,7 +1101,7 @@ pub(super) fn constant_reading(node: &KernelTermNode) -> Option<KernelMachineLit
         {
             None
         }
-        KernelTermNode::MachineObservationInput { .. } | KernelTermNode::WrittenMachine(_) => {
+        KernelTermNode::WrittenMachine(_) => {
             // Read the selected native leaf once, on introduction. Shared
             // parents reuse this metadata, including a literal-conditioned
             // native `If`, instead of exporting the enclosing DAG to read it.

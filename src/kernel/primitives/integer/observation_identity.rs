@@ -1,5 +1,5 @@
-//! Numeric identity of retained machine observations. Exact producer payloads
-//! remain untouched; opaque leaves use the existing native observation key.
+//! Numeric identity of retained machine observations. Producers keep their
+//! original spelling while each leaf uses its shared observation key.
 use super::*;
 use crate::kernel::{KernelAddressOffset, SharedAddressOffset};
 
@@ -27,6 +27,26 @@ fn machine_payload(term: &KernelTerm) -> Option<&OldMachineTerm> {
         return term.written_machine_input();
     }
     term.machine_conversion_leaf()
+}
+
+/// The cell and version determine a numeric read. Its producer still owns
+/// the selected point and the block's written spelling.
+pub(super) fn read(
+    ty: KernelType,
+    point: &ProgramPoint,
+    address: &crate::kernel::SharedAddress,
+    kind: LoadKind,
+) -> KernelTerm {
+    KernelTerm::intern(
+        ty,
+        KernelTermNode::MemoryLoad {
+            point: point.clone(),
+            address: address.clone(),
+            kind,
+            block_payload: None,
+            written_point: false,
+        },
+    )
 }
 
 pub(in crate::kernel::primitives) fn normalize(root: &KernelTerm) -> KernelTerm {
@@ -214,11 +234,15 @@ pub(in crate::kernel::primitives) fn normalize(root: &KernelTerm) -> KernelTerm 
                 KernelTermNode::ApplicationCount(count) => {
                     KernelTerm::count_for_observation(format, &count.application, true)
                 }
+                KernelTermNode::IntegerAddress { address, object_class, .. } => {
+                    let class = AddressObjectClass::new(object_class.clone());
+                    let identity = SharedMachineIntegerTerm::address_identity(format, address, &class);
+                    KernelTerm::machine_observation_leaf(format, identity)
+                }
                 KernelTermNode::CallArgument(_)
                 | KernelTermNode::ImportedScalar(_)
                 | KernelTermNode::MachineObservationInput { .. } | KernelTermNode::WrittenMachine(_)
                 | KernelTermNode::Call { .. }
-                | KernelTermNode::IntegerAddress { .. }
                     // A Click call root is observed as its root below,
                     // never through an exported written word: a root a
                     // substitution rebuilt retains no application, and its
@@ -236,8 +260,16 @@ pub(in crate::kernel::primitives) fn normalize(root: &KernelTerm) -> KernelTerm 
                         {
                             call.identity_root().expect("a Click call is its root").clone()
                         }
+                        OldMachineTerm::IntegerAddress(address, class) => {
+                            let identity = SharedMachineIntegerTerm::address_identity(format, address.shared(), class);
+                            KernelTerm::machine_observation_leaf(format, identity)
+                        }
                         _ => {
-                            let identity = SharedMachineIntegerTerm::intern_native_identity(format, value);
+                            let root = match value {
+                                OldMachineTerm::FloatArithmetic(_) => KernelTerm::written_machine_operand(format, value),
+                                _ => KernelTermImport::default().machine(format, value),
+                            };
+                            let identity = SharedMachineIntegerTerm::opaque_identity(format, root);
                             KernelTerm::machine_observation_leaf(format, identity)
                         }
                     }
@@ -287,9 +319,7 @@ pub(in crate::kernel::primitives) fn normalize(root: &KernelTerm) -> KernelTerm 
                     KernelTerm::intern(term.ty().clone(), KernelTermNode::FloatBinary { operator: *operator, arguments: arguments.each_ref().map(&get) })
                 }
                 KernelTermNode::MemoryLoad {point, address, kind, written_point: true, ..} => {
-                    KernelTerm::intern(term.ty().clone(), KernelTermNode::MemoryLoad {
-                        point: point.clone(), address: address.clone(), kind: *kind, block_payload: None, written_point: false,
-                    })
+                    read(term.ty().clone(), point, address, *kind)
                 }
                 KernelTermNode::FloatRead(read) => {
                     let (_, address) = read.parts();

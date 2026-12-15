@@ -297,6 +297,48 @@ fn importing_an_opposite_numeric_reading_reuses_the_retained_word_dag() {
 }
 
 #[test]
+fn admitted_nested_word_call_probes_have_constant_work() {
+    let format = MachineIntegerType::Int32;
+    for size in [16, 64, 256] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let call = |name: &str, depth: usize| {
+            let mut argument = WrittenWordSlot::untyped_call("leaf".into(), []);
+            for _ in 0..depth {
+                argument = WrittenWordSlot::untyped_call("inner".into(), [argument]);
+            }
+            KernelTerm::written_word_call(format, name.into(), [argument])
+        };
+        let others = (0..size)
+            .map(|i| {
+                let root = call(&format!("unrelated_{i}"), 1);
+                SharedMachineIntegerTerm::from_selected_word_call(format, &root)
+                    .expect("unrelated call")
+            })
+            .collect::<Vec<_>>();
+        let hit = call("hit", size);
+        let miss = call("miss", size);
+        let lookup = |root: &KernelTerm| {
+            SharedMachineIntegerTerm::existing_int32_nested_word_call(root)
+                .expect("nested word call")
+        };
+        let witness =
+            SharedMachineIntegerTerm::from_selected_word_call(format, &hit).expect("selected call");
+        // Prepare the miss's own syntax outside the query as for the hit.
+        assert!(lookup(&miss).is_none());
+        let exports = KernelTermExport::machine_export_count();
+        let ((found, absent), work) =
+            crate::instrumentation::measure_deterministic_work(|| (lookup(&hit), lookup(&miss)));
+        assert_eq!(found, Some(witness));
+        assert!(absent.is_none());
+        assert_eq!(work, 0, "depth and surrounding calls {size}");
+        assert_eq!(exports, KernelTermExport::machine_export_count());
+        assert!(!hit.node().written_call_has_native_output());
+        assert!(!miss.node().written_call_has_native_output());
+        assert_eq!(others.len(), size);
+    }
+}
+
+#[test]
 fn shared_call_argument_readers_keep_dags_through_collection_and_rewrite() {
     let mut samples = Vec::new();
     for depth in [16, 64, 256] {

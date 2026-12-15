@@ -663,8 +663,7 @@ impl SharedMachineIntegerTerm {
                         .unwrap_or(MachineOperandView::Shared(term))
                 }
             }
-            MachineIntegerOperand::Written(value)
-            | MachineIntegerOperand::ExactWritten { value, .. } => value.written().into(),
+            MachineIntegerOperand::ExactWritten { value, .. } => value.written().into(),
         }
     }
 }
