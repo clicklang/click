@@ -2884,13 +2884,13 @@ fn collect_equality_atoms(
         }
         return;
     }
-    if let Some((format, relation, operands)) = stored.producer_view().comparison() {
+    if let Some((format, relation, operands)) = stored.producer_view().comparison_roots() {
         if relation == CompareRelation::Equal
             && (format.format().bits() <= 32 || format == MachineIntegerType::Int64)
         {
             let mut seen = BTreeSet::new();
             for operand in operands {
-                collect_predicate_word_atoms(operand, atoms, &mut seen);
+                selected_atoms::collect_predicate_word(operand, atoms, &mut seen);
             }
         }
         return;
@@ -3210,9 +3210,9 @@ fn bitvector_variable_atom_key(variable: &Variable) -> BitvectorEqualityAtomKey 
 }
 
 /// The atom of a typed call, keyed by its name and argument identities.
-fn click_function_atom_key(
+fn click_function_atom_key<'a>(
     name: &str,
-    arguments: &[PureFunctionArgument],
+    arguments: impl IntoIterator<Item = &'a PureFunctionArgument>,
 ) -> BitvectorEqualityAtomKey {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     let mut machine_identities = Vec::new();
@@ -3299,7 +3299,11 @@ fn collect_proposition_bitvector_atoms(
                     collect_pointer_offset_bitvector_atoms(&range.base.offset, atoms);
                     let mut seen = BTreeSet::new();
                     for bound in range.stored_bounds() {
-                        collect_predicate_word_atoms(bound.operand_view(), atoms, &mut seen);
+                        selected_atoms::collect_predicate_word(
+                            bound.operand_root(),
+                            atoms,
+                            &mut seen,
+                        );
                     }
                 }
             }
@@ -3339,18 +3343,23 @@ fn collect_condition_atoms(
             crate::kernel::machine_integer::comparison::written_integer_comparison(leaf)
         {
             collect_integer_comparison_atoms(operands.each_ref(), atoms);
-        } else if let Some((_, operands)) = leaf.machine_arguments() {
+        } else if let Some((_, operands)) = leaf.root().machine_predicate_roots() {
             for operand in operands {
-                collect_predicate_word_atoms(operand, atoms, seen);
+                selected_atoms::collect_predicate_word(operand, atoms, seen);
             }
         } else if let Some(predicate) = leaf.float_predicate() {
             for operand in predicate.operands() {
-                collect_bitvector_atoms(operand.written_operand().expect("float operand"), atoms);
+                selected_atoms::collect_predicate_word(&operand.retained_operand(), atoms, seen);
             }
         } else if let Some(sides) = leaf.algebraic_equality_operands() {
             for side in sides {
                 side.for_each_algebraic_machine_operand(|view| match view {
                     MachineOperandView::Old(term) => collect_bitvector_atoms(term, atoms),
+                    MachineOperandView::Shared(root)
+                        if FloatOperandView::from_shared(root).is_some() =>
+                    {
+                        selected_atoms::collect_predicate_word(root, atoms, seen);
+                    }
                     MachineOperandView::Shared(_) => {
                         selected_atoms::collect(&view.retain(MachineIntegerType::Int32), atoms)
                     }
@@ -3365,21 +3374,6 @@ fn collect_condition_atoms(
 /// Collect the same visible atoms as the written comparison walk. Stored
 /// conditionals and conversions lend their inputs, and shared arithmetic
 /// surrounding them is visited once per producer.
-fn collect_predicate_word_atoms(
-    operand: MachineOperandView<'_>,
-    atoms: &mut BTreeSet<BitvectorEqualityAtomKey>,
-    seen: &mut BTreeSet<u64>,
-) {
-    match operand {
-        MachineOperandView::Shared(root) => {
-            selected_atoms::collect_predicate_word(root, atoms, seen);
-        }
-        MachineOperandView::Old(_) => {
-            collect_bitvector_atoms(&operand.written_predicate_operand(), atoms);
-        }
-    }
-}
-
 fn collect_integer_comparison_atoms(
     operands: [&SharedIntegerTerm; 2],
     atoms: &mut BTreeSet<BitvectorEqualityAtomKey>,
@@ -3401,11 +3395,9 @@ fn collect_written_predicate_atoms(
             }
             for count in left.metadata().into_iter().chain(right.metadata()) {
                 match count {
-                    PointerMetadata::ElementCount(count) => collect_predicate_word_atoms(
-                        MachineOperandView::Shared(count),
-                        atoms,
-                        &mut BTreeSet::new(),
-                    ),
+                    PointerMetadata::ElementCount(count) => {
+                        selected_atoms::collect_predicate_word(count, atoms, &mut BTreeSet::new())
+                    }
                     PointerMetadata::ApplicationCount(call) => {
                         atoms.insert(BitvectorEqualityAtomKey::PureApplicationCount(call.clone()));
                     }
@@ -3467,8 +3459,9 @@ fn collect_bitvector_atoms(term: &OldMachineTerm, atoms: &mut BTreeSet<Bitvector
             collect_bitvector_atoms(right, atoms);
         }
         OldMachineTerm::FloatArithmetic(operation) => {
-            for operand in operation.written_operands() {
-                collect_bitvector_atoms(operand, atoms);
+            let mut seen = BTreeSet::new();
+            for operand in operation.operands() {
+                selected_atoms::collect_predicate_word(operand, atoms, &mut seen);
             }
         }
         term @ (crate::kernel::OldMachineTerm::Cast { .. }
