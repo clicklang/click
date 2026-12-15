@@ -5120,39 +5120,44 @@ pub(in crate::surface) fn diagnostic_source_pointer_cell(
     {
         return Some(base_point.map_or(field.clone(), |point| format!("at({point}, {field})")));
     }
-    for (parameter, argument) in parameter_binding
+    let (parameter, name, _) =
+        matching_parameter_fields(pointer, parameter_binding).find(|(_, _, ty)| ty.is_pointer())?;
+    let base = base_point.map_or_else(
+        || parameter.to_owned(),
+        |point| format!("at({point}, {parameter})"),
+    );
+    Some(describe_field_place(&base, name))
+}
+
+/// Only an unambiguous field within each parameter can name the cell.
+fn matching_parameter_fields<'a>(
+    pointer: &Address,
+    parameter_binding: ParameterBinding<'a>,
+) -> impl Iterator<Item = (&'a str, &'a str, InterfaceType)> {
+    parameter_binding
         .parameters
         .iter()
         .zip(parameter_binding.arguments)
-    {
-        let Some(base) = argument.pointer_literal() else {
-            continue;
-        };
-        let Some(layout) = parameter
-            .pointee_struct_layout()
-            .or_else(|| parameter.struct_layout())
-        else {
-            continue;
-        };
-        let mut fields = layout.fields().iter().filter(|(_, field)| {
-            let expected = base.address().offset_by_layout(field.offset());
-            expected.base == pointer.base
-                && crate::kernel::offsets_have_same_canonical_form(
-                    &expected.offset,
-                    &pointer.offset,
-                )
-        });
-        if let (Some((name, field)), None) = (fields.next(), fields.next())
-            && field.interface_type().is_pointer()
-        {
-            let base = base_point.map_or_else(
-                || parameter.name().to_string(),
-                |point| format!("at({point}, {})", parameter.name()),
-            );
-            return Some(describe_field_place(&base, name));
-        }
-    }
-    None
+        .filter_map(move |(parameter, argument)| {
+            let base = argument.pointer_literal()?;
+            let layout = parameter
+                .pointee_struct_layout()
+                .or_else(|| parameter.struct_layout())?;
+            let mut fields = layout.fields().iter().filter(|(_, field)| {
+                let expected = base.address().offset_by_layout(field.offset());
+                expected.base == pointer.base
+                    && crate::kernel::offsets_have_same_canonical_form(
+                        &expected.offset,
+                        &pointer.offset,
+                    )
+            });
+            match (fields.next(), fields.next()) {
+                (Some((name, field)), None) => {
+                    Some((parameter.name(), name.as_str(), field.interface_type()))
+                }
+                _ => None,
+            }
+        })
 }
 
 /// Whether the one struct field a named pointer parameter declares at exactly
@@ -5163,32 +5168,7 @@ pub(in crate::surface) fn diagnostic_source_field_is_not_pointer(
     pointer: &Address,
     parameter_binding: ParameterBinding<'_>,
 ) -> bool {
-    parameter_binding
-        .parameters
-        .iter()
-        .zip(parameter_binding.arguments)
-        .any(|(parameter, argument)| {
-            let (Some(base), Some(layout)) = (
-                argument.pointer_literal(),
-                parameter
-                    .pointee_struct_layout()
-                    .or_else(|| parameter.struct_layout()),
-            ) else {
-                return false;
-            };
-            let mut fields = layout.fields().iter().filter(|(_, field)| {
-                let expected = base.address().offset_by_layout(field.offset());
-                expected.base == pointer.base
-                    && crate::kernel::offsets_have_same_canonical_form(
-                        &expected.offset,
-                        &pointer.offset,
-                    )
-            });
-            matches!(
-                (fields.next(), fields.next()),
-                (Some((_, field)), None) if !field.interface_type().is_pointer()
-            )
-        })
+    matching_parameter_fields(pointer, parameter_binding).any(|(_, _, ty)| !ty.is_pointer())
 }
 
 /// The source spelling [`describe_source_cell`] gives an address, for the
