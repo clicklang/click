@@ -166,34 +166,37 @@ type OutcomeMatchPartition<'f> = dyn Fn(
     ) -> Result<super::match_cases::OutcomeMatchCases, ClickError>
     + 'f;
 
-/// Partitions one path at a deferred `match`: the path's scrutinee value
-/// splits into the live constructor cases, and each case continues in the
-/// arm written for it, with that arm and its bindings recorded on the path.
-#[allow(clippy::too_many_arguments)]
-fn partition_outcome_match(
-    nodes: &[OutcomeNode<'_>],
-    node: &OutcomeMatch<'_>,
-    authority: &PureFactStore,
-    query: &PureFactStore,
-    facts: &mut Vec<Proposition>,
-    outcome_evidence: OutcomeEvidence,
-    lower: &impl Fn(
+struct OutcomePartitioner<'a> {
+    nodes: &'a [OutcomeNode<'a>],
+    lower: &'a dyn Fn(
         &SyntaxProposition,
         &[Proposition],
         OutcomeBindings<'_>,
     ) -> Result<Proposition, ClickError>,
-    match_cases: &OutcomeMatchPartition<'_>,
-    prove: &impl Fn(
+    match_cases: &'a OutcomeMatchPartition<'a>,
+    prove: &'a dyn Fn(
         &SyntaxProposition,
         Option<&DeferredPostExecutionTactic>,
         &PureFactStore,
         &OutcomeEvidence,
         OutcomeBindings<'_>,
     ) -> Result<(Proposition, ProofCertificate, Vec<Proposition>), ClickError>,
-    emit: &mut impl FnMut(&[Proposition], OutcomeEvidence),
+    emit: &'a mut dyn FnMut(&[Proposition], OutcomeEvidence),
+}
+
+/// Partitions one path at a deferred `match`: the path's scrutinee value
+/// splits into the live constructor cases, and each case continues in the
+/// arm written for it, with that arm and its bindings recorded on the path.
+fn partition_outcome_match(
+    partitioner: &mut OutcomePartitioner<'_>,
+    node: &OutcomeMatch<'_>,
+    authority: &PureFactStore,
+    query: &PureFactStore,
+    facts: &mut Vec<Proposition>,
+    outcome_evidence: OutcomeEvidence,
 ) -> Result<OutcomeEvidenceFork, ClickError> {
     let bindings = outcome_evidence.bindings_at(node.scope, node.lexical_bindings);
-    let cases = match_cases(node.source, query, authority, bindings)?;
+    let cases = (partitioner.match_cases)(node.source, query, authority, bindings)?;
     let mut arms = Vec::new();
     for case in cases.partition.live_cases() {
         let selection = cases.arm(case)?;
@@ -217,16 +220,12 @@ fn partition_outcome_match(
         let old_len = facts.len();
         facts.extend(added);
         let then = partition_outcome_cases(
-            nodes,
+            partitioner,
             node.arms[written],
             &arm_facts,
             &arm_query,
             facts,
             child,
-            lower,
-            match_cases,
-            prove,
-            emit,
         );
         facts.truncate(old_len);
         arms.push(OutcomeForkArm {
@@ -252,7 +251,7 @@ struct OutcomeArmCase<'a> {
 
 #[allow(clippy::too_many_arguments)]
 fn descend_outcome_case(
-    nodes: &[OutcomeNode<'_>],
+    partitioner: &mut OutcomePartitioner<'_>,
     node: &OutcomeCase<'_>,
     arm_case: OutcomeArmCase<'_>,
     take_then: bool,
@@ -261,20 +260,6 @@ fn descend_outcome_case(
     facts: &mut Vec<Proposition>,
     outcome_evidence: OutcomeEvidence,
     fact: Option<Proposition>,
-    lower: &impl Fn(
-        &SyntaxProposition,
-        &[Proposition],
-        OutcomeBindings<'_>,
-    ) -> Result<Proposition, ClickError>,
-    match_cases: &OutcomeMatchPartition<'_>,
-    prove: &impl Fn(
-        &SyntaxProposition,
-        Option<&DeferredPostExecutionTactic>,
-        &PureFactStore,
-        &OutcomeEvidence,
-        OutcomeBindings<'_>,
-    ) -> Result<(Proposition, ProofCertificate, Vec<Proposition>), ClickError>,
-    emit: &mut impl FnMut(&[Proposition], OutcomeEvidence),
 ) -> Result<OutcomeEvidenceFork, ClickError> {
     let mut child = outcome_evidence;
     child.branch_decisions.push(ExecutionBranchDecision {
@@ -291,43 +276,24 @@ fn descend_outcome_case(
         facts.push(fact);
     }
     let result = partition_outcome_cases(
-        nodes,
+        partitioner,
         node.arms[usize::from(!take_then)],
         authority,
         query,
         facts,
         child,
-        lower,
-        match_cases,
-        prove,
-        emit,
     );
     facts.truncate(old_len);
     result
 }
 
-#[allow(clippy::too_many_arguments)]
 fn partition_outcome_cases(
-    nodes: &[OutcomeNode<'_>],
+    partitioner: &mut OutcomePartitioner<'_>,
     next: Option<usize>,
     authority: &PureFactStore,
     query: &PureFactStore,
     facts: &mut Vec<Proposition>,
     outcome_evidence: OutcomeEvidence,
-    lower: &impl Fn(
-        &SyntaxProposition,
-        &[Proposition],
-        OutcomeBindings<'_>,
-    ) -> Result<Proposition, ClickError>,
-    match_cases: &OutcomeMatchPartition<'_>,
-    prove: &impl Fn(
-        &SyntaxProposition,
-        Option<&DeferredPostExecutionTactic>,
-        &PureFactStore,
-        &OutcomeEvidence,
-        OutcomeBindings<'_>,
-    ) -> Result<(Proposition, ProofCertificate, Vec<Proposition>), ClickError>,
-    emit: &mut impl FnMut(&[Proposition], OutcomeEvidence),
 ) -> Result<OutcomeEvidenceFork, ClickError> {
     // Flat source haves are a sequence, not nested proof branches. Consume
     // them iteratively so a long explicit certificate does not grow the stack.
@@ -339,7 +305,7 @@ fn partition_outcome_cases(
     let index = loop {
         check_verification_deadline()?;
         let Some(index) = next else {
-            emit(facts, outcome_evidence);
+            (partitioner.emit)(facts, outcome_evidence);
             return Ok(OutcomeEvidenceFork::Keep);
         };
         let OutcomeNode::Have {
@@ -347,7 +313,7 @@ fn partition_outcome_cases(
             occurrence,
             source,
             next: continuation,
-        } = &nodes[index]
+        } = &partitioner.nodes[index]
         else {
             break index;
         };
@@ -360,7 +326,7 @@ fn partition_outcome_cases(
             .have()
             .expect("a have node retains its source have");
         let bindings = outcome_evidence.bindings_at(*scope, source.lexical_bindings.as_ref());
-        let (kernel, checked, common) = prove(
+        let (kernel, checked, common) = (partitioner.prove)(
             &have.proposition,
             Some(source),
             &query,
@@ -381,21 +347,17 @@ fn partition_outcome_cases(
     };
     let authority = &authority;
     let query = &query;
-    let node = match &nodes[index] {
+    let node = match &partitioner.nodes[index] {
         OutcomeNode::Have { .. } => unreachable!("the linear prefix was consumed"),
         OutcomeNode::Case(node) => node,
         OutcomeNode::Match(node) => {
             return partition_outcome_match(
-                nodes,
+                partitioner,
                 node,
                 authority,
                 query,
                 facts,
                 outcome_evidence,
-                lower,
-                match_cases,
-                prove,
-                emit,
             );
         }
     };
@@ -441,20 +403,16 @@ fn partition_outcome_cases(
     };
     if let Some(value) = recorded {
         return partition_outcome_cases(
-            nodes,
+            partitioner,
             node.arms[usize::from(!value)],
             authority,
             query,
             facts,
             outcome_evidence,
-            lower,
-            match_cases,
-            prove,
-            emit,
         );
     }
     let bindings = outcome_evidence.bindings_at(node.scope, node.lexical_bindings);
-    let lowered = lower(node.condition, facts, bindings)?;
+    let lowered = (partitioner.lower)(node.condition, facts, bindings)?;
     // The two cases: an `if` condition and its negation, or the two sides
     // of the `cases` disjunction as it lowered.
     let negated_surface;
@@ -510,7 +468,7 @@ fn partition_outcome_cases(
     if let Some(take_then) = known {
         let index = usize::from(!take_then);
         return descend_outcome_case(
-            nodes,
+            partitioner,
             node,
             arm_case(index),
             take_then,
@@ -519,10 +477,6 @@ fn partition_outcome_cases(
             facts,
             outcome_evidence,
             None,
-            lower,
-            match_cases,
-            prove,
-            emit,
         );
     }
     // Prove exhaustiveness before introducing either arm's assumption.
@@ -534,7 +488,8 @@ fn partition_outcome_cases(
     let proved_query;
     let (authority, query) = if node.disjunction && existing_partition.is_none() {
         let bindings = outcome_evidence.bindings_at(node.scope, node.lexical_bindings);
-        let (kernel, have, _) = prove(node.condition, None, query, &outcome_evidence, bindings)?;
+        let (kernel, have, _) =
+            (partitioner.prove)(node.condition, None, query, &outcome_evidence, bindings)?;
         outcome_evidence
             .surface_propositions
             .record_lowering(node.condition, &kernel)?;
@@ -567,7 +522,7 @@ fn partition_outcome_cases(
         authority.with_kernel_checked_fact(negative.clone()),
     ];
     let then_arm = descend_outcome_case(
-        nodes,
+        partitioner,
         node,
         arm_case(0),
         true,
@@ -576,13 +531,9 @@ fn partition_outcome_cases(
         facts,
         outcome_evidence.clone(),
         Some(positive),
-        lower,
-        match_cases,
-        prove,
-        emit,
     )?;
     let else_arm = descend_outcome_case(
-        nodes,
+        partitioner,
         node,
         arm_case(1),
         false,
@@ -591,10 +542,6 @@ fn partition_outcome_cases(
         facts,
         outcome_evidence,
         Some(negative),
-        lower,
-        match_cases,
-        prove,
-        emit,
     )?;
     Ok(OutcomeEvidenceFork::binary(
         partition,
@@ -3081,7 +3028,24 @@ mod outcome_case_tests {
             let mut facts = Vec::new();
             let root = PureFactStore::default();
             partition_outcome_cases(
-                &nodes,
+                &mut OutcomePartitioner {
+                    nodes: &nodes,
+                    lower: &|condition, _, _| {
+                        visits.set(visits.get() + 1);
+                        let SyntaxProposition::PredicateCall { name, .. } = condition else {
+                            unreachable!()
+                        };
+                        Ok(Proposition::Predicate {
+                            name: name.clone(),
+                            arguments: Vec::new(),
+                        })
+                    },
+                    match_cases: &|_, _, _, _| unreachable!("the graph has no match"),
+                    prove: &|_, _, _, _, _| {
+                        unreachable!("the graph has no proposition obligations")
+                    },
+                    emit: &mut |_, _| leaves += 1,
+                },
                 Some(0),
                 &root,
                 &root,
@@ -3100,19 +3064,6 @@ mod outcome_case_tests {
                     recorded_states: RecordedStates::default(),
                     generated_load_bindings: PersistentMap::default(),
                 },
-                &|condition, _, _| {
-                    visits.set(visits.get() + 1);
-                    let SyntaxProposition::PredicateCall { name, .. } = condition else {
-                        unreachable!()
-                    };
-                    Ok(Proposition::Predicate {
-                        name: name.clone(),
-                        arguments: Vec::new(),
-                    })
-                },
-                &|_, _, _, _| unreachable!("the graph has no match"),
-                &|_, _, _, _, _| unreachable!("the graph has no proposition obligations"),
-                &mut |_, _| leaves += 1,
             )
             .unwrap();
             assert_eq!(visits.get(), size, "case-lowering work at size {size}");
