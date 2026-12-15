@@ -203,17 +203,6 @@ impl BitvectorBinaryOp {
         )
     }
 
-    /// Applies the operator through its smart constructor.
-    pub(crate) fn build(self, left: OldMachineTerm, right: OldMachineTerm) -> OldMachineTerm {
-        match self {
-            Self::Machine(format, op) => OldMachineTerm::machine_binary(format, op, left, right),
-            Self::Float32(operator) => crate::kernel::KernelFloatType::Float32
-                .evaluated_machine_binary(left, right, operator),
-            Self::Float64(operator) => crate::kernel::KernelFloatType::Float64
-                .evaluated_machine_binary(left, right, operator),
-        }
-    }
-
     /// Applies the operator as the bare node, without folding or
     /// normalization.
     #[cfg(test)]
@@ -659,17 +648,6 @@ mod tests {
         }
         assert_eq!(binary_ops().len(), 33 + 2 * FLOAT_OPERATORS.len());
         assert_eq!(unary_ops().len(), 12);
-    }
-
-    /// `build` is the operator's smart constructor: on symbolic operands that
-    /// no rule folds, it produces the same node as `build_raw`.
-    #[test]
-    fn smart_binary_build_preserves_the_operator_on_unfoldable_operands() {
-        for op in binary_ops() {
-            let smart = op.build(variable(1), variable(2));
-            let split = smart.as_binary().map(|(split_op, _, _)| split_op);
-            assert_eq!(split, Some(op), "{op:?} built {smart:?}");
-        }
     }
 
     /// Exactly the original 32-bit word operators count as 32-bit: the 13

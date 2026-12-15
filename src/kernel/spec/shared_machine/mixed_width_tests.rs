@@ -199,46 +199,129 @@ mod scaling_tests {
 }
 
 #[test]
-fn mixed_literal_arithmetic_preserves_native_identities_and_signed_refusals() {
+fn mixed_literal_arithmetic_preserves_operand_spellings_and_signed_refusals() {
     use MachineBinaryOp::{Add, Divide, Multiply, Remainder, Subtract};
     use MachineIntegerType::{Int32, Int64, UInt32, UInt64};
-
     let _session = VerificationSession::enter();
-    for (format, left_format, right_format) in [
-        (Int32, Int64, Int64),
-        (UInt32, UInt64, Int32),
-        (Int64, UInt64, UInt32),
-        (Int64, UInt64, Int64),
-        (Int64, Int64, UInt64),
-        (UInt64, Int64, UInt64),
-    ] {
-        for (a, b) in [
-            (0, 7),
-            (7, 0),
-            (1, 7),
-            (7, 1),
-            (7, 7),
-            (i64::MAX as u128, 2),
-            (1_u128 << 63, u64::MAX.into()),
+    let word = KernelTerm::machine_word;
+    let raw = |ty, op, a, b| KernelTerm::machine_binary_shared(ty, op, [a, b]);
+    let run = |ty, op, a, b, expected| {
+        let exports = KernelTermExport::machine_export_count();
+        let result = logical_binary(ty, op, a, b);
+        assert_eq!(result, expected, "{ty:?} {op:?}");
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    };
+    let seven = word(Int64, 7);
+    let unsigned = word(UInt64, 7);
+    let high = 1u128 << 63;
+    let mask = u128::from(u64::MAX);
+    // A wide operand in word32 arithmetic is not a word32 literal.
+    run(
+        Int32,
+        Subtract,
+        seven.clone(),
+        seven.clone(),
+        word(Int32, 0),
+    );
+    run(
+        Int32,
+        Add,
+        seven.clone(),
+        word(Int64, 0),
+        raw(Int32, Add, seven.clone(), word(Int64, 0)),
+    );
+    for (op, n) in [(Add, 0), (Subtract, 0), (Multiply, 1), (Divide, 1)] {
+        run(
+            UInt32,
+            op,
+            unsigned.clone(),
+            word(Int32, n),
+            unsigned.with_machine_observation_type(UInt32),
+        );
+    }
+    run(
+        UInt32,
+        Multiply,
+        unsigned.clone(),
+        word(Int32, 0),
+        word(UInt32, 0),
+    );
+    run(
+        UInt32,
+        Divide,
+        unsigned.clone(),
+        word(Int32, 0),
+        raw(UInt32, Divide, unsigned.clone(), word(UInt32, 0)),
+    );
+
+    // A signed wide operation reads both wide spellings as signed bits.
+    // Overflow and division by zero keep both signed literal operands.
+    for (left, right) in [(UInt64, Int64), (Int64, UInt64)] {
+        for (op, a, b, answer) in [
+            (Add, 0, 7, Some(7)),
+            (Subtract, 7, 7, Some(0)),
+            (Multiply, 7, 0, Some(0)),
+            (Divide, mask, 2, Some(0)),
+            (Remainder, mask, 2, Some(mask)),
+            (Add, high - 1, 2, None),
+            (Subtract, high, 1, None),
+            (Multiply, high - 1, 2, None),
+            (Divide, high, mask, None),
+            (Remainder, high, mask, None),
+            (Divide, 7, 0, None),
         ] {
-            let left = KernelTerm::machine_word(left_format, a);
-            let right = KernelTerm::machine_word(right_format, b);
-            for op in [Add, Subtract, Multiply, Divide, Remainder] {
-                let expected = OldMachineTerm::logical_machine_binary(
-                    format,
-                    op,
-                    left.machine_literal().unwrap().old_term(),
-                    right.machine_literal().unwrap().old_term(),
-                );
-                let exports = KernelTermExport::machine_export_count();
-                let result = logical_binary(format, op, left.clone(), right.clone());
-                assert_eq!(KernelTermExport::machine_export_count(), exports);
-                assert_eq!(
-                    KernelTermExport::machine(&result).unwrap(),
-                    expected,
-                    "{format:?} {left_format:?} {a} {op:?} {right_format:?} {b}"
-                );
-            }
+            let expected = answer
+                .map(|bits| word(Int64, bits))
+                .unwrap_or_else(|| raw(Int64, op, word(Int64, a), word(Int64, b)));
+            run(Int64, op, word(left, a), word(right, b), expected);
         }
     }
+    let narrow = word(UInt32, 7);
+    run(
+        Int64,
+        Multiply,
+        word(UInt64, 1),
+        narrow.clone(),
+        narrow.with_machine_observation_type(Int64),
+    );
+    run(
+        Int64,
+        Add,
+        unsigned.clone(),
+        narrow.clone(),
+        raw(
+            Int64,
+            Add,
+            unsigned.with_machine_observation_type(Int64),
+            narrow,
+        ),
+    );
+    for (op, n) in [(Add, 0), (Subtract, 0), (Multiply, 1)] {
+        run(
+            UInt64,
+            op,
+            seven.clone(),
+            word(UInt64, n),
+            seven.with_machine_observation_type(UInt64),
+        );
+    }
+    run(
+        UInt64,
+        Multiply,
+        seven.clone(),
+        word(UInt64, 0),
+        word(UInt64, 0),
+    );
+    run(
+        UInt64,
+        Divide,
+        seven.clone(),
+        word(UInt64, 1),
+        raw(
+            UInt64,
+            Divide,
+            seven.with_machine_observation_type(UInt64),
+            word(UInt64, 1),
+        ),
+    );
 }
