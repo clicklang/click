@@ -5881,33 +5881,13 @@ pub(in crate::surface) fn describe_mutex_pointer(
 /// scalar type, the only shape a byte count can be read back as an element
 /// count for.
 fn scalar_element_width(interface_type: InterfaceType) -> Option<i64> {
-    match interface_type {
-        InterfaceType::CharPointer(_)
-        | InterfaceType::CharArray(_, _)
-        | InterfaceType::Int8Pointer
-        | InterfaceType::Int8Array(_)
-        | InterfaceType::UInt8Pointer
-        | InterfaceType::UInt8Array(_) => Some(1),
-        InterfaceType::Int16Pointer
-        | InterfaceType::Int16Array(_)
-        | InterfaceType::UInt16Pointer
-        | InterfaceType::UInt16Array(_) => Some(2),
-        InterfaceType::Int32Pointer
-        | InterfaceType::Int32Array(_)
-        | InterfaceType::UInt32Pointer
-        | InterfaceType::UInt32Array(_)
-        | InterfaceType::Float32Pointer
-        | InterfaceType::Float32Array(_) => Some(4),
-        InterfaceType::Int64Pointer(_)
-        | InterfaceType::Int64Array(_, _)
-        | InterfaceType::UInt64Pointer(_)
-        | InterfaceType::UInt64Array(_, _)
-        | InterfaceType::Float64Pointer
-        | InterfaceType::Float64Array(_) => Some(8),
-        InterfaceType::Int128Pointer
-        | InterfaceType::UInt128Pointer
-        | InterfaceType::Int128Array(_)
-        | InterfaceType::UInt128Array(_) => Some(16),
+    use InterfaceType::*;
+    let element = interface_type.pointee_type()?;
+    match element {
+        Char(_) | Int8 | UInt8 | Int16 | UInt16 | Int32 | UInt32 | Int64(_) | UInt64(_)
+        | Int128 | UInt128 | Float32 | Float64 => {
+            Some(i64::from(element.to_kernel_type().byte_width()))
+        }
         _ => None,
     }
 }
