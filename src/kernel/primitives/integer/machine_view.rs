@@ -1909,6 +1909,7 @@ impl<'a> MachineOperandView<'a> {
                 }
                 KernelTermNode::MachineWordCall { .. }
                 | KernelTermNode::Call { .. }
+                | KernelTermNode::IntegerAddress { .. }
                 | KernelTermNode::Variable(_)
                 | KernelTermNode::FloatConvert { .. }
                 | KernelTermNode::If { .. }

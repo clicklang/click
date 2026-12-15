@@ -424,10 +424,13 @@ mod tests {
         let ProgramValue::Pointer(source) = &original else {
             unreachable!()
         };
-        let bits =
-            OldMachineTerm::object_pointer_address(source.address().clone(), source.object_class());
-        let decoded = super::super::eval::pointer_tags::cast_tagged_address_to_pointer(
-            &bits,
+        let bits = crate::kernel::KernelTerm::rewritten_integer_address(
+            crate::kernel::MachineIntegerType::UInt64,
+            source.address(),
+            source.object_class(),
+        );
+        let decoded = super::super::eval::pointer_tags::cast_tagged_address_to_pointer_view(
+            crate::kernel::MachineOperandView::Shared(&bits),
             &PureFactContext::new(),
             &mut Vec::new(),
             ProgramType::Int32Pointer,

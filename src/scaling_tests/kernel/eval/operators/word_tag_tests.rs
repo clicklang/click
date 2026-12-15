@@ -7,17 +7,17 @@ fn word_tag_addition_ignores_unrelated_facts() {
         let _session = crate::kernel::VerificationSession::enter();
         let (bits, value) = word();
         let mut context = PureFactContext::new().assume_condition_field(
-            StoredConditionTerm::uint64_equal(
-                OldMachineTerm::uint64_bitwise_and(bits, OldMachineTerm::uint64_constant(1)),
-                OldMachineTerm::uint64_constant(0),
+            t::root_condition::uint64_equal(
+                t::uint64_binary(MachineBinaryOp::BitwiseAnd, bits, t::uint64_literal(1)),
+                t::uint64_literal(0),
             ),
             true,
         );
         for index in 0..size {
             context = context.assume_condition_field(
-                StoredConditionTerm::uint64_equal(
-                    OldMachineTerm::var(Variable(998_000 + index)),
-                    OldMachineTerm::uint64_constant(index),
+                t::root_condition::uint64_equal(
+                    t::uint64_var(Variable(998_000 + index)),
+                    t::uint64_literal(index),
                 ),
                 true,
             );
@@ -52,18 +52,18 @@ fn commuted_word_tag_or_ignores_unrelated_facts() {
     let costs = [4u64, 16, 64, 256].map(|size| {
         let _session = crate::kernel::VerificationSession::enter();
         let (_, value) = word();
-        let tag = OldMachineTerm::var(Variable(997_080));
+        let tag = t::uint64_var(Variable(997_080));
         // A plain variable tag: a second pointer carrier would be ambiguous.
-        let tag_value = ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(tag.clone()));
+        let tag_value = t::uint64_value(tag.clone());
         let mut context = PureFactContext::new().assume_condition_field(
-            StoredConditionTerm::uint64_less_equal(tag, OldMachineTerm::uint64_constant(1)),
+            t::root_condition::uint64_less_equal(tag, t::uint64_literal(1)),
             true,
         );
         for index in 0..size {
             context = context.assume_condition_field(
-                StoredConditionTerm::uint64_equal(
-                    OldMachineTerm::var(Variable(998_000 + index)),
-                    OldMachineTerm::uint64_constant(index),
+                t::root_condition::uint64_equal(
+                    t::uint64_var(Variable(998_000 + index)),
+                    t::uint64_literal(index),
                 ),
                 true,
             );
@@ -97,44 +97,37 @@ fn commuted_word_tag_or_ignores_unrelated_facts() {
 fn tag_clearing_equations_ignore_unrelated_and_looser_bounds() {
     let costs = [4u64, 16, 64, 256].map(|size| {
         let _session = crate::kernel::VerificationSession::enter();
-        let word = OldMachineTerm::var(Variable(997_090));
-        let tag = OldMachineTerm::var(Variable(997_091));
+        let word = t::uint64_var(Variable(997_090));
+        let tag = t::uint64_var(Variable(997_091));
         let mut context = PureFactContext::new().assume_condition_field(
-            StoredConditionTerm::uint64_less_equal(tag.clone(), OldMachineTerm::uint64_constant(1)),
+            t::root_condition::uint64_less_equal(tag.clone(), t::uint64_literal(1)),
             true,
         );
         for index in 0..size {
             context = context
                 .assume_condition_field(
-                    StoredConditionTerm::uint64_equal(
-                        OldMachineTerm::var(Variable(998_000 + index)),
-                        OldMachineTerm::uint64_constant(index),
+                    t::root_condition::uint64_equal(
+                        t::uint64_var(Variable(998_000 + index)),
+                        t::uint64_literal(index),
                     ),
                     true,
                 )
                 .assume_condition_field(
-                    StoredConditionTerm::uint64_less_equal(
-                        tag.clone(),
-                        OldMachineTerm::uint64_constant(index + 8),
-                    ),
+                    t::root_condition::uint64_less_equal(tag.clone(), t::uint64_literal(index + 8)),
                     true,
                 );
         }
-        let masked = OldMachineTerm::uint64_bitwise_and(
-            OldMachineTerm::uint64_bitwise_or(word.clone(), tag),
-            OldMachineTerm::uint64_constant(!3),
+        let masked = t::uint64_binary(
+            MachineBinaryOp::BitwiseAnd,
+            t::uint64_binary(MachineBinaryOp::BitwiseOr, word.clone(), tag),
+            t::uint64_literal(!3),
         );
         let (equation, work) = crate::instrumentation::measure_deterministic_work(|| {
-            bounded_uint64_tag_equation(&masked, &context)
+            crate::kernel::spec::bitwise_tag_equation(&masked, &context)
         });
-        let expected_left = crate::kernel::KernelTerm::retained_machine_operand(
-            MachineIntegerType::UInt64,
-            (&masked).into(),
-        );
-        let expected_right = crate::kernel::KernelTerm::retained_machine_operand(
-            MachineIntegerType::UInt64,
-            (&OldMachineTerm::uint64_bitwise_and(word, OldMachineTerm::uint64_constant(!3))).into(),
-        );
+        let expected_left = masked;
+        let expected_right =
+            t::uint64_binary(MachineBinaryOp::BitwiseAnd, word, t::uint64_literal(!3));
         assert_eq!(
             equation,
             Some(

@@ -707,16 +707,16 @@ fn retain_tagged_representation(
             continue;
         }
         if !matches!(record.kind, PointerIntegerKind::Word { .. }) {
-            let Some(bits) = crate::kernel::spec::program_value_bitvector_term(value) else {
-                continue;
-            };
-            // A constant word, or a fact-free tagged form naming another
-            // pointer, is structurally not this pointer with a tag.
-            if bits.uint64_as_const().is_some() {
+            // A constant word or a fact-free form naming a different
+            // pointer cannot carry this pointer's provenance.
+            let (_, bits) = value
+                .written_integer_operand()
+                .expect("64-bit integer result");
+            if crate::kernel::primitives::written_uint64_constant(bits).is_some() {
                 continue;
             }
-            if let Some(form) = super::pointer_tags::tagged_address_form(
-                &bits,
+            if let Some(form) = super::pointer_tags::tagged_address_form_view(
+                bits,
                 &PureFactContext::new(),
                 &mut super::pointer_tags::UsedFacts::new(),
             ) && &form.pointer != record.pointer.address()
@@ -725,7 +725,7 @@ fn retain_tagged_representation(
             }
             // Otherwise the cast recovers the tagged form and checks it
             // against this pointer with facts
-            // (`cast_tagged_address_to_pointer`); a bound or alignment it
+            // (`cast_tagged_address_to_pointer_view`); a bound or alignment it
             // cannot discharge refuses the cast there.
             record.kind = PointerIntegerKind::Tagged;
         }
@@ -2059,15 +2059,6 @@ fn word_low_bits_clear_by_construction(word: &KernelTerm, mask: u64) -> bool {
         == Some(true)
 }
 
-/// Derive a tag-clearing equality for the graph without rewriting the evaluated word.
-fn bounded_uint64_tag_equation<'a>(
-    value: impl Into<MachineOperandView<'a>>,
-    assumptions: &PureFactContext,
-) -> Option<StoredConditionTerm> {
-    let value = KernelTerm::retained_machine_operand(MachineIntegerType::UInt64, value.into());
-    crate::kernel::spec::bitwise_tag_equation(&value, assumptions)
-}
-
 pub(in crate::kernel) fn apply_program_bitwise_binary(
     left: ProgramValue,
     right: ProgramValue,
@@ -2155,9 +2146,8 @@ pub(in crate::kernel) fn apply_program_bitwise_binary(
         if op == MachineBinaryOp::BitwiseAnd {
             for path in &mut paths {
                 if let ExpressionOutcome::Value(ProgramValue::UInt64(word)) = &path.outcome {
-                    let root = word.clone().into_operator_root();
                     if let Some(equation) =
-                        bounded_uint64_tag_equation(MachineOperandView::Shared(&root), assumptions)
+                        crate::kernel::spec::bitwise_tag_equation(word.operand_root(), assumptions)
                     {
                         path.facts
                             .push(ExecutionPureFact::new(Proposition::condition_is(
@@ -7623,14 +7613,15 @@ mod wide_range_reader_tests {
 mod word_tag_tests {
     use super::*;
 
-    fn word() -> (OldMachineTerm, ProgramValue) {
-        let bits = OldMachineTerm::legacy_cast(
+    use crate::kernel::test_terms as t;
+
+    fn word() -> (KernelTerm, ProgramValue) {
+        let bits = t::legacy_cast(
             MachineCastSpelling::UInt64From32,
-            Box::new(OldMachineTerm::var(Variable(997_070))),
+            t::uint32_var(Variable(997_070)),
         );
         let value =
-            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(bits.clone()))
-                .complete_word(Address::symbolic(Variable(997_071)));
+            t::uint64_value(bits.clone()).complete_word(Address::symbolic(Variable(997_071)));
         (bits, value)
     }
 
@@ -7638,9 +7629,13 @@ mod word_tag_tests {
     fn word_tag_addition_does_not_depend_on_low_bit_facts() {
         let _session = crate::kernel::VerificationSession::enter();
         let (bits, value) = word();
-        let clear = StoredConditionTerm::uint64_equal(
-            OldMachineTerm::uint64_bitwise_and(bits.clone(), OldMachineTerm::uint64_constant(1)),
-            OldMachineTerm::uint64_constant(0),
+        let clear = t::root_condition::uint64_equal(
+            t::uint64_binary(
+                MachineBinaryOp::BitwiseAnd,
+                bits.clone(),
+                t::uint64_literal(1),
+            ),
+            t::uint64_literal(0),
         );
         let context = PureFactContext::new().assume_condition_field(clear, true);
         for tag in [0, 1, 2] {
@@ -7676,10 +7671,7 @@ mod word_tag_tests {
                 PointerIntegerKind::Word {
                     changed_bits: tag,
                     unchecked: vec![WordTagCheck {
-                        operand: KernelTerm::owned_written_machine_operand(
-                            MachineIntegerType::UInt64,
-                            bits.clone()
-                        ),
+                        operand: bits.clone(),
                         mask,
                         kind: WordTagCheckKind::CarryFree,
                     }],
@@ -7687,35 +7679,90 @@ mod word_tag_tests {
             );
             assert_eq!(
                 record.numeric.as_ref(),
-                &ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
-                    OldMachineTerm::uint64_add(bits.clone(), OldMachineTerm::uint64_constant(tag),)
+                &t::uint64_value(t::uint64_binary(
+                    MachineBinaryOp::Add,
+                    bits.clone(),
+                    t::uint64_literal(tag)
                 ))
             );
         }
     }
 
     #[test]
+    fn tagged_results_keep_only_the_matching_pointer_without_opening_address_leaves() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let pointer =
+            |id| Pointer::new(Address::symbolic(Variable(id)), ProgramType::UInt64Pointer);
+        let target = pointer(997_077);
+        let address = crate::kernel::RetainedUInt64::from_pointer_address(&target);
+        let other = crate::kernel::RetainedUInt64::from_pointer_address(&pointer(997_078));
+        let record = PointerIntegerValue {
+            numeric: Box::new(ProgramValue::UInt64(address.clone())),
+            pointer: Box::new(target.clone()),
+            kind: PointerIntegerKind::Exact,
+        };
+        let paths = [
+            address.clone(),
+            other.clone(),
+            crate::kernel::RetainedUInt64::literal(7),
+        ]
+        .map(|word| ExpressionPath {
+            outcome: ExpressionOutcome::Value(ProgramValue::UInt64(word)),
+            facts: ExecutionFacts::new(),
+            obligations: Vec::new(),
+        });
+        let exports = crate::kernel::KernelTermExport::machine_export_count();
+        let results = retain_tagged_representation(Vec::from(paths), Some(record));
+        assert_eq!(results.len(), 3);
+        let ExpressionOutcome::Value(ProgramValue::PointerInteger(tagged)) = &results[0].outcome
+        else {
+            panic!("the address keeps its provenance");
+        };
+        assert_eq!(tagged.pointer.as_ref(), &target);
+        assert_eq!(tagged.kind, PointerIntegerKind::Tagged);
+        assert_eq!(
+            tagged.numeric.as_ref(),
+            &ProgramValue::UInt64(address.clone())
+        );
+        assert_eq!(
+            results[1].outcome,
+            ExpressionOutcome::Value(ProgramValue::UInt64(other.clone()))
+        );
+        assert_eq!(
+            results[2].outcome,
+            ExpressionOutcome::Value(ProgramValue::UInt64(
+                crate::kernel::RetainedUInt64::literal(7)
+            ))
+        );
+        assert!(!address.operand_root().has_cached_machine_leaf());
+        assert!(!other.operand_root().has_cached_machine_leaf());
+        assert_eq!(
+            crate::kernel::KernelTermExport::machine_export_count(),
+            exports
+        );
+    }
+
+    #[test]
     fn exact_pointer_addition_retains_tagged_carrier_for_variable_tags_and_drops_literal_zero() {
         let _session = crate::kernel::VerificationSession::enter();
         let target = Address::symbolic(Variable(997_075));
-        let pointer = Pointer::new(target.clone(), ProgramType::UInt64Pointer);
+        let pointer = Pointer::new(target, ProgramType::UInt64Pointer);
         let exact = ProgramValue::PointerInteger(PointerIntegerValue {
             numeric: Box::new(ProgramValue::UInt64(
-                crate::kernel::RetainedUInt64::from_test_word(OldMachineTerm::integer_address(
-                    target,
-                )),
+                crate::kernel::RetainedUInt64::from_pointer_address(&pointer),
             )),
             pointer: Box::new(pointer.clone()),
             kind: PointerIntegerKind::Exact,
         });
-        let color_var = OldMachineTerm::var(Variable(997_076));
+        let color = Variable(997_076);
+        let color_var = t::int32_var(color);
         let bounded = PureFactContext::new()
             .assume_condition_field(
-                StoredConditionTerm::signed_less_equal(0u32.into(), color_var.clone()),
+                t::root_condition::signed_less_equal(t::int32_literal(0), color_var.clone()),
                 true,
             )
             .assume_condition_field(
-                StoredConditionTerm::signed_less_equal(color_var.clone(), 1u32.into()),
+                t::root_condition::signed_less_equal(color_var, t::int32_literal(1)),
                 true,
             );
         let add = |tag: ProgramValue, assumptions: &PureFactContext| {
@@ -7743,8 +7790,7 @@ mod word_tag_tests {
         ));
 
         // Variable tag addition retains the tagged carrier fact-stably.
-        let variable =
-            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(color_var));
+        let variable = ProgramValue::Int32(crate::kernel::RetainedInt32::variable(color));
         let with_facts = add(variable.clone(), &bounded);
         assert_eq!(with_facts, add(variable, &PureFactContext::new()));
         let ProgramValue::PointerInteger(record) = &with_facts else {
@@ -7756,10 +7802,10 @@ mod word_tag_tests {
 
     #[test]
     fn tag_clearing_equations_require_bounds_and_no_carry() {
-        let word = OldMachineTerm::var(Variable(997_090));
-        let tag = OldMachineTerm::var(Variable(997_091));
-        let lower = StoredConditionTerm::signed_less_equal(0u32.into(), tag.clone());
-        let upper = StoredConditionTerm::signed_less_equal(tag.clone(), 1u32.into());
+        let word = t::uint64_var(Variable(997_090));
+        let tag = t::int32_variable(997_091);
+        let lower = t::root_condition::signed_less_equal(t::int32_literal(0), tag.clone());
+        let upper = t::root_condition::signed_less_equal(tag.clone(), t::int32_literal(1));
         let empty = PureFactContext::new();
         let nonnegative = empty.clone().assume_condition_field(lower, true);
         let bounded = nonnegative
@@ -7767,10 +7813,13 @@ mod word_tag_tests {
             .assume_condition_field(upper.clone(), true);
         let upper_only = empty.clone().assume_condition_field(upper, true);
         let masked = |inner, mask| {
-            OldMachineTerm::uint64_bitwise_and(inner, OldMachineTerm::uint64_constant(mask))
+            t::uint64_binary(MachineBinaryOp::BitwiseAnd, inner, t::uint64_literal(mask))
         };
-        let tagged =
-            OldMachineTerm::uint64_bitwise_or(word.clone(), OldMachineTerm::uint64_from_int32(tag));
+        let tagged = t::uint64_binary(
+            MachineBinaryOp::BitwiseOr,
+            word.clone(),
+            t::legacy_cast(MachineCastSpelling::UInt64FromInt32, tag),
+        );
         for (context, expected) in [
             (&empty, false),
             (&nonnegative, false),
@@ -7778,18 +7827,21 @@ mod word_tag_tests {
             (&bounded, true),
         ] {
             assert_eq!(
-                bounded_uint64_tag_equation(&masked(tagged.clone(), !3), context).is_some(),
+                crate::kernel::spec::bitwise_tag_equation(&masked(tagged.clone(), !3), context)
+                    .is_some(),
                 expected
             );
         }
-        assert!(bounded_uint64_tag_equation(&masked(tagged, !2), &bounded).is_none());
-        let added = OldMachineTerm::uint64_add(word.clone(), OldMachineTerm::uint64_constant(1));
-        assert!(bounded_uint64_tag_equation(&masked(added.clone(), !3), &empty).is_none());
+        assert!(crate::kernel::spec::bitwise_tag_equation(&masked(tagged, !2), &bounded).is_none());
+        let added = t::uint64_binary(MachineBinaryOp::Add, word.clone(), t::uint64_literal(1));
+        assert!(
+            crate::kernel::spec::bitwise_tag_equation(&masked(added.clone(), !3), &empty).is_none()
+        );
         let clear = empty.assume_condition_field(
-            StoredConditionTerm::uint64_equal(masked(word, 1), OldMachineTerm::uint64_constant(0)),
+            t::root_condition::uint64_equal(masked(word, 1), t::uint64_literal(0)),
             true,
         );
-        assert!(bounded_uint64_tag_equation(&masked(added, !3), &clear).is_some());
+        assert!(crate::kernel::spec::bitwise_tag_equation(&masked(added, !3), &clear).is_some());
     }
 
     mod scaling_tests {
