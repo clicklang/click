@@ -8380,12 +8380,11 @@ fn evaluate_spec_pure_function_application_paths_in(
             continue;
         }
         if result_type.is_pointer() {
-            let (all_null, object_class) =
-                pure_pointer_result_class_from(pointer_result, |index| {
-                    arguments
-                        .get(index)
-                        .and_then(SpecCallArgument::pointer_result_descriptor)
-                });
+            let (all_null, object_class) = pure_pointer_result_class(pointer_result, |index| {
+                arguments
+                    .get(index)
+                    .and_then(SpecCallArgument::pointer_result_descriptor)
+            });
             let retained = arguments
                 .iter()
                 .map(|argument| match argument {
@@ -8435,7 +8434,7 @@ fn evaluate_spec_pure_function_application_paths_in(
             // (`design/rust-slice-values.md`, step 2b-iii-b-ii): its thin part
             // is based on the application, as a pointer-valued one is, and
             // its count is the application's count, `f(x).len()`.
-            let (_, object_class) = pure_pointer_result_class_from(pointer_result, |index| {
+            let (_, object_class) = pure_pointer_result_class(pointer_result, |index| {
                 arguments
                     .get(index)
                     .and_then(SpecCallArgument::pointer_result_descriptor)
@@ -8530,18 +8529,23 @@ pub(crate) fn pure_slice_application_value(
     .with_type(result_type)
 }
 
-/// Instantiate the body's pointer origins with this call's actual values.
-/// A missing or conflicting origin keeps the result opaque and unclassified.
-pub(super) fn pure_pointer_result_class(
-    result: Option<&PurePointerResult>,
-    arguments: &[PureFunctionArgument],
-) -> (bool, Option<ObjectTypeEvidence>) {
-    pure_pointer_result_class_from(result, |index| arguments.get(index))
-}
-
-fn pure_pointer_result_class_from<'a>(
+/// Resolve the selected descriptor without materializing its siblings.
+pub(super) fn pure_pointer_result_class<'a>(
     result: Option<&PurePointerResult>,
     argument: impl Fn(usize) -> Option<&'a PureFunctionArgument>,
+) -> (bool, Option<ObjectTypeEvidence>) {
+    pure_pointer_result_class_from(result, |index| match argument(index)? {
+        PureFunctionArgument::Value(value)
+        | PureFunctionArgument::ArrayRef { pointer: value, .. } => Some(value),
+        _ => None,
+    })
+}
+
+/// Instantiate the body's pointer origins with this call's actual values.
+/// A missing or conflicting origin keeps the result opaque and unclassified.
+pub(super) fn pure_pointer_result_class_from<'a>(
+    result: Option<&PurePointerResult>,
+    argument: impl Fn(usize) -> Option<&'a ProgramValue>,
 ) -> (bool, Option<ObjectTypeEvidence>) {
     let Some(result) = result else {
         return (false, None);
@@ -8556,14 +8560,7 @@ fn pure_pointer_result_class_from<'a>(
         .map(ObjectTypeEvidence::from);
     let mut all_null = class.is_none();
     for index in &result.arguments {
-        let Some(
-            PureFunctionArgument::Value(ProgramValue::Pointer(pointer))
-            | PureFunctionArgument::ArrayRef {
-                pointer: ProgramValue::Pointer(pointer),
-                ..
-            },
-        ) = argument(*index)
-        else {
+        let Some(ProgramValue::Pointer(pointer)) = argument(*index) else {
             return (false, None);
         };
         if pointer.is_null() {
