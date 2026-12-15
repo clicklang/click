@@ -10946,90 +10946,17 @@ impl Parser {
                         "pointers to `_Bool` are not supported in Click's current C pointer model",
                     ));
                 }
-                InterfaceType::Int8 => InterfaceType::Int8Pointer,
-                InterfaceType::Int16 => InterfaceType::Int16Pointer,
                 InterfaceType::Int32 if parsed.union_name.is_some() && !saw_pointer => {
                     InterfaceType::VoidPointer
                 }
-                InterfaceType::Int32 => InterfaceType::Int32Pointer,
-                InterfaceType::Char(plain) => InterfaceType::CharPointer(plain),
-                InterfaceType::UInt8 => InterfaceType::UInt8Pointer,
-                InterfaceType::UInt16 => InterfaceType::UInt16Pointer,
-                InterfaceType::UInt32 => InterfaceType::UInt32Pointer,
-                InterfaceType::Int64(rank) => InterfaceType::Int64Pointer(rank),
-                InterfaceType::Int128 => InterfaceType::Int128Pointer,
-                InterfaceType::UInt64(rank) => InterfaceType::UInt64Pointer(rank),
-                InterfaceType::UInt128 => InterfaceType::UInt128Pointer,
-                InterfaceType::Float32 => InterfaceType::Float32Pointer,
-                InterfaceType::Float64 => InterfaceType::Float64Pointer,
-                InterfaceType::Int8Pointer => InterfaceType::Int8PointerPointer,
-                InterfaceType::Int16Pointer => InterfaceType::Int16PointerPointer,
-                InterfaceType::UInt16Pointer => InterfaceType::UInt16PointerPointer,
-                InterfaceType::Int32Pointer => InterfaceType::Int32PointerPointer,
-                InterfaceType::CharPointer(plain) => InterfaceType::CharPointerPointer(plain),
-                InterfaceType::UInt8Pointer => InterfaceType::UInt8PointerPointer,
-                InterfaceType::UInt32Pointer => InterfaceType::UInt32PointerPointer,
-                InterfaceType::Int64Pointer(rank) => InterfaceType::Int64PointerPointer(rank),
-                InterfaceType::Int128Pointer => InterfaceType::Int128PointerPointer,
-                InterfaceType::UInt64Pointer(rank) => InterfaceType::UInt64PointerPointer(rank),
-                InterfaceType::UInt128Pointer => InterfaceType::UInt128PointerPointer,
-                InterfaceType::Float32Pointer => InterfaceType::Float32PointerPointer,
-                InterfaceType::Float64Pointer => InterfaceType::Float64PointerPointer,
                 InterfaceType::Void => InterfaceType::VoidPointer,
-                InterfaceType::VoidPointer => InterfaceType::VoidPointerPointer,
                 // An opaque prototype may retain this nominal pointee, but
                 // cannot use the placeholder's byte-array layout as an ABI.
                 InterfaceType::UInt8Array(16) if parsed.long_double && allow_opaque_declaration => {
                     InterfaceType::VoidPointer
                 }
-                InterfaceType::Int8PointerPointer => {
-                    return Err(
-                        self.error_at_previous("pointer depth beyond `**` is not supported")
-                    );
-                }
-                InterfaceType::Int16PointerPointer
-                | InterfaceType::VoidPointerPointer
-                | InterfaceType::UInt16PointerPointer
-                | InterfaceType::Int32PointerPointer
-                | InterfaceType::CharPointerPointer(_)
-                | InterfaceType::UInt8PointerPointer
-                | InterfaceType::UInt32PointerPointer
-                | InterfaceType::Int128PointerPointer
-                | InterfaceType::Int64PointerPointer(_)
-                | InterfaceType::UInt128PointerPointer
-                | InterfaceType::UInt64PointerPointer(_) => {
-                    return Err(
-                        self.error_at_previous("pointer depth beyond `**` is not supported")
-                    );
-                }
-                InterfaceType::Float32PointerPointer | InterfaceType::Float64PointerPointer => {
-                    return Err(
-                        self.error_at_previous("pointer depth beyond `**` is not supported")
-                    );
-                }
-                InterfaceType::Int8Array(_) => {
-                    return Err(self.error_at_previous("pointer-to-array types are not supported"));
-                }
-                InterfaceType::PointerArray(_, _, _) => {
-                    return Err(self.error_at_previous("pointer-to-array types are not supported"));
-                }
                 InterfaceType::Slice(_) => {
                     return Err(self.error_at_previous("pointers to a slice are not supported"));
-                }
-                InterfaceType::Int32Array(_)
-                | InterfaceType::CharArray(_, _)
-                | InterfaceType::UInt8Array(_)
-                | InterfaceType::Int16Array(_)
-                | InterfaceType::UInt16Array(_)
-                | InterfaceType::UInt32Array(_)
-                | InterfaceType::Int128Array(_)
-                | InterfaceType::Int64Array(_, _)
-                | InterfaceType::UInt128Array(_)
-                | InterfaceType::UInt64Array(_, _) => {
-                    return Err(self.error_at_previous("pointer-to-array types are not supported"));
-                }
-                InterfaceType::Float32Array(_) | InterfaceType::Float64Array(_) => {
-                    return Err(self.error_at_previous("pointer-to-array types are not supported"));
                 }
                 InterfaceType::FunctionPointer(_) if function_alias && !saw_pointer => {
                     interface_type
@@ -11039,6 +10966,13 @@ impl Parser {
                         self.error_at_previous("pointers to function pointers are not supported")
                     );
                 }
+                ty => ty.pointer_type().ok_or_else(|| {
+                    self.error_at_previous(if ty.is_pointer() {
+                        "pointer depth beyond `**` is not supported"
+                    } else {
+                        "pointer-to-array types are not supported"
+                    })
+                })?,
             };
             pointee_constant = base_constant;
             loop {
@@ -11505,37 +11439,15 @@ impl Parser {
         &self,
         element: InterfaceType,
     ) -> Result<InterfaceType, CSyntaxError> {
-        Ok(match element {
-            InterfaceType::Int8 => InterfaceType::Int8Pointer,
-            InterfaceType::Int16 => InterfaceType::Int16Pointer,
-            InterfaceType::UInt16 => InterfaceType::UInt16Pointer,
-            InterfaceType::Int32 => InterfaceType::Int32Pointer,
-            InterfaceType::Char(plain) => InterfaceType::CharPointer(plain),
-            InterfaceType::UInt8 => InterfaceType::UInt8Pointer,
-            InterfaceType::UInt32 => InterfaceType::UInt32Pointer,
-            InterfaceType::Int64(rank) => InterfaceType::Int64Pointer(rank),
-            InterfaceType::Int128 => InterfaceType::Int128Pointer,
-            InterfaceType::UInt64(rank) => InterfaceType::UInt64Pointer(rank),
-            InterfaceType::UInt128 => InterfaceType::UInt128Pointer,
-            InterfaceType::Float32 => InterfaceType::Float32Pointer,
-            InterfaceType::Float64 => InterfaceType::Float64Pointer,
-            InterfaceType::Int8Pointer => InterfaceType::Int8PointerPointer,
-            InterfaceType::Int16Pointer => InterfaceType::Int16PointerPointer,
-            InterfaceType::UInt16Pointer => InterfaceType::UInt16PointerPointer,
-            InterfaceType::Int32Pointer => InterfaceType::Int32PointerPointer,
-            InterfaceType::CharPointer(plain) => InterfaceType::CharPointerPointer(plain),
-            InterfaceType::UInt8Pointer => InterfaceType::UInt8PointerPointer,
-            InterfaceType::UInt32Pointer => InterfaceType::UInt32PointerPointer,
-            InterfaceType::Int64Pointer(rank) => InterfaceType::Int64PointerPointer(rank),
-            InterfaceType::Int128Pointer => InterfaceType::Int128PointerPointer,
-            InterfaceType::UInt64Pointer(rank) => InterfaceType::UInt64PointerPointer(rank),
-            InterfaceType::UInt128Pointer => InterfaceType::UInt128PointerPointer,
-            _ => {
-                return Err(
-                    self.error_here("only scalar and pointer array parameters are supported")
-                );
-            }
-        })
+        // Parameter adjustment admits fewer element types than an explicit star.
+        match element {
+            InterfaceType::Parameter(_)
+            | InterfaceType::VoidPointer
+            | InterfaceType::Float32Pointer
+            | InterfaceType::Float64Pointer => None,
+            _ => element.pointer_type(),
+        }
+        .ok_or_else(|| self.error_here("only scalar and pointer array parameters are supported"))
     }
 
     fn parse_local_array_shape(
