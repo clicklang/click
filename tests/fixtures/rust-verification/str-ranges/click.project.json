@@ -15,6 +15,7 @@
           "ranges::middle",
           "ranges::left",
           "ranges::right",
+          "ranges::after",
           "ranges::full",
           "ranges::inclusive",
           "ranges::through",

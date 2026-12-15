@@ -31,3 +31,7 @@ pub fn guarded(s: &str, i: usize) -> &str {
         s
     }
 }
+
+pub fn after(s: &str, offset: usize) -> &str {
+    &s[offset + 1..]
+}

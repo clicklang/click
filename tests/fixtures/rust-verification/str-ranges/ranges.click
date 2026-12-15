@@ -74,3 +74,12 @@ fn ranges::through(s: &str, i: usize) -> &str {
 fn ranges::guarded(s: &str, i: usize) -> &str {
     ensures result.len() <= s.len();
 }
+
+fn ranges::after(s: &str, offset: usize) -> &str {
+    requires offset < s.len();
+    requires utf8::boundary(s.as_ptr(), s.len(), offset + 1u64);
+    ensures result == click::rust::str::from_utf8_unchecked(click::rust::slice::subslice(click::rust::str::as_bytes(s), offset + 1u64, s.len()));
+} by {
+    reveal(utf8::boundary(s.as_ptr(), s.len(), offset + 1u64));
+    reveal(utf8::continuation(s.as_ptr()[offset + 1u64]));
+}

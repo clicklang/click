@@ -4929,7 +4929,7 @@ fn substitute_statement(
     };
     let prepared = matches!(
         statement,
-        S::Assign { .. } | S::Assert { .. } | S::Initialize { .. }
+        S::Assign { .. } | S::Assert { .. } | S::Initialize { .. } | S::RangeInitialize { .. }
     );
     for expression in statement_expressions_mut(statement) {
         substitute(expression, &mut pending, prepared);
