@@ -2098,6 +2098,78 @@ fn describe_runtime_error_before_statement(
 }
 
 #[allow(clippy::too_many_arguments)]
+fn step_runtime_error(
+    error: &crate::kernel::RuntimeError,
+    execution: &ExecutionProofState,
+    proof_context: &ExecutionProofContext<'_>,
+    current_state: &ExecutionState,
+    step_statement: &ProgramStatement,
+    tactic_name: &str,
+    available_pure_facts: &PureFactList,
+    context: Option<&PureFactContext>,
+    execution_pure_facts: &(impl ExecutionFactSource + ?Sized),
+) -> ClickError {
+    let parameter_binding = proof_context.parameter_binding();
+    let function_environment = proof_context.function_environment;
+    let claim_label = proof_context.claim_label;
+    let tactic_index = proof_context.tactic_index;
+    let kind = runtime_refusal_kind(error);
+    let description = step_refusal_description(error);
+    let resources = step_diagnostic_resources(current_state);
+    let detail = crate::surface::diagnostics::describe_unestablished_assembly_fact(
+        error,
+        &listed_context_pure_facts(available_pure_facts, context),
+        resources,
+        parameter_binding,
+        execution_pure_facts,
+    )
+    .unwrap_or_else(|| {
+        format!(
+            "{}{}",
+            describe_runtime_error_before_statement(
+                error,
+                execution,
+                current_state,
+                proof_context.parsed_function,
+                parameter_binding,
+            ),
+            describe_missing_range_end_note(
+                error,
+                resources,
+                Some(current_state),
+                parameter_binding
+            )
+        )
+    });
+    if matches!(
+        error,
+        crate::kernel::RuntimeError::UninitializedMutex { .. }
+            | crate::kernel::RuntimeError::UnsupportedConcurrentMutex
+    ) {
+        return ClickError::new(detail)
+            .with_kind(kind)
+            .with_proof_refusal(crate::surface::ProofRefusal::Tactic);
+    }
+    ClickError::new(format!(
+        "`{claim_label}` tactic {tactic_index}: `{tactic_name}` {description}: {}\n  C operation: {}{}{}\n{}",
+        detail,
+        describe_statement_head(step_statement),
+        describe_call_bindings(step_statement, function_environment),
+        crate::surface::diagnostics::describe_execution_statement_site(),
+        describe_step_proof_context(
+            available_pure_facts,
+            context,
+            resources,
+            parameter_binding,
+            execution_pure_facts
+        )
+    ))
+    .with_kind(kind)
+    .with_runtime_missing_resource(error)
+    .with_proof_refusal(crate::surface::diagnostics::runtime_proof_refusal(error))
+}
+
+#[allow(clippy::too_many_arguments)]
 fn execute_step_from_frontier_position_selecting_path(
     execution: &mut ExecutionProofState,
     proof_context: &ExecutionProofContext<'_>,
@@ -2936,59 +3008,17 @@ fn execute_step_from_frontier_position_selecting_path(
                         _ => None,
                     })
             {
-                let kind = runtime_refusal_kind(error);
-                let description = step_refusal_description(error);
-                let resources = step_diagnostic_resources(&current_state);
-                let detail = crate::surface::diagnostics::describe_unestablished_assembly_fact(
+                return Err(step_runtime_error(
                     error,
-                    &listed_context_pure_facts(available_pure_facts, context),
-                    resources,
-                    parameter_binding,
+                    execution,
+                    proof_context,
+                    &current_state,
+                    &step_statement,
+                    tactic_name,
+                    available_pure_facts,
+                    context,
                     &[],
-                )
-                .unwrap_or_else(|| {
-                    format!(
-                        "{}{}",
-                        describe_runtime_error_before_statement(
-                            error,
-                            execution,
-                            &current_state,
-                            proof_context.parsed_function,
-                            parameter_binding,
-                        ),
-                        describe_missing_range_end_note(
-                            error,
-                            resources,
-                            Some(&current_state),
-                            parameter_binding
-                        )
-                    )
-                });
-                if matches!(
-                    error,
-                    crate::kernel::RuntimeError::UninitializedMutex { .. }
-                        | crate::kernel::RuntimeError::UnsupportedConcurrentMutex
-                ) {
-                    return Err(ClickError::new(detail)
-                        .with_kind(kind)
-                        .with_proof_refusal(crate::surface::ProofRefusal::Tactic));
-                }
-                return Err(ClickError::new(format!(
-                "`{claim_label}` tactic {tactic_index}: `{tactic_name}` {description}: {}\n  C operation: {}{}{}\n{}",
-                detail,
-                describe_statement_head(&step_statement),
-                describe_call_bindings(&step_statement, function_environment),
-                crate::surface::diagnostics::describe_execution_statement_site(),
-                describe_step_proof_context(
-                available_pure_facts, context,
-                    resources,
-                    parameter_binding,
-                    &[]
-                )
-            ))
-            .with_kind(kind)
-            .with_runtime_missing_resource(error)
-            .with_proof_refusal(crate::surface::diagnostics::runtime_proof_refusal(error)));
+                ));
             }
             let path_case_split = statement_successors_are_path_cases(&transitions);
             let split_condition = if path_case_split {
@@ -4000,59 +4030,17 @@ fn apply_certified_statement_successor(
             .with_proof_refusal(crate::surface::ProofRefusal::Tactic));
         }
         StatementOutcome::RuntimeError(error) => {
-            let kind = runtime_refusal_kind(&error);
-            let description = step_refusal_description(&error);
-            let resources = step_diagnostic_resources(&current_state);
-            let detail = crate::surface::diagnostics::describe_unestablished_assembly_fact(
+            return Err(step_runtime_error(
                 &error,
-                &listed_context_pure_facts(available_pure_facts, context),
-                resources,
-                parameter_binding,
+                execution,
+                proof_context,
+                &current_state,
+                &step_statement,
+                tactic_name,
+                available_pure_facts,
+                context,
                 &execution_pure_facts,
-            )
-            .unwrap_or_else(|| {
-                format!(
-                    "{}{}",
-                    describe_runtime_error_before_statement(
-                        &error,
-                        execution,
-                        &current_state,
-                        proof_context.parsed_function,
-                        parameter_binding,
-                    ),
-                    describe_missing_range_end_note(
-                        &error,
-                        resources,
-                        Some(&current_state),
-                        parameter_binding
-                    )
-                )
-            });
-            if matches!(
-                error,
-                crate::kernel::RuntimeError::UninitializedMutex { .. }
-                    | crate::kernel::RuntimeError::UnsupportedConcurrentMutex
-            ) {
-                return Err(ClickError::new(detail)
-                    .with_kind(kind)
-                    .with_proof_refusal(crate::surface::ProofRefusal::Tactic));
-            }
-            return Err(ClickError::new(format!(
-                "`{claim_label}` tactic {tactic_index}: `{tactic_name}` {description}: {}\n  C operation: {}{}{}\n{}",
-                detail,
-                describe_statement_head(&step_statement),
-                describe_call_bindings(&step_statement, function_environment),
-                crate::surface::diagnostics::describe_execution_statement_site(),
-                describe_step_proof_context(
-                available_pure_facts, context,
-                    resources,
-                    parameter_binding,
-                    &execution_pure_facts
-                )
-            ))
-            .with_kind(kind)
-            .with_runtime_missing_resource(&error)
-            .with_proof_refusal(crate::surface::diagnostics::runtime_proof_refusal(&error)));
+            ));
         }
     }
     execution
