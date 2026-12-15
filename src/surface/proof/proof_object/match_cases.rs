@@ -1421,18 +1421,16 @@ impl<'a> Proof<'a> {
     /// the maintenance boundary. The routing entry adds no proof premise.
     pub(in crate::surface::proof) fn retain_preservation_match_continuation(
         mut self,
-        record: &ExecutionProofCaseSplit<'a>,
+        marker: &ProofCheckpoint<'a>,
         plan: &ExecutionMatchPlan,
         continuing: &[usize],
         certificates: Vec<Option<ProofCertificate>>,
         source_index: usize,
     ) -> Result<Self, ClickError> {
-        if self.focused_branch_id() != record.arm_branches[1]
-            || certificates.len() != plan.source.arms.len()
-        {
+        if certificates.len() != plan.source.arms.len() {
             return Err(self.step_error("match continuation lost its checked group"));
         }
-        self.node = record.marker.node.clone();
+        self.node = marker.node.clone();
         let tactic_offset = self.path_step_count()?;
         let condition = plan.condition(continuing);
         let (proof, ()) = self.edit_execution_presentation(|presentation| {

@@ -64,6 +64,7 @@ int32 walk_and_link(struct node* head, struct node* other, int32 mode) {
                 step();
                 step();
                 if mode == 1 {
+                    finish();
                     step();
                     step();
                     let p = fold(node_link(head), { dummy: 0 });

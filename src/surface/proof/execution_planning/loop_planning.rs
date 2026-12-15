@@ -1706,23 +1706,19 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
     let mut leaves = Vec::new();
     let mut refuted_case_paths = Vec::new();
     let mut unfinished = Vec::new();
-    expand_finishing_maintenance_scopes(&mut program);
-    with_preservation_continuation_record(|| {
-        advance_preservation_region(
-            root,
-            &program,
-            &[],
-            None,
-            expansion_capture.as_deref_mut(),
-            proof_site_for_driver.as_ref(),
-            owning_source_index,
-            &claim_label,
-            &mut leaves,
-            &mut refuted_case_paths,
-            &mut unfinished,
-            None,
-        )
-    })?;
+    advance_preservation_region(
+        root,
+        &program,
+        &mut MaintenanceRoute::Iteration,
+        expansion_capture.as_deref_mut(),
+        proof_site_for_driver.as_ref(),
+        owning_source_index,
+        &claim_label,
+        &mut leaves,
+        &mut refuted_case_paths,
+        &mut unfinished,
+        None,
+    )?;
     let invariant_surfaces =
         loop_invariant_surfaces(environment, loop_index, claim_label.printed())?;
     let invariant_premise_surfaces = invariant_surfaces

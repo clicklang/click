@@ -510,6 +510,30 @@ impl<'a> Proof<'a> {
             arm_presentation(then_surface.clone(), &then_fact, true)?,
             arm_presentation(else_surface, &else_fact, false)?,
         ];
+        self.split_presented_cases(
+            then_surface,
+            [then_fact, else_fact],
+            presentations,
+            case_condition,
+            tactic,
+            route,
+        )
+    }
+
+    pub(super) fn split_presented_cases(
+        &self,
+        then_surface: SyntaxProposition,
+        [then_fact, else_fact]: [Proposition; 2],
+        presentations: [ExecutionProofPresentation; 2],
+        case_condition: ProofCaseCondition,
+        tactic: &str,
+        route: usize,
+    ) -> Result<(Self, ExecutionProofCaseSplit<'a>), ClickError> {
+        let branch_state = &self.focused_branch().expect("focused branch exists").state;
+        let parent_execution = branch_state
+            .execution
+            .as_ref()
+            .expect("an execution frontier owns its checked state");
         let (state, split, ids, path_facts) = self
             .state
             .split_frontier_if(then_fact, else_fact, presentations)

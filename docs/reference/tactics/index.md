@@ -852,6 +852,13 @@ closure as one `have <member> by { ... }` per member at the end of the
 `close_invariants` tactic is rejected by the parser
 ([`close_invariants_is_retired.md`](https://github.com/clicklang/click/blob/master/mdtests/close_invariants_is_retired.md)).
 
+Inside `maintain`, a split checks each live arm once. A `finish()` in an
+arm gives that arm the rest of the iteration to prove. If every path
+through a nested split finishes, the enclosing arm has no continuation
+and owes no join assertions. Other arms still rejoin at their shared
+program point. The tactics after the split run once, with the facts
+common to those arms. See `mdtests/maintenance_nested_finish.md`.
+
 An optional `otherwise { ... }` block runs a fixed-state proof at the loop's
 false-guard exit, with the loop invariants available there. Use tactics such
 as `have`, `apply`, and `instantiate` to establish facts. An optional
@@ -2880,7 +2887,7 @@ function-proof arm can use `finish()` to take its own path to function exit.
 Any continuing constructors meet before the shared continuation, even if
 [the middle constructor returns](https://github.com/clicklang/click/blob/master/mdtests/match_middle_constructor_returns.md).
 In a loop's `maintain` proof, a bare `match` can also rejoin arms that take
-ordinary steps to the same program point. A direct finishing arm owes the invariants or exit
+ordinary steps to the same program point. A finishing arm owes the invariants or exit
 conditions for its path. The continuing constructors join before the shared
 proof. See `mdtests/a_maintenance_match_joins_multiple_continuing_constructors.md`.
 
@@ -3183,7 +3190,7 @@ A returning arm can prove the function's postconditions while a sibling
 continues. Only the continuing arm owes the interface. See
 `mdtests/a_returning_proof_arm_leaves_its_interface.md`. In
 `maintain`, arms can rejoin after taking ordinary steps to the same program
-point. A direct `finish()` arm can prove the enclosing iteration separately.
+point. A `finish()` arm can prove the enclosing iteration separately.
 
 An interface can name facts, owned resources and views. `owns name:
 resource(...);` names an instance the join supplies with a fresh model.

@@ -1539,6 +1539,63 @@ impl<'a> Proof<'a> {
         self.resume_parent_after_sibling_join(record, ids, parts)
     }
 
+    /// The sibling has its own checked iteration leaf. Return the sole
+    /// continuing arm to the enclosing split under its parent's identity.
+    /// Keep the case choice on the path for the loop certificate merger.
+    pub(in crate::surface::proof) fn resume_maintenance_arm(
+        &self,
+        record: &ExecutionProofCaseSplit<'a>,
+    ) -> Result<Self, ClickError> {
+        let id = self.focused_branch_id();
+        let parent = record.marker.node.focused_branch;
+        if !record.arm_branches.contains(&id) {
+            return Err(self.step_error("the continuing arm lost its maintenance split"));
+        }
+        let execution = self
+            .execution()
+            .cloned()
+            .ok_or_else(|| self.step_error("the continuing arm lost its execution"))?;
+        let state = self
+            .state
+            .publish_reserved_checked_frontier_join(
+                record.split,
+                record.arm_branches,
+                parent,
+                self.facts().clone(),
+                execution,
+                Vec::new(),
+                Vec::new(),
+            )
+            .map_err(|_| self.step_error("the continuing arm lost its maintenance parent"))?;
+        let mut cursor = &self.node;
+        let mut steps = Vec::new();
+        while !Arc::ptr_eq(cursor, &record.marker.node) {
+            if cursor.focused_branch == id
+                && let Some(step) = &cursor.step
+            {
+                steps.push(step.clone());
+            }
+            cursor = cursor
+                .parent
+                .as_ref()
+                .ok_or_else(|| self.step_error("the continuing arm lost its split marker"))?;
+        }
+        let mut node = record
+            .marker
+            .node
+            .parent
+            .clone()
+            .expect("split has a parent");
+        for step in steps.into_iter().rev() {
+            node = ProofNode::step_child(&node, parent, step);
+        }
+        Ok(Self {
+            state,
+            node,
+            ..self.clone()
+        })
+    }
+
     pub(in crate::surface::proof) fn retain_case_after_sibling_refutation(
         &self,
         record: &ExecutionProofCaseSplit<'a>,
@@ -3264,13 +3321,8 @@ impl<'a> Proof<'a> {
         if !recorded {
             return Err(proof.step_error("preservation branch lost its checked condition"));
         }
-        for _ in 0..entry_steps {
-            proof.node = ProofNode::step_child(
-                &proof.node,
-                proof.focused_branch_id(),
-                Arc::new(ProofStep::Step),
-            );
-        }
+        proof.node =
+            ProofNode::maintenance_entry(&proof.node, proof.focused_branch_id(), entry_steps);
         Ok(proof)
     }
 
