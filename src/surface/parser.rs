@@ -1024,6 +1024,31 @@ impl std::fmt::Display for Token {
 }
 
 impl Token {
+    fn continues_expression(&self) -> bool {
+        matches!(
+            self,
+            Self::EqualEqual
+                | Self::BangEqual
+                | Self::LessThan
+                | Self::LessEqual
+                | Self::GreaterThan
+                | Self::GreaterEqual
+                | Self::Plus
+                | Self::Minus
+                | Self::Star
+                | Self::Slash
+                | Self::Percent
+                | Self::ShiftLeft
+                | Self::ShiftRight
+                | Self::Amp
+                | Self::Pipe
+                | Self::Caret
+                | Self::LBracket
+                | Self::Arrow
+                | Self::Dot
+        )
+    }
+
     /// A human-readable rendering for diagnostics, such as `` identifier `x` ``
     /// or `` `;` ``.
     fn describe(&self) -> String {
@@ -10591,31 +10616,9 @@ impl Parser {
                     })
                 });
             if proposition_at_program_point.is_ok()
-                && !matches!(
-                    self.peek(),
-                    Some(
-                        Token::EqualEqual
-                            | Token::BangEqual
-                            | Token::LessThan
-                            | Token::LessEqual
-                            | Token::GreaterThan
-                            | Token::GreaterEqual
-                            | Token::Plus
-                            | Token::Minus
-                            | Token::Star
-                            | Token::Slash
-                            | Token::Percent
-                            | Token::ShiftLeft
-                            | Token::ShiftRight
-                            | Token::Amp
-                            | Token::Pipe
-                            | Token::Caret
-                            | Token::LBracket
-                            | Token::Arrow
-                            | Token::Dot
-                            | Token::DotDot
-                    )
-                )
+                && !self.peek().is_some_and(|token| {
+                    token.continues_expression() || matches!(token, Token::DotDot)
+                })
                 && !matches!(self.peek_ident(), Some("as" | "in"))
             {
                 // Refuse only once the proposition reading is chosen, so the
@@ -20217,31 +20220,10 @@ impl Parser {
         else {
             return false;
         };
-        matches!(
-            self.tokens.get(close + 1),
-            Some(
-                Token::LParen
-                    | Token::EqualEqual
-                    | Token::BangEqual
-                    | Token::LessThan
-                    | Token::LessEqual
-                    | Token::GreaterThan
-                    | Token::GreaterEqual
-                    | Token::Plus
-                    | Token::Minus
-                    | Token::Star
-                    | Token::Slash
-                    | Token::Percent
-                    | Token::ShiftLeft
-                    | Token::ShiftRight
-                    | Token::Amp
-                    | Token::Pipe
-                    | Token::Caret
-                    | Token::LBracket
-                    | Token::Arrow
-                    | Token::Dot
-            )
-        ) || self.starts_cast_at(close + 1)
+        let next = self.tokens.get(close + 1);
+        matches!(next, Some(Token::LParen))
+            || next.is_some_and(Token::continues_expression)
+            || self.starts_cast_at(close + 1)
     }
 
     /// Whether `as` at `index` begins a cast: `as` and a numeric type name,
