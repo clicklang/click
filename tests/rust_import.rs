@@ -4610,7 +4610,7 @@ fn charon_str_ranges_check_bounds_and_utf8_boundaries() {
 
 #[test]
 #[cfg(not(feature = "fast-gate"))]
-#[ignore = "nightly: seven string slicing contract mutations"]
+#[ignore = "nightly: eight string slicing contract mutations"]
 fn charon_str_ranges_reject_invalid_cuts() {
     let sidecar = include_str!("fixtures/rust-verification/str-ranges/ranges.click");
     let p = Project::from_fixture("tests/fixtures/rust-verification/str-ranges");
@@ -4637,6 +4637,11 @@ fn charon_str_ranges_reject_invalid_cuts() {
             "right",
             "utf8::boundary(s.as_ptr(), s.len(), i)",
             "i <= s.len()",
+        ),
+        (
+            "after",
+            "offset < s.len()",
+            "offset == 18446744073709551615u64",
         ),
         ("inclusive", "j < s.len()", "j == 18446744073709551615u64"),
         (
