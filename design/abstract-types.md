@@ -228,6 +228,70 @@ A library type whose invariant its own unsafe code keeps, `Vec<T>`'s spare
 capacity or `Rc<T>`'s counts, states a `type` declaration as `Box<T>` does.
 Everything else is derived.
 
+### Borrowing an owned range
+
+The next requirement after a single owned cell is a dynamically sized
+range of initialized elements. Start with this acceptance case for
+`Vec<u8>` before implementing [owned strings](../roadmap/rust-language-baseline.md).
+
+```rust
+fn first(v: &Vec<u8>) -> u8 {
+    let s = v.as_slice();
+    s[0]
+}
+```
+
+Given a shared borrow of the vector, the caller should need only
+`0u64 < v.len()` to prove panic freedom and `result == v[0u64]`. The caller
+supplies no separate buffer, length or correspondence proof. Without the
+length bound, Click must refuse the index.
+
+The [current vector model](../library/rust/vec.click) describes a sequence.
+Use that sequence for the contents. The complete owning value also
+includes the identity of the backing storage. Equal contents alone
+establish neither pointer identity nor Click `==` between owners.
+A push determines the new sequence but may reallocate,
+so a specification of the sequence alone cannot determine the new owner.
+Use the [pointer model](pointer-model.md) for storage identity and the
+existing [wide pointer](rust-slice-values.md) for the borrowed slice.
+
+A library type declaration must be able to tie the owner to its backing
+storage and lend access to the initialized prefix. For each index below
+the length, reading through the slice must yield the corresponding element
+of the owner's sequence in that state. Reading the vector header alone
+grants no buffer access. Spare capacity grants no initialized reads.
+An empty range permits no element read and needs no distinct allocation.
+
+In a probe, a helper returned a separately supplied backing slice. The
+caller proved the first byte matched `v[0]` when a named resource covered
+the bytes and a quantified premise related them to the vector.
+Removing coverage blocked the read. Removing the premise left the
+result unproved. The missing step is to carry both through a shared borrow
+of the owner. Today's shared resource clauses cannot bind a hidden pointer
+field, and the type equality rule for `owns *self` covers a single cell.
+The representation remains open. Keep the rules general so each collection
+can state its own invariant in the library.
+
+After `first`, check the following cases in order.
+
+1. Two calls to `as_slice()` on an unchanged vector return the same data
+   pointer and length. A shared borrow grants no write access.
+2. A write through `as_mut_slice()` changes the corresponding element the
+   owner observes after the borrow ends and preserves the other elements.
+3. After the last borrow ends, `push` preserves the prefix and appends the
+   new element. A fresh borrow observes both. The proof must work whether
+   storage stays in place or moves. Access to retired storage must expire.
+4. Moving transfers the storage and its contents once. Drop releases any
+   allocation once. Neither operation leaves usable authority with the
+   previous owner.
+5. `String::as_str()` and `String::as_bytes()` borrow the same bytes.
+   The string interface guarantees [UTF-8 validity](../library/utf8.click)
+   and preserves it across mutations. An arbitrary byte vector has no such
+   guarantee.
+6. Generalize to `Vec<T>` where each initialized element carries its own
+   `T(x)`. Moves and reallocation transfer those resources. Drop runs once
+   per live element, including for zero-sized elements.
+
 ## Soundness
 
 A generic proof uses only facts true at every instantiation:
@@ -356,7 +420,8 @@ is 8 bytes aligned to 4 (algebraic values have one fixed model width,
 `SyntaxTerm::Field` as an enum value, so `s.value` does not lower in a
 contract. Then: enum drop glue (drop the payload of the variant held),
 `Option<Box<R>>` as `Type::Enum`, and removing `Type::OptionBox`. `Vec<T>`
-is the acceptance test after both cases are gone.
+is the acceptance test after both cases are gone. Start with the
+[owned range cases](#borrowing-an-owned-range).
 
 Acceptance case 5 is part of every step.
 

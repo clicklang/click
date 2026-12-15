@@ -32,23 +32,30 @@ The standard comparison and cloning operations in requirement 2 remain open.
 
 [String slices](../docs/reference/rust.md#string-slices) work as parameters
 and return values. The contracts in `library/rust/str.interface.click`
-cover `len`, `is_empty`, `as_bytes`, `is_char_boundary` and shared string
-equality. These calls state UTF-8 validity for their string inputs.
+cover `len`, `is_empty`, `as_bytes`, `is_ascii`, `is_char_boundary` and shared
+string equality. These calls state UTF-8 validity for their string inputs.
 String literals provide their exact UTF-8 bytes. Rust `split_at` and string range
-indexing check UTF-8 boundaries. Owned `String` remains open.
+indexing check UTF-8 boundaries.
+
+Owned `String` depends on [borrowing an owned range](../design/abstract-types.md#borrowing-an-owned-range).
+First verify `Vec<u8>::as_slice` from the owner's resources and recover the
+updated contents after a mutable borrow. Reuse that support for `String`
+with its UTF-8 invariant. This step can precede support for elements that
+own resources themselves.
 
 ## Requirements
 
 1. **`&str` and `String`.** Follow the [library-interface
    rule](../docs/concepts/library-interfaces.md): `str` and `String` are
-   library types with interfaces in `library/rust/`, modeled the way `Vec<T>`
-   is (`library/rust/vec.click`) as a finite byte sequence. UTF-8 validity is
-   a predicate on that sequence, assumed for every `str` and `String` value
-   and stated by the interface, not re-proved by verified code. At least:
-   string literals; `len`, `is_empty`, `as_bytes` and equality; `String::new`,
-   `String::from(&str)`, `push_str`, `push` of an ASCII `char`, `as_str`, and
-   borrowing a `String` as `&str`; moves and drops as for `Vec`. Methods that
-   split at a byte index owe Rust's char-boundary panic check.
+   library types with interfaces in `library/rust/`. Model their contents
+   as finite byte sequences and preserve the backing storage identity
+   when borrowing from an unchanged owner. The interface guarantees UTF-8
+   validity for the bytes of each `str` and `String`. Support string literals,
+   `len`, `is_empty`, `as_bytes` and equality. For owned strings, support
+   `String::new`, `String::from(&str)`, `push_str`, `push` of an ASCII `char`,
+   `as_str` and borrowing a `String` as `&str`. Moves and drops follow the
+   same rules as for `Vec`. Methods that split at a byte index owe Rust's
+   char-boundary panic check.
 2. **Generics with standard trait bounds.** A generic function or impl whose
    type parameters are bound by `PartialEq`, `Eq`, `PartialOrd`, `Ord` or
    `Clone` verifies once for every type, as `Copy`-bound generics do today,
