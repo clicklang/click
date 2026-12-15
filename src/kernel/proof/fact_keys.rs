@@ -19,7 +19,7 @@ use crate::kernel::{
     PureFunctionArgument, Resource, SharedIntegerTerm, SharedMemory, Sort, Term,
 };
 #[cfg(test)]
-use crate::kernel::{CompareRelation, FloatCondition, Pointer};
+use crate::kernel::{CompareRelation, Pointer};
 use crate::kernel::{IntegerFoldNode, IntegerNode};
 use crate::kernel::{MachineCastSpelling, cast_term};
 use crate::kernel::{OffsetTree, OffsetView};
@@ -558,8 +558,8 @@ fn memory_erased_boolean_operand_key(
         crate::kernel::FloatCondition::Identity { left, right } => (
             left.format(),
             MemoryErasedFloatConditionKey::Identity {
-                left: memory_erased_float_operand_key(left),
-                right: memory_erased_float_operand_key(right),
+                left: memory_operands::float(left),
+                right: memory_operands::float(right),
             },
         ),
         crate::kernel::FloatCondition::Comparison {
@@ -570,8 +570,8 @@ fn memory_erased_boolean_operand_key(
             left.format(),
             MemoryErasedFloatConditionKey::Comparison {
                 operator,
-                left: memory_erased_float_operand_key(left),
-                right: memory_erased_float_operand_key(right),
+                left: memory_operands::float(left),
+                right: memory_operands::float(right),
             },
         ),
         crate::kernel::FloatCondition::Classification {
@@ -581,7 +581,7 @@ fn memory_erased_boolean_operand_key(
             value.format(),
             MemoryErasedFloatConditionKey::Classification {
                 classification,
-                value: memory_erased_float_operand_key(value),
+                value: memory_operands::float(value),
             },
         ),
     };
@@ -598,15 +598,9 @@ impl FiniteFloatKey {
     pub(super) fn new(operand: crate::kernel::FloatOperandView<'_>) -> Self {
         Self(
             operand.format().program_type(),
-            memory_erased_float_operand_key(operand),
+            memory_operands::float(operand),
         )
     }
-}
-
-fn memory_erased_float_operand_key(
-    operand: crate::kernel::FloatOperandView<'_>,
-) -> MemoryErasedBitvectorKey {
-    memory_erased_bitvector_key(operand.written_operand().expect("written float operand"))
 }
 
 #[cfg(test)]
@@ -636,36 +630,6 @@ fn memory_erased_condition_key(condition: &StoredConditionTerm) -> MemoryErasedC
                 )
             }
         })
-}
-
-#[cfg(test)]
-fn memory_erased_float_condition_key(condition: &FloatCondition) -> MemoryErasedFloatConditionKey {
-    match condition {
-        FloatCondition::Identity { left, right } => MemoryErasedFloatConditionKey::Identity {
-            left: memory_erased_bitvector_key(left),
-            right: memory_erased_bitvector_key(right),
-        },
-        FloatCondition::Comparison {
-            operator,
-            left,
-            right,
-        } => MemoryErasedFloatConditionKey::Comparison {
-            operator: *operator,
-            left: memory_erased_bitvector_key(left),
-            right: memory_erased_bitvector_key(right),
-        },
-        FloatCondition::Classification {
-            classification,
-            value,
-        } => MemoryErasedFloatConditionKey::Classification {
-            classification: *classification,
-            value: memory_erased_bitvector_key(value),
-        },
-    }
-}
-
-fn memory_erased_bitvector_key(term: &OldMachineTerm) -> MemoryErasedBitvectorKey {
-    memory_operands::written(term)
 }
 
 thread_local! {
@@ -6090,53 +6054,6 @@ fn assert_stored_proposition_keys(
             memory_erased_proposition_key(&goal),
             MemoryErasedPropositionKey::Condition(expected.clone(), truth),
         );
-    }
-}
-
-#[cfg(test)]
-mod float_condition_tests {
-    use super::*;
-
-    // TODO(M5-delete): needs root API `memory_erased_float_condition_key` over a
-    // root predicate; `FloatCondition` holds written words.
-    #[test]
-    fn float_predicate_keys_preserve_written_width_operands_and_polarity() {
-        let _session = crate::kernel::VerificationSession::enter();
-        for format in [MachineIntegerType::UInt32, MachineIntegerType::UInt64] {
-            let negative_zero =
-                OldMachineTerm::narrow_constant(format, 1u128 << (format.format().bits() - 1));
-            let variable = OldMachineTerm::var(Variable(998654));
-            let compound = match format {
-                MachineIntegerType::UInt32 => {
-                    crate::kernel::KernelFloatType::Float32.written_negate(&variable)
-                }
-                _ => crate::kernel::KernelFloatType::Float64.written_negate(&variable),
-            };
-            for predicate in [
-                FloatCondition::Comparison {
-                    operator: ComparisonOperator::LessThan,
-                    left: Box::new(negative_zero),
-                    right: Box::new(compound.clone()),
-                },
-                FloatCondition::Classification {
-                    classification: FloatClassification::Nan,
-                    value: Box::new(compound),
-                },
-            ] {
-                let source = match format {
-                    MachineIntegerType::UInt32 => {
-                        crate::kernel::KernelFloatType::Float32.written_predicate(&predicate)
-                    }
-                    _ => crate::kernel::KernelFloatType::Float64.written_predicate(&predicate),
-                };
-                let key = memory_erased_float_condition_key(&predicate);
-                let expected = match format {
-                    MachineIntegerType::UInt32 => MemoryErasedConditionKey::Float32(key),
-                    _ => MemoryErasedConditionKey::Float64(key),
-                };
-                assert_stored_proposition_keys(source.root().unwrap(), &expected);
-            }
-        }
     }
 }
 
