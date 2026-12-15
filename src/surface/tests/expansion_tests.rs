@@ -23475,7 +23475,7 @@ fn retained_int32_addition_expands_with_ordinary_bounds() {
     .unwrap();
     // The retained loop-entry bounds the sum reads are cited facts.
     for goal in [
-        "have (-2147483648 : Integer) <= to_integer(at(region(4).entry, i)) by {",
+        "have (-2147483648 : Integer) <= to_integer(at(loop(0).head, i)) by {",
         "have at(loop(0).head, to_integer((i as int32))) < 2 by {",
     ] {
         assert!(
