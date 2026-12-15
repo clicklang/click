@@ -1546,6 +1546,18 @@ pub(crate) fn structural_native_comparison_of_integer_observation(
     value: bool,
 ) -> Option<(StoredConditionTerm, bool)> {
     let (operator, operands) = written_integer_comparison(condition)?;
+    structural_native_comparison_of_integer_operands(operator, &operands, value)
+}
+
+/// The native comparison, in its written orientation, that an Integer
+/// comparison of `operands` reads as when both observe one machine format:
+/// the comparison a source writes without `to_integer`, which lowering
+/// observes.
+pub(crate) fn structural_native_comparison_of_integer_operands(
+    operator: IntegerComparisonOperator,
+    operands: &[SharedIntegerTerm; 2],
+    value: bool,
+) -> Option<(StoredConditionTerm, bool)> {
     structural_comparison_from_integer_operands(operator, operands.each_ref(), value)?
         .canonical_condition()
         .map(|spelling| in_written_orientation(operator, spelling))

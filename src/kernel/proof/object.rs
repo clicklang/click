@@ -329,6 +329,18 @@ impl<L, O, E> ProofObject<L, O, E> {
         Arc::ptr_eq(&self.state, &other.state)
     }
 
+    /// A reference to this object's state that does not keep the state
+    /// alive. Its allocation, and so its address, is not reused while the
+    /// reference is held, so [`Self::has_state`] compares by identity.
+    pub(crate) fn state_reference(&self) -> std::sync::Weak<ProofState<L, O, E>> {
+        Arc::downgrade(&self.state)
+    }
+
+    /// Whether this object's state is the one `reference` was taken from.
+    pub(crate) fn has_state(&self, reference: &std::sync::Weak<ProofState<L, O, E>>) -> bool {
+        std::ptr::eq(Arc::as_ptr(&self.state), reference.as_ptr())
+    }
+
     pub(crate) fn is_complete(&self) -> bool
     where
         O: Clone,

@@ -1030,7 +1030,7 @@ void inspect(struct cell *slot, struct cell *replacement) {
                 "../../../mdtests/a_cast_contract_crosses_a_call_with_an_explicit_postcondition.md"
             ),
         );
-        let read = "load<int32>(at(statement(0).exit, ((copied & 18446744073709551614u64) as Pointer))) == p->value";
+        let read = "result == p->value";
         assert!(
             lines.contains(&("same".to_string(), read.to_string())),
             "{lines:#?}"
@@ -2479,7 +2479,7 @@ void check(struct link* node, struct sized* other) {
             .filter(|row| row[4] == "have" && row[6].contains("dst[n]"))
             .collect::<Vec<_>>();
         assert!(
-            writes.iter().any(|row| row[7].contains("dst + result")),
+            writes.iter().any(|row| row[7].contains("dst[result]")),
             "{writes:#?}"
         );
         assert!(writes.iter().all(|row| row[0] == "same"), "{writes:#?}");
@@ -2920,7 +2920,7 @@ pass
 "#,
         );
         assert!(
-            records.iter().any(|row| row[7].contains("dst + result")),
+            records.iter().any(|row| row[7].contains("dst[result]")),
             "{records:#?}"
         );
         assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
@@ -3310,7 +3310,7 @@ void increment(uint32* p, int32 done) {
 ```
 "#,
         );
-        for expected in ["done as uint32 + 2u32", "old(load<uint32>(p)) as int32 + 1"] {
+        for expected in ["done as uint32 + 2u32", "old(p[0]) as int32 + 1"] {
             assert!(
                 records.iter().any(|row| {
                     row[0] == "same" && row[4] == "rewrite" && row[7].contains(expected)
