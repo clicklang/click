@@ -981,6 +981,15 @@ theorem docs_use_starts_with(s: Str, p: Str) {
     }
 }
 
+theorem docs_use_ends_with(s: Str, p: Str) {
+    requires str::ends_with(s, p);
+    ensures str::len(p) <= str::len(s) by {
+        reveal(str::ends_with(s, p));
+        reveal(bytes::ends_with(str::as_ptr(s), str::len(s), str::as_ptr(p), str::len(p)));
+        close();
+    }
+}
+
 predicate docs_use_str_equal(a: Str, b: Str) {
     str::equal(a, b)
 }

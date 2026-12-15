@@ -46,3 +46,7 @@ predicate trimmed_ascii(s: Str, trimmed: Str) {
 predicate starts_with(s: Str, pattern: Str) {
     bytes::starts_with(str::as_ptr(s), str::len(s), str::as_ptr(pattern), str::len(pattern))
 }
+
+predicate ends_with(s: Str, pattern: Str) {
+    bytes::ends_with(str::as_ptr(s), str::len(s), str::as_ptr(pattern), str::len(pattern))
+}
