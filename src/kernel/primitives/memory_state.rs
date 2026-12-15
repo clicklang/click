@@ -2,11 +2,11 @@ use super::cell_store::CellValueRef;
 use super::kernel_term::StoredFloatArithmetic;
 use super::*;
 use crate::kernel::CheckedPopulationMemberExchange;
+use crate::kernel::MachineCastSpelling;
 use crate::kernel::ResourceDescription;
 use crate::kernel::population_authority::storage_creation::is_external_population_anchor;
 use crate::kernel::{CheckedPopulationAuthorityExchange, ExecutionValue};
 use crate::kernel::{CompareRelation, OverflowOperation};
-use crate::kernel::{MachineCastSpelling, cast_term};
 use crate::kernel::{constant_i64, constant_u32, constant_u64};
 use std::fmt::Write;
 
@@ -24,14 +24,14 @@ fn memory_havoc_write_set_identity(mutable_ranges: &[MemoryRange]) -> String {
     identity
 }
 
-// TODO(M5-delete): X/B — `Bitvector` encodes written words; it goes when
-// range bounds, offset indices and predicate operands all present roots.
 enum HavocIdentityTask {
     Text(&'static str),
     Pointer(Address),
     PointerOffset(AddressOffset),
-    Bitvector(OldMachineTerm),
-    Arithmetic(KernelTerm),
+    Machine(KernelTerm),
+    // TODO(M5-delete): X — untyped call children and float leaves can
+    // still arrive as written inputs. Do not assign them a guessed width.
+    Written(OldMachineTerm),
     FloatArithmetic(StoredFloatArithmetic),
     Literal(MachineIntegerType, u128),
     SharedCondition(KernelTerm),
@@ -39,34 +39,14 @@ enum HavocIdentityTask {
 }
 
 impl HavocIdentityTask {
-    fn arithmetic(root: &KernelTerm, written: impl FnOnce() -> OldMachineTerm) -> Self {
-        match root.node() {
-            // Preserve compatibility validation for any arithmetic tree whose
-            // children do not already have a known written machine output.
-            KernelTermNode::MachineLiteral(_)
-            | KernelTermNode::MachineBinary { .. }
-            | KernelTermNode::MachineUnary { .. }
-                if root.has_known_machine_output() =>
-            {
-                Self::Arithmetic(root.clone())
-            }
-            _ => Self::Bitvector(written()),
-        }
-    }
-
-    fn bound(bound: &StoredMachineTerm) -> Self {
-        match bound.operand_view() {
-            MachineOperandView::Shared(root) => Self::arithmetic(root, || bound.old_form().clone()),
-            MachineOperandView::Old(word) => Self::Bitvector(word.clone()),
-        }
-    }
-
-    fn predicate(operand: MachineOperandView<'_>) -> Self {
+    fn machine(operand: MachineOperandView<'_>) -> Self {
         match operand {
-            MachineOperandView::Shared(root) => {
-                Self::arithmetic(root, || operand.written_predicate_operand().into_owned())
+            MachineOperandView::Shared(root) => Self::Machine(root.clone()),
+            // Untyped word-call arguments retain their own written shape.
+            MachineOperandView::Old(OldMachineTerm::FloatArithmetic(operation)) => {
+                Self::FloatArithmetic(operation.clone())
             }
-            MachineOperandView::Old(word) => Self::Bitvector(word.clone()),
+            MachineOperandView::Old(word) => Self::Written(word.clone()),
         }
     }
 
@@ -82,7 +62,9 @@ impl HavocIdentityTask {
                 _ => {}
             }
         }
-        Self::Bitvector(operand.written_operand().expect("float operand").clone())
+        Self::machine(MachineOperandView::Old(
+            operand.written_operand().expect("float operand"),
+        ))
     }
 }
 
@@ -289,21 +271,6 @@ fn havoc_machine_binary_tag(format: MachineIntegerType, op: MachineBinaryOp) -> 
     }
 }
 
-fn push_havoc_binary(
-    identity: &mut String,
-    tasks: &mut Vec<HavocIdentityTask>,
-    tag: &'static str,
-    left: OldMachineTerm,
-    right: OldMachineTerm,
-) {
-    push_havoc_pair(
-        identity,
-        tasks,
-        tag,
-        [left, right].map(HavocIdentityTask::Bitvector),
-    );
-}
-
 fn push_havoc_pair(
     identity: &mut String,
     tasks: &mut Vec<HavocIdentityTask>,
@@ -320,7 +287,7 @@ fn push_havoc_comparison(
     identity: &mut String,
     tasks: &mut Vec<HavocIdentityTask>,
     op: BitvectorComparisonOp,
-    operands: [MachineOperandView<'_>; 2],
+    operands: [&KernelTerm; 2],
 ) {
     use CompareRelation as R;
     use MachineIntegerType as Ty;
@@ -366,7 +333,7 @@ fn push_havoc_comparison(
         identity,
         tasks,
         tag,
-        operands.map(HavocIdentityTask::predicate),
+        operands.map(|operand| HavocIdentityTask::Machine(operand.clone())),
     );
 }
 
@@ -392,9 +359,9 @@ fn havoc_range_identity(range: &MemoryRange) -> String {
                 u128::from(range.element_width()),
             ),
             HavocIdentityTask::Text(","),
-            HavocIdentityTask::bound(end),
+            HavocIdentityTask::Machine(end.operand_root().clone()),
             HavocIdentityTask::Text(","),
-            HavocIdentityTask::bound(start),
+            HavocIdentityTask::Machine(start.operand_root().clone()),
             HavocIdentityTask::Text(","),
             HavocIdentityTask::Pointer(range.base().clone()),
         ],
@@ -415,6 +382,120 @@ fn havoc_condition_identity(condition: &StoredConditionTerm, value: bool) -> Str
 
 /// Runs the havoc identity encoding of `tasks` (a stack, last task first)
 /// onto `identity`.
+fn push_havoc_machine(
+    identity: &mut String,
+    tasks: &mut Vec<HavocIdentityTask>,
+    active_loads: &mut BTreeSet<Variable>,
+    operand: MachineOperandView<'_>,
+) {
+    use HavocIdentityTask as Task;
+    use MachineCastSpelling as Cast;
+    crate::instrumentation::record_deterministic_work(1);
+    if let Some(leaf) = operand.written_leaf() {
+        match leaf {
+            WrittenMachineLeaf::Literal(format, bits) => {
+                write_havoc_literal(identity, format, bits)
+            }
+            WrittenMachineLeaf::Variable(variable) => {
+                if !push_registered_load(identity, tasks, active_loads, variable) {
+                    let _ = write!(identity, "tv{};", variable.0);
+                }
+            }
+            WrittenMachineLeaf::ThreadHandle(id) => {
+                let _ = write!(identity, "thread-handle:{id:?};");
+            }
+        }
+    } else if let Some((format, op, children)) = operand.binary() {
+        push_havoc_pair(
+            identity,
+            tasks,
+            havoc_machine_binary_tag(format, op),
+            children.map(Task::machine),
+        );
+    } else if let Some((format, _, child)) = operand.unary() {
+        let tag = match format {
+            MachineIntegerType::Int32 => "tbn(",
+            MachineIntegerType::UInt64 => "tu64bn(",
+            _ => "ti64bn(",
+        };
+        push_havoc_connective(identity, tasks, tag, [Task::machine(child)]);
+    } else if let Some((spelling, source, destination, child)) = operand.cast() {
+        let tag = match spelling {
+            Cast::Generic => {
+                let _ = write!(identity, "tmcast{source:?}:{destination:?}");
+                push_havoc_connective(identity, tasks, "(", [Task::machine(child)]);
+                return;
+            }
+            Cast::Int64From32 => "ti64f32",
+            Cast::UInt64From32 => "tu64f32",
+            Cast::UInt32From64 => "tu32f64",
+            Cast::Int64FromUInt32 => "ti64fu32",
+            Cast::UInt64FromInt32 => "tu64fi32",
+            Cast::UInt64FromInt64 => "tu64fi64",
+        };
+        // A named widening or truncation writes its operand in both positions.
+        push_havoc_pair(identity, tasks, tag, [child; 2].map(Task::machine));
+    } else if let Some((to, value)) = operand.boolean_conversion() {
+        let _ = write!(identity, "tbcast{to:?}");
+        push_havoc_connective(
+            identity,
+            tasks,
+            "(",
+            [Task::SharedCondition(value.kernel_operand())],
+        );
+    } else if let Some((BooleanOperandView::Shared(guard), [yes, no])) = operand.conditional_view()
+    {
+        push_havoc_connective(
+            identity,
+            tasks,
+            "ti(",
+            [
+                Task::SharedCondition(guard.clone()),
+                Task::machine(yes),
+                Task::machine(no),
+            ],
+        );
+    } else if let Some((accumulator, item, children)) = operand.fold() {
+        let _ = write!(identity, "tf({};{};", accumulator.0, item.0);
+        push_havoc_connective(identity, tasks, "", children.map(Task::machine));
+    } else if let Some((name, arguments)) = operand.word_call() {
+        identity.push_str("tp(");
+        write_havoc_string(identity, "n", name);
+        tasks.push(Task::Text(")"));
+        for (index, argument) in arguments.iter().enumerate().rev() {
+            tasks.push(Task::machine(argument));
+            if index > 0 {
+                tasks.push(Task::Text(","));
+            }
+        }
+    } else if let Some(application) = operand.counted_application() {
+        write_havoc_count(identity, application);
+    } else if let Some((_, pointer, kind)) = operand.written_read_point() {
+        let _ = write!(identity, "load:{kind:?}");
+        push_havoc_connective(identity, tasks, "(", [Task::Pointer(pointer)]);
+    } else if let Some(pointer) = operand.written_integer_address() {
+        push_havoc_connective(
+            identity,
+            tasks,
+            "address(",
+            [Task::Pointer(pointer.clone())],
+        );
+    } else {
+        // TODO(M5-delete): X — mixed calls, matches and Integer conversions
+        // still use the exact hash of their written payload.
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut hasher = DefaultHasher::new();
+        let word = operand.written_predicate_operand();
+        match word.as_ref() {
+            OldMachineTerm::ClickFunctionApplication { .. }
+            | OldMachineTerm::AlgebraicMatch { .. }
+            | OldMachineTerm::IntegerToMachine { .. } => word.hash(&mut hasher),
+            _ => unreachable!("missing havoc identity for machine producer"),
+        }
+        let _ = write!(identity, "click:{:x};", hasher.finish());
+    }
+}
+
 fn write_havoc_identity(mut identity: String, mut tasks: Vec<HavocIdentityTask>) -> String {
     let mut active_loads = BTreeSet::new();
     while let Some(task) = tasks.pop() {
@@ -469,65 +550,28 @@ fn write_havoc_identity(mut identity: String, mut tasks: Vec<HavocIdentityTask>)
                             byte_width,
                         )));
                         tasks.push(HavocIdentityTask::Text(","));
-                        if let Some(root) = index
-                            .shared_operand()
-                            .map(KernelTerm::retained_observation_producer)
-                            && let KernelTermNode::ApplicationCount(count) = root.node()
-                        {
-                            crate::instrumentation::record_deterministic_work(1);
-                            write_havoc_count(&mut identity, &count.application);
-                        } else {
-                            tasks.push(HavocIdentityTask::Bitvector(
-                                index.structural_value().clone(),
-                            ));
-                        }
+                        tasks.push(HavocIdentityTask::Machine(
+                            index.producer_root().into_owned(),
+                        ));
                     }
                 }
             }
-            HavocIdentityTask::Arithmetic(root) => {
-                crate::instrumentation::record_deterministic_work(1);
-                match root.node() {
-                    KernelTermNode::MachineLiteral(literal) => {
-                        let (format, bits) = literal.written_bits();
-                        write_havoc_literal(&mut identity, format, bits);
-                    }
-                    KernelTermNode::MachineBinary {
-                        format,
-                        operator,
-                        arguments,
-                    } => {
-                        push_havoc_pair(
-                            &mut identity,
-                            &mut tasks,
-                            havoc_machine_binary_tag(*format, *operator),
-                            arguments.each_ref().map(|child| {
-                                HavocIdentityTask::arithmetic(child, || {
-                                    kernel_term::StoredBinaryOperand::new(child.clone())
-                                        .written()
-                                        .clone()
-                                })
-                            }),
-                        );
-                    }
-                    KernelTermNode::MachineUnary {
-                        format, operand, ..
-                    } => {
-                        let tag = match format {
-                            MachineIntegerType::Int32 => "tbn(",
-                            MachineIntegerType::UInt64 => "tu64bn(",
-                            _ => "ti64bn(",
-                        };
-                        push_havoc_connective(
-                            &mut identity,
-                            &mut tasks,
-                            tag,
-                            [HavocIdentityTask::arithmetic(operand, || {
-                                KernelTermExport::machine(operand).expect("written unary operand")
-                            })],
-                        );
-                    }
-                    _ => unreachable!("arithmetic identity task"),
-                }
+            HavocIdentityTask::Machine(root) => {
+                let producer = root.retained_observation_producer();
+                push_havoc_machine(
+                    &mut identity,
+                    &mut tasks,
+                    &mut active_loads,
+                    MachineOperandView::Shared(producer).written_input_view(),
+                );
+            }
+            HavocIdentityTask::Written(word) => {
+                push_havoc_machine(
+                    &mut identity,
+                    &mut tasks,
+                    &mut active_loads,
+                    MachineOperandView::Old(&word),
+                );
             }
             HavocIdentityTask::FloatArithmetic(operation) => {
                 crate::instrumentation::record_deterministic_work(1);
@@ -536,192 +580,6 @@ fn write_havoc_identity(mut identity: String, mut tasks: Vec<HavocIdentityTask>)
             HavocIdentityTask::Literal(format, bits) => {
                 crate::instrumentation::record_deterministic_work(1);
                 write_havoc_literal(&mut identity, format, bits);
-            }
-            HavocIdentityTask::Bitvector(term) => {
-                crate::instrumentation::record_deterministic_work(1);
-                match term {
-                    OldMachineTerm::SharedLeaf(leaf) => {
-                        let id = MachineOperandView::Shared(leaf.root())
-                            .thread_handle()
-                            .expect("thread handle");
-                        let _ = write!(identity, "thread-handle:{id:?};");
-                    }
-                    OldMachineTerm::PureApplicationCount(application) => {
-                        write_havoc_count(&mut identity, &application);
-                    }
-                    OldMachineTerm::Cast {
-                        spelling: MachineCastSpelling::Generic,
-                        value,
-                        from: source,
-                        to: destination,
-                    } => {
-                        let _ = write!(identity, "tmcast{source:?}:{destination:?}(");
-                        tasks.push(HavocIdentityTask::Text(")"));
-                        tasks.push(HavocIdentityTask::Bitvector(value.as_ref().clone()));
-                    }
-
-                    OldMachineTerm::RetainedLiteral(leaf) => {
-                        let crate::kernel::WrittenMachineLeaf::Literal(format, bits) =
-                            leaf.written()
-                        else {
-                            unreachable!("retained literal")
-                        };
-                        write_havoc_literal(&mut identity, format, bits);
-                    }
-                    OldMachineTerm::RetainedVariable(variable) => {
-                        let variable = variable.variable();
-                        if !push_registered_load(
-                            &mut identity,
-                            &mut tasks,
-                            &mut active_loads,
-                            *variable,
-                        ) {
-                            let _ = write!(identity, "tv{};", variable.0);
-                        }
-                    }
-                    crate::kernel::OldMachineTerm::RetainedUnary(unary)
-                        if unary.parts().0 == crate::kernel::MachineIntegerType::Int32 =>
-                    {
-                        let value = unary.written_child();
-                        identity.push_str("tbn(");
-                        tasks.push(HavocIdentityTask::Text(")"));
-                        tasks.push(HavocIdentityTask::Bitvector(value.clone()));
-                    }
-                    OldMachineTerm::FloatArithmetic(operation) => {
-                        push_havoc_float_arithmetic(&mut identity, &mut tasks, &operation);
-                    }
-
-                    cast_term!(Int64From32, value) => push_havoc_binary(
-                        &mut identity,
-                        &mut tasks,
-                        "ti64f32",
-                        *value.clone(),
-                        *value,
-                    ),
-                    cast_term!(UInt64From32, value) => push_havoc_binary(
-                        &mut identity,
-                        &mut tasks,
-                        "tu64f32",
-                        *value.clone(),
-                        *value,
-                    ),
-                    cast_term!(UInt32From64, value) => push_havoc_binary(
-                        &mut identity,
-                        &mut tasks,
-                        "tu32f64",
-                        *value.clone(),
-                        *value,
-                    ),
-                    cast_term!(Int64FromUInt32, value) => push_havoc_binary(
-                        &mut identity,
-                        &mut tasks,
-                        "ti64fu32",
-                        *value.clone(),
-                        *value,
-                    ),
-                    cast_term!(UInt64FromInt32, value) => push_havoc_binary(
-                        &mut identity,
-                        &mut tasks,
-                        "tu64fi32",
-                        *value.clone(),
-                        *value,
-                    ),
-                    cast_term!(UInt64FromInt64, value) => push_havoc_binary(
-                        &mut identity,
-                        &mut tasks,
-                        "tu64fi64",
-                        *value.clone(),
-                        *value,
-                    ),
-                    OldMachineTerm::RetainedUnary(unary) => {
-                        let (format, _, _) = unary.parts();
-                        identity.push_str(match format {
-                            MachineIntegerType::UInt64 => "tu64bn(",
-                            _ => "ti64bn(",
-                        });
-                        tasks.push(HavocIdentityTask::Text(")"));
-                        tasks.push(HavocIdentityTask::Bitvector(unary.written_child().clone()));
-                    }
-                    OldMachineTerm::RetainedBinary {
-                        format,
-                        op,
-                        left,
-                        right,
-                    } => push_havoc_binary(
-                        &mut identity,
-                        &mut tasks,
-                        havoc_machine_binary_tag(format, op),
-                        left.written().clone(),
-                        right.written().clone(),
-                    ),
-                    OldMachineTerm::BoolCast { to, value } => {
-                        let _ = write!(identity, "tbcast{to:?}(");
-                        tasks.push(HavocIdentityTask::Text(")"));
-                        tasks.push(HavocIdentityTask::SharedCondition(value.kernel_operand()));
-                    }
-                    OldMachineTerm::If {
-                        condition,
-                        then_term,
-                        else_term,
-                    } => {
-                        identity.push_str("ti(");
-                        tasks.push(HavocIdentityTask::Text(")"));
-                        tasks.push(HavocIdentityTask::Bitvector(*else_term));
-                        tasks.push(HavocIdentityTask::Text(","));
-                        tasks.push(HavocIdentityTask::Bitvector(*then_term));
-                        tasks.push(HavocIdentityTask::Text(","));
-                        tasks.push(HavocIdentityTask::SharedCondition(
-                            condition.kernel_operand(),
-                        ));
-                    }
-                    OldMachineTerm::RangeFold {
-                        start,
-                        end,
-                        initial,
-                        accumulator,
-                        item,
-                        body,
-                    } => {
-                        let _ = write!(identity, "tf({};{};", accumulator.0, item.0);
-                        tasks.push(HavocIdentityTask::Text(")"));
-                        tasks.push(HavocIdentityTask::Bitvector(*body));
-                        tasks.push(HavocIdentityTask::Text(","));
-                        tasks.push(HavocIdentityTask::Bitvector(*initial));
-                        tasks.push(HavocIdentityTask::Text(","));
-                        tasks.push(HavocIdentityTask::Bitvector(*end));
-                        tasks.push(HavocIdentityTask::Text(","));
-                        tasks.push(HavocIdentityTask::Bitvector(*start));
-                    }
-                    OldMachineTerm::PureFunctionApplication { name, arguments } => {
-                        identity.push_str("tp(");
-                        write_havoc_string(&mut identity, "n", &name);
-                        tasks.push(HavocIdentityTask::Text(")"));
-                        for (index, argument) in arguments.into_iter().enumerate().rev() {
-                            tasks.push(HavocIdentityTask::Bitvector(argument));
-                            if index > 0 {
-                                tasks.push(HavocIdentityTask::Text(","));
-                            }
-                        }
-                    }
-                    OldMachineTerm::ClickFunctionApplication { .. }
-                    | OldMachineTerm::AlgebraicMatch { .. }
-                    | OldMachineTerm::IntegerToMachine { .. } => {
-                        use std::hash::{Hash, Hasher};
-                        let mut hasher = std::collections::hash_map::DefaultHasher::new();
-                        term.hash(&mut hasher);
-                        let _ = write!(identity, "click:{:x};", hasher.finish());
-                    }
-                    OldMachineTerm::MemoryLoad(_, pointer, kind) => {
-                        let _ = write!(identity, "load:{kind:?}(");
-                        tasks.push(HavocIdentityTask::Text(")"));
-                        tasks.push(HavocIdentityTask::Pointer(pointer.into()));
-                    }
-                    OldMachineTerm::IntegerAddress(pointer, _) => {
-                        identity.push_str("address(");
-                        tasks.push(HavocIdentityTask::Text(")"));
-                        tasks.push(HavocIdentityTask::Pointer(*pointer));
-                    }
-                }
             }
             HavocIdentityTask::SharedCondition(root) => {
                 let view = BooleanOperandView::Shared(&root);
@@ -745,7 +603,7 @@ fn write_havoc_identity(mut identity: String, mut tasks: Vec<HavocIdentityTask>)
                         "beq(",
                         arguments.clone().map(HavocIdentityTask::SharedCondition),
                     );
-                } else if let Some((operator, operands)) = view.machine_predicate() {
+                } else if let Some((operator, operands)) = root.machine_predicate_roots() {
                     push_havoc_comparison(&mut identity, &mut tasks, operator, operands);
                 } else if let Some([left, right]) = view.written_algebraic_equality() {
                     let _ = write!(identity, "aeq({left:?},{right:?});");
@@ -855,9 +713,9 @@ mod call_havoc_local_retention_tests {
                 expected.as_str(),
             ),
         ] {
-            let word = OldMachineTerm::bool_cast_stored(MachineIntegerType::UInt8, field);
+            let word = KernelTerm::boolean_cast(MachineIntegerType::UInt8, field.kernel_operand());
             assert_eq!(
-                write_havoc_identity(String::new(), vec![HavocIdentityTask::Bitvector(word)]),
+                write_havoc_identity(String::new(), vec![HavocIdentityTask::Machine(word)]),
                 expected
             );
         }
@@ -885,6 +743,60 @@ mod call_havoc_local_retention_tests {
             );
             assert!(!root.has_cached_native_argument());
         }
+    }
+
+    #[test]
+    fn havoc_carries_exact_cast_and_nested_call_spellings() {
+        use crate::kernel::test_terms as t;
+        use MachineCastSpelling as Cast;
+        use MachineIntegerType as T;
+        let _session = crate::kernel::VerificationSession::enter();
+        let encode =
+            |root| write_havoc_identity(String::new(), vec![HavocIdentityTask::Machine(root)]);
+        for (spelling, tag, literal) in [
+            (Cast::Int64From32, "ti64f32", "tc7;"),
+            (Cast::UInt64From32, "tu64f32", "tuc7;"),
+            (Cast::UInt32From64, "tu32f64", "tu64c7;"),
+            (Cast::Int64FromUInt32, "ti64fu32", "tuc7;"),
+            (Cast::UInt64FromInt32, "tu64fi32", "tc7;"),
+            (Cast::UInt64FromInt64, "tu64fi64", "ti64c7;"),
+        ] {
+            let (from, to) = spelling.legacy_formats().unwrap();
+            let root =
+                t::machine_cast_spelled(spelling, from, to, KernelTerm::machine_word(from, 7));
+            let before = KernelTermExport::machine_export_count();
+            assert_eq!(encode(root), format!("{tag}({literal},{literal})"));
+            assert_eq!(KernelTermExport::machine_export_count(), before);
+        }
+
+        let pointer = Address::new("arg".into(), AddressOffset::constant(8));
+        let read = t::int32_read(ProgramPoint::starting_at(&SymbolicMemory::new()), pointer);
+        let body = t::int32_if(
+            &StoredConditionTerm::from_root(KernelTerm::variable(KernelType::Bool, Variable(961)))
+                .unwrap(),
+            t::int32_var(Variable(962)),
+            read,
+        );
+        let fold = t::int32_fold_node(
+            t::int32_literal(1),
+            t::int32_literal(4),
+            t::int32_literal(0),
+            Variable(962),
+            Variable(963),
+            body,
+        );
+        let call =
+            KernelTerm::machine_word_call(T::Int32, "pair".into(), vec![fold, t::int32_literal(3)]);
+        let root = t::machine_cast_spelled(Cast::Generic, T::Int32, T::UInt64, call);
+        let before = KernelTermExport::machine_export_count();
+        assert_eq!(
+            encode(root),
+            concat!(
+                "tmcastInt32:UInt64(tp(n4:pairtf(962;963;tc1;,tc4;,tc0;,",
+                "ti(cv961;,tv962;,load:Int32(pointer(bc3:arg,oc8;)))),tc3;))",
+            )
+        );
+        assert_eq!(KernelTermExport::machine_export_count(), before);
     }
 
     #[test]
@@ -1523,9 +1435,20 @@ mod havoc_identity_tests {
     #[test]
     fn havoc_bounds_encode_retained_arithmetic_in_written_order_without_export() {
         let _session = crate::kernel::VerificationSession::enter();
-        for (format, kind, expected_tag) in [
-            (MachineIntegerType::Int32, RangeIndexKind::Int32, "ts("),
-            (MachineIntegerType::UInt64, RangeIndexKind::UInt64, "tu64s("),
+        for (format, kind, expected) in [
+            (
+                MachineIntegerType::Int32,
+                RangeIndexKind::Int32,
+                ["ts(tc7;,tbn(tc2;))", "ts(tbn(tc2;),tc7;)"],
+            ),
+            (
+                MachineIntegerType::UInt64,
+                RangeIndexKind::UInt64,
+                [
+                    "tu64s(tu64c7;,tu64bn(tu64c2;))",
+                    "tu64s(tu64bn(tu64c2;),tu64c7;)",
+                ],
+            ),
         ] {
             let left = KernelTerm::machine_word(format, 7);
             let right = KernelTerm::machine_unary_shared(
@@ -1549,12 +1472,8 @@ mod havoc_identity_tests {
             let identities = ranges.each_ref().map(havoc_range_identity);
             assert_eq!(KernelTermExport::machine_export_count(), before);
             assert_ne!(identities[0], identities[1]);
-            for (root, identity) in roots.iter().zip(identities) {
-                let legacy = KernelTermExport::machine(root).unwrap();
-                let expected =
-                    write_havoc_identity(String::new(), vec![HavocIdentityTask::Bitvector(legacy)]);
-                assert!(expected.starts_with(expected_tag));
-                assert!(identity.contains(&expected));
+            for (identity, expected) in identities.iter().zip(expected) {
+                assert!(identity.contains(expected), "{identity}");
             }
         }
     }
@@ -10705,10 +10624,7 @@ impl ExecutionState {
                 .creation
                 .as_ref()
                 .ok_or("batch import requires the creation ledger")?
-                .import_observable_contract_population_quantity(
-                    description,
-                    &OldMachineTerm::constant(total),
-                )
+                .import_observable_contract_population(description, total)
                 .map_err(|refusal| format!("batch population import refused: {refusal}"))?;
             let mut next = self.clone();
             Arc::make_mut(&mut next.population_effects).creation = Some(events);
@@ -10875,14 +10791,12 @@ impl ExecutionState {
     /// Project the exact body of a folded, field-free control resource for
     /// checking its current facts. This does not publish the projection: the
     /// resource-rewrite certificate independently checks the eventual exchange.
-    // TODO(M5-delete): B — the population ledger's quantity imports and
-    // these wrapper components still exchange written words.
     pub(crate) fn checked_authority_wrapper_projection(
         &self,
         selected: &ResourceFact,
         definition: &super::super::CompositeResourceDefinition,
         assumptions: &PureFactContext,
-    ) -> Result<(ResourceContext, Vec<OldMachineTerm>), String> {
+    ) -> Result<ResourceContext, String> {
         self.authority_wrapper_fact_projection(selected, definition, assumptions, true)
     }
 
@@ -10893,7 +10807,7 @@ impl ExecutionState {
         selected: &ResourceFact,
         definition: &super::super::CompositeResourceDefinition,
         assumptions: &PureFactContext,
-    ) -> Result<(ResourceContext, Vec<OldMachineTerm>), String> {
+    ) -> Result<ResourceContext, String> {
         self.authority_wrapper_fact_projection(selected, definition, assumptions, false)
     }
 
@@ -10903,8 +10817,8 @@ impl ExecutionState {
         definition: &super::super::CompositeResourceDefinition,
         assumptions: &PureFactContext,
         require_folded: bool,
-    ) -> Result<(ResourceContext, Vec<OldMachineTerm>), String> {
-        let (children, count) =
+    ) -> Result<ResourceContext, String> {
+        let children =
             self.authority_wrapper_body(selected, definition, assumptions, require_folded)?;
         // Retire the head before composing its body. Its ownership observations
         // can otherwise coalesce with a child and retire that child's access.
@@ -10920,11 +10834,10 @@ impl ExecutionState {
             .into_iter()
             .filter(|child| !projected.satisfies_fact(child, assumptions))
             .collect::<Vec<_>>();
-        let projected = projected
+        projected
             .install_established_partition(missing, assumptions)
             .map(|(context, _)| context)
-            .map_err(|error| format!("control body ownership refused: {error}"))?;
-        Ok((projected, count))
+            .map_err(|error| format!("control body ownership refused: {error}"))
     }
 
     pub(crate) fn checked_authority_wrapper_body(
@@ -10932,7 +10845,7 @@ impl ExecutionState {
         selected: &ResourceFact,
         definition: &super::super::CompositeResourceDefinition,
         assumptions: &PureFactContext,
-    ) -> Result<(Vec<ResourceFact>, Vec<OldMachineTerm>), String> {
+    ) -> Result<Vec<ResourceFact>, String> {
         self.authority_wrapper_body(selected, definition, assumptions, true)
     }
 
@@ -10956,9 +10869,9 @@ impl ExecutionState {
         selected: &ResourceFact,
         definition: &super::super::CompositeResourceDefinition,
         assumptions: &PureFactContext,
-    ) -> Result<Vec<OldMachineTerm>, String> {
-        let (_, count) = self.authority_wrapper_body(selected, definition, assumptions, false)?;
-        Ok(count)
+    ) -> Result<(), String> {
+        self.authority_wrapper_body(selected, definition, assumptions, false)
+            .map(|_| ())
     }
 
     fn authority_wrapper_body(
@@ -10967,11 +10880,15 @@ impl ExecutionState {
         definition: &super::super::CompositeResourceDefinition,
         assumptions: &PureFactContext,
         require_folded: bool,
-    ) -> Result<(Vec<ResourceFact>, Vec<OldMachineTerm>), String> {
+    ) -> Result<Vec<ResourceFact>, String> {
         let (children, descriptions) =
             self.authority_wrapper_candidates(selected, definition, assumptions, require_folded)?;
-        let counts = self.authority_counts_for_descriptions(descriptions)?;
-        Ok((children, counts))
+        // Every child still needs a current count, even when the caller
+        // only needs the checked body.
+        for description in &descriptions {
+            self.retained_authority_count(description)?;
+        }
+        Ok(children)
     }
 
     /// Connect newly emitted authority descriptions to the live ledger. This
@@ -10983,57 +10900,44 @@ impl ExecutionState {
         let descriptions = authorities
             .iter()
             .map(|fact| match fact.resource() {
-                Resource::PopulationAuthority(description) => Ok(description.clone()),
+                Resource::PopulationAuthority(description) => Ok(description),
                 _ => Err("expected an emitted authority".into()),
             })
             .collect::<Result<Vec<_>, String>>()?;
-        self.retained_authority_counts(descriptions)
+        descriptions
+            .into_iter()
+            .map(|description| self.retained_authority_count(description))
+            .collect()
     }
 
-    fn authority_counts_for_descriptions(
+    fn retained_authority_count(
         &self,
-        descriptions: Vec<ResourceDescription>,
-    ) -> Result<Vec<OldMachineTerm>, String> {
-        self.retained_authority_counts(descriptions).map(|counts| {
-            counts
-                .into_iter()
-                .map(|count| count.old_form().clone())
-                .collect()
-        })
-    }
-
-    fn retained_authority_counts(
-        &self,
-        descriptions: Vec<ResourceDescription>,
-    ) -> Result<Vec<StoredMachineTerm>, String> {
-        let mut counts = Vec::with_capacity(descriptions.len());
-        for description in descriptions {
-            let Some(pointer) = description.arguments().only_pointer() else {
-                return Err("control authority needs one pointer anchor".into());
-            };
-            let anchor = pointer.address();
-            let events = self
-                .population_effects
-                .creation
-                .as_ref()
-                .ok_or("control resource requires the creation ledger")?;
-            if !events.owns_population_authority(&description) {
-                return Err("Requires owns authority(R(p))".into());
-            }
-            let external = is_external_population_anchor(anchor);
-            let count = if !external && matches!(anchor.offset.view(), OffsetView::Constant(0)) {
-                events
-                    .observe_term(&anchor.base, description.family())
-                    .map_err(|_| "Requires a current authority count")?
-            } else {
-                events
-                    .observe_symbolic(&description)
-                    .map(|count| count.into_current_count())
-                    .ok_or("Requires a current authority count")?
-            };
-            counts.push(count);
+        description: &ResourceDescription,
+    ) -> Result<StoredMachineTerm, String> {
+        let Some(pointer) = description.arguments().only_pointer() else {
+            return Err("control authority needs one pointer anchor".into());
+        };
+        let anchor = pointer.address();
+        let events = self
+            .population_effects
+            .creation
+            .as_ref()
+            .ok_or("control resource requires the creation ledger")?;
+        if !events.owns_population_authority(description) {
+            return Err("Requires owns authority(R(p))".into());
         }
-        Ok(counts)
+        let external = is_external_population_anchor(anchor);
+        let count = if !external && matches!(anchor.offset.view(), OffsetView::Constant(0)) {
+            events
+                .observe_term(&anchor.base, description.family())
+                .map_err(|_| "Requires a current authority count")?
+        } else {
+            events
+                .observe_symbolic(description)
+                .map(|count| count.into_current_count())
+                .ok_or("Requires a current authority count")?
+        };
+        Ok(count)
     }
 
     /// A standalone helper's typed lock returns a fresh authority-bearing

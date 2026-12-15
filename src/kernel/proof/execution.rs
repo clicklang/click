@@ -1281,7 +1281,7 @@ impl PreparedResourceOpening {
                 crate::kernel::ResourceTerm::PopulationAuthority { .. }
             )
         }) {
-            let (children, _) =
+            let children =
                 before.checked_authority_wrapper_body(selected, definition, assumptions)?;
             let named = before.naming_resource_cells(crate::kernel::resource_body_cells(
                 definition.contains(),
@@ -1455,9 +1455,8 @@ impl CheckedResourceRewrite {
         let children = if let Some(opening) = opening {
             &opening.children
         } else {
-            constructed = folded
-                .checked_authority_wrapper_body(selected, definition, assumptions)?
-                .0;
+            constructed =
+                folded.checked_authority_wrapper_body(selected, definition, assumptions)?;
             &constructed
         };
         if children.len() != definition.contains().len()
@@ -1601,7 +1600,7 @@ impl CheckedResourceRewrite {
         } else {
             after_state.clone()
         };
-        let (projected, _) =
+        let projected =
             folded.checked_authority_wrapper_projection(selected, definition, assumptions)?;
         let mut evaluation = folded.clone().with_resource_context(projected);
         evaluation

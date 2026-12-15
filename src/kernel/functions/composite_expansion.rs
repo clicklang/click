@@ -249,7 +249,7 @@ fn expand_composite_body_propositions_at_state(
                 .iter()
                 .any(|child| matches!(child.term(), ResourceTerm::PopulationAuthority { .. }))
         {
-            let (children, _) = state
+            let children = state
                 .checked_authority_wrapper_body(&composite, definition, assumptions)
                 .map_err(|reason| {
                     ContractEntryRefusal::Internal(format!(
@@ -412,7 +412,7 @@ pub(in crate::kernel) fn checked_evaluate_resource_population_fact_propositions(
                 name: name.clone(),
                 arguments: arguments.clone(),
             });
-            let (projected, _) = population_state
+            let projected = population_state
                 .checked_authority_wrapper_projection(&head, definition, &evaluation_assumptions)
                 .map_err(|reason| {
                     ContractEntryRefusal::Internal(format!(

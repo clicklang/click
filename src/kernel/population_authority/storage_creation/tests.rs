@@ -1437,10 +1437,15 @@ fn two_authority_control_import_checks_each_custody_and_scope() {
     }
     let mut current = state.clone();
     Arc::make_mut(&mut current.population_effects).creation = Some(imported.clone());
+    let exports = crate::kernel::KernelTermExport::machine_export_count();
     assert!(
         current
             .checked_authority_wrapper_body(&selected, &definition, &PureFactContext::new())
             .is_ok()
+    );
+    assert_eq!(
+        crate::kernel::KernelTermExport::machine_export_count(),
+        exports
     );
     let callee = imported.enter_call();
     let handed_off = imported
