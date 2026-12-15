@@ -3004,6 +3004,34 @@ id = "library.rust.u32::max"
 path = "reference/library/index.md#integer-min-and-max"
 
 [[item]]
+id = "library.rust.str::split_at"
+path = "reference/library/index.md#rust-string-slice-methods"
+
+[[item]]
+id = "library.rust.str::index"
+path = "reference/library/index.md#rust-string-slice-methods"
+
+[[item]]
+id = "library.rust.str::index_from"
+path = "reference/library/index.md#rust-string-slice-methods"
+
+[[item]]
+id = "library.rust.str::index_to"
+path = "reference/library/index.md#rust-string-slice-methods"
+
+[[item]]
+id = "library.rust.str::index_full"
+path = "reference/library/index.md#rust-string-slice-methods"
+
+[[item]]
+id = "library.rust.str::index_inclusive"
+path = "reference/library/index.md#rust-string-slice-methods"
+
+[[item]]
+id = "library.rust.str::index_to_inclusive"
+path = "reference/library/index.md#rust-string-slice-methods"
+
+[[item]]
 id = "library.rust.str::as_bytes"
 path = "reference/library/index.md#rust-string-slice-methods"
 

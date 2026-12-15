@@ -598,9 +598,9 @@ the same types.
 A pure function, predicate, theorem or contract may use Click's tuples,
 `(u32, u32)`, `(a, b)` and `t.0`
 ([grammar](language/grammar.md#tuples)). A `fn` signature takes and
-returns a tuple of integers, `bool`s and shared slices, `fn swap(p: (u32,
+returns a tuple of integers, `bool`s, slices and `&str`, `fn swap(p: (u32,
 u32)) -> (u32, u32)` or `-> (&[u8], &[u8])`, which is the program's tuple
-value ([tuples](#tuples)); a tuple holding a mutable slice, `&str`, a
+value ([tuples](#tuples)); a tuple holding a sized
 reference, struct, enum or tuple is refused there.
 
 A pure function may take a slice of scalars, `bytes: &[u8]`. The body reads
@@ -1445,6 +1445,27 @@ and byte 3 is out of range. Only byte 2 of those three returns true.
 See `tests/fixtures/rust-verification/str-boundary/checks.click` for
 the symbolic contract and all three literal examples.
 
+### String splitting and indexing
+
+In Rust source, `s.split_at(mid)` returns a pair of borrowed strings.
+Click checks `utf8::boundary(s.as_ptr(), s.len(), mid)`, which includes
+the upper bound. A successful `s.is_char_boundary(mid)` check supplies
+this fact. A length check alone permits a cut inside a character.
+
+String indices are byte offsets. The Rust importer supports `&s[i..j]`,
+`&s[i..]`, `&s[..j]`, `&s[..]`, `&s[i..=j]` and `&s[..=j]` through
+the [Rust core contracts](library/index.md#rust-string-slice-methods).
+An inclusive end must be less than the length. The boundary check then
+uses the following byte offset. Two explicit ends must be ordered after
+this conversion. For example, `&"é"[..=1]` covers both bytes and
+`&"é"[..=0]` would panic. Click refuses a `RangeInclusive` that may
+have been advanced as an iterator because its bounds after exhaustion
+are unspecified.
+
+The sidecar can specify a returned string by its data pointer and length
+or by retyping the corresponding byte subslice. See
+`tests/fixtures/rust-verification/str-ranges/ranges.click`.
+
 ### String equality
 
 Rust source `a == b` and `a != b` on two shared `&str` values call the
@@ -1529,7 +1550,8 @@ result. Splitting at zero or at the length is valid, including an empty
 input; reading an empty result still fails its index check.
 Every integer element width a slice parameter takes splits the same way
 ([`widths.click`](https://github.com/clicklang/click/blob/master/design/charon-trial/split-slices/widths.click)).
-`str::split_at` and a split of a slice of other than integers are refused;
+For `str::split_at`, see [string splitting](#string-splitting-and-indexing).
+Splitting a slice of non-integers is refused.
 `split_at_mut` is [below](#mutable-slice-splitting). A tuple
 parameter holding slices is accepted at the boundary, but a body cannot yet
 read a slice component of a tuple whose value it does not know, as `p.0` of
@@ -2608,7 +2630,7 @@ A body builds a tuple, copies it whole, destructures it with `let (a, b) =
 t` and reads its fields; a component is an integer, a `bool`, a shared
 or mutable slice or a shared reference to an integer, `(k, &xs[k])`, whose
 `*t.1` reads the element. A function takes and returns a tuple of
-integers, `bool`s and slices, and its contract spells it in Rust
+integers, `bool`s and slices including `&str`, and its contract spells it in Rust
 syntax: `fn swap(p: (u32, u32)) -> (u32, u32)` with `ensures result ==
 (p.1, p.0)`, or `-> (&[u8], &[u8])` with `ensures result == (bytes[..mid],
 bytes[mid..])` ([shared slice splitting](#shared-slice-splitting)), and
@@ -2623,7 +2645,7 @@ The pair an enumerated slice iterator yields is the tuple `(usize, &T)`:
 `for entry in xs.iter().enumerate()` binds it, and `entry.0` and `*entry.1`
 read the index and the element. A tuple component that is an enum, a tuple
 or a mutable reference, a borrow of a scalar parameter in a tuple, and a
-tuple of references or `&str` at a function boundary, are refused. The pair
+tuple of sized references at a function boundary, are refused. The pair
 of borrows `assert_eq!` builds is still read by its panic form, not as a
 tuple value.
 

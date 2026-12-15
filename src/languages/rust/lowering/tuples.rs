@@ -11,6 +11,9 @@ use super::*;
 /// slice is the address and length of the range it borrows, as a mutable
 /// slice local is; a write through it uses the `owns` its holder has.
 fn component_type(component: &Type) -> Result<ProgramType, String> {
+    if matches!(component, Type::StrSlice) {
+        return Ok(ProgramType::SlicePointer(crate::kernel::SliceElement::Str));
+    }
     if let Some(slice) = shared_slice_type(component)? {
         return Ok(slice);
     }
@@ -127,14 +130,14 @@ pub(super) fn tuple_value(
 /// which a read takes apart in place.
 pub(super) fn shared_slice_component(e: &E) -> bool {
     matches!(e, E::TupleField { components, index, .. }
-        if matches!(components.get(*index), Some(Type::ByteSlice { mutable: false })))
+        if matches!(components.get(*index), Some(Type::ByteSlice { mutable: false } | Type::StrSlice)))
 }
 
 /// Whether `e` is a component of a tuple that is a byte slice, shared or
 /// mutable, which a read takes apart in place.
 pub(super) fn slice_component(e: &E) -> bool {
     matches!(e, E::TupleField { components, index, .. }
-        if matches!(components.get(*index), Some(Type::ByteSlice { .. })))
+        if matches!(components.get(*index), Some(Type::ByteSlice { .. } | Type::StrSlice)))
 }
 
 /// The element of `e` when it is a component of a tuple that is a slice,

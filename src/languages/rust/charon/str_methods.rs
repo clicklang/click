@@ -4,9 +4,13 @@
 //! (`library/rust/str.interface.click`). A `&str` is read as a shared slice
 //! of its bytes ([`Adapter::ty`]), so the contracts state the methods over
 //! the string slice the parameter receives. The callee is checked by
-//! identity, an inherent method of `core::str`, with the signature the
-//! method has.
+//! identity and signature, including the implementation witness for a
+//! trait method.
 use super::*;
+
+pub(super) fn shared_str(ty: &a::Ty) -> bool {
+    matches!(ty.kind(), a::TyKind::Ref(_, inner, a::RefKind::Shared) if str_type(inner))
+}
 
 /// The shared auto-borrow `&&str` used by reference comparison.
 pub(super) fn shared_str_reference(ty: &a::Ty) -> bool {
@@ -36,22 +40,30 @@ impl Adapter<'_> {
             [
                 a::PathElem::Ident(core, _),
                 a::PathElem::Ident(module, _),
-                a::PathElem::Impl(a::ImplElem::Ty(_)),
+                a::PathElem::Impl(a::ImplElem::Ty(receiver)),
                 a::PathElem::Ident(method, d),
             ] if !callee.item_meta.is_local
                 && matches!(callee.src, a::FunSource::Normal)
                 && core == "core"
                 && module == "str"
+                && str_type(&receiver.skip_binder)
                 && *d == a::Disambiguator::ZERO =>
             {
                 method.as_str()
             }
             _ => return Ok(None),
         };
-        let Some(result) = super::super::standard_library::str_method_result(method) else {
+        let result = if method == "split_at" {
+            Type::Tuple {
+                components: vec![Type::StrSlice, Type::StrSlice],
+            }
+        } else if let Some(result) = super::super::standard_library::str_method_result(method) {
+            result
+        } else {
             return Ok(None);
         };
         let parameters: &[(&str, Type)] = match method {
+            "split_at" => &[("s", Type::StrSlice), ("mid", Type::Usize)],
             "is_char_boundary" => &[("s", Type::StrSlice), ("index", Type::Usize)],
             "eq" | "ne" => return Ok(None), // Only through the PartialEq witness above.
             _ => &[("s", Type::StrSlice)],
@@ -77,6 +89,7 @@ impl Adapter<'_> {
                     || !matches_parameter(call.args[i].ty(), expected)
             })
             || self.ty(&call.dest.ty)? != result
+            || (method == "split_at" && !self.builtin_pair(&callee.signature.output, shared_str))
         {
             return Err(unsupported(&format!(
                 "core method `str::{method}` signature"
@@ -184,7 +197,7 @@ impl Adapter<'_> {
         Ok(Some(method.as_str()))
     }
 
-    fn declare_str_method(
+    pub(super) fn declare_str_method(
         &self,
         callee: &a::FunDecl,
         method: &str,
@@ -217,5 +230,115 @@ impl Adapter<'_> {
             },
         );
         name
+    }
+}
+
+impl Adapter<'_> {
+    /// Resolve Index<I> for str and its concrete core SliceIndex<str>
+    /// witness. A user implementation can have completely different effects.
+    pub(super) fn str_index(
+        &self,
+        callee: &a::FunDecl,
+        pointer: &a::FnPtr,
+        call: &a::Call,
+    ) -> Result<Option<&'static str>, String> {
+        let a::FunSource::TraitImpl {
+            trait_ref,
+            impl_ref,
+            item_id,
+            ..
+        } = &callee.src
+        else {
+            return Ok(None);
+        };
+        let [
+            a::PathElem::Ident(core, _),
+            a::PathElem::Ident(module, _),
+            a::PathElem::Ident(traits, _),
+            a::PathElem::Impl(a::ImplElem::Trait(id)),
+            a::PathElem::Ident(method, d),
+        ] = callee.item_meta.name.name.as_slice()
+        else {
+            return Ok(None);
+        };
+        if callee.item_meta.is_local
+            || core != "core"
+            || module != "str"
+            || traits != "traits"
+            || method != "index"
+            || !d.is_zero()
+        {
+            return Ok(None);
+        }
+        let refused = || unsupported("standard string range index identity/signature");
+        let [receiver, range] = call.args.as_slice() else {
+            return Err(refused());
+        };
+        let kind = self.string_range(range.ty()).ok_or_else(refused)?;
+        let tr = self
+            .krate
+            .trait_decls
+            .get(trait_ref.id)
+            .ok_or_else(refused)?;
+        let imp = self
+            .krate
+            .trait_impls
+            .get(impl_ref.id)
+            .ok_or_else(refused)?;
+        let bound = pointer
+            .generics
+            .trait_refs
+            .iter()
+            .nth(1)
+            .ok_or_else(refused)?;
+        let a::TraitRefKind::TraitImpl(witness) = &bound.kind else {
+            return Err(refused());
+        };
+        let concrete = self.krate.trait_impls.get(witness.id).ok_or_else(refused)?;
+        let slice = self
+            .krate
+            .trait_decls
+            .get(concrete.impl_trait.id)
+            .ok_or_else(refused)?;
+        if *id != impl_ref.id
+            || tr.item_meta.is_local
+            || !protocol::path(&tr.item_meta.name, &["core", "ops", "index", "Index"])
+            || imp.item_meta.is_local
+            || imp.is_negative
+            || imp.is_unsafe
+            || imp.impl_trait.id != trait_ref.id
+            || imp.item_meta.name.name != callee.item_meta.name.name[..4]
+            || imp.impl_trait.generics.types.len() != 2
+            || !str_type(&imp.impl_trait.generics.types[0])
+            || tr
+                .methods
+                .get(*item_id)
+                .is_none_or(|m| m.skip_binder.name.0 != "index")
+            || slice.item_meta.is_local
+            || !protocol::path(
+                &slice.item_meta.name,
+                &["core", "slice", "index", "SliceIndex"],
+            )
+            || concrete.item_meta.is_local
+            || concrete.is_negative
+            || !concrete.is_unsafe
+            || bound.trait_decl_ref.skip_binder.id != concrete.impl_trait.id
+            || concrete.impl_trait.generics.types.len() != 2
+            || self.string_range(&concrete.impl_trait.generics.types[0]) != Some(kind)
+            || !str_type(&concrete.impl_trait.generics.types[1])
+            || pointer.generics.types.len() != 1
+            || self.string_range(&pointer.generics.types[0]) != Some(kind)
+            || !pointer.generics.const_generics.is_empty()
+            || callee.signature.is_unsafe
+            || callee.signature.is_variadic
+            || callee.signature.abi != a::Abi::Rust
+            || call.safety == a::CallSafety::Unsafe
+            || !matches!(callee.signature.inputs.as_slice(), [s,i] if shared_str(s) && protocol::variable(i))
+            || !shared_str(receiver.ty())
+            || !shared_str(&call.dest.ty)
+        {
+            return Err(refused());
+        }
+        Ok(Some(kind))
     }
 }

@@ -799,6 +799,19 @@ pub(in crate::surface) fn raise_program_slice_operation(
         arguments: Vec::new(),
     };
     Some(match expression {
+        // The Rust importer passes a string as a retyped pair of saved
+        // step results. Its length is already the second result. Naming
+        // it directly avoids exposing the internal cast to Str.
+        ProgramExpression::SliceLength(slice)
+            if let ProgramExpression::Cast {
+                expression: bytes,
+                target_type: ProgramType::SlicePointer(crate::kernel::SliceElement::Str),
+                ..
+            } = slice.as_ref()
+                && let ProgramExpression::SliceFromRawParts { count, .. } = bytes.as_ref() =>
+        {
+            operand(count)
+        }
         ProgramExpression::SliceLength(slice) => method(slice, "len"),
         ProgramExpression::SliceData(slice) => method(slice, "as_ptr"),
         ProgramExpression::SliceFromRawParts { data, count } => slice_call(

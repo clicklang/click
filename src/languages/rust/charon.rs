@@ -978,6 +978,16 @@ struct Adapter<'a> {
     core_methods: std::cell::RefCell<BTreeMap<String, out::Function>>,
 }
 impl Adapter<'_> {
+    // Components cross a call as typed wide pointers, even though the
+    // body uses a byte slice to read a string local.
+    fn tuple_component(&self, ty: &a::Ty) -> Result<Type, String> {
+        if str_methods::shared_str(ty) {
+            Ok(Type::StrSlice)
+        } else {
+            self.ty(ty)
+        }
+    }
+
     fn ty(&self, t: &a::Ty) -> Result<Type, String> {
         // Only diagnose types as we lower them. Opaque libraries may
         // mention many other types that the selected roots never use.
@@ -1151,6 +1161,10 @@ impl Adapter<'_> {
                 element: Box::new(self.ty(self.range_element(t, false).unwrap())?),
                 inclusive: self.inclusive_range(t),
             },
+            a::TyKind::Adt(_) if self.string_range(t).is_some() => Type::Range {
+                element: Box::new(Type::Usize),
+                inclusive: false,
+            },
             a::TyKind::Adt(_) if self.chunk_type(t) => Type::ChunkIterator,
             a::TyKind::Adt(_) if self.chunk_option_type(t) => Type::ChunkOption,
             a::TyKind::Adt(r) if r.id == a::TypeDeclId::UNIT => Type::Unit,
@@ -1164,7 +1178,7 @@ impl Adapter<'_> {
                     .generics
                     .types
                     .iter()
-                    .map(|component| self.ty(component))
+                    .map(|component| self.tuple_component(component))
                     .collect::<Result<Vec<_>, _>>()?;
                 if components.is_empty() {
                     Type::Unit
@@ -1789,7 +1803,7 @@ impl Adapter<'_> {
 }
 
 /// Refuses a tuple a function takes or returns unless its components are
-/// integers, `bool`s and slices of integers, which a contract's `fn`
+/// integers, `bool`s, `&str` and slices of integers, which a contract's `fn`
 /// signature spells (`design/tuples.md`, steps T2 and T3). A slice is the
 /// address and length of the range it borrows and owns nothing itself, so
 /// a pair of them, as `split_at` and `split_at_mut` return, crosses a
@@ -1799,12 +1813,12 @@ impl Adapter<'_> {
 fn boundary_tuple(ty: &Type) -> Result<(), String> {
     let component = |component: &Type| {
         component.is_scalar()
-            || matches!(component, Type::ByteSlice { .. })
+            || matches!(component, Type::ByteSlice { .. } | Type::StrSlice)
             || matches!(component, Type::ScalarSlice { element, .. } if element.is_integer())
     };
     match ty {
         Type::Tuple { components } if !components.iter().all(component) => Err(unsupported(
-            "a tuple of other than integers, `bool`s and slices of integers at a function \
+            "a tuple of other than integers, `bool`s, `&str` and slices of integers at a function \
              boundary",
         )),
         _ => Ok(()),
@@ -2123,7 +2137,7 @@ impl BodyAdapter<'_, '_> {
             a::PlaceKind::Projection(base, a::ProjectionElem::Field(None, field))
                 if let Type::Tuple { components } = self.adapter.ty(&base.ty)? =>
             {
-                if components.get(field.index()) != Some(&self.adapter.ty(&p.ty)?) {
+                if components.get(field.index()) != Some(&self.adapter.tuple_component(&p.ty)?) {
                     return Err(unsupported("tuple component projection type mismatch"));
                 }
                 E::TupleField {
@@ -3210,6 +3224,45 @@ impl BodyAdapter<'_, '_> {
                         result: None,
                     });
                 }
+                if let Some(method) = self.adapter.str_index(callee, ptr, call)? {
+                    let a::PlaceKind::Local(destination) = call.dest.kind else {
+                        return Err(unsupported("projected string index destination"));
+                    };
+                    let range =
+                        self.local(protocol::local(protocol::operand_place(&call.args[1])?)?)?;
+                    let mut arguments = vec![self.operand(&call.args[0])?];
+                    let mut parameters = vec![("s", Type::StrSlice)];
+                    // Rust evaluates the range before the call. Pass just
+                    // the fields present in its particular range type.
+                    if matches!(method, "index" | "index_from" | "index_inclusive") {
+                        parameters.push(("start", Type::Usize));
+                        arguments.push(E::RangeBound {
+                            range: range.clone(),
+                            end: false,
+                        });
+                    }
+                    if matches!(
+                        method,
+                        "index" | "index_to" | "index_inclusive" | "index_to_inclusive"
+                    ) {
+                        parameters.push(("end", Type::Usize));
+                        arguments.push(E::RangeBound { range, end: true });
+                    }
+                    let function = self.adapter.declare_str_method(
+                        callee,
+                        method,
+                        Type::StrSlice,
+                        &parameters,
+                    );
+                    return Ok(T::Call {
+                        function: function.into(),
+                        arguments,
+                        owned_arguments: Vec::new(),
+                        destination: Some(self.local(destination)?),
+                        target: target.index(),
+                        result: None,
+                    });
+                }
                 // A Rust core method the library specifies calls its
                 // external function, whose contract is the library's.
                 let core_method = match self.adapter.core_method_call(callee, ptr, call)? {
@@ -3219,12 +3272,12 @@ impl BodyAdapter<'_, '_> {
                         None => match self.adapter.slice_method_call(callee, ptr, call)? {
                             Some(function) => Some(function),
                             None if let Some(function) =
-                                self.adapter.slice_split_at_call(callee, ptr, call)? =>
+                                self.adapter.str_method_call(callee, ptr, call)? =>
                             {
                                 Some(function)
                             }
                             None if let Some(function) =
-                                self.adapter.str_method_call(callee, ptr, call)? =>
+                                self.adapter.slice_split_at_call(callee, ptr, call)? =>
                             {
                                 Some(function)
                             }
@@ -4544,6 +4597,7 @@ pub(super) fn decode_with_interfaces(
                 terminator,
             });
         }
+        ranges::check_inclusive_indices(&blocks)?;
         let object_bindings = traits::wrap_object_coercions(&mut blocks, coercions)?;
         protocol::split_next_branches(&mut blocks)?;
         user_iterators::test_user_next_results(&mut blocks, &adapter.user_iterator_nexts);

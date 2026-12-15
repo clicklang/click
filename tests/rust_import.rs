@@ -4599,6 +4599,121 @@ fn charon_slice_returns_are_one_slice() {
 }
 
 #[test]
+fn charon_str_ranges_check_bounds_and_utf8_boundaries() {
+    let sidecar = include_str!("fixtures/rust-verification/str-ranges/ranges.click");
+    let p = Project::from_fixture("tests/fixtures/rust-verification/str-ranges");
+    fs::write(p.root.join("borrow.click"), sidecar).unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(sidecar, &prepared)
+        .unwrap_or_else(|error| panic!("{error:?}"));
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: seven string slicing contract mutations"]
+fn charon_str_ranges_reject_invalid_cuts() {
+    let sidecar = include_str!("fixtures/rust-verification/str-ranges/ranges.click");
+    let p = Project::from_fixture("tests/fixtures/rust-verification/str-ranges");
+    fs::write(p.root.join("borrow.click"), sidecar).unwrap();
+    let prepared = p.prepared().unwrap();
+    for (function, before, after) in [
+        (
+            "split",
+            "utf8::boundary(s.as_ptr(), s.len(), n)",
+            "n <= s.len()",
+        ),
+        ("middle", "i <= j", "j < i"),
+        (
+            "middle",
+            "utf8::boundary(s.as_ptr(), s.len(), j)",
+            "j <= s.len()",
+        ),
+        (
+            "left",
+            "utf8::boundary(s.as_ptr(), s.len(), i)",
+            "s.len() < i",
+        ),
+        (
+            "right",
+            "utf8::boundary(s.as_ptr(), s.len(), i)",
+            "i <= s.len()",
+        ),
+        ("inclusive", "j < s.len()", "j == 18446744073709551615u64"),
+        (
+            "through",
+            "utf8::boundary(s.as_ptr(), s.len(), i + 1u64)",
+            "i < s.len()",
+        ),
+    ] {
+        let head = format!("fn ranges::{function}");
+        let start = sidecar.find(&head).unwrap();
+        let invalid = format!(
+            "{}{}",
+            &sidecar[..start],
+            sidecar[start..].replacen(before, after, 1)
+        );
+        assert_ne!(invalid, sidecar);
+        let error = verify_rust_proof_after(&invalid, &prepared, &head)
+            .expect_err("a possible string slicing panic must fail verification");
+        assert_eq!(
+            error.kind(),
+            click::surface::ClickErrorKind::Proof,
+            "{error}"
+        );
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: expand and replay an inclusive string index"]
+fn charon_str_ranges_expand_inclusive_length_check() {
+    let sidecar = include_str!("fixtures/rust-verification/str-ranges/ranges.click");
+    let p = Project::from_fixture("tests/fixtures/rust-verification/str-ranges");
+    fs::write(p.root.join("borrow.click"), sidecar).unwrap();
+    let prepared = p.prepared().unwrap();
+    let site = "requires utf8::boundary(s.as_ptr(), s.len(), i + 1u64);\n    ‸ensures";
+    let claim = claims::claim_prepared(sidecar, &prepared, site);
+    let expanded =
+        click::surface::expand_program_prepared_claim_source_by_label(sidecar, &prepared, &claim)
+            .unwrap_or_else(|error| panic!("{}", error.report()));
+    assert!(!expanded.contains(" as Str"), "{expanded}");
+    let claim = claims::claim_prepared(&expanded, &prepared, site);
+    click::surface::without_implicit_solve_for_claim(&claim, || {
+        ProgramVerificationSession::new_program_prepared(&expanded, &prepared)
+            .map(|_| ())
+            .map_err(|error| error.report())
+    })
+    .unwrap();
+}
+
+#[test]
+fn charon_str_ranges_refuse_advanced_inclusive_index() {
+    let p =
+        Project::new("pub fn cut(s: &str) -> &str { let mut r = 0..=0; let _ = r.next(); &s[r] }");
+    let error = p.refresh().unwrap_err();
+    assert!(
+        error.contains("possibly exhausted inclusive range"),
+        "{error}"
+    );
+}
+
+#[test]
+fn charon_str_ranges_reject_cut_inside_literal() {
+    let p = Project::new(r#"pub fn cut() -> &'static str { let s = "é"; &s[..1] }"#);
+    let sidecar = r#"verifying "borrow.rs";
+fn cut() -> &str { ensures result.len() == 1u64; }"#;
+    fs::write(p.root.join("borrow.click"), sidecar).unwrap();
+    p.refresh().unwrap();
+    let prepared = p.prepared().unwrap();
+    let error = verify_rust_proof_after(sidecar, &prepared, "fn cut").unwrap_err();
+    assert_eq!(
+        error.kind(),
+        click::surface::ClickErrorKind::Proof,
+        "{error}"
+    );
+}
+
+#[test]
 fn charon_str_boundaries_use_utf8_byte_offsets() {
     let sidecar = include_str!("fixtures/rust-verification/str-boundary/checks.click");
     let p = Project::from_fixture("tests/fixtures/rust-verification/str-boundary");
@@ -5923,6 +6038,8 @@ fn rust_split_at_metadata_and_reads_verify() {
         click::surface::expand_program_prepared_claim_source_by_label(&sidecar, &prepared, claim)
             .unwrap_or_else(|error| panic!("{}", error.report()));
     assert!(!expanded.contains("__rust_checked_"), "{expanded}");
+    // Expansion can insert imports above the selected proof.
+    let claim = &claims::claim_prepared(&expanded, &prepared, "ensures result == bytes[mid]");
     click::surface::without_implicit_solve_for_claim(claim, || {
         ProgramVerificationSession::new_program_prepared(&expanded, &prepared)
             .map(|_| ())

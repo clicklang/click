@@ -148,9 +148,19 @@ pub(super) fn str_method_result(method: &str) -> Option<super::schema::Type> {
 /// The library contract of the `str` core method whose importer name is
 /// `name`, `str::len`: its `fn` line in [`STR_LIBRARY`].
 fn str_contract(name: &str) -> Option<&'static str> {
-    let (method, _) = STR_METHODS
+    let method = STR_METHODS
         .iter()
-        .find(|(method, _)| super::names::qualified_name(["str", method]) == name)?;
+        .map(|(method, _)| *method)
+        .chain([
+            "split_at",
+            "index",
+            "index_from",
+            "index_to",
+            "index_full",
+            "index_inclusive",
+            "index_to_inclusive",
+        ])
+        .find(|method| super::names::qualified_name(["str", method]) == name)?;
     let head = format!("fn str::{method}(");
     STR_LIBRARY.lines().find(|line| line.starts_with(&head))
 }
