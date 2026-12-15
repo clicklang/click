@@ -961,11 +961,11 @@ fn symbolic_execution_reports_overflow_facts() {
         crate::kernel::program_expression::variable("left"),
         crate::kernel::program_expression::variable("right"),
     ));
-    let domain = Proposition::signed_arithmetic_domain(
+    let domain = Proposition::signed_arithmetic_domain_views(
         MachineIntegerType::Int32,
         MachineBinaryOp::Add,
-        &old_word(&left_bits),
-        &old_word(&right_bits),
+        (&left_bits).into(),
+        (&right_bits).into(),
     );
     let execution = prove_symbolic_program_execution_paths(
         state.clone(),
@@ -3619,11 +3619,11 @@ fn call_requirement_obligations_carry_their_lowering_record() {
         recorded.is_empty(),
         "arithmetic debts do not introduce guards"
     );
-    let domain = Proposition::signed_arithmetic_domain(
+    let domain = Proposition::signed_arithmetic_domain_views(
         MachineIntegerType::Int32,
         MachineBinaryOp::Add,
-        &old_word(&int32_var(Variable(31_000))),
-        &old_word(&int32_literal(1)),
+        (&int32_var(Variable(31_000))).into(),
+        (&int32_literal(1)).into(),
     );
     assert!(
         path.obligations()

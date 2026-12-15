@@ -4,8 +4,7 @@
 //! holds of every observation with no premise.
 
 use crate::kernel::{
-    IntegerTerm, MachineIntegerConstant, MachineIntegerType, OldMachineTerm, Proposition,
-    SharedIntegerTerm, SharedMachineIntegerTerm,
+    IntegerTerm, MachineIntegerType, Proposition, SharedIntegerTerm, SharedMachineIntegerTerm,
 };
 use num_bigint::BigInt;
 use std::sync::OnceLock;
@@ -83,6 +82,13 @@ pub(crate) fn observation_range(value: &SharedMachineIntegerTerm) -> (BigInt, Bi
 
 /// The word that spells the constant `value` at `ty`, or `None` when
 /// `value` is outside `ty`'s range.
-pub(crate) fn constant_word(ty: MachineIntegerType, value: &BigInt) -> Option<OldMachineTerm> {
-    ty.constant_term(MachineIntegerConstant::from_integer(ty.format(), value)?)
+#[cfg(test)]
+pub(crate) fn constant_word(
+    ty: MachineIntegerType,
+    value: &BigInt,
+) -> Option<crate::kernel::OldMachineTerm> {
+    ty.constant_term(crate::kernel::MachineIntegerConstant::from_integer(
+        ty.format(),
+        value,
+    )?)
 }

@@ -3647,8 +3647,8 @@ fn owned_string_actual_len_load_equation_round_trips() {
 #[test]
 fn signed_division_domain_propositions_round_trip_at_both_widths() {
     for format in [MachineIntegerType::Int32, MachineIntegerType::Int64] {
-        let left = int32_var(Variable(972_001));
-        let right = int32_var(Variable(972_002));
+        let left = crate::kernel::test_terms::machine_variable(format, Variable(972_001));
+        let right = crate::kernel::test_terms::machine_variable(format, Variable(972_002));
         let wrap = |word| {
             if format == MachineIntegerType::Int32 {
                 int32_value(word)
@@ -3659,9 +3659,22 @@ fn signed_division_domain_propositions_round_trip_at_both_widths() {
         let state = ExecutionState::new()
             .with_local("a", wrap(left.clone()))
             .with_local("b", wrap(right.clone()));
-        let domain =
-            // TODO(M5-delete): bridge for a callee that still takes the old word
-            Proposition::signed_division_defined(format, &old_word(&left), &old_word(&right));
+        let zero = crate::kernel::test_terms::machine_literal(format, 0);
+        let domain = Proposition::And(
+            Box::new(Proposition::condition_is(
+                StoredConditionTerm::machine_compare(
+                    format,
+                    CompareRelation::Equal,
+                    [(&right).into(), (&zero).into()],
+                ),
+                false,
+            )),
+            Box::new(Proposition::signed_division_exclusion_views(
+                format,
+                (&left).into(),
+                (&right).into(),
+            )),
+        );
         let surface = synthesize_surface_proposition(&domain, ParameterBinding::default(), &state)
             .expect("ordinary division domain spelling");
         assert_eq!(
@@ -3675,12 +3688,12 @@ fn signed_division_domain_propositions_round_trip_at_both_widths() {
 fn arithmetic_definedness_requirements_round_trip_at_both_machine_widths() {
     for format in [MachineIntegerType::Int32, MachineIntegerType::Int64] {
         for op in [
-            OverflowOperation::Add,
-            OverflowOperation::Subtract,
-            OverflowOperation::Multiply,
+            MachineBinaryOp::Add,
+            MachineBinaryOp::Subtract,
+            MachineBinaryOp::Multiply,
         ] {
-            let left = int32_var(Variable(1));
-            let right = int32_var(Variable(2));
+            let left = crate::kernel::test_terms::machine_variable(format, Variable(1));
+            let right = crate::kernel::test_terms::machine_variable(format, Variable(2));
             let value = |term| match format {
                 MachineIntegerType::Int32 => int32_value(term),
                 MachineIntegerType::Int64 => ProgramValue::Int64(retained_int64(term)),
@@ -3691,37 +3704,19 @@ fn arithmetic_definedness_requirements_round_trip_at_both_machine_widths() {
                 .with_local("right", value(right.clone()))
                 .with_local(
                     "result",
-                    // TODO(M5-delete): bridge for a callee that still takes the old word
-                    value(old_root(
-                        MachineIntegerType::Int32,
-                        &OldMachineTerm::machine_binary(
-                            format,
-                            match op {
-                                OverflowOperation::Add => MachineBinaryOp::Add,
-                                OverflowOperation::Subtract => MachineBinaryOp::Subtract,
-                                OverflowOperation::Multiply => MachineBinaryOp::Multiply,
-                                _ => unreachable!(),
-                            },
-                            // TODO(M5-delete): bridge for a callee that still takes the old word
-                            old_word(&left.clone()),
-                            // TODO(M5-delete): bridge for a callee that still takes the old word
-                            old_word(&right.clone()),
-                        ),
+                    value(crate::kernel::test_terms::binary(
+                        format,
+                        op,
+                        left.clone(),
+                        right.clone(),
                     )),
                 );
             for truth in [false, true] {
-                let domain = Proposition::signed_arithmetic_domain(
+                let domain = Proposition::signed_arithmetic_domain_views(
                     format,
-                    match op {
-                        OverflowOperation::Add => MachineBinaryOp::Add,
-                        OverflowOperation::Subtract => MachineBinaryOp::Subtract,
-                        OverflowOperation::Multiply => MachineBinaryOp::Multiply,
-                        _ => unreachable!(),
-                    },
-                    // TODO(M5-delete): bridge for a callee that still takes the old word
-                    &old_word(&left),
-                    // TODO(M5-delete): bridge for a callee that still takes the old word
-                    &old_word(&right),
+                    op,
+                    (&left).into(),
+                    (&right).into(),
                 );
                 let requirement = if truth {
                     Proposition::Not(Box::new(domain))
@@ -3768,34 +3763,24 @@ fn constant_integer_domain_requirements_round_trip() {
 #[test]
 fn strlen_existential_guard_round_trips_without_duplicate_guard() {
     let variable = Variable(1);
-    let increment = binary_node!(
-        Int32,
-        Add,
-        // TODO(M5-delete): bridge for a callee that still takes the old word
-        old_word(&int32_var(variable)),
-        // TODO(M5-delete): bridge for a callee that still takes the old word
-        old_word(&int32_literal(1)),
-    );
+    let increment = crate::kernel::test_terms::int32_add(int32_var(variable), int32_literal(1));
     let requirement = crate::kernel::quantifiers::test_exists(
         "len".to_string(),
         variable,
         Sort::ProgramInt32,
         Proposition::And(
-            Box::new(Proposition::signed_arithmetic_domain(
+            Box::new(Proposition::signed_arithmetic_domain_views(
                 MachineIntegerType::Int32,
                 crate::kernel::MachineBinaryOp::Add,
-                // TODO(M5-delete): bridge for a callee that still takes the old word
-                &old_word(&int32_var(variable)),
-                // TODO(M5-delete): bridge for a callee that still takes the old word
-                &old_word(&int32_literal(1)),
+                (&int32_var(variable)).into(),
+                (&int32_literal(1)).into(),
             )),
             Box::new(Proposition::condition_is(
                 root_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::LessEqual,
                     &int32_literal(0),
-                    // TODO(M5-delete): bridge for a callee that still takes the old word
-                    &old_root(MachineIntegerType::Int32, &increment),
+                    &increment,
                 ),
                 true,
             )),
@@ -3827,13 +3812,11 @@ fn strlen_guard_is_retained_when_the_sibling_does_not_regenerate_it() {
         variable,
         Sort::ProgramInt32,
         Proposition::And(
-            Box::new(Proposition::signed_arithmetic_domain(
+            Box::new(Proposition::signed_arithmetic_domain_views(
                 MachineIntegerType::Int32,
                 crate::kernel::MachineBinaryOp::Add,
-                // TODO(M5-delete): bridge for a callee that still takes the old word
-                &old_word(&int32_var(variable)),
-                // TODO(M5-delete): bridge for a callee that still takes the old word
-                &old_word(&int32_literal(1)),
+                (&int32_var(variable)).into(),
+                (&int32_literal(1)).into(),
             )),
             Box::new(Proposition::condition_is(
                 root_comparison(
@@ -13365,12 +13348,13 @@ fn nested_operand_definedness_round_trips() {
         .with_local("a", int32_value(a.clone()))
         .with_local("b", int32_value(b.clone()))
         .with_local("c", int32_value(c.clone()));
-    let inner =
-        // TODO(M5-delete): bridge for a callee that still takes the old word
-        OldMachineTerm::machine_binary(format, MachineBinaryOp::Add, old_word(&a), old_word(&b));
-    let range =
-        // TODO(M5-delete): bridge for a callee that still takes the old word
-        Proposition::signed_arithmetic_domain(format, MachineBinaryOp::Add, &inner, &old_word(&c));
+    let inner = crate::kernel::test_terms::int32_add(a.clone(), b.clone());
+    let range = Proposition::signed_arithmetic_domain_views(
+        format,
+        MachineBinaryOp::Add,
+        (&inner).into(),
+        (&c).into(),
+    );
     let flat_atom = Proposition::condition_is(
         StoredConditionTerm::written_overflow(
             format,
@@ -13384,8 +13368,7 @@ fn nested_operand_definedness_round_trips() {
         StoredConditionTerm::written_overflow(
             format,
             OverflowOperation::Add,
-            // TODO(M5-delete): bridge for a callee that still takes the old word
-            [&inner, &old_word(&c)].map(crate::kernel::MachineOperandView::Old),
+            [&inner, &c].map(crate::kernel::MachineOperandView::Shared),
         ),
         false,
     );
@@ -13423,13 +13406,11 @@ fn nested_operand_definedness_round_trips() {
     // Each fact raises to Surface text that lowers to the domain the kernel
     // files for its operation. The overflow atom is the search's private
     // query for that domain; its spelling lowers to the filed range form.
-    let flat_range = Proposition::signed_arithmetic_domain(
+    let flat_range = Proposition::signed_arithmetic_domain_views(
         format,
         MachineBinaryOp::Add,
-        // TODO(M5-delete): bridge for a callee that still takes the old word
-        &old_word(&int32_var(Variable(973_001))),
-        // TODO(M5-delete): bridge for a callee that still takes the old word
-        &old_word(&int32_var(Variable(973_002))),
+        (&a).into(),
+        (&b).into(),
     );
     let mut failures = Vec::new();
     for (name, fact, expected) in [

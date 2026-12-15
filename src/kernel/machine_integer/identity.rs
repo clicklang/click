@@ -291,7 +291,10 @@ pub(crate) fn machine_operation_of_integer_value(
                 Some((widened, low, high))
             }
             IntegerTerm::Constant(value) => Some((
-                SharedMachineIntegerTerm::intern(ty, range::constant_word(ty, value)?),
+                SharedMachineIntegerTerm::literal(
+                    ty,
+                    crate::kernel::MachineIntegerConstant::from_integer(ty.format(), value)?.bits(),
+                ),
                 value.clone(),
                 value.clone(),
             )),
@@ -349,7 +352,10 @@ pub(crate) fn machine_operation_of_integer_value_shared(
     let operand = |side: &SharedIntegerTerm| -> Option<(SharedMachineIntegerTerm, BigInt, BigInt)> {
         if let IntegerNode::Constant(value) = side.node() {
             return Some((
-                SharedMachineIntegerTerm::intern(ty, range::constant_word(ty, value)?),
+                SharedMachineIntegerTerm::literal(
+                    ty,
+                    crate::kernel::MachineIntegerConstant::from_integer(ty.format(), value)?.bits(),
+                ),
                 value.clone(),
                 value.clone(),
             ));
