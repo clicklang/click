@@ -3,6 +3,16 @@ use crate::kernel::test_terms as roots;
 // dispatch costs explicit cases, independently of unrelated and alias facts.
 // Preparing a case guard leaves the selector and its match arms unexported at every depth.
 
+fn returns_int32(value: &crate::kernel::StoredExecutionValue, expected: u32) -> bool {
+    use crate::kernel::WrittenMachineLeaf;
+    value.program_type() == ProgramType::Int32
+        && matches!(
+            value.written_machine_leaf(),
+            Some(WrittenMachineLeaf::Literal(MachineIntegerType::Int32, bits))
+                if bits == u128::from(expected)
+        )
+}
+
 #[test]
 fn unsigned_switch_dispatch_does_not_scan_unrelated_or_alias_facts() {
     for aliases in [false, true] {
@@ -37,7 +47,7 @@ fn unsigned_switch_dispatch_does_not_scan_unrelated_or_alias_facts() {
                 });
                 assert!(matches!(outcome,
                     StatementOutcome::Return { value, .. }
-                        if value.matches_native(&int32(if selected == 0 { 1 } else { 2 }))));
+                        if returns_int32(&value, if selected == 0 { 1 } else { 2 })));
                 costs.push(work);
             }
             assert!(
@@ -69,7 +79,7 @@ fn unsigned_switch_dispatch_work_tracks_explicit_cases() {
         });
         assert!(matches!(outcome,
             StatementOutcome::Return { value, .. }
-                if value.matches_native(&int32(777))));
+                if returns_int32(&value, 777)));
         costs.push((count, work));
     }
     let (_, base) = costs[0];
@@ -145,6 +155,8 @@ fn switch_match_reaches_case_comparison_without_export() {
             // case without ever asking the query to build its written operands.
             let label = 7u32;
             let query = selected.case_condition(label);
+            // TODO(M5-delete): a distinct written match requires a compound slot.
+            // WrittenMatchDeclaration has no typed constructor outside compound.rs.
             let mut written_body = OldMachineTerm::var(Variable(996_015));
             for _ in 0..depth {
                 written_body =
@@ -255,7 +267,7 @@ fn switch_match_reaches_case_comparison_without_export() {
                     .expect("the case guard on both paths");
                 assert!(
                     matches!(path.outcome, StatementOutcome::Return { value, .. }
-                    if value.matches_native(&int32(u32::from(truth))))
+                    if returns_int32(&value, u32::from(truth)))
                 );
                 outcomes.push(truth);
             }
@@ -315,7 +327,7 @@ fn a_switch_match_on_a_known_constructor_selects_its_written_payload() {
         KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(ProgramType::Int32)]);
     stored.node = AlgebraicTermNode::Constructor {
         variant: "Arm".into(),
-        fields: vec![AlgebraicValue::Program(int32(7))],
+        fields: vec![AlgebraicValue::Program(roots::int32_literal_value(7))],
     };
     let cell = Address::symbolic(Variable(996_037));
     let state = ExecutionState::new().begin_function_entry_memory();
@@ -362,7 +374,7 @@ fn a_switch_match_on_a_known_constructor_selects_its_written_payload() {
         .unwrap();
         assert!(matches!(&paths[..], [path] if
             matches!(&path.outcome, StatementOutcome::Return { value, .. }
-                if value.matches_native(&int32(1)))));
+                if returns_int32(value, 1))));
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         assert_eq!(KernelMatch::scalar_output_count(), arm_outputs);
     }
@@ -470,7 +482,7 @@ fn assert_unresolved_switch_match_at_format(
     for expected in [0, 1] {
         assert!(paths.iter().any(|path| {
             matches!(&path.outcome, StatementOutcome::Return { value, .. }
-                if value.matches_native(&int32(expected)))
+                if returns_int32(value, expected))
         }));
     }
     assert_eq!(KernelTermExport::machine_export_count(), exports);
@@ -498,7 +510,7 @@ fn assert_unresolved_switch_match_at_format(
         .unwrap();
         assert!(matches!(&paths[..], [path] if
             matches!(&path.outcome, StatementOutcome::Return { value, .. }
-                if value.matches_native(&int32(0)))));
+                if returns_int32(value, 0))));
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         assert_eq!(KernelMatch::scalar_output_count(), outputs);
     }
