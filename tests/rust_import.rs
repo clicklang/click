@@ -4714,6 +4714,30 @@ fn cut() -> &str { ensures result.len() == 1u64; }"#;
 }
 
 #[test]
+fn charon_str_ascii_uses_declared_interface() {
+    let p = Project::new("pub fn ascii(s: &str) -> bool { s.is_ascii() }");
+    let sidecar = r#"import click::utf8;
+verifying "borrow.rs";
+
+fn ascii(s: &str) -> bool {
+    ensures result implies utf8::ascii(s.as_ptr(), s.len());
+    ensures not result implies not utf8::ascii(s.as_ptr(), s.len());
+}"#;
+    fs::write(p.root.join("borrow.click"), sidecar).unwrap();
+    p.refresh().unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(sidecar, &prepared)
+        .unwrap_or_else(|error| panic!("{error:?}"));
+    let wrong = sidecar.replacen("result implies", "result implies not", 1);
+    let error = verify_rust_function(&wrong, &prepared, "ascii").unwrap_err();
+    assert_eq!(
+        error.kind(),
+        click::surface::ClickErrorKind::Proof,
+        "{error}"
+    );
+}
+
+#[test]
 fn charon_str_boundaries_use_utf8_byte_offsets() {
     let sidecar = include_str!("fixtures/rust-verification/str-boundary/checks.click");
     let p = Project::from_fixture("tests/fixtures/rust-verification/str-boundary");

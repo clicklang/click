@@ -27,77 +27,40 @@ impl Adapter<'_> {
         pointer: &a::FnPtr,
         call: &a::Call,
     ) -> Result<Option<String>, String> {
-        if let Some(method) = self.str_comparison(callee, pointer, call)? {
-            return Ok(Some(self.declare_str_method(
-                callee,
-                method,
-                Type::Bool,
-                &[("left", Type::StrSlice), ("right", Type::StrSlice)],
-            )));
-        }
-        let name = &callee.item_meta.name.name;
-        let method = match name.as_slice() {
-            [
-                a::PathElem::Ident(core, _),
-                a::PathElem::Ident(module, _),
-                a::PathElem::Impl(a::ImplElem::Ty(receiver)),
-                a::PathElem::Ident(method, d),
-            ] if !callee.item_meta.is_local
-                && matches!(callee.src, a::FunSource::Normal)
-                && core == "core"
-                && module == "str"
-                && str_type(&receiver.skip_binder)
-                && *d == a::Disambiguator::ZERO =>
-            {
-                method.as_str()
-            }
-            _ => return Ok(None),
-        };
-        let result = if method == "split_at" {
-            Type::Tuple {
-                components: vec![Type::StrSlice, Type::StrSlice],
-            }
-        } else if let Some(result) = super::super::standard_library::str_method_result(method) {
-            result
-        } else {
-            return Ok(None);
-        };
-        let parameters: &[(&str, Type)] = match method {
-            "split_at" => &[("s", Type::StrSlice), ("mid", Type::Usize)],
-            "is_char_boundary" => &[("s", Type::StrSlice), ("index", Type::Usize)],
-            "eq" | "ne" => return Ok(None), // Only through the PartialEq witness above.
-            _ => &[("s", Type::StrSlice)],
-        };
-        // Adapter::ty also represents &[u8] as a byte slice. Check the
-        // actual str type before granting Rust's UTF-8 guarantee.
-        let matches_parameter = |ty: &a::Ty, expected: &Type| match expected {
-            Type::StrSlice => {
-                matches!(ty.kind(), a::TyKind::Ref(_, inner, a::RefKind::Shared) if str_type(inner))
-            }
-            _ => self.ty(ty).as_ref() == Ok(expected),
-        };
-        if callee.signature.is_unsafe
-            || callee.signature.is_variadic
-            || callee.signature.abi != a::Abi::Rust
-            || call.safety == a::CallSafety::Unsafe
-            || !pointer.generics.types.is_empty()
-            || !pointer.generics.const_generics.is_empty()
-            || call.args.len() != parameters.len()
-            || callee.signature.inputs.len() != parameters.len()
-            || parameters.iter().enumerate().any(|(i, (_, expected))| {
-                !matches_parameter(&callee.signature.inputs[i], expected)
-                    || !matches_parameter(call.args[i].ty(), expected)
-            })
-            || self.ty(&call.dest.ty)? != result
-            || (method == "split_at" && !self.builtin_pair(&callee.signature.output, shared_str))
+        self.str_comparison(callee, pointer, call)?
+            .map(|method| self.adapted_str_method(callee, method, 2, Type::Bool))
+            .transpose()
+    }
+
+    /// Trait adapters have already checked the compiler signature. Check
+    /// the normalized operands against the same registry as inherent calls.
+    pub(super) fn adapted_str_method(
+        &self,
+        callee: &a::FunDecl,
+        method: &str,
+        arity: usize,
+        result: Type,
+    ) -> Result<String, String> {
+        let name = super::super::names::qualified_name(["str", method]);
+        let declaration = super::super::standard_library::concrete::lookup(&name)
+            .ok_or_else(|| unsupported("missing string trait interface"))?;
+        if declaration.result != result
+            || declaration.parameters.len() != arity
+            || declaration
+                .parameters
+                .iter()
+                .enumerate()
+                .any(|(i, (_, ty))| {
+                    if i == 0 || result == Type::Bool {
+                        *ty != Type::StrSlice
+                    } else {
+                        *ty != Type::Usize
+                    }
+                })
         {
-            return Err(unsupported(&format!(
-                "core method `str::{method}` signature"
-            )));
+            return Err(unsupported("string trait interface signature"));
         }
-        Ok(Some(
-            self.declare_str_method(callee, method, result, parameters),
-        ))
+        Ok(self.declare_concrete(callee, declaration, name))
     }
 
     /// Rust resolves comparisons of two shared string slices through
@@ -197,43 +160,6 @@ impl Adapter<'_> {
         Ok(Some(method.as_str()))
     }
 
-    pub(super) fn declare_str_method(
-        &self,
-        callee: &a::FunDecl,
-        method: &str,
-        result: Type,
-        parameters: &[(&str, Type)],
-    ) -> String {
-        let name = super::super::names::qualified_name(["str", method]);
-        self.core_methods.borrow_mut().insert(
-            name.clone(),
-            out::Function {
-                sites: Vec::new(),
-                name: name.clone(),
-                return_type: result,
-                parameters: parameters
-                    .iter()
-                    .map(|(parameter, ty)| out::Place {
-                        name: (*parameter).into(),
-                        value_type: ty.clone(),
-                        span: span(callee.item_meta.span),
-                    })
-                    .collect(),
-                body: vec![],
-                mir: None,
-                external: true,
-                captures: 0,
-                implements: None,
-                instance_of: None,
-                core_method: Some(name.clone()),
-                span: span(callee.item_meta.span),
-            },
-        );
-        name
-    }
-}
-
-impl Adapter<'_> {
     /// Resolve Index<I> for str and its concrete core SliceIndex<str>
     /// witness. A user implementation can have completely different effects.
     pub(super) fn str_index(
