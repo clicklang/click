@@ -88,6 +88,24 @@ impl OrderBoundIndex {
     pub(in crate::kernel) fn get_operand(&self, term: V<'_>) -> Option<&Bounds> {
         self.endpoints.get(&Key::for_format(self.format?, term))
     }
+    /// Unlike search_bounds, canonicalize shared arithmetic containing reads too.
+    pub(super) fn bound_views<'a>(
+        &'a self,
+        format: MachineIntegerType,
+        term: V<'_>,
+    ) -> impl Iterator<Item = (V<'a>, V<'a>, bool, bool)> + use<'a> {
+        let direct = self.get_operand(term);
+        let key = Key::for_format(format, term);
+        let canonical = Key::canonical(format, term);
+        let alias = (canonical != key)
+            .then(|| self.get_operand(canonical.operand_view()))
+            .flatten();
+        direct
+            .into_iter()
+            .chain(alias)
+            .flat_map(Bounds::operand_keys)
+    }
+
     /// Search the cited spelling first. A written operand may also name a
     /// selected read indexed by `adjust`. Visit each distinct bucket once.
     pub(super) fn search_bounds(&self, term: V<'_>) -> impl Iterator<Item = &Bounds> {
