@@ -1556,10 +1556,11 @@ fn verified_function_rule_coerces_null_constants_in_contract_views() {
         path.obligations()
     );
     assert!(path.facts().iter().any(|fact| {
-        matches!(&fact.proposition(), condition_source_0 @ Proposition::ConditionIs(
-                _,
-                true
-            ) if matches!(condition_source_0.written_machine_comparison(), Some((MachineIntegerType::Int32, CompareRelation::Equal, [_, right], _)) if (right.as_const() == Some(1))))
+        matches!(
+            fact.proposition().machine_comparison_operands(),
+            Some((MachineIntegerType::Int32, CompareRelation::Equal, [_, right], true))
+                if right.word32_constant() == Some(1)
+        )
     }));
 }
 

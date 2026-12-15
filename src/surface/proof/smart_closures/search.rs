@@ -4291,13 +4291,13 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             true,
         )) = search_input
             .goal()
-            .and_then(Proposition::written_machine_comparison)
+            .and_then(Proposition::machine_comparison_operands)
         else {
             return Ok(None);
         };
         let unsigned = format == MachineIntegerType::UInt32;
         // `c + 1` must not wrap in the order the comparison is made in.
-        let Some(bound) = bound.as_const().filter(|bound| {
+        let Some(bound) = bound.word32_constant().filter(|bound| {
             if unsigned {
                 *bound != u32::MAX
             } else {

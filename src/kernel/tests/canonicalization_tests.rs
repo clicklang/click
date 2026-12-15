@@ -234,7 +234,11 @@ fn assert_load_variables_have_defining_facts(
     for load_variable in load_variables {
         let defined = facts.fact_iter().any(|fact| {
             crate::kernel::is_load_variable_defining_fact(&fact.proposition)
-                && matches!(&fact.proposition(), condition_source_0 @ Proposition::ConditionIs(_, true) if matches!(condition_source_0.written_machine_comparison(), Some((MachineIntegerType::Int32, CompareRelation::Equal, [left, _], _)) if (left.written_variable() == Some(load_variable))))
+                && matches!(
+                    fact.proposition().machine_comparison_operands(),
+                    Some((MachineIntegerType::Int32, CompareRelation::Equal, [left, _], true))
+                        if left.variable() == Some(load_variable)
+                )
         });
         assert!(
             defined,

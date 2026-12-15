@@ -15547,9 +15547,10 @@ mod comparison_read_batch_tests {
                 let mut structural = TermRewrite::for_bits(&read, &three);
                 let result = structural.proposition(&input);
                 assert!(structural.refusal().is_none());
-                assert!(
-                    matches!(&result, condition_source_0 @ Proposition::ConditionIs(_, true) if matches!(condition_source_0.written_machine_comparison(), Some((_, _, [_, _], _))))
-                );
+                assert!(matches!(
+                    result.machine_comparison_kind(),
+                    Some((_, _, true))
+                ));
             }
         }
     }
