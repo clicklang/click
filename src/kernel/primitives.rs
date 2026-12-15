@@ -91,8 +91,14 @@ impl Hash for SharedMachineLeaf {
 }
 impl std::fmt::Debug for SharedMachineLeaf {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.written().fmt_word(f)
+    }
+}
+
+impl WrittenMachineLeaf {
+    fn fmt_word(self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         use MachineIntegerType as M;
-        match self.written() {
+        match self {
             WrittenMachineLeaf::ThreadHandle(id) => {
                 f.debug_tuple("ThreadHandle").field(&id).finish()
             }
