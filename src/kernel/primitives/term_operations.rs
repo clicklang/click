@@ -9,13 +9,6 @@ use crate::kernel::{CompareRelation, MachineBinaryOp, MachineUnaryOp};
 use crate::kernel::{MachineCastSpelling, OldMachineTerm, cast_term};
 use crate::kernel::{constant_i64, constant_u32, constant_u64};
 
-enum Word64Equality {
-    Constant(bool),
-    Null(Box<Address>),
-    Alignment(StoredConditionTerm),
-    Words(Box<OldMachineTerm>, Box<OldMachineTerm>),
-}
-
 fn written_alignment(masked: MachineOperandView<'_>) -> Option<(&Address, u64)> {
     masked.pointer_alignment(MachineOperandView::written_integer_address)
 }
@@ -34,27 +27,6 @@ pub(in crate::kernel) fn word64_alignment(
         return None;
     };
     written_alignment(masked)
-}
-
-fn distinct_word64_equality(left: OldMachineTerm, right: OldMachineTerm) -> Word64Equality {
-    if let (OldMachineTerm::IntegerAddress(pointer, _), other)
-    | (other, OldMachineTerm::IntegerAddress(pointer, _)) = (&left, &right)
-        && other.uint64_as_const() == Some(0)
-    {
-        return Word64Equality::Null(pointer.clone());
-    }
-    if let (Some(a), Some(b)) = (left.bitvector64_as_const(), right.bitvector64_as_const()) {
-        return Word64Equality::Constant(a == b);
-    }
-    if let Some((address, alignment)) =
-        word64_alignment([&left, &right].map(MachineOperandView::Old))
-    {
-        let root = KernelTerm::word64_pointer_alignment(address, alignment);
-        return Word64Equality::Alignment(
-            StoredConditionTerm::from_root(root).expect("alignment is Boolean"),
-        );
-    }
-    Word64Equality::Words(Box::new(left), Box::new(right))
 }
 
 /// The format and operand view of an Integer root that observes a machine
@@ -199,10 +171,7 @@ impl StoredConditionTerm {
         {
             return Self::constant(value);
         }
-        if let (MachineOperandView::Old(left), MachineOperandView::Old(right)) = (left, right) {
-            return Self::written_word_comparison(MachineIntegerType::Int64, relation, left, right);
-        }
-        Self::written_machine_comparison(MachineIntegerType::Int64, relation, [left, right])
+        Self::word64_comparison(MachineIntegerType::Int64, relation, [left, right])
     }
 
     /// Fold at the observed signedness, preserving the direction of raw equalities
@@ -350,55 +319,6 @@ impl StoredConditionTerm {
             CompareRelation::LessEqual,
             [&left, &right].map(MachineOperandView::Old),
         )
-    }
-
-    /// Logical lowering retains reflexive and bounded comparisons as written.
-    /// Other word equalities use the same reductions as the native checker.
-    pub(crate) fn logical_word64_equality(
-        format: MachineIntegerType,
-        left: OldMachineTerm,
-        right: OldMachineTerm,
-        in_conditional: bool,
-    ) -> Self {
-        use crate::kernel::machine_integer::comparison::retained_comparison_operands;
-        debug_assert_eq!(format.format().bits(), 64);
-        let views = [
-            MachineOperandView::Old(&left),
-            MachineOperandView::Old(&right),
-        ];
-        let relation = CompareRelation::Equal;
-        if let Some(arguments) =
-            retained_comparison_operands(format, relation, views, in_conditional)
-        {
-            return Self::from_root(KernelTerm::boolean_comparison_raw(
-                MachineIntegerType::Int64,
-                relation,
-                arguments,
-            ))
-            .expect("64-bit word equality");
-        }
-        let words = if left == right {
-            [left, right]
-        } else {
-            match distinct_word64_equality(left, right) {
-                Word64Equality::Constant(value) => return Self::constant(value),
-                Word64Equality::Null(address) => {
-                    return Self::address_equal(&address, &Address::null());
-                }
-                Word64Equality::Alignment(condition) => return condition,
-                Word64Equality::Words(left, right) => [*left, *right],
-            }
-        };
-        // Equality of 64-bit patterns is filed at Int64 for both signednesses.
-        let format = MachineIntegerType::Int64;
-        let mut import = KernelTermImport::for_exact_field_inputs();
-        let args = words.each_ref().map(|word| import.machine(format, word));
-        Self::from_root(KernelTerm::boolean_comparison_raw(
-            format,
-            CompareRelation::Equal,
-            args,
-        ))
-        .expect("64-bit word equality")
     }
 }
 
@@ -2237,6 +2157,7 @@ impl OldMachineTerm {
     /// The raw bits of either signed or unsigned 64-bit constant arithmetic.
     /// Equality is insensitive to the source signedness, so its constructor
     /// may compare both constant families without changing C semantics.
+    #[cfg(test)]
     pub(crate) fn bitvector64_as_const(&self) -> Option<u64> {
         self.uint64_as_const()
             .or_else(|| self.int64_as_const().map(|value| value as u64))
@@ -2878,13 +2799,6 @@ impl CompareRelation {
             };
             let value = low_word(left)?;
             let addend = u64::from(word_constant(right)?);
-            if let V::Old(value) = value {
-                let sum = OldMachineTerm::uint64_add(
-                    value.clone(),
-                    OldMachineTerm::uint64_constant(addend),
-                );
-                return Some(retain(V::Old(&sum)));
-            }
             if addend == 0 {
                 return Some(retain(value));
             }
@@ -2907,16 +2821,16 @@ impl CompareRelation {
         }
         let (a, b, relation) = match self {
             Self::Equal => {
-                let [a, b] = [wide(left)?, wide(right)?];
-                // Keep the written equality reductions for null and alignment.
-                // The order guards below consume retained views throughout.
-                return Some([
-                    StoredConditionTerm::int64_equal(
-                        V::Shared(&a).written_predicate_operand().into_owned(),
-                        V::Shared(&b).written_predicate_operand().into_owned(),
-                    ),
-                    StoredConditionTerm::constant(true),
-                ]);
+                let operands = [wide(left)?, wide(right)?];
+                let [a, b] = operands.each_ref().map(V::Shared);
+                let equality = if a.same_predicate_operand(b) {
+                    StoredConditionTerm::constant(true)
+                } else {
+                    let observed = operands
+                        .map(|root| root.with_machine_observation_type(MachineIntegerType::Int64));
+                    StoredConditionTerm::word64_equal_views(observed.each_ref().map(V::Shared))
+                };
+                return Some([equality, StoredConditionTerm::constant(true)]);
             }
             Self::LessThan => (left, right, Self::LessThan),
             Self::GreaterThan => (right, left, Self::LessThan),
@@ -2967,7 +2881,7 @@ mod index_order_guard_tests {
         let narrow = |root: KernelTerm| {
             KernelTerm::machine_cast_shared(MachineCastSpelling::UInt32From64, UInt64, Int32, root)
         };
-        let bound = OldMachineTerm::uint64_constant(i32::MAX as u64);
+        let bound = KernelTerm::machine_word(UInt64, i32::MAX as u128);
         let zero = KernelTerm::machine_word(Int32, 0);
         let max = KernelTerm::machine_word(Int32, i32::MAX as u128);
         let out_of_range = KernelTerm::machine_word(Int32, i32::MAX as u128 + 1);
@@ -2975,9 +2889,7 @@ mod index_order_guard_tests {
             KernelType::Program(ProgramType::UInt64),
             Variable(1_007_021),
         );
-        let variable = wide_variable.retained_machine_leaf().unwrap();
-        let low_variable = narrow(wide_variable);
-
+        let low_variable = narrow(wide_variable.clone());
         for selected in [
             point.clone().for_exact_read(),
             point.for_indexed_cell_read(),
@@ -2986,44 +2898,72 @@ mod index_order_guard_tests {
                 KernelTerm::scalar_read_descriptor(UInt64, &selected, &cell, LoadKind::Bits64)
                     .unwrap();
             let low_read = narrow(read.clone());
-            let native_read =
-                OldMachineTerm::read_named(selected.clone(), cell.clone(), LoadKind::Bits64);
-            let strict = [
-                StoredConditionTerm::uint64_less_than(native_read.clone(), variable.clone()),
-                StoredConditionTerm::uint64_less_equal(variable.clone(), bound.clone()),
-            ];
-            let bounded = [
-                StoredConditionTerm::uint64_less_equal(native_read.clone(), bound.clone()),
-                StoredConditionTerm::constant(true),
-            ];
             let exports = KernelTermExport::machine_export_count();
-            for (relation, operands, expected) in [
-                (LessThan, [&low_read, &low_variable], &strict),
-                (GreaterThan, [&low_variable, &low_read], &strict),
-                (LessEqual, [&zero, &low_read], &bounded),
-                (GreaterEqual, [&max, &low_read], &bounded),
+            for (relation, operands, expected, right) in [
+                (
+                    LessThan,
+                    [&low_read, &low_variable],
+                    LessThan,
+                    &wide_variable,
+                ),
+                (
+                    GreaterThan,
+                    [&low_variable, &low_read],
+                    LessThan,
+                    &wide_variable,
+                ),
+                (LessEqual, [&zero, &low_read], LessEqual, &bound),
+                (GreaterEqual, [&max, &low_read], LessEqual, &bound),
             ] {
                 let guards = relation
                     .uint64_index_order_guards(operands.map(Shared))
                     .unwrap();
-                assert!(guards.iter().zip(expected).all(|(actual, expected)| {
-                    actual
-                        .producer_view()
-                        .syntax_equal(expected.producer_view())
-                }));
-                let (UInt64, _, [selected_operand, _]) =
+                if expected == LessThan {
+                    let (UInt64, LessEqual, [Shared(variable), Shared(maximum)]) =
+                        guards[1].producer_view().comparison().unwrap()
+                    else {
+                        panic!("the right index must fit int32");
+                    };
+                    assert_eq!((variable, maximum), (&wide_variable, &bound));
+                } else {
+                    assert_eq!(guards[1].producer_view().constant(), Some(true));
+                }
+                let (UInt64, actual, [selected_operand, Shared(limit)]) =
                     guards[0].producer_view().comparison().unwrap()
                 else {
                     panic!("unsigned guard");
                 };
+                assert_eq!(actual, expected);
+                assert_eq!(limit, right);
                 let Shared(root) = selected_operand else {
                     panic!("retained read");
                 };
-                assert_eq!(root.id(), read.id());
+                assert_eq!(root, &read);
                 let (at, address, kind) = selected_operand.written_read_point().unwrap();
                 assert!(at.written_read_key() == selected.written_read_key());
                 assert_eq!((address, kind), (cell.clone(), LoadKind::Bits64));
             }
+            let equal = CompareRelation::Equal
+                .uint64_index_order_guards([&low_read, &low_variable].map(Shared))
+                .unwrap();
+            let (MachineIntegerType::Int64, CompareRelation::Equal, [selected_operand, other]) =
+                equal[0].producer_view().comparison().unwrap()
+            else {
+                panic!("a 64-bit equality observes both words at Int64");
+            };
+            let (at, address, kind) = selected_operand.written_read_point().unwrap();
+            assert!(at.written_read_key() == selected.written_read_key());
+            assert_eq!((address, kind), (cell.clone(), LoadKind::Bits64));
+            assert_eq!(other.variable(), Some(&Variable(1_007_021)));
+            assert_eq!(equal[1].producer_view().constant(), Some(true));
+            let reflexive = CompareRelation::Equal
+                .uint64_index_order_guards([Shared(&low_read); 2])
+                .unwrap();
+            assert!(
+                reflexive
+                    .iter()
+                    .all(|value| value.producer_view().constant() == Some(true))
+            );
             assert!(
                 LessEqual
                     .uint64_index_order_guards([&low_read, &out_of_range].map(Shared))
@@ -3044,7 +2984,6 @@ mod index_order_guard_tests {
             KernelType::Program(ProgramType::UInt64),
             Variable(1_007_022),
         );
-        let native = root.retained_machine_leaf().unwrap();
         let two = KernelTerm::machine_word(UInt64, 2);
         let subtraction = KernelTerm::machine_binary_shared(
             UInt64,
@@ -3060,26 +2999,19 @@ mod index_order_guard_tests {
             KernelTerm::machine_binary_shared(format, MachineBinaryOp::Add, [left, right])
         };
         let exports = KernelTermExport::machine_export_count();
-        for (source, expected) in [
-            (
-                root.clone(),
-                OldMachineTerm::uint64_add(native.clone(), OldMachineTerm::uint64_constant(2)),
-            ),
-            (subtraction, native),
-        ] {
+        let sum = add(UInt64, root.clone(), KernelTerm::machine_word(UInt64, 2));
+        for (source, expected) in [(root.clone(), &sum), (subtraction, &root)] {
             let order = add(Int32, low(source.clone()), narrow_two.clone());
             let guards = LessEqual
                 .uint64_index_order_guards([&order, &limit].map(Shared))
                 .unwrap();
-            let native = StoredConditionTerm::uint64_less_equal(
-                expected,
-                OldMachineTerm::uint64_constant(7),
-            );
-            assert!(
-                guards[0]
-                    .producer_view()
-                    .syntax_equal(native.producer_view())
-            );
+            let (UInt64, LessEqual, [Shared(actual), bound]) =
+                guards[0].producer_view().comparison().unwrap()
+            else {
+                panic!("expected the lifted unsigned index");
+            };
+            assert_eq!(actual, expected);
+            assert_eq!(bound.written_literal_bits(), Some((UInt64, 7)));
             assert_eq!(guards[1].producer_view().constant(), Some(true));
             for refused in [
                 add(Int32, narrow_two.clone(), low(source.clone())),
@@ -3099,8 +3031,7 @@ mod index_order_guard_tests {
     #[test]
     fn retained_index_guard_keeps_the_written_name_of_a_registered_read() {
         use MachineIntegerType::{Int32, UInt64};
-        use MachineOperandView::Old;
-
+        use MachineOperandView::Shared;
         let _session = crate::kernel::VerificationSession::enter();
         let read = crate::kernel::test_terms::read_word(
             ProgramPoint::starting_at(&SymbolicMemory::new()),
@@ -3108,15 +3039,15 @@ mod index_order_guard_tests {
             LoadKind::Bits64,
         );
         let (name, _) = crate::kernel::test_terms::name_integer_read(&read);
-        let low = OldMachineTerm::cast_node(
+        let low = KernelTerm::machine_cast_shared(
             MachineCastSpelling::UInt32From64,
             UInt64,
             Int32,
-            OldMachineTerm::var(name),
+            crate::kernel::test_terms::uint64_var(name),
         );
-        let limit = OldMachineTerm::constant(7);
+        let limit = KernelTerm::machine_word(Int32, 7);
         let guards = CompareRelation::LessEqual
-            .uint64_index_order_guards([Old(&low), Old(&limit)])
+            .uint64_index_order_guards([Shared(&low), Shared(&limit)])
             .unwrap();
         let (UInt64, CompareRelation::LessEqual, [operand, _]) =
             guards[0].producer_view().comparison().unwrap()
@@ -3309,29 +3240,13 @@ impl StoredConditionTerm {
     }
 
     pub(crate) fn int64_equal(left: OldMachineTerm, right: OldMachineTerm) -> Self {
-        if left == right {
-            return Self::constant(true);
-        }
-        match distinct_word64_equality(left, right) {
-            Word64Equality::Constant(value) => Self::constant(value),
-            Word64Equality::Null(address) => {
-                StoredConditionTerm::address_equal(&address, &Address::null())
-            }
-            Word64Equality::Alignment(condition) => condition,
-            Word64Equality::Words(left, right) => Self::written_word_comparison(
-                MachineIntegerType::Int64,
-                CompareRelation::Equal,
-                &left,
-                &right,
-            ),
-        }
+        Self::word64_equal_views([&left, &right].map(MachineOperandView::Old))
     }
 
-    /// The written zero test used by an LP64 integer-to-pointer cast.
     pub(in crate::kernel) fn pointer_word_is_zero(word: MachineOperandView<'_>) -> Self {
-        let zero = OldMachineTerm::uint64_constant(0);
-        if let MachineOperandView::Old(word) = word {
-            return Self::uint64_equal(word.clone(), zero);
+        if matches!(word, MachineOperandView::Old(_)) {
+            let zero = OldMachineTerm::uint64_constant(0);
+            return Self::word64_equal_views([word, MachineOperandView::Old(&zero)]);
         }
         if let Some(address) = word
             .integer_address()
@@ -3346,7 +3261,12 @@ impl StoredConditionTerm {
         {
             return Self::constant(bits == 0);
         }
-        let zero = MachineOperandView::Old(&zero);
+        let zero = KernelTerm::from_written_leaf(
+            MachineIntegerType::Int64,
+            WrittenMachineLeaf::Literal(MachineIntegerType::UInt64, 0),
+        )
+        .expect("a 64-bit zero");
+        let zero = MachineOperandView::Shared(&zero);
         if let Some((address, alignment)) = word64_alignment([word, zero]) {
             return Self::from_root(KernelTerm::word64_pointer_alignment(address, alignment))
                 .expect("alignment is Boolean");
@@ -3358,17 +3278,11 @@ impl StoredConditionTerm {
         )
     }
 
-    /// [`Self::int64_equal`] over operand views: a written pair takes the
-    /// written constructor; otherwise the same null, constant and alignment
-    /// folds read the views, and a remaining equality keeps both roots.
-    pub(in crate::kernel) fn word64_equal_views(operands: [MachineOperandView<'_>; 2]) -> Self {
-        if let [
-            MachineOperandView::Old(left),
-            MachineOperandView::Old(right),
-        ] = operands
-        {
-            return Self::int64_equal(left.clone(), right.clone());
-        }
+    /// Exact equality can reduce a null check, a pair of constants or an
+    /// alignment test without constructing a comparison or copying a word.
+    pub(in crate::kernel) fn reduced_word64_equality(
+        operands: [MachineOperandView<'_>; 2],
+    ) -> Option<Self> {
         let [left, right] = operands;
         for (pointer, other) in [(left, right), (right, left)] {
             if let Some(address) = pointer
@@ -3376,7 +3290,7 @@ impl StoredConditionTerm {
                 .and_then(|address| address.written().ok())
                 && other.uint64_constant() == Some(0)
             {
-                return Self::address_equal(address, &Address::null());
+                return Some(Self::address_equal(address, &Address::null()));
             }
         }
         let bits = |word: MachineOperandView<'_>| {
@@ -3384,17 +3298,27 @@ impl StoredConditionTerm {
                 .or_else(|| word.int64_constant().map(|value| value as u64))
         };
         if let (Some(a), Some(b)) = (bits(left), bits(right)) {
-            return Self::constant(a == b);
+            return Some(Self::constant(a == b));
         }
-        if let Some((address, alignment)) = word64_alignment(operands) {
-            return Self::from_root(KernelTerm::word64_pointer_alignment(address, alignment))
-                .expect("alignment is Boolean");
-        }
-        Self::written_machine_comparison(
-            MachineIntegerType::Int64,
-            CompareRelation::Equal,
-            operands,
+        let (address, alignment) = word64_alignment(operands)?;
+        Some(
+            Self::from_root(KernelTerm::word64_pointer_alignment(address, alignment))
+                .expect("alignment is Boolean"),
         )
+    }
+
+    pub(in crate::kernel) fn word64_equal_views(operands: [MachineOperandView<'_>; 2]) -> Self {
+        if let [
+            MachineOperandView::Old(left),
+            MachineOperandView::Old(right),
+        ] = operands
+            && left == right
+        {
+            return Self::constant(true);
+        }
+        Self::reduced_word64_equality(operands).unwrap_or_else(|| {
+            Self::word64_comparison(MachineIntegerType::Int64, CompareRelation::Equal, operands)
+        })
     }
 
     /// 64-bit equality reads no sign, so it is [`Self::int64_equal`].
@@ -3450,16 +3374,7 @@ impl StoredConditionTerm {
         if let Some(truth) = relation.unsigned_word64_endpoint(a, b) {
             return Self::constant(truth);
         }
-        match (left, right) {
-            (MachineOperandView::Old(a), MachineOperandView::Old(b)) => {
-                Self::written_word_comparison(MachineIntegerType::UInt64, relation, a, b)
-            }
-            _ => Self::written_machine_comparison(
-                MachineIntegerType::UInt64,
-                relation,
-                [left, right],
-            ),
-        }
+        Self::word64_comparison(MachineIntegerType::UInt64, relation, [left, right])
     }
 
     #[cfg(test)]
