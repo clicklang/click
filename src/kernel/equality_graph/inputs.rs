@@ -592,32 +592,38 @@ mod read_trace_tests {
 
     #[test]
     fn machine_history_replays_the_selected_read_at_its_own_width() {
-        use crate::kernel::{KernelTermExport, KernelTermImport, MachineOperandView as V};
+        use crate::kernel::{
+            KernelMemoryRead, KernelTermExport, WrittenMachineRead, WrittenWordSlot,
+        };
         let _session = crate::kernel::VerificationSession::enter();
         let memory = crate::kernel::intern_memory(SymbolicMemory::new());
         let cell = pointer(305_010);
-        let value = OldMachineTerm::var(Variable(305_011));
+        let point = ProgramPoint::at(&memory);
+        let variable = Variable(305_011);
         for (format, kind) in [
             (MachineIntegerType::Int32, LoadKind::Int32),
             (MachineIntegerType::Int64, LoadKind::Bits64),
         ] {
-            let read =
-                OldMachineTerm::read_named(ProgramPoint::at(&memory), Box::new(cell.clone()), kind);
-            let selected =
-                crate::kernel::canonical_read_at(&ProgramPoint::at(&memory), &cell, kind);
-            let root = KernelTermImport::for_exact_field_inputs().machine(format, &read);
-            let other = KernelTermImport::default().machine(format, &value);
+            let selected = crate::kernel::canonical_read_at(&point, &cell, kind);
+            let value = roots::machine_variable(format, variable);
+            let named = WrittenMachineRead::named(point.clone(), Box::new(cell.clone()), kind);
+            let read = KernelTerm::from_written_word_slot(
+                format,
+                WrittenWordSlot::Read(named, Default::default()),
+            );
+            let descriptor =
+                KernelMemoryRead::at(point.clone(), &cell).scalar_operand(format, kind);
             let wide = format == MachineIntegerType::Int64;
-            for operands in [
-                [V::Old(&value), V::Old(&read)],
-                [V::Shared(&other), V::Shared(&root)],
-            ] {
+            assert_ne!(read, descriptor, "distinct producers for the same read");
+            // Admit both the named slot and the retained descriptor. Query
+            // with the named read regardless of the admitting producer.
+            for input in [&read, &descriptor] {
                 let mut graph = EqualityGraph::default();
                 let sibling = graph.clone();
                 let mut replay = graph.input_root();
                 let checkpoint = graph.read_equality_checkpoint();
                 let exports = KernelTermExport::machine_export_count();
-                let [a, b] = operands;
+                let [a, b] = [view(&value), view(input)];
                 assert!(if wide {
                     graph.add_uint64_equality(a, b)
                 } else {
@@ -635,7 +641,7 @@ mod read_trace_tests {
                     panic!("one read premise")
                 };
                 assert_eq!(KernelTermExport::machine_export_count(), exports);
-                assert_read_equality(premise, format, 1, &selected, Variable(305_011));
+                assert_read_equality(premise, format, 1, &selected, variable);
             }
         }
     }

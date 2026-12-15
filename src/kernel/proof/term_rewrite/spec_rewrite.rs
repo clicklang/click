@@ -2343,10 +2343,12 @@ mod tests {
         let source = Variable(44);
         let free_machine = Variable(45);
         let fold_item = free_machine;
-        let replacement = IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
+        use crate::kernel::test_terms::{int32_value, int32_var, shared_machine};
+        let replacement = IntegerTerm::Machine(shared_machine(
             MachineIntegerType::Int32,
-            OldMachineTerm::var(free_machine),
+            int32_var(free_machine),
         ));
+        let expected = SpecIntegerExpression::Term(replacement.clone().into());
         let proposition = SpecProposition::IntegerComparison {
             left: SpecIntegerExpression::RangeFold {
                 names: Default::default(),
@@ -2364,7 +2366,7 @@ mod tests {
                 body: Box::new(SpecIntegerExpression::Add(
                     Box::new(SpecIntegerExpression::Term(IntegerTerm::var(source).into())),
                     Box::new(SpecIntegerExpression::FromMachine(Box::new(
-                        SpecExpression::value(ProgramValue::int32_variable(fold_item)),
+                        SpecExpression::value(int32_value(int32_var(fold_item))),
                     ))),
                 )),
             },
@@ -2378,6 +2380,7 @@ mod tests {
         };
         let SpecIntegerExpression::RangeFold {
             item,
+            accumulator,
             initial,
             body,
             ..
@@ -2386,29 +2389,12 @@ mod tests {
             panic!("the checked rewrite dropped the Int32 fold carrier")
         };
         assert_ne!(item, fold_item, "the Int32 item captured a machine payload");
-        assert_eq!(
-            *initial,
-            SpecIntegerExpression::Term(
-                IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
-                    MachineIntegerType::Int32,
-                    OldMachineTerm::var(free_machine),
-                ),)
-                .into()
-            )
-        );
+        assert_eq!(accumulator, Variable(46));
+        assert_eq!(*initial, expected);
         let SpecIntegerExpression::Add(left, right) = *body else {
             panic!("the checked rewrite dropped the fold body")
         };
-        assert_eq!(
-            *left,
-            SpecIntegerExpression::Term(
-                IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
-                    MachineIntegerType::Int32,
-                    OldMachineTerm::var(free_machine),
-                ),)
-                .into()
-            )
-        );
+        assert_eq!(*left, expected);
         let SpecIntegerExpression::FromMachine(value) = *right else {
             panic!("the Int32 item lost its machine carrier")
         };

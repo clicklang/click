@@ -560,32 +560,28 @@ mod tests {
     fn retained_overflow_read_replacement_keeps_the_raw_predicate() {
         let _session = VerificationSession::enter();
         let format = MachineIntegerType::Int32;
-        let read = OldMachineTerm::read_named(
-            ProgramPoint::at(&intern_memory(SymbolicMemory::new())),
-            Address::symbolic(Variable(992182)),
-            LoadKind::Int32,
-        );
-        let one = OldMachineTerm::constant(1);
+        use crate::kernel::test_terms::{int32_literal, int32_read, stored, view};
+        let point = ProgramPoint::at(&intern_memory(SymbolicMemory::new()));
+        let address = Address::symbolic(Variable(992182));
+        let read = int32_read(point.clone(), address.clone());
+        let one = int32_literal(1);
         let field = StoredConditionTerm::written_overflow(
             format,
             OverflowOperation::Subtract,
-            [&read, &one].map(MachineOperandView::Old),
+            [view(&read), view(&one)],
         );
         let premise = Proposition::condition_is(field, false);
-        let two = OldMachineTerm::constant(2);
-        let (selected, kind) = MachineOperandView::Old(&read).written_cell().unwrap();
-        let rewritten = TermRewrite::comparison_read_batch(
-            &premise,
-            [(
-                super::super::ComparisonReadSource::Read(selected, kind),
-                crate::kernel::test_terms::stored(crate::kernel::test_terms::int32_literal(2)),
-            )],
-        );
-        let expected = StoredConditionTerm::written_overflow(
+        let source = super::super::ComparisonReadSource::read_at(point, &address, LoadKind::Int32);
+        let rewritten =
+            TermRewrite::comparison_read_batch(&premise, [(source, stored(int32_literal(2)))]);
+        // Replacing the read leaves the raw subtraction predicate, even
+        // though both operands are now literals.
+        let expected = StoredConditionTerm::from_root(KernelTerm::boolean_overflow_raw(
             format,
             OverflowOperation::Subtract,
-            [&two, &one].map(MachineOperandView::Old),
-        );
+            [int32_literal(2), one],
+        ))
+        .unwrap();
         assert_eq!(rewritten, Some(Proposition::condition_is(expected, false)));
     }
 
