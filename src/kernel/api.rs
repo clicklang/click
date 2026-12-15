@@ -5257,7 +5257,7 @@ pub fn forall_instantiation_candidate_values(
     candidates.into_iter().collect()
 }
 
-/// Returns only target-guided universal-instantiation values.
+/// Retain only the witnesses named by the target, including a selected read's point.
 ///
 /// Unlike [`forall_instantiation_candidate_values`], this query does not
 /// enumerate or solve the quantified body's finite range. Proof-object smart
@@ -5267,7 +5267,7 @@ pub fn forall_instantiation_candidate_values(
 pub fn forall_guided_instantiation_candidate_values(
     quantified: &Proposition,
     target: &Proposition,
-) -> Vec<OldMachineTerm> {
+) -> Vec<StoredMachineTerm> {
     let Proposition::ForAll {
         var, sort, body, ..
     } = quantified
@@ -5282,7 +5282,6 @@ pub fn forall_guided_instantiation_candidate_values(
                 condition.producer_view(),
             )
             .into_iter()
-            .map(|value| value.old_form().clone())
             .collect()
         }
         Proposition::MemoryReadDefined {
@@ -5316,7 +5315,7 @@ fn guided_byte_read_index(
     binder: Variable,
     pattern: &Address,
     pointer: &Address,
-) -> Option<OldMachineTerm> {
+) -> Option<StoredMachineTerm> {
     crate::instrumentation::record_deterministic_work(1);
     let (base_offset, index_offset) = match pattern.offset.view() {
         OffsetView::Add(base, index) => (base.clone(), index),
@@ -5336,11 +5335,41 @@ fn guided_byte_read_index(
     let base = pattern.with_offset(base_offset);
     let index = pointer.shared_wide_element_index_from_base(&base, 1)?;
     let index = index.operand_view();
-    index
-        .variable()
-        .copied()
-        .map(OldMachineTerm::var)
-        .or_else(|| index.uint64_constant().map(OldMachineTerm::uint64_constant))
+    let format = MachineIntegerType::UInt64;
+    if let Some(variable) = index.variable() {
+        return Some(StoredMachineTerm::variable(format, *variable));
+    }
+    let bits = index.uint64_constant()?;
+    StoredMachineTerm::from_root(KernelTerm::machine_word(format, bits.into()))
+}
+
+#[test]
+fn guided_byte_read_indices_keep_the_unsigned_witness_and_refuse_other_shapes() {
+    use crate::kernel::{KernelTermExport, test_terms as t};
+    let _session = crate::kernel::VerificationSession::enter();
+    let origin = Address::symbolic(Variable(998_120));
+    let binder = Variable(998_121);
+    let index = Variable(998_122);
+    let at = |offset| origin.with_offset(AddressOffset::add(AddressOffset::constant(12), offset));
+    let scaled =
+        |variable, unsigned| at(t::scaled_int64_root(t::uint64_var(variable), 1, unsigned));
+    let pattern = scaled(binder, true);
+    let target = scaled(index, true);
+    let large = u64::from(u32::MAX) + 19;
+    let constant = at(AddressOffset::constant(large as i64));
+    let exports = KernelTermExport::machine_export_count();
+    for (pointer, expected) in [
+        (&target, t::uint64_var(index)),
+        (&constant, t::uint64_literal(large)),
+    ] {
+        let witness = guided_byte_read_index(binder, &pattern, pointer).unwrap();
+        assert_eq!(witness.root(), Some(&expected));
+        assert!(!witness.has_written_output());
+    }
+    assert!(guided_byte_read_index(binder, &scaled(binder, false), &target).is_none());
+    assert!(guided_byte_read_index(index, &pattern, &target).is_none());
+    assert!(guided_byte_read_index(binder, &pattern, &at(AddressOffset::constant(-1))).is_none());
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
 }
 
 /// Chooses a variable identity absent from both the free variables and logical

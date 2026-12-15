@@ -336,9 +336,11 @@ impl GuardedTermRaiser<'_, '_> {
             }
         }
         let raise_at = |state: &ExecutionState| match value {
-            V::Old(word) => {
-                synthesize_surface_machine_expression(word, self.view.parameter_binding, state)
-            }
+            V::Old(_) => super::surface_synthesis::synthesize_surface_machine_operand_expression(
+                value,
+                self.view.parameter_binding,
+                state,
+            ),
             V::Shared(root) => super::surface_synthesis::raise_kernel_term(
                 root,
                 self.view.parameter_binding,
