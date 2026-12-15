@@ -16,8 +16,6 @@ use super::wide_arithmetic::{
     Carrier, Relation, have, operation_identity, relate, relation_parts, to_integer, type_range,
 };
 use super::*;
-#[cfg(test)]
-use crate::kernel::binary_node;
 use crate::kernel::{CompareRelation, OverflowOperation};
 use crate::surface::checking::{IntegerRefutation, refute_integer_goal};
 

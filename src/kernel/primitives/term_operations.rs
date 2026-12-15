@@ -352,24 +352,6 @@ impl StoredConditionTerm {
         )
     }
 
-    #[cfg(test)]
-    pub(crate) fn unsigned_greater_than(left: OldMachineTerm, right: OldMachineTerm) -> Self {
-        Self::word32_compare_views(
-            MachineIntegerType::UInt32,
-            CompareRelation::GreaterThan,
-            [&left, &right].map(MachineOperandView::Old),
-        )
-    }
-
-    #[cfg(test)]
-    pub(crate) fn unsigned_greater_equal(left: OldMachineTerm, right: OldMachineTerm) -> Self {
-        Self::word32_compare_views(
-            MachineIntegerType::UInt32,
-            CompareRelation::GreaterEqual,
-            [&left, &right].map(MachineOperandView::Old),
-        )
-    }
-
     /// Logical lowering retains reflexive and bounded comparisons as written.
     /// Other word equalities use the same reductions as the native checker.
     pub(crate) fn logical_word64_equality(
