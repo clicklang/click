@@ -1711,8 +1711,17 @@ strict and non-strict orders distinct and respects NaNs.
 If direct applications miss, `deduce` can use one additional `int32` order
 law. For example, a theorem requiring `x <= 10` can use `deduce(x < 10)`,
 `deduce(x <= 7)`, or `deduce(x <= y, y <= 10)`. The two links can appear
-in either order and both must be cited. In the other direction, a theorem
-ensuring `x <= 10` can establish the weaker goal `x <= 11`. Expansion shows
+in either order and both must be cited. Lower bounds work the same way.
+For example, `deduce(x >= 12)` can supply a requirement of `x >= 10`.
+A theorem ensuring `x >= 12` can likewise establish the weaker goal `x >= 10`.
+
+The theorem can group requirements with `and`, and you can cite facts
+together or separately. For `requires 0 <= x and x <= 10;`, either
+`deduce(0 <= x, x <= 7)` or `deduce(0 <= x and x <= 7)` supplies both
+bounds. Only one bound can be adapted. See the [grouped examples](https://github.com/clicklang/click/blob/master/mdtests/deduce_grouped_int32_bounds.md)
+and [missing conjunct](https://github.com/clicklang/click/blob/master/mdtests/deduce_grouped_bound_requires_other_conjunct.md).
+
+Expansion shows
 the library application and the explicit `int32_le_of_lt` or `int32_le_trans`
 step before or after it. See the [checked examples](https://github.com/clicklang/click/blob/master/mdtests/deduce_adapts_one_int32_bound.md)
 and [omitted link](https://github.com/clicklang/click/blob/master/mdtests/deduce_adaptation_requires_both_links.md).
