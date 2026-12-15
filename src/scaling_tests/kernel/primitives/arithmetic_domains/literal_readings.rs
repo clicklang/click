@@ -3,18 +3,20 @@ fn signed_literal_domain_reading_ignores_unrelated_terms_and_parents() {
     let mut samples = Vec::new();
     for size in [16u64, 64, 256, 1024] {
         let _session = crate::kernel::VerificationSession::enter();
-        let literal = KernelTermImport::default().machine(
+        use crate::kernel::test_terms as roots;
+        let literal = KernelTerm::from_written_leaf(
             MachineIntegerType::Int64,
-            &OldMachineTerm::uint64_constant(u64::MAX - 6),
-        );
-        let variable = OldMachineTerm::var(Variable(1_991_000));
+            crate::kernel::WrittenMachineLeaf::Literal(
+                MachineIntegerType::UInt64,
+                u128::from(u64::MAX - 6),
+            ),
+        )
+        .unwrap();
+        let variable = roots::int64_var(Variable(1_991_000));
         let mut parent = literal.clone();
         let mut unrelated = Vec::new();
         for index in 0..size {
-            unrelated.push(KernelTermImport::default().machine(
-                MachineIntegerType::Int64,
-                &OldMachineTerm::var(Variable(1_992_000 + index)),
-            ));
+            unrelated.push(roots::int64_var(Variable(1_992_000 + index)));
             parent = KernelTerm::machine_binary_shared(
                 MachineIntegerType::Int64,
                 MachineBinaryOp::Add,
@@ -27,17 +29,21 @@ fn signed_literal_domain_reading_ignores_unrelated_terms_and_parents() {
                 MachineIntegerType::Int64,
                 MachineBinaryOp::Add,
                 MachineOperandView::Shared(&literal),
-                MachineOperandView::Old(&variable),
+                MachineOperandView::Shared(&variable),
             )
         });
         assert_eq!(
             domain,
-            Proposition::signed_arithmetic_domain_views(
+            Proposition::arithmetic_result_range(
                 MachineIntegerType::Int64,
-                MachineBinaryOp::Add,
-                (&crate::kernel::test_terms::int64_literal(-7)).into(),
-                (&variable).into(),
-            )
+                IntegerTerm::add(
+                    IntegerTerm::constant_i64(-7),
+                    IntegerTerm::Machine(roots::shared_machine(
+                        MachineIntegerType::Int64,
+                        variable
+                    ))
+                )
+            ),
         );
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         assert_eq!(unrelated.len(), size as usize);

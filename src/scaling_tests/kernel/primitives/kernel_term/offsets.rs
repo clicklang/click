@@ -159,8 +159,7 @@ fn growing_offset_guards_reuse_observation_normalization() {
         .into_shared()
         .unwrap();
         let zero = KernelAddressOffset::Constant(0).into_shared().unwrap();
-        let word = KernelTermImport::default()
-            .machine(MachineIntegerType::Int32, &OldMachineTerm::constant(1));
+        let word = crate::kernel::test_terms::int32_literal(1);
         let exports = KernelTermExport::machine_export_count();
         let mut retained = Vec::new();
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {

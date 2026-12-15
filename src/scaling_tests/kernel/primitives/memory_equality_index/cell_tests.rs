@@ -1641,7 +1641,7 @@ fn an_indexed_read_supplier_does_not_resolve_its_pointer_history() {
         for i in 0..size {
             memory = memory.store(
                 Address::new(AddressBase::Heap(i), AddressOffset::constant(0)),
-                ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(1u32.into())),
+                crate::kernel::test_terms::int32_literal_value(1),
             );
         }
         let retained_state = crate::kernel::intern_memory_ref(&memory);
@@ -1652,7 +1652,9 @@ fn an_indexed_read_supplier_does_not_resolve_its_pointer_history() {
             C_POINTER_BYTE_WIDTH,
             &crate::kernel::ProgramPoint::starting_at(retained_state.memory()),
         );
-        let pointer = Address::loaded(&OldMachineTerm::var(variable)).unwrap();
+        let pointer =
+            Address::loaded_from_operand((&crate::kernel::test_terms::uint64_var(variable)).into())
+                .unwrap();
         let context = PureFactContext::new();
         context.register_pointer_read(&pointer, &retained_state, &field);
         let resources = ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(

@@ -1,5 +1,6 @@
 use super::*;
 use crate::kernel::execution_value::WrittenOperandLeaf;
+use crate::kernel::test_terms as roots;
 #[test]
 fn rewriting_pure_machine_calls_visits_shared_arguments_once() {
     let mut samples = Vec::new();
@@ -122,14 +123,17 @@ fn common_call_import_keeps_growing_shared_arguments_without_exporting() {
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             for _ in 0..size {
                 let argument = SharedMachineIntegerTerm::from_shared(format, root).unwrap();
-                let native = OldMachineTerm::ClickFunctionApplication {
-                    name: "imported_call".into(),
-                    arguments: vec![PureFunctionArgument::SharedMachine(argument)],
-                    declared: crate::kernel::DeclaredResultType::int32(),
-                };
-                root = KernelTermImport::default().machine(format, &native);
+                let application = SharedPureApplication::intern_carried(
+                    "imported_call".into(),
+                    vec![PureFunctionArgument::SharedMachine(argument)],
+                    crate::kernel::DeclaredResultType::int32(),
+                );
+                root = KernelTermImport::default().machine_call(format, &application);
                 assert!(matches!(root.node(), KernelTermNode::Call { .. }));
-                assert_eq!(KernelTermImport::default().machine(format, &native), root);
+                assert_eq!(
+                    KernelTermImport::default().machine_call(format, &application),
+                    root
+                );
             }
         });
         assert_eq!(KernelTermExport::machine_export_count(), exports);
@@ -146,19 +150,19 @@ fn pthread_handle_leaf_lookup_is_independent_of_other_handles() {
     let mut samples = Vec::new();
     for size in [16, 64, 256] {
         let _session = crate::kernel::VerificationSession::enter();
-        let mut import = KernelTermImport::default();
         let unrelated = (0..size)
             .map(|id| KernelTerm::thread_handle(ThreadHandleId(id)))
             .collect::<Vec<_>>();
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             let root = KernelTerm::thread_handle(ThreadHandleId(999001));
-            let field = root.retained_machine_leaf().unwrap();
+            let operand = MachineOperandView::Shared(&root);
+            let field = operand.written_leaf().unwrap();
             assert!(root.children().is_empty());
+            assert_eq!(operand.thread_handle(), Some(ThreadHandleId(999001)));
             assert_eq!(
-                MachineOperandView::from(&field).thread_handle(),
-                Some(ThreadHandleId(999001))
+                KernelTerm::from_written_leaf(MachineIntegerType::UInt64, field).unwrap(),
+                root
             );
-            assert_eq!(import.machine(MachineIntegerType::UInt64, &field), root);
         });
         assert_eq!(unrelated.len(), size as usize);
         samples.push(work);
@@ -180,12 +184,10 @@ fn forwarded_handle_lookup_ignores_equality_class_and_context_population() {
         for size in [16, 64, 256] {
             let _session = crate::kernel::VerificationSession::enter();
             let handle = ThreadHandleId(998001);
-            let word = crate::kernel::KernelTerm::thread_handle(handle)
-                .retained_machine_leaf()
-                .unwrap();
-            let variable = |index| OldMachineTerm::var(Variable(1009000 + index));
+            let word = crate::kernel::KernelTerm::thread_handle(handle);
+            let variable = |index| roots::uint64_var(Variable(1009000 + index));
             let equality = |left, right| {
-                Proposition::condition_is(StoredConditionTerm::uint64_equal(left, right), true)
+                Proposition::condition_is(roots::conditions::uint64_equal(left, right), true)
             };
             let mut facts =
                 PureFactContext::new().assume_proposition(equality(variable(0), word.clone()));
@@ -198,17 +200,11 @@ fn forwarded_handle_lookup_ignores_equality_class_and_context_population() {
                 facts = facts.assume_proposition(equality(variable(index), source));
                 facts = facts.assume_proposition(equality(
                     variable(size + index),
-                    crate::kernel::KernelTerm::thread_handle(ThreadHandleId(index))
-                        .retained_machine_leaf()
-                        .unwrap(),
+                    crate::kernel::KernelTerm::thread_handle(ThreadHandleId(index)),
                 ));
             }
-            let value = ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
-                variable(size - 1),
-            ));
-            let missing = ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
-                variable(4 * size),
-            ));
+            let value = roots::uint64_value(variable(size - 1));
+            let missing = roots::uint64_value(variable(4 * size));
             let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
                 assert_eq!(
                     ThreadHandleId::resolve_program_value(&value, &facts),
@@ -273,18 +269,16 @@ fn selecting_an_unsized_word_slot_is_constant_work_and_leaves_native_outputs_col
     let format = MachineIntegerType::UInt8;
     for arity in [2, 64, 1024] {
         let variable = |index| Variable(990_000 + index as u64);
-        let call = OldMachineTerm::PureFunctionApplication {
-            name: "unsized".into(),
-            arguments: (0..arity)
-                .map(|i| OldMachineTerm::var(variable(i)))
-                .collect(),
-        };
-        // The import of an unsized call is the root storage holds for it.
-        let stored = StoredMachineTerm::from_written_word(format, call.clone());
-        assert_eq!(
-            KernelTermImport::default().machine(format, &call),
-            *stored.root().unwrap()
+        let call = KernelTerm::written_word_call(
+            format,
+            "unsized".into(),
+            (0..arity).map(|i| {
+                WrittenWordSlot::rewritten_argument(roots::machine_variable(format, variable(i)))
+                    .unwrap()
+            }),
         );
+        let stored = StoredMachineTerm::from_root(call.clone()).unwrap();
+        assert_eq!(call, *stored.root().unwrap());
         {
             let root = stored.root().unwrap();
             // Indexing can inspect every producer, while their written outputs stay cold.
@@ -313,7 +307,12 @@ fn selecting_an_unsized_word_slot_is_constant_work_and_leaves_native_outputs_col
                 assert_eq!(*word.variable(), variable(index));
                 assert!(output.get().is_none());
             }
-            assert_eq!(stored.old_form(), &call);
+            let output = stored.old_form();
+            let (name, arguments) = MachineOperandView::from(output).word_call().unwrap();
+            assert_eq!((name, arguments.len()), ("unsized", arity));
+            for i in 0..arity {
+                assert_eq!(arguments.get(i).unwrap().variable(), Some(&variable(i)));
+            }
         }
     }
 }
@@ -328,13 +327,22 @@ fn nested_word_argument_selection_leaves_sibling_calls_cold() {
         let sibling = KernelTerm::written_word_call(
             format,
             "sibling".into(),
-            (0..arity).map(|i| OldMachineTerm::var(Variable(997560 + i as u64)).into()),
+            (0..arity).map(|i| {
+                WrittenWordSlot::rewritten_argument(roots::machine_variable(
+                    format,
+                    Variable(997560 + i as u64),
+                ))
+                .unwrap()
+            }),
         );
         let xs = StoredMachineTerm::from_root(sibling.clone()).unwrap();
         let nested = KernelTerm::written_word_call(
             format,
             "g".into(),
-            [xs.clone().into(), OldMachineTerm::var(x).into()],
+            [
+                xs.clone().into(),
+                WrittenWordSlot::rewritten_argument(roots::machine_variable(format, x)).unwrap(),
+            ],
         );
         let conditional = KernelTerm::machine_if_shared(
             format,
@@ -377,7 +385,7 @@ fn nested_word_argument_selection_leaves_sibling_calls_cold() {
     }
 }
 
-fn click_call_word(name: &str, arity: u64, base: u64) -> OldMachineTerm {
+fn click_application(name: &str, arity: u64, base: u64) -> SharedPureApplication {
     let format = MachineIntegerType::Int32;
     let arguments = (0..arity)
         .map(|index| {
@@ -390,25 +398,29 @@ fn click_call_word(name: &str, arity: u64, base: u64) -> OldMachineTerm {
             )
         })
         .collect();
-    OldMachineTerm::ClickFunctionApplication {
-        name: name.into(),
+    SharedPureApplication::intern_carried(
+        name.into(),
         arguments,
-        declared: crate::kernel::DeclaredResultType::int32(),
-    }
+        crate::kernel::DeclaredResultType::int32(),
+    )
 }
 
 #[test]
 fn a_click_call_has_one_identity_through_every_entry_at_any_arity() {
+    let observe_call = |format, application: &SharedPureApplication| {
+        let root = KernelTermImport::default().machine_call(format, application);
+        SharedMachineIntegerTerm::from_shared(format, root).unwrap()
+    };
     let format = MachineIntegerType::Int32;
     let mut by_arity = Vec::new();
     for arity in [4, 16, 64] {
         let _session = crate::kernel::VerificationSession::enter();
-        let word = click_call_word("one_identity", arity, 996_000);
+        let application = click_application("one_identity", arity, 996_000);
         let exports = KernelTermExport::machine_export_count();
         let (call, work) = crate::instrumentation::measure_deterministic_work(|| {
-            SharedMachineIntegerTerm::intern(format, word.clone())
+            observe_call(format, &application)
         });
-        let root = KernelTermImport::default().machine(format, &word);
+        let root = KernelTermImport::default().machine_call(format, &application);
         assert!(matches!(root.node(), KernelTermNode::Call { .. }));
         assert_eq!(call.identity_root(), Some(&root));
         for entry in [
@@ -430,15 +442,15 @@ fn a_click_call_has_one_identity_through_every_entry_at_any_arity() {
         let _session = crate::kernel::VerificationSession::enter();
         let others = (0..unrelated)
             .map(|index| {
-                SharedMachineIntegerTerm::intern(
+                observe_call(
                     format,
-                    click_call_word("unrelated", 4, 997_000 + 4 * index),
+                    &click_application("unrelated", 4, 997_000 + 4 * index),
                 )
             })
             .collect::<Vec<_>>();
-        let word = click_call_word("one_identity", 4, 996_000);
+        let application = click_application("one_identity", 4, 996_000);
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
-            SharedMachineIntegerTerm::intern(format, word)
+            observe_call(format, &application)
         });
         assert_eq!(others.len(), unrelated as usize);
         by_unrelated.push(work);
