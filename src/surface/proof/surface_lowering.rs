@@ -403,6 +403,20 @@ impl<'a> Proof<'a> {
         self.lower_proposition_in_mode(surface, description, PropositionLoweringMode::Direct)
     }
 
+    /// Whether `spelling` lowers here to the focused kernel goal. Routes
+    /// compare goals as kernel terms: two spellings of one term are one goal.
+    pub(in crate::surface::proof) fn goal_lowers_from(
+        &self,
+        spelling: &SyntaxProposition,
+    ) -> Result<bool, ClickError> {
+        let Some(goal) = self.goal() else {
+            return Ok(false);
+        };
+        Ok(self
+            .lower_surface_proposition(spelling, "goal spelling")
+            .is_ok_and(|lowered| &lowered == goal))
+    }
+
     pub(in crate::surface::proof) fn lower_conjunct_label(
         &self,
         surface: &SyntaxProposition,

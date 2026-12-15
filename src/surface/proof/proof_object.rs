@@ -3540,6 +3540,16 @@ impl<'a> Proof<'a> {
 
     /// Structural presentation from indexed names. Planning may use this for
     /// private query shapes; actual goals still pass the exact lowering check.
+    /// The focused goal's spelling, raised on demand from its kernel goal
+    /// (`docs/internals/raise-lower-principle.md`): a recorded fact that
+    /// states it, else its structural raising, checked to lower back to it.
+    /// For emitting a written step only; search decides from [`Self::goal`].
+    pub(in crate::surface::proof) fn goal_spelling(&self) -> Option<SyntaxProposition> {
+        let goal = self.goal()?;
+        self.spelled_goal(goal)
+            .or_else(|| self.structural_goal_spelling(goal))
+    }
+
     pub(in crate::surface::proof) fn structural_proposition_candidate(
         &self,
         goal: &crate::kernel::KernelProposition,

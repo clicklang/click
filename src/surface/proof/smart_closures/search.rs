@@ -7786,7 +7786,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     .filter(|application| !outside.contains(application));
             for application in outside.iter().cloned().chain(in_selected_arms) {
                 if let Some(unfolded) = Self::try_reveal_function_for_goal(&proof, &application)?
-                    && unfolded.surface_goal() != proof.surface_goal()
+                    && unfolded.goal() != proof.goal()
                 {
                     next = Some(unfolded);
                     break;
@@ -7826,7 +7826,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         proof
                             .driver()
                             .apply_step(ProofStep::Rewrite(equation.clone())),
-                    )? && rewritten.surface_goal() != proof.surface_goal()
+                    )? && rewritten.goal() != proof.goal()
                     {
                         next = Some(rewritten);
                         break;
@@ -12624,13 +12624,13 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         )? {
             return Ok(Some(proof));
         }
-        if search_input.surface_goal() != Some(target) {
+        if !search_input.goal_lowers_from(target)? {
             let Some(scope) =
                 attempt::candidate_outcome(search_input.driver().open_have(target.clone()))?
             else {
                 return Ok(None);
             };
-            if scope.body().surface_goal() != Some(target) {
+            if !scope.body().goal_lowers_from(target)? {
                 return Ok(None);
             }
             let Some(closed) = scope
@@ -12725,7 +12725,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         crate::kernel::search::record_discovery("try_direct_selected_fact_transport");
         // A single named footprint whose exit is current can state the
         // equality directly. Older footprints use the ordinary chain below.
-        if search_input.surface_goal() == Some(target)
+        if search_input.goal_lowers_from(target)?
             && let Some(separation) =
                 single_statement_preservation_premise(source, target, premises)
             && let Some(execution) = search_input.execution()
@@ -15102,7 +15102,6 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 return Some(proof);
             }
         }
-        let surface_goal = search_input.surface_goal();
         let tactics = recorded_signed_order_pairs(derivation, premise_pairs)
             .and_then(|ordered| plan_recorded_signed_order_path(goal, &ordered))
             .or_else(|| {
@@ -15124,10 +15123,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     premise_pairs.iter().map(|(_, p)| p.clone()).collect(),
                 )])
             })
-            .or_else(|| {
-                plan_recorded_pointer_alignment(goal, derivation, premise_pairs, surface_goal?)
-            })
-            .or_else(|| plan_recorded_pointer_word(goal, derivation, premise_pairs, surface_goal?))
+            .or_else(|| plan_recorded_pointer_alignment(goal, derivation, premise_pairs))
+            .or_else(|| plan_recorded_pointer_word(goal, derivation, premise_pairs))
             .or_else(|| {
                 let recorded =
                     recorded_load_address_congruence_path_pairs(derivation, premise_pairs)?;

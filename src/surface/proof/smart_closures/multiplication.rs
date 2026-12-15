@@ -13,31 +13,13 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let is_product = |term: &SharedIntegerTerm| {
             matches!(term.node(), IntegerNode::Binary(IntOp::Multiply, ..))
         };
-        let Some((Op::LessEqual | Op::GreaterEqual, [gl, gr], _)) = input
+        let Some((left, right)) = input
             .goal()
-            .and_then(Proposition::written_integer_comparison)
+            .and_then(integer_composition::integer_less_equal_parts)
         else {
             return Ok(None);
         };
-        if !is_product(&gl) && !is_product(&gr) {
-            return Ok(None);
-        }
-        let Some(surface) = input
-            .surface_goal()
-            .and_then(integer_composition::canonical_surface)
-        else {
-            return Ok(None);
-        };
-        let Some((_, ComparisonOperator::LessEqual, _)) = integer_surface_ordered_parts(&surface)
-        else {
-            return Ok(None);
-        };
-        let goal = input.lower_integer_surface_proposition(&surface, "multiplication order")?;
-        let Some((crate::kernel::IntegerComparisonOperator::LessEqual, [left, right], true)) =
-            &goal.written_integer_comparison()
-        else {
-            return Ok(None);
-        };
+        let (left, right) = (&left, &right);
         if !is_product(left) && !is_product(right) {
             return Ok(None);
         }
