@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::test_terms as roots;
 
 #[test]
 fn retained_bitwise_masks_scale_without_exporting_prefixes() {
@@ -36,11 +37,9 @@ fn retained_xor_normalizes_only_its_selected_component_without_exports() {
     for size in [8, 32, 128] {
         let _session = crate::kernel::VerificationSession::enter();
         let format = MachineIntegerType::UInt32;
-        let mut root =
-            KernelTermImport::default().machine(format, &OldMachineTerm::var(Variable(993480)));
+        let mut root = roots::machine_variable(format, Variable(993480));
         for index in 1..size {
-            let next = KernelTermImport::default()
-                .machine(format, &OldMachineTerm::var(Variable(993480 + index)));
+            let next = roots::machine_variable(format, Variable(993480 + index));
             root = KernelTerm::machine_binary_shared(
                 format,
                 MachineBinaryOp::BitwiseXor,
@@ -59,18 +58,13 @@ fn retained_xor_normalizes_only_its_selected_component_without_exports() {
             apply_values(Some(MachineBinaryOp::BitwiseXor), &left, &right, &budget).unwrap()
         });
         assert_eq!(KernelTermExport::machine_export_count(), exports);
-        let native = left.into_native();
-        let ProgramValue::UInt32(native) = native else {
-            panic!("word");
-        };
-        let expected = OldMachineTerm::bitwise_xor_at(
-            format,
-            native.export_written_word().unwrap(),
-            OldMachineTerm::var(Variable(993480)),
-        );
+        let expected = (1..size)
+            .map(|index| roots::machine_variable(format, Variable(993480 + index)))
+            .reduce(|left, right| KernelTerm::checked_word32_xor(format, left, right))
+            .unwrap();
         assert_eq!(
             SpecValue::from(result.value).into_native(),
-            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(expected))
+            roots::uint32_value(expected)
         );
         work.push(measured);
     }
@@ -87,8 +81,8 @@ fn retained_tag_facts_use_constant_work_in_growing_contexts() {
     for size in [16u64, 64, 256] {
         let _session = VerificationSession::enter();
         let f = MachineIntegerType::UInt64;
-        let word = OldMachineTerm::var(Variable(995610));
-        let tag = OldMachineTerm::var(Variable(995611));
+        let word = roots::uint64_var(Variable(995610));
+        let tag = roots::int32_variable(995611);
         let mut context = PureFactContext::new();
         for n in 0..size {
             for variable in [Variable(995612 + n), Variable(995610)] {
@@ -103,15 +97,18 @@ fn retained_tag_facts_use_constant_work_in_growing_contexts() {
         }
         context = context
             .assume_condition_field(
-                StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), tag.clone()),
+                roots::root_condition::signed_less_equal(roots::int32_literal(0), tag.clone()),
                 true,
             )
             .assume_condition_field(
-                StoredConditionTerm::signed_less_equal(tag.clone(), OldMachineTerm::constant(1)),
+                roots::root_condition::signed_less_equal(tag.clone(), roots::int32_literal(1)),
                 true,
             );
-        let inner = OldMachineTerm::uint64_bitwise_or(word, OldMachineTerm::uint64_from_int32(tag));
-        let inner = KernelTerm::retained_machine_operand(f, MachineOperandView::Old(&inner));
+        let inner = roots::uint64_binary(
+            MachineBinaryOp::BitwiseOr,
+            word,
+            roots::legacy_cast(crate::kernel::MachineCastSpelling::UInt64FromInt32, tag),
+        );
         let left = input(f, &inner, true);
         let right = input(f, &crate::kernel::test_terms::uint64_literal(!3), true);
         let result = bitwise::apply(MachineBinaryOp::BitwiseAnd, &left, &right)
@@ -134,16 +131,8 @@ fn retained_bitwise_operations_do_not_export_growing_arithmetic_operands() {
         let mut samples = Vec::new();
         for size in [16, 64, 256] {
             let _session = VerificationSession::enter();
-            let mut root = KernelTerm::retained_machine_operand(
-                f,
-                MachineOperandView::Old(&OldMachineTerm::var(Variable(995615))),
-            );
-            let one = KernelTerm::retained_machine_operand(
-                f,
-                MachineOperandView::Old(
-                    &crate::kernel::machine_integer::range::constant_word(f, &1.into()).unwrap(),
-                ),
-            );
+            let mut root = roots::machine_variable(f, Variable(995615));
+            let one = roots::machine_literal(f, 1);
             let right = input(
                 f,
                 &crate::kernel::test_terms::int32_var(Variable(995616)),

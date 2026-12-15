@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::test_terms as roots;
 
 fn hash_of(value: &impl std::hash::Hash) -> u64 {
     use std::hash::Hasher;
@@ -13,12 +14,9 @@ fn hash_of(value: &impl std::hash::Hash) -> u64 {
 #[test]
 fn a_32_bit_size_hashes_and_prints_as_its_bytes() {
     let _session = crate::kernel::VerificationSession::enter();
-    let bytes = OldMachineTerm::var(Variable(7));
+    let bytes = roots::stored(roots::int32_variable(7));
     let narrow = AllocationSize::int32(bytes.clone());
-    let wide = AllocationSize::uint64(crate::kernel::StoredMachineTerm::from_written_word(
-        crate::kernel::MachineIntegerType::UInt64,
-        bytes.clone(),
-    ));
+    let wide = AllocationSize::uint64(roots::stored(roots::uint64_var(Variable(7))));
     assert_eq!(hash_of(&narrow), hash_of(&bytes));
     assert_eq!(format!("{narrow:?}"), format!("{bytes:?}"));
     assert_ne!(narrow, wide);
@@ -117,61 +115,60 @@ fn allocation_element_ranges_keep_the_written_count_cold() {
 #[test]
 fn a_64_bit_size_counts_its_elements_at_uint64() {
     let _session = crate::kernel::VerificationSession::enter();
-    let n = OldMachineTerm::var(Variable(7));
-    let wide = |bytes| {
-        AllocationSize::uint64(crate::kernel::StoredMachineTerm::from_written_word(
-            crate::kernel::MachineIntegerType::UInt64,
-            bytes,
-        ))
-    };
-    let product = wide(OldMachineTerm::uint64_multiply(
+    let n = roots::uint64_var(Variable(7));
+    let wide = |bytes| AllocationSize::uint64(roots::stored(bytes));
+    let bytes = roots::uint64_binary(
+        MachineBinaryOp::Multiply,
         n.clone(),
-        OldMachineTerm::uint64_constant(4),
-    ));
-    assert_eq!(written_count_of(&product, 4), Some(n.clone()));
-    assert_eq!(written_count_of(&product, 8), None);
-    assert_eq!(written_count_of(&product, 1), Some(product.bytes().clone()));
-    let constant = wide(OldMachineTerm::uint64_constant(1 << 35));
+        roots::uint64_literal(4),
+    );
+    let product = wide(bytes.clone());
+    assert_eq!(product.stored_element_count(4), Some(roots::stored(n)));
+    assert_eq!(product.stored_element_count(8), None);
     assert_eq!(
-        written_count_of(&constant, 8),
-        Some(OldMachineTerm::uint64_constant(1 << 32))
+        product.stored_element_count(1),
+        Some(roots::stored(bytes.clone()))
+    );
+    let constant = wide(roots::uint64_literal(1 << 35));
+    assert_eq!(
+        constant.stored_element_count(8),
+        Some(roots::stored(roots::uint64_literal(1 << 32)))
     );
     assert_eq!(
-        written_count_of(&wide(OldMachineTerm::uint64_constant((1 << 35) + 2)), 4),
+        wide(roots::uint64_literal((1 << 35) + 2)).stored_element_count(4),
         None
     );
-    let narrow = AllocationSize::int32(OldMachineTerm::multiply(
-        n.clone(),
-        OldMachineTerm::constant(4),
-    ));
-    assert_eq!(written_count_of(&narrow, 4), Some(n.clone()));
-    assert_eq!(
-        written_count_of(&AllocationSize::int32(product.bytes().clone()), 4),
-        None
-    );
+    let n = roots::int32_variable(7);
+    let narrow =
+        roots::int32_allocation_size(roots::folded_multiply(n.clone(), roots::int32_literal(4)));
+    assert_eq!(narrow.stored_element_count(4), Some(roots::stored(n)));
+    let mismatch = AllocationSize::int32(roots::stored_at(MachineIntegerType::Int32, bytes));
+    assert_eq!(mismatch.stored_element_count(4), None);
 }
 
 #[test]
 fn allocation_size_rewrite_keeps_the_mappers_payload_over_either_word_argument_form() {
     let _session = crate::kernel::VerificationSession::enter();
-    let argument = OldMachineTerm::var(Variable(10993631));
-    let inner = |argument| OldMachineTerm::ClickFunctionApplication {
-        name: "size_payload".into(),
-        arguments: vec![argument],
-        declared: crate::kernel::DeclaredResultType::int32(),
+    let argument = roots::uint32_var(Variable(10993631));
+    // Import each written payload separately. Interning the call root first
+    // would select one spelling for both equal arguments.
+    let inner = |argument| {
+        SharedMachineIntegerTerm::intern(
+            MachineIntegerType::UInt32,
+            OldMachineTerm::ClickFunctionApplication {
+                name: "size_payload".into(),
+                arguments: vec![argument],
+                declared: crate::kernel::DeclaredResultType::int32(),
+            },
+        )
     };
-    let before = SharedMachineIntegerTerm::intern(
+    let before = inner(PureFunctionArgument::Value(roots::uint32_value(
+        argument.clone(),
+    )));
+    let after = inner(PureFunctionArgument::SharedMachine(roots::shared_machine(
         MachineIntegerType::UInt32,
-        inner(PureFunctionArgument::Value(ProgramValue::UInt32(
-            crate::kernel::RetainedUInt32::from_written_word(argument.clone()),
-        ))),
-    );
-    let after = SharedMachineIntegerTerm::intern(
-        MachineIntegerType::UInt32,
-        inner(PureFunctionArgument::SharedMachine(
-            SharedMachineIntegerTerm::intern(MachineIntegerType::UInt32, argument),
-        )),
-    );
+        argument,
+    )));
     assert_eq!(
         before, after,
         "the observations have the same numeric identity"
@@ -183,30 +180,20 @@ fn allocation_size_rewrite_keeps_the_mappers_payload_over_either_word_argument_f
         format!("{:?}", after.structural_value()),
         "producer payloads differ"
     );
-    let outer = |argument| OldMachineTerm::ClickFunctionApplication {
-        name: "size_wrapper".into(),
-        arguments: vec![PureFunctionArgument::SharedMachine(argument)],
-        declared: crate::kernel::DeclaredResultType::int32(),
+    let outer = |argument| {
+        roots::click_call(
+            "size_wrapper",
+            vec![PureFunctionArgument::SharedMachine(argument)],
+            crate::kernel::DeclaredResultType::int32(),
+        )
     };
     let original = outer(before);
-    let replacement = outer(after.clone());
-    assert_eq!(
-        original, replacement,
-        "native equality observes the argument ID"
-    );
-    let mapped = AllocationSize::int32(original).map_stored_bytes(|word| {
-        crate::kernel::StoredMachineTerm::from_written_word(word.format(), replacement)
-    });
-    // Both argument forms import to one root, so the rewrite keeps the
-    // replacement's value; its written payload is not retained.
-    let OldMachineTerm::ClickFunctionApplication { name, .. } = mapped.bytes() else {
-        panic!("call");
+    let replacement = outer(after);
+    assert_eq!(original, replacement);
+    let mapped = roots::int32_allocation_size(original)
+        .map_stored_bytes(|_| roots::stored(replacement.clone()));
+    let MachineOperandView::Shared(root) = mapped.byte_operand() else {
+        panic!("call")
     };
-    assert_eq!(name, "size_wrapper");
-}
-
-/// TODO(M5-delete): C — the expected counts are written words.
-fn written_count_of(size: &AllocationSize, element_width: u32) -> Option<OldMachineTerm> {
-    size.stored_element_count(element_width)
-        .map(|count| count.old_form().clone())
+    assert_eq!(root, &replacement);
 }

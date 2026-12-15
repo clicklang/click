@@ -95,20 +95,17 @@ fn a_narrow_operator_has_its_own_width() {
         (Ty::UInt16, W::Bits16),
     ] {
         let sum = binary(format, Op::Add, var(format, 1), constant(format, 1));
-        let stored_sum = crate::kernel::StoredMachineTerm::from_root(sum).unwrap();
-        // TODO(M5-delete): needs root API `term_width` over a root.
         assert_eq!(
-            crate::kernel::term_width(stored_sum.old_form()),
+            crate::kernel::term_width(crate::kernel::MachineOperandView::Shared(&sum)),
             Ok(Some(width)),
             "{format:?}"
         );
         // Division reads a sign and stays promoted.
         let quotient =
             crate::kernel::test_terms::binary(format, Op::Divide, var(format, 1), var(format, 2));
-        let stored_quotient = crate::kernel::StoredMachineTerm::from_root(quotient).unwrap();
-        // TODO(M5-delete): needs root API `term_width` over a root.
         assert!(
-            crate::kernel::term_width(stored_quotient.old_form()).is_err(),
+            crate::kernel::term_width(crate::kernel::MachineOperandView::Shared(&quotient))
+                .is_err(),
             "{format:?}"
         );
     }

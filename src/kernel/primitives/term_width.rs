@@ -1,16 +1,12 @@
 //! The carrier width of a machine-integer term.
 //!
-//! Legacy machine terms imply their width, while shared roots also carry
-//! a format. Check the written operands of both representations by operator
-//! family (`Add` is 32-bit, `Binary` carries its 64-bit format), by a
-//! constant's shape, by a load's kind, and by a cast's or conversion's
-//! destination. Narrow values (8 and 16 bits, and `_Bool`) ride in the
-//! 32-bit carrier, and floats ride in the carrier of their bit width.
+//! Recursive checks read the written formats of typed operands. A surrounding
+//! observation can change a root's type without changing its literal, load
+//! kind or operator. Native narrow values keep their own width, while promoted
+//! operations use the carrier selected by the promotion.
 //!
-//! This module infers that implied width and reports where a term disagrees
-//! with itself, with its `ProgramValue` tag, or with the comparison it sits in. It
-//! changes no representation: the rulings in `design/typed-indices.md`
-//! explain why the width stays implied and is checked here instead.
+//! `root_width` remains a shallow query for written inputs. It never checks
+//! the children or collects variable widths.
 
 use super::*;
 use crate::kernel::{CompareRelation, MachineBinaryOp, MachineOperandView, OverflowOperation};
@@ -182,14 +178,6 @@ pub(crate) fn variable_conflict(first: CarrierWidth, found: CarrierWidth) -> Wid
     }
 }
 
-fn expect(
-    site: &'static str,
-    expected: CarrierWidth,
-    term: &OldMachineTerm,
-) -> Result<(), WidthMismatch> {
-    expect_operand(site, expected, MachineOperandView::Old(term))
-}
-
 fn expect_operand(
     site: &'static str,
     expected: CarrierWidth,
@@ -198,7 +186,7 @@ fn expect_operand(
     if let Some(variable) = operand.variable() {
         return note_variable(*variable, expected);
     }
-    match operand_width(operand)? {
+    match term_width(operand)? {
         Some(found) if found != expected => Err(WidthMismatch {
             site,
             expected,
@@ -237,7 +225,7 @@ fn choice_width(
     [yes, no]: [MachineOperandView<'_>; 2],
 ) -> WidthResult {
     condition_width_mismatch(condition).map_or(Ok(()), Err)?;
-    let width = unify("If arms", operand_width(yes)?, operand_width(no)?)?;
+    let width = unify("If arms", term_width(yes)?, term_width(no)?)?;
     if let Some(width) = width {
         for arm in [yes, no] {
             if let Some(variable) = arm.variable() {
@@ -249,20 +237,11 @@ fn choice_width(
 }
 
 fn fold_width([start, end, initial, body]: [MachineOperandView<'_>; 4]) -> WidthResult {
-    unify(
-        "RangeFold bounds",
-        operand_width(start)?,
-        operand_width(end)?,
-    )?;
-    unify(
-        "RangeFold value",
-        operand_width(initial)?,
-        operand_width(body)?,
-    )
+    unify("RangeFold bounds", term_width(start)?, term_width(end)?)?;
+    unify("RangeFold value", term_width(initial)?, term_width(body)?)
 }
 
-/// The width of a format-carrying operator ([`OldMachineTerm::RetainedBinary`],
-/// [`OldMachineTerm::RetainedUnary`]) other than a 32-bit one: the 64-bit formats,
+/// The non-32-bit operator formats are the 64-bit formats
 /// and the 8- and 16-bit formats' native sign-free operators
 /// (`+ - * & | ^ <<` and `~`, [`is_native_narrow_operator`]). A node at any
 /// other format, or a narrow node of another operator, is malformed, and is
@@ -323,10 +302,8 @@ fn unify(
     }
 }
 
-/// The carrier width a term implies, `None` where nothing in the term fixes
-/// it (a bare variable, a pointer address, a function application), or the
-/// first place its widths disagree.
-pub(crate) fn term_width(term: &OldMachineTerm) -> WidthResult {
+/// Compatibility inputs still occur under written and imported scalar roots.
+fn written_width(term: &OldMachineTerm) -> WidthResult {
     use OldMachineTerm as T;
     note_width_read();
     use CarrierWidth::Bits64;
@@ -364,7 +341,7 @@ pub(crate) fn term_width(term: &OldMachineTerm) -> WidthResult {
         ),
         T::PureFunctionApplication { arguments, .. } => {
             for argument in arguments {
-                term_width(argument)?;
+                written_width(argument)?;
             }
             Ok(None)
         }
@@ -456,7 +433,7 @@ pub(crate) fn value_width_mismatch(value: &ProgramValue) -> Option<WidthMismatch
         .err();
     }
     // A successful retained check is sufficient for ordinary validation.
-    // The written walk still owns diagnostics and variable-width collection.
+    // For diagnostics and variable collection, check the selected operands below.
     if !COLLECTED.with(|collected| collected.borrow().is_some())
         && let Some((_, MachineOperandView::Shared(root))) =
             value.numeric_value().written_integer_operand()
@@ -464,8 +441,8 @@ pub(crate) fn value_width_mismatch(value: &ProgramValue) -> Option<WidthMismatch
     {
         return None;
     }
-    let term = crate::kernel::spec::program_value_bitvector_term(value)?;
-    expect(value_site(value), expected, &term).err()
+    let operand = crate::kernel::spec::program_value_bitvector_input(value.numeric_value())?;
+    expect_operand(value_site(value), expected, operand).err()
 }
 
 /// Check retained arithmetic without naming any read. The outer option
@@ -720,9 +697,12 @@ fn float_operation_width(format: KernelFloatType, operands: &[KernelTerm]) -> Wi
     Ok(Some(width))
 }
 
-fn operand_width(operand: MachineOperandView<'_>) -> WidthResult {
+/// The carrier width a term implies, `None` where nothing in the term fixes
+/// it (a bare variable, a pointer address, a function application), or the
+/// first place its widths disagree.
+pub(crate) fn term_width(operand: MachineOperandView<'_>) -> WidthResult {
     let root = match operand {
-        MachineOperandView::Old(term) => return term_width(term),
+        MachineOperandView::Old(term) => return written_width(term),
         MachineOperandView::Shared(root) => root,
     };
     match root.node() {
@@ -766,7 +746,7 @@ fn operand_width(operand: MachineOperandView<'_>) -> WidthResult {
         }
         KernelTermNode::MachineWordCall { arguments, .. } => {
             for argument in arguments {
-                operand_width(MachineOperandView::Shared(argument))?;
+                term_width(MachineOperandView::Shared(argument))?;
             }
             Ok(None)
         }
@@ -791,7 +771,7 @@ fn operand_width(operand: MachineOperandView<'_>) -> WidthResult {
         // application. Check its input internally without assigning its
         // carrier to the result.
         KernelTermNode::FloatConvert { operand, .. } => {
-            operand_width(MachineOperandView::Shared(operand))?;
+            term_width(MachineOperandView::Shared(operand))?;
             Ok(None)
         }
         KernelTermNode::FloatCall(_) => Ok(None),
@@ -800,11 +780,43 @@ fn operand_width(operand: MachineOperandView<'_>) -> WidthResult {
         | KernelTermNode::NativeDescriptor(_)
             if let Some(source) = FloatOperandView::argument_root(root) =>
         {
-            operand_width(MachineOperandView::Shared(source))
+            term_width(MachineOperandView::Shared(source))
         }
-        KernelTermNode::ImportedScalar(input) => term_width(input.value()),
+        node if let Some(slot) = node.written_word_slot() => slot_width(slot),
+        node if let Some((_, slots)) = node.written_word_slots() => call_width(slots),
         // TODO(M5-delete): opaque machine inputs still supply written operands.
-        _ => term_width(&operand.written_predicate_operand()),
+        _ => written_width(&operand.written_predicate_operand()),
+    }
+}
+
+fn call_width(slots: &[crate::kernel::WrittenWordSlot]) -> WidthResult {
+    for slot in slots {
+        slot_width(slot)?;
+    }
+    Ok(None)
+}
+
+fn slot_width(slot: &crate::kernel::WrittenWordSlot) -> WidthResult {
+    use crate::kernel::WrittenWordSlot as Slot;
+    use crate::kernel::execution_value::WrittenOperandLeaf as Leaf;
+    match slot {
+        Slot::Produced(value) => term_width(value.operand_view()),
+        Slot::Call(call) => call_width(call.parts().1),
+        Slot::MixedCall(_) | Slot::Address(..) | Slot::Leaf(Leaf::Variable(_), _) => Ok(None),
+        Slot::Leaf(Leaf::Shared(_), _) => Ok(Some(CarrierWidth::Bits64)),
+        Slot::Leaf(Leaf::Literal(leaf), _) => {
+            Ok(Some(CarrierWidth::of_machine_type(leaf.literal_bits().0)))
+        }
+        Slot::Read(read, _) => Ok(Some(CarrierWidth::of_load(read.borrowed_identity().1))),
+        Slot::IntegerConversion(_, destination, _) => {
+            Ok(Some(CarrierWidth::of_machine_type(*destination)))
+        }
+        Slot::BoolCast(destination, guard, _) => {
+            stored_condition_width_mismatch(guard).map_or(Ok(()), Err)?;
+            Ok(Some(CarrierWidth::of_machine_type(*destination)))
+        }
+        Slot::Float(root) => term_width(MachineOperandView::Shared(root)),
+        Slot::Compound(_) => written_width(slot.written()),
     }
 }
 
@@ -829,7 +841,7 @@ fn operator_width(operand: MachineOperandView<'_>) -> WidthResult {
         // C promotes a shift count separately. A narrow count is a 32-bit word.
         if matches!(op, MachineBinaryOp::ShiftLeft | MachineBinaryOp::ShiftRight) {
             if width == Bits64 {
-                operand_width(right)?;
+                term_width(right)?;
             } else {
                 expect_operand("narrow shift count", Bits32, right)?;
             }
@@ -884,8 +896,8 @@ fn comparison_width_mismatch(
         && operands.iter().any(|word| word.read_kind().is_some())
     {
         let [left, right] = operands;
-        return operand_width(left)
-            .and_then(|left| unify("load equation", left, operand_width(right)?))
+        return term_width(left)
+            .and_then(|left| unify("load equation", left, term_width(right)?))
             .err();
     }
     predicate_operand_width_mismatch(format, false, operands)
@@ -916,7 +928,7 @@ fn predicate_operand_width_mismatch(
     // format's.
     if shift {
         let [left, right] = operands;
-        return operand_width(right)
+        return term_width(right)
             .err()
             .or_else(|| expect_operand(shift_site, width, left).err());
     }

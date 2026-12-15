@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::test_terms as roots;
 #[test]
 fn growing_conditional_joins_and_observations_keep_shared_prefixes() {
     for size in [16, 64, 256] {
@@ -229,7 +230,7 @@ fn symbolic_comparisons_ignore_ambient_guard_facts() {
                     crate::kernel::RetainedUInt64::literal(n),
                 ))
             };
-            let guard_value = OldMachineTerm::var(Variable(999750));
+            let guard_value = roots::uint64_var(Variable(999750));
             let guard = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 if relation == CompareRelation::Equal {
                     MachineIntegerType::Int64
@@ -238,16 +239,16 @@ fn symbolic_comparisons_ignore_ambient_guard_facts() {
                 },
                 relation,
                 [
-                    crate::kernel::MachineOperandView::Old(&guard_value),
-                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(8)),
+                    crate::kernel::MachineOperandView::Shared(&guard_value),
+                    crate::kernel::MachineOperandView::Shared(&roots::uint64_literal(8)),
                 ],
             );
             let proposition = SpecProposition::Comparison {
                 left: SpecExpression::If {
                     condition: Box::new(SpecProposition::Comparison {
-                        left: SpecExpression::value(ProgramValue::UInt64(
-                            crate::kernel::RetainedUInt64::from_test_word(guard_value),
-                        )),
+                        left: SpecExpression::value(ProgramValue::UInt64(roots::retained_uint64(
+                            guard_value,
+                        ))),
                         operator,
                         right: value(8),
                     }),
@@ -371,11 +372,11 @@ fn reflexive_conditionals_ignore_unrelated_facts_and_value_aliases() {
         let mut expected = None;
         for size in [0, 16, 64, 256] {
             let _session = VerificationSession::enter();
-            let variable = OldMachineTerm::var(Variable(999900));
+            let variable = roots::uint64_var(Variable(999900));
             let value = || {
-                SpecExpression::value(ProgramValue::UInt64(
-                    crate::kernel::RetainedUInt64::from_test_word(variable.clone()),
-                ))
+                SpecExpression::value(ProgramValue::UInt64(roots::retained_uint64(
+                    variable.clone(),
+                )))
             };
             let three = || SpecExpression::value(ProgramValue::uint64_literal(3));
             let proposition = SpecProposition::Comparison {
@@ -408,10 +409,10 @@ fn reflexive_conditionals_ignore_unrelated_facts_and_value_aliases() {
                             MachineIntegerType::Int64,
                             CompareRelation::Equal,
                             [
-                                crate::kernel::MachineOperandView::Old(&variable),
-                                crate::kernel::MachineOperandView::Old(
-                                    &OldMachineTerm::uint64_constant(3),
-                                ),
+                                crate::kernel::MachineOperandView::Shared(&variable),
+                                crate::kernel::MachineOperandView::Shared(&roots::uint64_literal(
+                                    3,
+                                )),
                             ],
                         ),
                         true,
@@ -502,12 +503,12 @@ fn bitwise_arm_comparison(
     operator: MachineBinaryOp,
     index: u64,
 ) -> SpecProposition {
-    let value =
-        |term| SpecExpression::value(format.value_from_term(term).expect("written test value"));
-    let word = |n: u64| {
-        value(crate::kernel::machine_integer::range::constant_word(format, &n.into()).unwrap())
-    };
-    let left = Box::new(value(OldMachineTerm::var(Variable(1_010_000 + index))));
+    let value = |term| SpecExpression::value(roots::machine_value(format, term));
+    let word = |n: u64| value(roots::machine_literal(format, n.into()));
+    let left = Box::new(value(roots::machine_variable(
+        format,
+        Variable(1_010_000 + index),
+    )));
     let right = Box::new(word(7));
     let arm = match operator {
         MachineBinaryOp::BitwiseAnd => SpecExpression::BitwiseAnd(left, right),
@@ -577,15 +578,11 @@ fn bitwise_arm_comparisons_ignore_ambient_flag_and_operand_facts() {
                                     },
                                     CompareRelation::Equal,
                                     [
-                                        crate::kernel::MachineOperandView::Old(
-                                            &OldMachineTerm::var(Variable(1_010_000)),
+                                        crate::kernel::MachineOperandView::Shared(
+                                            &roots::machine_variable(format, Variable(1_010_000)),
                                         ),
-                                        crate::kernel::MachineOperandView::Old(
-                                            &crate::kernel::machine_integer::range::constant_word(
-                                                format,
-                                                &0.into(),
-                                            )
-                                            .unwrap(),
+                                        crate::kernel::MachineOperandView::Shared(
+                                            &roots::machine_literal(format, 0),
                                         ),
                                     ],
                                 ),
@@ -685,11 +682,10 @@ fn bitwise_guard_comparison(
         unreachable!()
     };
     let bitwise = (**then_branch).clone();
-    let variable = SpecExpression::value(
-        format
-            .value_from_term(OldMachineTerm::var(Variable(1_040_000 + index)))
-            .expect("written test value"),
-    );
+    let variable = SpecExpression::value(roots::machine_value(
+        format,
+        roots::machine_variable(format, Variable(1_040_000 + index)),
+    ));
     **condition = SpecProposition::Comparison {
         left: bitwise,
         operator: ComparisonOperator::LessThan,
@@ -729,14 +725,15 @@ fn bitwise_guard_comparisons_ignore_ambient_truth_and_operand_aliases() {
                 )
                 .unwrap();
                 let Some((_, _, [left, _], true)) =
-                    original[0].proposition.written_machine_comparison()
+                    original[0].proposition.machine_comparison_operands()
                 else {
                     panic!("native comparison");
                 };
-                let OldMachineTerm::If { condition, .. } = left else {
-                    panic!("retained conditional");
-                };
-                let guard = condition.clone();
+                let guard = left
+                    .conditional_view()
+                    .expect("retained conditional")
+                    .0
+                    .stored_field();
                 let mut facts = PureFactContext::new();
                 for index in 0..size {
                     facts = facts.assume_condition_field(
@@ -760,15 +757,11 @@ fn bitwise_guard_comparisons_ignore_ambient_truth_and_operand_aliases() {
                                     },
                                     CompareRelation::Equal,
                                     [
-                                        crate::kernel::MachineOperandView::Old(
-                                            &OldMachineTerm::var(Variable(1_010_000)),
+                                        crate::kernel::MachineOperandView::Shared(
+                                            &roots::machine_variable(format, Variable(1_010_000)),
                                         ),
-                                        crate::kernel::MachineOperandView::Old(
-                                            &crate::kernel::machine_integer::range::constant_word(
-                                                format,
-                                                &0.into(),
-                                            )
-                                            .unwrap(),
+                                        crate::kernel::MachineOperandView::Shared(
+                                            &roots::machine_literal(format, 0),
                                         ),
                                     ],
                                 ),
@@ -790,7 +783,7 @@ fn bitwise_guard_comparisons_ignore_ambient_truth_and_operand_aliases() {
                         assert_eq!(paths.len(), 1);
                         let actual = &paths[0].proposition;
                         assert!(
-                            matches!(&actual, condition_source_0 @ Proposition::ConditionIs(_,true) if matches!(condition_source_0.written_machine_comparison(), Some((_, _, [left, _], _)) if (matches!(left,OldMachineTerm::If { condition, .. } if condition.producer_view().comparison().is_some()))))
+                            matches!(&actual, condition_source_0 @ Proposition::ConditionIs(_,true) if matches!(condition_source_0.machine_comparison_operands(), Some((_, _, [left, _], _)) if left.conditional_view().is_some_and(|(guard,_)|guard.comparison().is_some())))
                         );
                         assert_eq!(actual, expected.get_or_insert_with(|| actual.clone()));
                         assert_eq!(KernelTermExport::machine_export_count(), exports);
@@ -845,7 +838,7 @@ fn bitwise_guard_comparison_work_scales_with_written_source() {
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         for paths in &lowered {
             assert!(matches!(
-                &paths[0].proposition, condition_source_0 @ Proposition::ConditionIs(_, true) if condition_source_0.written_machine_comparison().is_some()));
+                &paths[0].proposition, condition_source_0 @ Proposition::ConditionIs(_, true) if condition_source_0.machine_comparison_operands().is_some()));
         }
         assert!(work < size * 512, "{size} guards: {work}");
         samples.push((size, work));
