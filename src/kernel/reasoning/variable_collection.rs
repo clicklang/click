@@ -99,7 +99,7 @@ fn visit_machine_operand_carrier_leaves_selected(
         visit(CarrierLeaf::Operand(operand));
         return;
     }
-    if operand.literal().is_some() {
+    if operand.direct_literal().is_some() {
         return;
     }
     if is_typed_carrier_leaf(root) || is_conversion_leaf(root) {
@@ -3032,6 +3032,15 @@ pub(crate) fn collect_bitvector_integer_variables<'a>(
     }
 }
 
+pub(in crate::kernel) fn pointer_mentions_integer_variable(
+    pointer: &Address,
+    variable: Variable,
+) -> bool {
+    let mut variables = BTreeSet::new();
+    collect_pointer_integer_variables(pointer, &mut variables, &mut SeenTerms::default());
+    variables.contains(&variable)
+}
+
 fn collect_pointer_integer_variables(
     pointer: &Address,
     variables: &mut BTreeSet<Variable>,
@@ -5325,7 +5334,7 @@ fn collect_machine_operand_scope_summary(
     if let Some((_, pointer, _)) = operand.read() {
         return collect_pointer_scope_summary(pointer, summaries);
     }
-    if operand.literal().is_some() {
+    if operand.direct_literal().is_some() {
         return IntegerScopeSummary::default();
     }
     if let Some(summary) = scoped_leaf_summary(operand, summaries) {

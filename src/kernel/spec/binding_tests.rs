@@ -140,8 +140,8 @@ fn native_fold_binders_shadow_shared_let_bindings() {
     };
     let checked = fold.bounded_int32_result().unwrap();
     assert_eq!(
-        MachineOperandView::Shared(&checked).literal(),
-        Some(OldMachineTerm::constant(2))
+        MachineOperandView::Shared(&checked).written_literal_bits(),
+        Some((MachineIntegerType::Int32, 2))
     );
 }
 
