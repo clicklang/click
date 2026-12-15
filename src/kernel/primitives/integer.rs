@@ -183,6 +183,40 @@ pub(crate) enum ApplicationArgumentView<'a> {
     Descriptor(&'a PureFunctionArgument),
 }
 
+/// The selected argument sequence, before assembling any native outputs.
+#[derive(Clone, Copy)]
+enum ApplicationInputs<'a> {
+    Slots(&'a [ApplicationSlot]),
+    Descriptors(&'a [PureFunctionArgument]),
+}
+
+impl<'a> ApplicationInputs<'a> {
+    fn len(self) -> usize {
+        match self {
+            Self::Slots(slots) => slots.len(),
+            Self::Descriptors(arguments) => arguments.len(),
+        }
+    }
+
+    fn get(self, index: usize) -> Option<ApplicationArgumentView<'a>> {
+        Some(match self {
+            Self::Descriptors(arguments) => {
+                ApplicationArgumentView::Descriptor(arguments.get(index)?)
+            }
+            Self::Slots(slots) => match slots.get(index)? {
+                ApplicationSlot::Scalar { producer, .. } => {
+                    ApplicationArgumentView::Scalar(producer)
+                }
+                ApplicationSlot::Input(argument) => ApplicationArgumentView::Descriptor(argument),
+            },
+        })
+    }
+
+    fn iter(self) -> impl ExactSizeIterator<Item = ApplicationArgumentView<'a>> {
+        (0..self.len()).map(move |index| self.get(index).expect("index within call arity"))
+    }
+}
+
 #[derive(Debug)]
 pub(in crate::kernel) enum ApplicationSlot {
     Scalar {
@@ -852,24 +886,24 @@ impl SharedPureApplication {
     pub(crate) fn name(&self) -> &str {
         &self.0.name
     }
-    pub(crate) fn arity(&self) -> usize {
+    fn inputs(&self) -> ApplicationInputs<'_> {
         match &self.0.arguments {
-            ApplicationArguments::Slots { slots, .. } => slots.len(),
-            ApplicationArguments::Descriptors(arguments) => arguments.len(),
+            ApplicationArguments::Slots { slots, .. } => ApplicationInputs::Slots(slots),
+            ApplicationArguments::Descriptors(arguments) => {
+                ApplicationInputs::Descriptors(arguments)
+            }
         }
     }
+    pub(crate) fn arity(&self) -> usize {
+        self.inputs().len()
+    }
     pub(crate) fn argument_slot(&self, index: usize) -> Option<ApplicationArgumentView<'_>> {
-        Some(match &self.0.arguments {
-            ApplicationArguments::Descriptors(arguments) => {
-                ApplicationArgumentView::Descriptor(arguments.get(index)?)
-            }
-            ApplicationArguments::Slots { slots, .. } => match slots.get(index)? {
-                ApplicationSlot::Scalar { producer, .. } => {
-                    ApplicationArgumentView::Scalar(producer)
-                }
-                ApplicationSlot::Input(argument) => ApplicationArgumentView::Descriptor(argument),
-            },
-        })
+        self.inputs().get(index)
+    }
+    pub(crate) fn argument_views(
+        &self,
+    ) -> impl ExactSizeIterator<Item = ApplicationArgumentView<'_>> {
+        self.inputs().iter()
     }
     pub(in crate::kernel) fn written_scalar_argument(
         &self,
@@ -934,7 +968,7 @@ impl SharedPureApplication {
     }
 
     #[cfg(test)]
-    pub(in crate::kernel) fn has_written_scalar_argument_output(&self, index: usize) -> bool {
+    pub(crate) fn has_written_scalar_argument_output(&self, index: usize) -> bool {
         let ApplicationArguments::Slots { slots, .. } = &self.0.arguments else {
             return false;
         };

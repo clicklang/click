@@ -39,8 +39,24 @@ impl MemoryStateLabels {
             .clone()
     }
 
-    fn legend_bits(&mut self, value: &OldMachineTerm) -> String {
-        self.legend_word(MachineOperandView::Old(value))
+    fn legend_variable(&mut self, variable: Variable) -> String {
+        if let Some((point, address)) = crate::kernel::registered_load_point_for_variable(&variable)
+        {
+            let state = self
+                .read_label(&point)
+                .map_or_else(|| "state<untracked>".to_owned(), |n| format!("state#{n}"));
+            return format!(
+                "read({state}, address {})",
+                self.pointer_value_name(&address)
+            );
+        }
+        if let Some(name) = self.source_name_for(variable) {
+            return name.to_owned();
+        }
+        format!(
+            "<{}; source binding unavailable>",
+            self.legend_symbol(variable)
+        )
     }
 
     fn legend_word(&mut self, word: MachineOperandView<'_>) -> String {
@@ -57,24 +73,7 @@ impl MemoryStateLabels {
                 {
                     return name.to_owned();
                 }
-                if let Some((point, address)) =
-                    crate::kernel::registered_load_point_for_variable(&variable)
-                {
-                    let state = self
-                        .read_label(&point)
-                        .map_or_else(|| "state<untracked>".to_owned(), |n| format!("state#{n}"));
-                    return format!(
-                        "read({state}, address {})",
-                        self.pointer_value_name(&address)
-                    );
-                }
-                if let Some(name) = self.source_name_for(variable) {
-                    return name.to_owned();
-                }
-                return format!(
-                    "<{}; source binding unavailable>",
-                    self.legend_symbol(variable)
-                );
+                return self.legend_variable(variable);
             }
             _ => {}
         }
@@ -115,10 +114,7 @@ impl MemoryStateLabels {
         match offset.view() {
             OffsetView::Constant(bytes) => format!("{bytes} bytes"),
             OffsetView::Variable(variable) => {
-                format!(
-                    "({}) bytes",
-                    self.legend_bits(&OldMachineTerm::var(variable))
-                )
+                format!("({}) bytes", self.legend_variable(variable))
             }
             OffsetView::Add(left, right) => format!(
                 "({} + {})",
@@ -180,7 +176,7 @@ impl MemoryStateLabels {
             };
             renderer.push(application.name());
             renderer.push("(");
-            renderer.pure_arguments(application.arguments());
+            renderer.pure_arguments(application.argument_views());
             renderer.push(")");
             if renderer.truncated {
                 renderer.output.push('…');
@@ -502,7 +498,7 @@ impl MemoryStateLabels {
             MemoryDerivation::HeapAllocated { block, bytes, .. } => {
                 let address = self
                     .pointer_value_name(&Address::new(block.clone(), AddressOffset::constant(0)));
-                let bytes = self.legend_bits(bytes);
+                let bytes = self.legend_word(MachineOperandView::Old(bytes));
                 format!("allocate {bytes} bytes at {address}")
             }
             MemoryDerivation::HeapAllocationPending {
@@ -511,7 +507,7 @@ impl MemoryStateLabels {
                 ..
             } => {
                 let address = self.pointer_value_name(allocation_base);
-                let bytes = self.legend_bits(bytes);
+                let bytes = self.legend_word(MachineOperandView::Old(bytes));
                 format!("{}({address}, {bytes} bytes)", edge.kind_name())
             }
             MemoryDerivation::ContractAllocationRetired {
@@ -525,7 +521,7 @@ impl MemoryStateLabels {
                 ..
             } => {
                 let address = self.pointer_value_name(allocation_base);
-                let bytes = self.legend_bits(bytes.bytes());
+                let bytes = self.legend_word(MachineOperandView::Old(bytes.bytes()));
                 format!("{}({address}, {bytes} bytes)", edge.kind_name())
             }
             MemoryDerivation::ObjectInitializationRecorded { pointer, bytes, .. } => {
@@ -952,11 +948,11 @@ mod tests {
                     ),
                 ))
             }));
-        let condition = StoredConditionTerm::written_machine_comparison(
+        let seven = crate::kernel::test_terms::int32_literal(7);
+        let condition = crate::kernel::test_terms::conditions::written_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
-            [&OldMachineTerm::constant(7), &OldMachineTerm::constant(7)]
-                .map(MachineOperandView::Old),
+            [&seven, &seven],
         );
         let premises = [(condition.clone(), true)];
         let mut labels = MemoryStateLabels::default();
