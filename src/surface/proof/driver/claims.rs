@@ -337,44 +337,56 @@ fn checked_return_arm<'a>(
     common: &mut super::smart_closures::ReturnJoinFacts,
 ) -> Result<Proof<'a>, ClickError> {
     for step in steps {
-        arm = arm.at_source_tactic(step.source_index);
-        arm = match &step.tactic {
-            PostExecutionTactic::Leaf(tactic) => arm.driver().apply_step_at(
-                SourceContext::PostExecution
-                    .leaf_step(tactic)
-                    .ok_or_else(|| {
-                        arm.step_error("expected an outcome operation in a rejoining arm")
-                    })?,
-                step.source_index,
-            )?,
-            PostExecutionTactic::ResourceStepProved(ProofTactic::StepProved {
-                step: resource_step,
-                proof,
-            }) => super::checked_drivers::apply_source_step_proofs(
-                &arm,
-                resource_step,
-                proof,
-                step.tactic_index,
-            )?,
-            PostExecutionTactic::Have(have) => {
-                let scope = arm.driver().open_source_have(have)?;
-                super::checked_drivers::solve_nested_have(scope, have, &mut None)?
-                    .ok_or_else(|| arm.step_error("return arm could not prove its `have`"))?
-                    .join()?
-            }
-            PostExecutionTactic::Apply(application) => {
-                super::checked_drivers::apply_written_theorem(&arm, application)?
-            }
-            _ => return Err(arm.step_error("unsupported operation in a rejoining return arm")),
-        };
+        arm = check_return_step(
+            arm.at_source_tactic(step.source_index),
+            &step.tactic,
+            step.tactic_index,
+            step.source_index,
+        )?;
     }
-
     arm.check_return_restoration(root, split)?;
     if let Some(assertions) = assertions {
         arm = arm.check_sole_arm_interface(assertions)?;
     }
     common.include(root, &arm)?;
     Ok(arm)
+}
+
+pub(in crate::surface::proof) fn check_return_step<'a>(
+    arm: Proof<'a>,
+    tactic: &PostExecutionTactic,
+    tactic_index: usize,
+    source_index: usize,
+) -> Result<Proof<'a>, ClickError> {
+    Ok(match tactic {
+        PostExecutionTactic::Leaf(tactic) => arm.driver().apply_step_at(
+            SourceContext::PostExecution
+                .leaf_step(tactic)
+                .ok_or_else(|| {
+                    arm.step_error("expected an outcome operation in a rejoining arm")
+                })?,
+            source_index,
+        )?,
+        PostExecutionTactic::ResourceStepProved(ProofTactic::StepProved {
+            step: resource_step,
+            proof,
+        }) => super::checked_drivers::apply_source_step_proofs(
+            &arm,
+            resource_step,
+            proof,
+            tactic_index,
+        )?,
+        PostExecutionTactic::Have(have) => {
+            let scope = arm.driver().open_source_have(have)?;
+            super::checked_drivers::solve_nested_have(scope, have, &mut None)?
+                .ok_or_else(|| arm.step_error("return arm could not prove its `have`"))?
+                .join()?
+        }
+        PostExecutionTactic::Apply(application) => {
+            super::checked_drivers::apply_written_theorem(&arm, application)?
+        }
+        _ => return Err(arm.step_error("unsupported operation in a rejoining return arm")),
+    })
 }
 
 fn checked_balanced_return_match<'a>(
