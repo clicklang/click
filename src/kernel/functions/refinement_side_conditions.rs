@@ -218,33 +218,49 @@ fn sequence_state_independent_node(node: SpecNode<'_>) -> Visit<()> {
     }
 }
 
+/// Stateful refinement also descends into sequence and algebraic comparisons.
+fn refinement_proposition(
+    proposition: &SpecProposition,
+    sequence_or_algebraic: Visit<()>,
+) -> Visit<()> {
+    match proposition {
+        SpecProposition::SequenceComparison { .. }
+        | SpecProposition::SequenceMembership { .. }
+        | SpecProposition::AlgebraicComparison { .. } => sequence_or_algebraic,
+        SpecProposition::Comparison { .. }
+        | SpecProposition::FloatClassification { .. }
+        | SpecProposition::Truth(_)
+        | SpecProposition::Defined(_)
+        | SpecProposition::OperationDefined(_)
+        | SpecProposition::And(..)
+        | SpecProposition::Or(..)
+        | SpecProposition::Implies(..)
+        | SpecProposition::Not(_)
+        | SpecProposition::ForAllMachineInteger { .. }
+        | SpecProposition::ForAllInt32 { .. }
+        | SpecProposition::ForAllInteger { .. }
+        | SpecProposition::ForAllAlgebraic { .. }
+        | SpecProposition::ForAllPointer { .. }
+        | SpecProposition::ExistsMachineInteger { .. }
+        | SpecProposition::ExistsInt32 { .. }
+        | SpecProposition::ExistsInteger { .. }
+        | SpecProposition::ExistsAlgebraic { .. }
+        | SpecProposition::ExistsPointer { .. }
+        | SpecProposition::IntegerComparison { .. } => Visit::Descend,
+        SpecProposition::MutexHeld(_)
+        | SpecProposition::Predicate { .. }
+        | SpecProposition::ResourceSeparate { .. }
+        | SpecProposition::ResourceViewable { .. }
+        | SpecProposition::ResourceContains { .. }
+        | SpecProposition::MemoryLoadable { .. } => Visit::Stop(()),
+    }
+}
+
 /// Whether one spec node reads no program state of its own. Anything not
 /// listed reads state, or is not supported here, and refuses.
 pub(super) fn state_independent_node(node: SpecNode<'_>) -> Visit<()> {
     match node {
-        SpecNode::Proposition(proposition) => match proposition {
-            SpecProposition::Comparison { .. }
-            | SpecProposition::IntegerComparison { .. }
-            | SpecProposition::FloatClassification { .. }
-            | SpecProposition::Truth(_)
-            | SpecProposition::Defined(_)
-            | SpecProposition::OperationDefined(_)
-            | SpecProposition::And(..)
-            | SpecProposition::Or(..)
-            | SpecProposition::Implies(..)
-            | SpecProposition::Not(_)
-            | SpecProposition::ForAllMachineInteger { .. }
-            | SpecProposition::ForAllInt32 { .. }
-            | SpecProposition::ForAllInteger { .. }
-            | SpecProposition::ForAllAlgebraic { .. }
-            | SpecProposition::ForAllPointer { .. }
-            | SpecProposition::ExistsMachineInteger { .. }
-            | SpecProposition::ExistsInt32 { .. }
-            | SpecProposition::ExistsInteger { .. }
-            | SpecProposition::ExistsAlgebraic { .. }
-            | SpecProposition::ExistsPointer { .. } => Visit::Descend,
-            _ => Visit::Stop(()),
-        },
+        SpecNode::Proposition(proposition) => refinement_proposition(proposition, Visit::Stop(())),
         SpecNode::Expression(expression) => match expression {
             SpecExpression::Value(_) => Visit::Skip,
             SpecExpression::ProgramExpression(expression)
@@ -332,37 +348,7 @@ pub(super) fn spec_proposition_supports_stateful_memory_refinement(
 /// reverse.
 pub(super) fn stateful_memory_refinement_node(node: SpecNode<'_>) -> Visit<()> {
     match node {
-        SpecNode::Proposition(proposition) => match proposition {
-            SpecProposition::SequenceComparison { .. }
-            | SpecProposition::SequenceMembership { .. }
-            | SpecProposition::Comparison { .. }
-            | SpecProposition::AlgebraicComparison { .. }
-            | SpecProposition::FloatClassification { .. }
-            | SpecProposition::Truth(_)
-            | SpecProposition::Defined(_)
-            | SpecProposition::OperationDefined(_)
-            | SpecProposition::And(..)
-            | SpecProposition::Or(..)
-            | SpecProposition::Implies(..)
-            | SpecProposition::Not(_)
-            | SpecProposition::ForAllMachineInteger { .. }
-            | SpecProposition::ForAllInt32 { .. }
-            | SpecProposition::ForAllInteger { .. }
-            | SpecProposition::ForAllAlgebraic { .. }
-            | SpecProposition::ForAllPointer { .. }
-            | SpecProposition::ExistsMachineInteger { .. }
-            | SpecProposition::ExistsInt32 { .. }
-            | SpecProposition::ExistsInteger { .. }
-            | SpecProposition::ExistsAlgebraic { .. }
-            | SpecProposition::ExistsPointer { .. }
-            | SpecProposition::IntegerComparison { .. } => Visit::Descend,
-            SpecProposition::MutexHeld(_)
-            | SpecProposition::Predicate { .. }
-            | SpecProposition::ResourceSeparate { .. }
-            | SpecProposition::ResourceViewable { .. }
-            | SpecProposition::ResourceContains { .. }
-            | SpecProposition::MemoryLoadable { .. } => Visit::Stop(()),
-        },
+        SpecNode::Proposition(proposition) => refinement_proposition(proposition, Visit::Descend),
         SpecNode::Sequence(_) => Visit::Descend,
         SpecNode::Expression(expression) => match expression {
             // A field read names an instance the two interfaces share. Both the
