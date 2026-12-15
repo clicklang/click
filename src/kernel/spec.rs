@@ -9415,6 +9415,7 @@ fn indexed_array_version(source: &ProgramPoint, block: &AddressBase) -> Option<P
     )
 }
 
+#[cfg(test)]
 pub(in crate::kernel) fn program_value_bitvector_term(
     value: &ProgramValue,
 ) -> Option<OldMachineTerm> {

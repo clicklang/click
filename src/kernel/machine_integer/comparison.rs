@@ -1220,28 +1220,6 @@ impl ComparisonOperand<'_> {
             Self::Written(value) => crate::kernel::MachineOperandView::Old(value),
         }
     }
-
-    /// The operand's written word, owned. A literal's word is its own leaf,
-    /// built from its root without exporting the stored value.
-    pub(crate) fn written_word(&self) -> OldMachineTerm {
-        if let Self::Literal(value) = self
-            && let Some(literal) = value.operand_view().literal()
-        {
-            return literal;
-        }
-        self.boxed_value().clone()
-    }
-
-    pub(crate) fn boxed_value(&self) -> &OldMachineTerm {
-        match self {
-            Self::Observation(machine) => machine
-                .unexported_read_leaf()
-                .unwrap_or_else(|| machine.value()),
-            Self::Literal(value) => value.old_form(),
-            Self::Owned(value) => value,
-            Self::Written(value) => value,
-        }
-    }
 }
 
 impl NativeComparisonView<'_> {
@@ -1329,11 +1307,10 @@ impl NativeComparisonView<'_> {
         }
         let destination = MachineIntegerType::Int32;
         let operands = self.operands.each_ref().map(|operand| {
-            if let ComparisonOperand::Literal(_) = operand {
-                let literal = operand
-                    .operand_view()
-                    .written_literal()
-                    .expect("literal operand");
+            let input = operand.operand_view();
+            if !matches!(operand, ComparisonOperand::Observation(_))
+                && let Some(literal) = input.written_literal()
+            {
                 let integer = literal
                     .constant_at(self.format)
                     .expect("operand format")
@@ -1341,18 +1318,14 @@ impl NativeComparisonView<'_> {
                 return ComparisonOperand::literal_at(destination, &integer)
                     .expect("narrow literal widens to int32");
             }
-            match operand.operand_view() {
-                crate::kernel::MachineOperandView::Shared(term) => ComparisonOperand::Observation(
-                    SharedMachineIntegerTerm::from_shared(
-                        destination,
-                        term.checking_machine_cast(self.format, destination),
-                    )
-                    .expect("shared widening"),
-                ),
-                crate::kernel::MachineOperandView::Old(term) => ComparisonOperand::Owned(
-                    super::conversion::convert_term(self.format, destination, term.clone()),
-                ),
-            }
+            let root = KernelTerm::retained_machine_operand(self.format, input);
+            ComparisonOperand::Observation(
+                SharedMachineIntegerTerm::from_shared(
+                    destination,
+                    root.promote_narrow_to_int32(self.format),
+                )
+                .expect("shared widening"),
+            )
         });
         Some(NativeComparisonView {
             format: destination,
@@ -1377,17 +1350,11 @@ impl NativeComparisonView<'_> {
     fn integer_operands(&self) -> [SharedIntegerTerm; 2] {
         self.operands.each_ref().map(|operand| match operand {
             ComparisonOperand::Observation(value) => IntegerTerm::Machine(value.clone()).into(),
-            ComparisonOperand::Literal(literal) => literal
+            other => other
                 .operand_view()
                 .observe(self.format)
-                .expect("comparison literal has its declared format")
+                .expect("comparison carrier has its declared format")
                 .into(),
-            other => IntegerTerm::from_machine(
-                self.format,
-                crate::kernel::MachineOperandView::Old(&other.boxed_value().clone()),
-            )
-            .expect("comparison carrier has its declared format")
-            .into(),
         })
     }
 
@@ -1718,74 +1685,23 @@ fn ordered_machine_spelling(
             .is_none()
             .then_some((condition, truth));
     }
-    if view.operands.iter().any(|operand| {
-        matches!(operand, ComparisonOperand::Observation(machine)
-            if machine.shared_operand().is_some_and(KernelTerm::has_machine_folds))
-    }) {
-        let words = view
-            .operands
+    // Use the selected producer, including its read version. Equality
+    // observes both wide signs as Int64. Run the normal comparison reductions
+    // so a reflexive wide sum, for example, has no nonconstant spelling.
+    let comparison = view.machine_relation();
+    let condition = StoredConditionTerm::machine_compare_views(
+        comparison_observation(view.format, comparison),
+        comparison,
+        view.operands
             .each_ref()
-            .map(ComparisonOperand::operand_view);
-        let comparison = match relation {
-            Relation::Equal | Relation::NotEqual => CompareRelation::Equal,
-            Relation::Less => CompareRelation::LessThan,
-            Relation::LessEqual => CompareRelation::LessEqual,
-        };
-        // Wide word equality shares one signed predicate carrier.
-        let format = match (view.format, comparison) {
-            (MachineIntegerType::UInt64, CompareRelation::Equal) => MachineIntegerType::Int64,
-            (format, _) => format,
-        };
-        let condition = StoredConditionTerm::machine_compare_views(format, comparison, words);
-        return condition
-            .producer_view()
-            .constant()
-            .is_none()
-            .then_some((condition, relation != Relation::NotEqual));
-    }
-    // The canonical constructor still takes written words. A typed variable
-    // can supply its exact leaf without populating its observation's output.
-    let [left_word, right_word] = view.operands.each_ref().map(|operand| {
-        if let ComparisonOperand::Observation(machine) = operand
-            && let Some(root) = machine.shared_operand()
-            && root.is_machine_variable()
-            && machine.retained_written_operand().is_none()
-        {
-            return root.retained_machine_leaf().expect("machine variable");
-        }
-        operand.written_word()
-    });
-    let (native, truth) =
-        representation::comparison(view.format, view.relation, left_word, right_word)?;
-    if native.producer_view().constant().is_some() {
-        return None;
-    }
-    if let Some((format, relation, [written_left, written_right])) =
-        native.producer_view().comparison()
-    {
-        // Canonical comparison construction preserves a variable observation
-        // and converts a literal to the selected machine format. More complex
-        // operands can be rewritten and must come from the canonical output.
-        let operand = |root: &KernelTerm, written: MachineOperandView<'_>| match root.node() {
-            KernelTermNode::MachineObservation { operand, .. }
-                if matches!(operand.node(), KernelTermNode::Variable(_)) =>
-            {
-                Some(operand.with_machine_observation_type(format))
-            }
-            KernelTermNode::IntegerLiteral(_) => {
-                KernelTerm::from_written_leaf(format, written.written_leaf()?)
-            }
-            _ => None,
-        };
-        if let (Some(a), Some(b)) = (operand(left, written_left), operand(right, written_right)) {
-            let root = KernelTerm::boolean_comparison_raw(format, relation, [a, b]);
-            return Some((
-                StoredConditionTerm::from_root(root).expect("machine comparison"),
-                truth,
-            ));
-        }
-    }
-    Some((native, truth))
+            .map(ComparisonOperand::written_operand_view),
+    );
+    let truth = view.relation != Relation::NotEqual;
+    condition
+        .producer_view()
+        .constant()
+        .is_none()
+        .then_some((condition, truth))
 }
 
 pub(crate) fn structural_native_comparison_view(
@@ -2121,66 +2037,17 @@ pub(in crate::kernel) fn positive_decrement_base_of_operands(
 pub(crate) fn narrow_comparison_as_int32(
     condition: BooleanOperandView<'_>,
 ) -> Option<StoredConditionTerm> {
-    use crate::kernel::{KernelTermExport, MachineOperandView as V};
-    let (format, relation, operands) = condition.comparison()?;
+    let (format, relation, operands) = condition.comparison_roots()?;
     if format.format().bits() >= 32 {
         return None;
     }
-    let destination = MachineIntegerType::Int32;
-    let widen =
-        |term: &OldMachineTerm| super::conversion::convert_term(format, destination, term.clone());
-    if let [V::Old(left), V::Old(right)] = operands {
-        return Some(widen_written_narrow_comparison(
-            format,
-            relation,
-            [left, right],
-        ));
-    }
-    let [left, right] = operands.map(|operand| {
-        Some(match operand {
-            V::Shared(root) if root.is_shared_machine_operand() => {
-                root.checking_machine_cast(format, destination)
-            }
-            V::Shared(root)
-                if matches!(root.node(), KernelTermNode::IntegerToMachine { destination, .. }
-                    if *destination == format)
-                    && root.ty() == &crate::kernel::KernelType::Program(format.program_type()) =>
-            {
-                // The conversion already owns its exact Integer producer.
-                root.clone().promote_narrow_to_int32(format)
-            }
-            V::Shared(root) => {
-                let value = KernelTermExport::condition_machine_operand(root).ok()?;
-                KernelTerm::retained_machine_operand(destination, V::Old(&widen(&value)))
-            }
-            V::Old(value) => {
-                KernelTerm::retained_machine_operand(destination, V::Old(&widen(value)))
-            }
-        })
-    });
+    // A widening cannot cancel a cast into a narrower format. Keep the
+    // comparison's own operands, including the point selected for a read.
     StoredConditionTerm::from_root(KernelTerm::boolean_comparison(
-        destination,
+        MachineIntegerType::Int32,
         relation,
-        [left?, right?],
+        operands.map(|root| root.clone().promote_narrow_to_int32(format)),
     ))
-}
-
-pub(in crate::kernel) fn widen_written_narrow_comparison(
-    format: MachineIntegerType,
-    relation: CompareRelation,
-    operands: [&OldMachineTerm; 2],
-) -> StoredConditionTerm {
-    let destination = MachineIntegerType::Int32;
-    let [left, right] =
-        operands.map(|term| super::conversion::convert_term(format, destination, term.clone()));
-    StoredConditionTerm::machine_compare(
-        destination,
-        relation,
-        [
-            crate::kernel::MachineOperandView::Old(&left),
-            crate::kernel::MachineOperandView::Old(&right),
-        ],
-    )
 }
 
 #[test]
@@ -2260,11 +2127,8 @@ fn narrow_promotion_keeps_the_opaque_integer_conversion_producer() {
         assert!(conversion.is_shared_machine_operand());
         let literal = KernelTerm::machine_word(source, bits);
         let relation = CompareRelation::LessEqual;
-        let comparison = KernelTerm::boolean_comparison_raw(
-            source,
-            relation,
-            [conversion.clone(), literal.clone()],
-        );
+        let comparison =
+            KernelTerm::boolean_comparison_raw(source, relation, [conversion.clone(), literal]);
         let exports = KernelTermExport::machine_export_count();
         let widened = narrow_comparison_as_int32(BooleanOperandView::Shared(&comparison)).unwrap();
         let (carrier, written_relation, [left, bound]) =
@@ -2278,13 +2142,20 @@ fn narrow_promotion_keeps_the_opaque_integer_conversion_producer() {
         assert!(!read.has_cached_native_argument());
         assert!(narrow_comparison_as_int32(widened.producer_view()).is_none());
 
-        let [written_conversion, written_literal] =
-            [&conversion, &literal].map(|root| KernelTermExport::machine(root).unwrap());
-        let expected = widen_written_narrow_comparison(
-            source,
+        let expected = StoredConditionTerm::from_root(KernelTerm::boolean_comparison_raw(
+            format,
             relation,
-            [&written_conversion, &written_literal],
-        );
+            [
+                KernelTerm::machine_cast_shared(
+                    crate::kernel::MachineCastSpelling::Generic,
+                    source,
+                    format,
+                    conversion,
+                ),
+                KernelTerm::int32_literal(promoted_bits),
+            ],
+        ))
+        .unwrap();
         assert!(widened.matches_written_field(&expected));
     }
 }
@@ -2787,6 +2658,19 @@ mod stored_spelling_tests {
         assert!(selected.is_exact_read());
         assert_eq!(selected_cell, cell);
         assert_eq!(kind, LoadKind::UInt16);
+        let widened = narrow_comparison_as_int32(condition.producer_view()).unwrap();
+        let (carrier, relation, operands) = widened.producer_view().comparison().unwrap();
+        assert_eq!(
+            (carrier, relation),
+            (MachineIntegerType::Int32, CompareRelation::Equal)
+        );
+        let (source, operand) = operands
+            .into_iter()
+            .find_map(MachineOperandView::narrow_widening32_operand)
+            .expect("read promoted to int32");
+        assert_eq!(source, format);
+        assert!(matches!(operand, MachineOperandView::Shared(root) if root == &read));
+        assert!(!read.has_cached_machine_leaf());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         assert!(
             condition
@@ -3168,6 +3052,74 @@ mod stored_spelling_tests {
             assert!(
                 matches!(words[variable_at], MachineOperandView::Shared(root) if root == &variable)
             );
+        }
+    }
+
+    #[test]
+    fn stored_machine_spelling_keeps_the_selected_sum_without_opening_its_words() {
+        use crate::kernel::{Address, KernelTermExport, LoadKind, ProgramPoint, SymbolicMemory};
+        let _session = VerificationSession::enter();
+        let point = ProgramPoint::starting_at(&SymbolicMemory::new()).for_exact_read();
+        let cell = Address::symbolic(Variable(1_021_806));
+        let bound = KernelTerm::integer_literal(9.into());
+        for format in [MachineIntegerType::Int32, MachineIntegerType::UInt64] {
+            let kind = LoadKind::of_type(format.program_type()).unwrap();
+            let read = KernelTerm::scalar_read_descriptor(format, &point, &cell, kind).unwrap();
+            let other = KernelTerm::variable(
+                KernelType::Program(format.program_type()),
+                Variable(1_021_807),
+            );
+            let sum = KernelTerm::machine_binary_shared(
+                format,
+                MachineBinaryOp::Add,
+                [read.clone(), other],
+            );
+            let observation = SharedMachineIntegerTerm::from_shared(format, sum.clone()).unwrap();
+            let integer = SharedIntegerTerm::from(IntegerTerm::Machine(observation.clone()));
+            let exports = KernelTermExport::machine_export_count();
+            let (condition, truth) = stored_machine_spelling(
+                IntegerComparisonOperator::GreaterThan,
+                [integer.root(), &bound],
+            )
+            .expect("the comparison is not constant");
+            assert!(truth);
+            let (carrier, relation, [left, right]) =
+                condition.producer_view().comparison_roots().unwrap();
+            assert_eq!((carrier, relation), (format, CompareRelation::GreaterThan));
+            assert_eq!(left, &sum);
+            assert_eq!(
+                MachineOperandView::Shared(right).written_literal_bits(),
+                Some((format, 9))
+            );
+            if format == MachineIntegerType::UInt64 {
+                for relation in [
+                    IntegerComparisonOperator::Equal,
+                    IntegerComparisonOperator::NotEqual,
+                ] {
+                    assert!(stored_machine_spelling(relation, [integer.root(); 2]).is_none());
+                }
+                let (equality, truth) = stored_machine_spelling(
+                    IntegerComparisonOperator::Equal,
+                    [integer.root(), &bound],
+                )
+                .expect("nonconstant equality");
+                assert!(truth);
+                let (carrier, relation, [left, right]) =
+                    equality.producer_view().comparison_roots().unwrap();
+                assert_eq!(
+                    (carrier, relation),
+                    (MachineIntegerType::Int64, CompareRelation::Equal)
+                );
+                assert_eq!(left, &sum.with_machine_observation_type(carrier));
+                assert_eq!(right.ty(), &KernelType::Program(ProgramType::Int64));
+                assert_eq!(
+                    MachineOperandView::Shared(right).written_literal_bits(),
+                    Some((format, 9))
+                );
+            }
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            assert!(!observation.has_boxed_operand());
+            assert!(!read.has_cached_machine_leaf());
         }
     }
 

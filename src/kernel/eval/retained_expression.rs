@@ -6099,18 +6099,21 @@ mod tests {
 
     #[test]
     fn cpp_signed_word_cast_retains_the_selected_read_and_written_reinterpretation() {
-        use crate::kernel::{KernelTermImport, MachineCastSpelling as S, intern_memory};
+        use crate::kernel::{MachineCastSpelling as S, intern_memory, test_terms as t};
         use MachineIntegerType as T;
 
         let _session = crate::kernel::VerificationSession::enter();
         let cell = Address::symbolic(Variable(1_009_146));
         let memory = SymbolicMemory::new();
         let point = ProgramPoint::at(&intern_memory(memory));
-        let word = OldMachineTerm::read_named(point, cell, LoadKind::Bits64);
-        let read = KernelTermImport::for_exact_field_inputs().machine(T::UInt64, &word);
+        let read = t::read_root(T::UInt64, point, cell, LoadKind::Bits64);
         let signed_read = read.with_machine_observation_type(T::Int64);
-        let signed =
-            KernelTerm::machine_cast_shared(S::UInt64FromInt64, T::Int64, T::UInt64, signed_read);
+        let signed = KernelTerm::machine_cast_shared(
+            S::UInt64FromInt64,
+            T::Int64,
+            T::UInt64,
+            signed_read.clone(),
+        );
         let literal = KernelTerm::written_machine_literal(T::UInt64, u64::MAX as u128);
         let choice = KernelTerm::machine_if_shared(
             T::UInt64,
@@ -6120,10 +6123,14 @@ mod tests {
                 literal.clone(),
             ],
         );
-        for input in [read, signed, literal, choice] {
-            let written = KernelTermExport::machine(&input).unwrap();
-            let expected =
-                crate::kernel::machine_integer::conversion::reinterpret_uint64_as_signed(written);
+        let cast =
+            |operand| KernelTerm::machine_cast_shared(S::Generic, T::UInt64, T::Int64, operand);
+        for (input, expected) in [
+            (read.clone(), cast(read)),
+            (signed, signed_read),
+            (literal, KernelTerm::machine_word(T::Int64, u64::MAX.into())),
+            (choice.clone(), cast(choice)),
+        ] {
             let expression = crate::kernel::program_expression::uint64_bits_to_int64(
                 ProgramExpression::value(ExecutionValue::Shared(input)),
             );
@@ -6142,13 +6149,7 @@ mod tests {
                 panic!("expected retained signed word");
             };
             assert_eq!(result.ty(), &KernelType::Program(ProgramType::Int64));
-            assert!(
-                crate::kernel::machine_operand_syntax_cmp(
-                    MachineOperandView::Shared(&result),
-                    MachineOperandView::Old(&expected),
-                )
-                .is_eq()
-            );
+            assert_eq!(result, expected);
             assert_eq!(KernelTermExport::machine_export_count(), exports);
         }
     }

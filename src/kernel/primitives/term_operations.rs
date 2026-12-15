@@ -3649,9 +3649,9 @@ impl Address {
                 return Some(Self::from_nonzero_word_address(bits.clone()));
             }
         }
-        Self::from_integer_address(MachineOperandView::Old(
-            &crate::kernel::spec::program_value_bitvector_term(value)?,
-        ))
+        Self::from_integer_address(crate::kernel::spec::program_value_bitvector_input(
+            value.numeric_value(),
+        )?)
     }
 
     /// The address a `uint64` word names, valid by construction: null for

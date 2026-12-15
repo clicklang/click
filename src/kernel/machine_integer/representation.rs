@@ -200,25 +200,17 @@ pub(crate) fn is_ring_operation(value: crate::kernel::MachineOperandView<'_>) ->
 pub(crate) fn comparison(
     ty: MachineIntegerType,
     relation: Relation,
-    left: OldMachineTerm,
-    right: OldMachineTerm,
-) -> Option<(crate::kernel::StoredConditionTerm, bool)> {
+    operands: [MachineOperandView<'_>; 2],
+) -> (crate::kernel::StoredConditionTerm, bool) {
     let compare = match relation {
         Relation::Less => CompareRelation::LessThan,
         Relation::LessEqual => CompareRelation::LessEqual,
         Relation::Equal | Relation::NotEqual => CompareRelation::Equal,
     };
-    Some((
-        crate::kernel::StoredConditionTerm::machine_compare(
-            ty,
-            compare,
-            [
-                crate::kernel::MachineOperandView::Old(&left),
-                crate::kernel::MachineOperandView::Old(&right),
-            ],
-        ),
+    (
+        crate::kernel::StoredConditionTerm::machine_compare(ty, compare, operands),
         relation != Relation::NotEqual,
-    ))
+    )
 }
 
 /// Whether an Integer comparison of exact observations of `ty` is spelled

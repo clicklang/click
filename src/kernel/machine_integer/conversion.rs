@@ -245,28 +245,6 @@ pub(crate) fn convert_term(
     }
 }
 
-/// A C++20 conversion preserves the bits, with an explicit signed Integer
-/// observation when the operand's form does not already provide it.
-pub(crate) fn reinterpret_uint64_as_signed(value: OldMachineTerm) -> OldMachineTerm {
-    if matches!(
-        &value,
-        OldMachineTerm::Cast {
-            spelling: MachineCastSpelling::UInt64FromInt64
-                | MachineCastSpelling::UInt64From32
-                | MachineCastSpelling::UInt64FromInt32,
-            ..
-        }
-    ) {
-        OldMachineTerm::int64_from_uint64_bits(value)
-    } else {
-        OldMachineTerm::machine_integer_cast(
-            MachineIntegerType::UInt64,
-            MachineIntegerType::Int64,
-            value,
-        )
-    }
-}
-
 /// The shared modular conversion of an evaluated, typed machine value to
 /// `destination`, used by Rust `as`, C++20 integral conversions, and C's
 /// conversions involving 128 bits. A Boolean source observes its 0-or-1

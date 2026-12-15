@@ -2136,13 +2136,15 @@ impl PureFactContext {
         right: MachineOperandView<'_>,
     ) -> Option<bool> {
         use crate::kernel::machine_integer::comparison::{ComparisonOperand, NativeComparisonView};
-        if let (MachineOperandView::Old(left), MachineOperandView::Old(right)) = (left, right) {
+        if matches!(
+            (left, right),
+            (MachineOperandView::Old(_), MachineOperandView::Old(_))
+        ) {
             let (condition, truth) = crate::kernel::machine_integer::representation::comparison(
                 format,
                 relation,
-                left.clone(),
-                right.clone(),
-            )?;
+                [left, right],
+            );
             self.decide_boolean_operand(condition.producer_view())
                 .map(|answer| answer == truth)
         } else {
@@ -2202,14 +2204,16 @@ impl PureFactContext {
         right: MachineOperandView<'_>,
     ) -> bool {
         use crate::kernel::machine_integer::comparison::{ComparisonOperand, NativeComparisonView};
-        if let (MachineOperandView::Old(left), MachineOperandView::Old(right)) = (left, right) {
-            crate::kernel::machine_integer::representation::comparison(
+        if matches!(
+            (left, right),
+            (MachineOperandView::Old(_), MachineOperandView::Old(_))
+        ) {
+            let (condition, truth) = crate::kernel::machine_integer::representation::comparison(
                 format,
                 relation,
-                left.clone(),
-                right.clone(),
-            )
-            .is_some_and(|(condition, truth)| self.has_condition_fact(condition, truth))
+                [left, right],
+            );
+            self.has_condition_fact(condition, truth)
         } else {
             let view = NativeComparisonView {
                 format,
