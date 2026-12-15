@@ -67,7 +67,7 @@ impl ReturnJoinFacts {
                 .map(|fact| (surface, fact))
         });
         let spelling = |fact: &Proposition| {
-            end.premise_surface_facts()
+            end.context_surface_propositions()
                 .and_then(|sources| sources.recorded_surface(fact))
                 .or_else(|| end.local_surface_facts().recorded_surface(fact))
                 .cloned()

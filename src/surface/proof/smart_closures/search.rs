@@ -4128,15 +4128,17 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let Some(_scope) = SolveFallbackScope::enter(SolveFallback::StoredValue) else {
             return Ok(None);
         };
-        let surface = search_input.premise_surface_facts().and_then(|recorded| {
-            Self::proposed_surface_goal(search_input, recorded, &resolved).or_else(|| {
-                Self::proposed_surface_goal(
-                    search_input,
-                    search_input.local_surface_facts(),
-                    &resolved,
-                )
-            })
-        });
+        let surface = search_input
+            .context_surface_propositions()
+            .and_then(|recorded| {
+                Self::proposed_surface_goal(search_input, recorded, &resolved).or_else(|| {
+                    Self::proposed_surface_goal(
+                        search_input,
+                        search_input.local_surface_facts(),
+                        &resolved,
+                    )
+                })
+            });
         let Some(surface) = surface else {
             return Ok(None);
         };
@@ -6408,7 +6410,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             let special_pairs = if !anchored_pairs.is_empty() {
                 anchored_pairs.clone()
             } else {
-                let Some(surface_facts) = search_input.premise_surface_facts() else {
+                let Some(surface_facts) = search_input.context_surface_propositions() else {
                     return Ok(None);
                 };
                 search_input
@@ -7890,7 +7892,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             return Ok(None);
         }
 
-        let Some(surface_facts) = search_input.premise_surface_facts() else {
+        let Some(surface_facts) = search_input.context_surface_propositions() else {
             return Ok(None);
         };
 
@@ -9858,7 +9860,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let Some(target @ SyntaxProposition::Separate { .. }) = search_input.surface_goal() else {
             return Ok(None);
         };
-        let Some(surfaces) = search_input.premise_surface_facts() else {
+        let Some(surfaces) = search_input.context_surface_propositions() else {
             return Ok(None);
         };
         let written_sources = surfaces
@@ -10999,7 +11001,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         crate::kernel::search::record_discovery("resolve_solve_premises_unmeasured");
         // A judgment at a function outcome or mid-execution reads that point's
         // recorded lowerings; the raiser names each premise from them.
-        let surface_facts = search_input.premise_surface_facts()?;
+        let surface_facts = search_input.context_surface_propositions()?;
         let resolve_premise = |premise: &Proposition| {
             if crate::instrumentation::deadline_exceeded() {
                 return None;
@@ -11352,7 +11354,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         crate::kernel::search::record_discovery("available_rewrite_equality");
         crate::kernel::search::ProofSearch::available_surface_fact(
             search_input,
-            (search_input).premise_surface_facts()?,
+            search_input.context_surface_propositions()?,
             equality,
         )
         .or_else(|| {
@@ -11531,7 +11533,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             });
         }
         let proof = search_input;
-        let (Some(goal), Some(_)) = (proof.goal(), search_input.premise_surface_facts()) else {
+        let (Some(goal), Some(_)) = (proof.goal(), search_input.context_surface_propositions())
+        else {
             return Continue(());
         };
         let goal = goal.clone();
@@ -14018,7 +14021,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             None => {
                 let maps = [
                     search_input.local_surface_facts(),
-                    search_input.premise_surface_facts()?,
+                    search_input.context_surface_propositions()?,
                 ];
                 recorded = maps
                     .into_iter()
