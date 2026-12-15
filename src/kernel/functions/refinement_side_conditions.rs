@@ -1113,28 +1113,12 @@ pub(crate) fn modified_by_value_aggregate_parameter_with_current_ensure_in_sourc
         .map(|parameter| parameter.name().to_string())
 }
 
-pub(super) fn statement_outcome_state(outcome: &StatementOutcome) -> Option<&ExecutionState> {
-    match outcome {
-        StatementOutcome::Normal(state)
-        | StatementOutcome::LoopTestFalse(state)
-        | StatementOutcome::Break(state)
-        | StatementOutcome::Continue(state)
-        | StatementOutcome::Jump { state, .. } => Some(state),
-        StatementOutcome::Return { state, .. } | StatementOutcome::Throw { state, .. } => {
-            Some(state)
-        }
-        StatementOutcome::VerificationDiverges
-        | StatementOutcome::UndefinedBehavior(_)
-        | StatementOutcome::RuntimeError(_) => None,
-    }
-}
-
 pub(super) fn aggregate_parameter_copy_changed(
     entry_state: &ExecutionState,
     outcome: &StatementOutcome,
     parameter: &ProgramParameter,
 ) -> bool {
-    let Some(exit_state) = statement_outcome_state(outcome) else {
+    let Some(exit_state) = outcome.state() else {
         return false;
     };
     let Some(LocalBinding::AggregateObject { slot, layout, .. }) =

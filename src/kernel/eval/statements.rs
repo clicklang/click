@@ -5942,7 +5942,7 @@ fn execute_execution_statement_leaf_paths(
         let read = step_results_read(statement);
         if !read.is_empty() {
             for path in &mut paths {
-                if let Some(state) = execution_statement_outcome_state_mut(&mut path.outcome) {
+                if let Some(state) = path.outcome.state_mut() {
                     state.end_step_results(&read);
                 }
             }
@@ -5974,22 +5974,6 @@ fn step_results_read(statement: &ProgramStatement) -> Vec<u32> {
         expression.collect_step_results_read(&mut read);
     }
     read
-}
-
-/// The state an outcome continues in, when it has one.
-fn execution_statement_outcome_state_mut(
-    outcome: &mut StatementOutcome,
-) -> Option<&mut ExecutionState> {
-    match outcome {
-        StatementOutcome::Normal(state)
-        | StatementOutcome::LoopTestFalse(state)
-        | StatementOutcome::Break(state)
-        | StatementOutcome::Continue(state)
-        | StatementOutcome::Jump { state, .. }
-        | StatementOutcome::Return { state, .. }
-        | StatementOutcome::Throw { state, .. } => Some(state),
-        _ => None,
-    }
 }
 
 struct SwitchSelector {
@@ -6723,14 +6707,7 @@ fn note_declared_population_storage(
 /// Ends the atomic region a path's state is in: its staged memory steps
 /// move it to the region's one new point ([`ExecutionState::complete_staged_memory`]).
 fn complete_staged_path(path: &mut StatementExecutionPath) {
-    if let StatementOutcome::Normal(state)
-    | StatementOutcome::LoopTestFalse(state)
-    | StatementOutcome::Break(state)
-    | StatementOutcome::Continue(state)
-    | StatementOutcome::Jump { state, .. }
-    | StatementOutcome::Return { state, .. }
-    | StatementOutcome::Throw { state, .. } = &mut path.outcome
-    {
+    if let Some(state) = path.outcome.state_mut() {
         state.complete_staged_memory();
     }
 }
