@@ -1087,6 +1087,11 @@ impl ScalarStorageKey {
             node if let Some((name, slots)) = node.written_word_slots() => {
                 Self::written_call_shape(name, slots)
             }
+            KernelTermNode::MachineObservationInput { observation, .. }
+                if let Some((name, slots)) = observation.written_call_parts() =>
+            {
+                Self::written_call_shape(name, slots)
+            }
             KernelTermNode::ImportedScalar(input) => {
                 return input.stored_word_key();
             }
