@@ -748,8 +748,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 .or_else(|| {
                     let value = term.machine()?;
                     value
-                        .ty()
-                        .constant_from_term(&value.operand_view().literal()?)?
+                        .operand_view()
+                        .direct_literal()?
+                        .constant_at(value.ty())?
                         .to_integer()
                         .to_i32()
                 })

@@ -1648,16 +1648,8 @@ fn alpha_machine_key<const ALLOW_LOADS: bool>(
                         )?
                     }
                     V::Shared(_) => {
-                        let term = if let Some(variable) = view.variable() {
-                            OldMachineTerm::var(*variable)
-                        } else {
-                            view.literal()?
-                        };
-                        alpha_bitvector_key_with_bindings::<ALLOW_LOADS>(
-                            &term,
-                            bindings,
-                            next_binder,
-                        )?
+                        alpha_work_checkpoint(bindings, 1)?;
+                        alpha_machine_scalar_key::<ALLOW_LOADS>(view, bindings, next_binder)?
                     }
                 };
                 *next_binder = outer_next_binder;
@@ -3013,20 +3005,68 @@ fn alpha_machine_read_key<const ALLOW_LOADS: bool>(
     }
 }
 
+fn alpha_machine_scalar_key<const ALLOW_LOADS: bool>(
+    view: crate::kernel::MachineOperandView<'_>,
+    bindings: &mut AlphaBindings,
+    next_binder: &mut usize,
+) -> Option<AlphaBitvectorKey> {
+    if let Some(variable) = view.variable() {
+        // A load variable hides state, even when it occurs under a binder.
+        if !ALLOW_LOADS && !bindings.state_aware && crate::kernel::is_load_variable(variable) {
+            return None;
+        }
+        return Some(if let Some(ordinal) = bindings.bitvector.get(variable) {
+            AlphaBitvectorKey::Variable(AlphaVariableKey::Bound(*ordinal))
+        } else {
+            match crate::kernel::is_load_variable(variable)
+                .then(|| crate::kernel::registered_load_for_variable(variable))
+                .flatten()
+            {
+                Some(_) if bindings.state_aware => {
+                    let load_id = alpha_registered_load_pointer_with_bindings::<ALLOW_LOADS>(
+                        *variable,
+                        bindings,
+                        next_binder,
+                    )?;
+                    AlphaBitvectorKey::RegisteredLoad(load_id)
+                }
+                Some((_, pointer)) => AlphaBitvectorKey::Load(
+                    Box::new(alpha_pointer_key_with_bindings::<ALLOW_LOADS>(
+                        &pointer,
+                        bindings,
+                        next_binder,
+                    )?),
+                    crate::kernel::registered_load_kind_for_variable(variable)?,
+                ),
+                None => {
+                    AlphaBitvectorKey::Variable(alpha_variable_key_with_bindings::<ALLOW_LOADS>(
+                        *variable,
+                        bindings,
+                        &bindings.bitvector,
+                    )?)
+                }
+            }
+        });
+    }
+    let literal = view.direct_literal()?;
+    let (format, bits) = literal.written_bits();
+    Some(match format {
+        // A uint32 constant is its word's Constant (rule K1).
+        MachineIntegerType::Int32 | MachineIntegerType::UInt32 => {
+            AlphaBitvectorKey::Constant(constant_u32(bits))
+        }
+        MachineIntegerType::Int64 => AlphaBitvectorKey::Int64Constant(constant_i64(bits)),
+        MachineIntegerType::UInt64 => AlphaBitvectorKey::UInt64Constant(constant_u64(bits)),
+        _ => AlphaBitvectorKey::MachineIntegerConstant(literal.constant_at(format)?),
+    })
+}
+
 fn alpha_bitvector_key_with_bindings<const ALLOW_LOADS: bool>(
     term: &OldMachineTerm,
     bindings: &mut AlphaBindings,
     next_binder: &mut usize,
 ) -> Option<AlphaBitvectorKey> {
     alpha_work_checkpoint(bindings, 1)?;
-    // Load variables hide states too: their binders cannot be treated as
-    // opaque free variables by the memory-free structural authority.
-    if !ALLOW_LOADS
-        && !bindings.state_aware
-        && matches!(term, OldMachineTerm::RetainedVariable(variable) if crate::kernel::is_load_variable(variable.variable()))
-    {
-        return None;
-    }
     Some(match term {
         OldMachineTerm::SharedLeaf(leaf) => AlphaBitvectorKey::ThreadHandle(
             crate::kernel::MachineOperandView::Shared(leaf.root()).thread_handle()?,
@@ -3054,70 +3094,12 @@ fn alpha_bitvector_key_with_bindings<const ALLOW_LOADS: bool>(
             )?),
         ),
 
-        literal_word
-            if let Some((
-                crate::kernel::MachineIntegerType::Int8
-                | crate::kernel::MachineIntegerType::UInt8
-                | crate::kernel::MachineIntegerType::Int16
-                | crate::kernel::MachineIntegerType::UInt16
-                | crate::kernel::MachineIntegerType::Int128
-                | crate::kernel::MachineIntegerType::UInt128,
-                _,
-            )) = literal_word.written_literal_bits() =>
-        {
-            AlphaBitvectorKey::MachineIntegerConstant(term.as_machine_constant()?)
-        }
-
-        // A `uint32` constant is its word's `Constant` (rule K1).
-        literal_word if let Some(value) = &literal_word.written_word32_bits() => {
-            AlphaBitvectorKey::Constant(constant_u32(*value))
-        }
-        literal_word
-            if let Some((crate::kernel::MachineIntegerType::Int64, value)) =
-                &literal_word.written_literal_bits() =>
-        {
-            AlphaBitvectorKey::Int64Constant(constant_i64(*value))
-        }
-        literal_word
-            if let Some((crate::kernel::MachineIntegerType::UInt64, value)) =
-                &literal_word.written_literal_bits() =>
-        {
-            AlphaBitvectorKey::UInt64Constant(constant_u64(*value))
-        }
-        OldMachineTerm::RetainedVariable(variable) => {
-            let variable = variable.variable();
-            if let Some(ordinal) = bindings.bitvector.get(variable) {
-                AlphaBitvectorKey::Variable(AlphaVariableKey::Bound(*ordinal))
-            } else {
-                match crate::kernel::is_load_variable(variable)
-                    .then(|| crate::kernel::registered_load_for_variable(variable))
-                    .flatten()
-                {
-                    Some(_) if bindings.state_aware => {
-                        let load_id = alpha_registered_load_pointer_with_bindings::<ALLOW_LOADS>(
-                            *variable,
-                            bindings,
-                            next_binder,
-                        )?;
-                        AlphaBitvectorKey::RegisteredLoad(load_id)
-                    }
-                    Some((_, pointer)) => AlphaBitvectorKey::Load(
-                        Box::new(alpha_pointer_key_with_bindings::<ALLOW_LOADS>(
-                            &pointer,
-                            bindings,
-                            next_binder,
-                        )?),
-                        crate::kernel::registered_load_kind_for_variable(variable)?,
-                    ),
-                    None => AlphaBitvectorKey::Variable(alpha_variable_key_with_bindings::<
-                        ALLOW_LOADS,
-                    >(
-                        *variable,
-                        bindings,
-                        &bindings.bitvector,
-                    )?),
-                }
-            }
+        OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::RetainedVariable(_) => {
+            alpha_machine_scalar_key::<ALLOW_LOADS>(
+                crate::kernel::MachineOperandView::Old(term),
+                bindings,
+                next_binder,
+            )?
         }
         crate::kernel::OldMachineTerm::RetainedUnary(unary)
             if unary.parts().0 == crate::kernel::MachineIntegerType::Int32 =>
@@ -4680,6 +4662,57 @@ mod integer_alpha_scaling_tests {
         )
     }
     use std::hash::{Hash, Hasher};
+
+    #[test]
+    fn scalar_alpha_keys_keep_word_identity_and_bound_variable_ordinals() {
+        use crate::kernel::{KernelTermExport, MachineOperandView, VerificationSession};
+        use MachineIntegerType::{Int8, Int32, Int64, UInt32, UInt64, UInt128};
+
+        let _session = VerificationSession::enter();
+        let binder = Variable(1_029_533);
+        let exports = KernelTermExport::machine_export_count();
+        let check = |root: KernelTerm, expected| {
+            let mut bindings = fold_keys::bindings();
+            bindings.bitvector.insert(binder, 3);
+            let key = alpha_machine_key::<false>(
+                MachineOperandView::Shared(&root),
+                &mut bindings,
+                &mut 4,
+            )
+            .unwrap();
+            assert_eq!(key.nodes, vec![AlphaMachineNode::Leaf(expected)]);
+            assert_eq!(bindings.work_units, 2);
+        };
+        for format in [Int32, UInt32] {
+            check(
+                KernelTerm::machine_word(format, u32::MAX.into()),
+                AlphaBitvectorKey::Constant(u32::MAX),
+            );
+        }
+        check(
+            KernelTerm::machine_word(Int64, u64::MAX.into()),
+            AlphaBitvectorKey::Int64Constant(-1),
+        );
+        check(
+            KernelTerm::machine_word(UInt64, u64::MAX.into()),
+            AlphaBitvectorKey::UInt64Constant(u64::MAX),
+        );
+        for format in [Int8, UInt128] {
+            let bits = format.format().mask();
+            check(
+                KernelTerm::machine_word(format, bits),
+                AlphaBitvectorKey::MachineIntegerConstant(
+                    crate::kernel::MachineIntegerConstant::from_term_bits(format.format(), bits),
+                ),
+            );
+        }
+        check(
+            crate::kernel::test_terms::machine_variable(UInt32, binder),
+            AlphaBitvectorKey::Variable(AlphaVariableKey::Bound(3)),
+        );
+        assert!(root_key(&KernelTerm::written_machine_literal(Int8, 256), &[]).is_none());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
 
     #[test]
     fn integer_function_applications_key_universals_up_to_their_binder() {

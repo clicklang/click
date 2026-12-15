@@ -9549,7 +9549,7 @@ fn check_equality_certificate(
                     (Some(name), Some(ty), LoadKind::Int32),
                     "lowered read selected another declaration"
                 );
-                assert_eq!(indices[1 - i].literal().and_then(|v| v.as_const()), Some(9));
+                assert_eq!(indices[1 - i].direct_word32(), Some(9));
                 let offsets = indices.map(|index| {
                     scaled_int32_root(
                         // TODO(M5-delete): bridge for a callee that still takes the old word

@@ -223,13 +223,16 @@ fn shared_operand_leaf_pairs_with_policy(
                 );
                 continue;
             }
-            if let (Some(a), Some(b)) = (a.literal(), b.literal()) {
+            if let (Some(a), Some(b)) = (a.direct_literal(), b.direct_literal()) {
                 if matches!(policy, P::MemoryState(_)) {
-                    pairs.insert(key, (a == b).then(Pairs::default));
+                    pairs.insert(
+                        key,
+                        (a.written_bits() == b.written_bits()).then(Pairs::default),
+                    );
                     continue;
                 }
-                let a = format.constant_from_term(&a);
-                let b = format.constant_from_term(&b);
+                let a = a.constant_at(format);
+                let b = b.constant_at(format);
                 pairs.insert(
                     key,
                     a.zip(b)
@@ -463,10 +466,8 @@ pub(crate) fn machine_operand_syntax_cmp(
                 crate::kernel::KernelTermExport::machine(root).expect("machine syntax"),
             );
         }
-        view.literal()
-            .map(std::borrow::Cow::Owned)
-            .or_else(|| view.read_source())
-            .expect("retained native leaf")
+        // The prefix comparison has already handled all literals and variables.
+        view.read_source().expect("retained native leaf")
     }
 
     fn scrutinee_key(view: V<'_>) -> AlgebraicStorageKey {

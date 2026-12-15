@@ -731,11 +731,9 @@ impl PureFactContext {
         if let Some((MachineCastSpelling::Int64FromUInt32, _, _, value)) = term.cast() {
             return Some(Some(value));
         }
-        match term.literal()? {
-            literal_word
-                if let Some((crate::kernel::MachineIntegerType::Int64, value)) =
-                    literal_word.written_literal_bits()
-                    && (0..=u32::MAX as i64).contains(&constant_i64(value)) =>
+        match term.direct_literal()?.written_bits() {
+            (MachineIntegerType::Int64, value)
+                if (0..=u32::MAX as i64).contains(&constant_i64(value)) =>
             {
                 Some(None)
             }

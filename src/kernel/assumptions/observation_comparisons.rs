@@ -242,18 +242,19 @@ fn operand_key(
         source_format
     };
     let mut operands = operands.map(|operand| {
-        if let Some(bits) = operand.literal().and_then(|literal| {
+        if let Some(bits) = operand.direct_literal().and_then(|literal| {
             // Native 64-bit equality uses Int64 even for UInt64 literals.
             // Its shared Integer reading spells the same bits as Int64.
             // Give these fixed-size endpoints the same existing index key.
             if equality && source_format.format().bits() == 64 {
+                let (carrier, _) = literal.written_bits();
                 literal
-                    .as_machine_constant()
+                    .constant_at(carrier)
                     .filter(|constant| constant.format().bits() == 64)
                     .map(|constant| constant.bits())
             } else {
-                source_format
-                    .constant_from_term(&literal)
+                literal
+                    .constant_at(source_format)
                     .map(|constant| constant.bits())
             }
         }) {
@@ -324,8 +325,8 @@ fn constant_reading(view: &NativeComparisonView<'_>, key: &Key) -> Option<bool> 
     let values = view.operands.each_ref().map(|operand| {
         operand
             .operand_view()
-            .literal()
-            .and_then(|literal| view.format.constant_from_term(&literal))
+            .direct_literal()
+            .and_then(|literal| literal.constant_at(view.format))
             .map(|value| value.to_integer())
     });
     let [left, right] = &values;
@@ -868,11 +869,11 @@ mod compound_observation_lookup_tests {
                     "format={format:?} truth={truth}, raw literals={:?}, observed literals={:?}",
                     raw.operands
                         .each_ref()
-                        .map(|operand| operand.operand_view().literal()),
+                        .map(|operand| operand.operand_view().direct_literal()),
                     observed
                         .operands
                         .each_ref()
-                        .map(|operand| operand.operand_view().literal())
+                        .map(|operand| operand.operand_view().direct_literal())
                 );
                 let source = child
                     .selected_comparison_source(query.producer_view(), truth)

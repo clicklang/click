@@ -496,7 +496,7 @@ fn cast(
     normalized: &KernelTerm,
 ) -> KernelTerm {
     let operand = MachineOperandView::Shared(normalized);
-    if operand.literal().is_some() || !normalized.is_shared_machine_operand() {
+    if operand.direct_literal().is_some() || !normalized.is_shared_machine_operand() {
         return KernelTerm::machine_cast_folded(encoding, source, destination, operand);
     }
     match encoding {

@@ -3385,7 +3385,7 @@ impl Printer<'_> {
             T::UInt16 => "u16",
             _ => return Some(rendered),
         };
-        Some(if word.literal().is_some() {
+        Some(if word.direct_literal().is_some() {
             atom(typed_literal(rendered.text, suffix))
         } else {
             rendered

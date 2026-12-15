@@ -462,34 +462,26 @@ fn comparison_atom_root(
             *variable,
         ));
     }
-    if let MachineOperandView::Shared(root) = operand
-        && let KernelTermNode::MachineLiteral(literal) = root.node()
-    {
-        crate::instrumentation::record_deterministic_work(2);
-        let (source, bits) = literal.written_bits();
-        if normalize_word32 && format.format().bits() == 32 && source == MachineIntegerType::UInt32
-        {
-            use crate::kernel::machine_integer::format_audit::{self, WordIdentity};
-            format_audit::record(
-                WordIdentity::UInt32ConstantPeeled,
-                std::panic::Location::caller(),
-            );
-            return Some(
-                KernelTerm::written_machine_literal(
-                    MachineIntegerType::Int32,
-                    u128::from(crate::kernel::constant_u32(bits)),
-                )
-                .with_machine_observation_type(format),
-            );
-        }
-        return Some(root.with_machine_observation_type(format));
+    let root = operand.literal_root()?;
+    let KernelTermNode::MachineLiteral(literal) = root.node() else {
+        unreachable!("literal root")
+    };
+    let (source, bits) = literal.written_bits();
+    if normalize_word32 && format.format().bits() == 32 && source == MachineIntegerType::UInt32 {
+        use crate::kernel::machine_integer::format_audit::{self, WordIdentity};
+        format_audit::record(
+            WordIdentity::UInt32ConstantPeeled,
+            std::panic::Location::caller(),
+        );
+        return Some(
+            KernelTerm::written_machine_literal(
+                MachineIntegerType::Int32,
+                u128::from(crate::kernel::constant_u32(bits)),
+            )
+            .with_machine_observation_type(format),
+        );
     }
-    let literal = operand.literal()?;
-    Some(if normalize_word32 {
-        import_comparison_leaf(format, literal)
-    } else {
-        KernelTermImport::for_exact_field_inputs().machine(format, &literal)
-    })
+    Some(root.with_machine_observation_type(format))
 }
 
 /// Whether logical lowering retained a comparison containing a bounded machine
@@ -1084,49 +1076,27 @@ fn observation_comparison(
 ) -> Option<StoredConditionTerm> {
     use crate::kernel::{CompareRelation as R, MachineOperandView as V};
     let [left, right] = operands.map(|operand| {
-        if let V::Shared(root) = operand
-            && let KernelTermNode::MachineLiteral(literal) = root.node()
-        {
+        if let Some(literal) = operand.direct_literal() {
+            // Equality can observe a UInt64 word as Int64. Keep its bits
+            // and use the comparison's sign for the Integer observation.
             let (source, _) = literal.written_bits();
             let constant = if source.format().bits() == format.format().bits() {
-                literal
-                    .constant_at(source)
-                    .map(|value| value.convert_modulo(format.format()))
+                literal.constant_at(source)?.convert_modulo(format.format())
             } else {
-                literal.constant_at(format)
+                literal.constant_at(format)?
             };
-            if let Some(constant) = constant {
-                crate::instrumentation::record_deterministic_work(1);
-                return Some(IntegerTerm::constant(constant.to_integer()));
-            }
+            return Some(IntegerTerm::constant(constant.to_integer()));
         }
-        Some(if let Some(literal) = operand.literal() {
-            // Native wide equality uses an Int64 word comparison even when
-            // its literals were written as UInt64. Retain the word's bits
-            // while giving its Integer observation the comparison's sign.
-            let literal = if let Some((source, _)) = operand.written_literal_bits()
-                && source.format().bits() == format.format().bits()
-            {
-                OldMachineTerm::machine_integer_cast(source, format, literal)
-            } else {
-                literal
-            };
-            IntegerTerm::from_machine(format, crate::kernel::MachineOperandView::Old(&literal))
-                .expect("typed comparison literal")
-        } else {
-            IntegerTerm::Machine(match operand {
-                V::Old(value) => SharedMachineIntegerTerm::intern(format, value.clone()),
-                V::Shared(root) => SharedMachineIntegerTerm::observe_shared_same_width(
-                    format, root,
-                )
+        Some(IntegerTerm::Machine(match operand {
+            V::Old(value) => SharedMachineIntegerTerm::intern(format, value.clone()),
+            V::Shared(root) => SharedMachineIntegerTerm::observe_shared_same_width(format, root)
                 .or_else(|| {
                     SharedMachineIntegerTerm::observe_shared(
                         format,
                         root.with_machine_observation_type(format),
                     )
                 })?,
-            })
-        })
+        }))
     });
     let (left, right) = (left?, right?);
     Some(match relation {
@@ -2883,6 +2853,10 @@ mod stored_spelling_tests {
                 IntegerTerm::constant(value),
             );
             assert_eq!(compared(MachineOperandView::Shared(&literal)), expected);
+            assert_eq!(
+                comparison_atom_root(reading, MachineOperandView::Shared(&literal), false),
+                Some(literal.with_machine_observation_type(reading)),
+            );
             let [first, second] = retained_comparison_operands(
                 reading,
                 CompareRelation::Equal,
@@ -2903,6 +2877,16 @@ mod stored_spelling_tests {
                 exports
             );
         }
+    }
+
+    #[test]
+    fn comparison_observation_refuses_out_of_width_literal_bits() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let invalid = KernelTerm::written_machine_literal(format, 1u128 << 32);
+        let zero = KernelTerm::int32_literal(0);
+        let inputs = [&invalid, &zero].map(MachineOperandView::Shared);
+        assert!(observation_comparison(format, CompareRelation::Equal, inputs).is_none());
     }
 
     #[test]

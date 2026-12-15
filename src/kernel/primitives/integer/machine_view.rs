@@ -1748,20 +1748,44 @@ impl<'a> MachineOperandView<'a> {
         (bits <= format.format().mask()).then(|| KernelMachineLiteral::from_term_bits(format, bits))
     }
 
-    /// Compatibility payload for callers that own a native word.
-    pub(crate) fn literal(self) -> Option<OldMachineTerm> {
-        if let Some(value) = self.retained_native_input() {
-            return Self::Old(value).literal();
-        }
-
-        match self {
-            Self::Shared(term) if matches!(term.node(), KernelTermNode::MachineLiteral(_)) => {
+    /// A literal as written at this position, including an unmasked input.
+    /// Do not evaluate a cast or project a literal from a call argument.
+    pub(in crate::kernel) fn literal_root(self) -> Option<&'a KernelTerm> {
+        let input = match self {
+            Self::Shared(root) if matches!(root.node(), KernelTermNode::MachineLiteral(_)) => {
                 crate::instrumentation::record_deterministic_work(1);
-                term.retained_machine_leaf()
+                return Some(root);
             }
-            Self::Old(value) if is_machine_constant(value) => Some(value.clone()),
-            _ => None,
-        }
+            Self::Shared(root) => root.retained_non_call_input()?,
+            Self::Old(word) => word,
+        };
+        let OldMachineTerm::RetainedLiteral(leaf) = input else {
+            return None;
+        };
+        Some(leaf.root())
+    }
+
+    pub(crate) fn direct_literal(self) -> Option<&'a KernelMachineLiteral> {
+        let KernelTermNode::MachineLiteral(literal) = self.literal_root()?.node() else {
+            unreachable!("literal root")
+        };
+        Some(literal)
+    }
+
+    /// The low word of either direct 32-bit literal spelling, including a
+    /// raw input with high bits. Numeric conversion separately checks range.
+    pub(crate) fn direct_word32(self) -> Option<u32> {
+        let (format, bits) = self.direct_literal()?.written_bits();
+        matches!(
+            format,
+            MachineIntegerType::Int32 | MachineIntegerType::UInt32
+        )
+        .then_some(bits as u32)
+    }
+
+    // TODO(M5-delete): X — callers still comparing written words.
+    pub(crate) fn literal(self) -> Option<OldMachineTerm> {
+        self.literal_root()?.retained_machine_leaf()
     }
 
     /// Compare with the written endpoint constructed by the int32 segment
@@ -2064,6 +2088,15 @@ mod tests {
             let root = KernelTermImport::default().machine(MachineIntegerType::UInt64, &input);
             let view = MachineOperandView::Shared(&root);
             assert_eq!(view.written_literal_bits(), Some((format, bits)));
+            assert_eq!(
+                view.direct_literal().unwrap().written_bits(),
+                (format, bits)
+            );
+            assert!(view.direct_literal().unwrap().constant_at(format).is_none());
+            assert_eq!(
+                view.direct_word32(),
+                (format == MachineIntegerType::UInt32).then_some(1)
+            );
             assert!(view.written_literal().is_none());
             assert!(root.machine_literal().is_none());
             assert!(root.machine_constant_reading().is_none());
@@ -2091,8 +2124,9 @@ mod tests {
                 MachineOperandView::from(&native),
                 MachineOperandView::Shared(&typed),
             ] {
-                let literal = view.written_literal().unwrap();
+                let literal = view.direct_literal().unwrap();
                 assert_eq!(literal.written_bits(), (source, bits));
+                assert_eq!(view.written_literal().as_ref(), Some(literal));
                 for destination in formats {
                     let expected = (destination == source
                         || destination.format().bits() == 32 && source.format().bits() == 32)
@@ -2114,6 +2148,7 @@ mod tests {
         let sum =
             KernelTerm::machine_binary_shared(Int32, MachineBinaryOp::Add, [one.clone(), one]);
         assert_eq!(MachineOperandView::Shared(&sum).written_literal(), None);
+        assert_eq!(MachineOperandView::Shared(&sum).direct_literal(), None);
     }
 
     #[test]

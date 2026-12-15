@@ -1537,8 +1537,11 @@ mod tests {
                 assert_eq!(normalized_word_constant(&field), expected);
                 match expected {
                     Some(bits) => assert_eq!(
-                        normalized.operand_view().literal(),
-                        Some(OldMachineTerm::constant(bits))
+                        normalized
+                            .operand_view()
+                            .direct_literal()
+                            .map(|value| value.written_bits()),
+                        Some((crate::kernel::MachineIntegerType::Int32, u128::from(bits)))
                     ),
                     None => assert_eq!(root, &cast),
                 }

@@ -354,6 +354,49 @@ mod tests {
     }
 
     #[test]
+    fn unsigned_divisor_checks_only_the_two_zero_bounds_without_exporting_the_guard() {
+        use crate::kernel::{KernelTermExport, MachineIntegerType as T, test_terms as t};
+        let _session = crate::kernel::VerificationSession::enter();
+        for (format, spelling) in [(T::UInt32, T::Int32), (T::UInt64, T::UInt64)] {
+            let divisor = t::machine_variable(format, crate::kernel::Variable(970_012));
+            let zero = KernelTerm::machine_word(spelling, 0);
+            for operands in [views(&divisor, &zero), views(&zero, &divisor)] {
+                let field = StoredConditionTerm::written_machine_comparison(
+                    format,
+                    CompareRelation::Equal,
+                    operands,
+                );
+                let obligation = ProofObligation::nonzero_unsigned_divisor(field.clone());
+                let exports = KernelTermExport::machine_export_count();
+                assert!(!obligation.has_known_zero_divisor(&PureFactContext::new()));
+                assert_eq!(KernelTermExport::machine_export_count(), exports);
+                for (relation, bits, expected) in [
+                    (CompareRelation::LessEqual, 0, true),
+                    (CompareRelation::LessThan, 1, true),
+                    (CompareRelation::LessEqual, 1, false),
+                    (CompareRelation::LessThan, 2, false),
+                ] {
+                    let endpoint = KernelTerm::machine_word(spelling, bits);
+                    let bound = StoredConditionTerm::machine_compare(
+                        format,
+                        relation,
+                        views(&divisor, &endpoint),
+                    );
+                    let facts = PureFactContext::new().assume_condition(bound, true);
+                    let exports = KernelTermExport::machine_export_count();
+                    assert_eq!(
+                        obligation.has_known_zero_divisor(&facts),
+                        expected,
+                        "{format:?} {relation:?} {bits}"
+                    );
+                    assert_eq!(KernelTermExport::machine_export_count(), exports);
+                }
+                assert!(field.root().unwrap().cached_predicate_operands().is_none());
+            }
+        }
+    }
+
+    #[test]
     fn written_division_domain_keeps_the_original_divisor_when_it_is_known() {
         let _session = crate::kernel::VerificationSession::enter();
         let (left, right) = terms();

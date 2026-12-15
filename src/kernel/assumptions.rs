@@ -463,10 +463,10 @@ fn operands_equal_with_load_atoms(
             }
             continue;
         }
-        if let (Some(a), Some(b)) = (left.literal(), right.literal()) {
-            if !format
-                .constant_from_term(&a)
-                .zip(format.constant_from_term(&b))
+        if let (Some(a), Some(b)) = (left.direct_literal(), right.direct_literal()) {
+            if !a
+                .constant_at(format)
+                .zip(b.constant_at(format))
                 .is_some_and(|(a, b)| a.bits() == b.bits())
             {
                 return false;
@@ -535,8 +535,8 @@ fn comparison_views_equal_with_load_atoms(
         (FactOperand::Value(a), FactOperand::Value(b)) => a == b,
         (FactOperand::Value(value), FactOperand::Term(term))
         | (FactOperand::Term(term), FactOperand::Value(value)) => {
-            term.literal()
-                .and_then(|term| lf.constant_from_term(&term))
+            term.direct_literal()
+                .and_then(|term| term.constant_at(lf))
                 .and_then(|constant| constant.to_i128())
                 == Some(value)
         }
@@ -9885,14 +9885,6 @@ pub(in crate::kernel) fn relative_range_offset_views(
     KernelTerm::machine_subtract_folded32(MachineIntegerType::Int32, operands)
 }
 
-fn signed_int_min_term() -> OldMachineTerm {
-    OldMachineTerm::constant(i32::MIN as u32)
-}
-
-fn signed_int_max_term() -> OldMachineTerm {
-    OldMachineTerm::constant(i32::MAX as u32)
-}
-
 fn range_intervals_cover_target(target: &MemoryRange, mut intervals: Vec<(i64, i64)>) -> bool {
     let Some(target_start) = target.signed_constant_start() else {
         return false;
@@ -10790,16 +10782,17 @@ pub(in crate::kernel) fn bitvector_index_in_range_shallow_views(
                         || assumptions.should_defer_non_exact_condition_reasoning()
                             && assumptions
                                 .difference_graph_proves_order_views(start, base, false))
-                    && (held_index_add_nonoverflow(assumptions, base, MachineOperandView::Old(&OldMachineTerm::constant(increment)))
-                        || held_index_add_nonoverflow(assumptions, MachineOperandView::Old(&OldMachineTerm::constant(increment)), base)
-                        // A recorded strict signed upper bound (`base < y`)
-                        // pins `base < INT_MAX`, so `base + 1` cannot
-                        // overflow. Exact facts only; extended-bridging
-                        // scope only, to keep every other phase's range
-                        // answers byte-identical to the pre-arc path.
-                        || increment == 1
+                    && {
+                        let step = KernelTerm::int32_literal(increment);
+                        let step = MachineOperandView::Shared(&step);
+                        let checked = held_index_add_nonoverflow(assumptions, base, step)
+                            || held_index_add_nonoverflow(assumptions, step, base);
+                        // Only inside extended bridging, a recorded strict
+                        // signed upper bound pins base below INT_MAX.
+                        checked || increment == 1
                             && super::api::extended_dag_bridging_active()
-                            && assumptions.has_exact_strict_upper_bound_view(base))
+                            && assumptions.has_exact_strict_upper_bound_view(base)
+                    }
             });
     let upper_bound_is_exact = assumptions.selected_stored_comparison_value(&index_comparison(
         CompareRelation::LessThan,
@@ -10900,16 +10893,12 @@ pub(in crate::kernel) fn element_delta_in_range_by_affine_arithmetic_views(
     }
     i32::try_from(offset).is_ok_and(|offset| {
         affine_bitvector_difference_atom_views(end, start).is_some_and(|length| {
-            recorded_exact_order_path(
-                MachineOperandView::Old(&OldMachineTerm::constant(offset as u32)),
-                length.operand_view(),
-                true,
-            ) || assumptions.should_defer_non_exact_condition_reasoning()
-                && assumptions.difference_graph_proves_order_views(
-                    MachineOperandView::Old(&OldMachineTerm::constant(offset as u32)),
-                    length.operand_view(),
-                    true,
-                )
+            let offset = KernelTerm::int32_literal(offset as u32);
+            let offset = MachineOperandView::Shared(&offset);
+            let length = length.operand_view();
+            recorded_exact_order_path(offset, length, true)
+                || assumptions.should_defer_non_exact_condition_reasoning()
+                    && assumptions.difference_graph_proves_order_views(offset, length, true)
         })
     })
 }
@@ -10979,7 +10968,7 @@ fn range_count_is_nonnegative(range: &MemoryRange, assumptions: Option<&PureFact
     assumptions.is_some_and(|assumptions| {
         let count = crate::kernel::primitives::memory_range_element_count_view(range);
         assumptions.proves_element_endpoint_order_views(
-            (&OldMachineTerm::constant(0)).into(),
+            MachineOperandView::Shared(&KernelTerm::int32_literal(0)),
             MachineOperandView::Shared(&count),
         )
     })
@@ -11292,43 +11281,39 @@ impl ProofObligation {
         // An unsigned divisor is also zero if its written upper bound is
         // strictly below one. Ask only for the two equivalent endpoint keys.
         let Some((format, CompareRelation::Equal, [left, right])) =
-            field.written_comparison_operands()
+            field.producer_view().comparison()
         else {
             return false;
         };
-        let (width, zero, one) = match format {
-            MachineIntegerType::Int32 | MachineIntegerType::UInt32 => (
-                MachineIntegerType::UInt32,
-                OldMachineTerm::constant(0),
-                OldMachineTerm::constant(1),
-            ),
-            MachineIntegerType::Int64 | MachineIntegerType::UInt64 => (
-                MachineIntegerType::UInt64,
-                OldMachineTerm::uint64_constant(0),
-                OldMachineTerm::uint64_constant(1),
-            ),
+        // A 32-bit guard spells zero as the plain word, while a wide guard
+        // spells it as uint64. The ordering query is unsigned in both cases.
+        let (width, spelling) = match format {
+            MachineIntegerType::Int32 | MachineIntegerType::UInt32 => {
+                (MachineIntegerType::UInt32, MachineIntegerType::Int32)
+            }
+            MachineIntegerType::Int64 | MachineIntegerType::UInt64 => {
+                (MachineIntegerType::UInt64, MachineIntegerType::UInt64)
+            }
             _ => return false,
         };
-        let divisor = if *right == zero {
+        let divisor = if right.written_literal_bits() == Some((spelling, 0)) {
             left
-        } else if *left == zero {
+        } else if left.written_literal_bits() == Some((spelling, 0)) {
             right
         } else {
             return false;
         };
         [
-            (CompareRelation::LessEqual, zero),
-            (CompareRelation::LessThan, one),
+            (CompareRelation::LessEqual, 0),
+            (CompareRelation::LessThan, 1),
         ]
         .into_iter()
-        .any(|(relation, endpoint)| {
+        .any(|(relation, bits)| {
+            let endpoint = KernelTerm::machine_word(spelling, bits);
             facts.known_stored_condition_value(&StoredConditionTerm::machine_compare(
                 width,
                 relation,
-                [
-                    crate::kernel::MachineOperandView::Old(divisor),
-                    crate::kernel::MachineOperandView::Old(&endpoint),
-                ],
+                [divisor, MachineOperandView::Shared(&endpoint)],
             )) == Some(true)
         })
     }
@@ -14172,7 +14157,7 @@ mod execution_variable_ceiling_tests {
                     word(4),
                     crate::kernel::LoadKind::Int32,
                 )),
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+                crate::kernel::MachineOperandView::Shared(&KernelTerm::int32_literal(0)),
             ],
         )
     }
@@ -16210,7 +16195,7 @@ pub(in crate::kernel) fn element_index_is_nonnegative_view(
     signed_index_constant(term).is_some_and(|value| value >= 0)
         || assumptions.is_some_and(|a| {
             a.proves_element_endpoint_order_views(
-                MachineOperandView::Old(&OldMachineTerm::constant(0)),
+                MachineOperandView::Shared(&KernelTerm::int32_literal(0)),
                 term,
             )
         })
@@ -16276,7 +16261,7 @@ pub(in crate::kernel) fn exact_affine_index_difference_views(
         || assumptions.is_some_and(|a| {
             a.proves_element_endpoint_order_views(
                 start,
-                MachineOperandView::Old(&OldMachineTerm::constant(0)),
+                MachineOperandView::Shared(&KernelTerm::int32_literal(0)),
             )
         }))
     .then_some(residue)

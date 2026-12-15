@@ -556,15 +556,15 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     crate::kernel::machine_integer::bounds::constant_shift_count(rhs)
                         .map(BigInt::from)
                 } else {
-                    rhs.literal()
-                        .and_then(|n| format.constant_from_term(&n))
+                    rhs.direct_literal()
+                        .and_then(|n| n.constant_at(format))
                         .map(|n| n.to_integer())
                 };
             if amount.is_none() && op == MachineBinaryOp::BitwiseAnd {
                 commuted = true;
                 amount = lhs
-                    .literal()
-                    .and_then(|n| format.constant_from_term(&n))
+                    .direct_literal()
+                    .and_then(|n| n.constant_at(format))
                     .map(|n| n.to_integer());
             }
             let Some(amount) = amount else {

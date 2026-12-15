@@ -958,10 +958,7 @@ fn int32_order(
 }
 
 fn int32_literal(operand: crate::kernel::MachineOperandView<'_>) -> Option<i32> {
-    operand
-        .literal()
-        .and_then(|term| term.constant32())
-        .map(|bits| bits as i32)
+    operand.direct_word32().map(|bits| bits as i32)
 }
 
 /// Walk the written signed additions and require each intermediate range to fit.
@@ -2747,10 +2744,10 @@ pub(crate) fn promoted_right_shift_bound(goal: &Proposition) -> Option<bool> {
         .operands
         .each_ref()
         .map(|operand| operand.operand_view());
-    let (operand, literal, reversed) = if let Some(literal) = right.literal() {
+    let (operand, literal, reversed) = if let Some(literal) = right.direct_literal() {
         (left, literal, false)
     } else {
-        (right, left.literal()?, true)
+        (right, left.direct_literal()?, true)
     };
     use CompareRelation as R;
     let relation = match (comparison.relation, reversed, *expected) {
@@ -2796,7 +2793,7 @@ pub(crate) fn promoted_right_shift_bound(goal: &Proposition) -> Option<bool> {
     }
     let (minimum, maximum) = narrow.format().bounds();
     let maximum = maximum >> count;
-    let endpoint = format.constant_from_term(&literal)?.to_integer();
+    let endpoint = literal.constant_at(format)?.to_integer();
     Some(match relation {
         R::LessThan => maximum < endpoint,
         R::LessEqual => maximum <= endpoint,
@@ -2964,7 +2961,7 @@ pub(crate) fn word_order_excludes_literal(goal: &Proposition, premise: &Proposit
         .map(|operand| operand.operand_view());
     let Some((value, literal)) = [(a, b), (b, a)]
         .into_iter()
-        .find_map(|(value, literal)| Some((value, literal.literal()?)))
+        .find_map(|(value, literal)| Some((value, literal.direct_literal()?)))
     else {
         return false;
     };
@@ -2976,9 +2973,8 @@ pub(crate) fn word_order_excludes_literal(goal: &Proposition, premise: &Proposit
     {
         return false;
     }
-    let Some(excluded) = case
-        .format
-        .constant_from_term(&literal)
+    let Some(excluded) = literal
+        .constant_at(case.format)
         .and_then(|term| term.to_i128())
     else {
         return false;
@@ -2993,8 +2989,8 @@ pub(crate) fn word_order_excludes_literal(goal: &Proposition, premise: &Proposit
         .into_iter()
         .any(|(word, endpoint, upper)| {
             endpoint
-                .literal()
-                .and_then(|term| case.format.constant_from_term(&term))
+                .direct_literal()
+                .and_then(|term| term.constant_at(case.format))
                 .and_then(|term| term.to_i128())
                 .is_some_and(|endpoint| {
                     let (lower, upper) = if upper {
@@ -3027,10 +3023,14 @@ pub(crate) fn odd_product_nonzero_requirement(goal: &Proposition) -> Option<Prop
         return [(left, right), (right, left)]
             .into_iter()
             .find_map(|(product, zero)| {
-                let zero = zero.literal()?;
-                let is_zero = match width {
-                    32 => zero.constant32() == Some(0),
-                    64 => zero.bitvector64_as_const() == Some(0),
+                let (ty, bits) = zero.direct_literal()?.written_bits();
+                let is_zero = match (width, ty) {
+                    (32, MachineIntegerType::Int32 | MachineIntegerType::UInt32) => {
+                        bits as u32 == 0
+                    }
+                    (64, MachineIntegerType::Int64 | MachineIntegerType::UInt64) => {
+                        bits as u64 == 0
+                    }
                     _ => false,
                 };
                 if is_zero {
@@ -3206,8 +3206,8 @@ pub(super) fn bitwise_division_disequality(
         .into_iter()
         .any(|(word, literal)| {
             let value = literal
-                .literal()
-                .and_then(|term| view.format.constant_from_term(&term));
+                .direct_literal()
+                .and_then(|term| term.constant_at(view.format));
             match value.and_then(|value| value.to_i128()) {
                 Some(0) => bitwise_divisor_excludes(view.format, word, false, &mut holds),
                 Some(-1) => bitwise_divisor_excludes(view.format, word, true, &mut holds),

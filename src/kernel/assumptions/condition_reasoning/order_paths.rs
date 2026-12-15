@@ -770,6 +770,11 @@ impl PureFactContext {
         right: MachineOperandView<'_>,
     ) -> Option<bool> {
         use crate::kernel::assumptions::checked_scalar_facts::ScalarOperandKey as Key;
+        let is_endpoint = |operand: MachineOperandView<'_>, value: i32| {
+            operand.direct_literal().is_some_and(|literal| {
+                literal.written_bits() == (MachineIntegerType::Int32, u128::from(value as u32))
+            })
+        };
         let skip_empty_const_mismatch = !self.equality_graph.has_any_inputs()
             && match (left.word32_constant(), right.word32_constant()) {
                 (Some(_), None) => right.cast().is_none(),
@@ -804,9 +809,7 @@ impl PureFactContext {
                 ) {
                     return Some(result);
                 }
-                if right.literal() == Some(signed_int_min_term())
-                    || left.literal() == Some(signed_int_max_term())
-                {
+                if is_endpoint(right, i32::MIN) || is_endpoint(left, i32::MAX) {
                     return Some(false);
                 }
                 if self.subtract_same_const_order_fact_views(left, right, true)
@@ -854,9 +857,7 @@ impl PureFactContext {
                 ) {
                     return Some(result);
                 }
-                if left.literal() == Some(signed_int_min_term())
-                    || right.literal() == Some(signed_int_max_term())
-                {
+                if is_endpoint(left, i32::MIN) || is_endpoint(right, i32::MAX) {
                     return Some(true);
                 }
                 if self.difference_graph_proves_order_views(left, right, false)
@@ -904,9 +905,7 @@ impl PureFactContext {
                 ) {
                     return Some(result);
                 }
-                if right.literal() == Some(signed_int_max_term())
-                    || left.literal() == Some(signed_int_min_term())
-                {
+                if is_endpoint(right, i32::MAX) || is_endpoint(left, i32::MIN) {
                     return Some(false);
                 }
                 if self.difference_graph_proves_order_views(right, left, true)
@@ -918,7 +917,7 @@ impl PureFactContext {
                     // the int32 maximum, so `x + 1 > x` and `INT32_MAX > x`
                     // are decided as `x < x + 1` and `x < INT32_MAX` are.
                     || self.constant_offset_is_proven(right, left, false, true)
-                    || left.literal() == Some(signed_int_max_term())
+                    || is_endpoint(left, i32::MAX)
                         && self.decide_written_operand_comparison(MachineIntegerType::Int32, CompareRelation::LessThan, right, left) == Some(true)
                 {
                     Some(true)
@@ -949,9 +948,7 @@ impl PureFactContext {
                 ) {
                     return Some(result);
                 }
-                if right.literal() == Some(signed_int_min_term())
-                    || left.literal() == Some(signed_int_max_term())
-                {
+                if is_endpoint(right, i32::MIN) || is_endpoint(left, i32::MAX) {
                     return Some(true);
                 }
                 if self.difference_graph_proves_order_views(right, left, false)
