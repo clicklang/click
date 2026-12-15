@@ -2433,23 +2433,20 @@ fn verify_kernel_standard_theorem_axiom(
         law @ ("click::separation::separate_elements" | "click::separation::distinct_elements"),
     ) = theorem.name().split("::<").next()
     {
-        let parameter = |index: usize| match context.values.get(theorem.parameters()[index].name())
-        {
-            Some(ProgramValue::Int32(value)) => value
-                .export_written_word()
-                .map(|word| (MachineIntegerType::Int32, word))
-                .ok_or_else(|| ClickError::new("elements index has no written int32 word")),
-            Some(ProgramValue::Int64(value)) => value
-                .export_written_word()
-                .map(|word| (MachineIntegerType::Int64, word))
-                .ok_or_else(|| ClickError::new("elements index has no written int64 word")),
-            Some(ProgramValue::UInt64(value)) => value
-                .export_written_word()
-                .map(|word| (MachineIntegerType::UInt64, word))
-                .ok_or_else(|| ClickError::new("elements index has no written uint64 word")),
-            _ => Err(ClickError::new(
-                "elements indices must be int32, int64, or uint64",
-            )),
+        let parameter = |index: usize| {
+            context
+                .values
+                .get(theorem.parameters()[index].name())
+                .and_then(ProgramValue::written_integer_operand)
+                .filter(|(format, _)| {
+                    matches!(
+                        format,
+                        MachineIntegerType::Int32
+                            | MachineIntegerType::Int64
+                            | MachineIntegerType::UInt64
+                    )
+                })
+                .ok_or_else(|| ClickError::new("elements indices must be int32, int64, or uint64"))
         };
         let Some(ProgramValue::Pointer(pointer)) =
             context.values.get(theorem.parameters()[0].name())
@@ -2482,19 +2479,18 @@ fn verify_kernel_standard_theorem_axiom(
                 | "click::separation::separate_adjacent_ranges"
         )
     ) {
-        let parameter = |index: usize| match context.values.get(theorem.parameters()[index].name())
-        {
-            Some(ProgramValue::Int32(value)) => value
-                .export_written_word()
-                .map(|word| (MachineIntegerType::Int32, word))
-                .ok_or_else(|| ClickError::new("interval bound has no written int32 word")),
-            Some(ProgramValue::UInt64(value)) => value
-                .export_written_word()
-                .map(|word| (MachineIntegerType::UInt64, word))
-                .ok_or_else(|| ClickError::new("interval bound has no written uint64 word")),
-            _ => Err(ClickError::new(
-                "interval law bounds must be int32 or uint64",
-            )),
+        let parameter = |index: usize| {
+            context
+                .values
+                .get(theorem.parameters()[index].name())
+                .and_then(ProgramValue::written_integer_operand)
+                .filter(|(format, _)| {
+                    matches!(
+                        format,
+                        MachineIntegerType::Int32 | MachineIntegerType::UInt64
+                    )
+                })
+                .ok_or_else(|| ClickError::new("interval law bounds must be int32 or uint64"))
         };
         let Some(ProgramValue::Pointer(pointer)) =
             context.values.get(theorem.parameters()[0].name())
@@ -2530,9 +2526,9 @@ fn verify_kernel_standard_theorem_axiom(
                 pointer.clone(),
                 width,
                 format,
-                bounds[0].1.clone(),
-                bounds[1].1.clone(),
-                bounds[2].1.clone(),
+                bounds[0].1,
+                bounds[1].1,
+                bounds[2].1,
                 law == Some("click::separation::contains_joined_ranges"),
             )
         } else if theorem.name().split("::<").next() == Some("click::separation::contains_rebase") {
@@ -2540,8 +2536,8 @@ fn verify_kernel_standard_theorem_axiom(
                 pointer.clone(),
                 width,
                 format,
-                bounds[0].1.clone(),
-                bounds[1].1.clone(),
+                bounds[0].1,
+                bounds[1].1,
             )
         } else if theorem.name().split("::<").next() == Some("click::separation::contains_element")
         {
@@ -2549,19 +2545,19 @@ fn verify_kernel_standard_theorem_axiom(
                 pointer.clone(),
                 width,
                 format,
-                bounds[0].1.clone(),
-                bounds[1].1.clone(),
-                bounds[2].1.clone(),
+                bounds[0].1,
+                bounds[1].1,
+                bounds[2].1,
             )
         } else {
             crate::kernel::prove_separation_subrange(
                 pointer.clone(),
                 width,
                 format,
-                bounds[0].1.clone(),
-                bounds[1].1.clone(),
-                bounds[2].1.clone(),
-                bounds[3].1.clone(),
+                bounds[0].1,
+                bounds[1].1,
+                bounds[2].1,
+                bounds[3].1,
             )
         }
     } else if resource_law_shape(theorem.name()).is_some() {

@@ -3,13 +3,7 @@ use super::*;
 #[test]
 fn subrange_law_does_not_enumerate_the_interval() {
     for format in [MachineIntegerType::Int32, MachineIntegerType::UInt64] {
-        let constant = |n| {
-            if format == MachineIntegerType::UInt64 {
-                OldMachineTerm::uint64_constant(n)
-            } else {
-                OldMachineTerm::constant(n as u32)
-            }
-        };
+        let constant = |n: u64| KernelTerm::machine_word(format, n.into());
         let costs = [4u64, 64, 4096, 1_000_000].map(|length| {
             let _session = crate::kernel::VerificationSession::enter();
             let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -20,10 +14,10 @@ fn subrange_law_does_not_enumerate_the_interval() {
                     ),
                     8,
                     format,
-                    constant(0),
-                    constant(length),
-                    constant(1),
-                    constant(length - 1),
+                    MachineOperandView::Shared(&constant(0)),
+                    MachineOperandView::Shared(&constant(length)),
+                    MachineOperandView::Shared(&constant(1)),
+                    MachineOperandView::Shared(&constant(length - 1)),
                 )
             });
             work
@@ -47,8 +41,8 @@ fn elements_laws_do_not_walk_the_index_distance() {
             let costs = [4i32, 64, 4096, i32::MAX].map(|distance| {
                 let _session = crate::kernel::VerificationSession::enter();
                 let term = |n: i32| match format {
-                    MachineIntegerType::Int32 => OldMachineTerm::constant(n as u32),
-                    _ => OldMachineTerm::int64_constant(i64::from(n)),
+                    MachineIntegerType::Int32 => KernelTerm::int32_literal(n as u32),
+                    _ => crate::kernel::test_terms::int64_literal(i64::from(n)),
                 };
                 let base = Pointer::new(
                     Address::symbolic(Variable(8_390_001)),
@@ -59,8 +53,8 @@ fn elements_laws_do_not_walk_the_index_distance() {
                         base.clone(),
                         width,
                         format,
-                        term(0),
-                        term(distance),
+                        MachineOperandView::Shared(&term(0)),
+                        MachineOperandView::Shared(&term(distance)),
                     )
                 });
                 // The address law builds the same two addresses.
@@ -69,8 +63,8 @@ fn elements_laws_do_not_walk_the_index_distance() {
                         base.clone(),
                         width,
                         format,
-                        term(0),
-                        term(distance),
+                        MachineOperandView::Shared(&term(0)),
+                        MachineOperandView::Shared(&term(distance)),
                     )
                 });
                 (work, address_work)
@@ -119,13 +113,10 @@ fn conjunction_lowering_visits_written_operands_not_ambient_facts() {
         let mut resource = SpecResource::Value(Resource::Emp);
         for i in 0..n {
             let leaf = SpecResource::Value(if memory {
-                Resource::Memory(MemoryRange::new_with_element_width(
+                Resource::Memory(crate::kernel::test_terms::int32_range(
                     Address::symbolic(Variable(8_391_000)),
-                    crate::kernel::MachineOperandView::Old(&0u32.into()),
-                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(
-                        8_392_000 + i as u64,
-                    ))),
-                    4,
+                    KernelTerm::int32_literal(0),
+                    crate::kernel::test_terms::int32_variable(8_392_000 + i as u64),
                 ))
             } else {
                 Resource::Parameter(Variable(i as u64))
@@ -206,13 +197,7 @@ fn viewable_restrict_does_not_walk_compositions_or_enumerate_memory() {
 #[test]
 fn element_containment_does_not_enumerate_its_interval() {
     for format in [MachineIntegerType::Int32, MachineIntegerType::UInt64] {
-        let constant = |n| {
-            if format == MachineIntegerType::UInt64 {
-                OldMachineTerm::uint64_constant(n)
-            } else {
-                OldMachineTerm::constant(n as u32)
-            }
-        };
+        let constant = |n: u64| KernelTerm::machine_word(format, n.into());
         let costs = [4u64, 64, 4096, 1_000_000].map(|length| {
             let _session = crate::kernel::VerificationSession::enter();
             crate::instrumentation::measure_deterministic_work(|| {
@@ -223,9 +208,9 @@ fn element_containment_does_not_enumerate_its_interval() {
                     ),
                     8,
                     format,
-                    constant(0),
-                    constant(length),
-                    constant(length - 1),
+                    MachineOperandView::Shared(&constant(0)),
+                    MachineOperandView::Shared(&constant(length)),
+                    MachineOperandView::Shared(&constant(length - 1)),
                 )
             })
             .1
@@ -241,13 +226,7 @@ fn element_containment_does_not_enumerate_its_interval() {
 #[test]
 fn rebase_law_does_not_enumerate_its_interval() {
     for format in [MachineIntegerType::Int32, MachineIntegerType::UInt64] {
-        let constant = |n| {
-            if format == MachineIntegerType::UInt64 {
-                OldMachineTerm::uint64_constant(n)
-            } else {
-                OldMachineTerm::constant(n as u32)
-            }
-        };
+        let constant = |n: u64| KernelTerm::machine_word(format, n.into());
         let costs = [4u64, 64, 4096, 1_000_000].map(|length| {
             let _session = crate::kernel::VerificationSession::enter();
             crate::instrumentation::measure_deterministic_work(|| {
@@ -258,8 +237,8 @@ fn rebase_law_does_not_enumerate_its_interval() {
                     ),
                     8,
                     format,
-                    constant(1),
-                    constant(length),
+                    MachineOperandView::Shared(&constant(1)),
+                    MachineOperandView::Shared(&constant(length)),
                 )
             })
             .1
