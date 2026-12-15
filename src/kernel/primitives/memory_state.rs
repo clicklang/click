@@ -2623,18 +2623,11 @@ fn held_value_fingerprint(value: &StoredExecutionValue) -> Option<u64> {
     if let Some(fingerprint) = value
         .native_payload()
         .and_then(recorded_integer_operand)
-        .and_then(recorded_operand_fingerprint)
+        .and_then(held_operand_fingerprint)
     {
         return Some(fingerprint);
     }
     held_algebraic_payload(value).and_then(held_algebraic_fingerprint)
-}
-
-fn recorded_operand_fingerprint(operand: MachineOperandView<'_>) -> Option<u64> {
-    match operand {
-        MachineOperandView::Old(term) => Some(held_term_fingerprint(term)),
-        MachineOperandView::Shared(root) => held_kernel_term_fingerprint(root),
-    }
 }
 
 /// A counted application's bucket: its creation number, never its address.
@@ -3033,7 +3026,7 @@ fn cell_integer_holding(value: &StoredMemoryValue) -> Option<(u64, Option<u64>)>
 
 fn recorded_operand_holding(operand: MachineOperandView<'_>) -> Option<(u64, Option<u64>)> {
     Some((
-        recorded_operand_fingerprint(operand)?,
+        held_operand_fingerprint(operand)?,
         operand
             .held_read_identity()
             .and_then(|(load, kind)| held_load_key_hash((&load, kind))),
@@ -13858,28 +13851,34 @@ mod local_variable_spelling_tests {
     #[test]
     fn recorded_slice_counts_name_only_their_own_written_argument_producer() {
         let _session = crate::kernel::VerificationSession::enter();
-        let word = OldMachineTerm::var(Variable(971_030));
+        use crate::kernel::test_terms as t;
+        let word = t::int32_variable(971_030);
         let applications = [
-            PureFunctionArgument::Value(crate::kernel::int32(word.clone())),
-            PureFunctionArgument::SharedMachine(SharedMachineIntegerTerm::intern(
-                MachineIntegerType::Int32,
-                word,
-            )),
+            PureFunctionArgument::Value(t::int32_value(word.clone())),
+            PureFunctionArgument::SharedMachine(
+                SharedMachineIntegerTerm::from_shared(MachineIntegerType::Int32, word).unwrap(),
+            ),
         ]
         .map(|argument| {
             SharedPureApplication::intern_fixture("local_bytes".into(), vec![argument])
         });
         assert_eq!(applications[0], applications[1]);
         let roots = applications.each_ref().map(KernelTerm::application_count);
-        let written = applications.map(OldMachineTerm::PureApplicationCount);
-        let sums = written
+        let sums = roots.each_ref().map(|count| {
+            t::machine_binary(
+                MachineIntegerType::UInt64,
+                MachineBinaryOp::Add,
+                count.clone(),
+                t::uint64_literal(1),
+            )
+        });
+        let exports = KernelTermExport::machine_export_count();
+        assert!(t::view(&sums[0]).same_predicate_operand(t::view(&sums[1])));
+        let buckets = sums
             .each_ref()
-            .map(|count| OldMachineTerm::add(count.clone(), OldMachineTerm::constant(1)));
-        assert_eq!(sums[0], sums[1]);
-        assert_eq!(
-            held_term_fingerprint(&sums[0]),
-            held_term_fingerprint(&sums[1])
-        );
+            .map(|root| held_kernel_term_fingerprint(root).unwrap());
+        assert_eq!(buckets[0], buckets[1]);
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
         for (a, b) in [(0, 1), (1, 0)] {
             let previous_count =
                 RetainedUInt64::from_slice_count_root(&roots[a]).expect("application count");
@@ -13961,63 +13960,52 @@ mod local_variable_spelling_tests {
     }
 
     #[test]
-    fn held_machine_calls_use_the_native_index_bucket_without_building_output() {
-        use crate::kernel::{IntegerTerm, WrittenWordSlot};
+    fn held_machine_calls_select_their_written_bucket_without_building_output() {
+        use crate::kernel::{WrittenWordSlot, test_terms as t};
+        use std::hash::{DefaultHasher, Hash, Hasher};
 
         let _session = crate::kernel::VerificationSession::enter();
         let format = MachineIntegerType::Int32;
-        let variable = Variable(971_031);
-        let argument = OldMachineTerm::var(variable);
-        let pure = OldMachineTerm::PureFunctionApplication {
-            name: "held_pure".into(),
-            arguments: vec![argument.clone()],
-        };
-        let mixed = OldMachineTerm::ClickFunctionApplication {
-            name: "held_mixed".into(),
-            arguments: vec![PureFunctionArgument::Integer(
-                IntegerTerm::constant_i64(1).into(),
-            )],
-            declared: crate::kernel::DeclaredResultType::int32(),
-        };
-        let observe = |word: &OldMachineTerm| {
-            KernelTerm::machine_observation_leaf(
-                format,
-                SharedMachineIntegerTerm::intern(format, word.clone()),
-            )
-        };
+        let argument = t::int32_variable(971_031);
         let written = KernelTerm::written_word_call(
             format,
             "held_pure".into(),
-            [WrittenWordSlot::from(argument)],
-        );
-        let checked_pure = KernelTerm::machine_word_call(
-            format,
-            "held_pure".into(),
-            vec![KernelTerm::variable(
-                KernelType::Program(ProgramType::Int32),
-                variable,
+            [WrittenWordSlot::from(
+                StoredMachineTerm::from_root(argument.clone()).unwrap(),
             )],
         );
-        let checked = KernelTerm::fixture_call(
+        let pure = KernelTerm::machine_word_call(format, "held_pure".into(), vec![argument]);
+        let mixed = KernelTerm::fixture_call(
             KernelType::Program(ProgramType::Int32),
             "held_mixed".into(),
             vec![KernelTerm::integer_literal(1.into())],
         );
+        let observe = |root: &KernelTerm| {
+            KernelTerm::machine_observation_leaf(
+                format,
+                SharedMachineIntegerTerm::from_shared(format, root.clone()).unwrap(),
+            )
+        };
+        let expected = |shape: HeldMachineShape| {
+            let mut hash = DefaultHasher::new();
+            shape.hash(&mut hash);
+            hash.finish()
+        };
+        let word_bucket = expected(HeldMachineShape::WordCall);
+        let mixed_bucket = expected(HeldMachineShape::Call);
+        assert_ne!(word_bucket, mixed_bucket);
         let name = BindingName::from("held");
         let exports = KernelTermExport::machine_export_count();
-        for (native, retained) in [
-            (&pure, written),
-            (&pure, checked_pure),
-            (&pure, observe(&pure)),
-            (&mixed, checked),
-            (&mixed, observe(&mixed)),
+        for (bucket, retained) in [
+            (word_bucket, observe(&written)),
+            (word_bucket, written),
+            (word_bucket, pure),
+            (mixed_bucket, observe(&mixed)),
+            (mixed_bucket, mixed),
         ] {
             let state = ExecutionState::new()
                 .with_retained_local(name.clone(), ExecutionValue::from(retained.clone()));
-            assert_eq!(
-                held_kernel_term_fingerprint(&retained),
-                Some(held_term_fingerprint(native))
-            );
+            assert_eq!(held_kernel_term_fingerprint(&retained), Some(bucket));
             assert_eq!(
                 state
                     .locals()

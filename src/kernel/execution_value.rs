@@ -1413,8 +1413,8 @@ impl From<ExecutionValue> for StoredExecutionValue {
                     crate::kernel::primitives::held_kernel_term_fingerprint(word.operand_root())
                 }
                 numeric => match numeric.written_integer_operand() {
-                    Some((_, MachineOperandView::Old(word))) => {
-                        Some(crate::kernel::held_term_fingerprint(word))
+                    Some((_, operand @ MachineOperandView::Old(_))) => {
+                        crate::kernel::held_operand_fingerprint(operand)
                     }
                     _ => None,
                 },
@@ -2848,9 +2848,7 @@ mod owned_integer_tests {
                 let local = StoredExecutionValue::from(value.clone());
                 assert_eq!(
                     local.held_word_fingerprint(),
-                    Some(crate::kernel::held_term_fingerprint(
-                        &reads[index].clone().into_word()
-                    ))
+                    Some(crate::kernel::held_read_fingerprint())
                 );
                 assert!(
                     local.0.value.written_machine_read().is_some(),
