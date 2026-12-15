@@ -1390,7 +1390,7 @@ fn both_and_preserves_exact_binders_and_saved_states() {
 }
 
 #[test]
-fn both_surface_conjunction_is_positional_even_for_duplicate_or_reversed_children() {
+fn both_raises_each_child_from_its_kernel_goal_whatever_the_carried_spelling() {
     let predicate_environment = PredicateEnvironment::new(&[]);
     let click_function_environment = ClickFunctionEnvironment::new(&[]);
     let theorem_environment = TheoremEnvironment::new(&[]);
@@ -1402,7 +1402,7 @@ fn both_surface_conjunction_is_positional_even_for_duplicate_or_reversed_childre
     };
     let lower = |surface: &SyntaxProposition| {
         lower_pure_theorem_proposition(
-            "positional both presentation",
+            "kernel both presentation",
             surface,
             ContractEnvironment::new(&context.values, &context.array_refs),
             &context.point,
@@ -1412,53 +1412,49 @@ fn both_surface_conjunction_is_positional_even_for_duplicate_or_reversed_childre
     };
     let first = equality(1);
     let second = equality(2);
-    let duplicate_surface =
-        SyntaxProposition::And(Box::new(first.clone()), Box::new(first.clone()));
-    let duplicate_kernel = Proposition::And(Box::new(lower(&first)), Box::new(lower(&first)));
-    let duplicate = Proof::for_pure_surface_goal(
-        crate::surface::ClaimId::test("duplicate both presentation"),
-        &[],
-        duplicate_kernel,
-        duplicate_surface.clone(),
-        &context,
-        SpecDefinitions::new(&predicate_environment, &click_function_environment),
-        &theorem_environment,
-    );
-    let (split, _, ids) = duplicate
-        .split_focused_both()
-        .expect("duplicate written conjuncts retain their positional spellings");
-    assert_eq!(
-        split.focus_branch(ids[0]).unwrap().surface_goal(),
-        Some(&first)
-    );
-    assert_eq!(
-        split.focus_branch(ids[1]).unwrap().surface_goal(),
-        Some(&first)
-    );
-
-    let reversed_surface =
-        SyntaxProposition::And(Box::new(second.clone()), Box::new(first.clone()));
-    let reversed = Proof::for_pure_surface_goal(
-        crate::surface::ClaimId::test("reversed both presentation"),
-        &[],
-        Proposition::And(Box::new(lower(&first)), Box::new(lower(&second))),
-        reversed_surface,
-        &context,
-        SpecDefinitions::new(&predicate_environment, &click_function_environment),
-        &theorem_environment,
-    );
-    let error = match reversed.split_focused_both() {
-        Ok(_) => panic!("reversed written children must not be remapped by a set-like match"),
-        Err(error) => error,
-    };
-    assert!(
-        error.message().contains("child order does not match"),
-        "{error:?}"
-    );
+    let kernel_children = [lower(&first), lower(&second)];
+    // A carried spelling that is reversed, unrelated, or does not lower at
+    // all no longer decides the split: the children are the kernel's, and
+    // each one's spelling, when it has one, lowers back to it.
+    for carried in [
+        SyntaxProposition::And(Box::new(second.clone()), Box::new(first.clone())),
+        equality(3),
+        SyntaxProposition::PredicateCall {
+            name: "missing".to_string(),
+            arguments: Vec::new(),
+        },
+    ] {
+        let root = Proof::for_pure_surface_goal(
+            crate::surface::ClaimId::test("kernel both presentation"),
+            &[],
+            Proposition::And(
+                Box::new(kernel_children[0].clone()),
+                Box::new(kernel_children[1].clone()),
+            ),
+            carried.clone(),
+            &context,
+            SpecDefinitions::new(&predicate_environment, &click_function_environment),
+            &theorem_environment,
+        );
+        let (split, _, ids) = root
+            .split_focused_both()
+            .expect("the split follows the kernel conjunction");
+        for (id, kernel) in ids.into_iter().zip(&kernel_children) {
+            let child = split.focus_branch(id).unwrap();
+            assert_eq!(child.goal(), Some(kernel));
+            assert_ne!(child.surface_goal(), Some(&carried));
+            if let Some(spelled) = child.surface_goal() {
+                assert!(crate::kernel::proof::propositions_are_alpha_equal(
+                    &lower(spelled),
+                    kernel
+                ));
+            }
+        }
+    }
 }
 
 #[test]
-fn both_preserves_written_body_across_an_inserted_guard_and_reverifies_cold() {
+fn both_splits_across_an_inserted_guard_and_reverifies_cold() {
     let parsed_function =
         syntax::parse_function("void noop() {}").expect("test function should parse");
     let state = ExecutionState::new();
@@ -1500,12 +1496,7 @@ fn both_preserves_written_body_across_an_inserted_guard_and_reverifies_cold() {
     );
     let (split, split_id, ids) = root
         .split_focused_both()
-        .expect("checked body correspondence should cross the inserted guard");
-    assert!(split.focus_branch(ids[0]).unwrap().surface_goal().is_none());
-    assert_eq!(
-        split.focus_branch(ids[1]).unwrap().surface_goal(),
-        Some(&body_surface)
-    );
+        .expect("the split follows the kernel conjunction");
     let marker = split.conjunction_checkpoint(ids).unwrap();
     let left = split
         .focus_branch(ids[0])
@@ -1546,81 +1537,6 @@ fn both_preserves_written_body_across_an_inserted_guard_and_reverifies_cold() {
         .expect("hidden-guard simplification should remain bounded")
         .expect("both normalized children should close");
     assert!(smart.is_complete());
-}
-
-#[test]
-fn both_rejects_an_unsupported_written_child_correspondence_boundedly() {
-    let predicates = PredicateEnvironment::new(&[]);
-    let functions = ClickFunctionEnvironment::new(&[]);
-    let theorems = TheoremEnvironment::new(&[]);
-    let context = pure_identity_fixture();
-    let guard =
-        Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(false), false);
-    let body = Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true);
-    let unsupported = SyntaxProposition::Comparison {
-        left: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32_value(1))),
-        operator: ComparisonOperator::Equal,
-        right: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32_value(2))),
-    };
-    let root = Proof::for_pure_surface_goal(
-        crate::surface::ClaimId::test("unsupported both presentation"),
-        &[],
-        Proposition::And(Box::new(guard), Box::new(body)),
-        unsupported,
-        &context,
-        SpecDefinitions::new(&predicates, &functions),
-        &theorems,
-    );
-    let retained = root.clone();
-    let error = match root.split_focused_both() {
-        Ok(_) => panic!("an unrelated written proposition must not attach to a child"),
-        Err(error) => error,
-    };
-    assert!(
-        error.message().contains("cannot preserve its written goal"),
-        "{error:?}"
-    );
-    assert!(root.state.shares_state_with(&retained.state));
-    assert!(Arc::ptr_eq(&root.node, &retained.node));
-    assert!(root.certificate().steps().is_empty());
-}
-
-#[test]
-fn both_rejects_unlowerable_child_without_exact_parent_metadata() {
-    let predicates = PredicateEnvironment::new(&[]);
-    let functions = ClickFunctionEnvironment::new(&[]);
-    let theorems = TheoremEnvironment::new(&[]);
-    let context = pure_identity_fixture();
-    let kernel = Proposition::And(
-        Box::new(Proposition::condition_is(
-            crate::kernel::StoredConditionTerm::constant(true),
-            true,
-        )),
-        Box::new(Proposition::condition_is(
-            crate::kernel::StoredConditionTerm::constant(false),
-            false,
-        )),
-    );
-    let root = Proof::for_pure_surface_goal(
-        crate::surface::ClaimId::test("unlowerable both presentation"),
-        &[],
-        kernel,
-        SyntaxProposition::PredicateCall {
-            name: "missing".to_string(),
-            arguments: Vec::new(),
-        },
-        &context,
-        SpecDefinitions::new(&predicates, &functions),
-        &theorems,
-    );
-    let error = match root.split_focused_both() {
-        Ok(_) => panic!("an unlowerable child must not receive a guessed spelling"),
-        Err(error) => error,
-    };
-    assert!(
-        error.message().contains("candidate did not lower"),
-        "{error:?}"
-    );
 }
 
 #[test]
