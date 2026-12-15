@@ -96,7 +96,7 @@ impl SpecValue {
                 return Some(value.common_operand());
             }
             if let Some((MachineIntegerType::Int32, word)) = value.machine()
-                && word.word32_constant() == Some(0)
+                && MachineOperandView::Shared(word).word32_constant() == Some(0)
             {
                 return Some(KernelTerm::shared_pointer_value(
                     Pointer::new(Address::null(), ty).into_shared(),
@@ -144,7 +144,7 @@ impl SpecValue {
             {
                 Some(value.common_operand())
             } else if let Some((MachineIntegerType::Int32, word)) = value.machine()
-                && word.word32_constant() == Some(0)
+                && MachineOperandView::Shared(word).word32_constant() == Some(0)
             {
                 Some(KernelTerm::shared_pointer_value(
                     Pointer::new(Address::null(), ty).into_shared(),
@@ -214,8 +214,8 @@ impl SpecValue {
             let Some((condition, expected)) = conditional_guard(proposition) else {
                 return Ok((then_value == else_value).then(|| then_value.clone()));
             };
-            let left = KernelTerm::retained_machine_operand(format, left);
-            let right = KernelTerm::retained_machine_operand(format, right);
+            let left = left.with_machine_observation_type(format);
+            let right = right.with_machine_observation_type(format);
             let (left, right) = if expected {
                 (left, right)
             } else {
@@ -344,11 +344,11 @@ impl SpecValue {
         // A native integer, or a pointer-integer's numeric part, borrows its
         // written operand like a shared one.
         let operand = match self {
-            Self::Native(value) => value.numeric_value().written_integer_operand(),
+            Self::Native(value) => value.numeric_value().written_integer_root(),
             Self::Shared(_) => self.machine(),
         };
         let (format, view) = operand?;
-        Some(match view.observe(format)? {
+        Some(match MachineOperandView::Shared(view).observe(format)? {
             IntegerTerm::Machine(machine) if machine.shared_operand().is_some() => {
                 IntegerTerm::Machine(SharedMachineIntegerTerm::observe_shared(
                     machine.ty(),
@@ -406,12 +406,12 @@ impl SpecValue {
             let (MachineIntegerType::Int32, bound) = bound.machine()? else {
                 return None;
             };
-            let (MachineIntegerType::Int32, bits) = bound.written_literal_bits()? else {
+            let (MachineIntegerType::Int32, bits) =
+                MachineOperandView::Shared(bound).written_literal_bits()?
+            else {
                 return None;
             };
-            let (format, MachineOperandView::Shared(read)) = read.machine()? else {
-                return None;
-            };
+            let (format, read) = read.machine()?;
             if !matches!(format.format().bits(), 8 | 16) {
                 return None;
             }
@@ -495,8 +495,11 @@ impl SpecValue {
                 _ => return None,
             })
         };
-        let left_operand = self.machine();
-        let right_operand = right.machine();
+        let [left_operand, right_operand] = [self, right].map(|value| {
+            value
+                .machine()
+                .map(|(format, root)| (format, MachineOperandView::Shared(root)))
+        });
         // Equality reads the same 64 bits at either signedness. A match
         // already at that width need not be converted to a native word
         // (its arms can contain retained calls with no native spelling).
@@ -1740,7 +1743,8 @@ mod condition_output_tests {
             ] {
                 for guard in [false, true] {
                     use crate::kernel::machine_integer::comparison;
-                    let operands = [left.machine().unwrap().1, right.machine().unwrap().1];
+                    let operands = [left.machine().unwrap().1, right.machine().unwrap().1]
+                        .map(MachineOperandView::Shared);
                     let expected = if guard {
                         comparison::logical_conditional_guard_for_operand_views(
                             format, relation, operands,
@@ -1796,7 +1800,8 @@ mod condition_output_tests {
                     let expected = logical_condition_for_operand_views(
                         format,
                         relation,
-                        [left.machine().unwrap().1, right.machine().unwrap().1],
+                        [left.machine().unwrap().1, right.machine().unwrap().1]
+                            .map(MachineOperandView::Shared),
                     );
                     let Proposition::ConditionIs(stored, truth) = left
                         .comparison_in(operator, &right, guard)

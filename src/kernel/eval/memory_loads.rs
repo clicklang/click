@@ -853,7 +853,7 @@ fn evaluate_indexed_read_with_output(
                     let root = cell.scalar_operand(format, kind);
                     let (_, [read, selected]) = super::operators::matching_wide_integer_operands(
                         (format, MachineOperandView::Shared(&root)),
-                        (carrier, operand),
+                        (carrier, operand.into()),
                     )?;
                     Some(crate::kernel::IntegerComparisonOperator::Equal.condition(read, selected))
                 }
@@ -861,7 +861,7 @@ fn evaluate_indexed_read_with_output(
                     crate::kernel::machine_integer::comparison::condition_for_operand_views(
                         format,
                         CompareRelation::Equal,
-                        [MachineOperandView::Shared(&read), operand],
+                        [MachineOperandView::Shared(&read), operand.into()],
                     ),
                 ),
             }
@@ -1504,11 +1504,11 @@ fn plain_wide_cell_operand(
         format,
         MachineIntegerType::Int64 | MachineIntegerType::UInt64
     ) || format.program_type() != value_type
-        || matches!(operand, MachineOperandView::Shared(root) if !root.is_shared_machine_operand())
+        || !operand.is_shared_machine_operand()
     {
         return None;
     }
-    Some(operand)
+    Some(operand.into())
 }
 
 /// Adds the side equation between a C read kept at its written address and
@@ -8966,7 +8966,9 @@ mod tests {
             .expect("symbolic scalar read");
             let (result_format, operand) = value.machine().expect("machine read");
             assert_eq!(result_format, format);
-            let (point, selected, kind) = operand.written_read_point().expect("selected read");
+            let (point, selected, kind) = MachineOperandView::Shared(operand)
+                .written_read_point()
+                .expect("selected read");
             assert_eq!(selected, cell);
             assert_eq!(kind, LoadKind::Int32);
             let expected = site

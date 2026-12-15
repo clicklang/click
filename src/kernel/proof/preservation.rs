@@ -527,7 +527,7 @@ fn observation_equality(
         let condition = crate::kernel::machine_integer::comparison::stored_logical_comparison(
             format,
             CompareRelation::Equal,
-            [after_word, before_word],
+            [after_word, before_word].map(crate::kernel::MachineOperandView::Shared),
             false,
         );
         return Some(Proposition::condition_is(condition, true));

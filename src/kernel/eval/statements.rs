@@ -2096,7 +2096,7 @@ fn execute_program_heap_allocate_to_paths(
             && let Some((format @ (MachineIntegerType::Int32 | MachineIntegerType::UInt32), word)) =
                 value.machine()
             && let Some(refusal) = word_allocation_size_validity_refusal(
-                word,
+                word.into(),
                 format == MachineIntegerType::UInt32,
                 format == MachineIntegerType::UInt32,
                 count_width,
@@ -2920,6 +2920,7 @@ fn heap_pointer_argument(value: &ExecutionValue, null_type: ProgramType) -> Opti
     let (MachineIntegerType::Int32, operand) = value.machine()? else {
         return None;
     };
+    let operand = MachineOperandView::Shared(operand);
     if operand.word_call().is_some() {
         return None;
     }

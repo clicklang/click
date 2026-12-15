@@ -54,7 +54,7 @@ impl<'a> ScalarReadDescriptor<'a> {
     }
 
     fn holds_integer_arithmetic(self) -> bool {
-        use crate::kernel::{KernelTermNode, MachineOperandView};
+        use crate::kernel::KernelTermNode;
         let seen_memory = self.point.seen_memory();
         let Some((format, word)) = seen_memory
             .memory()
@@ -70,16 +70,10 @@ impl<'a> ScalarReadDescriptor<'a> {
         {
             return false;
         }
-        match word {
-            MachineOperandView::Old(term) => matches!(
-                term,
-                OldMachineTerm::RetainedBinary { .. } | OldMachineTerm::RetainedUnary(_)
-            ),
-            MachineOperandView::Shared(term) => matches!(
-                term.node(),
-                KernelTermNode::MachineBinary { .. } | KernelTermNode::MachineUnary { .. }
-            ),
-        }
+        matches!(
+            word.node(),
+            KernelTermNode::MachineBinary { .. } | KernelTermNode::MachineUnary { .. }
+        )
     }
 
     /// Only a read of this same cell, or a variable naming such a read, can

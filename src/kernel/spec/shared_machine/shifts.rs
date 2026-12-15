@@ -15,8 +15,8 @@ fn convert(
 
 pub(super) fn apply(
     op: MachineBinaryOp,
-    left: (MachineIntegerType, MachineOperandView<'_>),
-    right: (MachineIntegerType, MachineOperandView<'_>),
+    left: (MachineIntegerType, &KernelTerm),
+    right: (MachineIntegerType, &KernelTerm),
 ) -> Option<PreparedExpression> {
     with_count_width(op, left, right, None)
 }
@@ -27,12 +27,8 @@ pub(super) fn rust(
     right: &SpecValue,
 ) -> Option<PreparedExpression> {
     rust_with_count(op, left, |format, operand_format, operand, bits| {
-        let mut result = with_count_width(
-            op,
-            (operand_format, MachineOperandView::Shared(&operand)),
-            right.machine()?,
-            Some(bits),
-        )?;
+        let mut result =
+            with_count_width(op, (operand_format, &operand), right.machine()?, Some(bits))?;
         // A narrow left shift by a 32-bit count uses the native frontend
         // constructor. Its count-range obligation is retained above.
         if op == MachineBinaryOp::ShiftLeft
@@ -83,7 +79,11 @@ fn rust_with_count(
     } else {
         format
     };
-    let operand = convert(format, retained_operand(format, view), operand_format)?;
+    let operand = convert(
+        format,
+        view.with_machine_observation_type(format),
+        operand_format,
+    )?;
     let mut result = shift(format, operand_format, operand, bits)?;
     let KernelType::Program(result_type) = result.value.ty() else {
         unreachable!()
@@ -95,11 +95,11 @@ fn rust_with_count(
 
 fn with_count_width(
     op: MachineBinaryOp,
-    (left_format, left): (MachineIntegerType, MachineOperandView<'_>),
-    (right_format, right): (MachineIntegerType, MachineOperandView<'_>),
+    (left_format, left): (MachineIntegerType, &KernelTerm),
+    (right_format, right): (MachineIntegerType, &KernelTerm),
     count_width: Option<u32>,
 ) -> Option<PreparedExpression> {
-    let operands = ShiftOperands::new(left_format, left, right_format, right)?;
+    let operands = ShiftOperands::new(left_format, left.into(), right_format, right.into())?;
     Some(logical_shift(op, operands, count_width))
 }
 

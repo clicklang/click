@@ -44,19 +44,6 @@ pub(super) fn apply(
     })
 }
 
-fn promote(
-    source: MachineIntegerType,
-    value: MachineOperandView<'_>,
-    target: MachineIntegerType,
-) -> Option<KernelTerm> {
-    let root = retained_operand(source, value);
-    if source == target {
-        Some(root)
-    } else {
-        cast(&root.into(), target.program_type())
-    }
-}
-
 fn binary(
     format: MachineIntegerType,
     op: MachineBinaryOp,

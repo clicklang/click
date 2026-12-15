@@ -5164,7 +5164,8 @@ fn apply_retained_int64_binary(
         return vec![program_type_mismatch_expression_path(facts, obligations)];
     };
     let result = ProgramValue::Int64(result);
-    let operands = [&left, &right].map(|value| value.machine().expect("promoted signed word").1);
+    let operands =
+        [&left, &right].map(|value| value.machine().expect("promoted signed word").1.into());
     if matches!(
         op,
         MachineBinaryOp::Add | MachineBinaryOp::Subtract | MachineBinaryOp::Multiply

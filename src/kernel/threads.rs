@@ -757,7 +757,7 @@ impl ThreadHandle {
         assumptions: &PureFactContext,
     ) -> Option<Self> {
         if let Some((crate::kernel::MachineIntegerType::UInt64, operand)) = value.machine()
-            && let Some(id) = operand.thread_handle()
+            && let Some(id) = crate::kernel::MachineOperandView::Shared(operand).thread_handle()
         {
             return Some(id);
         }
