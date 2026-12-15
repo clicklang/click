@@ -73,6 +73,12 @@ pub(crate) fn int32_range(base: Address, start: KernelTerm, end: KernelTerm) -> 
     MemoryRange::from_bound_operands(base, stored(start), stored(end), 4, RangeIndexKind::Int32)
 }
 
+/// A literal endpoint of an Integer fold over an int32 range.
+pub(crate) fn int32_fold_endpoint(bits: u32) -> crate::kernel::SharedIntegerRangeEndpoint {
+    crate::kernel::SharedIntegerRangeEndpoint::from_shared(int32_literal(bits))
+        .expect("a shared int32 endpoint")
+}
+
 /// A 32-bit byte count, the size `AllocationSize::int32` builds.
 pub(crate) fn int32_allocation_size(bytes: KernelTerm) -> AllocationSize {
     AllocationSize::from_stored(stored(bytes)).expect("an int32 byte count")

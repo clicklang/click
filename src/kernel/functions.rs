@@ -18981,7 +18981,7 @@ fn view_range_concretely_loadable(memory: &SymbolicMemory, range: &MemoryRange) 
     (start..end).all(|index| {
         let pointer = range.base().with_offset(AddressOffset::add(
             range.base().offset.clone(),
-            AddressOffset::scale_int32(OldMachineTerm::constant(index), i64::from(width)),
+            AddressOffset::constant(i64::from(index as i32) * i64::from(width)),
         ));
         memory.is_loadable_concretely(&pointer, width)
     })

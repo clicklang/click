@@ -6880,10 +6880,8 @@ fn range_fold_surface_separates_integer_and_machine_binder_ids() {
     let state = ExecutionState::new().with_local("n", int32_value(n.clone()));
     let fold = IntegerTerm::RangeFold {
         index: IntegerRangeFoldIndex::Int32 {
-            // TODO(M5-delete): bridge for a callee that still takes the old word
-            start: SharedIntegerRangeEndpoint::intern(old_word(&int32_literal(0))),
-            // TODO(M5-delete): bridge for a callee that still takes the old word
-            end: SharedIntegerRangeEndpoint::intern(old_word(&n)),
+            start: SharedIntegerRangeEndpoint::from_shared(int32_literal(0)).unwrap(),
+            end: SharedIntegerRangeEndpoint::from_shared(n).unwrap(),
         },
         initial: IntegerTerm::constant_i64(0).into(),
         accumulator: id,

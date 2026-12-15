@@ -10951,7 +10951,10 @@ mod integer_range_fold_substitution_tests {
             KernelTerm::machine_binary_shared(format, MachineBinaryOp::Add, [leaf.clone(), leaf]);
         let replacement = SharedMachineIntegerTerm::from_shared(format, root.clone()).unwrap();
         let fold = IntegerTerm::range_fold(
-            int32_index(OldMachineTerm::constant(0), OldMachineTerm::constant(1)),
+            int32_index(
+                crate::kernel::test_terms::int32_literal(0),
+                crate::kernel::test_terms::int32_literal(1),
+            ),
             IntegerTerm::constant_i64(0),
             accumulator,
             item,
@@ -10980,10 +10983,13 @@ mod integer_range_fold_substitution_tests {
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
-    fn int32_index(start: OldMachineTerm, end: OldMachineTerm) -> IntegerRangeFoldIndex {
+    fn int32_index(
+        start: crate::kernel::KernelTerm,
+        end: crate::kernel::KernelTerm,
+    ) -> IntegerRangeFoldIndex {
         IntegerRangeFoldIndex::Int32 {
-            start: SharedIntegerRangeEndpoint::intern(start),
-            end: SharedIntegerRangeEndpoint::intern(end),
+            start: SharedIntegerRangeEndpoint::from_shared(start).unwrap(),
+            end: SharedIntegerRangeEndpoint::from_shared(end).unwrap(),
         }
     }
 
@@ -11016,7 +11022,10 @@ mod integer_range_fold_substitution_tests {
             program_item(free_zero),
         );
         let fold = IntegerTerm::range_fold(
-            int32_index(OldMachineTerm::constant(0), OldMachineTerm::constant(1)),
+            int32_index(
+                crate::kernel::test_terms::int32_literal(0),
+                crate::kernel::test_terms::int32_literal(1),
+            ),
             IntegerTerm::var(accumulator),
             accumulator,
             item,
@@ -11068,7 +11077,10 @@ mod integer_range_fold_substitution_tests {
         let accumulator = Variable(70_011);
         let body = program_item(source);
         let fold = IntegerTerm::range_fold(
-            int32_index(OldMachineTerm::var(source), OldMachineTerm::var(source)),
+            int32_index(
+                crate::kernel::test_terms::int32_var(source),
+                crate::kernel::test_terms::int32_var(source),
+            ),
             program_item(source),
             accumulator,
             source,

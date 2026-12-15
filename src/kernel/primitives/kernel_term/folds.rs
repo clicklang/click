@@ -397,39 +397,6 @@ impl KernelFold {
     }
 
     /// Build the boxed reference term used by the native fold tests.
-    #[cfg(test)]
-    pub(crate) fn export_integer(
-        &self,
-        export: &mut KernelTermExport,
-    ) -> Result<IntegerTerm, &'static str> {
-        if self.result_type() != &KernelType::Integer {
-            return Err("expected Integer fold result");
-        }
-        let [start, end, initial, body] = &self.arguments;
-        let index = match self.index {
-            KernelFoldIndex::Int32 | KernelFoldIndex::UInt64 => {
-                let start = SharedIntegerRangeEndpoint::intern(KernelTermExport::machine(start)?);
-                let end = SharedIntegerRangeEndpoint::intern(KernelTermExport::machine(end)?);
-                if self.index == KernelFoldIndex::Int32 {
-                    IntegerRangeFoldIndex::Int32 { start, end }
-                } else {
-                    IntegerRangeFoldIndex::UInt64 { start, end }
-                }
-            }
-            KernelFoldIndex::Integer => IntegerRangeFoldIndex::Integer {
-                start: export.integer(start)?,
-                end: export.integer(end)?,
-            },
-        };
-        Ok(IntegerTerm::RangeFold {
-            index,
-            initial: export.integer(initial)?,
-            accumulator: self.accumulator,
-            item: self.item,
-            body: export.integer(body)?,
-        })
-    }
-
     pub(crate) fn export_machine(&self) -> Result<OldMachineTerm, &'static str> {
         if self.result_type() != &KernelType::Program(ProgramType::Int32) {
             return Err("expected int32 fold result");
@@ -452,8 +419,11 @@ mod tests {
 
     #[test]
     fn fold_payload_roundtrips_preserve_ranges_binders_and_unreduced_bodies() {
-        let start = SharedIntegerRangeEndpoint::intern(OldMachineTerm::var(Variable(10)));
-        let end = SharedIntegerRangeEndpoint::intern(OldMachineTerm::constant(0));
+        let start = SharedIntegerRangeEndpoint::from_shared(crate::kernel::test_terms::int32_var(
+            Variable(10),
+        ))
+        .unwrap();
+        let end = crate::kernel::test_terms::int32_fold_endpoint(0);
         let indices = [
             IntegerRangeFoldIndex::Int32 {
                 start: start.clone(),
@@ -477,14 +447,16 @@ mod tests {
                 )
                 .into(),
             };
+            let exports = KernelTermExport::machine_export_count();
             let common =
                 KernelFold::import_integer(&mut KernelTermImport::default(), &native).unwrap();
             assert_eq!(
                 common
-                    .export_integer(&mut KernelTermExport::default())
+                    .integer_compatibility(&mut KernelTermExport::default())
                     .unwrap(),
                 native
             );
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
             assert_eq!(common.result_type(), &KernelType::Integer);
             assert!(common.export_machine().is_err());
             let mut changed = common.clone();
@@ -503,7 +475,7 @@ mod tests {
         assert_eq!(common.export_machine().unwrap(), native);
         assert!(
             common
-                .export_integer(&mut KernelTermExport::default())
+                .integer_compatibility(&mut KernelTermExport::default())
                 .is_err()
         );
     }
@@ -784,7 +756,17 @@ mod producer_tests {
             name: "opaque_fold_bound".into(),
             arguments: vec![OldMachineTerm::var(Variable(990001))],
         };
-        let endpoint = SharedIntegerRangeEndpoint::intern(call.clone());
+        // An opaque observation supplied by the Integer interner has no
+        // arithmetic root. Keep that exact observation across the fold boundary.
+        let observe = |word| {
+            let observation = SharedMachineIntegerTerm::intern(MachineIntegerType::Int32, word);
+            SharedIntegerRangeEndpoint::from_shared(KernelTerm::machine_observation_leaf(
+                MachineIntegerType::UInt64,
+                observation,
+            ))
+            .unwrap()
+        };
+        let endpoint = observe(call.clone());
         assert!(endpoint.machine_operand().shared_operand().is_none());
         let input = KernelFold::import_endpoint(MachineIntegerType::UInt64, &endpoint);
         assert!(std::ptr::eq(
@@ -794,7 +776,7 @@ mod producer_tests {
         let produce = |end| {
             IntegerTerm::range_fold(
                 IntegerRangeFoldIndex::UInt64 {
-                    start: SharedIntegerRangeEndpoint::intern(OldMachineTerm::constant(0)),
+                    start: crate::kernel::test_terms::int32_fold_endpoint(0),
                     end,
                 },
                 IntegerTerm::constant_i64(0),
@@ -804,16 +786,14 @@ mod producer_tests {
             )
         };
         let first = produce(endpoint);
-        let second = produce(SharedIntegerRangeEndpoint::intern(call));
+        let second = produce(observe(call));
         let first_root = KernelTermImport::default().integer(&first.into());
         let second_root = KernelTermImport::default().integer(&second.into());
         assert_eq!(first_root, second_root);
-        let changed = produce(SharedIntegerRangeEndpoint::intern(
-            OldMachineTerm::PureFunctionApplication {
-                name: "opaque_fold_bound".into(),
-                arguments: vec![OldMachineTerm::var(Variable(990004))],
-            },
-        ));
+        let changed = produce(observe(OldMachineTerm::PureFunctionApplication {
+            name: "opaque_fold_bound".into(),
+            arguments: vec![OldMachineTerm::var(Variable(990004))],
+        }));
         assert_ne!(
             first_root,
             KernelTermImport::default().integer(&changed.into())

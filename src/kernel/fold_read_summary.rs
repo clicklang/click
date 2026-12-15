@@ -337,10 +337,13 @@ impl CheckedFoldReadSummary {
             return None;
         };
         let endpoint = |template: FoldEndpointTemplate| match template {
-            FoldEndpointTemplate::Literal(value) => Some(SharedMachineIntegerTerm::index(
-                MachineIntegerType::Int32,
-                OldMachineTerm::constant(value),
-            )),
+            FoldEndpointTemplate::Literal(value) => Some(
+                SharedMachineIntegerTerm::from_shared(
+                    MachineIntegerType::Int32,
+                    KernelTerm::int32_literal(value),
+                )
+                .expect("an int32 literal endpoint"),
+            ),
             FoldEndpointTemplate::Parameter(position) => match &arguments[position] {
                 PureFunctionArgument::SharedMachine(value)
                     if value.ty() == MachineIntegerType::Int32 =>
@@ -348,10 +351,12 @@ impl CheckedFoldReadSummary {
                     Some(value.clone())
                 }
                 PureFunctionArgument::Value(ProgramValue::Int32(value)) => {
-                    Some(SharedMachineIntegerTerm::index(
-                        MachineIntegerType::Int32,
-                        value.export_written_word().unwrap(),
-                    ))
+                    // Resolve a registered load name at the same selection
+                    // boundary as an index used in the array address.
+                    Some(
+                        crate::kernel::eval::canonicalized_offset_index(value.operand_root())
+                            .expect("an int32 fold parameter"),
+                    )
                 }
                 _ => None,
             },
@@ -484,9 +489,9 @@ impl BodyChecker<'_> {
         }
     }
 
-    fn bitvector(&self, word: &OldMachineTerm, scope: Scope) -> Result<(), FoldReadDecline> {
-        if MachineOperandView::from(word).written_word32().is_some()
-            || (scope == Scope::Body && word.written_variable() == Some(&self.item))
+    fn bitvector(&self, word: MachineOperandView<'_>, scope: Scope) -> Result<(), FoldReadDecline> {
+        if word.written_input_view().written_word32().is_some()
+            || (scope == Scope::Body && word.variable() == Some(&self.item))
         {
             Ok(())
         } else {
@@ -520,21 +525,14 @@ impl BodyChecker<'_> {
     fn machine(&self, expression: &SpecExpression, scope: Scope) -> Result<(), FoldReadDecline> {
         crate::instrumentation::record_deterministic_work(1);
         match expression {
-            SpecExpression::Value(value) if value.int32_word().is_some() => {
-                let word = value.int32_word().unwrap();
-                if word.written_input_view().written_word32().is_some()
-                    || (scope == Scope::Body && word.variable() == Some(&self.item))
-                {
-                    Ok(())
-                } else {
-                    Err(Self::unsupported("an evaluated machine term"))
-                }
+            SpecExpression::Value(value) if let Some(word) = value.int32_word() => {
+                self.bitvector(word, scope)
             }
             SpecExpression::Value(value) if value.program_type() == ProgramType::Bool => {
                 let ProgramValue::Bool(term) = value.old_form() else {
                     unreachable!()
                 };
-                self.bitvector(term.old_form(), scope)
+                self.bitvector(term.operand_view(), scope)
             }
             SpecExpression::Value(_) => Err(Self::unsupported("a non-int32 value")),
             SpecExpression::ProgramExpression(ProgramExpression::Variable(name)) => {

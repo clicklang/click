@@ -1621,13 +1621,16 @@ fn copy_retained_aggregate_union_member(
             let version = source_point
                 .unchanged_since(source_field, element_type.byte_width())
                 .unwrap_or_else(|| source_point.clone().for_exact_read());
-            let load = OldMachineTerm::read_named(version, source_field.clone(), LoadKind::Int32);
-            let pointer = match load {
-                OldMachineTerm::RetainedVariable(variable) => {
-                    Address::symbolic_function(*variable.variable())
-                }
-                load => source_field.with_offset(AddressOffset::scale_int32(load, 1)),
-            };
+            let read = crate::kernel::WrittenMachineRead::named(
+                version,
+                Box::new(source_field.clone()),
+                LoadKind::Int32,
+            );
+            let index = read.producer(MachineIntegerType::Int32);
+            let pointer = source_field.with_offset(AddressOffset::int32_scaled(
+                SharedAddressOffset::exact_index(&index),
+                1,
+            ));
             ProgramValue::typed_pointer(pointer, element_type)
         }
         _ => return None,

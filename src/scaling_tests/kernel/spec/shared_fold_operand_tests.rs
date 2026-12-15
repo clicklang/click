@@ -119,7 +119,7 @@ fn fold_item_domains_retain_growing_endpoints_at_each_width() {
                 KernelType::Program(format.program_type()),
                 Variable(1003001),
             );
-            let seed = SharedIntegerRangeEndpoint::intern(OldMachineTerm::constant(0));
+            let seed = crate::kernel::test_terms::int32_fold_endpoint(0);
             let exports = KernelTermExport::machine_export_count();
             let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
                 for index in 0..size {

@@ -12405,9 +12405,10 @@ mod dynamic_current_load_tests {
             load_payload(&memory, MachineIntegerType::UInt64),
             MachineIntegerType::UInt64,
         );
-        let endpoint = SharedIntegerRangeEndpoint::intern(OldMachineTerm::var(Variable(995001)))
-            .with_shared_operand(root.with_machine_observation_type(MachineIntegerType::Int32))
-            .unwrap();
+        let endpoint = SharedIntegerRangeEndpoint::from_shared(
+            root.with_machine_observation_type(MachineIntegerType::Int32),
+        )
+        .unwrap();
         assert!(!endpoint.machine_operand().has_boxed_operand());
         let exports = KernelTermExport::machine_export_count();
         let fold = Term::Integer(
