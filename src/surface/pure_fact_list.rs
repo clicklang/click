@@ -200,15 +200,16 @@ fn conjunction_nodes(fact: &Proposition, visit: &mut impl FnMut(&Proposition)) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kernel::{OldMachineTerm, StoredConditionTerm, Variable};
-    use crate::surface::tests::raw_machine_comparison;
+    use crate::kernel::test_terms as t;
+    use crate::kernel::{StoredConditionTerm, Variable};
+    use crate::surface::tests::raw_root_comparison;
 
     fn condition(variable: u64) -> StoredConditionTerm {
-        raw_machine_comparison(
+        raw_root_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
-            &OldMachineTerm::var(Variable(variable)),
-            &OldMachineTerm::constant(0),
+            &t::int32_var(Variable(variable)),
+            &t::int32_literal(0),
         )
     }
 

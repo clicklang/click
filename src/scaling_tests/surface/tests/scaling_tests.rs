@@ -1,6 +1,7 @@
 use super::*;
+use crate::kernel::test_terms as t;
 use crate::kernel::{CompareRelation, MachineIntegerType};
-use crate::surface::tests::raw_machine_comparison;
+use crate::surface::tests::raw_root_comparison;
 
 fn entry_cell_after_local_stores(
     store_count: usize,
@@ -2371,15 +2372,15 @@ fn condition_premise_selection_walks_a_reversed_chain_once() {
     use crate::kernel::search::proposition_search::{
         condition_selection_visits, reset_condition_selection_visits,
     };
-    use crate::kernel::{OldMachineTerm, Proposition, Variable};
+    use crate::kernel::{Proposition, Variable};
 
     let less = |left: u64, right: u64| {
         Proposition::condition_is(
-            raw_machine_comparison(
+            raw_root_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::LessThan,
-                &OldMachineTerm::var(Variable(left)),
-                &OldMachineTerm::var(Variable(right)),
+                &t::int32_var(Variable(left)),
+                &t::int32_var(Variable(right)),
             ),
             true,
         )
@@ -2388,11 +2389,11 @@ fn condition_premise_selection_walks_a_reversed_chain_once() {
         let mut available = Vec::new();
         for index in 0..unrelated {
             available.push(Proposition::condition_is(
-                raw_machine_comparison(
+                raw_root_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::LessThan,
-                    &OldMachineTerm::var(Variable(441_000 + index as u64)),
-                    &OldMachineTerm::constant(1_000 + index as u32),
+                    &t::int32_var(Variable(441_000 + index as u64)),
+                    &t::int32_literal(1_000 + index as u32),
                 ),
                 true,
             ));
@@ -5325,15 +5326,15 @@ fn solve_equality_chain_is_linear_and_unrelated_queries_are_flat() {
 /// the goal, so the failing derivation's work stays flat as they grow.
 #[test]
 fn failing_solve_derivation_ignores_unrelated_disjunctions() {
-    use crate::kernel::{OldMachineTerm, Proposition, PureFactContext, Variable};
+    use crate::kernel::{Proposition, PureFactContext, Variable};
 
     let equal = |variable: u64, value: u32| {
         Proposition::condition_is(
-            raw_machine_comparison(
+            raw_root_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                &OldMachineTerm::var(Variable(variable)),
-                &OldMachineTerm::constant(value),
+                &t::int32_var(Variable(variable)),
+                &t::int32_literal(value),
             ),
             true,
         )
@@ -5350,11 +5351,11 @@ fn failing_solve_derivation_ignores_unrelated_disjunctions() {
                 ));
             }
             let goal = Proposition::condition_is(
-                raw_machine_comparison(
+                raw_root_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::LessThan,
-                    &OldMachineTerm::var(Variable(433_000)),
-                    &OldMachineTerm::constant(5),
+                    &t::int32_var(Variable(433_000)),
+                    &t::int32_literal(5),
                 ),
                 true,
             );
@@ -5380,7 +5381,7 @@ fn failing_solve_derivation_ignores_unrelated_disjunctions() {
 fn failing_solve_derivation_ignores_unrelated_algebraic_disjunctions() {
     use crate::kernel::{
         AlgebraicSchemas, AlgebraicTerm, AlgebraicTermNode, AlgebraicType, AlgebraicValueType,
-        AlgebraicVariantType, OldMachineTerm, Proposition, PureFactContext, Term, Variable,
+        AlgebraicVariantType, Proposition, PureFactContext, Term, Variable,
     };
 
     let variants: std::sync::Arc<[AlgebraicVariantType]> = ["Red", "Black"]
@@ -5434,11 +5435,11 @@ fn failing_solve_derivation_ignores_unrelated_algebraic_disjunctions() {
                 ));
             }
             let goal = Proposition::condition_is(
-                raw_machine_comparison(
+                raw_root_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::LessThan,
-                    &OldMachineTerm::var(Variable(435_000)),
-                    &OldMachineTerm::constant(5),
+                    &t::int32_var(Variable(435_000)),
+                    &t::int32_literal(5),
                 ),
                 true,
             );
@@ -7720,8 +7721,8 @@ fn sequential_proof_ifs_in_a_loop_body_rejoin_instead_of_doubling() {
 #[ignore = "nightly: 0.6s in the parallel gate"]
 fn atomic_memory_evidence_cites_only_connected_conditions() {
     use crate::kernel::{
-        Address, AddressOffset, OldMachineTerm, Proposition, PureFactContext, StoredConditionTerm,
-        SymbolicMemory, Variable,
+        Address, AddressOffset, Proposition, PureFactContext, StoredConditionTerm, SymbolicMemory,
+        Variable,
     };
 
     let memory = SymbolicMemory::new();
@@ -7741,11 +7742,11 @@ fn atomic_memory_evidence_cites_only_connected_conditions() {
     };
     let equal = |left: u64, right: u64| {
         Proposition::condition_is(
-            raw_machine_comparison(
+            raw_root_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                &OldMachineTerm::var(Variable(left)),
-                &OldMachineTerm::var(Variable(right)),
+                &t::int32_var(Variable(left)),
+                &t::int32_var(Variable(right)),
             ),
             true,
         )
@@ -8767,12 +8768,12 @@ fn a_linear_goal_costs_a_constant_per_equality_connected_to_its_atoms() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.8s in the parallel gate"]
 fn recorded_value_names_index_only_the_locals_each_point_changes() {
-    use crate::kernel::{OldMachineTerm, Variable};
+    use crate::kernel::Variable;
     let point = |index| ProgramPointRef {
         region: CodeRegionRef::Region(index),
         kind: ProgramPointKind::Exit,
     };
-    let value = |index: usize| OldMachineTerm::var(Variable(700_000 + index as u64));
+    let value = |index: usize| t::int32_var(Variable(700_000 + index as u64));
     let schema = crate::kernel::ResourceFieldSchema::new(vec![(
         "size".into(),
         crate::kernel::ResourceFieldType::Program(ProgramType::Int32),
@@ -8793,12 +8794,9 @@ fn recorded_value_names_index_only_the_locals_each_point_changes() {
             // Each point binds one new local, and from the second on also
             // gives local `x0` a new value: with `p` below, three changed
             // locals, one new instance and one stored cell per point.
-            state = state.with_local(
-                format!("x{}", index + 1),
-                crate::kernel::int32(value(2 * index)),
-            );
+            state = state.with_local(format!("x{}", index + 1), t::int32_value(value(2 * index)));
             if index > 0 {
-                state = state.with_local("x0", crate::kernel::int32(value(2 * index + 1)));
+                state = state.with_local("x0", t::int32_value(value(2 * index + 1)));
             }
             // And local `p` a pointer into a block of its own, and a new
             // resource instance with one field.
@@ -8817,9 +8815,9 @@ fn recorded_value_names_index_only_the_locals_each_point_changes() {
                                 "object".into(),
                                 vec![].into(),
                                 schema.clone(),
-                                vec![crate::kernel::AlgebraicValue::Program(
-                                    crate::kernel::int32(value(4 * size + index)),
-                                )]
+                                vec![crate::kernel::AlgebraicValue::Program(t::int32_value(
+                                    value(4 * size + index),
+                                ))]
                                 .into(),
                             )
                             .unwrap(),
@@ -8832,7 +8830,7 @@ fn recorded_value_names_index_only_the_locals_each_point_changes() {
                     crate::kernel::AddressBase::Concrete("cells".into()),
                     AddressOffset::constant(4 * index as i64),
                 ),
-                crate::kernel::int32(value(6 * size + index)),
+                t::int32_value(value(6 * size + index)),
             );
             state = state.with_memory(memory);
             let (((), work), persistent) = crate::persistent::measure_persistent_work(|| {
@@ -8853,7 +8851,7 @@ fn recorded_value_names_index_only_the_locals_each_point_changes() {
         for (term, expected) in [(value(3), point(1)), (value(2 * size - 1), point(size - 1))] {
             let (named, work) = crate::instrumentation::measure_deterministic_work(|| {
                 retained_states
-                    .point_naming_integer(crate::kernel::MachineOperandView::Old(&term))
+                    .point_naming_integer(crate::kernel::MachineOperandView::Shared(&term))
                     .map(|(selector, name, _)| (selector.clone(), name.to_string()))
             });
             assert_eq!(
@@ -8865,7 +8863,7 @@ fn recorded_value_names_index_only_the_locals_each_point_changes() {
         // A value no recorded local held has no name.
         assert!(
             retained_states
-                .point_naming_integer(crate::kernel::MachineOperandView::Old(&value(10 * size)))
+                .point_naming_integer(crate::kernel::MachineOperandView::Shared(&value(10 * size)))
                 .is_none()
         );
         // The first pointer `p` held is found by its block at its point.
@@ -8881,9 +8879,9 @@ fn recorded_value_names_index_only_the_locals_each_point_changes() {
         // The value the first point stored is found by its fingerprint.
         let (cell, work) = crate::instrumentation::measure_deterministic_work(|| {
             retained_states
-                .newest_point_holding_cell_integer(crate::kernel::MachineOperandView::Old(&value(
-                    6 * size,
-                )))
+                .newest_point_holding_cell_integer(crate::kernel::MachineOperandView::Shared(
+                    &value(6 * size),
+                ))
                 .map(|(selector, _)| selector.clone())
         });
         assert_eq!(cell, Some(ProgramPointSelector::from(point(0))));

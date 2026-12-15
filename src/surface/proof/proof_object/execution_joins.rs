@@ -4335,14 +4335,15 @@ fn migrate_arm_metadata(
 #[cfg(test)]
 mod progress_tests {
     use super::*;
-    use crate::surface::tests::raw_machine_comparison;
+    use crate::kernel::test_terms as t;
+    use crate::surface::tests::raw_root_comparison;
     fn indexed_fact(index: u32) -> Proposition {
         Proposition::condition_is(
-            raw_machine_comparison(
+            raw_root_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::LessThan,
-                &OldMachineTerm::var(Variable(0)),
-                &OldMachineTerm::constant(index),
+                &t::int32_var(Variable(0)),
+                &t::int32_literal(index),
             ),
             true,
         )
@@ -4400,11 +4401,11 @@ mod progress_tests {
             ProofAssertion::Fact(written),
         ];
         let comparison = Proposition::condition_is(
-            raw_machine_comparison(
+            raw_root_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::LessThan,
-                &OldMachineTerm::var(Variable(71_000)),
-                &OldMachineTerm::constant(10),
+                &t::int32_var(Variable(71_000)),
+                &t::int32_literal(10),
             ),
             true,
         );

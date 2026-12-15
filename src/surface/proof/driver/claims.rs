@@ -7160,7 +7160,8 @@ fn captured_boolean_return_splits<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::surface::tests::raw_machine_comparison;
+    use crate::kernel::test_terms as t;
+    use crate::surface::tests::raw_root_comparison;
 
     #[test]
     fn deferred_cases_retain_prefixes_closers_and_duplicate_execution_paths() {
@@ -7259,11 +7260,11 @@ mod tests {
 
     #[test]
     fn inconsistent_context_is_not_sibling_path_evidence() {
-        let left = OldMachineTerm::var(Variable(1));
-        let right = OldMachineTerm::var(Variable(2));
+        let left = t::int32_var(Variable(1));
+        let right = t::int32_var(Variable(2));
         let assumptions = PureFactContext::new()
             .assume_proposition(Proposition::condition_is(
-                raw_machine_comparison(
+                raw_root_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::LessThan,
                     &left,
@@ -7272,7 +7273,7 @@ mod tests {
                 true,
             ))
             .assume_proposition(Proposition::condition_is(
-                raw_machine_comparison(
+                raw_root_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::LessThan,
                     &right,
@@ -7285,7 +7286,7 @@ mod tests {
         // conflict, and the inconsistency guard is what stops that conflict
         // from being read as sibling-path evidence.
         let exactly_refuted = Proposition::condition_is(
-            raw_machine_comparison(
+            raw_root_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::LessThan,
                 &right_term,
@@ -7302,11 +7303,11 @@ mod tests {
         // reason since the general prover left the kernel: the exact routes
         // report no conflict at all rather than deriving one by explosion.
         let unrelated = Proposition::condition_is(
-            raw_machine_comparison(
+            raw_root_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::LessThan,
-                &OldMachineTerm::var(Variable(2)),
-                &OldMachineTerm::constant(10),
+                &t::int32_var(Variable(2)),
+                &t::int32_literal(10),
             ),
             true,
         );
@@ -7318,11 +7319,11 @@ mod tests {
 
     #[test]
     fn consistent_exact_conflict_remains_sibling_path_evidence() {
-        let condition = raw_machine_comparison(
+        let condition = raw_root_comparison(
             MachineIntegerType::Int32,
             CompareRelation::LessThan,
-            &OldMachineTerm::var(Variable(1)),
-            &OldMachineTerm::constant(10),
+            &t::int32_var(Variable(1)),
+            &t::int32_literal(10),
         );
         let assumptions = PureFactContext::new()
             .assume_proposition(Proposition::condition_is(condition.clone(), false));
