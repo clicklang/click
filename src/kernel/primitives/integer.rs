@@ -1624,7 +1624,7 @@ impl SharedMachineIntegerTerm {
         ))
     }
 
-    pub(super) fn registered_read_observation(
+    pub(in crate::kernel) fn registered_read_observation(
         ty: MachineIntegerType,
         read: &WrittenMachineRead,
     ) -> Self {

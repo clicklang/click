@@ -7017,10 +7017,7 @@ pub(in crate::kernel) fn operand_mentions_a_memory_load(
 ) -> bool {
     use crate::kernel::MachineOperandView as V;
     let V::Shared(root) = operand else {
-        let V::Old(term) = operand else {
-            unreachable!()
-        };
-        return term_mentions_a_memory_load(term);
+        return written_operands_may_read(operand);
     };
     if let Some(may_read) = written_machine_leaf_may_read(root) {
         return may_read;
@@ -7180,57 +7177,68 @@ fn shared_float_mentions_a_memory_load(root: &KernelTerm) -> bool {
     false
 }
 
-fn term_mentions_a_memory_load(term: &OldMachineTerm) -> bool {
-    match term {
-        OldMachineTerm::SharedLeaf(_) => false,
-        OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::RetainedVariable(_) => false,
-        OldMachineTerm::RetainedBinary { left, right, .. } => {
-            [left.root(), right.root()].into_iter().any(|child| {
-                operand_mentions_a_memory_load(crate::kernel::MachineOperandView::Shared(child))
-            })
+// Visit the written branches in source order. A match contributes its arm bodies,
+// while an opaque application, fold or integer conversion can always depend on a read.
+fn written_operands_may_read(operand: MachineOperandView<'_>) -> bool {
+    let mut pending = vec![operand];
+    while let Some(word) = pending.pop() {
+        if matches!(word, MachineOperandView::Shared(_)) {
+            if operand_mentions_a_memory_load(word) {
+                return true;
+            }
+        } else if word.written_leaf().is_some() {
+            continue;
+        } else if let Some(address) = word.written_integer_address() {
+            if offset_mentions_a_memory_load(&address.offset) {
+                return true;
+            }
+        } else if let Some((_, _, [left, right])) = word.binary() {
+            pending.extend([right, left]);
+        } else if let Some((_, _, operand)) = word.unary() {
+            pending.push(operand);
+        } else if let Some((_, _, _, operand)) = word.cast() {
+            pending.push(operand);
+        } else if let Some((guard, [then_word, else_word])) = word.conditional_view() {
+            if guard_mentions_a_memory_load(guard) {
+                return true;
+            }
+            pending.extend([else_word, then_word]);
+        } else if let Some((_, args)) = word.word_call() {
+            pending.extend(args.iter().rev());
+        } else if let Some(matched) = word.matched() {
+            pending.extend(matched.arms().rev().map(|arm| arm.body));
+        } else if let Some((_, guard)) = word.boolean_conversion() {
+            if guard_mentions_a_memory_load(guard.producer_view()) {
+                return true;
+            }
+        } else if let Some(operation) = word.float_operation() {
+            let may_read = if let Some(operand) = operation.negate() {
+                float_operand_may_read(operand)
+            } else {
+                operation
+                    .binary()
+                    .is_none_or(|(_, args)| args.into_iter().any(float_operand_may_read))
+            };
+            if may_read {
+                return true;
+            }
+        } else {
+            // A load itself or a producer whose dependencies are opaque.
+            return true;
         }
-        OldMachineTerm::RetainedUnary(unary) => operand_mentions_a_memory_load(
-            crate::kernel::MachineOperandView::Shared(unary.parts().2),
-        ),
-        OldMachineTerm::MemoryLoad(_, _, _) => true,
-        OldMachineTerm::IntegerAddress(pointer, _) => pointer
-            .offset
-            .any_scaled_operand(|value| operand_mentions_a_memory_load(value.operand_view())),
-        OldMachineTerm::If {
-            condition,
-            then_term,
-            else_term,
-        } => {
-            guard_mentions_a_memory_load(condition.producer_view())
-                || term_mentions_a_memory_load(then_term)
-                || term_mentions_a_memory_load(else_term)
+    }
+    false
+}
+
+fn float_operand_may_read(operand: FloatOperandView<'_>) -> bool {
+    match operand {
+        FloatOperandView::Shared(root) => shared_float_mentions_a_memory_load(root),
+        FloatOperandView::Native(_, term) => {
+            operand_mentions_a_memory_load(MachineOperandView::Old(term))
         }
-        // The structural stage canonicalizes inside fold bodies even though
-        // name substitution stops at the binder, so a fold may still change
-        // under the canonical form.
-        OldMachineTerm::RangeFold { .. } => true,
-        OldMachineTerm::PureFunctionApplication { name: _, arguments } => {
-            arguments.iter().any(term_mentions_a_memory_load)
-        }
-        OldMachineTerm::ClickFunctionApplication { .. }
-        | OldMachineTerm::PureApplicationCount(_) => true,
-        OldMachineTerm::AlgebraicMatch { arms, .. } => arms
-            .iter()
-            .any(|arm| term_mentions_a_memory_load(&arm.body)),
-        OldMachineTerm::IntegerToMachine { .. } => true,
-        OldMachineTerm::BoolCast { value, .. } => {
-            guard_mentions_a_memory_load(value.producer_view())
-        }
-        OldMachineTerm::Cast { value, .. } => term_mentions_a_memory_load(value),
-        OldMachineTerm::FloatArithmetic(operation) => operation
-            .operands()
-            .iter()
-            .any(shared_float_mentions_a_memory_load),
     }
 }
 
-/// Inspect a shared guard as written at this occurrence. Opaque calls and
-/// algebraic equality conservatively require the canonicalization walk.
 pub(in crate::kernel) fn shared_condition_mentions_a_memory_load(root: &KernelTerm) -> bool {
     guard_mentions_a_memory_load(BooleanOperandView::Shared(root))
 }
@@ -7249,10 +7257,7 @@ fn guard_mentions_a_memory_load(view: BooleanOperandView<'_>) -> bool {
             });
         }
         if let Some(predicate) = leaf.float_predicate() {
-            return predicate.operands().any(|operand| match operand {
-                FloatOperandView::Shared(root) => shared_float_mentions_a_memory_load(root),
-                FloatOperandView::Native(_, term) => term_mentions_a_memory_load(term),
-            });
+            return predicate.operands().any(float_operand_may_read);
         }
         match root.node() {
             KernelTermNode::AlgebraicEqual { .. } => true,

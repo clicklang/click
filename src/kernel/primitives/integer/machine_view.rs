@@ -1107,15 +1107,24 @@ impl<'a> MachineOperandView<'a> {
         alignment.is_power_of_two().then_some((pointer, alignment))
     }
 
+    pub(in crate::kernel) fn written_match(
+        self,
+    ) -> Option<(&'a AlgebraicTerm, &'a [AlgebraicBitvectorMatchArm])> {
+        let Self::Old(OldMachineTerm::AlgebraicMatch { scrutinee, arms }) = self else {
+            return None;
+        };
+        Some((scrutinee, arms))
+    }
+
     pub(crate) fn is_match(self) -> bool {
-        matches!(self, Self::Old(OldMachineTerm::AlgebraicMatch { .. }))
+        self.written_match().is_some()
             || matches!(self, Self::Shared(root) if matches!(root.node(), KernelTermNode::Match(_)))
     }
 
     /// The selected scrutinee alone; equality-premise selection does not need arms.
     pub(crate) fn match_scrutinee(self) -> Option<&'a AlgebraicTerm> {
         match self {
-            Self::Old(OldMachineTerm::AlgebraicMatch { scrutinee, .. }) => Some(scrutinee),
+            Self::Old(_) => Some(self.written_match()?.0),
             Self::Shared(root) if let Some(slot) = root.node().written_word_slot() => {
                 Some(slot.match_scrutinee()?.old_form())
             }
@@ -1132,26 +1141,23 @@ impl<'a> MachineOperandView<'a> {
                     None => Self::Old(root.written_machine_input()?).match_scrutinee(),
                 },
             },
-            _ => None,
         }
     }
 
     /// Borrow the written arms. A caller can read one body or explicitly
     /// request its declarations without preparing the other arms.
     pub(crate) fn matched(self) -> Option<MachineMatchView<'a>> {
-        let arms = match self {
-            Self::Old(OldMachineTerm::AlgebraicMatch { arms, .. }) => {
-                MachineMatchArms::Written(arms)
+        let (scrutinee, arms) = match self {
+            Self::Old(_) => {
+                let (scrutinee, arms) = self.written_match()?;
+                (scrutinee, MachineMatchArms::Written(arms))
             }
             Self::Shared(root) if let KernelTermNode::Match(matched) = root.node() => {
-                MachineMatchArms::Shared(matched)
+                (self.match_scrutinee()?, MachineMatchArms::Shared(matched))
             }
             _ => return None,
         };
-        Some(MachineMatchView {
-            scrutinee: self.match_scrutinee()?,
-            arms,
-        })
+        Some(MachineMatchView { scrutinee, arms })
     }
 
     /// The exact written producer of a slice length.
