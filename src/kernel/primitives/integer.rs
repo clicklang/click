@@ -2287,7 +2287,7 @@ impl SharedMachineIntegerTerm {
 
     /// The observation's producer, including the selected point of a read.
     /// Only a written slot needs to build a root before traversal.
-    pub(in crate::kernel) fn producer_root(&self) -> std::borrow::Cow<'_, KernelTerm> {
+    pub(crate) fn producer_root(&self) -> std::borrow::Cow<'_, KernelTerm> {
         use std::borrow::Cow;
         match &self.0.operand {
             MachineIntegerOperand::Written(slot)

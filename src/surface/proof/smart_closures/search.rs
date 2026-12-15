@@ -1,7 +1,7 @@
 //! Discovery over Surface proof presentations; semantic state remains in ProofObject.
 use super::*;
 use crate::kernel::IntegerComparisonOperator as Op;
-use crate::kernel::{LoadKind, MachineOperandView, ProgramPoint, StoredConditionTerm};
+use crate::kernel::{LoadKind, ProgramPoint, StoredConditionTerm};
 use crate::kernel::{OffsetTree, OffsetView};
 
 thread_local! {
@@ -114,20 +114,6 @@ pub(in crate::surface::proof) fn region_naming_returned_read<'a>(
 }
 
 /// The written comparison and its polarity without opening native operands.
-fn goal_comparison(
-    goal: &Proposition,
-) -> Option<(
-    MachineIntegerType,
-    CompareRelation,
-    [MachineOperandView<'_>; 2],
-    bool,
-)> {
-    let Proposition::ConditionIs(condition, truth) = goal else {
-        return None;
-    };
-    let (format, relation, operands) = condition.producer_view().comparison()?;
-    Some((format, relation, operands, *truth))
-}
 
 struct ComparisonRead {
     point: ProgramPoint,
@@ -252,8 +238,45 @@ fn proof_search_inspects_selected_reads_without_exporting_the_word() {
     assert_eq!(KernelTermExport::machine_export_count(), before);
 }
 
+#[test]
+fn unsigned_order_search_keeps_operand_order_and_requires_a_positive_comparison() {
+    use crate::kernel::{KernelTermExport, Variable, VerificationSession, test_terms as t};
+    use CompareRelation as R;
+    use UnsignedOrder as O;
+    let _session = VerificationSession::enter();
+    let ty = MachineIntegerType::UInt32;
+    let left = t::machine_variable(ty, Variable(1_098_924));
+    let right = t::binary(
+        ty,
+        MachineBinaryOp::Subtract,
+        t::machine_variable(ty, Variable(1_098_925)),
+        t::machine_literal(ty, 1),
+    );
+    let exports = KernelTermExport::machine_export_count();
+    for (relation, expected) in [
+        (R::LessThan, Some(O::Less)),
+        (R::LessEqual, Some(O::LessEqual)),
+        (R::GreaterThan, Some(O::Greater)),
+        (R::GreaterEqual, Some(O::GreaterEqual)),
+        (R::Equal, None),
+    ] {
+        let field = t::conditions::written_comparison(ty, relation, [&left, &right]);
+        for truth in [true, false] {
+            let goal = Proposition::condition_is(field.clone(), truth);
+            let parts = unsigned_order_parts(&goal);
+            assert_eq!(parts.map(|(order, _)| order), expected.filter(|_| truth));
+            if let Some((_, operands)) = parts {
+                assert!(operands[0].same_predicate_operand(MachineOperandView::Shared(&left)));
+                assert!(operands[1].same_predicate_operand(MachineOperandView::Shared(&right)));
+            }
+            assert!(!field.root().unwrap().has_cached_machine_leaf());
+        }
+    }
+    assert_eq!(exports, KernelTermExport::machine_export_count());
+}
+
 fn goal_comparison_reads(search_input: &Proof<'_>) -> Option<[Option<ComparisonRead>; 2]> {
-    let (_, _, operands, true) = goal_comparison(search_input.goal()?)? else {
+    let (_, _, operands, true) = search_input.goal()?.machine_comparison_operands()? else {
         return None;
     };
     Some(operands.map(comparison_read))
@@ -1364,14 +1387,18 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     /// Integer arithmetic. Both lookups are exact: no fact is scanned.
     fn try_unsigned_strict_fact(
         search_input: &Proof<'a>,
-        lower: &OldMachineTerm,
-        upper: &OldMachineTerm,
+        lower: MachineOperandView<'_>,
+        upper: MachineOperandView<'_>,
         surface_fact: &dyn Fn(&Proposition) -> Option<SyntaxProposition>,
     ) -> Option<(Proof<'a>, SyntaxProposition, SyntaxTerm, SyntaxTerm)> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_unsigned_strict_fact");
         let less = Proposition::condition_is(
-            StoredConditionTerm::unsigned_less_than(lower.clone(), upper.clone()),
+            StoredConditionTerm::machine_compare(
+                MachineIntegerType::UInt32,
+                CompareRelation::LessThan,
+                [lower, upper],
+            ),
             true,
         );
         if let Some(surface) = surface_fact(&less) {
@@ -1379,7 +1406,11 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             return Some((search_input.clone(), surface, lower, upper));
         }
         let greater = Proposition::condition_is(
-            StoredConditionTerm::unsigned_greater_than(upper.clone(), lower.clone()),
+            StoredConditionTerm::machine_compare(
+                MachineIntegerType::UInt32,
+                CompareRelation::GreaterThan,
+                [upper, lower],
+            ),
             true,
         );
         let surface = surface_fact(&greater)?;
@@ -2219,7 +2250,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             CompareRelation::Equal,
             [left, right],
             true,
-        )) = goal.written_machine_comparison()
+        )) = goal.machine_comparison_operands()
         else {
             return false;
         };
@@ -2227,29 +2258,32 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         // Adding or subtracting a nonzero word has no fixed point,
         // including at unsigned wraparound. A retained equality names
         // the same base without spelling unrelated historical premises.
-        fn offset_base(term: &OldMachineTerm) -> Option<&OldMachineTerm> {
-            match term {
-                binary_term!(Int32, Add, base, delta)
-                | binary_term!(Int32, Subtract, base, delta)
-                    if matches!(&delta.as_ref().written_literal_bits(), Some((crate::kernel::MachineIntegerType::Int32 | crate::kernel::MachineIntegerType::UInt32, value)) if constant_u32(*value) != 0) =>
-                {
-                    Some(base)
-                }
-                _ => None,
-            }
+        fn offset_base(term: MachineOperandView<'_>) -> Option<MachineOperandView<'_>> {
+            let (
+                MachineIntegerType::Int32,
+                MachineBinaryOp::Add | MachineBinaryOp::Subtract,
+                [base, delta],
+            ) = term.binary()?
+            else {
+                return None;
+            };
+            (delta.written_word32()? != 0).then_some(base)
         }
-        let held_equality = |left: &OldMachineTerm, right: &OldMachineTerm| {
+        let held_equality = |left: MachineOperandView<'_>, right: MachineOperandView<'_>| {
             search_input.facts().contains(&Proposition::condition_is(
                 StoredConditionTerm::written_machine_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::Equal,
-                    [left, right].map(MachineOperandView::Old),
+                    [left, right],
                 ),
                 true,
             ))
         };
-        let same_value =
-            |left, right| left == right || held_equality(left, right) || held_equality(right, left);
+        let same_value = |left: MachineOperandView<'_>, right: MachineOperandView<'_>| {
+            left.same_predicate_operand(right)
+                || held_equality(left, right)
+                || held_equality(right, left)
+        };
         if offset_base(right).is_some_and(|base| same_value(left, base))
             || offset_base(left).is_some_and(|base| same_value(right, base))
         {
@@ -5656,10 +5690,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     CompareRelation::Equal,
                     [left, right],
                     false,
-                )) = goal.written_machine_comparison()
-                && [left, right]
-                    .iter()
-                    .any(|operand| operand.bitvector64_as_const() == Some(0))
+                )) = goal.machine_comparison_operands()
+                && [left, right].into_iter().any(is_zero_word64)
             {
                 for (divisor, zero) in
                     [(written_left, written_right), (written_right, written_left)]
@@ -6582,56 +6614,34 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         // Each candidate is the two opposite orders, each with whether it
         // holds of every value: `0 <= x` in an unsigned order, which no
         // fact states and the step's own range reasoning supplies.
-        let zero =
-            |term: &OldMachineTerm| term.as_const() == Some(0) || term.uint64_as_const() == Some(0);
-        let pairs = match search_input.goal()?.written_machine_comparison()? {
-            (
-                MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                CompareRelation::Equal,
-                [left, right],
-                true,
-            ) => {
-                vec![(
-                    (
-                        StoredConditionTerm::unsigned_less_equal(left.clone(), right.clone()),
-                        zero(left),
-                    ),
-                    (
-                        StoredConditionTerm::unsigned_less_equal(right.clone(), left.clone()),
-                        zero(right),
-                    ),
-                )]
+        let (format, CompareRelation::Equal, [left, right], true) =
+            search_input.goal()?.machine_comparison_operands()?
+        else {
+            return None;
+        };
+        let pair = |order| {
+            let bound = |a: MachineOperandView<'_>, b| {
+                let automatic = match order {
+                    MachineIntegerType::UInt32 | MachineIntegerType::UInt64 => {
+                        a.word32_constant() == Some(0) || a.uint64_constant() == Some(0)
+                    }
+                    _ => false,
+                };
+                (
+                    StoredConditionTerm::machine_compare(order, CompareRelation::LessEqual, [a, b]),
+                    automatic,
+                )
+            };
+            (bound(left, right), bound(right, left))
+        };
+        let pairs = match format {
+            MachineIntegerType::Int32 | MachineIntegerType::UInt32 => {
+                vec![pair(MachineIntegerType::UInt32)]
             }
-            (MachineIntegerType::Int64, CompareRelation::Equal, [left, right], true) => {
-                vec![
-                    (
-                        (
-                            crate::kernel::StoredConditionTerm::int64_signed_less_equal(
-                                left.clone(),
-                                right.clone(),
-                            ),
-                            false,
-                        ),
-                        (
-                            crate::kernel::StoredConditionTerm::int64_signed_less_equal(
-                                right.clone(),
-                                left.clone(),
-                            ),
-                            false,
-                        ),
-                    ),
-                    (
-                        (
-                            StoredConditionTerm::uint64_less_equal(left.clone(), right.clone()),
-                            zero(left),
-                        ),
-                        (
-                            StoredConditionTerm::uint64_less_equal(right.clone(), left.clone()),
-                            zero(right),
-                        ),
-                    ),
-                ]
-            }
+            MachineIntegerType::Int64 => vec![
+                pair(MachineIntegerType::Int64),
+                pair(MachineIntegerType::UInt64),
+            ],
             _ => return None,
         };
         let available = |condition: crate::kernel::StoredConditionTerm| {
@@ -8128,7 +8138,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         .chain(
                             crate::kernel::search::ProofSearch::increment_headroom_premises(
                                 search_input,
-                                pivot.structural_value(),
+                                pivot.operand_view(),
                                 surface_facts,
                             )
                             .into_iter()
@@ -8706,7 +8716,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             _,
             [stored_side, right],
             true,
-        )) = search_input.goal().and_then(goal_comparison)
+        )) = search_input
+            .goal()
+            .and_then(Proposition::machine_comparison_operands)
         else {
             return Ok(None);
         };
@@ -9075,8 +9087,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let kept = if let Some(cell) = cell {
             cell
         } else {
-            let Some((format, _, [left, right], true)) =
-                search_input.goal().and_then(goal_comparison)
+            let Some((format, _, [left, right], true)) = search_input
+                .goal()
+                .and_then(Proposition::machine_comparison_operands)
             else {
                 return Ok(None);
             };
@@ -9613,7 +9626,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             CompareRelation::Equal,
             [left, right],
             true,
-        )) = search_input.goal().and_then(goal_comparison)
+        )) = search_input
+            .goal()
+            .and_then(Proposition::machine_comparison_operands)
         else {
             return Ok(None);
         };
@@ -11121,7 +11136,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     /// [`MAX_INCREMENT_HEADROOM_PREMISES`] of them.
     pub(in crate::surface::proof) fn increment_headroom_premises(
         search_input: &Proof<'a>,
-        pivot: &OldMachineTerm,
+        pivot: MachineOperandView<'_>,
         surface_facts: &SurfacePropositionMap,
     ) -> Vec<SyntaxProposition> {
         #[cfg(test)]
@@ -11130,7 +11145,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         for (endpoint, other, strict, forward) in search_input
             .facts()
             .assumptions()
-            .signed_order_bound_views(MachineOperandView::Old(pivot))
+            .signed_order_bound_views(pivot)
         {
             if premises.len() == MAX_INCREMENT_HEADROOM_PREMISES {
                 break;
@@ -11391,7 +11406,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             | CompareRelation::GreaterEqual,
             [left, right],
             true,
-        ) = search_input.goal()?.written_machine_comparison()?
+        ) = search_input.goal()?.machine_comparison_operands()?
         else {
             return None;
         };
@@ -11400,19 +11415,19 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             CompareRelation::Equal,
             [a, b],
             true,
-        )) = equality.written_machine_comparison()
+        )) = equality.machine_comparison_operands()
         else {
             return None;
         };
         for (operand, source) in [(left, source_left), (right, source_right)] {
-            let literal = if a == operand {
+            let literal = if a.same_predicate_operand(operand) {
                 b
-            } else if b == operand {
+            } else if b.same_predicate_operand(operand) {
                 a
             } else {
                 continue;
             };
-            let Some(value) = &literal.written_word32_bits() else {
+            let Some(value) = literal.written_word32() else {
                 continue;
             };
             if matches!(
@@ -11429,7 +11444,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 left: source.clone(),
                 operator: ComparisonOperator::Equal,
                 right: SyntaxTerm::ProgramExpression(ProgramExpression::value(
-                    crate::kernel::int32(constant_u32(*value)),
+                    crate::kernel::int32(value),
                 )),
             };
             let scope = search_input.driver().open_have(surface.clone()).ok()?;
@@ -11799,7 +11814,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         crate::kernel::search::record_discovery("try_selected_constant_bound_weakening");
         let surface_goal = search_input.surface_goal()?.clone();
         let (MachineIntegerType::Int32, relation, [goal_value, goal_bound], true) =
-            goal.written_machine_comparison()?
+            goal.machine_comparison_operands()?
         else {
             return None;
         };
@@ -11808,10 +11823,10 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             CompareRelation::LessEqual => false,
             _ => return None,
         };
-        let Some(goal_bits) = &goal_bound.written_word32_bits() else {
+        let Some(goal_bits) = goal_bound.written_word32() else {
             return None;
         };
-        let goal_constant = constant_u32(*goal_bits) as i32;
+        let goal_constant = goal_bits as i32;
         let (surface_lower, surface_upper) = surface_nonstrict_parts(&surface_goal)?;
         let (surface_value, surface_goal_constant) = if lower_bound {
             (surface_upper, surface_lower)
@@ -11821,11 +11836,11 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let mut candidates = Vec::new();
         for premise in derivation.context_premises().iter() {
             let Some((MachineIntegerType::Int32, relation, [value, bound], polarity)) =
-                premise.written_machine_comparison()
+                premise.machine_comparison_operands()
             else {
                 continue;
             };
-            if value != goal_value
+            if !value.same_predicate_operand(goal_value)
                 || !matches!(
                     (relation, polarity, lower_bound),
                     (CompareRelation::GreaterEqual, true, true)
@@ -11836,10 +11851,10 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             {
                 continue;
             }
-            let Some(bits) = &bound.written_word32_bits() else {
+            let Some(bits) = bound.written_word32() else {
                 continue;
             };
-            let constant = constant_u32(*bits) as i32;
+            let constant = bits as i32;
             let stronger = if lower_bound {
                 constant > goal_constant
             } else {
@@ -11969,8 +11984,25 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     ) -> Option<Proof<'a>> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_unsigned_order_step_from");
-        let (order, left, right) = unsigned_order_parts(search_input.goal()?)?;
-        let zero = OldMachineTerm::constant(0);
+        let (order, [left, right]) = unsigned_order_parts(search_input.goal()?)?;
+        fn word_binary(
+            term: MachineOperandView<'_>,
+            expected: MachineBinaryOp,
+        ) -> Option<[MachineOperandView<'_>; 2]> {
+            let (MachineIntegerType::Int32 | MachineIntegerType::UInt32, op, pair) =
+                term.binary()?
+            else {
+                return None;
+            };
+            (op == expected).then_some(pair)
+        }
+        let reverse = |relation| {
+            StoredConditionTerm::machine_compare(
+                MachineIntegerType::UInt32,
+                relation,
+                [right, left],
+            )
+        };
         // The goal from one comparison read the other way round, by
         // Integer arithmetic: the premise's operands, compared the goal's
         // way. `arithmetic() using` reads such a premise itself.
@@ -12008,13 +12040,16 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 // `value - 1 <u value` from `0 <u value`.
                 // A `uint32` operator is its own node, its constants
                 // `uint32` ones; a word operator of the same bits reads alike.
-                if let binary_term!(Bits32, Subtract, decremented, amount) = &left
-                    && decremented.as_ref() == &right
-                    && amount.constant32() == Some(1)
+                if let Some([decremented, amount]) = word_binary(left, MachineBinaryOp::Subtract)
+                    && decremented.same_predicate_operand(right)
+                    && amount.written_word32() == Some(1)
                 {
-                    if let Some((proof, premise, _, value)) =
-                        Self::try_unsigned_strict_fact(search_input, &zero, &right, surface_fact)
-                    {
+                    if let Some((proof, premise, _, value)) = Self::try_unsigned_strict_fact(
+                        search_input,
+                        MachineOperandView::Shared(&crate::kernel::KernelTerm::int32_literal(0)),
+                        right,
+                        surface_fact,
+                    ) {
                         return proof.driver().close_with_unsigned_lemma(
                             "click::integer::uint32_sub_one_lt_of_pos",
                             vec![value],
@@ -12023,7 +12058,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     }
                     // The value is a difference `upper - lower`, nonzero
                     // because `lower <u upper`.
-                    if let binary_term!(Bits32, Subtract, upper, lower) = &right
+                    if let Some([upper, lower]) = word_binary(right, MachineBinaryOp::Subtract)
                         && let Some((proof, premise, lower, upper)) =
                             Self::try_unsigned_strict_fact(search_input, lower, upper, surface_fact)
                     {
@@ -12067,15 +12102,17 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 // `(0 - value) + (bound - 1) <u (0 - value) + bound` from
                 // `value <u bound`: the affine forms a measure `bound -
                 // value` over a constant evaluates to.
-                if let (
-                    binary_term!(Bits32, Add, left_base, left_offset),
-                    binary_term!(Bits32, Add, right_base, right_offset),
-                ) = (&left, &right)
-                    && left_base == right_base
-                    && let binary_term!(Bits32, Subtract, negated_zero, value) = left_base.as_ref()
-                    && negated_zero.constant32() == Some(0)
-                    && let (Some(lower), Some(bound)) =
-                        (left_offset.as_const(), right_offset.as_const())
+                if let (Some([left_base, left_offset]), Some([right_base, right_offset])) = (
+                    word_binary(left, MachineBinaryOp::Add),
+                    word_binary(right, MachineBinaryOp::Add),
+                ) && left_base.same_predicate_operand(right_base)
+                    && let Some([negated_zero, value]) =
+                        word_binary(left_base, MachineBinaryOp::Subtract)
+                    && negated_zero.written_word32() == Some(0)
+                    && let (Some(lower), Some(bound)) = (
+                        left_offset.word32_constant(),
+                        right_offset.word32_constant(),
+                    )
                     && bound != 0
                     && lower == bound - 1
                     && let Some((proof, premise, value, bound)) = Self::try_unsigned_strict_fact(
@@ -12092,16 +12129,16 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     );
                 }
                 reversed_fact(
-                    StoredConditionTerm::unsigned_greater_than(right, left),
+                    reverse(CompareRelation::GreaterThan),
                     ComparisonOperator::LessThan,
                 )
             }
             UnsignedOrder::LessEqual => {
                 // `value + 1 <=u upper` from `value <u upper`.
-                if let binary_term!(Bits32, Add, value, amount) = &left
-                    && amount.constant32() == Some(1)
+                if let Some([value, amount]) = word_binary(left, MachineBinaryOp::Add)
+                    && amount.written_word32() == Some(1)
                     && let Some((proof, premise, value, upper)) =
-                        Self::try_unsigned_strict_fact(search_input, value, &right, surface_fact)
+                        Self::try_unsigned_strict_fact(search_input, value, right, surface_fact)
                 {
                     return proof.driver().close_with_unsigned_lemma(
                         "click::integer::uint32_add_one_le_of_lt",
@@ -12110,16 +12147,16 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     );
                 }
                 reversed_fact(
-                    StoredConditionTerm::unsigned_greater_equal(right, left),
+                    reverse(CompareRelation::GreaterEqual),
                     ComparisonOperator::LessEqual,
                 )
             }
             UnsignedOrder::Greater => reversed_fact(
-                StoredConditionTerm::unsigned_less_than(right, left),
+                reverse(CompareRelation::LessThan),
                 ComparisonOperator::GreaterThan,
             ),
             UnsignedOrder::GreaterEqual => reversed_fact(
-                StoredConditionTerm::unsigned_less_equal(right, left),
+                reverse(CompareRelation::LessEqual),
                 ComparisonOperator::GreaterEqual,
             ),
         }
@@ -12140,21 +12177,23 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             CompareRelation::LessEqual,
             [predecessor, goal_upper],
             true,
-        )) = goal.written_machine_comparison()
+        )) = goal.machine_comparison_operands()
         else {
             return None;
         };
-        let binary_term!(Int32, Subtract, value, amount) = predecessor else {
+        let Some((MachineIntegerType::Int32, MachineBinaryOp::Subtract, [value, amount])) =
+            predecessor.binary()
+        else {
             return None;
         };
-        if amount.as_ref() != &OldMachineTerm::constant(1) {
+        if amount.written_literal_bits() != Some((MachineIntegerType::Int32, 1)) {
             return None;
         }
         let upper_kernel = Proposition::condition_is(
             StoredConditionTerm::written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::LessEqual,
-                [value.as_ref(), goal_upper].map(MachineOperandView::Old),
+                [value, goal_upper],
             ),
             true,
         );
@@ -12173,21 +12212,21 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 CompareRelation::Equal,
                 [left, right],
                 true,
-            )) = kernel.written_machine_comparison()
+            )) = kernel.machine_comparison_operands()
             else {
                 continue;
             };
-            let selected_constant = if left == value.as_ref() {
+            let selected_constant = if left.same_predicate_operand(value) {
                 right
-            } else if right == value.as_ref() {
+            } else if right.same_predicate_operand(value) {
                 left
             } else {
                 continue;
             };
-            let Some(bits) = &selected_constant.written_word32_bits() else {
+            let Some(bits) = selected_constant.written_word32() else {
                 continue;
             };
-            if (constant_u32(*bits) as i32) < 0 {
+            if (bits as i32) < 0 {
                 continue;
             }
             let mut orientations = vec![surface.clone()];
@@ -15880,7 +15919,10 @@ fn upper_bound_split_fact(
             MachineIntegerType::Int32,
             relation,
             [
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(variable)),
+                MachineOperandView::Shared(&crate::kernel::KernelTerm::variable(
+                    crate::kernel::KernelType::Program(ProgramType::Int32),
+                    variable,
+                )),
                 pivot.operand_view(),
             ],
         ),

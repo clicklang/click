@@ -1108,9 +1108,11 @@ fn pure_theorem_completion_with_a_missing_requirement_is_rejected() {
 
 #[test]
 fn pure_theorem_rewrite_certificate_issues_closed_authority() {
+    let _session = crate::kernel::VerificationSession::enter();
     let scenario = pure_rewrite_scenario();
     let completion = checked_pure_completion(&scenario.requirements, &scenario.conclusion);
 
+    let exports = crate::kernel::KernelTermExport::machine_export_count();
     let authority = prove_universally_quantified_pure_implication_by_int32_rewrites(
         scenario.requirements.clone(),
         scenario.conclusion.clone(),
@@ -1123,6 +1125,10 @@ fn pure_theorem_rewrite_certificate_issues_closed_authority() {
     );
 
     assert!(authority.is_some());
+    assert_eq!(
+        crate::kernel::KernelTermExport::machine_export_count(),
+        exports
+    );
 }
 
 #[test]
@@ -1166,6 +1172,63 @@ fn pure_theorem_rewrite_certificate_rejects_reordered_rewrites() {
         .is_none(),
         "the second equality rewrites nothing until the first one has been applied"
     );
+}
+
+#[test]
+fn pure_theorem_rewrite_certificate_requires_a_new_occurrence_at_each_step() {
+    let scenario = pure_rewrite_scenario();
+    let completion = checked_pure_completion(&scenario.requirements, &scenario.conclusion);
+    let repeated = vec![scenario.value_equality.clone(), scenario.value_equality];
+    assert!(
+        prove_universally_quantified_pure_implication_by_int32_rewrites(
+            scenario.requirements,
+            scenario.conclusion,
+            scenario.variables,
+            repeated,
+            &completion,
+        )
+        .is_none()
+    );
+}
+
+#[test]
+fn pure_theorem_rewrite_certificate_needs_a_positive_word_equality() {
+    let scenario = pure_rewrite_scenario();
+    let Proposition::ConditionIs(equality, true) = &scenario.value_equality else {
+        panic!("expected positive equality");
+    };
+    let left = int32_var(scenario.variables[0]);
+    let right = int32_var(scenario.variables[1]);
+    for cited in [
+        Proposition::condition_is(equality.clone(), false),
+        Proposition::condition_is(root_condition::signed_less_equal(left, right), true),
+    ] {
+        let requirements = vec![
+            scenario.conclusion.clone(),
+            scenario.product_equality.clone(),
+            cited.clone(),
+        ];
+        let completion = checked_pure_completion(&requirements, &scenario.conclusion);
+        assert!(
+            prove_universally_quantified_pure_implication(
+                requirements.clone(),
+                scenario.conclusion.clone(),
+                scenario.variables.clone(),
+                &completion,
+            )
+            .is_some()
+        );
+        assert!(
+            prove_universally_quantified_pure_implication_by_int32_rewrites(
+                requirements,
+                scenario.conclusion.clone(),
+                scenario.variables.clone(),
+                vec![cited],
+                &completion,
+            )
+            .is_none()
+        );
+    }
 }
 
 #[test]

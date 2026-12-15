@@ -13,12 +13,11 @@ use super::functions::{
 pub(super) use super::memory_history::*;
 use super::prelude::*;
 pub(super) use super::resource_tracker::cell_source::*;
+use crate::kernel::MachineCastSpelling;
 use crate::kernel::ResourceDescription;
-use crate::kernel::binary_term;
 use crate::kernel::constant_u32;
 use crate::kernel::proof::PropositionSource;
 use crate::kernel::{CompareRelation, OverflowOperation};
-use crate::kernel::{MachineCastSpelling, cast_term};
 use crate::kernel::{OffsetTree, OffsetView};
 use std::sync::Arc;
 
@@ -8884,89 +8883,6 @@ pub(crate) fn prove_executed_concrete_contract_refinement(
     })
 }
 
-// TODO(M5-delete): the rewrite walks written words because
-// `Proposition::written_machine_comparison` hands it written operands; it goes
-// with a root substitution over the comparison's operand views.
-fn rewrite_int32_term_by_exact_equality(
-    term: &OldMachineTerm,
-    from: &OldMachineTerm,
-    to: &OldMachineTerm,
-) -> OldMachineTerm {
-    if term == from {
-        return to.clone();
-    }
-    let binary = |left: &OldMachineTerm, right: &OldMachineTerm| {
-        (
-            rewrite_int32_term_by_exact_equality(left, from, to),
-            rewrite_int32_term_by_exact_equality(right, from, to),
-        )
-    };
-    match term {
-        OldMachineTerm::SharedLeaf(_) => term.clone(),
-        OldMachineTerm::Cast {
-            spelling: MachineCastSpelling::Generic,
-            ..
-        } => term.clone(),
-
-        binary_term!(Int32, Add, left, right) => {
-            let (left, right) = binary(left, right);
-            OldMachineTerm::add(left, right)
-        }
-        binary_term!(Int32, Subtract, left, right) => {
-            let (left, right) = binary(left, right);
-            OldMachineTerm::subtract(left, right)
-        }
-        OldMachineTerm::If {
-            condition,
-            then_term,
-            else_term,
-        } => OldMachineTerm::If {
-            condition: condition.clone(),
-            then_term: Box::new(rewrite_int32_term_by_exact_equality(then_term, from, to)),
-            else_term: Box::new(rewrite_int32_term_by_exact_equality(else_term, from, to)),
-        },
-        OldMachineTerm::PureFunctionApplication { name, arguments } => {
-            OldMachineTerm::rebuild_pure_application(
-                name.clone(),
-                arguments
-                    .iter()
-                    .map(|argument| rewrite_int32_term_by_exact_equality(argument, from, to))
-                    .collect(),
-            )
-        }
-        OldMachineTerm::ClickFunctionApplication { .. }
-        | OldMachineTerm::PureApplicationCount(_)
-        | OldMachineTerm::AlgebraicMatch { .. } => term.clone(),
-        OldMachineTerm::RetainedLiteral(_)
-        | OldMachineTerm::RetainedVariable(_)
-        | OldMachineTerm::MemoryLoad(_, _, _)
-        | OldMachineTerm::IntegerAddress(_, _)
-        | cast_term!(Int64From32, _)
-        | cast_term!(Int64FromUInt32, _)
-        | cast_term!(UInt64From32, _)
-        | cast_term!(UInt32From64, _)
-        | cast_term!(UInt64FromInt32, _)
-        | cast_term!(UInt64FromInt64, _)
-        | crate::kernel::binary_wide_term!(..)
-        | OldMachineTerm::RangeFold { .. }
-        | OldMachineTerm::BoolCast { .. }
-        | OldMachineTerm::IntegerToMachine { .. } => term.clone(),
-        OldMachineTerm::RetainedUnary(unary) if unary.parts().0.format().bits() != 32 => {
-            term.clone()
-        }
-        term => match (term.as_binary(), term.as_unary()) {
-            (Some((op, left, right)), _) => op.build_raw(
-                rewrite_int32_term_by_exact_equality(left, from, to),
-                rewrite_int32_term_by_exact_equality(right, from, to),
-            ),
-            (_, Some((op, value))) => {
-                op.build_raw(rewrite_int32_term_by_exact_equality(value, from, to))
-            }
-            _ => unreachable!("every other variant has its own arm"),
-        },
-    }
-}
-
 /// Universally closes a pure int32 implication whose checked proof rewrote the
 /// conclusion by an explicit ordered list of int32 equalities.
 ///
@@ -8988,43 +8904,32 @@ pub(crate) fn prove_universally_quantified_pure_implication_by_int32_rewrites(
     if !checked_pure_implication_matches(&requirements, &conclusion, completion) {
         return None;
     }
+    fn equality(proposition: &Proposition) -> Option<[&KernelTerm; 2]> {
+        let Proposition::ConditionIs(condition, true) = proposition else {
+            return None;
+        };
+        let (
+            MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+            CompareRelation::Equal,
+            operands,
+        ) = condition.producer_view().comparison_roots()?
+        else {
+            return None;
+        };
+        Some(operands)
+    }
+
     let mut goal = conclusion.clone();
     for rewrite in rewrites {
         crate::kernel::proof::fact_reasoning::exactly_available_fact(&rewrite, &requirements)?;
-        let (
-            MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-            CompareRelation::Equal,
-            [from, to],
-            true,
-        ) = rewrite.written_machine_comparison()?
-        else {
-            return None;
-        };
-        let (
-            MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-            CompareRelation::Equal,
-            [left, right],
-            true,
-        ) = goal.written_machine_comparison()?
-        else {
-            return None;
-        };
-        let rewritten_left = rewrite_int32_term_by_exact_equality(left, from, to);
-        let rewritten_right = rewrite_int32_term_by_exact_equality(right, from, to);
-        if &rewritten_left == left && &rewritten_right == right {
+        let [from, to] = equality(&rewrite)?;
+        equality(&goal)?;
+        let mut step = crate::kernel::proof::term_rewrite::TermRewrite::for_bits_checked(from, to);
+        let next = step.proposition(&goal);
+        if step.refusal().is_some() || !step.changed || next == goal {
             return None;
         }
-        goal = Proposition::condition_is(
-            StoredConditionTerm::from_written_machine_comparison(
-                MachineIntegerType::Int32,
-                CompareRelation::Equal,
-                [
-                    crate::kernel::MachineOperandView::Old(&rewritten_left),
-                    crate::kernel::MachineOperandView::Old(&rewritten_right),
-                ],
-            ),
-            true,
-        );
+        goal = next;
     }
     universally_close_pure_implication(requirements, conclusion, variables)
 }
