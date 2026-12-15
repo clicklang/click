@@ -2851,7 +2851,6 @@ pub(super) fn plan_recorded_pointer_word(
     goal: &Proposition,
     derivation: &PropositionDerivation,
     premise_pairs: &[(Proposition, SyntaxProposition)],
-    _surface_goal: &SyntaxProposition,
 ) -> Option<Vec<ProofTactic>> {
     let premises = derivation.pointer_word_premises()?;
     if premises.is_empty() {
@@ -2882,7 +2881,6 @@ pub(super) fn plan_recorded_pointer_alignment(
     goal: &Proposition,
     derivation: &PropositionDerivation,
     premise_pairs: &[(Proposition, SyntaxProposition)],
-    _surface_goal: &SyntaxProposition,
 ) -> Option<Vec<ProofTactic>> {
     match derivation.pointer_alignment_premise()? {
         None => plan_context_free_closer(goal).map(|closer| vec![closer]),

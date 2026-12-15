@@ -977,7 +977,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_history_indexed_equalities");
-        if search_input.surface_goal() != Some(target)
+        if !search_input.goal_lowers_from(target)?
             || old_reflexive_transport_source(target).as_ref() != Some(source)
         {
             return Ok(None);

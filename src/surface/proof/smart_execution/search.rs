@@ -335,7 +335,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         if let Some(proof) = Self::try_history_indexed_equalities(search_input, source, target)? {
             return Ok(Some(proof));
         }
-        if search_input.surface_goal() == Some(target)
+        if search_input.goal_lowers_from(target)?
             && let Some(proof) = Self::try_struct_field_store_bridge(search_input, target, false)?
         {
             return Ok(Some(proof));

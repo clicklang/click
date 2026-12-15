@@ -426,6 +426,27 @@ fn reading_matching(proposition: &Proposition, claim: &IntegerAffineClaim) -> Op
     })
 }
 
+/// The operands `(a, b)` of an Integer order goal read as `a <= b`: a
+/// written `<=` or `>=`, or a negated strict order, through any number of
+/// negations. Decided from the kernel goal alone.
+pub(super) fn integer_less_equal_parts(
+    goal: &Proposition,
+) -> Option<(SharedIntegerTerm, SharedIntegerTerm)> {
+    use crate::kernel::IntegerComparisonOperator as Op;
+    let mut goal = goal;
+    let mut negated = false;
+    while let Proposition::Not(inner) = goal {
+        negated = !negated;
+        goal = inner;
+    }
+    let (operator, [left, right], truth) = goal.written_integer_comparison()?;
+    match (operator, truth != negated) {
+        (Op::LessEqual, true) | (Op::GreaterThan, false) => Some((left, right)),
+        (Op::GreaterEqual, true) | (Op::LessThan, false) => Some((right, left)),
+        _ => None,
+    }
+}
+
 pub(super) fn canonical_surface(surface: &SyntaxProposition) -> Option<SyntaxProposition> {
     let anchored = surface_comparison_with_anchored_operands(surface);
     let mut surface = &anchored;
