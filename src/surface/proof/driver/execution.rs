@@ -120,7 +120,7 @@ fn unlowered_condition(
 /// what follows would be checked once per arm.
 fn post_execution_if_forks_the_proof() -> ClickError {
     ClickError::new(
-        "the arms of this proof `if` after execution do not rejoin: its condition is not decided on every outcome path, so the tactics written after the `if` would be checked once per arm. Move those tactics into the arms",
+        "the arms of this proof `if` after execution do not rejoin at the requested `ensuring` interface",
     ).with_failed_tactic("if").with_proof_refusal(ProofRefusal::Tactic)
 }
 
@@ -325,7 +325,10 @@ fn return_fact_assertions(
     Some(assertions)
 }
 
-fn return_fact_join(split: ProofTactic, assertions: &[ProofAssertion]) -> PostExecutionTactic {
+pub(in crate::surface::proof) fn return_fact_join(
+    split: ProofTactic,
+    assertions: &[ProofAssertion],
+) -> PostExecutionTactic {
     PostExecutionTactic::ReturnJoin {
         have: ProofHave {
             name: None,
@@ -581,7 +584,6 @@ fn defer_post_execution_case_split<'a>(
     ensuring: Option<&[ProofAssertion]>,
     then_branch: &InternalProofNode,
     else_branch: &InternalProofNode,
-    continuation: &InternalProofNode,
     expansion_capture: Option<&mut ExpansionCapture>,
 ) -> Driven<Proof<'a>> {
     if disjunction
@@ -603,7 +605,6 @@ fn defer_post_execution_case_split<'a>(
             Some(ensuring.unwrap_or_default()),
             &finishing,
             &continuing,
-            continuation,
             expansion_capture,
         );
     }
@@ -726,10 +727,7 @@ fn defer_post_execution_case_split<'a>(
             || !explicit_cursor
                 && !proof.post_execution_if_is_path_decided(condition, disjunction)?);
     let split = needs_split.then(|| proof.driver().split_outcome_paths(&deferred));
-    let forks_instead_of_joining = || {
-        !has_finishing_arm
-            && (!ends_after_split(continuation) || (!disjunction && ensuring.is_some()))
-    };
+    let mut terminal = false;
     let needs_join = deferred.reads_deferred_binding
         || match &split {
             Some(Ok((_, forked))) => *forked,
@@ -754,17 +752,15 @@ fn defer_post_execution_case_split<'a>(
     }
     if let Some(split) = split {
         match split {
-            Ok((split, true)) if forks_instead_of_joining() => {
-                let error = if disjunction {
-                    terminal_cases_continuation_error()
-                } else {
-                    post_execution_if_forks_the_proof()
-                };
-                return Err(split
-                    .at_source_tactic(source_index)
-                    .attach_step_diagnostic(error));
+            Ok((split, forked)) => {
+                if forked && !has_finishing_arm && ensuring.is_some() {
+                    return Err(split
+                        .at_source_tactic(source_index)
+                        .attach_step_diagnostic(post_execution_if_forks_the_proof()));
+                }
+                terminal = forked && !has_finishing_arm;
+                proof = split;
             }
-            Ok((split, _)) => proof = split,
             Err(OutcomeSplitFailure::Obligation(error)) => return Err(error),
             Err(OutcomeSplitFailure::Condition(reason)) => {
                 return Err(unlowered_condition(&proof, source_index, "if", &reason));
@@ -776,12 +772,17 @@ fn defer_post_execution_case_split<'a>(
             }
         }
     }
-    Ok(Ok(proof.defer_post_execution_source_tactic(
+    let scheduled = proof.defer_post_execution_source_tactic(
         index,
         source_index,
         deferred.tactic,
         expansion_capture,
-    )?))
+    )?;
+    Ok(Ok(if terminal {
+        scheduled.finish_execution_split(if disjunction { "cases" } else { "if" })?
+    } else {
+        scheduled
+    }))
 }
 
 // Group finishing constructors before joining the remaining cases. Both
@@ -901,7 +902,6 @@ fn defer_post_execution_match<'a>(
     source_index: usize,
     proof_match: &Arc<ProofMatch>,
     arms: &[InternalProofNode],
-    continuation: &InternalProofNode,
     expansion_capture: Option<&mut ExpansionCapture>,
 ) -> Driven<Proof<'a>> {
     if let Some((condition, finishing, continuing)) =
@@ -916,7 +916,6 @@ fn defer_post_execution_match<'a>(
             Some(proof_match.ensuring.as_deref().unwrap_or_default()),
             &finishing,
             &continuing,
-            continuation,
             expansion_capture,
         );
     }
@@ -977,6 +976,7 @@ fn defer_post_execution_match<'a>(
         bindings,
         false,
     )));
+    let mut terminal = false;
     let proof = if deferred.reads_deferred_binding {
         proof
     } else {
@@ -985,9 +985,9 @@ fn defer_post_execution_match<'a>(
                 // A match that selects one constructor per checked outcome
                 // can continue on those same outcomes. A newly forked cursor
                 // cannot run a shared continuation on each of its copies.
-                if forked && !arms.iter().any(|arm| arm.effect().direct) {
-                    check_match_continuation(&proof, proof_match, source_index, continuation)?;
-                }
+                terminal = forked
+                    && proof_match.ensuring.is_none()
+                    && !arms.iter().any(|arm| arm.effect().direct);
                 split
             }
             Err(OutcomeSplitFailure::Obligation(error)) => return Err(error),
@@ -1000,17 +1000,22 @@ fn defer_post_execution_match<'a>(
             }
         }
     };
-    Ok(Ok(proof.defer_post_execution_source_tactic(
+    let scheduled = proof.defer_post_execution_source_tactic(
         index,
         source_index,
         deferred.tactic,
         expansion_capture,
-    )?))
+    )?;
+    Ok(Ok(if terminal {
+        scheduled.finish_execution_split("match")?
+    } else {
+        scheduled
+    }))
 }
 
 pub(in crate::surface::proof) fn terminal_match_continuation_error() -> ClickError {
     ClickError::new(
-        "a proof `match` without `ensuring` finishes its proof in each arm; put the remaining tactics inside the arms or write an `ensuring` interface",
+        "this `match` has no shared continuation. Put the remaining tactics inside the arms or establish a common interface with `ensuring`",
     )
     .with_failed_tactic("match")
     .with_proof_refusal(ProofRefusal::Tactic)
@@ -1018,7 +1023,7 @@ pub(in crate::surface::proof) fn terminal_match_continuation_error() -> ClickErr
 
 pub(in crate::surface::proof) fn terminal_if_continuation_error() -> ClickError {
     ClickError::new(
-        "a proof `if` without `ensuring` finishes its proof in each arm; put the remaining tactics inside the arms or write an `ensuring` interface",
+        "this `if` has no shared continuation. Put the remaining tactics inside the arms or establish a common interface with `ensuring`",
     )
     .with_failed_tactic("if")
     .with_proof_refusal(ProofRefusal::Tactic)
@@ -1026,26 +1031,10 @@ pub(in crate::surface::proof) fn terminal_if_continuation_error() -> ClickError 
 
 pub(in crate::surface::proof) fn terminal_cases_continuation_error() -> ClickError {
     ClickError::new(
-        "a proof `cases` without `ensuring` finishes its proof in each arm; put the remaining tactics inside the arms or write an `ensuring` interface",
+        "this `cases` has no shared continuation. Put the remaining tactics inside the arms or establish a common interface with `ensuring`",
     )
     .with_failed_tactic("cases")
     .with_proof_refusal(ProofRefusal::Tactic)
-}
-
-/// A terminal match owns the end of its region, regardless of its live cases.
-fn check_match_continuation(
-    proof: &Proof<'_>,
-    source: &ProofMatch,
-    source_index: usize,
-    continuation: &InternalProofNode,
-) -> Result<(), ClickError> {
-    if source.ensuring.is_none() && !ends_after_split(continuation) {
-        return Err(proof
-            .clone()
-            .at_source_tactic(source_index)
-            .attach_step_diagnostic(terminal_match_continuation_error()));
-    }
-    Ok(())
 }
 
 /// `close_invariants()` is smart: it plans the back-edge bundle body. It has
@@ -1566,7 +1555,18 @@ fn deferred_region_with_bindings(
     let mut bindings = bindings.clone();
     let mut deferred = Vec::new();
     let mut node = node;
+    let mut terminal = None;
     loop {
+        if let Some(reason) = terminal.take() {
+            match node {
+                InternalProofNode::Done => {}
+                InternalProofNode::Linear { tactics, .. }
+                    if tactics
+                        .iter()
+                        .all(|step| matches!(step.tactic, ProofTactic::ImplicitSolve)) => {}
+                _ => return Err(reason),
+            }
+        }
         node = match node {
             InternalProofNode::Done => return Ok(Arc::new(deferred)),
             InternalProofNode::Linear {
@@ -1621,12 +1621,8 @@ fn deferred_region_with_bindings(
                 let has_finishing_arm = [then_branch.as_ref(), else_branch.as_ref()]
                     .into_iter()
                     .any(|arm| arm.effect().direct);
-                if !in_open_scope
-                    && !has_finishing_arm
-                    && ensuring.is_none()
-                    && !ends_after_split(continuation)
-                {
-                    return Err(Decline::TerminalIfContinuation(*source_index));
+                if !in_open_scope && !has_finishing_arm && ensuring.is_none() {
+                    terminal = Some(Decline::TerminalIfContinuation(*source_index));
                 }
                 let tactic = PostExecutionTactic::If {
                     condition: condition.clone(),
@@ -1695,8 +1691,8 @@ fn deferred_region_with_bindings(
                 if !in_open_scope && !has_finishing_arm && ensuring.is_some() {
                     return Err(Decline::Shape);
                 }
-                if !in_open_scope && !has_finishing_arm && !ends_after_split(continuation) {
-                    return Err(Decline::TerminalCasesContinuation(*source_index));
+                if !in_open_scope && !has_finishing_arm {
+                    terminal = Some(Decline::TerminalCasesContinuation(*source_index));
                 }
                 deferred.push(DeferredPostExecutionTactic {
                     lexical_bindings: None,
@@ -1749,9 +1745,8 @@ fn deferred_region_with_bindings(
                 if !in_open_scope
                     && proof_match.ensuring.is_none()
                     && !arms.iter().any(|arm| arm.effect().direct)
-                    && !ends_after_split(continuation)
                 {
-                    return Err(Decline::TerminalMatchContinuation(*source_index));
+                    terminal = Some(Decline::TerminalMatchContinuation(*source_index));
                 }
                 deferred.push(deferred_post_execution_match(
                     *index,
@@ -2373,60 +2368,61 @@ fn try_advance_refuted_case_split<'a>(
     owning_source_index: usize,
     depth: usize,
 ) -> Driven<Option<Proof<'a>>> {
-    for (index, arm) in branches.iter().enumerate() {
-        let written = refuting_arm_prefix(arm, false);
-        let Some((bridge, last)) = written else {
-            continue;
-        };
-        let scoped = split.focus_execution_if_arm(record, index == 0)?;
-        let mut staged = expansion_capture.as_deref().cloned();
-        let refuted = driven!(advance_refuting_bridge(
-            scoped,
-            bridge,
-            staged.as_mut(),
-            proof_site,
-            owning_source_index,
-        ));
-        let source_index = last.source_index;
-        if !refuted.facts().holds_false() || refuted.is_at_function_exit() {
-            continue;
-        }
-        let closed = close_refuted_arm(&refuted, source_index)?;
-        if source_index != owning_source_index
-            && let Some(site) = proof_site
-            && capture_selects_source(staged.as_ref(), site, source_index)
-        {
-            record_proof_site_tactic_expansion(
-                staged.as_mut(),
-                site,
-                source_index,
-                &[ProofTactic::CloseUnreachable],
-            );
-        }
-        let live = closed
-            .focus_execution_if_arm(record, index != 0)?
-            .retain_case_after_sibling_refutation(record, &refuted)?;
-        if let (Some(capture), Some(staged)) = (expansion_capture.as_deref_mut(), staged) {
-            *capture = staged;
-        }
-        let advanced = driven!(advance_focused_execution_region_with_branch_continuation(
-            live,
-            enclosing_record,
-            branches[1 - index],
-            expansion_capture,
-            proof_site,
-            owning_source_index,
-            depth + 1,
-            None,
-            Some(FinishRoute::Dispatch),
-            false,
-        ));
-        return Ok(Ok(Some(advanced.join_after_case_refutation(
-            record,
-            ensuring.map(<[_]>::to_vec),
-        )?)));
+    if split.is_at_function_exit() {
+        return Ok(Ok(None));
     }
-    Ok(Ok(None))
+    // At a live frontier a written close after proof-only steps requires
+    // a contradiction. A failed check is final, so run the prefix once.
+    let Some((index, (bridge, last))) = branches
+        .iter()
+        .enumerate()
+        .find_map(|(index, arm)| refuting_arm_prefix(arm, false).map(|prefix| (index, prefix)))
+    else {
+        return Ok(Ok(None));
+    };
+    let scoped = split.focus_execution_if_arm(record, index == 0)?;
+    let refuted = driven!(advance_refuting_bridge(
+        scoped,
+        bridge,
+        expansion_capture.as_deref_mut(),
+        proof_site,
+        owning_source_index,
+    ));
+    let source_index = last.source_index;
+    if !refuted.facts().holds_false() {
+        return Err(live_closer_error(refuted, last));
+    }
+    let closed = close_refuted_arm(&refuted, source_index)?;
+    if source_index != owning_source_index
+        && let Some(site) = proof_site
+        && capture_selects_source(expansion_capture.as_deref(), site, source_index)
+    {
+        record_proof_site_tactic_expansion(
+            expansion_capture.as_deref_mut(),
+            site,
+            source_index,
+            &[ProofTactic::CloseUnreachable],
+        );
+    }
+    let live = closed
+        .focus_execution_if_arm(record, index != 0)?
+        .retain_case_after_sibling_refutation(record, &refuted)?;
+    let advanced = driven!(advance_focused_execution_region_with_branch_continuation(
+        live,
+        enclosing_record,
+        branches[1 - index],
+        expansion_capture,
+        proof_site,
+        owning_source_index,
+        depth + 1,
+        None,
+        Some(FinishRoute::Dispatch),
+        false,
+    ));
+    Ok(Ok(Some(advanced.join_after_case_refutation(
+        record,
+        ensuring.map(<[_]>::to_vec),
+    )?)))
 }
 
 /// A terminal logical arm has its own implicit execution tail.
@@ -2703,7 +2699,6 @@ fn try_check_structural_function_proof_inner<'a>(
                         *source_index,
                         proof_match,
                         arms,
-                        continuation,
                         staged_expansion_capture.as_mut(),
                     )?
                 {
@@ -2751,7 +2746,6 @@ fn try_check_structural_function_proof_inner<'a>(
                         ensuring.as_deref(),
                         then_branch,
                         else_branch,
-                        continuation,
                         staged_expansion_capture.as_mut(),
                     ));
                     saw_structure = true;
@@ -3043,7 +3037,6 @@ fn try_check_structural_function_proof_inner<'a>(
                         ensuring.as_deref(),
                         then_branch,
                         else_branch,
-                        continuation,
                         staged_expansion_capture.as_mut(),
                     ));
                     saw_structure = true;
@@ -4928,6 +4921,14 @@ fn close_refuted_arm<'a>(proof: &Proof<'a>, source_index: usize) -> Result<Proof
         .apply_step_at(ProofStep::CloseUnreachable, source_index)
 }
 
+fn live_closer_error(proof: Proof<'_>, last: &IndexedTactic) -> ClickError {
+    let name = tactic_name(&last.tactic);
+    let proof = proof.at_source_tactic(last.source_index);
+    proof
+        .step_error(closer_before_exit_reason(&proof, name))
+        .with_failed_tactic(name)
+}
+
 fn refuting_arm_prefix(
     arm: &InternalProofNode,
     mut can_finish: bool,
@@ -4969,7 +4970,7 @@ fn advance_prepared_execution_match<'a>(
     let mut plan = proof.plan_execution_match(source)?;
     // A terminal closer can exclude a constructor before executing C.
     // Run the arm's proof prefix so it can establish the refutation in
-    // the arm's own state. Publish its capture only if the arm is excluded.
+    // the arm's own state. A live return arm is left to its outcome driver.
     for (index, arm) in arms.iter().enumerate() {
         if plan.excluded_certificate(index).is_some() {
             continue;
@@ -4978,42 +4979,34 @@ fn advance_prepared_execution_match<'a>(
         else {
             continue;
         };
-        let probe = matches!(last.tactic, ProofTactic::Close)
-            && proof.is_at_function_exit()
-            && !plan.arm_holds_false(index);
-        if probe && bridge.is_empty() {
+        // An arm can establish its own contradiction by opening a resource.
+        // A prefix that cannot run on the shared returned state has to
+        // justify leaving the join. Check it once, even if the constructor
+        // was still possible on entry. Other live arms run on their outcome.
+        let must_refute = source.ensuring.is_some()
+            && bridge
+                .iter()
+                .any(|step| !SourceContext::admits_return_arm_step(&step.tactic, true));
+        if starts_at_exit && !plan.arm_holds_false(index) && !must_refute {
             continue;
         }
         let scoped = proof.enter_execution_match_arm(&plan, index)?;
         let entered = scoped.checkpoint();
-        // The bridge records into a copy of the expansion capture: a bridge
-        // that fails leaves the arm to the live driver below, which runs the
-        // same tactics again and must find the capture as it was.
-        let mut bridge_capture = expansion_capture.as_deref().cloned();
-        let advanced = advance_refuting_bridge(
+        let scoped = driven!(advance_refuting_bridge(
             scoped,
             bridge,
-            bridge_capture.as_mut(),
+            expansion_capture.as_deref_mut(),
             proof_site,
             owning_source_index,
-        );
-        // At function exit a live arm can depend on the outcome. If its
-        // frontier bridge fails, keep it for the normal outcome driver.
-        let advanced = if probe {
-            attempt::candidate_outcome(advanced)?
-        } else {
-            Some(advanced?)
-        };
-        let Some(Ok(scoped)) = advanced else {
-            continue;
-        };
-        let scoped = scoped.at_source_tactic(last.source_index);
+        ))
+        .at_source_tactic(last.source_index);
         let Some(partition) = scoped.execution_match_arm_unreachable(&plan, index) else {
-            continue;
+            if starts_at_exit {
+                return Err(scoped.step_error("this constructor is still possible after the arm's proof. Restore the resource before rejoining or prove the arm impossible")
+                    .with_failed_tactic("close").with_proof_refusal(ProofRefusal::Tactic));
+            }
+            return Err(live_closer_error(scoped, last));
         };
-        if let (Some(capture), Some(bridged)) = (expansion_capture.as_deref_mut(), bridge_capture) {
-            *capture = bridged;
-        }
         let closed = close_refuted_arm(&scoped, last.source_index)?;
         closed.finish_execution_match_arm_exclusion(&mut plan, index, &entered, partition)?;
         if last.source_index != owning_source_index
@@ -5410,7 +5403,6 @@ fn advance_focused_execution_region_with_branch_continuation<'a>(
                         *source_index,
                         proof_match,
                         arms,
-                        continuation,
                         expansion_capture.as_deref_mut(),
                     )?
                 {
@@ -5724,7 +5716,6 @@ fn advance_focused_execution_region_with_branch_continuation<'a>(
                         ensuring.as_deref(),
                         then_branch,
                         else_branch,
-                        continuation,
                         expansion_capture.as_deref_mut(),
                     ));
                     region = continuation;
@@ -5779,7 +5770,6 @@ fn advance_focused_execution_region_with_branch_continuation<'a>(
                         ensuring.as_deref(),
                         then_branch,
                         else_branch,
-                        continuation,
                         expansion_capture.as_deref_mut(),
                     ));
                     region = continuation;

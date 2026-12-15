@@ -5111,7 +5111,49 @@ pub(super) fn finish_ordered_proof<'a>(
                         }
                         let tactic_index = &deferred.tactic_index;
                         let source_index = &deferred.source_index;
-                        let post_tactic = &deferred.tactic;
+                        // Logical splits share the returned state. A held resource
+                        // has the same exact evidence on every arm. Discharge it
+                        // once before focusing a proposition for the split.
+                        let mut post_tactic = &deferred.tactic;
+                        let fact_join;
+                        if opened_claim.is_none()
+                            && let PostExecutionTactic::Leaf(
+                                split @ (ProofTactic::If(_)
+                                | ProofTactic::Cases(_)
+                                | ProofTactic::Match(_)),
+                            ) = post_tactic
+                        {
+                            while let Some(position) = main_goal_claim(&outcome_proof, &closures)? {
+                                let claim = claims[position];
+                                if !matches!(claim.clause().ensure(), Ensure::Resource(_)) {
+                                    break;
+                                }
+                                let checked = required_outcome(&outcome_proof)?
+                                    .check_outcome_resource_claim(&completed_execution, claim)?;
+                                record_claim_closure(
+                                    &mut outcome_proof,
+                                    &mut closures,
+                                    claims,
+                                    &completed_execution,
+                                    path_index,
+                                    position,
+                                    ClaimClosure::resource(ClaimCertificate::ExactCheck, checked),
+                                )?;
+                                record_post_execution_surface_tactic(
+                                    &mut path_surface_post_tactics,
+                                    &mut path_deferred_capture_tactics,
+                                    path_capture,
+                                    post_execution_index,
+                                    *tactic_index,
+                                    ProofTactic::CloseByFact,
+                                );
+                            }
+                            if main_goal_claim(&outcome_proof, &closures)?.is_none() {
+                                fact_join =
+                                    super::checked_drivers::return_fact_join(split.clone(), &[]);
+                                post_tactic = &fact_join;
+                            }
+                        }
                         post_return_facts.push((*source_index, path_requirements.clone()));
                         if path_capture.is_some_and(|capture| {
                             capture.tactic_index == *tactic_index

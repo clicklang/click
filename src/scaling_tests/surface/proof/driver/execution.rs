@@ -194,3 +194,35 @@ fn large_partial_joins_run_each_binding_once() {
         check_partial_join_bindings(12, deep);
     }
 }
+
+/// A live arm cannot close before return without a contradiction. The
+/// failed close must not restart the arm and check its have a second time.
+#[test]
+fn an_unsuccessful_refutation_checks_its_prefix_once() {
+    let source = r#"verifying "id.c";
+int32 id(int32 x) {
+    ensures result == x;
+} by {
+    if x == 0 { have x == 0; close(); } else {}
+    step();
+}
+"#;
+    let (result, events) = crate::instrumentation::collect(|| {
+        crate::surface::verify_c_sources(source, &[("id.c", "int id(int x) { return x; }")])
+    });
+    let error = result.err().expect("the live arm cannot close").report();
+    assert!(
+        error.contains("closes the outcome claims at function exit"),
+        "{error}"
+    );
+    let count = events
+        .iter()
+        .filter(|event| {
+            matches!(
+                event,
+                VerificationEvent::TacticFinished { tactic, .. } if tactic.tactic_name == "have"
+            )
+        })
+        .count();
+    assert_eq!(count, 1);
+}
