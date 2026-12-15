@@ -724,11 +724,7 @@ mod tests {
                     scrutinee: Box::new(scrutinee.clone()),
                     arms: vec![AlgebraicBitvectorMatchArm {
                         variant: "Arm".into(),
-                        bindings: vec![AlgebraicValue::Program(
-                            format
-                                .value_from_term(OldMachineTerm::var(variable))
-                                .expect("test value admits its written operand"),
-                        )],
+                        bindings: vec![AlgebraicValue::Program(format.symbolic_value(variable))],
                         binding_names: names(),
                         body: written,
                     }],
@@ -736,12 +732,16 @@ mod tests {
             }
             let machine_outputs = KernelTermExport::machine_export_count();
             let arm_outputs = KernelMatch::scalar_output_count();
-            let stored = crate::kernel::RetainedProgramValue::from(
-                format
-                    .value_from_term(written.clone())
-                    .expect("written test value"),
-            );
             let imported = KernelTermImport::for_exact_field_inputs().machine(format, &written);
+            let stored = crate::kernel::RetainedProgramValue::from(match format {
+                MachineIntegerType::Int128 => ProgramValue::Int128(
+                    crate::kernel::RetainedInt128::from_match_root(imported.clone()).unwrap(),
+                ),
+                MachineIntegerType::UInt128 => ProgramValue::UInt128(
+                    crate::kernel::RetainedUInt128::from_match_root(imported.clone()).unwrap(),
+                ),
+                _ => unreachable!(),
+            });
             let roots = [&imported, stored.root().expect("retained program value")];
             for root in roots {
                 let mut current = root;

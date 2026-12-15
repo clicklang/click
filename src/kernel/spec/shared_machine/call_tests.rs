@@ -32,26 +32,8 @@ fn native_term(value: &OldMachineTerm) -> OldMachineTerm {
                 .iter()
                 .map(|arg| match arg {
                     PureFunctionArgument::SharedMachine(value) => PureFunctionArgument::Value(
-                        value
-                            .ty()
-                            .value_from_term(native_term(value.value()))
-                            .expect("test value admits its written operand"),
+                        value_of(value.ty(), value.producer_root().into_owned()),
                     ),
-                    PureFunctionArgument::Value(value) => {
-                        if value.written_integer_operand().is_some()
-                            && let Some(term) =
-                                crate::kernel::spec::program_value_bitvector_term(value)
-                        {
-                            PureFunctionArgument::Value(
-                                MachineIntegerType::from_program_type(value.program_type())
-                                    .unwrap()
-                                    .value_from_term(native_term(&term))
-                                    .expect("test value admits its written operand"),
-                            )
-                        } else {
-                            arg.clone()
-                        }
-                    }
                     arg => arg.clone(),
                 })
                 .collect(),
@@ -247,19 +229,18 @@ fn common_call_root_readings_keep_wide_refusals_and_borrow_arguments() {
     {
         let root = call(format, "borrowed_call");
         let exports = KernelTermExport::machine_export_count();
+        // Inspect the compatibility output itself. The call node need not
+        // retain an application object for each result width.
         let leaf = root.machine_conversion_leaf().unwrap();
         let OldMachineTerm::ClickFunctionApplication { arguments, .. } = leaf else {
-            panic!()
+            panic!("a machine call")
         };
         assert!(matches!(
             arguments[0],
             PureFunctionArgument::SharedMachine(_)
         ));
         assert!(std::ptr::eq(leaf, root.machine_conversion_leaf().unwrap()));
-        assert_eq!(
-            MachineOperandView::Shared(&root).root_width(),
-            MachineOperandView::Old(leaf).root_width()
-        );
+        assert_eq!(MachineOperandView::Shared(&root).root_width(), None);
         assert_eq!(
             MachineOperandView::Shared(&root).accepts_cast_operand(format),
             format.format().bits() != 128

@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::test_terms as roots;
 
 fn maybe_type() -> AlgebraicType {
     let arguments = vec![AlgebraicValueType::Program(ProgramType::Int32)];
@@ -775,20 +776,17 @@ fn match_on_symbolic_algebraic_value_remains_one_expression_path() {
     let ProgramValue::Int32(word) = &paths[0].value.clone().into_native() else {
         panic!("unknown match should lower to an algebraic-match term");
     };
-    let written = word.export_written_word();
-    let Some(OldMachineTerm::AlgebraicMatch { scrutinee, arms }) = written.as_ref() else {
-        panic!("unknown match should lower to an algebraic-match term");
-    };
+    let matched = MachineOperandView::Shared(word.operand_root())
+        .matched()
+        .expect("symbolic match");
     assert_eq!(
-        scrutinee.as_ref(),
+        matched.scrutinee,
         &AlgebraicTerm {
             algebraic_type,
             node: AlgebraicTermNode::Variable(Variable(41)),
         }
     );
-    assert_eq!(arms.len(), 2);
-    assert_eq!(arms[0].variant, "None");
-    assert_eq!(arms[1].variant, "Some");
+    assert!(matched.arms().map(|arm| arm.variant).eq(["None", "Some"]));
 }
 
 #[test]
@@ -843,13 +841,13 @@ fn nested_match_binder_remains_symbolic_inside_its_arm() {
     let ProgramValue::Int32(word) = &paths[0].value.clone().into_native() else {
         panic!("the outer match should remain symbolic");
     };
-    let written = word.export_written_word();
-    let Some(OldMachineTerm::AlgebraicMatch { arms, .. }) = written.as_ref() else {
-        panic!("the outer match should remain symbolic");
-    };
-    let OldMachineTerm::AlgebraicMatch { .. } = &arms[1].body else {
-        panic!("the nested binder should lower to the inner symbolic match");
-    };
+    let matched = MachineOperandView::Shared(word.operand_root())
+        .matched()
+        .expect("outer match");
+    assert!(
+        matched.arms().nth(1).unwrap().body.matched().is_some(),
+        "the nested binder lowers to an inner symbolic match"
+    );
 }
 
 #[test]
@@ -939,10 +937,10 @@ fn match_on_known_constructor_keeps_the_written_match() {
     let ProgramValue::Int32(word) = &value else {
         panic!("a known constructor keeps its match: {value:?}");
     };
-    let written = word.export_written_word();
-    let Some(OldMachineTerm::AlgebraicMatch { scrutinee, .. }) = written.as_ref() else {
-        panic!("a known constructor keeps its match: {value:?}");
-    };
+    let scrutinee = MachineOperandView::Shared(word.operand_root())
+        .matched()
+        .expect("match with constructor")
+        .scrutinee;
     let AlgebraicTermNode::Constructor { variant, fields } = &scrutinee.node else {
         panic!("the scrutinee stays the constructor: {scrutinee:?}");
     };
@@ -1040,13 +1038,11 @@ fn pure_function_application_is_not_eagerly_evaluated() {
                 _ => panic!("common integer call result"),
             })
             .unwrap(),
-        PureFunctionArgument::Value(crate::kernel::int32(
-            OldMachineTerm::ClickFunctionApplication {
-                name: "increment".to_string(),
-                arguments: vec![PureFunctionArgument::Value(int32(41))],
-                declared: crate::kernel::DeclaredResultType::int32(),
-            }
-        ))
+        PureFunctionArgument::Value(roots::int32_value(roots::click_call(
+            "increment",
+            vec![PureFunctionArgument::Value(int32(41))],
+            crate::kernel::DeclaredResultType::int32()
+        )))
     );
 }
 

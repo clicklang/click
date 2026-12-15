@@ -1,5 +1,6 @@
 //! Mixed call carriers retain expression roots and their exact argument forms.
 use super::*;
+use crate::kernel::test_terms as roots;
 
 #[test]
 fn mixed_call_arguments_import_structurally_and_keep_exact_native_forms() {
@@ -379,11 +380,16 @@ fn written_comparison_reads_keep_the_point_of_a_scalar_call_argument() {
     let _session = VerificationSession::enter();
     let address = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(4));
     let point = ProgramPoint::at(&crate::kernel::intern_memory(SymbolicMemory::new()));
-    let read = OldMachineTerm::read_named(point.clone(), address.clone(), LoadKind::UInt32);
+    let read = roots::read_root(
+        MachineIntegerType::UInt32,
+        point.clone(),
+        address.clone(),
+        LoadKind::UInt32,
+    );
     let application = SharedPureApplication::intern_fixture(
         "read_input".into(),
         vec![PureFunctionArgument::Value(ProgramValue::UInt32(
-            crate::kernel::RetainedUInt32::from_written_word(read),
+            roots::retained_uint32(read),
         ))],
     );
     let argument = KernelTerm::written_call_argument(&application, 0);
@@ -408,31 +414,31 @@ fn a_word_call_argument_borrows_its_selected_read_before_any_written_output() {
         .for_exact_read();
     let cell = Address::symbolic(Variable(1_008_561));
     let variable = Variable(1_008_562);
-    let bare = OldMachineTerm::var(variable);
+    let bare = || WrittenWordSlot::rewritten_argument(roots::uint32_var(variable)).unwrap();
     let work = [2, 256].map(|arity| {
-        let inner = OldMachineTerm::PureFunctionApplication {
-            name: "written_word".into(),
-            arguments: vec![
-                bare.clone(),
-                OldMachineTerm::read_named(point.clone(), cell.clone(), LoadKind::UInt16),
-                OldMachineTerm::PureFunctionApplication {
-                    name: "unselected".into(),
-                    arguments: vec![bare.clone(); arity],
-                },
+        let read = roots::read_root(
+            MachineIntegerType::UInt16,
+            point.clone(),
+            cell.clone(),
+            LoadKind::UInt16,
+        );
+        let inner = KernelTerm::written_word_call(
+            MachineIntegerType::UInt32,
+            "written_word".into(),
+            [
+                bare(),
+                WrittenWordSlot::rewritten_argument(read.clone()).unwrap(),
+                WrittenWordSlot::untyped_call("unselected".into(), (0..arity).map(|_| bare())),
             ],
-        };
+        );
         let application = SharedPureApplication::intern_fixture(
             "selected_argument".into(),
             vec![
                 PureFunctionArgument::Value(ProgramValue::UInt32(
-                    crate::kernel::RetainedUInt32::from_written_word(inner.clone()),
+                    crate::kernel::RetainedUInt32::from_built_root(&inner).unwrap(),
                 )),
                 PureFunctionArgument::Value(ProgramValue::UInt16(
-                    crate::kernel::RetainedUInt16::from_written_word(OldMachineTerm::read_named(
-                        point.clone(),
-                        cell.clone(),
-                        LoadKind::UInt16,
-                    )),
+                    crate::kernel::RetainedUInt16::from_exact_root(&read).unwrap(),
                 )),
             ],
         );
@@ -466,7 +472,7 @@ fn a_word_call_argument_borrows_its_selected_read_before_any_written_output() {
         assert_eq!(
             KernelTermExport::default().argument(&descriptor).unwrap(),
             PureFunctionArgument::Value(ProgramValue::UInt32(
-                crate::kernel::RetainedUInt32::from_written_word(inner)
+                crate::kernel::RetainedUInt32::from_built_root(&inner).unwrap()
             )),
         );
         work
@@ -488,19 +494,17 @@ fn selected_machine_call_values_keep_the_producer_during_typed_read_recording() 
     let cell = Address::symbolic(Variable(1_008_571));
     let result_cell = Address::symbolic(Variable(1_008_572));
     let format = MachineIntegerType::UInt16;
-    let call = OldMachineTerm::PureFunctionApplication {
-        name: "selected_word".into(),
-        arguments: vec![OldMachineTerm::read_named(
-            entry.clone(),
-            cell.clone(),
-            LoadKind::UInt16,
-        )],
-    };
+    let read = roots::read_root(format, entry.clone(), cell.clone(), LoadKind::UInt16);
+    let call = KernelTerm::written_word_call(
+        format,
+        "selected_word".into(),
+        [WrittenWordSlot::rewritten_argument(read).unwrap()],
+    );
     let expected_observation = SharedMachineIntegerTerm::from_shared(
         format,
         KernelTerm::machine_observation_leaf(
             format,
-            SharedMachineIntegerTerm::intern(format, call.clone()),
+            SharedMachineIntegerTerm::from_selected_word_call(format, &call).unwrap(),
         ),
     )
     .unwrap();
@@ -508,7 +512,7 @@ fn selected_machine_call_values_keep_the_producer_during_typed_read_recording() 
         "mixed".into(),
         vec![
             PureFunctionArgument::Value(ProgramValue::UInt16(
-                crate::kernel::RetainedUInt16::from_written_word(call),
+                crate::kernel::RetainedUInt16::from_built_root(&call).unwrap(),
             )),
             PureFunctionArgument::Integer(IntegerTerm::constant_i64(17).into()),
         ],
