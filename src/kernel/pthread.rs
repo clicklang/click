@@ -367,22 +367,18 @@ fn mutex_paths(
                         );
                     }
                     let storage = current.equality_graph.storage_address(mutex.address());
-                    let storage_range = MemoryRange::new_with_element_width(
+                    let storage_range = MemoryRange::object(
                         storage,
-                        crate::kernel::MachineOperandView::Old(&0u32.into()),
-                        crate::kernel::MachineOperandView::Old(&MUTEX_STORAGE_BYTES.into()),
-                        1,
+                        crate::kernel::LayoutSize::Bytes(MUTEX_STORAGE_BYTES),
                     );
                     let identity = budget.allocate_kernel_variable()?;
                     let memory = if op == MutexOperation::Destroy {
                         // Successful destruction consumed the live authority for
                         // this complete mutex object. Record its storage as the
                         // exact bound on the runtime representation write.
-                        let storage_bound = MemoryRange::new_with_element_width(
+                        let storage_bound = MemoryRange::object(
                             mutex.address().clone(),
-                            crate::kernel::MachineOperandView::Old(&0u32.into()),
-                            crate::kernel::MachineOperandView::Old(&MUTEX_STORAGE_BYTES.into()),
-                            1,
+                            crate::kernel::LayoutSize::Bytes(MUTEX_STORAGE_BYTES),
                         )
                         .with_typed_carrier()
                         .with_bounds_owner(None, true);
@@ -458,11 +454,12 @@ fn modeled_pthread_indeterminate_handle(
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<ExecutionState> {
-    let range = MemoryRange::new_with_element_width(
+    let range = MemoryRange::from_bound_operands(
         slot.clone(),
-        crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
-        crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(1)),
+        0u32.into(),
+        1u32.into(),
         8,
+        crate::kernel::RangeIndexKind::Int32,
     );
     let marker = budget.allocate_kernel_variable()?;
     state.set_memory(state.memory().clone().with_call_memory_havoc(

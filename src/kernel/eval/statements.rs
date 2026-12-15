@@ -550,17 +550,13 @@ fn storage_range(pointer: &Address, bytes: crate::kernel::LayoutSize) -> MemoryR
     match bytes.bytes() {
         // A zero-sized object's storage is the empty range: it holds no
         // byte, so writing it touches nothing.
-        Some(0) => MemoryRange::new_with_element_width(
+        Some(0) => MemoryRange::object(pointer.clone(), crate::kernel::LayoutSize::Bytes(0)),
+        Some(bytes) => MemoryRange::from_bound_operands(
             pointer.clone(),
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
-            1,
-        ),
-        Some(bytes) => MemoryRange::new_with_element_width(
-            pointer.clone(),
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(1)),
+            0u32.into(),
+            1u32.into(),
             bytes,
+            crate::kernel::RangeIndexKind::Int32,
         ),
         None => AllocationSize::of_layout(bytes).local_storage_range(pointer.clone()),
     }
@@ -826,11 +822,12 @@ fn write_program_lvalue_paths_for_initialization(
                 return Ok(vec![StatementExecutionPath::new(
                     StatementOutcome::RuntimeError(RuntimeError::MissingResource {
                         resource: Box::new(ResourceFact::own_memory(
-                            MemoryRange::new_with_element_width(
+                            MemoryRange::from_bound_operands(
                                 pointer.clone(),
-                                crate::kernel::MachineOperandView::Old(&0u32.into()),
-                                crate::kernel::MachineOperandView::Old(&1u32.into()),
+                                0u32.into(),
+                                1u32.into(),
                                 value.program_type().byte_width(),
+                                crate::kernel::RangeIndexKind::Int32,
                             ),
                         )),
                     }),
@@ -854,8 +851,12 @@ fn write_program_lvalue_paths_for_initialization(
                     // Name the declared slot with the same carrier as `&name`.
                     let range = MemoryRange::from_pointer_value(
                         &Pointer::new(pointer.clone(), ProgramType::VoidPointer),
-                        crate::kernel::MachineOperandView::Old(&0u32.into()),
-                        crate::kernel::MachineOperandView::Old(&1u32.into()),
+                        crate::kernel::MachineOperandView::Shared(
+                            &crate::kernel::KernelTerm::int32_literal(0),
+                        ),
+                        crate::kernel::MachineOperandView::Shared(
+                            &crate::kernel::KernelTerm::int32_literal(1),
+                        ),
                         bytes,
                     );
                     memory_write_obligation_outcome(
@@ -1587,14 +1588,10 @@ fn execute_program_aggregate_step_paths(
         allocated
             .resources
             .clone()
-            .unchecked_with_fact(ResourceFact::own_memory(
-                MemoryRange::new_with_element_width(
-                    pointer.clone(),
-                    crate::kernel::MachineOperandView::Old(&0.into()),
-                    crate::kernel::MachineOperandView::Old(&layout.size_bytes().into()),
-                    1,
-                ),
-            ));
+            .unchecked_with_fact(ResourceFact::own_memory(MemoryRange::object(
+                pointer.clone(),
+                crate::kernel::LayoutSize::Bytes(layout.size_bytes()),
+            )));
     let result = ProgramValue::typed_pointer(pointer.clone(), ProgramType::UInt8Pointer);
     let mut paths = execute_program_aggregate_copy_paths(
         &allocated,
@@ -1862,14 +1859,13 @@ fn missing_aggregate_copy_write_resource(
             )
             .is_none()
         {
-            return Some(ResourceFact::own_memory(
-                MemoryRange::new_with_element_width(
-                    pointer,
-                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
-                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(1)),
-                    bytes,
-                ),
-            ));
+            return Some(ResourceFact::own_memory(MemoryRange::from_bound_operands(
+                pointer,
+                0u32.into(),
+                1u32.into(),
+                bytes,
+                crate::kernel::RangeIndexKind::Int32,
+            )));
         }
     }
     None
@@ -1926,16 +1922,15 @@ pub(in crate::kernel) fn missing_aggregate_copy_read_resource(
             field.program_type().byte_width(),
             assumptions,
         ) {
-            return Some(ResourceFact::view_memory(
-                MemoryRange::new_with_element_width(
-                    source.offset_by_layout(field.offset()),
-                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
-                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(1)),
-                    crate::kernel::assumptions::read_candidate_byte_width(
-                        field.program_type().byte_width(),
-                    ),
+            return Some(ResourceFact::view_memory(MemoryRange::from_bound_operands(
+                source.offset_by_layout(field.offset()),
+                0u32.into(),
+                1u32.into(),
+                crate::kernel::assumptions::read_candidate_byte_width(
+                    field.program_type().byte_width(),
                 ),
-            ));
+                crate::kernel::RangeIndexKind::Int32,
+            )));
         }
     }
     for union in layout.unions() {
@@ -1947,14 +1942,13 @@ pub(in crate::kernel) fn missing_aggregate_copy_read_resource(
             union.size_bytes(),
             assumptions,
         ) {
-            return Some(ResourceFact::view_memory(
-                MemoryRange::new_with_element_width(
-                    pointer,
-                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
-                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(1)),
-                    union.size_bytes(),
-                ),
-            ));
+            return Some(ResourceFact::view_memory(MemoryRange::from_bound_operands(
+                pointer,
+                0u32.into(),
+                1u32.into(),
+                union.size_bytes(),
+                crate::kernel::RangeIndexKind::Int32,
+            )));
         }
     }
     None
@@ -5050,13 +5044,9 @@ fn execute_execution_statement_leaf_paths(
                         let pointer = declared.locals.slot(name).expect("new construction slot");
                         let bytes = layout.size_bytes();
                         if let Ok(signed_bytes) = i32::try_from(bytes) {
-                            let range = MemoryRange::new_with_element_width(
+                            let range = MemoryRange::object(
                                 pointer.clone(),
-                                crate::kernel::MachineOperandView::Old(&0u32.into()),
-                                crate::kernel::MachineOperandView::Old(
-                                    &(signed_bytes as u32).into(),
-                                ),
-                                1,
+                                crate::kernel::LayoutSize::Bytes(signed_bytes as u32),
                             );
                             facts.extend(
                                 ledger
@@ -5067,11 +5057,12 @@ fn execute_execution_statement_leaf_paths(
                         // Modular effects can name the complete object as one
                         // aggregate element instead of a contiguous byte range.
                         if bytes != 0 && bytes != 1 {
-                            let range = MemoryRange::new_with_element_width(
+                            let range = MemoryRange::from_bound_operands(
                                 pointer.clone(),
-                                crate::kernel::MachineOperandView::Old(&0u32.into()),
-                                crate::kernel::MachineOperandView::Old(&1u32.into()),
+                                0u32.into(),
+                                1u32.into(),
                                 bytes,
+                                crate::kernel::RangeIndexKind::Int32,
                             );
                             facts.extend(
                                 ledger
@@ -5342,11 +5333,9 @@ fn execute_execution_statement_leaf_paths(
                         if !frozen.same_storage_roots(state.memory()) {
                             state.set_memory(frozen);
                         }
-                        let owner = ResourceFact::own_memory(MemoryRange::new_with_element_width(
+                        let owner = ResourceFact::own_memory(MemoryRange::object(
                             pointer.clone(),
-                            crate::kernel::MachineOperandView::Old(&0.into()),
-                            crate::kernel::MachineOperandView::Old(&size.into()),
-                            1,
+                            crate::kernel::LayoutSize::Bytes(size),
                         ));
                         if state.resources.exact_count(&owner) == 0 {
                             state.resources = state.resources.clone().unchecked_with_fact(owner);
@@ -6830,14 +6819,10 @@ fn own_local_array(state: &mut ExecutionState, pointer: &Address, bytes: u32) {
     state.resources = state
         .resources
         .clone()
-        .unchecked_with_fact(ResourceFact::own_memory(
-            MemoryRange::new_with_element_width(
-                pointer.clone(),
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(bytes)),
-                1,
-            ),
-        ));
+        .unchecked_with_fact(ResourceFact::own_memory(MemoryRange::object(
+            pointer.clone(),
+            crate::kernel::LayoutSize::Bytes(bytes),
+        )));
 }
 
 pub(in crate::kernel) fn declare_local(
@@ -7123,11 +7108,9 @@ pub(in crate::kernel) fn declare_local(
         ProgramType::Parameter(parameter) if parameter.has_abstract_size() => {
             MemoryRange::access(pointer.clone(), program_type)
         }
-        _ => MemoryRange::new_with_element_width(
+        _ => MemoryRange::object(
             pointer.clone(),
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(byte_width)),
-            1,
+            crate::kernel::LayoutSize::Bytes(byte_width),
         ),
     };
     state.resources = state

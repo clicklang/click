@@ -178,10 +178,12 @@ fn contract_interface_argument_views(
                 .resources
                 .unchecked_with_fact(ResourceFact::view_memory(MemoryRange::from_pointer_value(
                     pointer,
-                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
-                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(
-                        i32::MAX as u32,
-                    )),
+                    crate::kernel::MachineOperandView::Shared(
+                        &crate::kernel::KernelTerm::int32_literal(0),
+                    ),
+                    crate::kernel::MachineOperandView::Shared(
+                        &crate::kernel::KernelTerm::int32_literal(i32::MAX as u32),
+                    ),
                     element_width,
                 )));
         }

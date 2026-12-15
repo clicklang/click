@@ -2859,7 +2859,7 @@ fn a_bounded_size_t_element_count_makes_a_64_bit_block() {
         pointer.address().clone(),
         &size
     )));
-    let range = size.range(pointer.address().clone(), old_word(&n), 4);
+    let range = size.range_with_stored_count(pointer.address().clone(), stored(n), 4);
     assert_eq!(range.kind(), RangeIndexKind::UInt64);
     assert!(facts.contains(&ResourceFact::own_memory(range)));
 }
@@ -3080,16 +3080,18 @@ fn a_64_bit_block_reallocates_to_a_64_bit_size() {
         old_pointer.clone(),
         &old_size
     )));
-    assert!(!facts.contains(&ResourceFact::own_memory(old_size.range(
-        old_pointer,
-        old_word(&n),
-        4
-    ))));
+    assert!(
+        !facts.contains(&ResourceFact::own_memory(old_size.range_with_stored_count(
+            old_pointer,
+            stored(n),
+            4
+        )))
+    );
     assert!(facts.contains(&ResourceFact::own_heap_allocation(
         resized.address().clone(),
         &size
     )));
-    let range = size.range(resized.address().clone(), old_word(&m), 4);
+    let range = size.range_with_stored_count(resized.address().clone(), stored(m), 4);
     assert_eq!(range.kind(), RangeIndexKind::UInt64);
     assert!(facts.contains(&ResourceFact::own_memory(range)));
 }

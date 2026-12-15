@@ -4413,7 +4413,7 @@ impl RecordedWrites {
                     {
                         writes.seeded_runs += 1;
                         writes.ranges.push((
-                            MemoryRange::new_with_element_width(run.base().clone(), crate::kernel::MachineOperandView::Old(&0u32.into()), crate::kernel::MachineOperandView::Old(&run.count().into()), run.element_width()),
+                            MemoryRange::from_bound_operands(run.base().clone(),0u32.into(),run.count().into(),run.element_width(),crate::kernel::RangeIndexKind::Int32),
                             base.clone(),
                         ));
                     }

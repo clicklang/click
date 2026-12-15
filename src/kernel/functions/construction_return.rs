@@ -216,24 +216,24 @@ pub(super) fn bind(
         // Whole-object writes use the raw owner's byte coordinates, since
         // an aggregate stride need not have a scalar Surface type.
         let range = if interface.construction_parameter().is_some() {
-            MemoryRange::new_with_element_width(
+            MemoryRange::from_bound_operands(
                 pointer.clone(),
-                crate::kernel::MachineOperandView::Old(&0u32.into()),
-                crate::kernel::MachineOperandView::Old(&1u32.into()),
+                0u32.into(),
+                1u32.into(),
                 bytes,
+                crate::kernel::RangeIndexKind::Int32,
             )
         } else if i32::try_from(bytes).is_ok() {
-            MemoryRange::new_with_element_width(
-                pointer.clone(),
-                crate::kernel::MachineOperandView::Old(&0u32.into()),
-                crate::kernel::MachineOperandView::Old(&bytes.into()),
-                1,
-            )
+            MemoryRange::object(pointer.clone(), crate::kernel::LayoutSize::Bytes(bytes))
         } else {
             MemoryRange::new_wide(
                 pointer.clone(),
-                crate::kernel::MachineOperandView::Old(&0u32.into()),
-                crate::kernel::MachineOperandView::Old(&bytes.into()),
+                crate::kernel::MachineOperandView::Shared(
+                    &crate::kernel::KernelTerm::int32_literal(0),
+                ),
+                crate::kernel::MachineOperandView::Shared(
+                    &crate::kernel::KernelTerm::int32_literal(bytes),
+                ),
                 1,
             )
         };

@@ -4883,11 +4883,12 @@ fn concrete_memory_union(left: &MemoryRange, right: &MemoryRange) -> Option<Memo
     if left_end < right_start || right_end < left_start {
         return None;
     }
-    Some(MemoryRange::new_with_element_width(
+    Some(MemoryRange::from_bound_operands(
         left.base().clone(),
-        crate::kernel::MachineOperandView::Old(&left_start.min(right_start).into()),
-        crate::kernel::MachineOperandView::Old(&left_end.max(right_end).into()),
+        left_start.min(right_start).into(),
+        left_end.max(right_end).into(),
         left.element_width(),
+        crate::kernel::RangeIndexKind::Int32,
     ))
 }
 
