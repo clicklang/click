@@ -23,6 +23,16 @@ pub(in crate::surface::proof) enum SourceContext {
 }
 
 impl SourceContext {
+    /// Resource steps allowed in the proof of an impossible constructor.
+    pub(in crate::surface::proof) fn requires_outcome_resource(tactic: &ProofTactic) -> bool {
+        matches!(
+            tactic,
+            ProofTactic::UnfoldResource(_)
+                | ProofTactic::UnfoldWitnesses { .. }
+                | ProofTactic::DestroyResource(_)
+        )
+    }
+
     /// Whether this context runs `tactic` as one checked leaf step.
     fn admits_leaf(self, tactic: &ProofTactic) -> bool {
         // Point aliases resolve in the parser. The checked step only

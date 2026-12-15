@@ -872,7 +872,12 @@ impl<'a> ProofScope<'a> {
                 }
                 let mut node = self.root.node.clone();
                 if let Some(join) = &returned
-                    && (join.return_interface.is_none() || !shared_spellings.is_empty())
+                    && (join.return_interface.is_none()
+                        || !shared_spellings.is_empty()
+                        || (join
+                            .return_interface
+                            .is_some_and(|assertions| !assertions.is_empty())
+                            && matches!(body.steps().last(), Some(ProofStep::Match { .. }))))
                 {
                     if let Some(assertions) = join.return_interface {
                         let Some(split) = body.steps_mut().last_mut() else {

@@ -2902,8 +2902,13 @@ A constructor can use `finish()` after return. If several constructors
 continue with `have`, `apply`, or `instantiate` over the shared returned
 state, their common facts and the written interface reach one continuation.
 See `mdtests/finishing_constructors_share_a_return_state_continuation.md`.
-With `ensuring`, the arm bodies can also use `close()` to prove the interface. Each case
-proves the interface facts. The continuation keeps the interface facts and
+An impossible constructor can unfold a resource locally, prove `false` and
+end with `close()`. Its resource changes stay in that arm. The other arms
+can still split, use `finish()` or rejoin with or without `ensuring`
+(`mdtests/partial_join_refuted_match_siblings.md`).
+
+With `ensuring`, the arm bodies can also use `close()` to prove the interface. Each
+joining case proves the interface facts. The continuation keeps the interface facts and
 any facts established by all live arms in the shared returned state. That
 state must hold any resources listed in the interface.
 See [the checked return example](https://github.com/clicklang/click/blob/master/mdtests/match_ensuring_after_return.md).

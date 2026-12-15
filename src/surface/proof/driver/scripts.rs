@@ -447,7 +447,14 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 (Some(proof), _) => proof,
                 (_, Some(proof)) => {
                     end = proof.clone();
-                    proof.driver().apply_step(ProofStep::CloseByFact)?
+                    proof
+                        .driver()
+                        .apply_step(ProofStep::CloseByFact)
+                        .map_err(|error| {
+                            error.with_context(
+                                "return arm did not establish fact required by its interface",
+                            )
+                        })?
                 }
                 _ => {
                     return Err(self
@@ -701,13 +708,40 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             let sites = (0..pattern.tactics.len())
                 .map(|slot| site.in_arm(index, "case", slot))
                 .collect::<Vec<_>>();
-            entered = arm.driver().run_proposition_arm(
-                &pattern.tactics,
-                &sites,
-                implicit_tail,
-                interface,
-                returned.as_deref_mut(),
-            )?;
+            entered = if let Some((ProofTactic::Close | ProofTactic::CloseUnreachable, prefix)) =
+                pattern.tactics.split_last()
+                && arm.focused_outcome_data().is_some()
+                && prefix.iter().any(SourceContext::requires_outcome_resource)
+            {
+                arm.check_constructor_refutation(|mut proof| {
+                    for (index, (step, site)) in prefix.iter().zip(&sites).enumerate() {
+                        let tactic =
+                            crate::surface::proof::checked_drivers::flat_post_execution_tactic(
+                                step,
+                            )
+                            .ok_or_else(|| {
+                                proof.step_error("expected a resource refutation step")
+                            })?;
+                        proof = crate::surface::proof::claim_proofs::check_return_step(
+                            proof.at_site(site),
+                            &tactic,
+                            index,
+                            usize::MAX,
+                        )?;
+                    }
+                    Ok(proof)
+                })?
+                .driver()
+                .apply_step(ProofStep::CloseByFact)?
+            } else {
+                arm.driver().run_proposition_arm(
+                    &pattern.tactics,
+                    &sites,
+                    implicit_tail,
+                    interface,
+                    returned.as_deref_mut(),
+                )?
+            };
             certificates.push(entered.certificate_since(&arm_marker)?);
             if let Some(trace) = &mut trace {
                 let equation = equation

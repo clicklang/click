@@ -399,6 +399,29 @@ fn return_cases_fact_join(
     Some(return_fact_join(ProofTactic::Cases(split), assertions))
 }
 
+// A resource proof ending in a contradiction needs the returned
+// outcome locally. It does not require an outcome fork for its siblings.
+fn resource_refutation(body: &InternalProofNode) -> bool {
+    refuting_arm_prefix(body, false).is_some_and(|(prefix, _)| {
+        prefix
+            .iter()
+            .any(|step| SourceContext::requires_outcome_resource(&step.tactic))
+    })
+}
+
+fn returned_match_script(
+    body: &InternalProofNode,
+    explicit: bool,
+    claim: bool,
+) -> Option<Vec<ProofTactic>> {
+    if let InternalProofNode::Linear { tactics, .. } = body
+        && resource_refutation(body)
+    {
+        return Some(tactics.iter().map(|step| step.tactic.clone()).collect());
+    }
+    lower_return_script(body, explicit, claim)
+}
+
 fn return_match_fact_join(
     source: &ProofMatch,
     arms: &[InternalProofNode],
@@ -407,7 +430,7 @@ fn return_match_fact_join(
     let mut split = source.clone();
     split.ensuring = None;
     for (arm, body) in split.arms.iter_mut().zip(arms) {
-        arm.tactics = return_proposition_script(body, source.ensuring.is_some())?;
+        arm.tactics = returned_match_script(body, source.ensuring.is_some(), false)?;
     }
     Some(return_fact_join(
         ProofTactic::Match(Arc::new(split)),
@@ -919,11 +942,12 @@ fn defer_post_execution_match<'a>(
             expansion_capture,
         );
     }
-    if arms.iter().any(|arm| arm.effect().nested)
+    if (arms.iter().any(|arm| arm.effect().nested)
+        || (arms.iter().any(|arm| arm.effect().direct) && arms.iter().any(resource_refutation)))
         && return_fact_assertions(proof_match.ensuring.as_deref()).is_some()
         && let Some(scripts) = arms
             .iter()
-            .map(|body| lower_return_script(body, true, true))
+            .map(|body| returned_match_script(body, true, true))
             .collect::<Option<Vec<_>>>()
     {
         let mut split = (**proof_match).clone();
@@ -1497,7 +1521,9 @@ pub(in crate::surface::proof) fn apply_written_theorem<'a>(
         })
 }
 
-fn flat_post_execution_tactic(tactic: &ProofTactic) -> Option<PostExecutionTactic> {
+pub(in crate::surface::proof) fn flat_post_execution_tactic(
+    tactic: &ProofTactic,
+) -> Option<PostExecutionTactic> {
     if SourceContext::PostExecution.leaf_step(tactic).is_some() {
         return Some(PostExecutionTactic::Leaf(tactic.clone()));
     }
