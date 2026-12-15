@@ -4,26 +4,26 @@
 
 use super::*;
 use crate::kernel::binary_node;
+use crate::kernel::test_terms as roots;
 use crate::kernel::{IntegerTerm, MachineBinaryOp, MachineIntegerType};
 
 #[test]
 fn wide_cast_construction_and_validation_do_constant_work_on_large_operands() {
     use crate::kernel::Variable;
     for size in [16, 64, 256, 1024] {
-        let mut operand = OldMachineTerm::var(Variable(149_002));
+        let mut operand = roots::int64_var(Variable(149_002));
         for _ in 0..size {
-            operand = OldMachineTerm::written_binary(
+            operand = roots::binary(
                 MachineIntegerType::Int64,
                 MachineBinaryOp::Add,
                 operand,
-                OldMachineTerm::int64_constant(1),
+                roots::int64_literal(1),
             );
         }
         // Admit the written expression once, before performing a cast on the
         // held operand. The admission checks each distinct written node.
-        let (value, admission_work) = crate::instrumentation::measure_deterministic_work(|| {
-            ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(operand))
-        });
+        let (value, admission_work) =
+            crate::instrumentation::measure_deterministic_work(|| roots::int64_value(operand));
         assert!(
             admission_work <= size + 4,
             "size {size}, admission work {admission_work}"
@@ -61,26 +61,16 @@ fn wide_cast_construction_and_validation_do_constant_work_on_large_operands() {
 fn symbolic_modulo_conversion_work_is_independent_of_operand_depth() {
     for right_nested in [false, true] {
         for size in [16, 64, 256, 1024] {
-            let mut term = OldMachineTerm::var(super::super::super::Variable(138_002));
+            let mut term = roots::uint64_var(super::super::super::Variable(138_002));
             for _ in 0..size {
-                let one = OldMachineTerm::uint64_constant(1);
+                let one = roots::uint64_literal(1);
                 term = if right_nested {
-                    OldMachineTerm::written_binary(
-                        MachineIntegerType::UInt64,
-                        MachineBinaryOp::Add,
-                        one,
-                        term,
-                    )
+                    roots::binary(MachineIntegerType::UInt64, MachineBinaryOp::Add, one, term)
                 } else {
-                    OldMachineTerm::written_binary(
-                        MachineIntegerType::UInt64,
-                        MachineBinaryOp::Add,
-                        term,
-                        one,
-                    )
+                    roots::binary(MachineIntegerType::UInt64, MachineBinaryOp::Add, term, one)
                 };
             }
-            let value = ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(term));
+            let value = roots::uint64_value(term);
             let (converted, work) = crate::instrumentation::measure_deterministic_work(|| {
                 crate::kernel::machine_integer::conversion::convert_value(
                     value,
@@ -308,18 +298,18 @@ fn building_an_integer_read_is_flat_in_the_number_of_interned_reads() {
         let point = state.program_point();
         let before = crate::kernel::interned_load_count();
         for index in 0..reads {
-            OldMachineTerm::read_named(point.clone(), read_cell(index), LoadKind::Int32);
+            WrittenMachineRead::named(point.clone(), Box::new(read_cell(index)), LoadKind::Int32);
         }
         assert_eq!(
             crate::kernel::interned_load_count() - before,
             reads as usize
         );
         let (next, work) = crate::instrumentation::measure_deterministic_work(|| {
-            OldMachineTerm::read_named(point.clone(), read_cell(reads), LoadKind::Int32)
+            WrittenMachineRead::named(point.clone(), Box::new(read_cell(reads)), LoadKind::Int32)
         });
         fresh.push(work);
         let (again, work) = crate::instrumentation::measure_deterministic_work(|| {
-            OldMachineTerm::read_named(point.clone(), read_cell(reads), LoadKind::Int32)
+            WrittenMachineRead::named(point.clone(), Box::new(read_cell(reads)), LoadKind::Int32)
         });
         assert_eq!(again, next);
         found.push(work);
@@ -378,8 +368,16 @@ fn comparing_integer_reads_is_flat_in_address_size() {
     let mut term_bytes = Vec::new();
     let mut address_bytes = Vec::new();
     for terms in [4, 64, 512] {
-        let left = OldMachineTerm::read_named(point.clone(), wide_address(terms), LoadKind::Int32);
-        let right = OldMachineTerm::read_named(point.clone(), wide_address(terms), LoadKind::Int32);
+        let left = WrittenMachineRead::named(
+            point.clone(),
+            Box::new(wide_address(terms)),
+            LoadKind::Int32,
+        );
+        let right = WrittenMachineRead::named(
+            point.clone(),
+            Box::new(wide_address(terms)),
+            LoadKind::Int32,
+        );
         assert_eq!(left, right);
         assert_eq!(left.cmp(&right), std::cmp::Ordering::Equal);
         assert_eq!(hashed_bytes(&left), hashed_bytes(&right));
@@ -423,7 +421,8 @@ fn one_load_per_integer_cell_across_selections_and_widths() {
             .indexed_typed_version(&slot, ProgramType::Int32)
             .expect("the store's version");
         let before = crate::kernel::interned_load_count();
-        let first = OldMachineTerm::read_named(indexed.clone(), slot.clone(), LoadKind::Int32);
+        let first =
+            WrittenMachineRead::named(indexed.clone(), Box::new(slot.clone()), LoadKind::Int32);
         for read in 0..reads {
             let selection = if read % 2 == 0 {
                 point.clone().for_exact_read()
@@ -431,7 +430,7 @@ fn one_load_per_integer_cell_across_selections_and_widths() {
                 indexed.clone()
             };
             let kind = KINDS[read % KINDS.len()];
-            let term = OldMachineTerm::read_named(selection, slot.clone(), kind);
+            let term = WrittenMachineRead::named(selection, Box::new(slot.clone()), kind);
             assert_eq!(
                 term == first,
                 kind == LoadKind::Int32,
@@ -444,9 +443,9 @@ fn one_load_per_integer_cell_across_selections_and_widths() {
             "one cell is one load"
         );
         let (next, work) = crate::instrumentation::measure_deterministic_work(|| {
-            OldMachineTerm::read_named(
+            WrittenMachineRead::named(
                 point.clone().for_exact_read(),
-                slot.clone(),
+                Box::new(slot.clone()),
                 LoadKind::Int32,
             )
         });

@@ -1,25 +1,24 @@
 use super::*;
 use crate::kernel::execution_value::storage_keys::ScalarStorageKey;
+use crate::kernel::test_terms as roots;
 
 #[test]
 fn untyped_nested_call_lends_one_slot_with_whole_call_and_sibling_outputs_cold() {
     let _session = crate::kernel::VerificationSession::enter();
     let x = Variable(997550);
     for arity in [2, 64, 1024] {
-        let variables = || (0..arity).map(|i| OldMachineTerm::var(Variable(998000 + i as u64)));
-        let call = |name: &str, arguments| OldMachineTerm::PureFunctionApplication {
-            name: name.into(),
-            arguments,
+        let variable = |id| WrittenWordSlot::rewritten_argument(roots::int32_var(id)).unwrap();
+        let slots = || {
+            let large = WrittenWordSlot::untyped_call(
+                "large".into(),
+                (0..arity).map(|i| variable(Variable(998000 + i as u64))),
+            );
+            [WrittenWordSlot::untyped_call(
+                "g".into(),
+                [variable(x), large],
+            )]
         };
-        let written = call(
-            "f",
-            vec![call(
-                "g",
-                vec![OldMachineTerm::var(x), call("large", variables().collect())],
-            )],
-        );
-        let root =
-            KernelTerm::owned_written_machine_operand(MachineIntegerType::UInt8, written.clone());
+        let root = KernelTerm::written_word_call(MachineIntegerType::UInt8, "f".into(), slots());
         let KernelTermNode::WrittenMachine(KernelWrittenMachine { source: value, .. }) =
             root.node()
         else {
@@ -75,10 +74,11 @@ fn untyped_nested_call_lends_one_slot_with_whole_call_and_sibling_outputs_cold()
 
         assert_eq!(
             root.scalar_storage_key(),
-            ScalarStorageKey::native(&written)
+            ScalarStorageKey::for_written_call("f", &slots())
         );
         assert_cold_calls();
-        assert_eq!(root.retained_machine_input(), Some(&written));
+        let written = root.retained_machine_input().unwrap();
+        assert_eq!(ScalarStorageKey::native(written), root.scalar_storage_key());
         assert!(f.native.get().is_some());
     }
 }
