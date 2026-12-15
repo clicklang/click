@@ -5155,11 +5155,12 @@ mod congruent_condition_conflict_tests {
 #[cfg(test)]
 mod comparison_operand_order_tests {
     use super::*;
+    use crate::kernel::test_terms::{self as t, root_condition as guard};
 
-    fn getter(size: u64) -> OldMachineTerm {
-        OldMachineTerm::ClickFunctionApplication {
-            name: "selected_size".into(),
-            arguments: (0..size)
+    fn getter(size: u64) -> crate::kernel::KernelTerm {
+        t::click_call(
+            "selected_size",
+            (0..size)
                 .map(|index| {
                     PureFunctionArgument::Value(ProgramValue::typed_pointer(
                         Address::symbolic(Variable(9_992_000 + size * 1000 + index)),
@@ -5167,34 +5168,30 @@ mod comparison_operand_order_tests {
                     ))
                 })
                 .collect(),
-            declared: crate::kernel::DeclaredResultType::int32(),
-        }
+            crate::kernel::DeclaredResultType::int32(),
+        )
     }
 
     #[test]
     fn comparison_matching_keeps_equal_bound_aliases_and_mirrored_orders() {
         let _session = crate::kernel::VerificationSession::enter();
         let value = getter(4);
-        let x = OldMachineTerm::var(Variable(9_991_001));
-        let bound = OldMachineTerm::var(Variable(9_991_002));
-        let limit = OldMachineTerm::constant(2147483646);
-        let value_alias = Proposition::condition_is(
-            StoredConditionTerm::int32_equal(value.clone(), x.clone()),
-            true,
-        );
-        let bound_alias = Proposition::condition_is(
-            StoredConditionTerm::int32_equal(bound.clone(), limit.clone()),
-            true,
-        );
-        let fact = StoredConditionTerm::signed_less_equal(value, limit);
+        let x = t::int32_var(Variable(9_991_001));
+        let bound = t::int32_var(Variable(9_991_002));
+        let limit = t::int32_literal(2147483646);
+        let value_alias =
+            Proposition::condition_is(guard::int32_equal(value.clone(), x.clone()), true);
+        let bound_alias =
+            Proposition::condition_is(guard::int32_equal(bound.clone(), limit.clone()), true);
+        let fact = guard::signed_less_equal(value, limit);
         let parent = PureFactContext::new().assume_condition_field(fact.clone(), true);
         let child = parent
             .clone()
             .assume_proposition(value_alias.clone())
             .assume_proposition(bound_alias.clone());
         for goal in [
-            StoredConditionTerm::signed_less_equal(x.clone(), bound.clone()),
-            StoredConditionTerm::signed_greater_equal(bound.clone(), x.clone()),
+            guard::signed_less_equal(x.clone(), bound.clone()),
+            guard::signed_greater_equal(bound.clone(), x.clone()),
         ] {
             assert!(child.stored_condition_matches(&fact, goal.producer_view()));
             assert!(!parent.stored_condition_matches(&fact, goal.producer_view()));
@@ -5561,7 +5558,7 @@ mod shared_wide_order_evidence_tests {
             |id| KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(id));
         let observe =
             |root| IntegerTerm::Machine(SharedMachineIntegerTerm::from_shared(ty, root).unwrap());
-        let measure = OldMachineTerm::var(Variable(987120));
+        let measure = variable(987120);
         let bound = KernelTerm::machine_binary_shared(
             ty,
             MachineBinaryOp::Multiply,
@@ -5579,7 +5576,10 @@ mod shared_wide_order_evidence_tests {
         let facts = PureFactStore::from_ordered(&[
             source,
             Proposition::condition_is(
-                StoredConditionTerm::signed_greater_equal(measure.clone(), 0u32.into()),
+                crate::kernel::test_terms::root_condition::signed_greater_equal(
+                    measure.clone(),
+                    KernelTerm::int32_literal(0),
+                ),
                 true,
             ),
         ]);
@@ -5612,10 +5612,10 @@ mod shared_wide_order_evidence_tests {
                     .condition(observed.clone(), IntegerTerm::constant_i64(limit)),
                 true,
             );
-            let tail = OldMachineTerm::constant(limit as u32);
+            let tail = KernelTerm::int32_literal(limit as u32);
             let path = context.exact_signed_order_source_path(
                 MachineOperandView::Shared(&root),
-                MachineOperandView::Old(&tail),
+                MachineOperandView::Shared(&tail),
                 true,
             );
             assert_eq!(path.is_some(), expected);
@@ -5824,38 +5824,9 @@ mod contradiction_condition_order_tests {
     use crate::kernel::{KernelTerm, KernelType, MachineBinaryOp, MachineOperandView};
 
     /// The previous normalization over exported written operands.
-    fn exported_normalization(condition: &StoredConditionTerm) -> Option<StoredConditionTerm> {
-        let (format, relation, [left, right]) = condition.written_comparison_operands()?;
-        Some(match (format, relation) {
-            (MachineIntegerType::Int32 | MachineIntegerType::UInt32, CompareRelation::Equal) => {
-                let (left, right) = if left <= right {
-                    (left, right)
-                } else {
-                    (right, left)
-                };
-                StoredConditionTerm::machine_compare(
-                    format,
-                    CompareRelation::Equal,
-                    [
-                        crate::kernel::MachineOperandView::Old(left),
-                        crate::kernel::MachineOperandView::Old(right),
-                    ],
-                )
-            }
-            (MachineIntegerType::Int32, CompareRelation::GreaterThan) => {
-                StoredConditionTerm::signed_less_than(right.clone(), left.clone())
-            }
-            (MachineIntegerType::Int32, CompareRelation::GreaterEqual) => {
-                StoredConditionTerm::signed_less_equal(right.clone(), left.clone())
-            }
-            _ => return None,
-        })
-    }
-
-    /// Typed comparisons normalize in the written word order and build the
-    /// same condition as the exported route.
     #[test]
-    fn typed_comparisons_normalize_like_their_written_operands() {
+    fn contradiction_normalization_orders_equalities_and_reverses_signed_bounds() {
+        use crate::kernel::{KernelTermExport, test_terms::root_condition as guard};
         let _session = crate::kernel::VerificationSession::enter();
         let relations = [
             CompareRelation::LessThan,
@@ -5869,24 +5840,22 @@ mod contradiction_condition_order_tests {
             // Variable ids out of creation order, so the word order is visible.
             let x = KernelTerm::variable(ty.clone(), Variable(990_311));
             let y = KernelTerm::variable(ty, Variable(990_310));
+            // Equality orders literals before variables before operations.
+            // Within each pair the smaller value, variable or operator comes first.
             let roots = [
-                x.clone(),
+                KernelTerm::machine_word(format, 3),
+                KernelTerm::machine_word(format, u128::from(u32::MAX)),
                 y.clone(),
-                KernelTerm::machine_binary_shared(
-                    format,
-                    MachineBinaryOp::Add,
-                    [y.clone(), x.clone()],
-                ),
+                x.clone(),
+                KernelTerm::machine_binary_shared(format, MachineBinaryOp::Add, [y, x.clone()]),
                 KernelTerm::machine_binary_shared(
                     format,
                     MachineBinaryOp::Remainder,
-                    [x.clone(), KernelTerm::machine_word(format, 10)],
+                    [x, KernelTerm::machine_word(format, 10)],
                 ),
-                KernelTerm::machine_word(format, 3),
-                KernelTerm::machine_word(format, u128::from(u32::MAX)),
             ];
-            for left in &roots {
-                for right in &roots {
+            for (i, left) in roots.iter().enumerate() {
+                for (j, right) in roots.iter().enumerate() {
                     for relation in relations {
                         let condition = StoredConditionTerm::machine_compare_views(
                             format,
@@ -5896,9 +5865,29 @@ mod contradiction_condition_order_tests {
                                 MachineOperandView::Shared(right),
                             ],
                         );
+                        let expected = match (format, relation) {
+                            _ if i < 2 && j < 2 => None,
+                            (_, CompareRelation::Equal) => {
+                                let equal = if format == MachineIntegerType::Int32 {
+                                    guard::int32_equal
+                                } else {
+                                    guard::uint32_equal
+                                };
+                                Some(equal(roots[i.min(j)].clone(), roots[i.max(j)].clone()))
+                            }
+                            (MachineIntegerType::Int32, CompareRelation::GreaterThan) => {
+                                Some(guard::signed_less_than(right.clone(), left.clone()))
+                            }
+                            (MachineIntegerType::Int32, CompareRelation::GreaterEqual) => {
+                                Some(guard::signed_less_equal(right.clone(), left.clone()))
+                            }
+                            _ => None,
+                        };
+                        let exports = KernelTermExport::machine_export_count();
+                        let normalized = normalized_contradiction_condition(&condition);
+                        assert_eq!(KernelTermExport::machine_export_count(), exports);
                         assert_eq!(
-                            normalized_contradiction_condition(&condition),
-                            exported_normalization(&condition),
+                            normalized, expected,
                             "{format:?} {relation:?} {left:?} {right:?}"
                         );
                     }
@@ -5918,17 +5907,15 @@ mod atomic_memo_determinism_tests {
     #[test]
     fn written_memo_lookups_charge_the_same_work_under_every_table_seed() {
         let _session = crate::kernel::VerificationSession::enter();
+        use crate::kernel::test_terms as t;
         let comparison = |index: u64| {
             Proposition::condition_is(
-                crate::kernel::StoredConditionTerm::signed_word32_comparison(
-                    CompareRelation::LessThan,
-                    // A folded sum on one side and a plain word on the other
-                    // compare through the written operand of the plain word.
-                    OldMachineTerm::add(
-                        OldMachineTerm::var(Variable(1_007_000 + 2 * index)),
-                        OldMachineTerm::constant(1),
+                t::root_condition::signed_less_than(
+                    t::int32_add(
+                        t::int32_variable(1_007_000 + 2 * index),
+                        t::int32_literal(1),
                     ),
-                    OldMachineTerm::var(Variable(1_007_001 + 2 * index)),
+                    t::int32_variable(1_007_001 + 2 * index),
                 ),
                 true,
             )

@@ -12,8 +12,6 @@ use super::execution_facts::ContextFactKey;
 use super::prelude::*;
 use super::primitives::{BitvectorComparisonOp, WrittenConditionKey};
 use crate::kernel::MachineCastSpelling;
-#[cfg(test)]
-use crate::kernel::binary_node;
 use crate::kernel::difference_graph::DifferenceGraph;
 use crate::kernel::execution_value::storage_keys::{ScalarAtom, ScalarStorageKey};
 use crate::kernel::primitives::PointerMetadata;
@@ -1643,15 +1641,9 @@ mod planning_index_memo_lifetime_tests {
             let mut context = PureFactContext::new();
             for index in 0..size {
                 context = context.assume_proposition(Proposition::condition_is(
-                    crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-                        MachineIntegerType::Int32,
-                        CompareRelation::Equal,
-                        [
-                            crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(
-                                size * 1000 + index,
-                            ))),
-                            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(7)),
-                        ],
+                    crate::kernel::test_terms::root_condition::int32_equal(
+                        crate::kernel::test_terms::int32_variable(size * 1000 + index),
+                        crate::kernel::test_terms::int32_literal(7),
                     ),
                     true,
                 ));
@@ -1982,15 +1974,6 @@ enum ComparisonDecisionOperand {
 }
 
 impl ConditionDecisionKey {
-    #[cfg(test)]
-    fn from_written_comparison(
-        format: MachineIntegerType,
-        relation: CompareRelation,
-        operands: [&OldMachineTerm; 2],
-    ) -> Self {
-        Self::from_comparison(format, relation, operands.map(MachineOperandView::Old))
-    }
-
     fn from_comparison(
         format: MachineIntegerType,
         relation: CompareRelation,
@@ -2130,13 +2113,13 @@ fn wide_load_equality_index_retains_the_original_comparison() {
     let memory = crate::kernel::intern_memory(SymbolicMemory::new());
     let point = ProgramPoint::at(&memory).for_exact_read();
     let address = Address::symbolic(Variable(982_907));
-    let read =
-        crate::kernel::eval::scalar_read_for_exact_cell_at(&point, &address, LoadKind::Bits64, 8);
-    let value = OldMachineTerm::uint64_constant(7);
+    let read = crate::kernel::eval::select_exact_scalar_cell(&point, &address, LoadKind::Bits64, 8)
+        .scalar_operand(MachineIntegerType::Int64, LoadKind::Bits64);
+    let value = crate::kernel::test_terms::uint64_literal(7);
     let equality = StoredConditionTerm::written_machine_comparison_with_raw_reads(
         MachineIntegerType::Int64,
         CompareRelation::Equal,
-        [&read, &value].map(MachineOperandView::Old),
+        [&read, &value].map(MachineOperandView::Shared),
     );
     let source = Proposition::condition_is(equality.clone(), true);
     let mut context = PureFactContext::new();
@@ -2145,7 +2128,10 @@ fn wide_load_equality_index_retains_the_original_comparison() {
     let [(other, premise)] = recorded.as_slice() else {
         panic!("expected one indexed full-width equality");
     };
-    assert_eq!(other.written_predicate_operand().as_ref(), &value);
+    assert_eq!(
+        other.written_literal_bits(),
+        Some((MachineIntegerType::UInt64, 7))
+    );
     assert!(matches!(premise, Proposition::ConditionIs(p, true) if p.root() == equality.root()));
 }
 
@@ -2186,10 +2172,10 @@ fn wide_citations_return_the_admitted_address_annotation_in_each_branch() {
         .unwrap()
     });
     let check = |context: &PureFactContext, expected: &[usize]| {
-        let written_query = OldMachineTerm::var(Variable(982_908));
+        let unsigned = crate::kernel::test_terms::uint64_var(Variable(982_908));
         for query in [
             MachineOperandView::Shared(&queried),
-            MachineOperandView::Old(&written_query),
+            MachineOperandView::Shared(&unsigned),
         ] {
             let actual = context.recorded_uint64_equals(query);
             assert_eq!(actual.len(), expected.len());
@@ -2228,13 +2214,13 @@ fn admitting_and_rebuilding_a_read_order_preserve_its_stored_predicate() {
     let memory = crate::kernel::intern_memory(SymbolicMemory::new());
     let point = ProgramPoint::at(&memory).for_exact_read();
     let address = Address::symbolic(Variable(982_905));
-    let read =
-        crate::kernel::eval::scalar_read_for_exact_cell_at(&point, &address, LoadKind::Int32, 4);
-    let bound = OldMachineTerm::var(Variable(982_906));
+    let read = crate::kernel::eval::select_exact_scalar_cell(&point, &address, LoadKind::Int32, 4)
+        .scalar_operand(MachineIntegerType::Int32, LoadKind::Int32);
+    let bound = crate::kernel::test_terms::int32_var(Variable(982_906));
     let fact = StoredConditionTerm::written_machine_comparison_with_raw_reads(
         MachineIntegerType::Int32,
         CompareRelation::LessEqual,
-        [&read, &bound].map(MachineOperandView::Old),
+        [&read, &bound].map(MachineOperandView::Shared),
     );
     let mut context = PureFactContext::new().assume_condition_field(fact.clone(), true);
 
@@ -2272,13 +2258,13 @@ fn checked_equality_queries_keep_the_selected_read_in_sibling_premises() {
             point.for_indexed_cell_read(),
         ];
         let reads =
-            points.map(|point| OldMachineTerm::read_named(point, address.clone(), LoadKind::Int32));
-        let word = OldMachineTerm::var(Variable(982_932));
+            points.map(|point| crate::kernel::test_terms::int32_read(point, address.clone()));
+        let word = crate::kernel::test_terms::int32_var(Variable(982_932));
         let facts = reads.each_ref().map(|read| {
             StoredConditionTerm::written_machine_comparison_with_raw_reads(
                 format,
                 CompareRelation::Equal,
-                [read, &word].map(MachineOperandView::Old),
+                [read, &word].map(MachineOperandView::Shared),
             )
         });
         let parent = PureFactContext::new();
@@ -2287,12 +2273,11 @@ fn checked_equality_queries_keep_the_selected_read_in_sibling_premises() {
                 .clone()
                 .assume_condition_field(facts[i].clone(), true)
         });
-        let typed =
-            crate::kernel::KernelTermImport::for_exact_field_inputs().machine(format, &word);
+        let unsigned = crate::kernel::test_terms::uint32_var(Variable(982_932));
         for (i, branch) in order.into_iter().zip(branches).rev() {
             for key in [
-                MachineOperandView::Old(&word),
-                MachineOperandView::Shared(&typed),
+                MachineOperandView::Shared(&word),
+                MachineOperandView::Shared(&unsigned),
             ] {
                 assert!(
                     parent
@@ -2321,13 +2306,13 @@ fn stored_read_equality_keeps_its_anchored_premise() {
     let memory = crate::kernel::intern_memory(SymbolicMemory::new());
     let point = ProgramPoint::at(&memory).for_exact_read();
     let address = Address::symbolic(Variable(982_907));
-    let read =
-        crate::kernel::eval::scalar_read_for_exact_cell_at(&point, &address, LoadKind::Int32, 4);
-    let word = OldMachineTerm::var(Variable(982_908));
+    let read = crate::kernel::eval::select_exact_scalar_cell(&point, &address, LoadKind::Int32, 4)
+        .scalar_operand(MachineIntegerType::Int32, LoadKind::Int32);
+    let word = crate::kernel::test_terms::int32_var(Variable(982_908));
     let fact = StoredConditionTerm::written_machine_comparison_with_raw_reads(
         MachineIntegerType::Int32,
         CompareRelation::Equal,
-        [&read, &word].map(MachineOperandView::Old),
+        [&read, &word].map(MachineOperandView::Shared),
     );
     let mut context = PureFactContext::new().assume_condition_field(fact.clone(), true);
     assert_eq!(
@@ -2397,22 +2382,17 @@ fn rebuilding_order_bounds_indexes_a_cold_narrow_comparison() {
 fn condition_decision_cycle_guard_allows_promotion_but_blocks_reentry() {
     use std::hash::BuildHasher;
 
-    let narrow = StoredConditionTerm::machine_compare(
-        MachineIntegerType::UInt8,
-        CompareRelation::LessEqual,
-        [
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::narrow_constant(
-                MachineIntegerType::UInt8,
-                48,
-            )),
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(982899))),
-        ],
-    );
+    use crate::kernel::test_terms as t;
+    let format = MachineIntegerType::UInt8;
+    let bound = t::machine_literal(format, 48);
+    let var = t::machine_variable(format, Variable(982899));
+    let inputs = [&bound, &var].map(MachineOperandView::Shared);
+    let narrow = StoredConditionTerm::machine_compare(format, CompareRelation::LessEqual, inputs);
     let key = |field: &StoredConditionTerm| {
-        let (format, relation, pair) = field.written_comparison_operands().unwrap();
+        let (format, relation, pair) = field.producer_view().comparison().unwrap();
         (
             format,
-            ConditionDecisionKey::from_written_comparison(format, relation, pair),
+            ConditionDecisionKey::from_comparison(format, relation, pair),
         )
     };
     let (narrow_format, retained_key) = key(&narrow);
@@ -2420,14 +2400,8 @@ fn condition_decision_cycle_guard_allows_promotion_but_blocks_reentry() {
         crate::kernel::machine_integer::comparison::narrow_fact_widening(narrow.producer_view())
             .expect("narrow comparison");
     assert_eq!(narrow, wide, "both spellings denote the same fact");
-    let narrow_key = ConditionDecisionKey::from_written_comparison(
-        MachineIntegerType::UInt8,
-        CompareRelation::LessEqual,
-        [
-            &OldMachineTerm::narrow_constant(MachineIntegerType::UInt8, 48),
-            &OldMachineTerm::var(Variable(982899)),
-        ],
-    );
+    let narrow_key =
+        ConditionDecisionKey::from_comparison(format, CompareRelation::LessEqual, inputs);
     let (wide_format, wide_key) = key(&wide);
     assert!(
         narrow_key == wide_key,
@@ -12630,6 +12604,7 @@ mod integer_observation_tests {
     use crate::kernel::IntegerComparisonOperator as Op;
     use crate::kernel::machine_integer::comparison::integer_observations_of_native_comparison;
     use crate::kernel::primitives::IntegerTerm;
+    use crate::kernel::test_terms::{self as t, root_condition as guard};
     use num_bigint::BigInt;
 
     #[test]
@@ -12730,7 +12705,7 @@ mod integer_observation_tests {
     fn observe(ty: MachineIntegerType, variable: u64) -> SharedIntegerTerm {
         IntegerTerm::from_machine(
             ty,
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(variable))),
+            crate::kernel::MachineOperandView::Shared(&t::machine_variable(ty, Variable(variable))),
         )
         .expect("a machine variable has an exact observation")
         .into()
@@ -12961,23 +12936,20 @@ mod integer_observation_tests {
     #[test]
     fn observation_order_conflicts_keep_additive_rearrangement() {
         let ty = MachineIntegerType::Int32;
-        let add =
-            |a, b| OldMachineTerm::written_binary(ty, crate::kernel::MachineBinaryOp::Add, a, b);
+        let add = t::int32_add;
         let left = add(add(word(1860), word(1861)), word(1862));
         let rearranged = add(word(1861), add(word(1862), word(1860)));
         let source = Proposition::condition_is(
             crate::kernel::IntegerComparisonOperator::LessEqual.written(
-                IntegerTerm::from_machine(ty, crate::kernel::MachineOperandView::Old(&left))
+                IntegerTerm::from_machine(ty, crate::kernel::MachineOperandView::Shared(&left))
                     .unwrap()
                     .into(),
                 observe(ty, 1863),
             ),
             true,
         );
-        let order = PureFactContext::new().assume_condition_field(
-            StoredConditionTerm::signed_less_than(word(1863), rearranged),
-            true,
-        );
+        let order = PureFactContext::new()
+            .assume_condition_field(guard::signed_less_than(word(1863), rearranged), true);
         let facts = order.clone().assume_proposition(source);
         assert!(facts.is_inconsistent());
         assert!(!order.is_inconsistent());
@@ -12995,11 +12967,12 @@ mod integer_observation_tests {
         );
         let facts = PureFactContext::new().assume_proposition(source.clone());
         assert_eq!(
-            facts.signed_interval_past_exclusions_view(crate::kernel::MachineOperandView::Old(&x)),
+            facts.signed_interval_past_exclusions_view(crate::kernel::MachineOperandView::Shared(
+                &x
+            )),
             Some((-2147483647, 2147483647))
         );
-        let overflow =
-            StoredConditionTerm::signed_subtract_overflows(&OldMachineTerm::constant(0), &x);
+        let overflow = StoredConditionTerm::signed_subtract_overflows(&t::int32_literal(0), &x);
         assert_eq!(
             facts.decide_boolean_operand(overflow.producer_view()),
             Some(false)
@@ -13017,7 +12990,7 @@ mod integer_observation_tests {
         }
         assert_eq!(
             PureFactContext::new().signed_interval_past_exclusions_view(
-                crate::kernel::MachineOperandView::Old(&word(1879))
+                crate::kernel::MachineOperandView::Shared(&word(1879))
             ),
             Some((i64::from(i32::MIN), i64::from(i32::MAX)))
         );
@@ -13029,7 +13002,7 @@ mod integer_observation_tests {
         let sum = |variable| {
             IntegerTerm::from_machine(
                 ty,
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::add(
+                crate::kernel::MachineOperandView::Shared(&t::int32_add(
                     word(variable),
                     word(1872),
                 )),
@@ -13042,10 +13015,7 @@ mod integer_observation_tests {
             true,
         );
         let facts = PureFactContext::new().assume_proposition(source);
-        let goal = Proposition::condition_is(
-            StoredConditionTerm::int32_equal(word(1870), word(1871)),
-            true,
-        );
+        let goal = Proposition::condition_is(guard::int32_equal(word(1870), word(1871)), true);
         assert!(facts.contains_known(&goal));
         assert!(!PureFactContext::new().contains_known(&goal));
     }
@@ -13053,17 +13023,17 @@ mod integer_observation_tests {
     #[test]
     fn cancelled_observation_equalities_keep_original_order_endpoints() {
         let ty = MachineIntegerType::Int32;
-        let left = OldMachineTerm::add(word(1890), word(1892));
-        let right = OldMachineTerm::add(word(1891), word(1892));
+        let left = t::int32_add(word(1890), word(1892));
+        let right = t::int32_add(word(1891), word(1892));
         let equality = Op::Equal.written(
-            IntegerTerm::from_machine(ty, crate::kernel::MachineOperandView::Old(&left.clone()))
+            IntegerTerm::from_machine(ty, crate::kernel::MachineOperandView::Shared(&left))
                 .unwrap()
                 .into(),
-            IntegerTerm::from_machine(ty, crate::kernel::MachineOperandView::Old(&right.clone()))
+            IntegerTerm::from_machine(ty, crate::kernel::MachineOperandView::Shared(&right))
                 .unwrap()
                 .into(),
         );
-        let order = StoredConditionTerm::signed_less_than(left, right);
+        let order = guard::signed_less_than(left, right);
         let mut index = contradictions::ContextContradictions::default();
         index.adjust(&order, true);
         index.adjust(&equality, true);
@@ -13081,7 +13051,7 @@ mod integer_observation_tests {
         let observe_sum = |a, b| {
             IntegerTerm::from_machine(
                 ty,
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::add(a, b)),
+                crate::kernel::MachineOperandView::Shared(&t::int32_add(a, b)),
             )
             .unwrap()
             .into()
@@ -13094,10 +13064,7 @@ mod integer_observation_tests {
             true,
         );
         let facts = PureFactContext::new().assume_proposition(source);
-        let goal = Proposition::condition_is(
-            StoredConditionTerm::int32_equal(word(1880), word(1881)),
-            false,
-        );
+        let goal = Proposition::condition_is(guard::int32_equal(word(1880), word(1881)), false);
         assert!(facts.contains_known(&goal));
         assert!(!facts.contains_assumed_exact(&goal));
         assert!(!PureFactContext::new().contains_known(&goal));
@@ -13114,26 +13081,23 @@ mod integer_observation_tests {
 
     #[test]
     fn shared_bound_premise_selects_written_source() {
+        use crate::kernel::MachineOperandView;
         use crate::kernel::machine_integer::comparison::condition_for_operand_views;
-        use crate::kernel::{KernelTermImport, MachineOperandView};
         let _session = crate::kernel::VerificationSession::enter();
-        let term = OldMachineTerm::sign_cast32(
+        let term = t::machine_cast(
             MachineIntegerType::UInt32,
             MachineIntegerType::Int32,
-            OldMachineTerm::add(word(189131), word(189132)),
+            t::int32_add(word(189131), word(189132)),
         );
-        let zero = OldMachineTerm::constant(0);
-        let native = StoredConditionTerm::signed_less_equal(zero.clone(), term.clone());
+        let zero = t::int32_literal(0);
+        let native = guard::signed_less_equal(zero.clone(), term.clone());
         let source = Proposition::condition_is(native, true);
-        let root = KernelTermImport::default()
-            .machine_arithmetic(MachineIntegerType::Int32, &term)
-            .unwrap();
         let goal = condition_for_operand_views(
             MachineIntegerType::Int32,
             CompareRelation::LessEqual,
             [
-                MachineOperandView::Old(&zero),
-                MachineOperandView::Shared(&root),
+                MachineOperandView::Shared(&zero),
+                MachineOperandView::Shared(&term),
             ],
         );
         let parent = PureFactContext::new();
@@ -13166,7 +13130,7 @@ mod integer_observation_tests {
             true,
         );
         let goal = Proposition::condition_is(
-            StoredConditionTerm::unsigned_less_equal(word(1810), OldMachineTerm::constant(100)),
+            guard::unsigned_less_equal(word(1810), t::int32_literal(100)),
             true,
         );
         for source in [first, second] {
@@ -13178,25 +13142,24 @@ mod integer_observation_tests {
     #[test]
     fn signed_bound_selection_cites_a_stored_literal_equality() {
         use crate::kernel::proof::arithmetic_special::exact_signed_equality_constant;
-        use crate::kernel::{KernelTerm, KernelTermImport, MachineOperandView};
+        use crate::kernel::{KernelTerm, MachineOperandView};
         let _session = crate::kernel::VerificationSession::enter();
         for (format, width, other_width, constant) in [
             (
                 MachineIntegerType::UInt32,
                 SignedDefinedWidth::Int32,
                 SignedDefinedWidth::Int64,
-                OldMachineTerm::uint32_constant(u32::MAX),
+                t::uint32_literal(u32::MAX),
             ),
             (
                 MachineIntegerType::Int64,
                 SignedDefinedWidth::Int64,
                 SignedDefinedWidth::Int32,
-                OldMachineTerm::int64_constant(-1),
+                t::int64_literal(-1),
             ),
         ] {
-            let term = word(1816);
-            let operands = [&constant, &term]
-                .map(|operand| KernelTermImport::default().machine(format, operand));
+            let term = t::machine_variable(format, Variable(1816));
+            let operands = [constant, term.clone()];
             let condition = StoredConditionTerm::from_root(KernelTerm::boolean_comparison_raw(
                 format,
                 CompareRelation::Equal,
@@ -13215,7 +13178,7 @@ mod integer_observation_tests {
 
             let facts = PureFactContext::new().assume_proposition(source);
             let selected = facts.signed_constant_bound_facts(width, &term);
-            let root = KernelTermImport::for_exact_field_inputs().machine(format, &term);
+            let root = word(1816);
             let exports = crate::kernel::KernelTermExport::machine_export_count();
             assert_eq!(
                 facts.signed_constant_bound_facts(width, MachineOperandView::Shared(&root)),
@@ -13248,16 +13211,17 @@ mod integer_observation_tests {
             );
             let parent = PureFactContext::new().assume_proposition(first.clone());
             let child = parent.clone().assume_proposition(second.clone());
-            let selected = child.signed_constant_bound_facts(width, &word(1815));
+            let query = t::machine_variable(ty, Variable(1815));
+            let selected = child.signed_constant_bound_facts(width, &query);
             assert_eq!(selected.len(), 1);
             assert!(selected[0] == first || selected[0] == second);
             let second_only = PureFactContext::new().assume_proposition(second.clone());
             assert_eq!(
-                second_only.signed_constant_bound_facts(width, &word(1815)),
+                second_only.signed_constant_bound_facts(width, &query),
                 vec![second]
             );
             assert_eq!(
-                parent.signed_constant_bound_facts(width, &word(1815)),
+                parent.signed_constant_bound_facts(width, &query),
                 vec![first]
             );
         }
@@ -13317,13 +13281,12 @@ mod integer_observation_tests {
         // The byte is a C narrowing, a value of 8 bits; its promotion is a
         // widening node of its own (rule K8, a relation), which the
         // overflow test reads.
-        let byte = OldMachineTerm::Cast {
-            spelling: MachineCastSpelling::Generic,
-            value: Box::new(OldMachineTerm::var(Variable(821))),
-            from: MachineIntegerType::Int32,
-            to: MachineIntegerType::UInt8,
-        };
-        let promoted = OldMachineTerm::machine_integer_cast(
+        let byte = t::machine_cast(
+            MachineIntegerType::Int32,
+            MachineIntegerType::UInt8,
+            word(821),
+        );
+        let promoted = t::machine_cast(
             MachineIntegerType::UInt8,
             MachineIntegerType::Int32,
             byte.clone(),
@@ -13332,12 +13295,14 @@ mod integer_observation_tests {
             MachineIntegerType::Int32,
             OverflowOperation::Add,
             [
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(822))),
-                crate::kernel::MachineOperandView::Old(&promoted),
+                crate::kernel::MachineOperandView::Shared(&word(822)),
+                crate::kernel::MachineOperandView::Shared(&promoted),
             ],
         );
         let (_, _, [_, right]) = condition.producer_view().overflow().unwrap();
-        assert_eq!(right.written_predicate_operand().as_ref(), &promoted);
+        assert!(
+            matches!(right, crate::kernel::MachineOperandView::Shared(root) if root == &promoted)
+        );
         let fact = Proposition::condition_is(condition, false);
         let bounds = integer_bounds_of_definedness(&fact);
         assert_eq!(bounds.len(), 2);
@@ -13351,15 +13316,14 @@ mod integer_observation_tests {
         // A conversion into 8 bits is a native 8-bit value, so its
         // observation compares as a native 8-bit comparison and reads back
         // exactly.
-        let byte = OldMachineTerm::Cast {
-            spelling: MachineCastSpelling::Generic,
-            value: Box::new(OldMachineTerm::var(Variable(811))),
-            from: MachineIntegerType::Int32,
-            to: MachineIntegerType::UInt8,
-        };
+        let byte = t::machine_cast(
+            MachineIntegerType::Int32,
+            MachineIntegerType::UInt8,
+            word(811),
+        );
         let observed: SharedIntegerTerm = IntegerTerm::from_machine(
             MachineIntegerType::UInt8,
-            crate::kernel::MachineOperandView::Old(&byte.clone()),
+            crate::kernel::MachineOperandView::Shared(&byte),
         )
         .unwrap()
         .into();
@@ -13372,8 +13336,8 @@ mod integer_observation_tests {
                 MachineIntegerType::UInt8,
                 CompareRelation::LessThan,
                 [
-                    crate::kernel::MachineOperandView::Old(&byte),
-                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::narrow_constant(
+                    crate::kernel::MachineOperandView::Shared(&byte),
+                    crate::kernel::MachineOperandView::Shared(&t::machine_literal(
                         MachineIntegerType::UInt8,
                         255
                     ))
@@ -13388,11 +13352,9 @@ mod integer_observation_tests {
         // but its byte, 0, is.
         let sum = IntegerTerm::from_machine(
             MachineIntegerType::UInt8,
-            crate::kernel::MachineOperandView::Old(&binary_node!(
-                Int32,
-                Add,
-                OldMachineTerm::var(Variable(812)),
-                OldMachineTerm::constant(1),
+            crate::kernel::MachineOperandView::Shared(&t::int32_add(
+                word(812),
+                t::int32_literal(1),
             )),
         )
         .unwrap();
@@ -13411,9 +13373,9 @@ mod integer_observation_tests {
     }
 
     fn uint32_guard(value: u32, left: u64, right: u64) -> StoredConditionTerm {
-        StoredConditionTerm::unsigned_less_equal(
+        guard::unsigned_less_equal(
             word(left),
-            OldMachineTerm::subtract(OldMachineTerm::constant(value), word(right)),
+            t::int32_difference(t::int32_literal(value), word(right)),
         )
     }
 
@@ -13430,7 +13392,7 @@ mod integer_observation_tests {
             Proposition::Implies(
                 Box::new(antecedent),
                 Box::new(Proposition::condition_is(
-                    StoredConditionTerm::int32_equal(word(832), OldMachineTerm::constant(0)),
+                    guard::int32_equal(word(832), t::int32_literal(0)),
                     true,
                 )),
             ),
@@ -13559,10 +13521,7 @@ mod integer_observation_tests {
         };
         let reading = crate::kernel::IntegerComparisonOperator::LessEqual
             .written(sum(), observe(MachineIntegerType::UInt32, 3));
-        let native = StoredConditionTerm::unsigned_less_equal(
-            OldMachineTerm::add(word(1), word(2)),
-            word(3),
-        );
+        let native = guard::unsigned_less_equal(t::int32_add(word(1), word(2)), word(3));
         let unbounded = PureFactContext::new().assume_condition_field(reading.clone(), true);
         assert_ne!(
             unbounded.decide_boolean_operand(native.producer_view()),
@@ -13636,8 +13595,8 @@ mod integer_observation_tests {
         include!("../scaling_tests/kernel/assumptions/integer_observation_tests.rs");
     }
 
-    fn word(variable: u64) -> OldMachineTerm {
-        OldMachineTerm::var(Variable(variable))
+    fn word(variable: u64) -> crate::kernel::KernelTerm {
+        t::int32_variable(variable)
     }
 
     fn difference(left: u64, right: u64) -> SharedIntegerTerm {
@@ -13657,11 +13616,8 @@ mod integer_observation_tests {
         );
         assert_eq!(
             context.decide_boolean_operand(
-                StoredConditionTerm::int32_equal(
-                    OldMachineTerm::subtract(word(1), word(2)),
-                    OldMachineTerm::constant(0)
-                )
-                .producer_view()
+                guard::int32_equal(t::int32_difference(word(1), word(2)), t::int32_literal(0))
+                    .producer_view()
             ),
             Some(true)
         );
@@ -13671,10 +13627,7 @@ mod integer_observation_tests {
     fn a_wrapped_word_equality_does_not_decide_its_integer_equality() {
         // The word a - b can be 0 when the Integer difference is 2^32.
         let context = PureFactContext::new().assume_condition_field(
-            StoredConditionTerm::int32_equal(
-                OldMachineTerm::subtract(word(1), word(2)),
-                OldMachineTerm::constant(0),
-            ),
+            guard::int32_equal(t::int32_difference(word(1), word(2)), t::int32_literal(0)),
             true,
         );
         assert_ne!(
@@ -13718,8 +13671,7 @@ mod integer_observation_tests {
         );
         assert_eq!(
             context.decide_boolean_operand(
-                StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), word(1))
-                    .producer_view()
+                guard::signed_less_equal(t::int32_literal(0), word(1)).producer_view()
             ),
             Some(true)
         );
@@ -13734,8 +13686,7 @@ mod integer_observation_tests {
         );
         assert_eq!(
             context.decide_boolean_operand(
-                StoredConditionTerm::unsigned_less_than(word(1), OldMachineTerm::constant(10))
-                    .producer_view()
+                guard::unsigned_less_than(word(1), t::int32_literal(10)).producer_view()
             ),
             Some(true)
         );
@@ -13751,8 +13702,7 @@ mod integer_observation_tests {
         );
         assert_eq!(
             context.decide_boolean_operand(
-                StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(5), word(1))
-                    .producer_view()
+                guard::signed_less_equal(t::int32_literal(5), word(1)).producer_view()
             ),
             Some(true)
         );
@@ -13768,9 +13718,7 @@ mod integer_observation_tests {
             true,
         );
         assert_eq!(
-            context.decide_boolean_operand(
-                StoredConditionTerm::int32_equal(word(1), word(2)).producer_view()
-            ),
+            context.decide_boolean_operand(guard::int32_equal(word(1), word(2)).producer_view()),
             Some(false)
         );
     }
@@ -13824,8 +13772,8 @@ mod integer_observation_tests {
                 MachineIntegerType::Int32,
                 CompareRelation::GreaterEqual,
                 [
-                    crate::kernel::MachineOperandView::Old(&word(1)),
-                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(1)),
+                    crate::kernel::MachineOperandView::Shared(&word(1)),
+                    crate::kernel::MachineOperandView::Shared(&t::int32_literal(1)),
                 ],
             ),
             true,
@@ -13847,10 +13795,8 @@ mod integer_observation_tests {
                     MachineIntegerType::UInt64,
                     CompareRelation::GreaterEqual,
                     [
-                        crate::kernel::MachineOperandView::Old(&word(1)),
-                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(
-                            32,
-                        )),
+                        crate::kernel::MachineOperandView::Shared(&t::uint64_var(Variable(1))),
+                        crate::kernel::MachineOperandView::Shared(&t::uint64_literal(32)),
                     ],
                 ),
                 crate::kernel::IntegerComparisonOperator::LessEqual
@@ -13861,8 +13807,8 @@ mod integer_observation_tests {
                     MachineIntegerType::UInt64,
                     CompareRelation::LessThan,
                     [
-                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
-                        crate::kernel::MachineOperandView::Old(&word(1)),
+                        crate::kernel::MachineOperandView::Shared(&t::uint64_literal(0)),
+                        crate::kernel::MachineOperandView::Shared(&t::uint64_var(Variable(1))),
                     ],
                 ),
                 crate::kernel::IntegerComparisonOperator::LessEqual
@@ -13914,8 +13860,14 @@ mod integer_observation_tests {
                         ty,
                         relation,
                         [
-                            crate::kernel::MachineOperandView::Old(&word(994301)),
-                            crate::kernel::MachineOperandView::Old(&word(994302)),
+                            crate::kernel::MachineOperandView::Shared(&t::machine_variable(
+                                ty,
+                                Variable(994301),
+                            )),
+                            crate::kernel::MachineOperandView::Shared(&t::machine_variable(
+                                ty,
+                                Variable(994302),
+                            )),
                         ],
                     );
                     let source = Proposition::condition_is(source, truth);
@@ -13969,20 +13921,17 @@ mod integer_observation_tests {
         let _session = crate::kernel::VerificationSession::enter();
         let x = word(994501);
         let y = word(994502);
-        let upper = OldMachineTerm::constant(i32::MAX as u32);
+        let upper = t::int32_literal(i32::MAX as u32);
         let context = PureFactContext::new()
+            .assume_condition_field(guard::signed_less_than(x.clone(), upper), true)
             .assume_condition_field(
-                StoredConditionTerm::signed_less_than(x.clone(), upper),
-                true,
-            )
-            .assume_condition_field(
-                StoredConditionTerm::signed_greater_equal(x.clone(), OldMachineTerm::constant(0)),
+                guard::signed_greater_equal(x.clone(), t::int32_literal(0)),
                 true,
             );
-        let plus_one = OldMachineTerm::add(x.clone(), OldMachineTerm::constant(1));
+        let plus_one = t::int32_add(x.clone(), t::int32_literal(1));
         let cases = [
-            StoredConditionTerm::signed_less_than(x.clone(), plus_one.clone()),
-            StoredConditionTerm::signed_less_equal(x.clone(), plus_one),
+            guard::signed_less_than(x.clone(), plus_one.clone()),
+            guard::signed_less_equal(x.clone(), plus_one),
         ];
         for native in cases {
             let expected = context.decide_boolean_operand(native.producer_view());
@@ -14001,18 +13950,9 @@ mod integer_observation_tests {
             }
         }
         let constants = PureFactContext::new()
-            .assume_condition_field(
-                StoredConditionTerm::int32_equal(x.clone(), OldMachineTerm::constant(1)),
-                true,
-            )
-            .assume_condition_field(
-                StoredConditionTerm::int32_equal(y.clone(), OldMachineTerm::constant(2)),
-                true,
-            );
-        let native = StoredConditionTerm::signed_less_than(
-            OldMachineTerm::add(x, y),
-            OldMachineTerm::constant(4),
-        );
+            .assume_condition_field(guard::int32_equal(x.clone(), t::int32_literal(1)), true)
+            .assume_condition_field(guard::int32_equal(y.clone(), t::int32_literal(2)), true);
+        let native = guard::signed_less_than(t::int32_add(x, y), t::int32_literal(4));
         assert_eq!(
             constants.decide_boolean_operand(native.producer_view()),
             Some(true)
@@ -14033,10 +13973,8 @@ mod integer_observation_tests {
 
     #[test]
     fn a_native_fact_decides_its_integer_observation() {
-        let context = PureFactContext::new().assume_condition_field(
-            StoredConditionTerm::signed_less_equal(word(1), OldMachineTerm::constant(3)),
-            true,
-        );
+        let context = PureFactContext::new()
+            .assume_condition_field(guard::signed_less_equal(word(1), t::int32_literal(3)), true);
         assert_eq!(
             context.decide_boolean_operand(
                 Op::LessEqual
