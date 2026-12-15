@@ -1693,7 +1693,7 @@ fn candidate_memory_ranges_relation_by_bounds(
     if left.base() == right.base() {
         // One base, so the element indexes scaled to bytes place both ranges
         // in the same coordinates. The indexes are the *signed* numbers
-        // `memory_range_byte_count` scales, which is the reading
+        // `MemoryRange::loadable_byte_count` scales, which is the reading
         // `resources_structurally_separate` takes on the same comparison:
         // zero-extended, `a[-1..2]`'s start landed four gigabytes above
         // `a[0..1]`'s end and the two shared cells were reported `Disjoint`.

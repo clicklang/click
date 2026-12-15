@@ -2650,9 +2650,9 @@ impl PureFactStore {
 ///
 /// Renaming a bound variable is supposed to change what a proposition's binder
 /// is called and nothing else. Substitution rebuilds every term it walks with
-/// the kernel's folding constructors, though, and those fold strictly more
-/// than the one `memory_range_byte_count` builds a range's span with: the
-/// span of `a[k..k + 1]` is written `((k + 1) - k) * w` and comes back from
+/// the kernel's folding constructors. They fold more aggressively than
+/// [`crate::kernel::MemoryRange::loadable_byte_count`]. The span of
+/// `a[k..k + 1]` is written `((k + 1) - k) * w` and comes back from
 /// a substitution as the constant `w`. Both spell the same span, and a
 /// proof state matches a goal against a fact syntactically, so the rename
 /// moved the goal out of the form every re-lowering of the written range
@@ -2728,10 +2728,9 @@ pub(crate) fn restore_range_span_spelling(
     }
 }
 
-/// A written range span with its endpoints substituted, reassembled in the
-/// shape [`crate::kernel::memory_range_byte_count`] builds rather than the
-/// shape the folding constructors would collapse it to. `None` when the term
-/// is not a written range span, which is every other byte count.
+/// Substitute each endpoint and preserve the shape built by
+/// [`crate::kernel::MemoryRange::loadable_byte_count`]. Other byte
+/// counts return `None`.
 fn substituted_range_span(
     bytes: MachineOperandView<'_>,
     from: Variable,

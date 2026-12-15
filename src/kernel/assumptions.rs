@@ -16332,8 +16332,8 @@ fn held_index_add_nonoverflow(
 /// The number of elements a range spans, when its endpoints' affine difference
 /// determines it. This is the count itself, not a bound.
 ///
-/// A range `p[start..end)` denotes `memory_range_byte_count` bytes from the
-/// address of element `start`, and that byte count is the modular term
+/// A range `p[start..end)` starts at the address of element `start`.
+/// [`MemoryRange::loadable_byte_count`] gives its length as the modular term
 /// `(end - start) * width`. So the element count is the *signed* value of the
 /// 32-bit term `end - start`, which is the residue of an affine constant
 /// difference read as `int32` — exactly, with nothing assumed: the affine walk
