@@ -3093,7 +3093,38 @@ fn collect_shared_integer_variables_seen(
         return;
     }
     if seen.insert(term.id()) {
-        collect_integer_free_variables_seen(term.as_ref(), variables, seen);
+        WordVariables::Integer(variables, seen).integer_contents(term);
+    }
+}
+
+fn collect_free_integer_arguments(
+    application: &SharedPureApplication,
+    variables: &mut BTreeSet<Variable>,
+    seen: &mut SeenTerms,
+) {
+    for argument in application.arguments() {
+        if crate::instrumentation::checked_collection_exhausted() {
+            return;
+        }
+        match argument {
+            PureFunctionArgument::Integer(value) => {
+                collect_shared_integer_variables_seen(value, variables, seen)
+            }
+            PureFunctionArgument::Algebraic(value) => {
+                collect_algebraic_free_integer_variables(value, variables, seen)
+            }
+            PureFunctionArgument::SharedMachine(value) => {
+                visit_machine_carrier_leaves(value, |leaf| {
+                    collect_operand_integer_variables_seen(leaf, variables, seen);
+                });
+            }
+            PureFunctionArgument::Value(value) => {
+                collect_program_value_integer_variables(value, variables, seen)
+            }
+            PureFunctionArgument::ArrayRef { pointer, .. } => {
+                collect_program_value_integer_variables(pointer, variables, seen)
+            }
+        }
     }
 }
 
@@ -3122,30 +3153,7 @@ fn collect_integer_free_variables_seen(
             variables.insert(*variable);
         }
         IntegerTerm::PureFunctionApplication(application) => {
-            for argument in application.arguments() {
-                if crate::instrumentation::checked_collection_exhausted() {
-                    return;
-                }
-                match argument {
-                    PureFunctionArgument::Integer(value) => {
-                        collect_shared_integer_variables_seen(value, variables, seen)
-                    }
-                    PureFunctionArgument::Algebraic(value) => {
-                        collect_algebraic_free_integer_variables(value, variables, seen)
-                    }
-                    PureFunctionArgument::SharedMachine(value) => {
-                        visit_machine_carrier_leaves(value, |leaf| {
-                            collect_operand_integer_variables_seen(leaf, variables, seen);
-                        });
-                    }
-                    PureFunctionArgument::Value(value) => {
-                        collect_program_value_integer_variables(value, variables, seen)
-                    }
-                    PureFunctionArgument::ArrayRef { pointer, .. } => {
-                        collect_program_value_integer_variables(pointer, variables, seen)
-                    }
-                }
-            }
+            collect_free_integer_arguments(application, variables, seen);
         }
         IntegerTerm::Negate(value) => collect_shared_integer_variables_seen(value, variables, seen),
         crate::kernel::binary_integer_term!(left, right) => {
@@ -4009,9 +4017,7 @@ impl WordVariables<'_, '_> {
                             ApplicationSlot::Input(argument) => {
                                 self.application(std::slice::from_ref(argument))
                             }
-                            ApplicationSlot::Scalar { producer, .. } => {
-                                self.scalar(producer.old_form())
-                            }
+                            ApplicationSlot::Scalar { producer, .. } => self.scalar(producer),
                         }
                     }
                 }
@@ -4019,21 +4025,57 @@ impl WordVariables<'_, '_> {
         }
     }
 
-    fn scalar(&mut self, value: &ProgramValue) {
-        match self {
-            Self::Expression(out) => {
-                if collecting_connection_variables() {
-                    collect_program_value_bitvector_variables(value, out);
-                }
+    fn scalar(&mut self, producer: &crate::kernel::RetainedProgramValue) {
+        if matches!(self, Self::Expression(_)) {
+            if !collecting_connection_variables() {
+                return;
             }
-            Self::Integer(out, seen) => collect_program_value_integer_variables(value, out, seen),
-            Self::Capture(out, seen) => {
-                collect_capture_variables_in_program_value(value, out, seen)
+        } else if checked_collection_checkpoint() {
+            return;
+        }
+
+        if let Some((numeric, pointer)) = producer.written_pointer_integer_parts() {
+            self.scalar(numeric);
+            self.pointer_value(pointer);
+            return;
+        }
+        let value = producer.value();
+        if let Some((_, root)) = value.machine() {
+            if let Self::Integer(out, seen) = self
+                && let Some(call) = MachineOperandView::Shared(root).counted_application()
+            {
+                collect_application_integer_variables(call.arguments(), out, seen);
+            } else {
+                self.root(root);
             }
-            Self::Binders(binders) => binders.program_value(value),
-            Self::Maximum(out, summaries) => {
-                out.merge(collect_program_value_scope_summary(value, summaries))
+        } else {
+            self.float(
+                &value
+                    .float()
+                    .expect("retained scalar argument")
+                    .retained_operand(),
+            );
+        }
+    }
+
+    // Pointer metadata contributes machine variables and binders. A pointer
+    // value contributes no free mathematical integer variables.
+    fn pointer_value(&mut self, pointer: &Pointer) {
+        if !matches!(self, Self::Expression(_)) && checked_collection_checkpoint() {
+            return;
+        }
+        if matches!(self, Self::Integer(..)) {
+            return;
+        }
+        for address in pointer.pointers() {
+            if let Self::Binders(binders) = self {
+                binders.pointer(address);
+            } else {
+                self.address(address);
             }
+        }
+        if let Some(count) = pointer.shared().element_count_root() {
+            self.root(count);
         }
     }
 
@@ -4143,6 +4185,98 @@ impl WordVariables<'_, '_> {
             Self::Maximum(out, summaries) => {
                 out.merge(collect_integer_scope_summary_shared(integer, summaries))
             }
+        }
+    }
+
+    // The caller has already checked its seen set or scope memo. Recurse
+    // through integer() so shared children keep that same policy and budget.
+    fn integer_contents(&mut self, term: &SharedIntegerTerm) {
+        use crate::kernel::IntegerNode as Node;
+        let node = term.node();
+        if matches!(node, Node::Fold(_) | Node::Match(_)) {
+            use retained_folds::FoldVariableRead as Read;
+            match self {
+                Self::Integer(out, _) => {
+                    retained_folds::collect_integer_scope_variables(
+                        term.root(),
+                        Read::IntegerFree,
+                        out,
+                    );
+                }
+                Self::Capture(out, _) => {
+                    retained_folds::collect_integer_scope_variables(
+                        term.root(),
+                        Read::MachineCapture,
+                        out,
+                    );
+                }
+                Self::Binders(binders) => binders.integer(term.as_ref()),
+                Self::Maximum(out, summaries) => {
+                    out.merge(collect_integer_scope_summary(term.as_ref(), summaries))
+                }
+                Self::Expression(_) => unreachable!("expression variables use the expression walk"),
+            }
+            return;
+        }
+        if checked_collection_checkpoint() {
+            return;
+        }
+        match node {
+            Node::Constant(_) => {}
+            Node::Variable(variable) => match self {
+                Self::Integer(out, _) => {
+                    out.insert(variable);
+                }
+                Self::Maximum(out, _) => out.reserve(variable),
+                _ => {}
+            },
+            Node::Negate(child) => self.integer(&child),
+            Node::Binary(_, left, right) => {
+                self.integer(&left);
+                if !self.stopped() {
+                    self.integer(&right);
+                }
+            }
+            Node::If {
+                guard,
+                then_term,
+                else_term,
+            } => {
+                let guard = StoredConditionTerm::from_root(guard.clone())
+                    .expect("Integer conditional guard");
+                self.condition(&guard);
+                for branch in [then_term, else_term] {
+                    if self.stopped() {
+                        return;
+                    }
+                    self.integer(&branch);
+                }
+            }
+            Node::Machine(value) => match self {
+                Self::Integer(out, seen) => visit_machine_carrier_leaves(&value, |leaf| {
+                    collect_operand_integer_variables_seen(leaf, out, seen);
+                }),
+                Self::Capture(out, seen) => collect_machine_operand_capture_variables(
+                    value.operand_view_preserving_casts(),
+                    out,
+                    seen,
+                ),
+                Self::Binders(binders) => {
+                    visit_machine_carrier_leaves(&value, |leaf| binders.operand(leaf))
+                }
+                Self::Maximum(out, summaries) => {
+                    out.merge(collect_machine_scope_summary(&value, summaries))
+                }
+                Self::Expression(_) => unreachable!("expression variables use the expression walk"),
+            },
+            Node::Application(application) => {
+                if let Self::Integer(out, seen) = self {
+                    collect_free_integer_arguments(&application, out, seen);
+                } else {
+                    self.application(application.arguments());
+                }
+            }
+            Node::Fold(_) | Node::Match(_) => unreachable!("scoped Integer"),
         }
     }
 
@@ -4955,7 +5089,7 @@ fn collect_shared_integer_bitvector_capture_variables(
         return;
     }
     if integer_seen.insert(term.id()) {
-        collect_integer_bitvector_capture_variables(term.as_ref(), variables, integer_seen);
+        WordVariables::Capture(variables, integer_seen).integer_contents(term);
     }
 }
 
@@ -5298,7 +5432,11 @@ fn collect_integer_scope_summary_shared(
     if let Some(summary) = summaries.get(&ScopeNode::Integer(term.id())) {
         return summary.clone();
     }
-    let summary = collect_integer_scope_summary(term.as_ref(), summaries);
+    let mut summary = IntegerScopeSummary::default();
+    WordVariables::Maximum(&mut summary, summaries).integer_contents(term);
+    if crate::instrumentation::checked_collection_exhausted() {
+        return IntegerScopeSummary::default();
+    }
     summaries.insert(ScopeNode::Integer(term.id()), summary.clone());
     summary
 }
@@ -6143,7 +6281,7 @@ impl BinderVariables<'_> {
             return;
         }
         if self.seen.insert(term.id()) {
-            self.integer(term.as_ref());
+            WordVariables::Binders(self).integer_contents(term);
         }
     }
 
@@ -8463,6 +8601,64 @@ mod float_scope_summary_tests {
 mod expression_pointer_value_tests {
     use super::*;
     use crate::kernel::KernelTermImport;
+
+    #[test]
+    fn mixed_call_slots_keep_pointer_metadata_and_scalar_scopes_without_export() {
+        use crate::kernel::test_terms as t;
+        use crate::kernel::{
+            DeclaredResultType, KernelFloatType, KernelType, PointerIntegerKind,
+            PointerIntegerValue, WrittenWordSlot,
+        };
+        let _session = crate::kernel::VerificationSession::enter();
+        let [numeric, base, float, integer, count] =
+            [1_099_610, 1_099_611, 1_099_612, 1_099_613, 1_099_614].map(Variable);
+        let pointer = Pointer::new(Address::symbolic(base), ProgramType::Int32Pointer)
+            .with_element_count_variable(count);
+        let recorded = ProgramValue::PointerInteger(PointerIntegerValue {
+            numeric: Box::new(MachineIntegerType::UInt64.symbolic_value(numeric)),
+            pointer: Box::new(pointer),
+            kind: PointerIntegerKind::Exact,
+        });
+        let floating = KernelFloatType::Float32.retain(KernelTerm::variable(
+            KernelType::Program(ProgramType::Float32),
+            float,
+        ));
+        let variable = KernelTerm::variable(KernelType::Integer, integer);
+        let doubled = KernelTerm::integer_operation(
+            crate::kernel::KernelIntegerOperator::Add,
+            vec![variable.clone(), variable],
+        )
+        .unwrap();
+        let converted = t::int32_value(t::integer_to_machine(
+            MachineIntegerType::Int32,
+            SharedIntegerTerm::from_root(doubled),
+        ));
+        let slots = [WrittenWordSlot::mixed_call(
+            "fields".into(),
+            [recorded, floating, converted].map(PureFunctionArgument::Value),
+            DeclaredResultType::int32(),
+        )];
+        let exports = crate::omt_census::conversion_count();
+        let mut integers = BTreeSet::new();
+        WordVariables::Integer(&mut integers, &mut SeenTerms::default()).slots(&slots);
+        assert_eq!(integers, BTreeSet::from([integer]));
+        let mut captures = BTreeSet::new();
+        WordVariables::Capture(&mut captures, &mut SeenTerms::default()).slots(&slots);
+        assert_eq!(captures, BTreeSet::from([numeric, base, float, count]));
+        let mut int_binders = BTreeSet::new();
+        let mut word_binders = BTreeSet::new();
+        WordVariables::Binders(&mut BinderVariables {
+            integers: &mut int_binders,
+            machines: &mut word_binders,
+            seen: &mut SeenTerms::default(),
+        })
+        .slots(&slots);
+        assert!(int_binders.is_empty() && word_binders.is_empty());
+        let mut summary = IntegerScopeSummary::default();
+        WordVariables::Maximum(&mut summary, &mut ScopeSummaries::default()).slots(&slots);
+        assert_eq!(summary.max, count.0);
+        assert_eq!(crate::omt_census::conversion_count(), exports);
+    }
 
     /// A retained pointer value names its address, provenance and count
     /// variables: the walk reads the borrowed handle.
