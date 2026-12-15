@@ -548,17 +548,16 @@ fn theorem_has_certification_binders(theorem: &TheoremDefinition) -> bool {
 /// The entry module's theorem proofs selected by the CLI scope. Imported
 /// theorem statements and unselected local statements are interfaces; using
 /// one does not recursively select its proof body.
-fn selected_theorem_definitions(
-    file: &ClickFile,
+fn selected_theorem_definitions<'a>(
+    file: &'a ClickFile,
     selected_functions: Option<&BTreeSet<String>>,
     verification_target: Option<&VerificationTarget>,
-) -> Vec<TheoremDefinition> {
+) -> Vec<&'a TheoremDefinition> {
     if let Some(VerificationTarget::Theorem(name)) = verification_target {
         return file
             .theorem_definitions()
             .iter()
             .filter(|definition| definition.name() == name && file.theorem_is_selected(definition))
-            .map(clone_theorem_definition_iteratively)
             .collect();
     }
     if selected_functions.is_some() {
@@ -567,7 +566,6 @@ fn selected_theorem_definitions(
     file.theorem_definitions()
         .iter()
         .filter(|definition| file.theorem_is_selected(definition))
-        .map(clone_theorem_definition_iteratively)
         .collect()
 }
 
@@ -2324,11 +2322,9 @@ fn verify_program_in_context(
         let unselected_theorem_definitions = file
             .theorem_definitions()
             .iter()
-            .filter(|theorem| !selected_theorem_names.contains(theorem.name()))
-            .map(clone_theorem_definition_iteratively)
-            .collect::<Vec<_>>();
+            .filter(|theorem| !selected_theorem_names.contains(theorem.name()));
         let theorem_dependencies =
-            TheoremEnvironment::with_standard_library(&unselected_theorem_definitions)?
+            TheoremEnvironment::with_standard_library(unselected_theorem_definitions)?
                 .with_discovery_library(&file)?;
         let predicate_environment = PredicateEnvironment::new(&predicate_definitions)
             .with_contracts(file.contract_definitions(), &file.program_function_names);
@@ -2460,7 +2456,7 @@ fn verify_program_in_context(
         drop(_timing);
         verify_theorem_definitions(
             theorem_dependencies,
-            &theorem_definitions,
+            theorem_definitions,
             spec_definitions,
             Some(&function_environment),
             &resource_environment,

@@ -1871,7 +1871,7 @@ fn verification_copies_only_its_own_theorem_declarations() {
             .expect("the target and its theorems should verify");
         let copies = theorem_definition_copies() - before;
         assert!(
-            copies <= 4 * size,
+            copies <= 3 * size,
             "{size} file theorems made {copies} theorem copies; the library has {library}"
         );
     }

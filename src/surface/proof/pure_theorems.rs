@@ -44,9 +44,9 @@ pub(in crate::surface) fn theorem_requirement_propositions(
 /// Proves `theorem_definitions` in order. Each proof may apply the theorems of
 /// `dependencies` and the definitions before it. Dependencies are declarations
 /// proved elsewhere, such as the standard library, and are not re-proved here.
-pub(in crate::surface) fn verify_theorem_definitions(
+pub(in crate::surface) fn verify_theorem_definitions<'a>(
     dependencies: TheoremEnvironment,
-    theorem_definitions: &[TheoremDefinition],
+    theorem_definitions: impl IntoIterator<Item = &'a TheoremDefinition>,
     spec_definitions: SpecDefinitions<'_>,
     function_environment: Option<&ExecutionEnvironment>,
     resource_environment: &ResourceEnvironment,
