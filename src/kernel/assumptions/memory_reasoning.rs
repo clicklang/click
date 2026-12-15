@@ -6887,22 +6887,13 @@ impl PureFactContext {
 #[cfg(test)]
 mod shared_range_index_tests {
     use super::*;
+    use crate::kernel::test_terms as t;
     use crate::kernel::{KernelTerm, KernelTermExport, KernelType, VerificationSession};
 
     fn retained_index() -> SharedMachineIntegerTerm {
-        let x = KernelTerm::variable(
-            KernelType::Program(MachineIntegerType::Int32.program_type()),
-            Variable(1018301),
-        );
-        let one =
-            MachineOperandView::Old(&OldMachineTerm::constant(1)).retain(MachineIntegerType::Int32);
-        MachineOperandView::Shared(&KernelTerm::machine_binary_shared(
-            MachineIntegerType::Int32,
-            MachineBinaryOp::Add,
-            [
-                x,
-                KernelTerm::retained_machine_operand(MachineIntegerType::Int32, one.operand_view()),
-            ],
+        t::view(&t::int32_sum(
+            t::int32_variable(1018301),
+            t::int32_literal(1),
         ))
         .retain(MachineIntegerType::Int32)
     }
@@ -7114,22 +7105,18 @@ mod shared_range_index_tests {
         let index = retained_index();
         let base = Address::new("shared_range".into(), AddressOffset::constant(0));
         let pointer = base.offset_by_shared_elements(index.clone(), 4);
-        let zero = OldMachineTerm::constant(0);
-        let end = OldMachineTerm::constant(8);
-        let range = MemoryRange::new(
-            base.clone(),
-            crate::kernel::MachineOperandView::Old(&zero),
-            crate::kernel::MachineOperandView::Old(&end),
-        );
+        let zero = t::int32_literal(0);
+        let end = t::int32_literal(8);
+        let range = MemoryRange::new(base.clone(), t::view(&zero), t::view(&end));
         let lower = index_comparison(
             CompareRelation::LessEqual,
-            MachineOperandView::Old(&zero),
+            t::view(&zero),
             index.operand_view(),
         );
         let upper = index_comparison(
             CompareRelation::LessThan,
             index.operand_view(),
-            MachineOperandView::Old(&end),
+            t::view(&end),
         );
         let parent = PureFactContext::new();
         let lower_only = parent.clone().assume_condition_field(lower.clone(), true);
@@ -7153,24 +7140,19 @@ mod shared_range_index_tests {
     }
 
     #[test]
-    fn retained_range_query_accepts_original_native_symbolic_bounds() {
+    fn retained_range_query_accepts_symbolic_bounds_at_the_selected_address() {
         let _session = VerificationSession::enter();
-        let start = OldMachineTerm::var(Variable(1018320));
-        let end = OldMachineTerm::var(Variable(1018321));
-        let absolute = OldMachineTerm::add(start.clone(), OldMachineTerm::var(Variable(1018322)));
+        let start = t::int32_variable(1018320);
+        let end = t::int32_variable(1018321);
+        let absolute = t::int32_sum(start.clone(), t::int32_variable(1018322));
         let base = Address::new(
             AddressBase::ExternalArgument,
             crate::kernel::test_terms::int32_var_offset(Variable(1018323), 4),
         );
-        let pointer =
-            base.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(&absolute));
-        let range = MemoryRange::new(
-            base.clone(),
-            crate::kernel::MachineOperandView::Old(&start),
-            crate::kernel::MachineOperandView::Old(&end),
-        );
-        let lower = StoredConditionTerm::signed_less_equal(start.clone(), absolute.clone());
-        let upper = StoredConditionTerm::signed_less_than(absolute, end.clone());
+        let pointer = base.offset_by_int32_elements(t::view(&absolute));
+        let range = MemoryRange::new(base.clone(), t::view(&start), t::view(&end));
+        let lower = t::root_condition::signed_less_equal(start.clone(), absolute.clone());
+        let upper = t::root_condition::signed_less_than(absolute, end.clone());
         let lower_only = PureFactContext::new().assume_condition_field(lower, true);
         let facts = lower_only.clone().assume_condition_field(upper, true);
         let delta = pointer
@@ -7180,8 +7162,8 @@ mod shared_range_index_tests {
         assert!(
             bitvector_index_in_range_shallow_views(
                 delta.index.operand_view(),
-                MachineOperandView::Old(&start),
-                MachineOperandView::Old(&end),
+                t::view(&start),
+                t::view(&end),
                 &facts
             ),
             "shallow bounds"

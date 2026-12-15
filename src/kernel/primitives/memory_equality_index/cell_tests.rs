@@ -917,19 +917,16 @@ fn fragment_coordinate_residues_do_not_establish_wide_pointer_adjacency() {
     let p = Address::symbolic(Variable(979_000));
     let positive = p.with_offset(AddressOffset::constant(i64::from(i32::MAX)));
     let negative = p.with_offset(AddressOffset::constant(i64::from(i32::MIN)));
-    let own = |base, end| {
-        ResourceFact::own_memory(MemoryRange::new_with_element_width(
-            base,
-            crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(0)),
-            crate::kernel::MachineOperandView::Old(&end),
-            1,
+    let own = |base, end: u32| {
+        ResourceFact::own_memory(crate::kernel::test_terms::int32_width_range(
+            base, 0, end, 1,
         ))
     };
     let facts = PureFactContext::new();
     let resources = ResourceContext::new_with_equalities(&facts)
-        .unchecked_with_fact(own(positive.clone(), 1u32.into()))
-        .unchecked_with_fact(own(negative, 1u32.into()));
-    let required = own(positive, 2u32.into());
+        .unchecked_with_fact(own(positive.clone(), 1))
+        .unchecked_with_fact(own(negative, 1));
+    let required = own(positive, 2);
     // The first piece's end has INT32_MIN's residue, but its true byte
     // address is 2^31. The negative piece cannot fill the adjacent byte.
     assert!(!resources.satisfies_fact(&required, &facts));

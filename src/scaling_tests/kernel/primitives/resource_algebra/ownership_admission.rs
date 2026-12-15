@@ -58,6 +58,7 @@ fn unsupported_admission_never_discovers_related_owners_or_aliases() {
 
 #[test]
 fn first_ownership_queries_use_produced_indexes_and_direct_symbolic_bounds() {
+    use crate::kernel::test_terms as t;
     for symbolic in [false, true] {
         for bounded in [false, true] {
             let mut samples = Vec::new();
@@ -67,49 +68,50 @@ fn first_ownership_queries_use_produced_indexes_and_direct_symbolic_bounds() {
                     AddressBase::ExternalArgument,
                     AddressOffset::variable(Variable(8_795_000)),
                 );
-                let endpoint = OldMachineTerm::var(Variable(8_795_001));
+                let endpoint = t::int32_variable(8_795_001);
                 let mut facts = PureFactContext::new();
                 if bounded {
                     facts = facts
                         .assume_condition_field(
-                            StoredConditionTerm::signed_less_equal(1u32.into(), endpoint.clone()),
+                            t::root_condition::signed_less_equal(
+                                t::int32_literal(1),
+                                endpoint.clone(),
+                            ),
                             true,
                         )
                         .assume_condition_field(
-                            StoredConditionTerm::signed_less_equal(endpoint.clone(), 4u32.into()),
+                            t::root_condition::signed_less_equal(
+                                endpoint.clone(),
+                                t::int32_literal(4),
+                            ),
                             true,
                         );
                 }
                 let mut parent = ResourceContext::new();
                 for index in 0..count {
                     parent = parent.unchecked_with_fact(ResourceFact::own_memory(
-                        crate::kernel::test_terms::int32_width_range(
-                            p.clone(),
-                            index * 8 + 16,
-                            index * 8 + 20,
-                            1,
-                        ),
+                        t::int32_width_range(p.clone(), index * 8 + 16, index * 8 + 20, 1),
                     ));
                     // More direct bounds on the same selected term must not
                     // become a query-time traversal of its incident facts.
                     if bounded {
                         facts = facts.assume_condition_field(
-                            StoredConditionTerm::signed_less_equal(
+                            t::root_condition::signed_less_equal(
                                 endpoint.clone(),
-                                (index + 100).into(),
+                                t::int32_literal(index + 100),
                             ),
                             true,
                         );
                     }
                 }
-                let query = ResourceFact::own_memory(MemoryRange::new_with_element_width(
+                let query = ResourceFact::own_memory(t::int32_width_range(
                     p,
-                    crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(0)),
-                    crate::kernel::MachineOperandView::Old(&if symbolic {
+                    0,
+                    if symbolic {
                         endpoint
                     } else {
-                        4u32.into()
-                    }),
+                        t::int32_literal(4)
+                    },
                     1,
                 ));
                 let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -223,6 +225,7 @@ fn certified_group_and_loop_exchange_keep_fixed_memory_boundaries_as_aliases_gro
 
 #[test]
 fn symbolic_boundaries_are_bounded_as_owners_aliases_and_explicit_frames_grow() {
+    use crate::kernel::test_terms as t;
     for axis in [
         "owners",
         "aliases",
@@ -241,37 +244,32 @@ fn symbolic_boundaries_are_bounded_as_owners_aliases_and_explicit_frames_grow() 
             } else {
                 Address::symbolic(Variable(8_798_100))
             };
-            let n = OldMachineTerm::var(Variable(8_798_101));
-            let m = OldMachineTerm::var(Variable(8_798_102));
+            let n = t::int32_variable(8_798_101);
+            let m = t::int32_variable(8_798_102);
             let span = |start, end| {
-                ResourceFact::own_memory(MemoryRange::new_with_element_width(
-                    base.clone(),
-                    crate::kernel::MachineOperandView::Old(&start),
-                    crate::kernel::MachineOperandView::Old(&end),
-                    1,
-                ))
+                ResourceFact::own_memory(t::int32_width_range(base.clone(), start, end, 1))
             };
             let mut facts = PureFactContext::new()
                 .assume_condition_field(
-                    StoredConditionTerm::signed_less_equal(1u32.into(), n.clone()),
+                    t::root_condition::signed_less_equal(t::int32_literal(1), n.clone()),
                     true,
                 )
                 .assume_condition_field(
-                    StoredConditionTerm::signed_less_equal(n.clone(), 8u32.into()),
+                    t::root_condition::signed_less_equal(n.clone(), t::int32_literal(8)),
                     true,
                 );
-            let held = span(0u32.into(), n.clone());
+            let held = span(t::int32_literal(0), n.clone());
             let output = span(
                 n.clone(),
                 if axis == "explicit frame" {
                     m.clone()
                 } else {
-                    16u32.into()
+                    t::int32_literal(16)
                 },
             );
             let mut owners = vec![held];
             if axis == "explicit frame" {
-                owners.push(span(m, 24u32.into()));
+                owners.push(span(m, t::int32_literal(24)));
             }
             for index in 0..count {
                 match axis {
@@ -287,14 +285,14 @@ fn symbolic_boundaries_are_bounded_as_owners_aliases_and_explicit_frames_grow() 
                         );
                     }
                     _ => owners.push(span(
-                        (32 + 2 * index as u32).into(),
-                        (33 + 2 * index as u32).into(),
+                        t::int32_literal(32 + 2 * index as u32),
+                        t::int32_literal(33 + 2 * index as u32),
                     )),
                 }
             }
             let mut frame = ResourceContext::new_with_equalities(&facts);
             if axis == "views after removal" {
-                let old = ResourceFact::own_memory(crate::kernel::test_terms::int32_width_range(
+                let old = ResourceFact::own_memory(t::int32_width_range(
                     Address::new(
                         AddressBase::ExternalArgument,
                         AddressOffset::variable(Variable(8_798_103)),
@@ -307,8 +305,8 @@ fn symbolic_boundaries_are_bounded_as_owners_aliases_and_explicit_frames_grow() 
                 frame.synchronize_memory_equalities(&facts);
                 frame = frame.without_exact_representation(&old).unwrap();
                 for view in 0..count {
-                    frame = frame.unchecked_with_fact(ResourceFact::view_memory(
-                        crate::kernel::test_terms::int32_width_range(
+                    frame =
+                        frame.unchecked_with_fact(ResourceFact::view_memory(t::int32_width_range(
                             Address::new(
                                 AddressBase::ExternalArgument,
                                 AddressOffset::variable(Variable(8_798_200 + view)),
@@ -316,8 +314,7 @@ fn symbolic_boundaries_are_bounded_as_owners_aliases_and_explicit_frames_grow() 
                             0,
                             1,
                             1,
-                        ),
-                    ));
+                        )));
                 }
             }
             frame = frame.unchecked_with_facts(owners.clone());
@@ -488,27 +485,28 @@ fn selected_unfold_frame_restoration_does_not_visit_unrelated_owners() {
 
 #[test]
 fn symbolic_endpoint_refusal_does_not_follow_a_growing_order_chain() {
+    use crate::kernel::test_terms as t;
     let mut samples = Vec::new();
     for count in [4u64, 16, 64] {
         let _session = crate::kernel::VerificationSession::enter();
-        let variable = |index| OldMachineTerm::var(Variable(8_919_000 + index));
+        let variable = |index| t::int32_variable(8_919_000 + index);
         let mut facts = PureFactContext::new();
         for index in 0..count {
             facts = facts.assume_condition_field(
-                StoredConditionTerm::signed_less_equal(variable(index), variable(index + 1)),
+                t::root_condition::signed_less_equal(variable(index), variable(index + 1)),
                 true,
             );
         }
-        let held = ResourceFact::own_memory(MemoryRange::new_with_element_width(
+        let held = ResourceFact::own_memory(t::int32_width_range(
             Address::symbolic(Variable(8_919_100)),
-            crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(0)),
-            crate::kernel::MachineOperandView::Old(&variable(0)),
+            0,
+            variable(0),
             1,
         ));
-        let query = ResourceFact::own_memory(MemoryRange::new_with_element_width(
+        let query = ResourceFact::own_memory(t::int32_width_range(
             Address::symbolic(Variable(8_919_100)),
-            crate::kernel::MachineOperandView::Old(&variable(count)),
-            crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(100)),
+            variable(count),
+            100,
             1,
         ));
         let context = ResourceContext::new_with_equalities(&facts).unchecked_with_fact(held);

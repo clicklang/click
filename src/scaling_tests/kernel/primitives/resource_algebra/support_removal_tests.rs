@@ -112,41 +112,36 @@ fn a_resource_delta_refusal_does_not_walk_the_shared_past() {
 
 #[test]
 fn returned_symbolic_cell_rejoins_without_scanning_unrelated_ownership() {
+    use crate::kernel::test_terms as t;
     let mut samples = Vec::new();
     for size in [4_u64, 16, 64, 256] {
         let base = Address::symbolic(Variable(987_400));
-        let index = OldMachineTerm::var(Variable(987_401));
-        let middle = OldMachineTerm::add(index.clone(), 1u32.into());
-        let end = OldMachineTerm::add(index.clone(), 2u32.into());
-        let range = |base, start, end| {
-            ResourceFact::own_memory(MemoryRange::new_with_element_width(
-                base,
-                crate::kernel::MachineOperandView::Old(&start),
-                crate::kernel::MachineOperandView::Old(&end),
-                4,
-            ))
-        };
+        let index = t::int32_variable(987_401);
+        let middle = t::int32_sum(index.clone(), t::int32_literal(1));
+        let end = t::int32_sum(index.clone(), t::int32_literal(2));
+        let range =
+            |base, start, end| ResourceFact::own_memory(t::int32_width_range(base, start, end, 4));
         let facts = PureFactContext::new()
             .assume_condition_field(
-                StoredConditionTerm::signed_less_equal(0u32.into(), index.clone()),
+                t::root_condition::signed_less_equal(t::int32_literal(0), index.clone()),
                 true,
             )
             .assume_condition_field(
-                StoredConditionTerm::signed_less_than(index.clone(), 100u32.into()),
+                t::root_condition::signed_less_than(index.clone(), t::int32_literal(100)),
                 true,
             );
         let mut resources = ResourceContext::new_with_equalities(&facts);
         for item in 0..size {
             resources = resources.unchecked_with_fact(range(
                 Address::symbolic(Variable(988_000 + item)),
-                0u32.into(),
-                2u32.into(),
+                t::int32_literal(0),
+                t::int32_literal(2),
             ));
         }
         let cell = range(
-            base.offset_by_elements(crate::kernel::MachineOperandView::Old(&index), 4),
-            0u32.into(),
-            1u32.into(),
+            base.offset_by_elements(t::view(&index), 4),
+            t::int32_literal(0),
+            t::int32_literal(1),
         );
         let remainder = range(base.clone(), middle, end.clone());
         resources = resources

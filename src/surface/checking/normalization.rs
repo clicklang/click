@@ -2088,26 +2088,25 @@ mod tests {
 
     #[test]
     fn rewrite_substitutes_length_and_base_equalities_inside_memory_resources() {
-        let source = OldMachineTerm::var(Variable(61));
-        let target = OldMachineTerm::var(Variable(62));
-        let source_len = OldMachineTerm::var(Variable(63));
-        let target_len = OldMachineTerm::var(Variable(64));
-        let fixed = Resource::Memory(crate::kernel::test_terms::int32_literal_range(
+        use crate::kernel::test_terms as t;
+        let source = t::int32_variable(61);
+        let target = t::int32_variable(62);
+        let source_len = t::int32_variable(63);
+        let target_len = t::int32_variable(64);
+        let fixed = Resource::Memory(t::int32_literal_range(
             Address::new(
                 AddressBase::ExternalArgument,
-                crate::kernel::test_terms::int32_var_offset(Variable(65), 4),
+                t::int32_var_offset(Variable(65), 4),
             ),
             0,
             4,
         ));
-        let range = |base: OldMachineTerm, end: OldMachineTerm| {
-            Resource::Memory(MemoryRange::new(
-                Address::new(
-                    AddressBase::ExternalArgument,
-                    AddressOffset::scale_int32(base, 4),
-                ),
-                crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(0)),
-                crate::kernel::MachineOperandView::Old(&end),
+        let range = |base, end| {
+            Resource::Memory(t::int32_width_range(
+                Address::new(AddressBase::ExternalArgument, t::scale_int32_root(base, 4)),
+                0,
+                end,
+                4,
             ))
         };
         let goal = Proposition::ResourceSeparate {
@@ -2115,7 +2114,7 @@ mod tests {
             right: Box::new(range(source.clone(), source_len.clone())),
         };
         let length_equality = Proposition::condition_is(
-            raw_machine_comparison(
+            crate::surface::tests::raw_root_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
                 &source_len,
@@ -2125,8 +2124,8 @@ mod tests {
         );
         let base_equality = Proposition::condition_is(
             StoredConditionTerm::written_offset_equal(
-                &AddressOffset::scale_int32(source.clone(), 4),
-                &AddressOffset::scale_int32(target.clone(), 4),
+                &t::scale_int32_root(source.clone(), 4),
+                &t::scale_int32_root(target.clone(), 4),
             ),
             true,
         );
@@ -2143,7 +2142,7 @@ mod tests {
                 right: Box::new(match range(source, target_len) {
                     Resource::Memory(range) => Resource::Memory(range.with_base(Address::new(
                         AddressBase::ExternalArgument,
-                        AddressOffset::scale_int32(target, 4)
+                        t::scale_int32_root(target, 4)
                     ))),
                     _ => unreachable!(),
                 }),

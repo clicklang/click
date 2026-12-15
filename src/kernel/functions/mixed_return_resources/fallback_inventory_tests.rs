@@ -1,5 +1,6 @@
 //! Symbolic boundary checking retains endpoint evidence without discovery.
 use super::*;
+use crate::kernel::test_terms as t;
 
 fn assert_without_discovery(operation: impl FnOnce()) {
     let _fast = crate::kernel::search::FastOperationScope::enter("symbolic boundary check");
@@ -8,25 +9,23 @@ fn assert_without_discovery(operation: impl FnOnce()) {
 
 fn partition() -> (PureFactContext, ResourceFact, ResourceFact) {
     let p = Address::symbolic(Variable(8_915_000));
-    let n = OldMachineTerm::var(Variable(8_915_001));
+    let n = t::int32_variable(8_915_001);
     let facts = PureFactContext::new()
         .assume_condition_field(
-            StoredConditionTerm::signed_less_equal(1u32.into(), n.clone()),
+            t::root_condition::signed_less_equal(t::int32_literal(1), n.clone()),
             true,
         )
         .assume_condition_field(
-            StoredConditionTerm::signed_less_equal(n.clone(), 8u32.into()),
+            t::root_condition::signed_less_equal(n.clone(), t::int32_literal(8)),
             true,
         );
-    let range = |start, end| {
-        ResourceFact::own_memory(MemoryRange::new_with_element_width(
-            p.clone(),
-            crate::kernel::MachineOperandView::Old(&start),
-            crate::kernel::MachineOperandView::Old(&end),
-            1,
-        ))
-    };
-    (facts, range(0u32.into(), n.clone()), range(n, 16u32.into()))
+    let range =
+        |start, end| ResourceFact::own_memory(t::int32_width_range(p.clone(), start, end, 1));
+    (
+        facts,
+        range(t::int32_literal(0), n.clone()),
+        range(n, t::int32_literal(16)),
+    )
 }
 
 #[test]

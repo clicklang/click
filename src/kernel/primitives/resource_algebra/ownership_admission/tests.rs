@@ -240,18 +240,12 @@ fn certified_symbolic_quantities_use_empty_frame_and_block_boundaries() {
 #[test]
 fn explicit_symbolic_boundary_covers_the_actual_partition_and_stays_branch_local() {
     let _session = crate::kernel::VerificationSession::enter();
-    let n = OldMachineTerm::var(Variable(8_770_210));
-    let m = OldMachineTerm::var(Variable(8_770_211));
-    let span = |a, b| {
-        ResourceFact::own_memory(MemoryRange::new_with_element_width(
-            at(0),
-            crate::kernel::MachineOperandView::Old(&a),
-            crate::kernel::MachineOperandView::Old(&b),
-            1,
-        ))
-    };
-    let left = span(0u32.into(), n.clone());
-    let right = span(m.clone(), 16u32.into());
+    use crate::kernel::test_terms as t;
+    let n = t::int32_variable(8_770_210);
+    let m = t::int32_variable(8_770_211);
+    let span = |a, b| ResourceFact::own_memory(t::int32_width_range(at(0), a, b, 1));
+    let left = span(t::int32_literal(0), n.clone());
+    let right = span(m.clone(), t::int32_literal(16));
     let output = span(n, m);
     let facts = PureFactContext::new();
     let frame = ResourceContext::new_with_equalities(&facts)

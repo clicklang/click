@@ -1,49 +1,42 @@
 use super::*;
 
 fn executed_body_return_axis(axis: &str) {
+    use crate::kernel::test_terms as t;
     let mut samples = Vec::new();
     for count in [4_u64, 16, 64] {
         let _session = crate::kernel::VerificationSession::enter();
         let pointer = Address::new(
             AddressBase::ExternalArgument,
-            crate::kernel::test_terms::int32_var_offset(Variable(100), 4),
+            t::int32_var_offset(Variable(100), 4),
         );
         let other = |index| {
             if axis == "same-block aliases" {
                 Address::new(
                     AddressBase::ExternalArgument,
-                    crate::kernel::test_terms::int32_var_offset(Variable(9_910_000 + index), 4),
+                    t::int32_var_offset(Variable(9_910_000 + index), 4),
                 )
             } else {
                 Address::symbolic(Variable(9_910_000 + index))
             }
         };
         let neighbor = other(0);
-        let end = OldMachineTerm::var(Variable(9_920_000));
+        let end = t::int32_variable(9_920_000);
         let mut facts = PureFactContext::new()
             .assume_condition_field(
                 StoredConditionTerm::address_equal(&pointer.clone(), &neighbor.clone()),
                 true,
             )
             .assume_condition_field(
-                StoredConditionTerm::signed_less_equal(2u32.into(), end.clone()),
+                t::root_condition::signed_less_equal(t::int32_literal(2), end.clone()),
                 true,
             )
             .assume_condition_field(
-                StoredConditionTerm::signed_less_equal(end.clone(), 16u32.into()),
+                t::root_condition::signed_less_equal(end.clone(), t::int32_literal(16)),
                 true,
             );
         let outputs = [
-            ResourceFact::own_memory(MemoryRange::new(
-                neighbor,
-                crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(1)),
-                crate::kernel::MachineOperandView::Old(&end),
-            )),
-            ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
-                pointer.clone(),
-                0,
-                1,
-            )),
+            ResourceFact::own_memory(t::int32_width_range(neighbor, 1, &end, 4)),
+            ResourceFact::own_memory(t::int32_literal_range(pointer.clone(), 0, 1)),
         ];
         let mut extra_body = Vec::new();
         let mut extra_frame = Vec::new();
@@ -55,12 +48,16 @@ fn executed_body_return_axis(axis: &str) {
                         true,
                     );
                 }
-                "body owners" => extra_body.push(ResourceFact::own_memory(
-                    crate::kernel::test_terms::int32_literal_range(other(index), 0, 1),
-                )),
-                _ => extra_frame.push(ResourceFact::own_memory(
-                    crate::kernel::test_terms::int32_literal_range(other(index), 0, 1),
-                )),
+                "body owners" => extra_body.push(ResourceFact::own_memory(t::int32_literal_range(
+                    other(index),
+                    0,
+                    1,
+                ))),
+                _ => extra_frame.push(ResourceFact::own_memory(t::int32_literal_range(
+                    other(index),
+                    0,
+                    1,
+                ))),
             }
         }
         let body = ResourceContext::new_with_equalities(&facts)
@@ -214,25 +211,26 @@ fn executed_body_return_construction_scales_with_selected_splits() {
 }
 
 fn early_return_group_alias_work(symbolic_end: bool) -> Vec<[usize; 3]> {
+    use crate::kernel::test_terms as t;
     let mut curves = Vec::new();
     for overlap in [false, true] {
         let samples = [4_u64, 16, 64].map(|count| {
             let _session = crate::kernel::VerificationSession::enter();
             let pointer = Address::new(
                 AddressBase::ExternalArgument,
-                crate::kernel::test_terms::int32_var_offset(Variable(100), 4),
+                t::int32_var_offset(Variable(100), 4),
             );
             let neighbor = Address::symbolic(Variable(9_810_000));
             let mut facts = PureFactContext::new();
-            let end = OldMachineTerm::var(Variable(9_820_000));
+            let end = t::int32_variable(9_820_000);
             if symbolic_end {
                 facts = facts
                     .assume_condition_field(
-                        StoredConditionTerm::signed_less_equal(2u32.into(), end.clone()),
+                        t::root_condition::signed_less_equal(t::int32_literal(2), end.clone()),
                         true,
                     )
                     .assume_condition_field(
-                        StoredConditionTerm::signed_less_equal(end.clone(), 16u32.into()),
+                        t::root_condition::signed_less_equal(end.clone(), t::int32_literal(16)),
                         true,
                     );
             }
@@ -246,18 +244,17 @@ fn early_return_group_alias_work(symbolic_end: bool) -> Vec<[usize; 3]> {
                 );
             }
             let start = u32::from(!overlap);
-            let first = ResourceFact::own_memory(MemoryRange::new(
+            let first = ResourceFact::own_memory(t::int32_width_range(
                 neighbor,
-                crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(start)),
-                crate::kernel::MachineOperandView::Old(&if symbolic_end {
+                start,
+                if symbolic_end {
                     end
                 } else {
-                    (start + 1).into()
-                }),
+                    t::int32_literal(start + 1)
+                },
+                4,
             ));
-            let second = ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
-                pointer, 0, 1,
-            ));
+            let second = ResourceFact::own_memory(t::int32_literal_range(pointer, 0, 1));
             let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
                 EvaluatedReturnResources::new(&facts)
                     .admit(first, ReturnOwnershipOrigin::Description, &facts)
@@ -2813,25 +2810,29 @@ fn bounded_body_boundary_does_not_revalidate_the_retained_frame() {
 
 #[test]
 fn output_partitions_and_caller_admission_scale_with_the_delta_not_history() {
+    use crate::kernel::test_terms as t;
     for axis in ["outputs", "owners", "bounds", "aliases"] {
         let mut samples = Vec::new();
         for count in [4u32, 16, 64] {
             let _session = crate::kernel::VerificationSession::enter();
             let p = Address::symbolic(Variable(8_916_000));
-            let n = OldMachineTerm::var(Variable(8_916_001));
+            let n = t::int32_variable(8_916_001);
             let mut facts = PureFactContext::new()
                 .assume_condition_field(
-                    StoredConditionTerm::signed_less_equal(1u32.into(), n.clone()),
+                    t::root_condition::signed_less_equal(t::int32_literal(1), n.clone()),
                     true,
                 )
                 .assume_condition_field(
-                    StoredConditionTerm::signed_less_equal(n.clone(), 8u32.into()),
+                    t::root_condition::signed_less_equal(n.clone(), t::int32_literal(8)),
                     true,
                 );
             for index in 0..count {
                 if axis == "bounds" {
                     facts = facts.assume_condition_field(
-                        StoredConditionTerm::signed_less_equal(n.clone(), (100 + index).into()),
+                        t::root_condition::signed_less_equal(
+                            n.clone(),
+                            t::int32_literal(100 + index),
+                        ),
                         true,
                     );
                 } else if axis == "aliases" {
@@ -2845,18 +2846,13 @@ fn output_partitions_and_caller_admission_scale_with_the_delta_not_history() {
                 }
             }
             let owner = |start, end| {
-                ResourceFact::own_memory(MemoryRange::new_with_element_width(
-                    p.clone(),
-                    crate::kernel::MachineOperandView::Old(&start),
-                    crate::kernel::MachineOperandView::Old(&end),
-                    1,
-                ))
+                ResourceFact::own_memory(t::int32_width_range(p.clone(), start, end, 1))
             };
             let mut frame = ResourceContext::new_with_equalities(&facts);
             for index in 0..if axis == "owners" { count } else { 1 } {
                 frame = frame.unchecked_with_fact(owner(
-                    (1000 + index * 4).into(),
-                    (1002 + index * 4).into(),
+                    t::int32_literal(1000 + index * 4),
+                    t::int32_literal(1002 + index * 4),
                 ));
             }
             frame.synchronize_memory_equalities(&facts);
@@ -2869,7 +2865,7 @@ fn output_partitions_and_caller_admission_scale_with_the_delta_not_history() {
                     for index in 0..count {
                         outputs = outputs
                             .admit(
-                                owner((index * 2).into(), (index * 2 + 1).into()),
+                                owner(t::int32_literal(index * 2), t::int32_literal(index * 2 + 1)),
                                 ReturnOwnershipOrigin::Description,
                                 &facts,
                             )
@@ -2878,13 +2874,13 @@ fn output_partitions_and_caller_admission_scale_with_the_delta_not_history() {
                 } else {
                     outputs = outputs
                         .admit(
-                            owner(0u32.into(), n.clone()),
+                            owner(t::int32_literal(0), n.clone()),
                             ReturnOwnershipOrigin::Description,
                             &facts,
                         )
                         .unwrap()
                         .admit(
-                            owner(n.clone(), 16u32.into()),
+                            owner(n.clone(), t::int32_literal(16)),
                             ReturnOwnershipOrigin::Description,
                             &facts,
                         )

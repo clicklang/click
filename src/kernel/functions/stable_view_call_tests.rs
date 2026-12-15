@@ -1,5 +1,6 @@
 use super::*;
 use crate::kernel::borrows::BorrowRefusal;
+use crate::kernel::test_terms as t;
 use crate::kernel::{CompareRelation, MachineIntegerType};
 
 fn pointer() -> Address {
@@ -1856,25 +1857,25 @@ fn candidate_rejects_a_carried_view_of_mutable_storage() {
 }
 
 fn symbolic_bounded_range(
-    start: OldMachineTerm,
-    end: OldMachineTerm,
+    start: crate::kernel::KernelTerm,
+    end: crate::kernel::KernelTerm,
     element_width: u32,
 ) -> MemoryRange {
-    MemoryRange::new_with_element_width(
+    t::int32_width_range(
         Address::new(
             AddressBase::Concrete("candidate:separation".to_string()),
             AddressOffset::constant(0),
         ),
-        crate::kernel::MachineOperandView::Old(&start),
-        crate::kernel::MachineOperandView::Old(&end),
+        start,
+        end,
         element_width,
     )
 }
 
 fn constant_bounded_range(start: i32, end: i32, element_width: u32) -> MemoryRange {
     symbolic_bounded_range(
-        OldMachineTerm::constant(start as u32),
-        OldMachineTerm::constant(end as u32),
+        t::int32_literal(start as u32),
+        t::int32_literal(end as u32),
         element_width,
     )
 }
@@ -1943,9 +1944,9 @@ fn candidate_keeps_separate_ranges_below_a_base_separate() {
 /// concrete, so the bounds comparison alone reports unproved separation.
 #[test]
 fn candidate_proves_adjacent_symbolic_ranges_separate() {
-    let count = OldMachineTerm::var(Variable(910));
-    let boundary = OldMachineTerm::add(count.clone(), OldMachineTerm::constant(u32::MAX));
-    let viewed = symbolic_bounded_range(OldMachineTerm::constant(0), boundary.clone(), 4);
+    let count = t::int32_variable(910);
+    let boundary = t::int32_sum(count.clone(), t::int32_literal(u32::MAX));
+    let viewed = symbolic_bounded_range(t::int32_literal(0), boundary.clone(), 4);
     let mutable = symbolic_bounded_range(boundary, count, 4);
     assert_eq!(
         candidate_memory_ranges_relation_by_bounds(&mutable, &viewed, &PureFactContext::new()),
@@ -1962,23 +1963,14 @@ fn candidate_proves_adjacent_symbolic_ranges_separate() {
 /// overlap is never reinterpreted.
 #[test]
 fn candidate_leaves_unrelated_symbolic_ranges_unproved() {
-    let left = symbolic_bounded_range(
-        OldMachineTerm::var(Variable(911)),
-        OldMachineTerm::var(Variable(912)),
-        4,
-    );
-    let right = symbolic_bounded_range(
-        OldMachineTerm::var(Variable(913)),
-        OldMachineTerm::var(Variable(914)),
-        4,
-    );
+    let left = symbolic_bounded_range(t::int32_variable(911), t::int32_variable(912), 4);
+    let right = symbolic_bounded_range(t::int32_variable(913), t::int32_variable(914), 4);
     assert_eq!(
         candidate_memory_ranges_relation(&left, &right, &PureFactContext::new()),
         CandidateMemoryRangeRelation::SeparationUnproved
     );
-    let overlapping =
-        symbolic_bounded_range(OldMachineTerm::constant(0), OldMachineTerm::constant(4), 4);
-    let inner = symbolic_bounded_range(OldMachineTerm::constant(1), OldMachineTerm::constant(2), 4);
+    let overlapping = symbolic_bounded_range(t::int32_literal(0), t::int32_literal(4), 4);
+    let inner = symbolic_bounded_range(t::int32_literal(1), t::int32_literal(2), 4);
     assert_eq!(
         candidate_memory_ranges_relation(&overlapping, &inner, &PureFactContext::new()),
         CandidateMemoryRangeRelation::Overlap
@@ -3002,18 +2994,12 @@ fn local_storage_classification_does_not_restore_partial_or_aliased_authority() 
         }
         let mut resources = ResourceContext::new_with_equalities(&facts);
         if case != "implicit" {
-            let range = MemoryRange::new(
-                other,
-                crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(0)),
-                crate::kernel::MachineOperandView::Old(&if matches!(
-                    case,
-                    "aliased_whole" | "owner_with_alias_fact"
-                ) {
-                    4u32.into()
-                } else {
-                    1u32.into()
-                }),
-            );
+            let end = if matches!(case, "aliased_whole" | "owner_with_alias_fact") {
+                4
+            } else {
+                1
+            };
+            let range = t::int32_literal_range(other, 0, end);
             resources = resources.unchecked_with_fact(if case == "view" {
                 ResourceFact::view_memory(range)
             } else {

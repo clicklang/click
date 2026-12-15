@@ -8,6 +8,7 @@
 /// pair fixed and grow those related separations.
 #[test]
 fn range_coverage_ignores_related_separations() {
+    use crate::kernel::test_terms as t;
     let separation = |left: MemoryRange, right: MemoryRange| Proposition::ResourceSeparate {
         left: Box::new(Resource::Memory(left)),
         right: Box::new(Resource::Memory(right)),
@@ -16,55 +17,46 @@ fn range_coverage_ignores_related_separations() {
     for size in [16u64, 64, 256] {
         let _session = crate::kernel::VerificationSession::enter();
         let base = Address::symbolic(Variable(9_889_001));
-        let n = OldMachineTerm::var(Variable(9_889_002));
-        let count = OldMachineTerm::var(Variable(9_889_003));
-        let window = |offset: OldMachineTerm, length: OldMachineTerm| {
-            MemoryRange::new_wide(
-                base.offset_by_typed_elements(
-                    crate::kernel::MachineOperandView::Old(&offset),
-                    1,
-                    true,
-                    true,
-                ),
-                crate::kernel::test_terms::view(&crate::kernel::test_terms::uint64_literal(0)),
-                crate::kernel::MachineOperandView::Old(&length),
+        let n = t::uint64_var(Variable(9_889_002));
+        let count = t::uint64_var(Variable(9_889_003));
+        let window = |offset: crate::kernel::KernelTerm, length| {
+            t::uint64_range(
+                base.offset_by_typed_elements(t::view(&offset), 1, true, true),
+                t::uint64_literal(0),
+                length,
                 1,
             )
         };
         let mut facts = PureFactContext::new()
             .assume_condition_field(
-                StoredConditionTerm::uint64_less_equal(
-                    n.clone(),
-                    OldMachineTerm::uint64_constant(i64::MAX as u64),
-                ),
+                t::root_condition::uint64_less_equal(n.clone(), t::uint64_literal(i64::MAX as u64)),
                 true,
             )
             .assume_condition_field(
-                StoredConditionTerm::uint64_less_equal(count.clone(), n.clone()),
+                t::root_condition::uint64_less_equal(count.clone(), n.clone()),
                 true,
             );
         for index in 0..size {
             facts = facts.assume_proposition(separation(
                 window(
-                    OldMachineTerm::var(Variable(9_890_000 + index)),
-                    OldMachineTerm::uint64_constant(8),
+                    t::uint64_var(Variable(9_890_000 + index)),
+                    t::uint64_literal(8),
                 ),
-                crate::kernel::test_terms::wide_range(
+                t::wide_range(
                     Address::symbolic(Variable(9_891_000 + index)),
-                    crate::kernel::test_terms::uint64_literal(0),
-                    crate::kernel::test_terms::uint64_literal(8),
+                    t::uint64_literal(0),
+                    t::uint64_literal(8),
                     1,
                 ),
             ));
         }
-        let held = MemoryRange::new_wide(
-            base.clone(),
-            crate::kernel::test_terms::view(&crate::kernel::test_terms::uint64_literal(0)),
-            crate::kernel::MachineOperandView::Old(&n),
-            1,
-        );
+        let held = t::uint64_range(base.clone(), t::uint64_literal(0), n.clone(), 1);
         let read = window(
-            OldMachineTerm::uint64_subtract(n.clone(), count.clone()),
+            t::uint64_binary(
+                crate::kernel::MachineBinaryOp::Subtract,
+                n.clone(),
+                count.clone(),
+            ),
             count,
         );
         let (covered, work) = crate::instrumentation::measure_deterministic_work(|| {
