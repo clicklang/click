@@ -4498,12 +4498,8 @@ fn read_retained_lvalue_paths_without_ranges(
                             resource: Box::new(ResourceFact::view_memory(
                                 MemoryRange::new_with_element_width(
                                     pointer.clone(),
-                                    crate::kernel::MachineOperandView::Shared(
-                                        &crate::kernel::KernelTerm::int32_literal(0),
-                                    ),
-                                    crate::kernel::MachineOperandView::Shared(
-                                        &crate::kernel::KernelTerm::int32_literal(1),
-                                    ), // The element the permission check
+                                    &crate::kernel::KernelTerm::int32_literal(0),
+                                    &crate::kernel::KernelTerm::int32_literal(1), // The element the permission check
                                     // counts: a loaded pointer is one
                                     // four-byte logical field.
                                     crate::kernel::assumptions::read_candidate_byte_width(
@@ -5821,8 +5817,8 @@ mod pointer_integer_cast_identity_tests {
         let resources = ResourceContext::new().unchecked_with_fact(ResourceFact::view_memory(
             MemoryRange::from_pointer_value(
                 &source,
-                crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(0)),
-                crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(1)),
+                &crate::kernel::test_terms::int32_literal(0),
+                &crate::kernel::test_terms::int32_literal(1),
                 4,
             ),
         ));

@@ -201,19 +201,15 @@ fn pointer_read_observations_check_frames_scope_and_scaling() {
 #[test]
 fn logical_reads_of_a_returned_field_share_checked_alias_identity() {
     use crate::kernel::test_terms::{
-        conditions, int32_literal, int32_literal_value, int32_variable, view,
+        conditions, int32_literal, int32_literal_value, int32_variable,
     };
     let field = Address::new("local:parent-guard".into(), AddressOffset::constant(8));
     let alias = Address::symbolic(Variable(944_019));
     let before = SymbolicMemory::new()
         .with_block(field.base.clone(), 16)
         .store(field.clone(), int32_literal_value(1));
-    let range = MemoryRange::new_with_element_width(
-        field.clone(),
-        view(&int32_literal(0)),
-        view(&int32_literal(4)),
-        1,
-    );
+    let range =
+        MemoryRange::new_with_element_width(field.clone(), &int32_literal(0), &int32_literal(4), 1);
     let memory =
         before.with_call_memory_havoc(Variable(944_020), &[range], &PureFactContext::new(), None);
     let facts = PureFactContext::new().assume_condition_field(

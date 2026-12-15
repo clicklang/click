@@ -14,10 +14,10 @@ fn subrange_law_does_not_enumerate_the_interval() {
                     ),
                     8,
                     format,
-                    MachineOperandView::Shared(&constant(0)),
-                    MachineOperandView::Shared(&constant(length)),
-                    MachineOperandView::Shared(&constant(1)),
-                    MachineOperandView::Shared(&constant(length - 1)),
+                    &constant(0),
+                    &constant(length),
+                    &constant(1),
+                    &constant(length - 1),
                 )
             });
             work
@@ -207,9 +207,9 @@ fn element_containment_does_not_enumerate_its_interval() {
                     ),
                     8,
                     format,
-                    MachineOperandView::Shared(&constant(0)),
-                    MachineOperandView::Shared(&constant(length)),
-                    MachineOperandView::Shared(&constant(length - 1)),
+                    &constant(0),
+                    &constant(length),
+                    &constant(length - 1),
                 )
             })
             .1
@@ -236,8 +236,8 @@ fn rebase_law_does_not_enumerate_its_interval() {
                     ),
                     8,
                     format,
-                    MachineOperandView::Shared(&constant(1)),
-                    MachineOperandView::Shared(&constant(length)),
+                    &constant(1),
+                    &constant(length),
                 )
             })
             .1

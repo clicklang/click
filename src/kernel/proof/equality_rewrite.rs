@@ -5627,8 +5627,8 @@ mod wide_range_reader_tests {
         );
         let wide = MemoryRange::new_wide(
             base,
-            MachineOperandView::Shared(&roots::uint64_literal(0)),
-            MachineOperandView::Shared(&roots::uint64_literal(1 << 33)),
+            &roots::uint64_literal(0),
+            &roots::uint64_literal(1 << 33),
             4,
         );
         let goal = Proposition::ResourceContains {
@@ -5668,8 +5668,8 @@ mod wide_bound_equality_reader_tests {
         let end = roots::uint64_var(Variable(985_900));
         let wide = MemoryRange::new_wide(
             Address::symbolic(Variable(985_901)),
-            MachineOperandView::Shared(&roots::uint64_literal(0)),
-            MachineOperandView::Shared(&end),
+            &roots::uint64_literal(0),
+            &end,
             1,
         );
         let goal = Proposition::ResourceContains {

@@ -12,8 +12,8 @@ fn certified_range_list_graph_queries_scale_without_fact_index() {
         let range = |value| {
             MemoryRange::new(
                 base.clone(),
-                crate::kernel::MachineOperandView::Shared(&int32_sum(value, int32_literal(1))),
-                crate::kernel::MachineOperandView::Shared(&int32_literal(16)),
+                &int32_sum(value, int32_literal(1)),
+                &int32_literal(16),
             )
         };
         let left = range(var(0));

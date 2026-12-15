@@ -146,12 +146,8 @@ pub(super) fn execute(
             } else {
                 let destination = MemoryRange::from_pointer_value(
                     target_pointer,
-                    crate::kernel::MachineOperandView::Shared(
-                        &crate::kernel::KernelTerm::int32_literal(0),
-                    ),
-                    crate::kernel::MachineOperandView::Shared(
-                        &crate::kernel::KernelTerm::int32_literal(count),
-                    ),
+                    &crate::kernel::KernelTerm::int32_literal(0),
+                    &crate::kernel::KernelTerm::int32_literal(count),
                     element_type.byte_width(),
                 );
                 memory_region_write_obligation_outcome(

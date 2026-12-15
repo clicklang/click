@@ -8714,8 +8714,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         };
         let kept = Resource::Memory(crate::kernel::MemoryRange::new_with_element_width(
             right_read.address,
-            crate::kernel::MachineOperandView::Shared(&crate::kernel::KernelTerm::int32_literal(0)),
-            crate::kernel::MachineOperandView::Shared(&crate::kernel::KernelTerm::int32_literal(1)),
+            &crate::kernel::KernelTerm::int32_literal(0),
+            &crate::kernel::KernelTerm::int32_literal(1),
             4,
         ));
         let Some(kept) = super::surface_synthesis::synthesize_surface_resource_subject(
@@ -9113,12 +9113,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             let Some(kept) = spell(&Resource::Memory(
                 crate::kernel::MemoryRange::new_with_element_width(
                     address,
-                    crate::kernel::MachineOperandView::Shared(
-                        &crate::kernel::KernelTerm::int32_literal(0),
-                    ),
-                    crate::kernel::MachineOperandView::Shared(
-                        &crate::kernel::KernelTerm::int32_literal(count),
-                    ),
+                    &crate::kernel::KernelTerm::int32_literal(0),
+                    &crate::kernel::KernelTerm::int32_literal(count),
                     width,
                 ),
             )) else {

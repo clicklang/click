@@ -42,12 +42,7 @@ fn wide_range_bounds_keep_their_carrier_after_replacement() {
     let start = crate::kernel::test_terms::uint64_literal(1 << 63);
     let end =
         crate::kernel::test_terms::machine_variable(MachineIntegerType::UInt64, Variable(10994026));
-    let range = MemoryRange::new_wide(
-        base.clone(),
-        crate::kernel::MachineOperandView::Shared(&start),
-        crate::kernel::MachineOperandView::Shared(&end),
-        1,
-    );
+    let range = MemoryRange::new_wide(base.clone(), &start, &end, 1);
     let exports = KernelTermExport::machine_export_count();
     let replaced = range.with_stored_bounds(
         base,

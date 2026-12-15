@@ -45,14 +45,14 @@ fn opaque_memory_borrow_fixture() -> (ResourceFact, CheckedResourceFact) {
     );
     let owner = crate::kernel::MemoryRange::from_pointer_value(
         &pointer,
-        crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(0)),
-        crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(4)),
+        &crate::kernel::test_terms::int32_literal(0),
+        &crate::kernel::test_terms::int32_literal(4),
         4,
     );
     let requested = crate::kernel::MemoryRange::from_pointer_value(
         &pointer.with_root_bounds(),
-        crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(1)),
-        crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(2)),
+        &crate::kernel::test_terms::int32_literal(1),
+        &crate::kernel::test_terms::int32_literal(2),
         4,
     );
     (

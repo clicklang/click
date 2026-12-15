@@ -102,14 +102,11 @@ pub(super) fn prepare(
     {
         MemoryRange::new_wide(
             base,
-            crate::kernel::MachineOperandView::Shared(&crate::kernel::KernelTerm::machine_word(
-                crate::kernel::MachineIntegerType::UInt64,
-                0,
-            )),
-            crate::kernel::MachineOperandView::Shared(&crate::kernel::KernelTerm::machine_word(
+            &crate::kernel::KernelTerm::machine_word(crate::kernel::MachineIntegerType::UInt64, 0),
+            &crate::kernel::KernelTerm::machine_word(
                 crate::kernel::MachineIntegerType::UInt64,
                 u128::from(count),
-            )),
+            ),
             width,
         )
     } else {

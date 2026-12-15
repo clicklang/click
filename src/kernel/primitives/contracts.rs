@@ -2899,16 +2899,6 @@ impl MemorySegment {
     }
 }
 
-/// A range bound of `format`: a root observed at `format`, or a written
-/// word imported at `format` as before.
-fn range_bound(format: MachineIntegerType, bound: MachineOperandView<'_>) -> StoredMachineTerm {
-    match bound {
-        MachineOperandView::Shared(root) => StoredMachineTerm::new(format, root.clone()),
-        // TODO(M5-delete): A. Written bounds go once every caller passes a root.
-        MachineOperandView::Old(word) => StoredMachineTerm::from_written_word(format, word.clone()),
-    }
-}
-
 impl RangeIndexKind {
     pub(crate) fn machine_format(self) -> MachineIntegerType {
         match self {
@@ -3020,29 +3010,22 @@ impl MemoryRange {
             })
     }
 
-    pub(crate) fn new(
-        base: Address,
-        start: MachineOperandView<'_>,
-        end: MachineOperandView<'_>,
-    ) -> Self {
+    /// A four-byte element range with signed 32-bit bounds.
+    pub(crate) fn new(base: Address, start: &KernelTerm, end: &KernelTerm) -> Self {
         Self::new_with_element_width(base, start, end, 4)
     }
 
-    /// Constructs a range with an explicit logical element width.
-    ///
-    /// `new` remains the compatibility constructor for the historical
-    /// int32-only kernel callers. New ranges produced from typed C input
-    /// should use this constructor instead.
+    /// Observe both bound producers as signed 32-bit indices.
     pub(crate) fn new_with_element_width(
         base: Address,
-        start: MachineOperandView<'_>,
-        end: MachineOperandView<'_>,
+        start: &KernelTerm,
+        end: &KernelTerm,
         element_width: u32,
     ) -> Self {
         Self::from_bound_operands(
             base,
-            range_bound(MachineIntegerType::Int32, start),
-            range_bound(MachineIntegerType::Int32, end),
+            StoredMachineTerm::new(MachineIntegerType::Int32, start.clone()),
+            StoredMachineTerm::new(MachineIntegerType::Int32, end.clone()),
             element_width,
             RangeIndexKind::Int32,
         )
@@ -3150,8 +3133,8 @@ impl MemoryRange {
     /// whichever address spelling the resource algebra subsequently selects.
     pub(crate) fn from_pointer_value(
         value: &Pointer,
-        start: MachineOperandView<'_>,
-        end: MachineOperandView<'_>,
+        start: &KernelTerm,
+        end: &KernelTerm,
         element_width: u32,
     ) -> Self {
         Self::new_with_element_width(value.address().clone(), start, end, element_width)
@@ -3160,12 +3143,26 @@ impl MemoryRange {
 
     pub(crate) fn from_pointer_value_wide(
         value: &Pointer,
-        start: MachineOperandView<'_>,
-        end: MachineOperandView<'_>,
+        start: &KernelTerm,
+        end: &KernelTerm,
         element_width: u32,
     ) -> Self {
         Self::new_wide(value.address().clone(), start, end, element_width)
             .with_pointer_carrier(value)
+    }
+
+    /// Would spelling the same signed bounds on this pointer reproduce the
+    /// entire range, including the origin and carrier of the pointer?
+    pub(crate) fn matches_int32_range_at(&self, pointer: &Pointer) -> bool {
+        let Some([start, end]) = self.int32_stored_bounds() else {
+            return false;
+        };
+        Self::from_pointer_value(
+            pointer,
+            start.operand_root(),
+            end.operand_root(),
+            self.element_width,
+        ) == *self
     }
 
     /// The origin and bounds ancestry retained by this admitted footprint.
@@ -3589,8 +3586,7 @@ impl MemoryRange {
             return None;
         }
         let zero = KernelTerm::machine_word(MachineIntegerType::UInt64, 0);
-        let mut lower =
-            (kind == RangeIndexKind::UInt64).then_some(MachineOperandView::Shared(&zero));
+        let mut lower = (kind == RangeIndexKind::UInt64).then_some(&zero);
         let mut upper = None;
         let mut pending = vec![guard];
         while let Some(conjunct) = pending.pop() {
@@ -3609,15 +3605,16 @@ impl MemoryRange {
                             .and_then(KernelTerm::machine_predicate_roots)
                         && format == kind.machine_format()
                     {
-                        let operands = operands.map(MachineOperandView::Shared);
                         match (relation, operands) {
                             (CompareRelation::LessEqual, [lo, bound])
-                                if bound.variable() == Some(&variable) =>
+                                if MachineOperandView::Shared(bound).variable()
+                                    == Some(&variable) =>
                             {
                                 lower = Some(lo);
                             }
                             (CompareRelation::LessThan, [bound, hi])
-                                if bound.variable() == Some(&variable) =>
+                                if MachineOperandView::Shared(bound).variable()
+                                    == Some(&variable) =>
                             {
                                 upper = Some(hi);
                             }
@@ -3637,9 +3634,8 @@ impl MemoryRange {
             &Term::PointerOffset(StoredPointerOffset::from_written(&base.offset)),
             &mut mentioned,
         );
-        let [lower, upper] = bounds.map(|operand| {
+        let [lower, upper] = bounds.map(|root| {
             if kind == RangeIndexKind::UInt64
-                && let MachineOperandView::Shared(root) = operand
                 && let Some(read) = root.retained_uint64_read()
             {
                 let (point, address, kind) = read.written_read_parts();
@@ -3647,8 +3643,11 @@ impl MemoryRange {
                 return StoredMachineTerm::from_uint64_read(read);
             }
 
-            crate::kernel::reasoning::collect_operand_bitvector_variables(operand, &mut mentioned);
-            range_bound(kind.machine_format(), operand)
+            crate::kernel::reasoning::collect_operand_bitvector_variables(
+                MachineOperandView::Shared(root),
+                &mut mentioned,
+            );
+            StoredMachineTerm::new(kind.machine_format(), root.clone())
         });
         (!mentioned.contains(&variable))
             .then(|| Self::from_bound_operands(base, lower, upper, element_width, kind))
@@ -3660,8 +3659,8 @@ impl MemoryRange {
         match extent {
             super::AccessExtent::Bytes(bytes) => Self::new_with_element_width(
                 pointer.clone(),
-                MachineOperandView::Shared(&KernelTerm::int32_literal(0)),
-                MachineOperandView::Shared(&KernelTerm::int32_literal(1)),
+                &KernelTerm::int32_literal(0),
+                &KernelTerm::int32_literal(1),
                 bytes,
             ),
             super::AccessExtent::Object(parameter) => {
@@ -3692,8 +3691,8 @@ impl MemoryRange {
             }
             other => Self::new_with_element_width(
                 pointer,
-                MachineOperandView::Shared(&KernelTerm::int32_literal(0)),
-                MachineOperandView::Shared(&KernelTerm::int32_literal(1)),
+                &KernelTerm::int32_literal(0),
+                &KernelTerm::int32_literal(1),
                 other.byte_width(),
             ),
         }
@@ -3706,8 +3705,8 @@ impl MemoryRange {
         match size {
             super::LayoutSize::Bytes(bytes) => Self::new_with_element_width(
                 pointer,
-                MachineOperandView::Shared(&KernelTerm::int32_literal(0)),
-                MachineOperandView::Shared(&KernelTerm::int32_literal(bytes)),
+                &KernelTerm::int32_literal(0),
+                &KernelTerm::int32_literal(bytes),
                 1,
             ),
             super::LayoutSize::Of(layout) => {
@@ -3730,16 +3729,17 @@ impl MemoryRange {
     }
 
     /// A range whose bounds are unsigned 64-bit element indices.
+    /// Observe both bound producers as unsigned 64-bit indices.
     pub(crate) fn new_wide(
         base: Address,
-        start: MachineOperandView<'_>,
-        end: MachineOperandView<'_>,
+        start: &KernelTerm,
+        end: &KernelTerm,
         element_width: u32,
     ) -> Self {
         Self::from_bound_operands(
             base,
-            range_bound(MachineIntegerType::UInt64, start),
-            range_bound(MachineIntegerType::UInt64, end),
+            StoredMachineTerm::new(MachineIntegerType::UInt64, start.clone()),
+            StoredMachineTerm::new(MachineIntegerType::UInt64, end.clone()),
             element_width,
             RangeIndexKind::UInt64,
         )
@@ -3787,9 +3787,9 @@ impl MemoryRange {
                 super::AddressBase::Symbolic(UNNAMED_FOOTPRINT_BLOCK),
                 super::AddressOffset::constant(0),
             ),
-            MachineOperandView::Shared(&KernelTerm::int32_literal(0)),
+            &KernelTerm::int32_literal(0),
             // The largest signed endpoint keeps every valid-span guard true.
-            MachineOperandView::Shared(&KernelTerm::int32_literal(i32::MAX as u32)),
+            &KernelTerm::int32_literal(i32::MAX as u32),
             1,
         )
     }
@@ -5695,6 +5695,53 @@ mod retained_loadable_count_tests {
         );
         assert_eq!(bytes.root(), Some(&expected));
         assert!(!bytes.has_written_output());
+    }
+
+    #[test]
+    fn spelling_a_range_preserves_the_selected_bound_and_exact_pointer() {
+        use crate::kernel::{ExecutionState, KernelTermExport};
+        let _session = VerificationSession::enter();
+        let start = t::int32_literal(0);
+        let address = Address::symbolic(Variable(10_993_705));
+        let pointer = Pointer::new(address.clone(), ProgramType::Int32Pointer);
+        let end = t::int32_read(
+            ExecutionState::new().program_point().for_exact_read(),
+            Address::symbolic(Variable(10_993_706)),
+        );
+        let exports = KernelTermExport::machine_export_count();
+        let range = MemoryRange::from_pointer_value(&pointer, &start, &end, 4);
+        assert_eq!(range.stored_bounds()[1].operand_root(), &end);
+        assert!(range.matches_int32_range_at(&pointer));
+        let other = Address::symbolic(Variable(10_993_707));
+        assert!(!range.matches_int32_range_at(&pointer.clone().with_address(other.clone())));
+        assert!(
+            !range
+                .clone()
+                .with_provenance(other.clone())
+                .matches_int32_range_at(&pointer)
+        );
+        assert!(
+            !range
+                .clone()
+                .with_bounds_owner(Some(other), true)
+                .matches_int32_range_at(&pointer)
+        );
+        assert!(
+            !range
+                .clone()
+                .with_holes(vec![1])
+                .matches_int32_range_at(&pointer)
+        );
+        let wide = MemoryRange::from_pointer_value_wide(
+            &pointer,
+            &t::uint64_literal(0),
+            &t::uint64_literal(4),
+            4,
+        );
+        assert!(!wide.matches_int32_range_at(&pointer));
+        assert!(!end.has_cached_machine_leaf());
+        assert!(!range.stored_bounds()[1].has_written_output());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]

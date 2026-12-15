@@ -2340,10 +2340,13 @@ fn summary_transfer_construction_scales_with_clauses_not_retained_owners_or_alia
                             .with_local(name, ProgramValue::pointer(pointer.clone()));
                         owners.push(ResourceFact::own_memory(MemoryRange::new(
                             pointer,
-                            crate::kernel::MachineOperandView::Shared(
-                                &crate::kernel::KernelTerm::int32_literal(0),
-                            ),
-                            first.memory_own_range().unwrap().end_operand(),
+                            &crate::kernel::KernelTerm::int32_literal(0),
+                            first
+                                .memory_own_range()
+                                .unwrap()
+                                .int32_stored_bounds()
+                                .unwrap()[1]
+                                .operand_root(),
                         )));
                     }
                 }
@@ -2496,10 +2499,13 @@ fn composite_parameter_footprints_scale_with_parts_not_the_frame_or_alias_classe
                             .with_local(name, ProgramValue::pointer(pointer.clone()));
                         owners.push(ResourceFact::own_memory(MemoryRange::new(
                             pointer,
-                            crate::kernel::MachineOperandView::Shared(
-                                &crate::kernel::KernelTerm::int32_literal(0),
-                            ),
-                            first.memory_own_range().unwrap().end_operand(),
+                            &crate::kernel::KernelTerm::int32_literal(0),
+                            first
+                                .memory_own_range()
+                                .unwrap()
+                                .int32_stored_bounds()
+                                .unwrap()[1]
+                                .operand_root(),
                         )));
                     }
                 }

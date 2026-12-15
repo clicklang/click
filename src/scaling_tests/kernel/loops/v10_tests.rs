@@ -18,8 +18,8 @@ fn loop_view_partition_uses_alias_graph_without_scanning_ambient_ranges() {
     let cursor = source_value.clone().with_address(alias.clone());
     let owner = ResourceFact::own_memory(MemoryRange::from_pointer_value(
         &source_value,
-        crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(0)),
-        crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(8)),
+        &crate::kernel::test_terms::int32_literal(0),
+        &crate::kernel::test_terms::int32_literal(8),
         1,
     ));
     let target = source.with_offset(AddressOffset::constant(2));
@@ -75,8 +75,8 @@ fn loop_view_partition_uses_alias_graph_without_scanning_ambient_ranges() {
         assert!(partition.0.satisfies_fact(
             &ResourceFact::view_memory(MemoryRange::from_pointer_value(
                 &cursor,
-                crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(0)),
-                crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(4)),
+                &crate::kernel::test_terms::int32_literal(0),
+                &crate::kernel::test_terms::int32_literal(4),
                 1
             ),),
             &assumptions

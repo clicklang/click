@@ -858,7 +858,7 @@ fn a_kept_cell_is_placed_without_visiting_unrelated_ranges() {
 }
 
 fn variable_range(base: Address, start: KernelTerm, end: KernelTerm) -> ResourceFact {
-    ResourceFact::own_memory(MemoryRange::new(base, view(&start), view(&end)))
+    ResourceFact::own_memory(MemoryRange::new(base, &start, &end))
 }
 
 fn int32_equal(left: u64, right: u64) -> crate::kernel::StoredConditionTerm {
@@ -1759,8 +1759,8 @@ fn shared_view_offset_alias_lookup_is_indexed_and_preserves_occurrences() {
     let view = |pointer, end: u32| {
         ResourceFact::view_memory(MemoryRange::new_with_element_width(
             pointer,
-            view(&int32_literal(0)),
-            view(&int32_literal(end)),
+            &int32_literal(0),
+            &int32_literal(end),
             1,
         ))
     };
@@ -2257,8 +2257,8 @@ fn with_live_allocation(
         ResourceFact::own_allocation(base.clone(), bytes),
         ResourceFact::own_memory(MemoryRange::new_with_element_width(
             base,
-            view(&int32_literal(0)),
-            view(&int32_literal(bytes)),
+            &int32_literal(0),
+            &int32_literal(bytes),
             1,
         )),
     ]);
@@ -2561,22 +2561,10 @@ fn respelling_a_wide_struct_range_is_logarithmic_in_unrelated_and_same_block_ran
     let count = |identity: u64| uint64_var(Variable((1 << 40) + identity));
     let bytes = |identity: u64| binary_root!(UInt64, Multiply, count(identity), uint64_literal(8));
     let zero = || uint64_literal(0);
-    let byte_block = |identity: u64| {
-        MemoryRange::new_wide(
-            heap_base(identity),
-            view(&zero()),
-            view(&bytes(identity)),
-            1,
-        )
-    };
-    let struct_range = |identity: u64| {
-        MemoryRange::new_wide(
-            heap_base(identity),
-            view(&zero()),
-            view(&count(identity)),
-            8,
-        )
-    };
+    let byte_block =
+        |identity: u64| MemoryRange::new_wide(heap_base(identity), &zero(), &bytes(identity), 1);
+    let struct_range =
+        |identity: u64| MemoryRange::new_wide(heap_base(identity), &zero(), &count(identity), 8);
     // A struct range at a symbolic element of the target block.
     let same_block = |index: u64| {
         MemoryRange::new_wide(
@@ -2584,8 +2572,8 @@ fn respelling_a_wide_struct_range_is_logarithmic_in_unrelated_and_same_block_ran
                 AddressBase::Heap(TARGET_HEAP),
                 scaled_int64_node(int64_var(Variable((1 << 41) + index)), 8, true),
             ),
-            view(&zero()),
-            view(&uint64_literal(1)),
+            &zero(),
+            &uint64_literal(1),
             8,
         )
     };

@@ -3824,8 +3824,8 @@ pub(super) fn heap_allocation_proven_separate_from_pointer(
     // own `free`.
     let cell = Resource::Memory(MemoryRange::new(
         pointer.clone(),
-        crate::kernel::MachineOperandView::Shared(&KernelTerm::int32_literal(0)),
-        crate::kernel::MachineOperandView::Shared(&KernelTerm::int32_literal(1)),
+        &KernelTerm::int32_literal(0),
+        &KernelTerm::int32_literal(1),
     ));
     // The allocation's memory in its own index kind, read through the
     // size's element count as the heap reads its blocks.
@@ -4599,7 +4599,7 @@ pub(in crate::kernel) fn memories_directly_match_for_pointer_load(
                     .and_then(|offset| offset.operand_view().word32_constant())
                     .is_some_and(|offset| offset != 0)
                 || assumptions.ranges_directly_disjoint_from_access(
-                    &[MemoryRange::new(cell.clone(), crate::kernel::MachineOperandView::Shared(&KernelTerm::int32_literal(0)), crate::kernel::MachineOperandView::Shared(&KernelTerm::int32_literal(1)))],
+                    &[MemoryRange::new(cell.clone(), &KernelTerm::int32_literal(0), &KernelTerm::int32_literal(1))],
                     pointer,
                     load_bytes,
                 )
@@ -8044,14 +8044,14 @@ mod opaque_pointer_frame_tests {
         let separation = Proposition::ResourceSeparate {
             left: Box::new(Resource::Memory(MemoryRange::new_with_element_width(
                 field.clone(),
-                MachineOperandView::Shared(&int32_literal(0)),
-                MachineOperandView::Shared(&int32_literal(1)),
+                &int32_literal(0),
+                &int32_literal(1),
                 8,
             ))),
             right: Box::new(Resource::Memory(MemoryRange::new_with_element_width(
                 argument.clone(),
-                MachineOperandView::Shared(&int32_literal(0)),
-                MachineOperandView::Shared(&int32_literal(1)),
+                &int32_literal(0),
+                &int32_literal(1),
                 4,
             ))),
         };
@@ -8742,14 +8742,14 @@ mod wide_range_reader_tests {
         let base = Address::symbolic(Variable(984_200));
         let wide = MemoryRange::new_wide(
             base.clone(),
-            MachineOperandView::Shared(&crate::kernel::test_terms::uint64_literal(0)),
-            MachineOperandView::Shared(&crate::kernel::test_terms::uint64_literal(1 << 33)),
+            &crate::kernel::test_terms::uint64_literal(0),
+            &crate::kernel::test_terms::uint64_literal(1 << 33),
             4,
         );
         let other = MemoryRange::new_wide(
             base.clone(),
-            MachineOperandView::Shared(&crate::kernel::test_terms::uint64_literal(0)),
-            MachineOperandView::Shared(&crate::kernel::test_terms::uint64_literal(2 << 33)),
+            &crate::kernel::test_terms::uint64_literal(0),
+            &crate::kernel::test_terms::uint64_literal(2 << 33),
             4,
         );
         let narrow = crate::kernel::test_terms::int32_literal_range(base, 0, 1);

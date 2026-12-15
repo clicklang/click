@@ -246,8 +246,8 @@ fn active_stable_borrow_requires_separation_for_local_assignment_and_alias_store
         written,
         &Resource::Memory(MemoryRange::from_pointer_value(
             &Pointer::new(pointer, ProgramType::Int32Pointer),
-            crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(0)),
-            crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(1)),
+            &crate::kernel::test_terms::int32_literal(0),
+            &crate::kernel::test_terms::int32_literal(1),
             4
         )),
     );

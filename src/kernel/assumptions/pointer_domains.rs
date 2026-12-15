@@ -311,17 +311,13 @@ mod tests {
 
     #[test]
     fn admitted_selected_domain_matches_only_covered_authority() {
-        use crate::kernel::test_terms::{int32_literal, stored, view};
+        use crate::kernel::test_terms::{int32_literal, stored};
         let _session = crate::kernel::VerificationSession::enter();
         let parent = pointer(997_021);
         let selected = member(&parent);
         let returned = pointer(997_022);
-        let held = MemoryRange::from_pointer_value(
-            &selected,
-            view(&int32_literal(0)),
-            view(&int32_literal(1)),
-            4,
-        );
+        let held =
+            MemoryRange::from_pointer_value(&selected, &int32_literal(0), &int32_literal(1), 4);
         let empty = PureFactContext::new();
         assert!(!empty.access_provenance_match(returned.access_provenance(), &held));
         let facts = equal(empty.clone(), &returned, &selected);
@@ -372,12 +368,8 @@ mod tests {
 
         // Coalescing adjacent holdings can leave one supplier whose carrier
         // names the parent, with no selected bounds of its own.
-        let parent_range = MemoryRange::from_pointer_value(
-            &parent,
-            view(&int32_literal(0)),
-            view(&int32_literal(2)),
-            4,
-        );
+        let parent_range =
+            MemoryRange::from_pointer_value(&parent, &int32_literal(0), &int32_literal(2), 4);
         let resources = ResourceContext::new()
             .unchecked_with_fact(ResourceFact::own_memory(parent_range.clone()));
         let required = returned.access_provenance();

@@ -7204,14 +7204,14 @@ fn subobject_access_refusal_of(
     let required = Proposition::ResourceContains {
         parent: Box::new(Resource::Memory(MemoryRange::new_with_element_width(
             bounds.start().clone(),
-            MachineOperandView::Shared(&int32_literal(0u32)),
-            MachineOperandView::Shared(bounds.width()),
+            &int32_literal(0u32),
+            bounds.width(),
             1,
         ))),
         child: Box::new(Resource::Memory(MemoryRange::new_with_element_width(
             pointer.clone(),
-            MachineOperandView::Shared(&int32_literal(0u32)),
-            MachineOperandView::Shared(&int32_literal(bytes)),
+            &int32_literal(0u32),
+            &int32_literal(bytes),
             1,
         ))),
     };
@@ -7357,8 +7357,8 @@ pub(in crate::kernel) fn subobject_paths(
             if let Some(coverage) =
                 pointer.opaque_coverage_fact(&MemoryRange::new_with_element_width(
                     pointer.address().clone(),
-                    MachineOperandView::Shared(&int32_literal(0u32)),
-                    MachineOperandView::Shared(&int32_literal(width)),
+                    &int32_literal(0u32),
+                    &int32_literal(width),
                     1,
                 ))
             {
@@ -7384,8 +7384,8 @@ pub(in crate::kernel) fn subobject_paths(
                                 pointer
                                     .opaque_coverage_fact(&MemoryRange::new_with_element_width(
                                         pointer.address().clone(),
-                                        MachineOperandView::Shared(&int32_literal(0u32)),
-                                        MachineOperandView::Shared(&int32_literal(width)),
+                                        &int32_literal(0u32),
+                                        &int32_literal(width),
                                         1,
                                     ))
                                     .expect("the refused pointer has a bounds owner"),
@@ -7790,8 +7790,8 @@ mod held_range_scaling_tests {
         Proposition::ResourceComposition(ResourceContext::new().unchecked_with_fact(
             ResourceFact::own_memory(MemoryRange::new_with_element_width(
                 base.clone(),
-                MachineOperandView::Shared(&int32_literal(0u32)),
-                MachineOperandView::Shared(&int32_literal(2u32)),
+                &int32_literal(0u32),
+                &int32_literal(2u32),
                 4,
             )),
         ))

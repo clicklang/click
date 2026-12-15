@@ -5063,10 +5063,11 @@ mod held_separation_tests {
                 let Resource::Memory(narrow) = &left else {
                     unreachable!()
                 };
+                let [start, end] = narrow.int32_stored_bounds().unwrap();
                 let wide = Resource::Memory(MemoryRange::new_wide(
                     narrow.base().clone(),
-                    narrow.start_operand(),
-                    narrow.end_operand(),
+                    start.operand_root(),
+                    end.operand_root(),
                     4,
                 ));
                 assert!(!facts.contains(&separation(wide, right.clone())));

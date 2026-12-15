@@ -185,10 +185,8 @@ fn aggregate_copy_builds_one_borrow_obligation_without_visiting_aliases_or_borro
             };
             let expected = Resource::Memory(MemoryRange::from_pointer_value(
                 &Pointer::new(target.clone(), ProgramType::UInt8Pointer),
-                crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(0)),
-                crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(
-                    layout.size_bytes(),
-                )),
+                &crate::kernel::test_terms::int32_literal(0),
+                &crate::kernel::test_terms::int32_literal(layout.size_bytes()),
                 1,
             ));
             assert_eq!(left.as_ref(), &expected);

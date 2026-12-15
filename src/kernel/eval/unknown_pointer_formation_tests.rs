@@ -7,8 +7,8 @@ fn pointer(id: u64) -> Pointer {
 fn view(value: &Pointer, start: u32, end: u32) -> ResourceFact {
     ResourceFact::view_memory(MemoryRange::from_pointer_value(
         value,
-        MachineOperandView::Shared(&int32_literal(start)),
-        MachineOperandView::Shared(&int32_literal(end)),
+        &int32_literal(start),
+        &int32_literal(end),
         4,
     ))
 }
@@ -79,8 +79,8 @@ fn formation_requires_the_original_domain_and_includes_one_past() {
     let empty_coverage = p
         .opaque_coverage_fact(&MemoryRange::from_pointer_value(
             &p,
-            MachineOperandView::Shared(&int32_literal(1u32)),
-            MachineOperandView::Shared(&int32_literal(1u32)),
+            &int32_literal(1u32),
+            &int32_literal(1u32),
             4,
         ))
         .unwrap();
@@ -100,8 +100,8 @@ fn member_coverage_does_not_follow_numeric_aliases() {
     let coverage = q
         .opaque_coverage_fact(&MemoryRange::from_pointer_value(
             &q,
-            MachineOperandView::Shared(&int32_literal(0u32)),
-            MachineOperandView::Shared(&int32_literal(3u32)),
+            &int32_literal(0u32),
+            &int32_literal(3u32),
             4,
         ))
         .unwrap();
@@ -268,12 +268,7 @@ fn fixed_array_reference_bounds_allow_formation_without_read_authority() {
 fn well_formed_range_terms_do_not_establish_an_opaque_domain() {
     let _session = crate::kernel::VerificationSession::enter();
     let p = pointer(930_500);
-    let range = MemoryRange::from_pointer_value(
-        &p,
-        MachineOperandView::Shared(&int32_literal(0u32)),
-        MachineOperandView::Shared(&int32_literal(3u32)),
-        4,
-    );
+    let range = MemoryRange::from_pointer_value(&p, &int32_literal(0u32), &int32_literal(3u32), 4);
     let state = |facts: Vec<Proposition>| {
         facts
             .into_iter()
@@ -295,8 +290,8 @@ fn native_coverage_keeps_high_bits_and_interior_bytes() {
     let start = 1u64 << 32;
     let range = MemoryRange::from_pointer_value_wide(
         &p,
-        MachineOperandView::Shared(&uint64_literal(start)),
-        MachineOperandView::Shared(&uint64_literal(start + 2)),
+        &uint64_literal(start),
+        &uint64_literal(start + 2),
         4,
     );
     let coverage = p.opaque_coverage_fact(&range).unwrap();
@@ -318,12 +313,8 @@ fn native_coverage_keeps_high_bits_and_interior_bytes() {
     });
     assert!(allowed && used.contains(&coverage));
     assert!(!PureFactContext::new().opaque_pointer_covers(&p, &position(start + 1), 0));
-    let record = MemoryRange::from_pointer_value_wide(
-        &p,
-        MachineOperandView::Shared(&uint64_literal(0)),
-        MachineOperandView::Shared(&uint64_literal(2)),
-        16,
-    );
+    let record =
+        MemoryRange::from_pointer_value_wide(&p, &uint64_literal(0), &uint64_literal(2), 16);
     let context =
         PureFactContext::new().assume_proposition(p.opaque_coverage_fact(&record).unwrap());
     assert!(context.opaque_pointer_covers(&p, &p.address().offset_by_bytes(4), 4));
@@ -394,24 +385,19 @@ fn split_formation_fixture() -> (
     let position = p
         .address()
         .offset_by_elements(MachineOperandView::Shared(&i), 4);
-    let owner = ResourceFact::own_memory(MemoryRange::from_pointer_value(
-        &p,
-        MachineOperandView::Shared(&from),
-        MachineOperandView::Shared(&to),
-        4,
-    ));
+    let owner = ResourceFact::own_memory(MemoryRange::from_pointer_value(&p, &from, &to, 4));
     let resources = ResourceContext::new_with_equalities(&facts)
         .unchecked_with_fact(ResourceFact::view_memory(MemoryRange::from_pointer_value(
             &p,
-            MachineOperandView::Shared(&int32_literal(0u32)),
-            MachineOperandView::Shared(&from),
+            &int32_literal(0u32),
+            &from,
             4,
         )))
         .unchecked_with_fact(owner.clone())
         .unchecked_with_fact(ResourceFact::view_memory(MemoryRange::from_pointer_value(
             &p,
-            MachineOperandView::Shared(&to),
-            MachineOperandView::Shared(&int32_literal(8u32)),
+            &to,
+            &int32_literal(8u32),
             4,
         )));
     resources.synchronize_memory_equalities(&facts);

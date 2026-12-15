@@ -851,12 +851,8 @@ fn write_program_lvalue_paths_for_initialization(
                     // Name the declared slot with the same carrier as `&name`.
                     let range = MemoryRange::from_pointer_value(
                         &Pointer::new(pointer.clone(), ProgramType::VoidPointer),
-                        crate::kernel::MachineOperandView::Shared(
-                            &crate::kernel::KernelTerm::int32_literal(0),
-                        ),
-                        crate::kernel::MachineOperandView::Shared(
-                            &crate::kernel::KernelTerm::int32_literal(1),
-                        ),
+                        &crate::kernel::KernelTerm::int32_literal(0),
+                        &crate::kernel::KernelTerm::int32_literal(1),
                         bytes,
                     );
                     memory_write_obligation_outcome(

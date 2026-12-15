@@ -314,12 +314,7 @@ struct MutexStorageIndex {
 }
 
 fn storage_range(mutex: &Address, bytes: u32) -> super::MemoryRange {
-    super::MemoryRange::new_with_element_width(
-        mutex.clone(),
-        crate::kernel::MachineOperandView::Old(&0u32.into()),
-        crate::kernel::MachineOperandView::Old(&bytes.into()),
-        1,
-    )
+    super::MemoryRange::object(mutex.clone(), crate::kernel::LayoutSize::Bytes(bytes))
 }
 
 impl MutexStorageIndex {
@@ -869,8 +864,8 @@ pub(super) fn acquisition_availability_refusal(
 pub(super) fn storage_write_range(pointer: &super::Pointer, bytes: u32) -> super::MemoryRange {
     super::MemoryRange::from_pointer_value(
         &pointer.clone().with_root_bounds(),
-        crate::kernel::MachineOperandView::Old(&0u32.into()),
-        crate::kernel::MachineOperandView::Old(&bytes.into()),
+        &crate::kernel::KernelTerm::int32_literal(0),
+        &crate::kernel::KernelTerm::int32_literal(bytes),
         1,
     )
 }
@@ -887,12 +882,7 @@ pub(super) fn initialization_storage_refusal(
     assumptions: &PureFactContext,
 ) -> Option<super::RuntimeError> {
     let resolved = assumptions.equality_graph.storage_address(mutex);
-    let range = super::MemoryRange::new_with_element_width(
-        mutex.clone(),
-        crate::kernel::MachineOperandView::Old(&0u32.into()),
-        crate::kernel::MachineOperandView::Old(&bytes.into()),
-        1,
-    );
+    let range = storage_range(mutex, bytes);
     let automatic = storage_is_automatic(state, mutex, bytes, assumptions);
     if bytes == 0
         || state.memory().is_read_only_block(&resolved.base)
@@ -2131,12 +2121,7 @@ impl MutexLedger {
         let allocation_resource = Resource::Memory(allocation.clone());
         for (mutex, bytes) in direct.chain(possible_aliases) {
             crate::instrumentation::record_deterministic_work(1);
-            let storage = Resource::Memory(super::MemoryRange::new_with_element_width(
-                mutex.clone(),
-                crate::kernel::MachineOperandView::Old(&0u32.into()),
-                crate::kernel::MachineOperandView::Old(&(*bytes).into()),
-                1,
-            ));
+            let storage = Resource::Memory(storage_range(mutex, *bytes));
             // Heap byte lengths are unsigned. Do not compare them using
             // signed 32-bit element arithmetic: a large allocation or a
             // footprint crossing INT32_MAX could otherwise appear disjoint.
@@ -2175,12 +2160,7 @@ impl MutexLedger {
                 } else {
                     super::RuntimeError::MutexStorageSeparationRequired {
                         allocation: Box::new(allocation.clone()),
-                        storage: Box::new(super::MemoryRange::new_with_element_width(
-                            mutex.clone(),
-                            crate::kernel::MachineOperandView::Old(&0u32.into()),
-                            crate::kernel::MachineOperandView::Old(&(*bytes).into()),
-                            1,
-                        )),
+                        storage: Box::new(storage_range(mutex, *bytes)),
                     }
                 });
             }
@@ -4082,12 +4062,7 @@ mod tests {
     }
 
     fn allocation_range(base: Address, bytes: u32) -> super::super::MemoryRange {
-        super::super::MemoryRange::new_with_element_width(
-            base,
-            crate::kernel::MachineOperandView::Old(&0u32.into()),
-            crate::kernel::MachineOperandView::Old(&bytes.into()),
-            1,
-        )
+        super::super::MemoryRange::object(base, crate::kernel::LayoutSize::Bytes(bytes))
     }
 
     #[test]
