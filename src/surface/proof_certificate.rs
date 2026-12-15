@@ -22,6 +22,9 @@ pub struct ProofCertificate {
     pub(super) pruned_execution_arm: bool,
     // Synthetic entry steps for replay when this arm is written under a proof `if`.
     checked_branch_entry_steps: Option<u8>,
+    // Presentation only. Outcome suffixes belong to the arm that left
+    // the join even when its sibling rejoins several enclosing splits.
+    pub(super) departures: Option<std::sync::Arc<Vec<usize>>>,
 }
 
 impl PartialEq for ProofCertificate {
@@ -247,6 +250,7 @@ impl ProofCertificate {
         Ok(Self {
             pruned_execution_arm: false,
             checked_branch_entry_steps: None,
+            departures: None,
             steps: std::sync::Arc::new(
                 tactics
                     .iter()
@@ -262,6 +266,7 @@ impl ProofCertificate {
             steps: std::sync::Arc::new(Vec::new()),
             pruned_execution_arm: true,
             checked_branch_entry_steps: None,
+            departures: None,
         }
     }
 
@@ -312,6 +317,7 @@ impl ProofCertificate {
         let certificate = Self {
             pruned_execution_arm: false,
             checked_branch_entry_steps: None,
+            departures: None,
             steps: std::sync::Arc::new(steps),
         };
         if certificate.contains_arithmetic_using() {
@@ -345,6 +351,7 @@ impl ProofCertificate {
         Self {
             pruned_execution_arm: false,
             checked_branch_entry_steps: None,
+            departures: None,
             steps: std::sync::Arc::new(steps),
         }
     }
@@ -465,13 +472,6 @@ impl ProofCertificate {
     pub(super) fn contains_arithmetic_using(&self) -> bool {
         self.steps.iter().any(proof_step_contains_arithmetic_using)
     }
-
-    /// Steps already admitted one at a time by the checks [`Self::from_steps`]
-    /// applies to the whole list ([`validate_certificate_step`] and
-    /// [`proof_step_contains_arithmetic_using`]).
-    pub(crate) fn from_admitted_steps(steps: Vec<ProofStep>) -> Self {
-        Self::from_validated_steps(steps)
-    }
 }
 
 /// Whether this step, or any step nested in it, is a source-only
@@ -577,6 +577,7 @@ impl ProofCertificate {
         Self {
             pruned_execution_arm: false,
             checked_branch_entry_steps: None,
+            departures: None,
             steps: std::sync::Arc::new(
                 tactics
                     .iter()

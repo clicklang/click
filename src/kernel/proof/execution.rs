@@ -6052,24 +6052,22 @@ pub(crate) struct ExceptionalContinuation {
     pub(crate) handler_first_index: usize,
 }
 
-/// A returned path of a summarized loop, already checked while the loop's
-/// continuing successor keeps advancing.
-///
-/// The trace forks from the open trace at the loop statement and completes
-/// with the loop rule's `Return` theorem; it is appended to the completed
-/// trace set only at the function boundary. The outcome and facts are the
-/// candidate the surface publishes for it there, and `pure_facts` is the
-/// proof's fact base on that path: the facts available at the loop plus the
-/// returned path's own, so nothing established after the loop on the
-/// continuing path is cited on it.
+/// Identify the owner of a completed path independently of the live
+/// frontier. The identity is used for routing only. Every path retains
+/// the checked trace, candidate and facts available at its own exit.
+#[derive(Clone, Copy)]
+pub(crate) enum ExitOwner {
+    Loop {
+        loop_index: Option<usize>,
+        return_index: usize,
+    },
+    Arm(usize),
+}
+
 #[derive(Clone)]
-pub(crate) struct PendingLoopReturnPath {
-    /// Position among the return outcomes exported by this loop rule.
-    pub(crate) return_index: usize,
+pub(crate) struct PendingReturnPath {
+    pub(crate) owner: ExitOwner,
     trace: ExecutionEvidence,
-    /// The source loop whose rule returned this path, for the point its
-    /// premises are read at.
-    pub(crate) loop_index: Option<usize>,
     pub(crate) outcome: FunctionOutcome,
     pub(crate) publication: CompletedExecutionFacts,
     pub(crate) obligations: Vec<crate::kernel::ProofObligation>,
@@ -6134,8 +6132,8 @@ pub(crate) struct ExecutionProofCore {
     /// frontier operations still own exactly one active trace and never
     /// mutate a terminal sibling. Once appended, `pending_loop_return_start`
     /// says where they begin among this execution's paths.
-    pending_loop_returns: PersistentSequence<PendingLoopReturnPath>,
-    completed_pending_loop_returns: Option<Arc<Vec<PendingLoopReturnPath>>>,
+    pending_loop_returns: PersistentSequence<PendingReturnPath>,
+    completed_pending_loop_returns: Option<Arc<Vec<PendingReturnPath>>>,
     pending_loop_return_start: Option<usize>,
     /// Stable-view call evidence retained along the focused execution path.
     /// This is kept beside the checked event trace so loop planning can pass
@@ -8301,10 +8299,12 @@ impl ExecutionProofCore {
             let event = self.checked_call_events.new_event(view);
             trace.push(CheckedExecutionEvent::Call(event));
         }
-        self.pending_loop_returns.push(PendingLoopReturnPath {
-            return_index,
+        self.pending_loop_returns.push(PendingReturnPath {
+            owner: ExitOwner::Loop {
+                loop_index,
+                return_index,
+            },
             trace,
-            loop_index,
             outcome,
             publication: CompletedExecutionFacts::from_facts(completed_execution_facts),
             obligations: completed_obligations,
@@ -8326,27 +8326,46 @@ impl ExecutionProofCore {
         loop_index: usize,
         return_index: usize,
     ) -> Result<(), EvidenceRefusal> {
+        self.retain_completed_path(
+            guard,
+            finished,
+            path_index,
+            pure_facts,
+            ExitOwner::Loop {
+                loop_index: Some(loop_index),
+                return_index,
+            },
+        )
+    }
+
+    /// A returned sibling is already checked through its exit. Keep that
+    /// candidate separate from the frontier which continues past the join.
+    pub(crate) fn retain_completed_path(
+        &mut self,
+        guard: &Self,
+        finished: &Self,
+        path_index: usize,
+        pure_facts: PureFactStore,
+        owner: ExitOwner,
+    ) -> Result<(), EvidenceRefusal> {
         let trace = finished
             .execution_evidence
             .get(path_index)
-            .ok_or_else(|| EvidenceRefusal::from("finishing loop guard lost its checked trace"))?;
+            .ok_or_else(|| EvidenceRefusal::from("finishing arm lost its checked trace"))?;
         if guard.execution_evidence.len() != 1
             || !finished.evidence_completed
             || trace.suffix_since(&guard.execution_evidence[0]).is_none()
         {
-            return Err("finishing loop guard does not descend from its checked exit".into());
+            return Err("finishing arm does not descend from its checked exit".into());
         }
         let candidate = finished
             .frontier
             .execution()
             .and_then(|outcomes| outcomes.candidate_at(path_index))
-            .ok_or_else(|| {
-                EvidenceRefusal::from("finishing loop guard lost its checked outcome")
-            })?;
-        self.pending_loop_returns.push(PendingLoopReturnPath {
-            return_index,
+            .ok_or_else(|| EvidenceRefusal::from("finishing arm lost its checked outcome"))?;
+        self.pending_loop_returns.push(PendingReturnPath {
+            owner,
             trace: trace.clone(),
-            loop_index: Some(loop_index),
             outcome: candidate.outcome().clone(),
             publication: CompletedExecutionFacts::Retained(candidate.clone()),
             obligations: candidate.obligations().to_vec(),
@@ -8363,26 +8382,23 @@ impl ExecutionProofCore {
 
     /// A live join receives only the terminal exits introduced in this arm.
     /// Each retains its original trace and fact store.
-    pub(crate) fn pending_loop_paths_since(
-        &self,
-        parent: &Self,
-    ) -> Option<Vec<PendingLoopReturnPath>> {
+    pub(crate) fn pending_loop_paths_since(&self, parent: &Self) -> Option<Vec<PendingReturnPath>> {
         self.pending_loop_returns
             .suffix_since(&parent.pending_loop_returns)
     }
 
-    pub(crate) fn append_checked_pending_loop_path(&mut self, path: PendingLoopReturnPath) {
+    pub(crate) fn append_checked_pending_loop_path(&mut self, path: PendingReturnPath) {
         self.pending_loop_returns.push(path);
     }
 
     /// Already checked returns retained while the continuing path advances.
-    pub(crate) fn pending_loop_returns(&self) -> impl Iterator<Item = &PendingLoopReturnPath> {
+    pub(crate) fn pending_loop_returns(&self) -> impl Iterator<Item = &PendingReturnPath> {
         self.pending_loop_returns.iter()
     }
 
     /// Appends each retained returned path once, after the live successor
     /// completes, in the same order as its checked trace.
-    pub(crate) fn complete_pending_loop_returns(&mut self) -> Vec<PendingLoopReturnPath> {
+    pub(crate) fn complete_pending_loop_returns(&mut self) -> Vec<PendingReturnPath> {
         if self.pending_loop_returns.is_empty() || self.completed_pending_loop_returns.is_some() {
             return Vec::new();
         }
@@ -8409,19 +8425,36 @@ impl ExecutionProofCore {
             .map(|path| &path.pure_facts)
     }
 
-    /// The source loop and rule-return ordinal of a completed pending path.
-    pub(crate) fn pending_loop_return_origin(&self, path_index: usize) -> Option<(usize, usize)> {
+    fn exit_owner(&self, path_index: usize) -> Option<ExitOwner> {
         let index = path_index.checked_sub(self.pending_loop_return_start?)?;
-        let path = self.completed_pending_loop_returns.as_ref()?.get(index)?;
-        Some((path.loop_index?, path.return_index))
+        Some(
+            self.completed_pending_loop_returns
+                .as_ref()?
+                .get(index)?
+                .owner,
+        )
+    }
+
+    pub(crate) fn departure_at(&self, path_index: usize) -> Option<usize> {
+        match self.exit_owner(path_index)? {
+            ExitOwner::Arm(id) => Some(id),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn pending_loop_return_origin(&self, path_index: usize) -> Option<(usize, usize)> {
+        match self.exit_owner(path_index)? {
+            ExitOwner::Loop {
+                loop_index: Some(index),
+                return_index,
+            } => Some((index, return_index)),
+            _ => None,
+        }
     }
 
     pub(crate) fn pending_loop_return_loop_index(&self, path_index: usize) -> Option<usize> {
-        let start = self.pending_loop_return_start?;
-        path_index
-            .checked_sub(start)
-            .and_then(|index| self.completed_pending_loop_returns.as_ref()?.get(index))
-            .and_then(|path| path.loop_index)
+        self.pending_loop_return_origin(path_index)
+            .map(|(index, _)| index)
     }
 
     /// Forgets retained returned paths: a join that rebuilt this core's paths

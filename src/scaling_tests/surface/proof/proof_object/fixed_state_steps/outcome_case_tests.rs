@@ -41,6 +41,7 @@ fn nested_case_partition_reuses_decisions_without_relowering_or_forking() {
             });
         }
         let outcome_evidence = OutcomeEvidence {
+            departure_tactics: None,
             terminal_statement_case: None,
             checked_leaf_facts: None,
             loop_return: None,
@@ -157,6 +158,7 @@ fn flat_haves_before_a_case_use_linear_work_and_constant_traversal_stack() {
             })
             .collect::<Vec<_>>();
         let outcome_evidence = OutcomeEvidence {
+            departure_tactics: None,
             terminal_statement_case: None,
             checked_leaf_facts: None,
             loop_return: None,

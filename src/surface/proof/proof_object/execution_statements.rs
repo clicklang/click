@@ -2387,7 +2387,6 @@ impl<'a> Proof<'a> {
                     let mut owners = PersistentSequence::default();
                     owners.push((loop_index, source_index));
                     Arc::new(LoopReturnProof {
-                        call_exit: None,
                         source_occurrence: Some(source_index),
                         otherwise: Some(Arc::new(FinishingLoopOutcome {
                             evidence,
@@ -2397,7 +2396,7 @@ impl<'a> Proof<'a> {
                         })),
                         loop_index,
                         owners,
-                        case_path: Vec::new(),
+                        arm_route: Vec::new(),
                         tactics: finished_execution
                             .presentation
                             .post_execution_tactics

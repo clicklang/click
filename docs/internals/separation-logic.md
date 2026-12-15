@@ -317,6 +317,35 @@ the function's postconditions. A caught call outcome can rejoin a normal
 one when they reach the same continuation. An uncaught throw finishes at
 the function's exceptional exit.
 
+A single arm can contain a split where one path finishes and another
+continues. The parent receives at most one live state from that arm, plus
+the checked evidence for every path that left. Only the parent runs the
+shared continuation. For example, in a loop body that decrements a positive
+`n`, two paths can prove their own back edges inside the same outer arm.
+
+<!-- verified-example: mdtests/partial_join_double.md -->
+```click
+if flag == 0 {
+    if n == 1 { finish(); step(); } else {}
+    if n == 2 { finish(); step(); } else {}
+} else {
+}
+have flag == flag;
+step();
+```
+
+The final `step()` runs once for the paths that reach the outer join.
+Neither finished path gets that step. A later fact in the continuation
+cannot help either path establish its obligations.
+
+The maintenance driver records a certificate block for each arm at the
+split. A finished leaf reserves a slot for the proof of its obligations.
+A join resumes the parent block. Loop verification fills the slots once
+it knows the back-edge goals. A return keeps its route through the blocks
+so that contract closing can append evidence inside the right arm even
+when several splits test the same condition. The regression examples
+live in `mdtests/partial_join_*.md`.
+
 The checker should determine an arm's destination from checked execution
 and explicit proof control. The presence of tactics after an arm must not
 change where it goes. Join comparisons should use the arm fact deltas and

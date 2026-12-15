@@ -28,7 +28,13 @@ void test(int32 *p, int32 flag) {
 "#;
     let claim = crate::surface::claim_labels::claim(source, &sources, "loop {");
     let expanded = expand_c_claim_source_by_label(source, &sources, &claim).unwrap();
-    assert!(expanded.contains("if at("), "{expanded}");
+    // The true arm takes the first break. Only the false arm reaches
+    // the second break in the continuation. Keep the original C split.
+    let compact = expanded.split_whitespace().collect::<String>();
+    assert!(
+        compact.contains("maintainby{branch{true=>{step();}false=>{}}step();}"),
+        "{expanded}"
+    );
     verify_c_sources(&expanded, &sources)
         .unwrap_or_else(|error| panic!("{}\n{expanded}", error.report()));
 }
@@ -33336,4 +33342,36 @@ fn a_c_local_named_iterations_expands_as_program_iterations() {
         || verify_c_sources(&expanded, &sources).map_err(|error| error.report()),
     )
     .unwrap();
+}
+
+/// Closing tactics on a finished path stay in their source arm. In
+/// particular the shared suffix must never follow a private closer.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: expand and replay the partial join matrix"]
+fn partial_join_certificates_replay() {
+    for (fixture, function) in [
+        ("pre", "by_if"),
+        ("pre", "by_cases"),
+        ("post", "by_if"),
+        ("post", "by_cases"),
+        ("match_pre", "count_down"),
+        ("match_post", "count_down"),
+        ("branch", "pick"),
+        ("double", "count_down"),
+        ("mixedmatch", "count_down"),
+        ("resource", "count_down"),
+        ("secondafter", "count_down"),
+    ] {
+        let (source, files) = mdtest_sources(&format!("mdtests/partial_join_{fixture}.md"));
+        let sources = files
+            .iter()
+            .map(|(name, source)| (name.as_str(), source.as_str()))
+            .collect::<Vec<_>>();
+        let checked = verify_c_sources(&source, &sources).unwrap();
+        let expanded = expand_checked_grouped_claim(&source, &checked, function)
+            .unwrap_or_else(|error| panic!("{fixture} {function}: {}", error.message()));
+        verify_c_sources(&expanded, &sources)
+            .unwrap_or_else(|error| panic!("{fixture} {function}: {}", error.message()));
+    }
 }
