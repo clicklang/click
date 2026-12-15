@@ -12,10 +12,10 @@ fn rebased_wide_bounds_retain_cold_coordinate_dags() {
                 KernelTerm::machine_binary_shared(ty, MachineBinaryOp::Add, [root.clone(), root]);
         }
         let index = MachineOperandView::Shared(&root).retain(ty);
-        let range = MemoryRange::new_wide(
+        let range = crate::kernel::test_terms::wide_range(
             base.with_offset(AddressOffset::int64_scaled(index.clone(), 8, true)),
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(1)),
+            crate::kernel::test_terms::uint64_literal(0),
+            crate::kernel::test_terms::uint64_literal(1),
             8,
         );
         let facts = PureFactContext::new();
@@ -61,10 +61,10 @@ fn wide_normalization_candidates_keep_shared_endpoint_keys() {
             ),
         );
         let fact = |start, end| {
-            ResourceFact::own_memory(MemoryRange::new_wide(
+            ResourceFact::own_memory(crate::kernel::test_terms::wide_range(
                 base.clone(),
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(start)),
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(end)),
+                crate::kernel::test_terms::uint64_literal(start),
+                crate::kernel::test_terms::uint64_literal(end),
                 8,
             ))
         };

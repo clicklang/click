@@ -381,14 +381,14 @@ pub(crate) fn uint32_literal(bits: u32) -> KernelTerm {
 /// elements, the range `MemoryRange::new_with_element_width` builds.
 pub(crate) fn int32_width_range(
     base: Address,
-    start: KernelTerm,
-    end: KernelTerm,
+    start: impl Int32Operand,
+    end: impl Int32Operand,
     element_width: u32,
 ) -> MemoryRange {
     MemoryRange::from_bound_operands(
         base,
-        stored_at(MachineIntegerType::Int32, start),
-        stored_at(MachineIntegerType::Int32, end),
+        stored_at(MachineIntegerType::Int32, start.into_int32_root()),
+        stored_at(MachineIntegerType::Int32, end.into_int32_root()),
         element_width,
         RangeIndexKind::Int32,
     )

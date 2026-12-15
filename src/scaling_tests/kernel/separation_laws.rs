@@ -173,11 +173,10 @@ fn viewable_restrict_does_not_walk_compositions_or_enumerate_memory() {
             parent = Resource::star(parent, Resource::Parameter(Variable(i as u64)));
         }
         let memory = SymbolicMemory::new();
-        let range = Resource::Memory(MemoryRange::new_with_element_width(
+        let range = Resource::Memory(crate::kernel::test_terms::int32_literal_range(
             Address::symbolic(Variable(8_390_100)),
-            crate::kernel::MachineOperandView::Old(&0u32.into()),
-            crate::kernel::MachineOperandView::Old(&size.into()),
-            4,
+            0,
+            size,
         ));
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             prove_viewable_restrict(

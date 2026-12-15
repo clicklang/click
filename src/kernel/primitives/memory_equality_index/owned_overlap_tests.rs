@@ -10,11 +10,8 @@ fn at(id: u64) -> Address {
     Address::symbolic(Variable(8_750_000 + id))
 }
 fn owner(base: Address, start: u32, end: u32) -> ResourceFact {
-    ResourceFact::own_memory(MemoryRange::new_with_element_width(
-        base,
-        crate::kernel::MachineOperandView::Old(&start.into()),
-        crate::kernel::MachineOperandView::Old(&end.into()),
-        1,
+    ResourceFact::own_memory(crate::kernel::test_terms::int32_width_range(
+        base, start, end, 1,
     ))
 }
 

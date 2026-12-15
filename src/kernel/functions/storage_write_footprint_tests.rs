@@ -3,12 +3,7 @@ use super::*;
 #[test]
 fn write_span_must_fit_inside_owned_byte_footprint() {
     let base = Address::new("global:owned".into(), AddressOffset::constant(0));
-    let owned = MemoryRange::new_with_element_width(
-        base.clone(),
-        crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
-        crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(4)),
-        1,
-    );
+    let owned = crate::kernel::test_terms::int32_width_range(base.clone(), 0, 4, 1);
     let assumptions = PureFactContext::new();
 
     assert!(storage_write_within_owned_footprint(
@@ -39,7 +34,7 @@ fn a_symbolic_index_write_is_placed_by_its_element_bounds() {
     let owned = |end: OldMachineTerm| {
         vec![MemoryRange::new_with_element_width(
             base.clone(),
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+            crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(0)),
             crate::kernel::MachineOperandView::Old(&end),
             4,
         )]

@@ -117,7 +117,7 @@ impl Renderer<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kernel::{AlgebraicType, LoadKind, MemoryRange, ProgramValue, ResourceContext};
+    use crate::kernel::{AlgebraicType, LoadKind, ProgramValue, ResourceContext};
 
     fn render(fact: &Proposition) -> String {
         render_trace_fact_labeled(fact, &mut MemoryStateLabels::default())
@@ -132,10 +132,10 @@ mod tests {
             Box::new(p.clone()),
             LoadKind::Bits64,
         );
-        let field = Resource::Memory(MemoryRange::new_with_element_width(
+        let field = Resource::Memory(crate::kernel::test_terms::int32_width_range(
             p.clone(),
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(1)),
+            0,
+            1,
             8,
         ));
         let composite = Resource::Composite {

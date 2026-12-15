@@ -944,12 +944,10 @@ mod tests {
         let ranges =
             crate::kernel::ResourceContext::new().unchecked_with_facts((0..12).map(|index| {
                 ResourceFact::own(Resource::Memory(
-                    crate::kernel::MemoryRange::new_with_element_width(
+                    crate::kernel::test_terms::int32_width_range(
                         pointer.clone(),
-                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(index)),
-                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(
-                            index + 1,
-                        )),
+                        index,
+                        index + 1,
                         8,
                     ),
                 ))

@@ -3577,12 +3577,7 @@ mod tests {
             }
             // Element indices are not byte offsets: this eight-byte write
             // covers byte 47 even though its index is outside 0..40.
-            let mixed = MemoryRange::new_with_element_width(
-                base.clone(),
-                crate::kernel::MachineOperandView::Old(&5u32.into()),
-                crate::kernel::MachineOperandView::Old(&6u32.into()),
-                8,
-            );
+            let mixed = crate::kernel::test_terms::int32_width_range(base.clone(), 5, 6, 8);
             assert!(storage_write_refusal(state, &mixed, &assumptions).is_some());
         }
         let destroyed = unlocked.destroy(&address, &assumptions).unwrap();
@@ -5490,10 +5485,10 @@ mod wide_range_reader_tests {
                 interface: None,
             },
         );
-        let wide = MemoryRange::new_wide(
+        let wide = crate::kernel::test_terms::wide_range(
             base,
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(1 << 33)),
+            crate::kernel::test_terms::uint64_literal(0),
+            crate::kernel::test_terms::uint64_literal(1 << 33),
             1,
         );
         assert!(

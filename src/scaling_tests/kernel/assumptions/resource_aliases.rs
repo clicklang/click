@@ -51,20 +51,15 @@ fn kept_frame_misses_do_not_walk_aliases_or_unrelated_ranges() {
                         true,
                     );
                 } else {
-                    ranges =
-                        ranges.unchecked_with_fact(ResourceFact::own_memory(MemoryRange::new(
-                            pointer(index),
-                            crate::kernel::MachineOperandView::Old(&0u32.into()),
-                            crate::kernel::MachineOperandView::Old(&4u32.into()),
-                        )));
+                    ranges = ranges.unchecked_with_fact(ResourceFact::own_memory(
+                        crate::kernel::test_terms::int32_literal_range(pointer(index), 0, 4),
+                    ));
                 }
             }
             if aliases {
-                ranges = ranges.unchecked_with_fact(ResourceFact::own_memory(MemoryRange::new(
-                    pointer(1000),
-                    crate::kernel::MachineOperandView::Old(&0u32.into()),
-                    crate::kernel::MachineOperandView::Old(&4u32.into()),
-                )));
+                ranges = ranges.unchecked_with_fact(ResourceFact::own_memory(
+                    crate::kernel::test_terms::int32_literal_range(pointer(1000), 0, 4),
+                ));
             }
             let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
                 for _ in 0..4 {
@@ -119,11 +114,7 @@ fn selected_read_validity_and_kept_frames_ignore_large_alias_classes() {
             });
         }
         let ranges = ResourceContext::new_with_equalities(&context).unchecked_with_fact(
-            ResourceFact::own_memory(MemoryRange::new(
-                source,
-                crate::kernel::MachineOperandView::Old(&0u32.into()),
-                crate::kernel::MachineOperandView::Old(&4u32.into()),
-            )),
+            ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(source, 0, 4)),
         );
         let query = query.offset_by_bytes(4);
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {

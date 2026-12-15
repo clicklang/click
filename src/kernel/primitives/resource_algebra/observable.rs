@@ -311,10 +311,10 @@ mod tests {
     use super::*;
 
     fn owner(name: &str) -> ResourceFact {
-        ResourceFact::own_memory(MemoryRange::new(
+        ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
             SymbolicMemory::local_pointer(name),
-            crate::kernel::MachineOperandView::Old(&0u32.into()),
-            crate::kernel::MachineOperandView::Old(&1u32.into()),
+            0,
+            1,
         ))
     }
 

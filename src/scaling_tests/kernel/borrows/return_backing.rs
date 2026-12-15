@@ -3,10 +3,10 @@ use super::*;
 fn selected_permissions_ignore_related_projection_history() {
     let p = Address::symbolic(Variable(8_911_000));
     let view = |start: u32| {
-        ResourceFact::view_memory(MemoryRange::new(
+        ResourceFact::view_memory(crate::kernel::test_terms::int32_literal_range(
             p.clone(),
-            crate::kernel::MachineOperandView::Old(&start.into()),
-            crate::kernel::MachineOperandView::Old(&(start + 1).into()),
+            start,
+            start + 1,
         ))
     };
     let mut samples = Vec::new();

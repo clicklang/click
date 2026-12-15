@@ -12170,12 +12170,7 @@ fn owned_cell_access_uses_transitive_graph_address_equality() {
         pointer(91_103),
     );
     let owner = ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(
-        MemoryRange::new_with_element_width(
-            a.clone(),
-            crate::kernel::MachineOperandView::Old(&0u32.into()),
-            crate::kernel::MachineOperandView::Old(&1u32.into()),
-            4,
-        ),
+        crate::kernel::test_terms::int32_literal_range(a.clone(), 0, 1),
     ));
     let facts = PureFactContext::new()
         .assume_condition_field(
@@ -15049,10 +15044,10 @@ mod support_removal_tests {
         let _session = crate::kernel::VerificationSession::enter();
         let facts = PureFactContext::new();
         let range = |id| {
-            ResourceFact::own_memory(MemoryRange::new(
+            ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
                 Address::symbolic(Variable(id)),
-                crate::kernel::MachineOperandView::Old(&0u32.into()),
-                crate::kernel::MachineOperandView::Old(&4u32.into()),
+                0,
+                4,
             ))
         };
         let instance = ResourceInstance::new(
@@ -15420,20 +15415,18 @@ fn exact_principal_input_view_ignores_covering_views() {
     let _session = crate::kernel::VerificationSession::enter();
     let assumptions = PureFactContext::new();
     let pointer = Address::new("local:input-view".into(), AddressOffset::constant(0));
-    let required = ResourceFact::view_memory(MemoryRange::new(
+    let required = ResourceFact::view_memory(crate::kernel::test_terms::int32_literal_range(
         pointer.clone(),
-        crate::kernel::MachineOperandView::Old(&0u32.into()),
-        crate::kernel::MachineOperandView::Old(&1u32.into()),
+        0,
+        1,
     ));
     for count in [0u32, 16, 64, 256] {
         let mut facts = ResourceContext::new().unchecked_with_fact(required.clone());
         let exact = facts.indexed_view_witness(&required, &assumptions).unwrap();
         for end in 2..count + 2 {
-            facts = facts.unchecked_with_fact(ResourceFact::view_memory(MemoryRange::new(
-                pointer.clone(),
-                crate::kernel::MachineOperandView::Old(&0u32.into()),
-                crate::kernel::MachineOperandView::Old(&end.into()),
-            )));
+            facts = facts.unchecked_with_fact(ResourceFact::view_memory(
+                crate::kernel::test_terms::int32_literal_range(pointer.clone(), 0, end),
+            ));
         }
         let (selected, work) = crate::instrumentation::measure_deterministic_work(|| {
             facts.principal_input_view_occurrence(&required, &assumptions)
@@ -15449,22 +15442,22 @@ fn absent_view_queries_ignore_owned_frames_and_track_view_lifecycle() {
     let _session = crate::kernel::VerificationSession::enter();
     let assumptions = PureFactContext::new();
     let pointer = Address::new("local:selected-view".into(), AddressOffset::constant(0));
-    let required = ResourceFact::view_memory(MemoryRange::new(
-        pointer,
-        crate::kernel::MachineOperandView::Old(&0u32.into()),
-        crate::kernel::MachineOperandView::Old(&1u32.into()),
+    let required = ResourceFact::view_memory(crate::kernel::test_terms::int32_literal_range(
+        pointer, 0, 1,
     ));
     for size in [0, 16, 64, 256] {
         let mut owned = ResourceContext::new();
         for index in 0..size {
-            owned = owned.unchecked_with_fact(ResourceFact::own_memory(MemoryRange::new(
-                Address::new(
-                    format!("local:unrelated-view-owner-{index}").into(),
-                    AddressOffset::constant(0),
+            owned = owned.unchecked_with_fact(ResourceFact::own_memory(
+                crate::kernel::test_terms::int32_literal_range(
+                    Address::new(
+                        format!("local:unrelated-view-owner-{index}").into(),
+                        AddressOffset::constant(0),
+                    ),
+                    0,
+                    1,
                 ),
-                crate::kernel::MachineOperandView::Old(&0u32.into()),
-                crate::kernel::MachineOperandView::Old(&1u32.into()),
-            )));
+            ));
         }
         let (found, work) = crate::instrumentation::measure_deterministic_work(|| {
             owned.view_occurrences_for_fact(&required, &assumptions)
@@ -15815,16 +15808,12 @@ mod constructed_normalization_tests {
             true,
         );
         let pieces = [
-            ResourceFact::View(Resource::Memory(MemoryRange::new(
-                pointer,
-                crate::kernel::MachineOperandView::Old(&0u32.into()),
-                crate::kernel::MachineOperandView::Old(&1u32.into()),
-            ))),
-            ResourceFact::View(Resource::Memory(MemoryRange::new(
-                alias,
-                crate::kernel::MachineOperandView::Old(&1u32.into()),
-                crate::kernel::MachineOperandView::Old(&2u32.into()),
-            ))),
+            ResourceFact::View(Resource::Memory(
+                crate::kernel::test_terms::int32_literal_range(pointer, 0, 1),
+            )),
+            ResourceFact::View(Resource::Memory(
+                crate::kernel::test_terms::int32_literal_range(alias, 1, 2),
+            )),
         ];
         let normalized = ResourceContext::new_with_equalities(&facts)
             .unchecked_with_facts(pieces.clone())

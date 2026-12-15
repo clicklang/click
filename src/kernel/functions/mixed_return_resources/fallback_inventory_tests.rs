@@ -87,10 +87,10 @@ fn fallback_inventory_constant_return_partition_is_already_search_free() {
     for (start, end) in [(0u32, 4u32), (4, 8)] {
         outputs = outputs
             .admit(
-                ResourceFact::own_memory(MemoryRange::new_with_element_width(
+                ResourceFact::own_memory(crate::kernel::test_terms::int32_width_range(
                     p.clone(),
-                    crate::kernel::MachineOperandView::Old(&start.into()),
-                    crate::kernel::MachineOperandView::Old(&end.into()),
+                    start,
+                    end,
                     1,
                 )),
                 ReturnOwnershipOrigin::Description,

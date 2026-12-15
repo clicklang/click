@@ -4,11 +4,8 @@ fn at(id: u64) -> Address {
     Address::symbolic(Variable(8_770_000 + id))
 }
 fn owner(base: Address, start: u32, end: u32) -> ResourceFact {
-    ResourceFact::own_memory(MemoryRange::new_with_element_width(
-        base,
-        crate::kernel::MachineOperandView::Old(&start.into()),
-        crate::kernel::MachineOperandView::Old(&end.into()),
-        1,
+    ResourceFact::own_memory(crate::kernel::test_terms::int32_width_range(
+        base, start, end, 1,
     ))
 }
 fn guard() -> ResourceFact {
@@ -203,12 +200,7 @@ fn certified_symbolic_quantities_use_empty_frame_and_block_boundaries() {
         true,
     );
     let output = ResourceFact::Own(
-        Resource::Memory(MemoryRange::new_with_element_width(
-            at(0),
-            crate::kernel::MachineOperandView::Old(&0u32.into()),
-            crate::kernel::MachineOperandView::Old(&4u32.into()),
-            1,
-        )),
+        Resource::Memory(crate::kernel::test_terms::int32_width_range(at(0), 0, 4, 1)),
         Box::new(crate::kernel::StoredMachineTerm::from_written_word(
             crate::kernel::MachineIntegerType::Int32,
             quantity,
@@ -436,10 +428,10 @@ fn legacy_composition_checks_only_new_ownership_and_keeps_untouched_occurrences(
     // Raw descriptions still need the relationship to this exact frame.
     assert!(matches!(
         frame.clone().try_compose_with_fact(
-            ResourceFact::own_memory(MemoryRange::new_with_element_width(
+            ResourceFact::own_memory(crate::kernel::test_terms::int32_width_range(
                 at(0),
-                crate::kernel::MachineOperandView::Old(&1u32.into()),
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(8_770_999))),
+                1,
+                crate::kernel::test_terms::int32_var(Variable(8_770_999)),
                 1
             )),
             &facts

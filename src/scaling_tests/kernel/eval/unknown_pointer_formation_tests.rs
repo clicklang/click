@@ -17,8 +17,8 @@ fn split_formation_selects_the_owned_piece_beside_unrelated_owners() {
             resources = resources.unchecked_with_fact(ResourceFact::own_memory(
                 MemoryRange::from_pointer_value(
                     &other,
-                    crate::kernel::MachineOperandView::Old(&0u32.into()),
-                    crate::kernel::MachineOperandView::Old(&3u32.into()),
+                    crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(0)),
+                    crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(3)),
                     4,
                 ),
             ));
@@ -51,8 +51,12 @@ fn pointer_formation_uses_selected_bounds_beside_unrelated_ranges_and_facts() {
                 other
                     .opaque_coverage_fact(&MemoryRange::from_pointer_value(
                         &other,
-                        crate::kernel::MachineOperandView::Old(&0u32.into()),
-                        crate::kernel::MachineOperandView::Old(&3u32.into()),
+                        crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(
+                            0,
+                        )),
+                        crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(
+                            3,
+                        )),
                         4,
                     ))
                     .unwrap(),

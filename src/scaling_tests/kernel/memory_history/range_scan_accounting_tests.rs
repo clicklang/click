@@ -5,13 +5,13 @@ fn disjoint_write_range_visits_are_charged_even_for_distinct_blocks() {
     for size in [1usize, 8, 32, 64] {
         let ranges: Vec<_> = (0..size)
             .map(|index| {
-                MemoryRange::new_with_element_width(
+                crate::kernel::test_terms::int32_width_range(
                     Address::new(
                         format!("local:write-{index}").into(),
                         AddressOffset::constant(0),
                     ),
-                    crate::kernel::MachineOperandView::Old(&0u32.into()),
-                    crate::kernel::MachineOperandView::Old(&4u32.into()),
+                    0,
+                    4,
                     1,
                 )
             })
@@ -37,12 +37,7 @@ fn disjoint_write_range_visits_are_charged_even_for_distinct_blocks() {
         });
         assert_eq!(one_query, size);
     }
-    let overlapping = MemoryRange::new_with_element_width(
-        pointer.clone(),
-        crate::kernel::MachineOperandView::Old(&0u32.into()),
-        crate::kernel::MachineOperandView::Old(&4u32.into()),
-        1,
-    );
+    let overlapping = crate::kernel::test_terms::int32_width_range(pointer.clone(), 0, 4, 1);
     let refusal_work = |size| {
         let _session = crate::kernel::VerificationSession::enter();
         crate::instrumentation::measure_deterministic_work(|| {

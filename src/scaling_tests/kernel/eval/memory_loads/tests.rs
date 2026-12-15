@@ -546,14 +546,10 @@ fn logical_scalar_read_meets_model_cell_through_later_external_alias() {
     let value = ProgramValue::uint64_literal(17);
     let memory = SymbolicMemory::new().materialize_named_cell(field.clone(), value.clone());
     let empty = PureFactContext::new();
-    let resources = ResourceContext::new_with_equalities(&empty).unchecked_with_fact(
-        ResourceFact::own_memory(MemoryRange::new_with_element_width(
-            field.clone(),
-            crate::kernel::MachineOperandView::Old(&0u32.into()),
-            crate::kernel::MachineOperandView::Old(&1u32.into()),
-            8,
-        )),
-    );
+    let resources =
+        ResourceContext::new_with_equalities(&empty).unchecked_with_fact(ResourceFact::own_memory(
+            crate::kernel::test_terms::int32_width_range(field.clone(), 0, 1, 8),
+        ));
     let before = empty
         .assume_proposition(Proposition::ResourceComposition(resources))
         .assume_proposition(
@@ -1403,10 +1399,10 @@ fn opaque_word_call_frame(size: u32) -> (SymbolicMemory, PureFactContext, Addres
     );
     let memory = SymbolicMemory::new().with_call_memory_havoc(
         Variable(989_702),
-        &[MemoryRange::new_with_element_width(
+        &[crate::kernel::test_terms::int32_width_range(
             input(989_701),
-            crate::kernel::MachineOperandView::Old(&0u32.into()),
-            crate::kernel::MachineOperandView::Old(&1u32.into()),
+            0,
+            1,
             8,
         )],
         &context,
@@ -1582,11 +1578,8 @@ fn typed_pointer_read_store_frames_use_the_selected_edge_and_owners() {
         let slot = Address::symbolic(Variable(981_100));
         let write = Address::symbolic(Variable(981_101));
         let own = |pointer| {
-            ResourceFact::own_memory(MemoryRange::new_with_element_width(
-                pointer,
-                crate::kernel::MachineOperandView::Old(&0u32.into()),
-                crate::kernel::MachineOperandView::Old(&1u32.into()),
-                8,
+            ResourceFact::own_memory(crate::kernel::test_terms::int32_width_range(
+                pointer, 0, 1, 8,
             ))
         };
         let mut resources = ResourceContext::new()

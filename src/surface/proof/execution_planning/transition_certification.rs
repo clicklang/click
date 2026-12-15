@@ -1350,10 +1350,10 @@ mod condition_transition_tests {
                 ProgramValue::pointer(pointer.clone()),
             )
             .with_resource_context(ResourceContext::new().unchecked_with_fact(
-                ResourceFact::own_memory(MemoryRange::new(
+                ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
                     pointer.clone(),
-                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
-                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(1)),
+                    0,
+                    1,
                 )),
             ));
         let mut next_opaque_call = 0;
@@ -1433,10 +1433,10 @@ mod condition_transition_tests {
                 ProgramValue::pointer(pointer.clone()),
             )
             .with_resource_context(ResourceContext::new().unchecked_with_fact(
-                ResourceFact::own_memory(MemoryRange::new(
+                ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
                     pointer.clone(),
-                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
-                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(1)),
+                    0,
+                    1,
                 )),
             ));
         let mut next_opaque_call = 0;

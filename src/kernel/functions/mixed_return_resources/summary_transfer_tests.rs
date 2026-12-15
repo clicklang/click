@@ -36,7 +36,7 @@ pub(super) fn symbolic_state() -> (ExecutionState, PureFactContext, ResourceFact
         );
     let owner = ResourceFact::own_memory(MemoryRange::new(
         pointer.clone(),
-        crate::kernel::MachineOperandView::Old(&0u32.into()),
+        crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(0)),
         crate::kernel::MachineOperandView::Old(&end),
     ));
     let state = ExecutionState::new()

@@ -1024,11 +1024,7 @@ mod separated_range_frame_tests {
             crate::kernel::MachineOperandView::Shared(&start),
             crate::kernel::MachineOperandView::Shared(&end),
         );
-        let descriptor = MemoryRange::new(
-            field.clone(),
-            crate::kernel::MachineOperandView::Old(&0u32.into()),
-            crate::kernel::MachineOperandView::Old(&4u32.into()),
-        );
+        let descriptor = crate::kernel::test_terms::int32_literal_range(field.clone(), 0, 4);
         let facts = vec![
             Proposition::ResourceSeparate {
                 left: Box::new(Resource::Memory(backing)),
@@ -1101,16 +1097,9 @@ mod separated_range_frame_tests {
     #[test]
     fn separated_read_start_does_not_frame_an_overlapping_wide_read() {
         let field = Address::new("separated-frame".into(), AddressOffset::constant(0));
-        let backing = MemoryRange::new(
-            field.offset_by_bytes(8),
-            crate::kernel::MachineOperandView::Old(&0u32.into()),
-            crate::kernel::MachineOperandView::Old(&1u32.into()),
-        );
-        let descriptor = MemoryRange::new(
-            field.clone(),
-            crate::kernel::MachineOperandView::Old(&0u32.into()),
-            crate::kernel::MachineOperandView::Old(&2u32.into()),
-        );
+        let backing =
+            crate::kernel::test_terms::int32_literal_range(field.offset_by_bytes(8), 0, 1);
+        let descriptor = crate::kernel::test_terms::int32_literal_range(field.clone(), 0, 2);
         let context = PureFactContext::new().assume_proposition(Proposition::ResourceSeparate {
             left: Box::new(Resource::Memory(backing.clone())),
             right: Box::new(Resource::Memory(descriptor)),
@@ -1161,12 +1150,7 @@ mod unsigned_index_membership_tests {
     }
 
     fn bytes(base: &Address, end: u32) -> MemoryRange {
-        MemoryRange::new_with_element_width(
-            base.clone(),
-            crate::kernel::MachineOperandView::Old(&0u32.into()),
-            crate::kernel::MachineOperandView::Old(&end.into()),
-            1,
-        )
+        crate::kernel::test_terms::int32_width_range(base.clone(), 0, end, 1)
     }
 
     #[test]
@@ -1305,11 +1289,7 @@ mod empty_range_frame_tests {
             ),
         ];
         let nonempty = [
-            MemoryRange::new(
-                base.clone(),
-                crate::kernel::MachineOperandView::Old(&0u32.into()),
-                crate::kernel::MachineOperandView::Old(&1u32.into()),
-            ),
+            crate::kernel::test_terms::int32_literal_range(base.clone(), 0, 1),
             MemoryRange::new_wide(
                 base.clone(),
                 crate::kernel::MachineOperandView::Shared(

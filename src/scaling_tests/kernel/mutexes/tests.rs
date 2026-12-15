@@ -316,12 +316,10 @@ fn initialization_storage_lookup_is_indexed_within_one_object() {
             // Alternate units, so the index must compare bytes, not element indices.
             let width = if index % 2 == 0 { 1 } else { 8 };
             resources = resources.unchecked_with_fact(ResourceFact::own_memory(
-                MemoryRange::new_with_element_width(
+                crate::kernel::test_terms::int32_width_range(
                     base.clone(),
-                    crate::kernel::MachineOperandView::Old(&((index * 64) as u32 / width).into()),
-                    crate::kernel::MachineOperandView::Old(
-                        &((index * 64 + 40) as u32 / width).into(),
-                    ),
+                    (index * 64) as u32 / width,
+                    (index * 64 + 40) as u32 / width,
                     width,
                 ),
             ));

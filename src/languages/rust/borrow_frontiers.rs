@@ -1225,11 +1225,8 @@ mod tests {
             );
         let state = if owned {
             state.with_resource_context(ResourceContext::new().unchecked_with_fact(
-                ResourceFact::own_memory(MemoryRange::new_with_element_width(
-                    pointer,
-                    crate::kernel::MachineOperandView::Old(&0.into()),
-                    crate::kernel::MachineOperandView::Old(&1.into()),
-                    4,
+                ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
+                    pointer, 0, 1,
                 )),
             ))
         } else {

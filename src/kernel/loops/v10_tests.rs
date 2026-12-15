@@ -86,14 +86,14 @@ fn restoring_a_loop_frame_retains_complete_pointer_reads_but_not_written_cells()
     );
     let field_range = MemoryRange::from_pointer_value(
         &field,
-        crate::kernel::MachineOperandView::Old(&0u32.into()),
-        crate::kernel::MachineOperandView::Old(&2u32.into()),
+        crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(0)),
+        crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(2)),
         4,
     );
     let data_range = MemoryRange::from_pointer_value(
         &data,
-        crate::kernel::MachineOperandView::Old(&0u32.into()),
-        crate::kernel::MachineOperandView::Old(&4u32.into()),
+        crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(0)),
+        crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(4)),
         4,
     );
     let initial = SymbolicMemory::new();

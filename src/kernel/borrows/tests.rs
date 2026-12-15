@@ -44,14 +44,14 @@ fn opaque_memory_borrow_fixture() -> (ResourceFact, CheckedResourceFact) {
     );
     let owner = crate::kernel::MemoryRange::from_pointer_value(
         &pointer,
-        crate::kernel::MachineOperandView::Old(&0u32.into()),
-        crate::kernel::MachineOperandView::Old(&4u32.into()),
+        crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(0)),
+        crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(4)),
         4,
     );
     let requested = crate::kernel::MemoryRange::from_pointer_value(
         &pointer.with_root_bounds(),
-        crate::kernel::MachineOperandView::Old(&1u32.into()),
-        crate::kernel::MachineOperandView::Old(&2u32.into()),
+        crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(1)),
+        crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(2)),
         4,
     );
     (
@@ -191,13 +191,13 @@ fn borrowed_contract_input_is_read_only_and_cannot_be_closed_or_recovered() {
 }
 
 fn parameter_range(variable: u64, start: u32, end: u32, width: u32) -> MemoryRange {
-    MemoryRange::new_with_element_width(
+    crate::kernel::test_terms::int32_width_range(
         Address::new(
             AddressBase::ExternalArgument,
             AddressOffset::variable(Variable(variable)),
         ),
-        crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(start)),
-        crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(end)),
+        start,
+        end,
         width,
     )
 }
@@ -395,10 +395,10 @@ fn symbolic_and_concrete_borrows_fail_closed_across_the_index_boundary() {
 
 /// A concrete block range at one offset, at an explicit element width.
 fn buffer_range(start: u32, end: u32, width: u32) -> MemoryRange {
-    MemoryRange::new_with_element_width(
+    crate::kernel::test_terms::int32_width_range(
         Address::new("buffer".into(), AddressOffset::constant(0)),
-        crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(start)),
-        crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(end)),
+        start,
+        end,
         width,
     )
 }
@@ -4410,7 +4410,7 @@ fn nested_view_reborrow_accepts_checked_offset_alias_and_preserves_authority() {
     let range = |pointer, end| {
         crate::kernel::MemoryRange::new_with_element_width(
             pointer,
-            crate::kernel::MachineOperandView::Old(&0u32.into()),
+            crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(0)),
             crate::kernel::MachineOperandView::Old(&end),
             1,
         )
@@ -4911,10 +4911,10 @@ fn indexed_write_witness_keeps_the_least_borrow_across_buckets_and_aliases() {
         ),
         true,
     );
-    let query = MemoryRange::new_with_element_width(
+    let query = crate::kernel::test_terms::int32_width_range(
         alias,
-        crate::kernel::MachineOperandView::Old(&0u32.into()),
-        crate::kernel::MachineOperandView::Old(&32u32.into()),
+        0,
+        32,
         original.memory_range().unwrap().element_width(),
     );
     assert_eq!(

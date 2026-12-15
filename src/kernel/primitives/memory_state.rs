@@ -977,12 +977,7 @@ mod call_havoc_local_retention_tests {
             .store(at(0), crate::kernel::test_terms::int32_literal_value(7))
             .store(at(8), crate::kernel::test_terms::int32_literal_value(1))
             .store(at(12), crate::kernel::test_terms::int32_literal_value(9));
-        let range = MemoryRange::new_with_element_width(
-            at(8),
-            crate::kernel::MachineOperandView::Old(&0u32.into()),
-            crate::kernel::MachineOperandView::Old(&4u32.into()),
-            1,
-        );
+        let range = crate::kernel::test_terms::int32_width_range(at(8), 0, 4, 1);
         let facts = PureFactContext::new();
         let after = before.clone().with_call_memory_havoc(
             Variable(944_012),
@@ -1025,12 +1020,7 @@ mod call_havoc_local_retention_tests {
         let before = SymbolicMemory::new()
             .with_block(at(0).base.clone(), 16)
             .store(at(0), crate::kernel::test_terms::int32_literal_value(7));
-        let range = MemoryRange::new_with_element_width(
-            at(0),
-            crate::kernel::MachineOperandView::Old(&0u32.into()),
-            crate::kernel::MachineOperandView::Old(&16u32.into()),
-            1,
-        );
+        let range = crate::kernel::test_terms::int32_width_range(at(0), 0, 16, 1);
         let facts = PureFactContext::new();
         let after = before.clone().with_call_memory_havoc(
             Variable(944_015),
@@ -1093,12 +1083,7 @@ mod call_havoc_local_retention_tests {
                     crate::kernel::test_terms::int32_literal_value(1),
                 )],
             );
-        let range = MemoryRange::new_with_element_width(
-            pointer.clone(),
-            crate::kernel::MachineOperandView::Old(&0u32.into()),
-            crate::kernel::MachineOperandView::Old(&4u32.into()),
-            1,
-        );
+        let range = crate::kernel::test_terms::int32_width_range(pointer.clone(), 0, 4, 1);
         let facts = PureFactContext::new();
         let after = before.clone().with_call_memory_havoc(
             Variable(944_013),
@@ -1129,12 +1114,7 @@ mod call_havoc_local_retention_tests {
             StoredConditionTerm::address_equal(&alias.clone(), &pointer.offset_by_bytes(1)),
             true,
         );
-        let range = MemoryRange::new_with_element_width(
-            alias,
-            crate::kernel::MachineOperandView::Old(&0u32.into()),
-            crate::kernel::MachineOperandView::Old(&1u32.into()),
-            1,
-        );
+        let range = crate::kernel::test_terms::int32_width_range(alias, 0, 1, 1);
         let after = before.clone().with_call_memory_havoc(
             Variable(944_022),
             std::slice::from_ref(&range),
@@ -1178,10 +1158,10 @@ mod call_havoc_local_retention_tests {
             .with_block(exposed.base.clone(), 4)
             .store(exposed.clone(), value.clone());
         let pointer = Address::symbolic(Variable(944_031));
-        let ranges = [MemoryRange::new(
+        let ranges = [crate::kernel::test_terms::int32_literal_range(
             pointer.clone(),
-            crate::kernel::MachineOperandView::Old(&0u32.into()),
-            crate::kernel::MachineOperandView::Old(&1u32.into()),
+            0,
+            1,
         )];
         for alias in [None, Some(&exposed), Some(&private)] {
             // A later source bundle can take the address of a previously
@@ -14293,11 +14273,13 @@ mod kept_range_identity_tests {
 
     fn ranges(id: u64) -> HashedOrdMap<MemoryRange, ()> {
         ResourceContext::new()
-            .unchecked_with_fact(ResourceFact::own_memory(MemoryRange::new(
-                Address::symbolic(Variable(id)),
-                crate::kernel::MachineOperandView::Old(&0.into()),
-                crate::kernel::MachineOperandView::Old(&4.into()),
-            )))
+            .unchecked_with_fact(ResourceFact::own_memory(
+                crate::kernel::test_terms::int32_literal_range(
+                    Address::symbolic(Variable(id)),
+                    0,
+                    4,
+                ),
+            ))
             .flat_owned_memory_ranges()
             .clone()
     }
@@ -14369,10 +14351,10 @@ mod kept_range_identity_tests {
 
     #[test]
     fn owned_range_index_keeps_duplicates_until_the_last_withdrawal() {
-        let fact = ResourceFact::own_memory(MemoryRange::new(
+        let fact = ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
             Address::symbolic(Variable(7)),
-            crate::kernel::MachineOperandView::Old(&0.into()),
-            crate::kernel::MachineOperandView::Old(&4.into()),
+            0,
+            4,
         ));
         let resources = ResourceContext::new().unchecked_with_facts([fact.clone(), fact.clone()]);
         let once = resources

@@ -1,5 +1,5 @@
 use super::*;
-use crate::kernel::{Address, AddressBase, MemoryRange, OldMachineTerm};
+use crate::kernel::{Address, AddressBase, MemoryRange};
 
 // Reading the pre-update tree is test setup, independent of how the producer
 // implements its update or prepares the resulting footprint.
@@ -71,7 +71,7 @@ fn partial_borrow_footprints_prepare_only_changed_tree_paths() {
         let _session = crate::kernel::VerificationSession::enter();
         let owners = (0..size)
             .map(|index| {
-                MemoryRange::new(
+                crate::kernel::test_terms::int32_literal_range(
                     Address::new(
                         AddressBase::ExternalArgument,
                         crate::kernel::test_terms::int32_var_offset(
@@ -79,8 +79,8 @@ fn partial_borrow_footprints_prepare_only_changed_tree_paths() {
                             4,
                         ),
                     ),
-                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
-                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(4)),
+                    0,
+                    4,
                 )
             })
             .collect::<Vec<_>>();
@@ -92,16 +92,8 @@ fn partial_borrow_footprints_prepare_only_changed_tree_paths() {
         // and removal merge spines without pinning a preferred tree shape.
         for selected in [0, size / 2, size - 1] {
             let whole = &owners[selected];
-            let left = MemoryRange::new(
-                whole.base.clone(),
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(2)),
-            );
-            let right = MemoryRange::new(
-                whole.base.clone(),
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(2)),
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(4)),
-            );
+            let left = crate::kernel::test_terms::int32_literal_range(whole.base.clone(), 0, 2);
+            let right = crate::kernel::test_terms::int32_literal_range(whole.base.clone(), 2, 4);
             let mut remainder = owners.clone();
             remainder.remove(selected);
             let mut split_ranges = remainder.clone();

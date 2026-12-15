@@ -559,11 +559,9 @@ mod tests {
                 .store(cell.clone(), int32(0));
             resources = resources
                 .unchecked_with_fact(right(PublicationSide::Publisher, index))
-                .unchecked_with_fact(ResourceFact::own_memory(MemoryRange::new(
-                    cell,
-                    crate::kernel::MachineOperandView::Old(&0.into()),
-                    crate::kernel::MachineOperandView::Old(&1.into()),
-                )));
+                .unchecked_with_fact(ResourceFact::own_memory(
+                    crate::kernel::test_terms::int32_literal_range(cell, 0, 1),
+                ));
         }
         ExecutionState::new()
             .with_memory(memory)

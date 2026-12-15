@@ -2564,12 +2564,9 @@ mod tests {
         let _session = VerificationSession::enter();
         let base = Address::symbolic(Variable(402902));
         let span = |base, width| {
-            Box::new(Resource::Memory(MemoryRange::new_with_element_width(
-                base,
-                crate::kernel::MachineOperandView::Old(&0u32.into()),
-                crate::kernel::MachineOperandView::Old(&1u32.into()),
-                width,
-            )))
+            Box::new(Resource::Memory(
+                crate::kernel::test_terms::int32_width_range(base, 0, 1, width),
+            ))
         };
         for (right, separate) in [
             (base.offset_by_bytes(7), false),

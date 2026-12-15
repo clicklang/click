@@ -98,12 +98,7 @@ fn call_havoc_checks_retained_cell_width_without_opening_the_payload() {
     let cell = at(16);
     let inside = at(23);
     let beyond = at(24);
-    let range = MemoryRange::new_with_element_width(
-        inside.clone(),
-        crate::kernel::MachineOperandView::Old(&0u32.into()),
-        crate::kernel::MachineOperandView::Old(&1u32.into()),
-        1,
-    );
+    let range = crate::kernel::test_terms::int32_width_range(inside.clone(), 0, 1, 1);
     let ranges = std::slice::from_ref(&range);
     let mut samples = Vec::new();
     let _session = crate::kernel::VerificationSession::enter();
@@ -194,12 +189,7 @@ fn call_frame_retains_a_view_without_scanning_other_views() {
         let mut residual = ResourceContext::new();
         for index in 0..count {
             residual = residual.unchecked_with_fact(ResourceFact::view_memory(
-                MemoryRange::new_with_element_width(
-                    pointer(900_000 + index),
-                    crate::kernel::MachineOperandView::Old(&0u32.into()),
-                    crate::kernel::MachineOperandView::Old(&4u32.into()),
-                    1,
-                ),
+                crate::kernel::test_terms::int32_width_range(pointer(900_000 + index), 0, 4, 1),
             ));
         }
         let (recorded, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -220,10 +210,10 @@ fn call_frame_retains_a_view_without_scanning_other_views() {
             recorded
         });
         assert!(
-            recorded.contains_range(&MemoryRange::new_with_element_width(
+            recorded.contains_range(&crate::kernel::test_terms::int32_width_range(
                 target.clone(),
-                crate::kernel::MachineOperandView::Old(&0u32.into()),
-                crate::kernel::MachineOperandView::Old(&4u32.into()),
+                0,
+                4,
                 1
             ))
         );

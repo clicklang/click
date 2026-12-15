@@ -316,10 +316,10 @@ fn simple_statement_transition_does_not_transport_facts_automatically() {
     let state = ExecutionState::new()
         .with_memory(before_memory)
         .with_resource_context(ResourceContext::new().unchecked_with_fact(
-            ResourceFact::own_memory(MemoryRange::new(
+            ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
                 first.clone(),
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(2)),
+                0,
+                2,
             )),
         ));
     let fact = Proposition::condition_is(

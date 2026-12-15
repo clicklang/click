@@ -7755,12 +7755,7 @@ mod opaque_pointer_frame_tests {
         facts: &PureFactContext,
     ) -> Option<(Pointer, Proposition)> {
         let resource = |p: Address, bytes| {
-            Resource::Memory(MemoryRange::new_with_element_width(
-                p,
-                crate::kernel::MachineOperandView::Old(&0u32.into()),
-                crate::kernel::MachineOperandView::Old(&1u32.into()),
-                bytes,
-            ))
+            Resource::Memory(crate::kernel::test_terms::int32_width_range(p, 0, 1, bytes))
         };
         let changed = resource(write.clone(), 4);
         let kept = resource(field.clone(), 8);
@@ -7936,16 +7931,12 @@ mod opaque_pointer_frame_tests {
         ));
         let read = |retained_state: &SharedMemory| Address::loaded_value(retained_state, &field);
         let separation = |header_words: u32| Proposition::ResourceSeparate {
-            left: Box::new(Resource::Memory(MemoryRange::new(
-                header.clone(),
-                crate::kernel::MachineOperandView::Old(&0u32.into()),
-                crate::kernel::MachineOperandView::Old(&header_words.into()),
-            ))),
-            right: Box::new(Resource::Memory(MemoryRange::new(
-                buffer.clone(),
-                crate::kernel::MachineOperandView::Old(&0u32.into()),
-                crate::kernel::MachineOperandView::Old(&8u32.into()),
-            ))),
+            left: Box::new(Resource::Memory(
+                crate::kernel::test_terms::int32_literal_range(header.clone(), 0, header_words),
+            )),
+            right: Box::new(Resource::Memory(
+                crate::kernel::test_terms::int32_literal_range(buffer.clone(), 0, 8),
+            )),
         };
         let empty = PureFactContext::new();
         let context = empty.clone().assume_proposition(separation(4));
@@ -8010,16 +8001,12 @@ mod opaque_pointer_frame_tests {
             )
         };
         let separation = |words: u32| Proposition::ResourceSeparate {
-            left: Box::new(Resource::Memory(MemoryRange::new(
-                header.clone(),
-                crate::kernel::MachineOperandView::Old(&0u32.into()),
-                crate::kernel::MachineOperandView::Old(&words.into()),
-            ))),
-            right: Box::new(Resource::Memory(MemoryRange::new(
-                buffer.clone(),
-                crate::kernel::MachineOperandView::Old(&0u32.into()),
-                crate::kernel::MachineOperandView::Old(&8u32.into()),
-            ))),
+            left: Box::new(Resource::Memory(
+                crate::kernel::test_terms::int32_literal_range(header.clone(), 0, words),
+            )),
+            right: Box::new(Resource::Memory(
+                crate::kernel::test_terms::int32_literal_range(buffer.clone(), 0, 8),
+            )),
         };
         let empty = PureFactContext::new();
         assert!(!empty.pointer_provenance_match(&read(&memory), &stored));
@@ -8765,11 +8752,7 @@ mod wide_range_reader_tests {
             MachineOperandView::Shared(&crate::kernel::test_terms::uint64_literal(2 << 33)),
             4,
         );
-        let narrow = MemoryRange::new(
-            base,
-            crate::kernel::MachineOperandView::Old(&0u32.into()),
-            crate::kernel::MachineOperandView::Old(&1u32.into()),
-        );
+        let narrow = crate::kernel::test_terms::int32_literal_range(base, 0, 1);
         let facts = PureFactContext::new();
         assert!(resources_directly_match(
             &Resource::Memory(wide.clone()),
@@ -8792,13 +8775,13 @@ mod borrow_partition_tests {
     use crate::kernel::borrows::{BorrowBinding, BorrowLedger};
 
     fn range(id: u64) -> MemoryRange {
-        MemoryRange::new(
+        crate::kernel::test_terms::int32_literal_range(
             Address::new(
                 AddressBase::ExternalArgument,
                 AddressOffset::variable(Variable(id)),
             ),
-            crate::kernel::MachineOperandView::Old(&0u32.into()),
-            crate::kernel::MachineOperandView::Old(&1u32.into()),
+            0,
+            1,
         )
     }
 
@@ -9273,10 +9256,10 @@ mod retained_offset_evidence_tests {
         let havoc = |id| {
             base.clone().with_call_memory_havoc(
                 Variable(id),
-                &[MemoryRange::new(
+                &[crate::kernel::test_terms::int32_literal_range(
                     read.offset_by_bytes(8),
-                    crate::kernel::MachineOperandView::Old(&0u32.into()),
-                    crate::kernel::MachineOperandView::Old(&8u32.into()),
+                    0,
+                    8,
                 )],
                 &facts,
                 None,

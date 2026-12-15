@@ -3271,12 +3271,7 @@ mod wide_range_reader_tests {
             )),
             1,
         );
-        let narrow = MemoryRange::new_with_element_width(
-            base,
-            crate::kernel::MachineOperandView::Old(&0u32.into()),
-            crate::kernel::MachineOperandView::Old(&1u32.into()),
-            1,
-        );
+        let narrow = crate::kernel::test_terms::int32_width_range(base, 0, 1, 1);
         let facts = PureFactContext::new();
         assert!(memory_range_lists_definitionally_equal(
             std::slice::from_ref(&wide),

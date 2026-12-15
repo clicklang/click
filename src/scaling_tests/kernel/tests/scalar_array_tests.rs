@@ -70,12 +70,7 @@ fn scalar_array_copy_after_call_captures_unknown_initialized_values_compactly() 
         let _session = crate::kernel::VerificationSession::enter();
         let source = pointer("local:array-source", 0);
         let target = pointer("local:array-target", 0);
-        let written = MemoryRange::new_with_element_width(
-            source.clone(),
-            crate::kernel::MachineOperandView::Old(&0u32.into()),
-            crate::kernel::MachineOperandView::Old(&(count * 4).into()),
-            1,
-        );
+        let written = crate::kernel::test_terms::int32_width_range(source.clone(), 0, count * 4, 1);
         let after_call = seeded(count).with_call_memory_havoc(
             Variable(912_347),
             &[written],

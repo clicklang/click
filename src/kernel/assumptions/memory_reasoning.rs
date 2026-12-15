@@ -6489,11 +6489,10 @@ mod shallow_composition_separation_tests {
     fn owner_of(pointers: &[Address]) -> Proposition {
         Proposition::ResourceComposition(ResourceContext::new().unchecked_with_facts(
             pointers.iter().map(|pointer| {
-                ResourceFact::own_memory(MemoryRange::new_with_element_width(
+                ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
                     pointer.clone(),
-                    crate::kernel::MachineOperandView::Old(&0u32.into()),
-                    crate::kernel::MachineOperandView::Old(&1u32.into()),
-                    4,
+                    0,
+                    1,
                 ))
             }),
         ))
@@ -6541,12 +6540,7 @@ mod shallow_composition_separation_tests {
     }
 
     fn cells(variable: u64) -> MemoryRange {
-        MemoryRange::new_with_element_width(
-            symbolic(variable),
-            crate::kernel::MachineOperandView::Old(&0u32.into()),
-            crate::kernel::MachineOperandView::Old(&1u32.into()),
-            4,
-        )
+        crate::kernel::test_terms::int32_literal_range(symbolic(variable), 0, 1)
     }
 
     fn separate(left: u64, right: u64) -> Proposition {
@@ -6835,10 +6829,10 @@ mod wide_separation_index_tests {
         let _session = crate::kernel::VerificationSession::enter();
         let pointer = |id: u64| Address::symbolic(Variable(9_993_000 + id));
         let wide = |base| {
-            MemoryRange::new_wide(
+            crate::kernel::test_terms::wide_range(
                 base,
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(8)),
+                crate::kernel::test_terms::uint64_literal(0),
+                crate::kernel::test_terms::uint64_literal(8),
                 4,
             )
         };
@@ -7270,11 +7264,8 @@ mod separation_pointer_copy_tests {
     use super::*;
 
     fn bytes(pointer: Address, count: u32) -> Resource {
-        Resource::Memory(MemoryRange::new_with_element_width(
-            pointer,
-            crate::kernel::MachineOperandView::Old(&0u32.into()),
-            crate::kernel::MachineOperandView::Old(&count.into()),
-            1,
+        Resource::Memory(crate::kernel::test_terms::int32_width_range(
+            pointer, 0, count, 1,
         ))
     }
 
@@ -7333,18 +7324,12 @@ mod separation_pointer_copy_tests {
         let copied = Address::symbolic(Variable(9_925_003));
         let context = PureFactContext::new()
             .assume_proposition(Proposition::ResourceSeparate {
-                left: Box::new(Resource::Memory(MemoryRange::new_with_element_width(
-                    p.clone(),
-                    crate::kernel::MachineOperandView::Old(&0u32.into()),
-                    crate::kernel::MachineOperandView::Old(&1u32.into()),
-                    4,
-                ))),
-                right: Box::new(Resource::Memory(MemoryRange::new_with_element_width(
-                    q.clone(),
-                    crate::kernel::MachineOperandView::Old(&0u32.into()),
-                    crate::kernel::MachineOperandView::Old(&1u32.into()),
-                    8,
-                ))),
+                left: Box::new(Resource::Memory(
+                    crate::kernel::test_terms::int32_literal_range(p.clone(), 0, 1),
+                )),
+                right: Box::new(Resource::Memory(
+                    crate::kernel::test_terms::int32_width_range(q.clone(), 0, 1, 8),
+                )),
             })
             .assume_condition_field(
                 StoredConditionTerm::address_equal(&copied.clone(), &p.clone()),

@@ -3,10 +3,10 @@ use super::*;
 #[test]
 fn symbolic_byte_initialization_publication_ignores_unrelated_locals() {
     let (mut state, _, _, original) = fixture();
-    let range = MemoryRange::new_wide(
+    let range = crate::kernel::test_terms::wide_range(
         original.base().clone(),
-        crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
-        crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(918_001))),
+        crate::kernel::test_terms::uint64_literal(0),
+        crate::kernel::test_terms::int32_var(Variable(918_001)),
         1,
     );
     let mut expected_work = None;
@@ -31,11 +31,8 @@ fn input_initialization_publication_ignores_range_length_and_unrelated_locals() 
             state = state.with_local(format!("unrelated_{i}"), int32(i));
         }
         for length in [1u32, 1024, 1_000_000_000] {
-            let range = MemoryRange::new(
-                original.base().clone(),
-                crate::kernel::MachineOperandView::Old(&0u32.into()),
-                crate::kernel::MachineOperandView::Old(&length.into()),
-            );
+            let range =
+                crate::kernel::test_terms::int32_literal_range(original.base().clone(), 0, length);
             let (fact, work) = crate::instrumentation::measure_deterministic_work(|| {
                 initialized_input_range_fact(
                     &state,

@@ -5,12 +5,7 @@ fn pointer(id: u64) -> Address {
     Address::symbolic(Variable(990_000 + id))
 }
 fn range(p: &Address, start: u32, end: u32) -> MemoryRange {
-    MemoryRange::new_with_element_width(
-        p.clone(),
-        crate::kernel::MachineOperandView::Old(&start.into()),
-        crate::kernel::MachineOperandView::Old(&end.into()),
-        8,
-    )
+    crate::kernel::test_terms::int32_width_range(p.clone(), start, end, 8)
 }
 fn separate(a: &Address, b: &Address) -> Proposition {
     Proposition::ResourceSeparate {

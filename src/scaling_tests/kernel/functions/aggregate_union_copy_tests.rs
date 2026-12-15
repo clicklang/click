@@ -29,12 +29,7 @@ fn aggregate_argument_reads_require_authority_and_initialization_and_scale() {
         let assumptions = PureFactContext::new();
         let empty = SymbolicMemory::new().with_uninitialized_block(source.base.clone(), count * 4);
         let resources = ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(
-            MemoryRange::new_with_element_width(
-                source.clone(),
-                crate::kernel::MachineOperandView::Old(&0.into()),
-                crate::kernel::MachineOperandView::Old(&(count * 4).into()),
-                1,
-            ),
+            crate::kernel::test_terms::int32_width_range(source.clone(), 0, count * 4, 1),
         ));
         let unwritten = ExecutionState::new()
             .with_memory(empty.clone())

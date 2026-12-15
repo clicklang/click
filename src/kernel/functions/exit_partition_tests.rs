@@ -78,10 +78,10 @@ fn raw_observation_still_refuses_concretely_overlapping_descriptions() {
     let pointer = Address::symbolic(Variable(8_918_000));
     let raw =
         ResourceContext::new().unchecked_with_facts([(0u32, 4u32), (2, 6)].map(|(start, end)| {
-            ResourceFact::own_memory(MemoryRange::new_with_element_width(
+            ResourceFact::own_memory(crate::kernel::test_terms::int32_width_range(
                 pointer.clone(),
-                crate::kernel::MachineOperandView::Old(&start.into()),
-                crate::kernel::MachineOperandView::Old(&end.into()),
+                start,
+                end,
                 1,
             ))
         }));

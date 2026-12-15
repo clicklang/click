@@ -35,10 +35,10 @@ fn checked_loop_effect_range_keeps_its_wide_endpoint() {
 #[test]
 fn wide_loop_frames_cover_native_accesses_and_refuse_cross_width_ranges() {
     let base = Address::symbolic(Variable(984_500));
-    let wide = MemoryRange::new_wide(
+    let wide = crate::kernel::test_terms::wide_range(
         base.clone(),
-        crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
-        crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(1 << 33)),
+        crate::kernel::test_terms::uint64_literal(0),
+        crate::kernel::test_terms::uint64_literal(1 << 33),
         4,
     );
     let segment = wide.clone();
@@ -47,10 +47,10 @@ fn wide_loop_frames_cover_native_accesses_and_refuse_cross_width_ranges() {
     assert!(loop_effect_segment_contains_pointer(
         &segment, &base, 4, &facts
     ));
-    let bytes = MemoryRange::new_wide(
+    let bytes = crate::kernel::test_terms::wide_range(
         base.clone(),
-        crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
-        crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(1 << 33)),
+        crate::kernel::test_terms::uint64_literal(0),
+        crate::kernel::test_terms::uint64_literal(1 << 33),
         1,
     );
     assert!(!loop_effect_segment_contains_range(

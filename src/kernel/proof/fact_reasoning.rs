@@ -2942,7 +2942,7 @@ mod tests {
     use crate::kernel::proof::facts::PureFactStore;
     use crate::kernel::proof::quantified_equivalence_index_key;
     use crate::kernel::{
-        Address, AddressOffset, MemoryRange, Resource, SymbolicMemory, Variable, intern_memory,
+        Address, AddressOffset, Resource, SymbolicMemory, Variable, intern_memory,
     };
 
     fn footprint_alias_fixture() -> (Proposition, Proposition, Proposition) {
@@ -2963,11 +2963,8 @@ mod tests {
             &after,
         ));
         let range = |pointer, bytes: u32| {
-            Resource::Memory(MemoryRange::new_with_element_width(
-                pointer,
-                crate::kernel::MachineOperandView::Old(&0u32.into()),
-                crate::kernel::MachineOperandView::Old(&bytes.into()),
-                1,
+            Resource::Memory(crate::kernel::test_terms::int32_width_range(
+                pointer, 0, bytes, 1,
             ))
         };
         let separation = Proposition::ResourceSeparate {
@@ -3002,10 +2999,10 @@ mod tests {
         let Proposition::ResourceSeparate { right, .. } = &mut short else {
             unreachable!()
         };
-        **right = Resource::Memory(MemoryRange::new_with_element_width(
+        **right = Resource::Memory(crate::kernel::test_terms::int32_width_range(
             Address::symbolic(Variable(96_142)),
-            crate::kernel::MachineOperandView::Old(&0u32.into()),
-            crate::kernel::MachineOperandView::Old(&4u32.into()),
+            0,
+            4,
             1,
         ));
         let branch = branch.with_fact(short.clone());
@@ -4778,20 +4775,8 @@ mod range_width_state_tests {
     #[test]
     fn separation_state_transport_keeps_element_widths() {
         let base = Address::symbolic(Variable(985_800));
-        let range = |width| {
-            MemoryRange::new_with_element_width(
-                base.clone(),
-                crate::kernel::MachineOperandView::Old(&0u32.into()),
-                crate::kernel::MachineOperandView::Old(&1u32.into()),
-                width,
-            )
-        };
-        let right = MemoryRange::new_with_element_width(
-            base.offset_by_bytes(2),
-            crate::kernel::MachineOperandView::Old(&0u32.into()),
-            crate::kernel::MachineOperandView::Old(&1u32.into()),
-            1,
-        );
+        let range = |width| crate::kernel::test_terms::int32_width_range(base.clone(), 0, 1, width);
+        let right = crate::kernel::test_terms::int32_width_range(base.offset_by_bytes(2), 0, 1, 1);
         let separation = |width| Proposition::ResourceSeparate {
             left: Box::new(Resource::Memory(range(width))),
             right: Box::new(Resource::Memory(right.clone())),

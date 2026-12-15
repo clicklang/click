@@ -139,11 +139,12 @@ fn aggregate_copy_builds_one_borrow_obligation_without_visiting_aliases_or_borro
             }
             let mut last = None;
             for i in 0..if grow_aliases { 1 } else { size } {
-                let owner = ResourceFact::own_memory(MemoryRange::new(
-                    Address::symbolic(Variable(9_832_000 + i)),
-                    crate::kernel::MachineOperandView::Old(&0u32.into()),
-                    crate::kernel::MachineOperandView::Old(&1u32.into()),
-                ));
+                let owner =
+                    ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
+                        Address::symbolic(Variable(9_832_000 + i)),
+                        0,
+                        1,
+                    ));
                 let support = ResourceContext::new()
                     .unchecked_with_fact(owner.clone())
                     .unique_owned_occurrence_for_fact(&owner)
@@ -184,8 +185,10 @@ fn aggregate_copy_builds_one_borrow_obligation_without_visiting_aliases_or_borro
             };
             let expected = Resource::Memory(MemoryRange::from_pointer_value(
                 &Pointer::new(target.clone(), ProgramType::UInt8Pointer),
-                crate::kernel::MachineOperandView::Old(&0u32.into()),
-                crate::kernel::MachineOperandView::Old(&layout.size_bytes().into()),
+                crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(0)),
+                crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(
+                    layout.size_bytes(),
+                )),
                 1,
             ));
             assert_eq!(left.as_ref(), &expected);

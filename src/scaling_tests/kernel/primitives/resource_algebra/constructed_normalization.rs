@@ -21,11 +21,13 @@ fn constructed_normalization_bounds_neighbours_and_ignores_alias_classes() {
             let context = ResourceContext::new_with_equalities(&facts).unchecked_with_facts(
                 (0..ranges).map(|index| {
                     let start = if axis == "duplicates" { 0 } else { index };
-                    ResourceFact::View(Resource::Memory(MemoryRange::new(
-                        pointer.clone(),
-                        crate::kernel::MachineOperandView::Old(&start.into()),
-                        crate::kernel::MachineOperandView::Old(&(start + 1).into()),
-                    )))
+                    ResourceFact::View(Resource::Memory(
+                        crate::kernel::test_terms::int32_literal_range(
+                            pointer.clone(),
+                            start,
+                            start + 1,
+                        ),
+                    ))
                 }),
             );
             let (normalized, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -63,11 +65,8 @@ fn singleton_normalization_retains_occurrences_without_alias_discovery() {
                 true,
             )
         });
-        let owner = ResourceFact::own_memory(MemoryRange::new(
-            p,
-            crate::kernel::MachineOperandView::Old(&0u32.into()),
-            crate::kernel::MachineOperandView::Old(&1u32.into()),
-        ));
+        let owner =
+            ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(p, 0, 1));
         let context =
             ResourceContext::new_with_equalities(&facts).unchecked_with_fact(owner.clone());
         let occurrence = context.unique_owned_occurrence_for_fact(&owner).unwrap().0;

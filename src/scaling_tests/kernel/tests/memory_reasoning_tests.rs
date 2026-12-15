@@ -126,10 +126,10 @@ fn unaddressable_scalar_owners_do_not_restate_observable_memory_frames() {
         let mut resources = base.clone();
         for i in 0..count {
             resources = resources.unchecked_with_fact(ResourceFact::own_memory(
-                MemoryRange::new_with_element_width(
+                crate::kernel::test_terms::int32_width_range(
                     SymbolicMemory::local_pointer(format!("hidden_{i}")),
-                    crate::kernel::MachineOperandView::Old(&0u32.into()),
-                    crate::kernel::MachineOperandView::Old(&4u32.into()),
+                    0,
+                    4,
                     1,
                 ),
             ));
@@ -176,7 +176,7 @@ fn memory_range_endpoint_graph_matching_scales_without_fact_index() {
         let resource = |index| {
             Resource::Memory(MemoryRange::new(
                 Address::symbolic(Variable(43_000)),
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+                crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(0)),
                 crate::kernel::MachineOperandView::Old(&OldMachineTerm::add(
                     variable(index),
                     OldMachineTerm::constant(1),
@@ -927,12 +927,7 @@ fn kept_frame_class_lookup_adds_only_selected_physical_coverage() {
             true,
         );
     let fact = |base| {
-        ResourceFact::own_memory(MemoryRange::new_with_element_width(
-            base,
-            crate::kernel::MachineOperandView::Old(&0u32.into()),
-            crate::kernel::MachineOperandView::Old(&1u32.into()),
-            8,
-        ))
+        ResourceFact::own_memory(crate::kernel::test_terms::int32_width_range(base, 0, 1, 8))
     };
     for size in [4u64, 16, 64, 256] {
         let mut ranges = ResourceContext::new_with_equalities(&assumptions)

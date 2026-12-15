@@ -305,10 +305,10 @@ fn startup_includes_uncalled_local_statics_and_typed_arrays() {
             .load(&SymbolicMemory::static_pointer("right", "state")),
         ExpressionOutcome::Value(int32(5))
     );
-    let owned = ResourceFact::own_memory(MemoryRange::new_with_element_width(
+    let owned = ResourceFact::own_memory(crate::kernel::test_terms::int32_width_range(
         SymbolicMemory::global_pointer("values"),
-        crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
-        crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(2)),
+        0,
+        2,
         2,
     ));
     assert!(
