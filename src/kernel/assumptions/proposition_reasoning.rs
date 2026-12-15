@@ -698,14 +698,9 @@ impl PureFactContext {
                             bytes.operand_view(),
                             bytes.format(),
                         );
-                        let simplified = match simplified.operand_view() {
-                            MachineOperandView::Shared(root) => {
-                                StoredMachineTerm::from_root(root.clone())
-                            }
-                            MachineOperandView::Old(word) => {
-                                Some(StoredMachineTerm::from_written_word(bytes.format(), word.clone()))
-                            }
-                        };
+                        let simplified = StoredMachineTerm::from_root(
+                            simplified.producer_root().into_owned(),
+                        );
                         simplified.is_some_and(|simplified| {
                             simplified != *bytes
                                 && self.proves_memory_loadable(memory, point, base, &simplified)
@@ -927,13 +922,8 @@ impl PureFactContext {
                 if side.variable() != Some(&var) {
                     continue;
                 }
-                let other = match other {
-                    MachineOperandView::Shared(root) => StoredMachineTerm::from_root(root.clone()),
-                    MachineOperandView::Old(word) => {
-                        Some(StoredMachineTerm::from_written_word(format, word.clone()))
-                    }
-                }
-                .expect("machine equality operand");
+                let other = StoredMachineTerm::from_operand(format, other)
+                    .expect("machine equality operand");
                 let zero = KernelTerm::written_machine_literal(format, 0);
                 if substitute_bitvector_variable_in_word(&other, var, &zero) == other {
                     witnesses.push(other);
@@ -3447,18 +3437,9 @@ impl PureFactContext {
                     continue;
                 }
                 if pattern.variable() == Some(&bound) {
-                    let selected = match target {
-                        MachineOperandView::Shared(root) => {
-                            StoredMachineTerm::from_root(root.clone())
-                                .expect("guided machine operand")
-                        }
-                        MachineOperandView::Old(word) => {
-                            crate::kernel::StoredMachineTerm::from_written_word(
-                                crate::kernel::MachineIntegerType::Int32,
-                                word.clone(),
-                            )
-                        }
-                    };
+                    let selected =
+                        StoredMachineTerm::from_operand(MachineIntegerType::Int32, target)
+                            .expect("guided machine operand");
                     candidates.insert(selected);
                     continue;
                 }

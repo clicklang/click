@@ -569,6 +569,7 @@ mod tests {
 
     #[test]
     fn symbolic_byte_read_consumer_preserves_width_bounds_and_authority() {
+        let _session = crate::kernel::VerificationSession::enter();
         let base = Address::symbolic(Variable(962_000));
         let alias = Address::symbolic(Variable(962_001));
         let n = int32_var(Variable(962_002));
@@ -586,7 +587,6 @@ mod tests {
             let range = int32_width_range(base.clone(), int32_literal(0), n.clone(), width);
             let bytes = byte_count(&n, width);
             let smaller = byte_count(&k, width);
-            let captured = crate::kernel::MachineOperandView::Shared(&bytes);
             for held in [
                 ResourceFact::view_memory(range.clone()),
                 ResourceFact::own_memory(range.clone()),
@@ -595,34 +595,25 @@ mod tests {
                     ResourceContext::new_with_equalities(&empty).unchecked_with_fact(held);
                 assert!(
                     crate::kernel::resource_context_has_symbolic_range_read(
-                        &resources, &alias, captured, &equal,
+                        &resources, &alias, &bytes, &equal,
                     ),
                     "exact byte footprint at width {width}"
                 );
                 assert!(
                     !crate::kernel::resource_context_has_symbolic_range_read(
-                        &resources,
-                        &alias,
-                        crate::kernel::MachineOperandView::Shared(&bytes),
-                        &empty,
+                        &resources, &alias, &bytes, &empty,
                     ),
                     "sibling without alias evidence"
                 );
                 assert!(
                     crate::kernel::resource_context_has_symbolic_range_read(
-                        &resources,
-                        &alias,
-                        crate::kernel::MachineOperandView::Shared(&smaller),
-                        &bounded,
+                        &resources, &alias, &smaller, &bounded,
                     ),
                     "selected supplier's bounds at width {width}"
                 );
                 assert!(
                     !crate::kernel::resource_context_has_symbolic_range_read(
-                        &resources,
-                        &alias,
-                        crate::kernel::MachineOperandView::Shared(&smaller),
-                        &equal,
+                        &resources, &alias, &smaller, &equal,
                     ),
                     "missing bounds at width {width}"
                 );
@@ -632,9 +623,17 @@ mod tests {
             );
             assert!(
                 !crate::kernel::resource_context_has_symbolic_range_read(
-                    &zero, &alias, captured, &equal,
+                    &zero, &alias, &bytes, &equal,
                 ),
                 "zero quantity is not read authority"
+            );
+            assert!(
+                !bytes.has_cached_machine_leaf(),
+                "full count at width {width}"
+            );
+            assert!(
+                !smaller.has_cached_machine_leaf(),
+                "subrange count at width {width}"
             );
         }
     }

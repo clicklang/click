@@ -5153,7 +5153,7 @@ impl ExecutionEnvironment {
                                 }) || resource_context_has_symbolic_range_read(
                                     state.resources(),
                                     base,
-                                    bytes.operand_view(),
+                                    bytes.operand_root(),
                                     assumptions,
                                 ))
                             }

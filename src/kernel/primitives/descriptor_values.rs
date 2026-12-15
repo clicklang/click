@@ -1508,6 +1508,20 @@ impl StoredMachineTerm {
         Some(Self(ExecutionValue::Shared(root).into()))
     }
 
+    /// Store the selected producer at its declared type. Only an untyped
+    /// written input needs the carrier supplied by its caller.
+    pub(crate) fn from_operand(
+        written_format: MachineIntegerType,
+        operand: MachineOperandView<'_>,
+    ) -> Option<Self> {
+        match operand {
+            MachineOperandView::Shared(root) => Self::from_root(root.clone()),
+            MachineOperandView::Old(word) => {
+                Some(Self::from_written_word(written_format, word.clone()))
+            }
+        }
+    }
+
     /// Hand a stored operand to execution without constructing a program-value DTO.
     pub(crate) fn into_value(self) -> ExecutionValue {
         self.0.into_value()
@@ -1949,35 +1963,51 @@ mod tests {
 
     #[test]
     fn retained_machine_results_keep_match_and_fold_producers() {
+        use crate::kernel::{KernelMatchArm, test_terms as t};
+
         let _session = crate::kernel::VerificationSession::enter();
-        let fold = OldMachineTerm::RangeFold {
-            start: Box::new(0u32.into()),
-            end: Box::new(2u32.into()),
-            initial: Box::new(7u32.into()),
-            accumulator: Variable(10994021),
-            item: Variable(10994022),
-            body: Box::new(OldMachineTerm::var(Variable(10994021))),
-        };
-        let matched = OldMachineTerm::AlgebraicMatch {
-            scrutinee: Box::new(KernelMatch::test_scrutinee(vec![])),
-            arms: vec![AlgebraicBitvectorMatchArm {
-                variant: "Arm".into(),
-                bindings: vec![],
-                body: OldMachineTerm::uint64_constant(7),
-                binding_names: Default::default(),
-            }],
-        };
-        for (format, word) in [
+        let accumulator = Variable(10994021);
+        let fold = t::int32_range_fold(
+            accumulator,
+            Variable(10994022),
+            [
+                t::int32_literal(0),
+                t::int32_literal(2),
+                t::int32_literal(7),
+                t::int32_var(accumulator),
+            ],
+        );
+        let matched = KernelMatch::new(
+            KernelType::Program(ProgramType::UInt64),
+            KernelTermImport::default().algebraic(&KernelMatch::test_scrutinee(vec![])),
+            vec![(
+                KernelMatchArm {
+                    variant: "Arm".into(),
+                    bindings: vec![],
+                    binding_names: Default::default(),
+                },
+                t::uint64_literal(7),
+            )],
+        )
+        .unwrap()
+        .into_term();
+        for (format, root) in [
             (MachineIntegerType::Int32, fold),
             (MachineIntegerType::UInt64, matched),
         ] {
-            let root = KernelTermImport::default().machine(format, &word);
             assert!(matches!(
                 root.node(),
                 KernelTermNode::Fold(_) | KernelTermNode::Match(_)
             ));
             let before = KernelTermExport::machine_export_count();
-            let result = StoredMachineTerm::from_root(root.clone()).unwrap();
+            // A shared producer carries its own type, even when the caller's
+            // carrier for an untyped word would have been int32.
+            let result = StoredMachineTerm::from_operand(
+                MachineIntegerType::Int32,
+                MachineOperandView::Shared(&root),
+            )
+            .unwrap();
+            assert_eq!(result.format(), format);
             assert!(
                 matches!(result.operand_view(), MachineOperandView::Shared(view) if view == &root)
             );

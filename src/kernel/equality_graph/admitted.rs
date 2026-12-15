@@ -24,13 +24,8 @@ impl WideCitation {
         operands: [MachineOperandView<'_>; 2],
         source: &Proposition,
     ) -> [Self; 2] {
-        let [left, right] = operands.map(|operand| match operand {
-            MachineOperandView::Shared(root) => {
-                StoredMachineTerm::from_root(root.clone()).expect("machine operand")
-            }
-            MachineOperandView::Old(word) => {
-                StoredMachineTerm::from_written_word(format, word.clone())
-            }
+        let [left, right] = operands.map(|operand| {
+            StoredMachineTerm::from_operand(format, operand).expect("machine operand")
         });
         let source = std::sync::Arc::new(source.clone());
         [

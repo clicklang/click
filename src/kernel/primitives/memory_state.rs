@@ -1663,7 +1663,7 @@ fn memory_havoc_write_set_fingerprint(mutable_ranges: &[MemoryRange]) -> u32 {
 pub(crate) fn resource_context_has_symbolic_range_read(
     resources: &ResourceContext,
     base: &Address,
-    bytes: MachineOperandView<'_>,
+    bytes: &KernelTerm,
     assumptions: &PureFactContext,
 ) -> bool {
     let check = |kind: RangeIndexKind, start: StoredMachineTerm, end: StoredMachineTerm| {
@@ -1673,42 +1673,17 @@ pub(crate) fn resource_context_has_symbolic_range_read(
             .unwrap_or(false)
             || resources.permits_object_access(&footprint, false, assumptions)
     };
-    let zero_u64 = || {
-        StoredMachineTerm::from_root(
-            KernelTerm::int32_literal(0).with_machine_observation_type(MachineIntegerType::UInt64),
-        )
-        .expect("a uint64 zero")
-    };
-    match bytes {
-        MachineOperandView::Old(word) => {
-            check(
-                RangeIndexKind::Int32,
-                0u32.into(),
-                crate::kernel::StoredMachineTerm::from_written_word(
-                    crate::kernel::MachineIntegerType::Int32,
-                    word.clone(),
-                ),
-            ) || check(
-                RangeIndexKind::UInt64,
-                zero_u64(),
-                StoredMachineTerm::from_written_word(MachineIntegerType::UInt64, word.clone()),
-            )
-        }
-        MachineOperandView::Shared(root) => {
-            if let Some(end) = StoredMachineTerm::from_root(
-                root.with_machine_observation_type(MachineIntegerType::UInt64),
-            ) && check(RangeIndexKind::UInt64, zero_u64(), end)
-            {
-                return true;
-            }
-            let Some(end) = StoredMachineTerm::from_root(
-                root.with_machine_observation_type(MachineIntegerType::Int32),
-            ) else {
-                return false;
-            };
-            check(RangeIndexKind::Int32, 0u32.into(), end)
-        }
-    }
+    // Test the wide range first, then the signed range. Both footprints
+    // observe the same byte-count producer at their own bound format.
+    check(
+        RangeIndexKind::UInt64,
+        StoredMachineTerm::new(MachineIntegerType::UInt64, KernelTerm::int32_literal(0)),
+        StoredMachineTerm::new(MachineIntegerType::UInt64, bytes.clone()),
+    ) || check(
+        RangeIndexKind::Int32,
+        0u32.into(),
+        StoredMachineTerm::new(MachineIntegerType::Int32, bytes.clone()),
+    )
 }
 
 impl LocalEnvironment {

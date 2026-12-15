@@ -5662,17 +5662,11 @@ fn describe_source_cell_of_width(
                 } else {
                     CellIndex::Unnamed
                 };
-                let term = match index {
-                    MachineOperandView::Shared(root) => {
-                        StoredMachineTerm::from_root(root.clone()).expect("machine address index")
-                    }
-                    MachineOperandView::Old(word) => {
-                        crate::kernel::StoredMachineTerm::from_written_word(
-                            crate::kernel::MachineIntegerType::Int32,
-                            word.clone(),
-                        )
-                    }
-                };
+                let term = StoredMachineTerm::from_operand(
+                    crate::kernel::MachineIntegerType::Int32,
+                    index,
+                )
+                .expect("machine address index");
                 (
                     SourceCell {
                         object: parameter.name().to_string(),
