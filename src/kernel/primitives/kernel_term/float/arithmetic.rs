@@ -230,17 +230,6 @@ impl KernelFloatType {
         OldMachineTerm::FloatArithmetic(StoredFloatArithmetic::from_root(&root))
     }
 
-    pub(crate) fn evaluated_machine_binary(
-        self,
-        left: OldMachineTerm,
-        right: OldMachineTerm,
-        operator: FloatBinaryOperator,
-    ) -> OldMachineTerm {
-        let root = FloatOperandView::Native(self, &left)
-            .evaluated_binary(operator, FloatOperandView::Native(self, &right))
-            .expect("float width");
-        KernelTermExport::float_machine(&root).expect("evaluated float")
-    }
     pub(crate) fn literal_from_bits(self, bits: u64) -> KernelTerm {
         let carrier = match self {
             Self::Float32 => MachineIntegerType::Int32,

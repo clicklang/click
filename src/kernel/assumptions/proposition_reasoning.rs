@@ -5479,14 +5479,6 @@ mod shared_wide_order_evidence_tests {
         ] {
             for mixed in [false, true] {
                 let _session = crate::kernel::VerificationSession::enter();
-                let native = |id| {
-                    OldMachineTerm::logical_machine_binary(
-                        ty,
-                        MachineBinaryOp::Multiply,
-                        OldMachineTerm::var(Variable(id)),
-                        OldMachineTerm::var(Variable(987000)),
-                    )
-                };
                 let term = |id| {
                     SharedMachineIntegerTerm::from_shared(
                         ty,
@@ -5514,10 +5506,7 @@ mod shared_wide_order_evidence_tests {
                         StoredConditionTerm::machine_compare(
                             ty,
                             CompareRelation::LessEqual,
-                            [
-                                crate::kernel::MachineOperandView::Old(&native(987001)),
-                                crate::kernel::MachineOperandView::Old(&native(987002)),
-                            ],
+                            [a.operand_view(), b.operand_view()],
                         )
                     } else {
                         crate::kernel::IntegerComparisonOperator::LessEqual

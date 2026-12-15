@@ -303,8 +303,8 @@ mod tests {
             for (left_format, left_bits, right_format, right_bits) in cases {
                 let left = KernelTerm::machine_word(left_format, left_bits);
                 let right = KernelTerm::machine_word(right_format, right_bits);
-                let a = left.machine_literal().unwrap().old_term();
-                let b = right.machine_literal().unwrap().old_term();
+                let word = |bits: u64| KernelTerm::machine_word(format, u128::from(bits));
+                let high = 1u64 << 63;
                 for op in [
                     Op::Add,
                     Op::Subtract,
@@ -332,11 +332,44 @@ mod tests {
                     let exports = KernelTermExport::machine_export_count();
                     let result = TermRewrite::checking_wide_syntax(&root);
                     assert_eq!(KernelTermExport::machine_export_count(), exports);
-                    assert_eq!(
-                        KernelTermExport::machine(&result).unwrap(),
-                        OldMachineTerm::machine_binary(format, op, a.clone(), b.clone()),
-                        "{format:?} {op:?}: {a:?}, {b:?}"
-                    );
+                    // A mixed pair keeps its written operands, except for these folds
+                    // and the signed spelling of an overflowing operation.
+                    let expected = match (format, left_format, right_format, op) {
+                        (_, Ty::UInt64, Ty::Int32, Op::ShiftRight) => word((high - 1) >> 1),
+                        (Ty::UInt64, Ty::UInt64, Ty::Int32, Op::ShiftLeft) => word(u64::MAX - 1),
+                        (Ty::Int64, Ty::UInt64, Ty::Int32, Op::ShiftLeft) => {
+                            KernelTerm::machine_binary_shared(
+                                format,
+                                op,
+                                [word(high - 1), right.clone()],
+                            )
+                        }
+                        (
+                            Ty::Int64,
+                            Ty::Int64,
+                            Ty::UInt64,
+                            Op::Add | Op::Multiply | Op::Divide | Op::Remainder,
+                        ) => KernelTerm::machine_binary_shared(
+                            format,
+                            op,
+                            [word(high), word(u64::MAX)],
+                        ),
+                        (Ty::Int64, Ty::Int64, Ty::UInt64, Op::Subtract) => word(high + 1),
+                        (Ty::Int64, Ty::Int64, Ty::UInt64, Op::BitwiseAnd) => word(high),
+                        (Ty::Int64, Ty::Int64, Ty::UInt64, Op::BitwiseOr) => word(u64::MAX),
+                        (Ty::Int64, Ty::Int64, Ty::UInt64, Op::BitwiseXor) => word(high - 1),
+                        (_, Ty::Int8, Ty::UInt64, Op::Multiply) => {
+                            left.with_machine_observation_type(format)
+                        }
+                        (_, Ty::UInt64, Ty::UInt128, Op::Multiply)
+                        | (Ty::UInt64, Ty::UInt64, Ty::UInt128, Op::BitwiseAnd)
+                        | (Ty::Int64, Ty::Int16, Ty::Int16, Op::Subtract) => word(0),
+                        (Ty::UInt64, Ty::UInt64, Ty::UInt128, Op::Add | Op::BitwiseOr) => {
+                            right.with_machine_observation_type(format)
+                        }
+                        _ => root.clone(),
+                    };
+                    assert_eq!(result, expected, "{format:?} {op:?}: {left:?}, {right:?}");
                     if op.is_shift()
                         && let KernelTermNode::MachineBinary { arguments, .. } = result.node()
                     {

@@ -4315,51 +4315,46 @@ mod tests {
     }
 
     #[test]
-    fn retained_execution_unsigned_operators_match_native_roots() {
+    fn retained_unsigned_operators_wrap_literals_and_cancel_matching_offsets() {
+        use crate::kernel::KernelTermExport;
+        use crate::kernel::test_terms::{machine_value, machine_variable};
+        let _session = crate::kernel::VerificationSession::enter();
         for format in [MachineIntegerType::UInt32, MachineIntegerType::UInt64] {
-            let wrap = |term| match format {
-                MachineIntegerType::UInt32 => {
-                    ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(term))
-                }
-                MachineIntegerType::UInt64 => {
-                    ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(term))
-                }
-                _ => unreachable!(),
+            let x = machine_variable(format, Variable(991101));
+            let literal = |bits| KernelTerm::machine_word(format, bits);
+            let mask = format.format().mask();
+            let raw = |op, a: &KernelTerm, b: &KernelTerm| {
+                KernelTerm::machine_binary_shared(format, op, [a.clone(), b.clone()])
             };
-            let constant = |n| {
-                if format == MachineIntegerType::UInt32 {
-                    OldMachineTerm::uint32_constant(n as u32)
-                } else {
-                    OldMachineTerm::uint64_constant(n)
-                }
+            let run = |op, a: &KernelTerm, b: &KernelTerm, expected: &KernelTerm| {
+                let [a, b] =
+                    [a, b].map(|root| ExecutionValue::from(machine_value(format, root.clone())));
+                let exports = KernelTermExport::machine_export_count();
+                let result = retained_binary(op, &a, &b).unwrap();
+                assert_eq!(
+                    result.machine(),
+                    Some((format, expected)),
+                    "{format:?} {op:?}"
+                );
+                assert_eq!(
+                    result.into_native(),
+                    machine_value(format, expected.clone())
+                );
+                assert_eq!(KernelTermExport::machine_export_count(), exports);
             };
-            let variable = OldMachineTerm::var(Variable(991101));
-            let terms = [
-                constant(0),
-                constant(1),
-                constant(u64::MAX),
-                variable.clone(),
-                OldMachineTerm::machine_binary(format, Op::Add, variable.clone(), constant(2)),
-                OldMachineTerm::machine_binary(format, Op::Subtract, variable.clone(), constant(2)),
-            ];
-            for op in [Op::Add, Op::Subtract, Op::Multiply] {
-                for left in &terms {
-                    for right in &terms {
-                        let a = ExecutionValue::from(wrap(left.clone()));
-                        let b = ExecutionValue::from(wrap(right.clone()));
-                        let result = retained_binary(op, &a, &b).unwrap();
-                        assert_eq!(
-                            result.into_native(),
-                            wrap(OldMachineTerm::machine_binary(
-                                format,
-                                op,
-                                left.clone(),
-                                right.clone()
-                            )),
-                            "{format:?} {op:?}"
-                        );
-                    }
-                }
+            let [zero, one, two, max] = [0, 1, 2, mask].map(literal);
+            run(Op::Add, &max, &one, &zero);
+            run(Op::Subtract, &zero, &one, &max);
+            run(Op::Multiply, &max, &two, &literal(mask - 1));
+            run(Op::Subtract, &x, &x, &zero);
+            run(Op::Multiply, &zero, &x, &zero);
+            run(Op::Multiply, &x, &one, &x);
+            run(Op::Multiply, &x, &x, &raw(Op::Multiply, &x, &x));
+            for (inner, outer) in [(Op::Add, Op::Subtract), (Op::Subtract, Op::Add)] {
+                let shifted = raw(inner, &x, &two);
+                run(inner, &x, &zero, &x);
+                run(outer, &shifted, &two, &x);
+                run(outer, &shifted, &one, &raw(outer, &shifted, &one));
             }
         }
     }
