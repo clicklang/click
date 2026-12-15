@@ -4599,6 +4599,38 @@ fn charon_slice_returns_are_one_slice() {
 }
 
 #[test]
+fn charon_str_comparisons_use_contents_without_implying_identity() {
+    let sidecar = include_str!("fixtures/rust-verification/str-equality/eq.click");
+    let p = Project::from_fixture("tests/fixtures/rust-verification/str-equality");
+    fs::write(p.root.join("borrow.click"), sidecar).unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(sidecar, &prepared)
+        .unwrap_or_else(|error| panic!("{error:?}"));
+    for (function, before, after) in [
+        (
+            "same",
+            "ensures result implies click::rust::str::equal(a, b)",
+            "ensures result implies a == b",
+        ),
+        (
+            "different",
+            "ensures result implies not click::rust::str::equal(a, b)",
+            "ensures result implies click::rust::str::equal(a, b)",
+        ),
+    ] {
+        assert!(sidecar.contains(before));
+        let invalid = sidecar.replacen(before, after, 1);
+        let error = verify_rust_proof_after(&invalid, &prepared, &format!("fn eq::{function}"))
+            .expect_err("a string comparison only states content equality or inequality");
+        assert_eq!(
+            error.kind(),
+            click::surface::ClickErrorKind::Proof,
+            "{error}"
+        );
+    }
+}
+
+#[test]
 fn charon_str_literals_use_exact_utf8_storage() {
     let sidecar = include_str!("fixtures/rust-verification/str-literals/literals.click");
     let p = Project::from_fixture("tests/fixtures/rust-verification/str-literals");
