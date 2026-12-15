@@ -411,13 +411,9 @@ impl ExecutionValue {
         match self {
             Self::Native(value) => match value.numeric_value() {
                 ProgramValue::Bool(word) => word.matches_written(term),
-                value => match value.written_integer_operand() {
-                    Some((_, MachineOperandView::Old(word))) => word == term,
-                    Some((_, MachineOperandView::Shared(root))) => {
-                        Self::Shared(root.clone()).matches_written_integer(term)
-                    }
-                    None => false,
-                },
+                value => value.written_integer_root().is_some_and(|(_, root)| {
+                    Self::Shared(root.clone()).matches_written_integer(term)
+                }),
             },
             Self::Shared(_) if self.program_type() == ProgramType::Bool => {
                 ProgramStorageKey::for_value(self)
@@ -450,16 +446,8 @@ impl ExecutionValue {
         {
             return Self::Shared(root);
         }
-        if let Some((format, operand)) = value.written_integer_operand() {
-            match operand {
-                MachineOperandView::Shared(root) => return Self::Shared(root.clone()),
-                MachineOperandView::Old(term) => {
-                    if let Some(root) = KernelTermImport::default().machine_arithmetic(format, term)
-                    {
-                        return Self::Shared(root);
-                    }
-                }
-            }
+        if let Some((_, root)) = value.written_integer_root() {
+            return Self::Shared(root.clone());
         }
         Self::Native(value)
     }
@@ -1412,12 +1400,7 @@ impl From<ExecutionValue> for StoredExecutionValue {
                 ProgramValue::UInt32(word) => {
                     crate::kernel::primitives::held_kernel_term_fingerprint(word.operand_root())
                 }
-                numeric => match numeric.written_integer_operand() {
-                    Some((_, operand @ MachineOperandView::Old(_))) => {
-                        crate::kernel::held_operand_fingerprint(operand)
-                    }
-                    _ => None,
-                },
+                _ => None,
             },
             ExecutionValue::Shared(_) => None,
         };

@@ -4280,21 +4280,26 @@ fn signed_byte_narrowing_checks_each_bound_and_unsigned_inputs() {
         assert_eq!(obligations.len(), 2 - mask.count_ones() as usize);
         // It is filed as values and as the 32-bit word comparison of the
         // narrow value's widening with the operand.
+        let source = int32_value(value.clone());
+        let exports = crate::kernel::KernelTermExport::machine_export_count();
+        let identities = crate::kernel::eval::checked_narrowing_identity(&source, &checked);
         assert_eq!(
-            crate::kernel::eval::checked_narrowing_identity(&int32(value.clone()), &checked),
+            crate::kernel::KernelTermExport::machine_export_count(),
+            exports
+        );
+        assert_eq!(
+            identities,
             vec![
                 Proposition::condition_is(
                     crate::kernel::IntegerComparisonOperator::Equal.condition(
-                        IntegerTerm::from_machine(
+                        integer_observation(
                             crate::kernel::MachineIntegerType::Int8,
-                            crate::kernel::MachineOperandView::Old(&old_word(&checked_term(
-                                &checked
-                            ))),
+                            checked_term(&checked)
                         )
                         .unwrap(),
-                        IntegerTerm::from_machine(
+                        integer_observation(
                             crate::kernel::MachineIntegerType::Int32,
-                            crate::kernel::MachineOperandView::Old(&old_word(&value.clone())),
+                            value.clone()
                         )
                         .unwrap(),
                     ),
@@ -4316,6 +4321,10 @@ fn signed_byte_narrowing_checks_each_bound_and_unsigned_inputs() {
         // C's conversion owes nothing, and its term is the typed conversion
         // node whatever the context knows; the identity inside the range is
         // reasoning (`narrowed_cast_identity`), not a choice made here.
+        assert!(
+            crate::kernel::eval::checked_narrowing_identity(&int32_variable_value(816), &checked)
+                .is_empty()
+        );
         let mut obligations = Vec::new();
         let modular = convert(
             int32(value.clone()),

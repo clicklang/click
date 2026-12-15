@@ -5983,7 +5983,7 @@ impl PureFunctionArgument {
                 None => value.clone(),
             }),
             Self::Value(value) => {
-                let (format, operand) = value.written_integer_operand()?;
+                let (format, bits) = value.written_integer_root()?;
                 if let ProgramValue::UInt64(word) = value {
                     if let Some(read) = word.written_read() {
                         return Some(SharedMachineIntegerTerm::registered_read_observation(
@@ -5997,14 +5997,7 @@ impl PureFunctionArgument {
                         );
                     }
                 }
-                match operand {
-                    MachineOperandView::Old(bits) => {
-                        Some(SharedMachineIntegerTerm::intern(format, bits.clone()))
-                    }
-                    MachineOperandView::Shared(bits) => {
-                        SharedMachineIntegerTerm::observe_shared(format, bits.clone())
-                    }
-                }
+                SharedMachineIntegerTerm::observe_shared(format, bits.clone())
             }
             _ => None,
         }

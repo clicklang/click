@@ -3933,14 +3933,11 @@ pub(crate) fn single_variable_of_program_value(value: &ProgramValue) -> Option<V
     if let ProgramValue::Bool(word) = numeric {
         return word.written_variable().copied();
     }
-    let (carrier, operand) = numeric.written_integer_operand()?;
+    let (carrier, root) = numeric.written_integer_root()?;
     if carrier.format().bits() > 64 {
         return None;
     }
-    match operand {
-        MachineOperandView::Old(word) => word.written_variable().copied(),
-        MachineOperandView::Shared(_) => operand.variable().copied(),
-    }
+    MachineOperandView::Shared(root).variable().copied()
 }
 
 impl ProgramValue {

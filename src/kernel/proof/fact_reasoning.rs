@@ -926,14 +926,6 @@ fn constant_comparison_subject(
             MachineOperandView::Old(term) => {
                 SharedMachineIntegerTerm::intern(MachineIntegerType::Int32, term.clone())
             }
-            MachineOperandView::Shared(term) if term.machine_conversion_leaf().is_some() => {
-                SharedMachineIntegerTerm::intern(
-                    MachineIntegerType::Int32,
-                    term.machine_conversion_leaf()
-                        .expect("opaque subject")
-                        .clone(),
-                )
-            }
             MachineOperandView::Shared(term) => SharedMachineIntegerTerm::observe_shared(
                 MachineIntegerType::Int32,
                 term.with_machine_observation_type(MachineIntegerType::Int32),
@@ -947,10 +939,11 @@ fn constant_comparison_subject(
     if let Some(view) =
         crate::kernel::machine_integer::comparison::structural_boolean_comparison_view(condition)
     {
-        let [left, right] = view
-            .operands
-            .each_ref()
-            .map(|operand| operand.operand_view());
+        use crate::kernel::machine_integer::comparison::ComparisonOperand;
+        let [left, right] = view.operands.each_ref().map(|operand| match operand {
+            ComparisonOperand::Observation(machine) => machine.operand_view_preserving_casts(),
+            _ => operand.operand_view(),
+        });
         match (
             left.direct_literal().is_some(),
             right.direct_literal().is_some(),
@@ -2389,6 +2382,55 @@ pub(crate) fn fact_conflicts_with_assumptions(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn constant_comparison_subject_keeps_calls_and_conversions_on_their_producers() {
+        use super::*;
+        use crate::kernel::test_terms::{int32_literal, int32_variable};
+        use crate::kernel::{KernelTerm, KernelTermExport, KernelType, MachineOperandView::Shared};
+        let _session = crate::kernel::VerificationSession::enter();
+        let ty = MachineIntegerType::Int32;
+        let call = |id| {
+            KernelTerm::fixture_call(
+                KernelType::Program(ty.program_type()),
+                "subject".into(),
+                vec![int32_variable(id)],
+            )
+        };
+        let subject = |left: &KernelTerm, right: &KernelTerm| {
+            let field = StoredConditionTerm::written_machine_comparison(
+                ty,
+                crate::kernel::CompareRelation::LessThan,
+                [Shared(left), Shared(right)],
+            );
+            constant_comparison_subject(field.producer_view()).expect("one constant operand")
+        };
+        let guard = StoredConditionTerm::written_machine_comparison(
+            ty,
+            crate::kernel::CompareRelation::LessThan,
+            [Shared(&int32_variable(895165)), Shared(&int32_literal(3))],
+        );
+        let producers = [
+            call(895165),
+            call(895166),
+            KernelTerm::bool_cast(ty, guard.kernel_operand()).unwrap(),
+            KernelTerm::integer_to_machine(
+                ty,
+                KernelTerm::variable(KernelType::Integer, Variable(895165)),
+            )
+            .unwrap(),
+        ];
+        let exports = KernelTermExport::machine_export_count();
+        let mut previous = Vec::new();
+        for (case, producer) in producers.iter().enumerate() {
+            assert!(!producer.has_machine_leaf_output(), "input {case}");
+            let key = subject(producer, &int32_literal(1));
+            assert!(key == subject(&int32_literal(0), producer));
+            assert!(!previous.contains(&key));
+            previous.push(key);
+            assert!(!producer.has_machine_leaf_output(), "observed {case}");
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
 
     #[test]
     fn overflow_polarity_forms_keep_the_written_operands_without_export() {
