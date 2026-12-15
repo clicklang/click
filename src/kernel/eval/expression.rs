@@ -5821,8 +5821,8 @@ mod pointer_integer_cast_identity_tests {
         let resources = ResourceContext::new().unchecked_with_fact(ResourceFact::view_memory(
             MemoryRange::from_pointer_value(
                 &source,
-                crate::kernel::MachineOperandView::Old(&0u32.into()),
-                crate::kernel::MachineOperandView::Old(&1u32.into()),
+                crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(0)),
+                crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(1)),
                 4,
             ),
         ));

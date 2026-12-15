@@ -10614,10 +10614,10 @@ mod wide_range_reader_tests {
     #[test]
     fn wide_missing_ranges_are_rendered_or_omitted_without_signed_readers() {
         let base = Address::symbolic(Variable(985_400));
-        let wide = MemoryRange::new_wide(
+        let wide = crate::kernel::test_terms::wide_range(
             base,
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(1 << 33)),
+            crate::kernel::test_terms::uint64_literal(0),
+            crate::kernel::test_terms::uint64_literal(1 << 33),
             1,
         );
         assert!(describe_source_range(&wide, ParameterBinding::default()).is_none());

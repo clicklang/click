@@ -401,11 +401,7 @@ mod tests {
             base.clone(),
             crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(4)),
         )));
-        let held = MemoryRange::new(
-            base.clone(),
-            crate::kernel::MachineOperandView::Old(&0u32.into()),
-            crate::kernel::MachineOperandView::Old(&8u32.into()),
-        );
+        let held = crate::kernel::test_terms::int32_literal_range(base.clone(), 0, 8);
         let before = PureFactContext::new().assume_condition_field(
             StoredConditionTerm::address_equal(&read.address().clone(), &base),
             true,

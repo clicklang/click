@@ -4493,9 +4493,7 @@ fn a_missing_memory_fact_is_reported_as_a_place() {
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_30")]
 fn memory_ranges_use_fields_or_correctly_scaled_source_elements() {
-    use crate::kernel::{
-        Address, AddressBase, AddressOffset, MemoryRange, OldMachineTerm, Pointer, ProgramType,
-    };
+    use crate::kernel::{Address, AddressBase, AddressOffset, Pointer, ProgramType};
     let c_source = "struct cell { int32 a; int32 b; int32 c; }; struct outer { int32 head; struct cell inner; int32 tail; }; int32 read(struct outer* p) { return p->tail; }";
     let functions = syntax::parse_functions(c_source).unwrap();
     let parameters = functions[0].parameters();
@@ -4517,12 +4515,7 @@ fn memory_ranges_use_fields_or_correctly_scaled_source_elements() {
         (0, 10, 4, "p[0..2]"),
         (1, 3, 1, "((char *)p)[1..3]"),
     ] {
-        let range = MemoryRange::new_with_element_width(
-            base.clone(),
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(low)),
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(high)),
-            width,
-        );
+        let range = crate::kernel::test_terms::int32_width_range(base.clone(), low, high, width);
         assert_eq!(
             super::diagnostics::describe_memory_range(
                 &range,

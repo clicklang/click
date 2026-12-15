@@ -150,11 +150,7 @@ mod tests {
             vec![program_parameter("p", ProgramType::Int32Pointer)],
             program_return(crate::kernel::program_expression::int32_literal(0)),
         );
-        let range = MemoryRange::new(
-            base,
-            crate::kernel::MachineOperandView::Old(&0u32.into()),
-            crate::kernel::MachineOperandView::Old(&8u32.into()),
-        );
+        let range = crate::kernel::test_terms::int32_literal_range(base, 0, 8);
         (state, function, segment, range)
     }
 

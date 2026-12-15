@@ -9,11 +9,8 @@ fn automatic_lifetime_end_consumes_only_local_construction_ownership() {
     let mut samples = Vec::new();
     for size in [16, 64, 256, 1024] {
         let pointer = SymbolicMemory::local_pointer("selected");
-        let owner = ResourceFact::own_memory(MemoryRange::new_with_element_width(
-            pointer,
-            crate::kernel::MachineOperandView::Old(&0u32.into()),
-            crate::kernel::MachineOperandView::Old(&16u32.into()),
-            1,
+        let owner = ResourceFact::own_memory(crate::kernel::test_terms::int32_width_range(
+            pointer, 0, 16, 1,
         ));
         let mut resources = ResourceContext::new().unchecked_with_fact(owner.clone());
         for i in 0..size {

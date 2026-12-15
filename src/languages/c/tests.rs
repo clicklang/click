@@ -3585,22 +3585,14 @@ fn c_static_array_parity_rejects_invalid_initializers() {
     }
 }
 
-fn memory_range(
-    base: crate::kernel::Address,
-    start: impl Into<crate::kernel::OldMachineTerm>,
-    end: impl Into<crate::kernel::OldMachineTerm>,
-) -> crate::kernel::MemoryRange {
-    crate::kernel::MemoryRange::new(
-        base,
-        crate::kernel::MachineOperandView::Old(&start.into()),
-        crate::kernel::MachineOperandView::Old(&end.into()),
-    )
+fn memory_range(base: crate::kernel::Address, start: u32, end: u32) -> crate::kernel::MemoryRange {
+    crate::kernel::test_terms::int32_literal_range(base, start, end)
 }
 
 fn view_memory_context(
     base: crate::kernel::Address,
-    start: impl Into<crate::kernel::OldMachineTerm>,
-    end: impl Into<crate::kernel::OldMachineTerm>,
+    start: u32,
+    end: u32,
 ) -> crate::kernel::ResourceContext {
     crate::kernel::ResourceContext::new().unchecked_with_fact(
         crate::kernel::ResourceFact::view_memory(memory_range(base, start, end)),
@@ -3609,8 +3601,8 @@ fn view_memory_context(
 
 fn own_memory_context(
     base: crate::kernel::Address,
-    start: impl Into<crate::kernel::OldMachineTerm>,
-    end: impl Into<crate::kernel::OldMachineTerm>,
+    start: u32,
+    end: u32,
 ) -> crate::kernel::ResourceContext {
     crate::kernel::ResourceContext::new().unchecked_with_fact(
         crate::kernel::ResourceFact::own_memory(memory_range(base, start, end)),

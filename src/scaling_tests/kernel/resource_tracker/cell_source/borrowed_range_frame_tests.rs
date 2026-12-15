@@ -13,7 +13,7 @@ fn borrowed_range_frame_is_indexed_full_width_and_authority_scoped() {
         let count = OldMachineTerm::var(Variable(9_897_003));
         let backing = MemoryRange::new_with_element_width(
             data,
-            crate::kernel::MachineOperandView::Old(&0u32.into()),
+            crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(0)),
             crate::kernel::MachineOperandView::Old(&count),
             4,
         );
@@ -100,7 +100,7 @@ fn borrowed_range_frame_is_indexed_full_width_and_authority_scoped() {
         assert!(work < 200, "size={size}, work={work}");
         let wider_range = MemoryRange::new_with_element_width(
             backing.base().clone(),
-            crate::kernel::MachineOperandView::Old(&0u32.into()),
+            crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(0)),
             crate::kernel::MachineOperandView::Old(&OldMachineTerm::add(
                 count.clone(),
                 1u32.into(),

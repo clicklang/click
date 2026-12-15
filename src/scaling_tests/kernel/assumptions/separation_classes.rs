@@ -16,18 +16,12 @@ fn separation_class_lookup_visits_only_the_selected_payload() {
                 scale_int32_root(int32_var(Variable(9_884_003)), 4),
             );
             let separation = |left, right| Proposition::ResourceSeparate {
-                left: Box::new(Resource::Memory(MemoryRange::new_with_element_width(
-                    left,
-                    crate::kernel::MachineOperandView::Old(&0u32.into()),
-                    crate::kernel::MachineOperandView::Old(&8u32.into()),
-                    1,
-                ))),
-                right: Box::new(Resource::Memory(MemoryRange::new_with_element_width(
-                    right,
-                    crate::kernel::MachineOperandView::Old(&0u32.into()),
-                    crate::kernel::MachineOperandView::Old(&8u32.into()),
-                    1,
-                ))),
+                left: Box::new(Resource::Memory(
+                    crate::kernel::test_terms::int32_width_range(left, 0, 8, 1),
+                )),
+                right: Box::new(Resource::Memory(
+                    crate::kernel::test_terms::int32_width_range(right, 0, 8, 1),
+                )),
             };
             let mut context = PureFactContext::new();
             for index in 0..size {
@@ -81,14 +75,8 @@ fn exact_separation_lookup_ignores_related_widths_and_alias_history() {
         let model = pointer(9_940_001);
         let source = pointer(9_940_002);
         let copied = pointer(9_940_003);
-        let range = |p, n: u32| {
-            Resource::Memory(MemoryRange::new_with_element_width(
-                p,
-                crate::kernel::MachineOperandView::Old(&0u32.into()),
-                crate::kernel::MachineOperandView::Old(&n.into()),
-                1,
-            ))
-        };
+        let range =
+            |p, n: u32| Resource::Memory(crate::kernel::test_terms::int32_width_range(p, 0, n, 1));
         let separated = |a, an, b, bn| Proposition::ResourceSeparate {
             left: Box::new(range(a, an)),
             right: Box::new(range(b, bn)),
@@ -146,12 +134,7 @@ fn symbolic_size_span_lookup_visits_only_its_authority() {
             Resource::Memory(MemoryRange::of_access(&p, AccessExtent::Object(parameter)))
         };
         let bytes = |p: Address, n: u32| {
-            Resource::Memory(MemoryRange::new_with_element_width(
-                p,
-                crate::kernel::MachineOperandView::Old(&0u32.into()),
-                crate::kernel::MachineOperandView::Old(&n.into()),
-                1,
-            ))
+            Resource::Memory(crate::kernel::test_terms::int32_width_range(p, 0, n, 1))
         };
         let separated = |left, right| Proposition::ResourceSeparate {
             left: Box::new(left),

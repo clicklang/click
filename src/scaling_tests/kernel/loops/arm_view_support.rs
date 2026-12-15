@@ -5,10 +5,10 @@ fn republished_arm_view_keeps_support_at_growing_context_sizes() {
     let mut costs = Vec::new();
     for size in [1, 16, 64, 256] {
         let _session = crate::kernel::VerificationSession::enter();
-        let range = MemoryRange::new(
+        let range = crate::kernel::test_terms::int32_literal_range(
             Address::symbolic(Variable(8_390_080)),
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(1)),
+            0,
+            1,
         );
         let owner = ResourceFact::own_memory(range.clone());
         let view = ResourceFact::view_memory(range);

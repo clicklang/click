@@ -39,8 +39,8 @@ fn typed_access_does_not_search_unrelated_address_equalities_or_ranges() {
         let mut resources = ResourceContext::new().unchecked_with_fact(ResourceFact::view_memory(
             MemoryRange::from_pointer_value(
                 &b,
-                crate::kernel::MachineOperandView::Old(&0u32.into()),
-                crate::kernel::MachineOperandView::Old(&1u32.into()),
+                crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(0)),
+                crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(1)),
                 4,
             ),
         ));
@@ -56,8 +56,8 @@ fn typed_access_does_not_search_unrelated_address_equalities_or_ranges() {
             resources = resources.unchecked_with_fact(ResourceFact::view_memory(
                 MemoryRange::from_pointer_value(
                     &unrelated,
-                    crate::kernel::MachineOperandView::Old(&0u32.into()),
-                    crate::kernel::MachineOperandView::Old(&1u32.into()),
+                    crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(0)),
+                    crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(1)),
                     4,
                 ),
             ));

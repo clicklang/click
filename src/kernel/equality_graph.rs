@@ -4302,10 +4302,10 @@ mod tests {
             .map(|end| {
                 std::sync::Arc::new(crate::kernel::ExecutionPureFact::certified(
                     domain
-                        .opaque_coverage_fact(&crate::kernel::MemoryRange::new(
+                        .opaque_coverage_fact(&crate::kernel::test_terms::int32_literal_range(
                             at(symbolic(985_100), 0),
-                            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
-                            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(end)),
+                            0,
+                            end,
                         ))
                         .expect("coverage names the opaque domain"),
                 ))

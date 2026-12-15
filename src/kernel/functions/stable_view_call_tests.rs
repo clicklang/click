@@ -3004,7 +3004,7 @@ fn local_storage_classification_does_not_restore_partial_or_aliased_authority() 
         if case != "implicit" {
             let range = MemoryRange::new(
                 other,
-                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(0)),
                 crate::kernel::MachineOperandView::Old(&if matches!(
                     case,
                     "aliased_whole" | "owner_with_alias_fact"

@@ -608,12 +608,7 @@ fn sequential_free_pointer_frames_stay_near_linear() {
         let value = Address::symbolic(Variable(951_001));
         let mut memory = SymbolicMemory::new().store(cell.clone(), ProgramValue::pointer(value));
         let mut resources = ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(
-            MemoryRange::new_with_element_width(
-                cell.clone(),
-                crate::kernel::MachineOperandView::Old(&0u32.into()),
-                crate::kernel::MachineOperandView::Old(&1u32.into()),
-                8,
-            ),
+            crate::kernel::test_terms::int32_width_range(cell.clone(), 0, 1, 8),
         ));
         let bases = (0..count)
             .map(|index| {

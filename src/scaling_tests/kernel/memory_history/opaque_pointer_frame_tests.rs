@@ -429,14 +429,7 @@ fn complete_word_frame_refusal_ignores_the_number_of_observations() {
             &before,
             &field,
         );
-        let range = |p| {
-            Resource::Memory(MemoryRange::new_with_element_width(
-                p,
-                crate::kernel::MachineOperandView::Old(&0u32.into()),
-                crate::kernel::MachineOperandView::Old(&1u32.into()),
-                8,
-            ))
-        };
+        let range = |p| Resource::Memory(crate::kernel::test_terms::int32_width_range(p, 0, 1, 8));
         let context = PureFactContext::new().assume_proposition(Proposition::ResourceSeparate {
             left: Box::new(range(write)),
             right: Box::new(range(field.clone())),

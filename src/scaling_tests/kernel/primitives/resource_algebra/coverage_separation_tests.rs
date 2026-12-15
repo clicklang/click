@@ -26,7 +26,7 @@ fn range_coverage_ignores_related_separations() {
                     true,
                     true,
                 ),
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
+                crate::kernel::test_terms::view(&crate::kernel::test_terms::uint64_literal(0)),
                 crate::kernel::MachineOperandView::Old(&length),
                 1,
             )
@@ -49,17 +49,17 @@ fn range_coverage_ignores_related_separations() {
                     OldMachineTerm::var(Variable(9_890_000 + index)),
                     OldMachineTerm::uint64_constant(8),
                 ),
-                MemoryRange::new_wide(
+                crate::kernel::test_terms::wide_range(
                     Address::symbolic(Variable(9_891_000 + index)),
-                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
-                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(8)),
+                    crate::kernel::test_terms::uint64_literal(0),
+                    crate::kernel::test_terms::uint64_literal(8),
                     1,
                 ),
             ));
         }
         let held = MemoryRange::new_wide(
             base.clone(),
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
+            crate::kernel::test_terms::view(&crate::kernel::test_terms::uint64_literal(0)),
             crate::kernel::MachineOperandView::Old(&n),
             1,
         );

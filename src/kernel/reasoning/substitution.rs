@@ -2935,10 +2935,10 @@ mod resource_frame_substitution_tests {
             AddressBase::Concrete("substitution:replacement".into()),
             AddressOffset::constant(2),
         );
-        let range = MemoryRange::new(
+        let range = crate::kernel::test_terms::int32_literal_range(
             Address::new(AddressBase::Symbolic(from), AddressOffset::constant(0)),
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(1)),
+            0,
+            1,
         );
         let statement = ProgramStatement::Loop {
             test: crate::kernel::LoopTestRegion::expression(

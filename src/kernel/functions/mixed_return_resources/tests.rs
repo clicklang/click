@@ -953,10 +953,10 @@ fn fixed_range_transfers_preserve_typed_widths_and_partial_frames() {
         let facts = PureFactContext::new();
         let pointer = Address::symbolic(Variable(8_910_000));
         let owner = |from, to| {
-            ResourceFact::own_memory(MemoryRange::new_with_element_width(
+            ResourceFact::own_memory(crate::kernel::test_terms::int32_width_range(
                 pointer.clone(),
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(from)),
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(to)),
+                from,
+                to,
                 width,
             ))
         };
@@ -1035,17 +1035,14 @@ fn fixed_range_matching_retains_bound_types_width_and_single_use() {
         .with_memory(SymbolicMemory::new().with_block(pointer.base.clone(), 1024))
         .with_resource_context(
             ResourceContext::new_with_equalities(&facts).unchecked_with_facts([
-                ResourceFact::own_memory(MemoryRange::new_with_element_width(
+                ResourceFact::own_memory(crate::kernel::test_terms::int32_width_range(
                     pointer.clone(),
-                    crate::kernel::MachineOperandView::Old(&2u32.into()),
-                    crate::kernel::MachineOperandView::Old(&5u32.into()),
+                    2,
+                    5,
                     8,
                 )),
-                ResourceFact::own_memory(MemoryRange::new_with_element_width(
-                    pointer,
-                    crate::kernel::MachineOperandView::Old(&6u32.into()),
-                    crate::kernel::MachineOperandView::Old(&8u32.into()),
-                    8,
+                ResourceFact::own_memory(crate::kernel::test_terms::int32_width_range(
+                    pointer, 6, 8, 8,
                 )),
             ]),
         );
@@ -1120,10 +1117,10 @@ fn fixed_wide_range_returns_keep_their_original_index_kind() {
     let facts = PureFactContext::new();
     let pointer = Address::symbolic(Variable(8_910_002));
     let range = |start, end| {
-        ResourceFact::own_memory(MemoryRange::new_wide(
+        ResourceFact::own_memory(crate::kernel::test_terms::wide_range(
             pointer.clone(),
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(start)),
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(end)),
+            crate::kernel::test_terms::uint64_literal(start),
+            crate::kernel::test_terms::uint64_literal(end),
             8,
         ))
     };

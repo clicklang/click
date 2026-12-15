@@ -338,10 +338,8 @@ fn scalar_array_checks_pointer_operands_without_exporting_match_arms() {
         state
             .clone()
             .with_resource_context(ResourceContext::new().unchecked_with_fact(
-                ResourceFact::own_memory(MemoryRange::new(
-                    base,
-                    crate::kernel::MachineOperandView::Old(&0u32.into()),
-                    crate::kernel::MachineOperandView::Old(&2u32.into()),
+                ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
+                    base, 0, 2,
                 )),
             ));
     for (state, has_authority) in [(state, false), (with_authority, true)] {

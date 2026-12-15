@@ -254,10 +254,10 @@ pub(super) mod tests {
         boundary.record(source, vec![], body.escrow_boundary());
         for (start, succeeds) in [(0, false), (2, true)] {
             let held = ResourceContext::new_with_equalities(&facts).unchecked_with_fact(
-                ResourceFact::own_memory(MemoryRange::new(
+                ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
                     p.clone(),
-                    crate::kernel::MachineOperandView::Old(&start.into()),
-                    crate::kernel::MachineOperandView::Old(&(start + 1).into()),
+                    start,
+                    start + 1,
                 )),
             );
             assert_eq!(
@@ -292,10 +292,10 @@ pub(super) mod tests {
         let (head, definitions) = case(p.clone(), 1, 8_930_300);
         let mut plan = ConsumedCellReturns::default();
         plan.retain_frontier(
-            [MemoryRange::new(
+            [crate::kernel::test_terms::int32_literal_range(
                 p.clone(),
-                crate::kernel::MachineOperandView::Old(&0u32.into()),
-                crate::kernel::MachineOperandView::Old(&1u32.into()),
+                0,
+                1,
             )],
             &facts,
         );

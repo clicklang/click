@@ -1345,12 +1345,7 @@ fn constructed_composite_observation_preserves_the_owner_beside_growing_frames()
                     9_832_000 + if related { 0 } else { u64::from(index) },
                 ));
                 frame = frame.unchecked_with_fact(ResourceFact::own_memory(
-                    MemoryRange::new_with_element_width(
-                        base,
-                        crate::kernel::MachineOperandView::Old(&(index * 4).into()),
-                        crate::kernel::MachineOperandView::Old(&(index * 4 + 1).into()),
-                        1,
-                    ),
+                    crate::kernel::test_terms::int32_width_range(base, index * 4, index * 4 + 1, 1),
                 ));
             }
             let support = frame.unique_owned_occurrence_for_fact(&selected).unwrap().0;
@@ -1545,12 +1540,8 @@ fn naming_a_resource_range_visits_its_cells_and_preserves_existing_values() {
             let before = ExecutionState::new()
                 .with_memory(memory)
                 .begin_function_entry_memory();
-            let range = MemoryRange::new_with_element_width(
-                base.clone(),
-                crate::kernel::MachineOperandView::Old(&0u32.into()),
-                crate::kernel::MachineOperandView::Old(&length.into()),
-                stride,
-            );
+            let range =
+                crate::kernel::test_terms::int32_width_range(base.clone(), 0, length, stride);
             let (after, work) = crate::instrumentation::measure_deterministic_work(|| {
                 before.naming_resource_cells([(&layout, &range)])
             });

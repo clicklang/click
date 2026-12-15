@@ -106,11 +106,13 @@ fn iterated_exposure_preserves_the_frame_without_admission_or_normalization() {
                 let mut owners = Vec::new();
                 for index in 0..count {
                     if axis == "owners" {
-                        owners.push(ResourceFact::own_memory(MemoryRange::new(
-                            base.clone(),
-                            crate::kernel::MachineOperandView::Old(&(32 + index as u32 * 2).into()),
-                            crate::kernel::MachineOperandView::Old(&(33 + index as u32 * 2).into()),
-                        )));
+                        owners.push(ResourceFact::own_memory(
+                            crate::kernel::test_terms::int32_literal_range(
+                                base.clone(),
+                                32 + index as u32 * 2,
+                                33 + index as u32 * 2,
+                            ),
+                        ));
                     } else if axis != "range premises" {
                         let alias = if axis == "aliases" {
                             Address::symbolic(Variable(9_980_000 + index))
@@ -125,11 +127,9 @@ fn iterated_exposure_preserves_the_frame_without_admission_or_normalization() {
                 }
                 // A retained owner and its supported observation share the data
                 // block. Neither its identity nor its dependency may be rebuilt.
-                let retained = ResourceFact::own_memory(MemoryRange::new(
-                    base.clone(),
-                    crate::kernel::MachineOperandView::Old(&200u32.into()),
-                    crate::kernel::MachineOperandView::Old(&201u32.into()),
-                ));
+                let retained = ResourceFact::own_memory(
+                    crate::kernel::test_terms::int32_literal_range(base.clone(), 200, 201),
+                );
                 owners.push(retained.clone());
                 let (resources, inserted) = ResourceContext::new_with_equalities(&facts)
                     .unchecked_with_facts_and_occurrences(owners);
@@ -148,11 +148,9 @@ fn iterated_exposure_preserves_the_frame_without_admission_or_normalization() {
                     .unchecked_with_supported_facts_from_occurrence_with_memory_and_occurrences(
                         retained_source,
                         &retained,
-                        [ResourceFact::view_memory(MemoryRange::new(
-                            base.clone(),
-                            crate::kernel::MachineOperandView::Old(&200u32.into()),
-                            crate::kernel::MachineOperandView::Old(&201u32.into()),
-                        ))],
+                        [ResourceFact::view_memory(
+                            crate::kernel::test_terms::int32_literal_range(base.clone(), 200, 201),
+                        )],
                         &memory,
                     );
                 let view = observed[0].1;

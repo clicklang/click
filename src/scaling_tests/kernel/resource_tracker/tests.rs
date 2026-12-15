@@ -30,12 +30,7 @@ fn loop_kept_pointer_frame_ignores_unrelated_owners_and_ambiguous_buckets() {
         let field = Address::symbolic(Variable(980115));
         let ambiguous = Address::symbolic(Variable(980116));
         let range = |base: Address, count: u32| {
-            MemoryRange::new_with_element_width(
-                base,
-                crate::kernel::MachineOperandView::Old(&0u32.into()),
-                crate::kernel::MachineOperandView::Old(&count.into()),
-                1,
-            )
+            crate::kernel::test_terms::int32_width_range(base, 0, count, 1)
         };
         let mut owners = ResourceContext::new()
             .unchecked_with_fact(ResourceFact::own_memory(range(field.clone(), 8)));

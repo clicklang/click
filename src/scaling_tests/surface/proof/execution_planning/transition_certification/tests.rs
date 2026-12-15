@@ -10,7 +10,7 @@ fn stated_symbolic_write_separation_ignores_nearby_facts_and_aliases() {
     let memory = |base: &Address, end| {
         Box::new(Resource::Memory(MemoryRange::new_with_element_width(
             base.clone(),
-            crate::kernel::MachineOperandView::Old(&0.into()),
+            crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(0)),
             crate::kernel::MachineOperandView::Old(&end),
             4,
         )))
@@ -20,12 +20,9 @@ fn stated_symbolic_write_separation_ignores_nearby_facts_and_aliases() {
     let goal = separation(cell.clone(), memory(&protected, symbolic(70_104)));
     let fixed_goal = separation(cell.clone(), memory(&protected, 1.into()));
     let fixed_source = separation(
-        Box::new(Resource::Memory(MemoryRange::new_with_element_width(
-            alias.clone(),
-            crate::kernel::MachineOperandView::Old(&0.into()),
-            crate::kernel::MachineOperandView::Old(&4.into()),
-            1,
-        ))),
+        Box::new(Resource::Memory(
+            crate::kernel::test_terms::int32_width_range(alias.clone(), 0, 4, 1),
+        )),
         memory(&protected, 1.into()),
     );
     let mut samples = Vec::new();

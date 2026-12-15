@@ -5046,10 +5046,10 @@ mod wide_range_reader_tests {
     // Even fallback rendering may receive native memory resources.
     #[test]
     fn wide_resource_diagnostics_keep_the_high_bits_of_bounds() {
-        let wide = MemoryRange::new_wide(
+        let wide = crate::kernel::test_terms::wide_range(
             Address::symbolic(Variable(985_500)),
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(1 << 33)),
+            crate::kernel::test_terms::uint64_literal(0),
+            crate::kernel::test_terms::uint64_literal(1 << 33),
             4,
         );
         let fact = Proposition::ResourceContains {

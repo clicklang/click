@@ -1006,12 +1006,7 @@ fn offset_alias_overlap_uses_exact_bytes_and_ignores_unrelated_facts() {
             let context = assumptions
                 .clone()
                 .assume_condition_field(equality.clone(), true);
-            let query = MemoryRange::new_with_element_width(
-                q.clone(),
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(1)),
-                width,
-            );
+            let query = crate::kernel::test_terms::int32_width_range(q.clone(), 0, 1, width);
             let (actual, work) = crate::instrumentation::measure_deterministic_work(|| {
                 protected_range_proven_overlapping(&query, &protected, &context)
             });
@@ -1132,10 +1127,10 @@ fn active_memory_witness_ignores_unrelated_live_borrows() {
 fn mixed_width_view_backing_joins_only_its_own_pieces() {
     let (ledger, caller, callee) = participants();
     let piece = |start: u32, end: u32, width: u32| {
-        ResourceFact::own_memory(crate::kernel::MemoryRange::new_with_element_width(
+        ResourceFact::own_memory(crate::kernel::test_terms::int32_width_range(
             Address::new("buffer".into(), AddressOffset::constant(0)),
-            crate::kernel::MachineOperandView::Old(&crate::kernel::OldMachineTerm::constant(start)),
-            crate::kernel::MachineOperandView::Old(&crate::kernel::OldMachineTerm::constant(end)),
+            start,
+            end,
             width,
         ))
     };
@@ -1442,7 +1437,7 @@ fn writes_without_active_memory_borrows_do_not_walk_pointer_aliases() {
                 };
                 let range = MemoryRange::new_with_element_width(
                     base,
-                    crate::kernel::MachineOperandView::Old(&0u32.into()),
+                    crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(0)),
                     crate::kernel::MachineOperandView::Old(&end),
                     4,
                 );

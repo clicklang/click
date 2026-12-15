@@ -555,14 +555,8 @@ fn graph_aliased_range_membership_checks_complete_access_and_scales() {
     let read_bridge = Address::symbolic(Variable(160_006));
     let write = write_base.offset_by_bytes(8);
     let read = read_base.offset_by_bytes(8);
-    let range = |base: &Address, end| {
-        MemoryRange::new_with_element_width(
-            base.clone(),
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(8)),
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(end)),
-            1,
-        )
-    };
+    let range =
+        |base: &Address, end| crate::kernel::test_terms::int32_width_range(base.clone(), 8, end, 1);
     let separation = |end| Proposition::ResourceSeparate {
         left: Box::new(Resource::Memory(range(&write_model, end))),
         right: Box::new(Resource::Memory(range(&read_model, end))),
@@ -642,7 +636,7 @@ fn local_lifetime_end_retains_complete_separated_range_evidence_and_scales() {
         let bytes = |base, end| {
             MemoryRange::new_with_element_width(
                 base,
-                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(0)),
                 crate::kernel::MachineOperandView::Old(&end),
                 1,
             )

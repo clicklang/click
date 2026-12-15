@@ -5456,11 +5456,7 @@ void child_release(struct child* obj) {
                 ),
             )
         };
-        let range = MemoryRange::new(
-            base,
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(4)),
-        );
+        let range = crate::kernel::test_terms::int32_literal_range(base, 0, 4);
         let own = ResourceFact::own_memory(range.clone());
         let view = ResourceFact::view_memory(range);
         let support_resources = ResourceContext::new().unchecked_with_fact(own.clone());
@@ -5562,7 +5558,7 @@ void child_release(struct child* obj) {
         ));
         let range = MemoryRange::new(
             pointer,
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+            crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(0)),
             crate::kernel::MachineOperandView::Old(&span),
         );
         let own = ResourceFact::own_memory(range.clone());
@@ -5747,10 +5743,10 @@ mod wide_range_reader_tests {
     #[test]
     fn wide_composite_materialization_keeps_the_state_without_enumerating_cells() {
         let base = Address::symbolic(Variable(985_600));
-        let wide = MemoryRange::new_wide(
+        let wide = crate::kernel::test_terms::wide_range(
             base.clone(),
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(1 << 33)),
+            crate::kernel::test_terms::uint64_literal(0),
+            crate::kernel::test_terms::uint64_literal(1 << 33),
             4,
         );
         let literal = || SyntaxTerm::IntegerLiteral("0".into());
@@ -5779,10 +5775,10 @@ mod wide_range_reader_tests {
         assert_eq!(result.diagnostic_identity(), memory.diagnostic_identity());
         // The range kind also matters when the shared term representation has
         // legacy constant nodes: they must not trigger signed enumeration.
-        let tagged = MemoryRange::new_wide(
+        let tagged = crate::kernel::test_terms::wide_range(
             base,
-            crate::kernel::MachineOperandView::Old(&0u32.into()),
-            crate::kernel::MachineOperandView::Old(&8u32.into()),
+            crate::kernel::test_terms::int32_literal(0),
+            crate::kernel::test_terms::int32_literal(8),
             4,
         );
         let clause = ResourceClause::OwnMemory(ContractSegment {
@@ -6472,11 +6468,8 @@ mod declared_scalar_field_observation_tests {
                     ProgramExpression::value(ProgramValue::pointer(base.clone())),
                     ProgramType::Int32,
                 );
-                let range = MemoryRange::new(
-                    base.clone(),
-                    crate::kernel::MachineOperandView::Old(&0.into()),
-                    crate::kernel::MachineOperandView::Old(&(1 + padding).into()),
-                );
+                let range =
+                    crate::kernel::test_terms::int32_literal_range(base.clone(), 0, 1 + padding);
                 let (clause, fact) = if viewed {
                     (
                         ResourceClause::ViewMemory(segment),
@@ -6532,10 +6525,10 @@ mod declared_scalar_field_observation_tests {
             memory.clone(),
             &crate::kernel::ProgramPoint::of_memory(&memory),
             &ResourceClause::OwnMemory(segment),
-            &ResourceFact::own_memory(MemoryRange::new(
+            &ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
                 base.clone(),
-                crate::kernel::MachineOperandView::Old(&0.into()),
-                crate::kernel::MachineOperandView::Old(&2.into()),
+                0,
+                2,
             )),
             false,
         )
@@ -6582,10 +6575,10 @@ mod declared_scalar_field_observation_tests {
             SymbolicMemory::new(),
             &source,
             &ResourceClause::OwnMemory(segment),
-            &ResourceFact::own_memory(MemoryRange::new(
+            &ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
                 base.clone(),
-                crate::kernel::MachineOperandView::Old(&0.into()),
-                crate::kernel::MachineOperandView::Old(&2.into()),
+                0,
+                2,
             )),
             false,
         )
@@ -6619,10 +6612,10 @@ mod declared_scalar_field_observation_tests {
                 SymbolicMemory::new(),
                 &source,
                 &ResourceClause::OwnMemory(segment),
-                &ResourceFact::own_memory(MemoryRange::new(
+                &ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
                     base.clone(),
-                    crate::kernel::MachineOperandView::Old(&0.into()),
-                    crate::kernel::MachineOperandView::Old(&2.into()),
+                    0,
+                    2,
                 )),
                 false,
             )
@@ -6653,11 +6646,7 @@ mod declared_scalar_field_observation_tests {
                 ),
                 ProgramType::Int32,
             );
-            let range = MemoryRange::new(
-                base.clone(),
-                crate::kernel::MachineOperandView::Old(&0.into()),
-                crate::kernel::MachineOperandView::Old(&(count + 4).into()),
-            );
+            let range = crate::kernel::test_terms::int32_literal_range(base.clone(), 0, count + 4);
             let memory = SymbolicMemory::new();
             let named = materialize_composite_resource_cells_from_state(
                 memory.clone(),

@@ -438,10 +438,10 @@ fn numeric_resource_facts_do_not_repeat_the_canonical_read_walk() {
         );
         let memory = SymbolicMemory::new().with_call_memory_havoc(
             Variable(719_101),
-            &[MemoryRange::new_with_element_width(
+            &[crate::kernel::test_terms::int32_width_range(
                 input(719_102),
-                crate::kernel::MachineOperandView::Old(&0u32.into()),
-                crate::kernel::MachineOperandView::Old(&1u32.into()),
+                0,
+                1,
                 8,
             )],
             &context,

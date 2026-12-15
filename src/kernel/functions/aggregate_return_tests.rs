@@ -222,10 +222,10 @@ fn construction_binding_retains_the_full_destination_borrow_requirement() {
     let _session = crate::kernel::VerificationSession::enter();
     let state = allocate_destination(&ExecutionState::new(), "node");
     let destination = state.locals.slot("node").unwrap().clone();
-    let view = ResourceFact::view_memory(MemoryRange::new_with_element_width(
+    let view = ResourceFact::view_memory(crate::kernel::test_terms::int32_width_range(
         destination.clone(),
-        crate::kernel::MachineOperandView::Old(&0u32.into()),
-        crate::kernel::MachineOperandView::Old(&8u32.into()),
+        0,
+        8,
         1,
     ));
     let (_, occurrences) =
@@ -257,12 +257,7 @@ fn construction_binding_retains_the_full_destination_borrow_requirement() {
     };
     assert!(obligation.requires_statement_entry());
     let bytes = node_layout().size_bytes();
-    let range = MemoryRange::new_with_element_width(
-        destination.clone(),
-        crate::kernel::MachineOperandView::Old(&0u32.into()),
-        crate::kernel::MachineOperandView::Old(&bytes.into()),
-        1,
-    );
+    let range = crate::kernel::test_terms::int32_width_range(destination.clone(), 0, bytes, 1);
     assert_eq!(
         obligation.proposition(),
         &ledger.memory_access_requirement(&range).unwrap(),
@@ -311,10 +306,10 @@ fn direct_native_construction_distinguishes_fields_from_padding() {
     // The 16-byte layout writes an 8-byte pointer and a 4-byte scalar.
     // A borrow at byte 12 covers only padding. A borrow at byte 8 covers a field.
     for (borrow_offset, separates) in [(12, true), (8, false)] {
-        let view = ResourceFact::view_memory(MemoryRange::new_with_element_width(
+        let view = ResourceFact::view_memory(crate::kernel::test_terms::int32_width_range(
             destination.offset_by_bytes(borrow_offset),
-            crate::kernel::MachineOperandView::Old(&0u32.into()),
-            crate::kernel::MachineOperandView::Old(&1u32.into()),
+            0,
+            1,
             1,
         ));
         let (_, occurrences) =

@@ -2092,13 +2092,13 @@ mod tests {
         let target = OldMachineTerm::var(Variable(62));
         let source_len = OldMachineTerm::var(Variable(63));
         let target_len = OldMachineTerm::var(Variable(64));
-        let fixed = Resource::Memory(MemoryRange::new(
+        let fixed = Resource::Memory(crate::kernel::test_terms::int32_literal_range(
             Address::new(
                 AddressBase::ExternalArgument,
                 crate::kernel::test_terms::int32_var_offset(Variable(65), 4),
             ),
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(4)),
+            0,
+            4,
         ));
         let range = |base: OldMachineTerm, end: OldMachineTerm| {
             Resource::Memory(MemoryRange::new(
@@ -2106,7 +2106,7 @@ mod tests {
                     AddressBase::ExternalArgument,
                     AddressOffset::scale_int32(base, 4),
                 ),
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+                crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(0)),
                 crate::kernel::MachineOperandView::Old(&end),
             ))
         };

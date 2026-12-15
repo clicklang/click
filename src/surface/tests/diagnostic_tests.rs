@@ -4409,8 +4409,8 @@ fn struct_pointer_pointer_ranges_print_pointer_units() {
     for (start, end) in [(0, 4), (1, 3)] {
         let range = MemoryRange::from_pointer_value(
             &pointer,
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(start)),
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(end)),
+            crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(start)),
+            crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(end)),
             8,
         );
         assert_eq!(

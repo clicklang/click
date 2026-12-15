@@ -29,22 +29,17 @@ fn recorded_store_footprint_matches_only_the_same_written_literal() {
     let _session = VerificationSession::enter();
     let base = Address::symbolic(Variable(102_731));
     let store = MemoryRange::of_access(&base, AccessExtent::Bytes(12));
-    let named = MemoryRange::new_with_element_width(
+    let named = crate::kernel::test_terms::int32_literal_range(base.clone(), 0, 3);
+    let unknown = crate::kernel::test_terms::int32_width_range(
         base.clone(),
-        crate::kernel::MachineOperandView::Old(&0u32.into()),
-        crate::kernel::MachineOperandView::Old(&3u32.into()),
+        0,
+        crate::kernel::test_terms::int32_var(Variable(102_732)),
         4,
     );
-    let unknown = MemoryRange::new_with_element_width(
+    let wide = crate::kernel::test_terms::wide_range(
         base.clone(),
-        crate::kernel::MachineOperandView::Old(&0u32.into()),
-        crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(102_732))),
-        4,
-    );
-    let wide = MemoryRange::new_wide(
-        base.clone(),
-        crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
-        crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(12)),
+        crate::kernel::test_terms::uint64_literal(0),
+        crate::kernel::test_terms::uint64_literal(12),
         1,
     );
 

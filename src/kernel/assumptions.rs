@@ -10248,12 +10248,12 @@ mod contained_range_endpoint_graph_tests {
         let base = Address::symbolic(Variable(9_330_003));
         let parent = MemoryRange::new(
             base.clone(),
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+            crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(0)),
             crate::kernel::MachineOperandView::Old(&endpoint(9_330_001)),
         );
         let child = MemoryRange::new(
             base.clone(),
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+            crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(0)),
             crate::kernel::MachineOperandView::Old(&endpoint(9_330_002)),
         );
         let premise = StoredConditionTerm::int32_equal(variable(9_330_001), variable(9_330_002));
@@ -10289,19 +10289,10 @@ mod contained_range_endpoint_graph_tests {
         // `p[1]` is one byte past `p`, not four, so it is not the parent's
         // single byte at `p + 4`, and `p[4]` is.
         let block = Address::symbolic(Variable(9_330_020));
-        let parent = MemoryRange::new_with_element_width(
-            block.offset_by_bytes(4),
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(1)),
-            1,
-        );
+        let parent =
+            crate::kernel::test_terms::int32_width_range(block.offset_by_bytes(4), 0, 1, 1);
         let byte = |index: u32| {
-            MemoryRange::new_with_element_width(
-                block.clone(),
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(index)),
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(index + 1)),
-                1,
-            )
+            crate::kernel::test_terms::int32_width_range(block.clone(), index, index + 1, 1)
         };
         let facts = PureFactContext::new();
         let _scope = facts.enter_id_scope();
@@ -14279,10 +14270,10 @@ mod execution_variable_ceiling_tests {
     #[test]
     fn composition_ceiling_reads_the_cached_fact_set() {
         let owned = |index: u64| {
-            ResourceFact::own_memory(MemoryRange::new(
+            ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
                 Address::symbolic(execution_variable(index)),
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(4)),
+                0,
+                4,
             ))
         };
         use crate::kernel::reasoning::variable_collection::{
@@ -15000,12 +14991,9 @@ mod shared_load_atom_comparison_tests {
         let _session = crate::kernel::VerificationSession::enter();
         let [a, b, alias] = [998_627, 998_628, 998_629].map(|id| Address::symbolic(Variable(id)));
         let range = |address: &Address| {
-            Box::new(Resource::Memory(MemoryRange::new_with_element_width(
-                address.clone(),
-                crate::kernel::MachineOperandView::Old(&0u32.into()),
-                crate::kernel::MachineOperandView::Old(&1u32.into()),
-                8,
-            )))
+            Box::new(Resource::Memory(
+                crate::kernel::test_terms::int32_width_range(address.clone(), 0, 1, 8),
+            ))
         };
         let separation = Proposition::ResourceSeparate {
             left: range(&a),

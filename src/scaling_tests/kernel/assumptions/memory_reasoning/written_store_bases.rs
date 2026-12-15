@@ -7,11 +7,7 @@ fn ownership_footprint_does_not_walk_pointer_aliases() {
             let _session = crate::kernel::VerificationSession::enter();
             let pointer = |i| Address::symbolic(Variable(991_000 + i));
             let owner = ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(
-                MemoryRange::new(
-                    pointer(0),
-                    crate::kernel::MachineOperandView::Old(&0u32.into()),
-                    crate::kernel::MachineOperandView::Old(&2u32.into()),
-                ),
+                crate::kernel::test_terms::int32_literal_range(pointer(0), 0, 2),
             ));
             let mut facts = PureFactContext::new()
                 .assume_proposition(Proposition::ResourceComposition(owner.clone()))

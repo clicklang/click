@@ -173,10 +173,10 @@ fn concrete_memory_waiters_share_physical_byte_space_across_widths() {
         AddressBase::Concrete("resource-clause-byte-space".to_string()),
         AddressOffset::constant(0),
     );
-    let dependency = ResourceFact::view_memory(MemoryRange::new_with_element_width(
+    let dependency = ResourceFact::view_memory(crate::kernel::test_terms::int32_width_range(
         base.clone(),
-        crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(8)),
-        crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(12)),
+        8,
+        12,
         1,
     ));
     let supplied =

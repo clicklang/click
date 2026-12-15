@@ -32,10 +32,10 @@ fn checked_attachment_is_flat_beside_unrelated_equality_history() {
                 StoredConditionTerm::address_equal(&base.clone(), &alias.clone()),
                 true,
             );
-            let owner = ResourceFact::own_memory(MemoryRange::new_with_element_width(
+            let owner = ResourceFact::own_memory(crate::kernel::test_terms::int32_width_range(
                 base.clone(),
-                crate::kernel::MachineOperandView::Old(&0u32.into()),
-                crate::kernel::MachineOperandView::Old(&4u32.into()),
+                0,
+                4,
                 1,
             ));
             let (((), work), map_work) = crate::persistent::measure_persistent_work(|| {
@@ -155,12 +155,7 @@ fn forks_before_publication_keep_indexed_candidates_without_input_rescans() {
         let mut resources = ResourceContext::new();
         for i in 0..size {
             resources = resources.unchecked_with_fact(ResourceFact::own_memory(
-                MemoryRange::new_with_element_width(
-                    at(i),
-                    crate::kernel::MachineOperandView::Old(&0u32.into()),
-                    crate::kernel::MachineOperandView::Old(&4u32.into()),
-                    1,
-                ),
+                crate::kernel::test_terms::int32_width_range(at(i), 0, 4, 1),
             ));
         }
         // This cold view must be superseded by the completed publication.
@@ -242,10 +237,10 @@ fn normalization_keeps_fork_pairing_without_deferred_input_scans() {
         // Removing a zero owner forces a real normalization replacement and
         // renumbers the remaining entries; a no-op normalize is insufficient.
         let mut resources = ResourceContext::new().unchecked_with_fact(ResourceFact::Own(
-            Resource::Memory(MemoryRange::new_with_element_width(
+            Resource::Memory(crate::kernel::test_terms::int32_width_range(
                 at(size + 2),
-                crate::kernel::MachineOperandView::Old(&0u32.into()),
-                crate::kernel::MachineOperandView::Old(&4u32.into()),
+                0,
+                4,
                 1,
             )),
             Box::new(crate::kernel::test_terms::stored(
@@ -254,12 +249,7 @@ fn normalization_keeps_fork_pairing_without_deferred_input_scans() {
         ));
         for i in (0..size).rev() {
             resources = resources.unchecked_with_fact(ResourceFact::own_memory(
-                MemoryRange::new_with_element_width(
-                    at(i),
-                    crate::kernel::MachineOperandView::Old(&0u32.into()),
-                    crate::kernel::MachineOperandView::Old(&4u32.into()),
-                    1,
-                ),
+                crate::kernel::test_terms::int32_width_range(at(i), 0, 4, 1),
             ));
         }
         resources.synchronize_memory_equalities(&first);
@@ -288,12 +278,7 @@ fn normalization_keeps_fork_pairing_without_deferred_input_scans() {
                                 .concrete_write_entries(&alias, 4, facts)
                                 .is_some_and(|entries| entries.exact())
                         );
-                        let cell = MemoryRange::new_with_element_width(
-                            alias,
-                            crate::kernel::MachineOperandView::Old(&0u32.into()),
-                            crate::kernel::MachineOperandView::Old(&4u32.into()),
-                            1,
-                        );
+                        let cell = crate::kernel::test_terms::int32_width_range(alias, 0, 4, 1);
                         assert_eq!(
                             resources
                                 .memory_fact_candidates(&cell, true, facts)
@@ -351,12 +336,7 @@ fn first_memory_occurrence_on_a_sibling_uses_closed_equality_state() {
         let resources = ResourceContext::new();
         resources.synchronize_memory_equalities(&parent);
         let resources = resources.unchecked_with_fact(ResourceFact::own_memory(
-            MemoryRange::new_with_element_width(
-                at(0),
-                crate::kernel::MachineOperandView::Old(&0u32.into()),
-                crate::kernel::MachineOperandView::Old(&4u32.into()),
-                1,
-            ),
+            crate::kernel::test_terms::int32_width_range(at(0), 0, 4, 1),
         ));
         let (((), work), map_work) = crate::persistent::measure_persistent_work(|| {
             crate::instrumentation::measure_deterministic_work(|| {
@@ -719,12 +699,7 @@ fn write_permission_does_not_enumerate_covering_views() {
             resources = resources.unchecked_with_fact(view(&base, 0, 8 + i));
         }
         resources = resources.unchecked_with_fact(ResourceFact::own_memory(
-            MemoryRange::new_with_element_width(
-                base.clone(),
-                crate::kernel::MachineOperandView::Old(&0u32.into()),
-                crate::kernel::MachineOperandView::Old(&4u32.into()),
-                1,
-            ),
+            crate::kernel::test_terms::int32_width_range(base.clone(), 0, 4, 1),
         ));
         resources.synchronize_memory_equalities(&facts);
         let (((), work), map_work) = crate::persistent::measure_persistent_work(|| {
@@ -806,7 +781,7 @@ fn symbolic_write_permission_does_not_search_views() {
     let query = base.offset_by_elements(crate::kernel::MachineOperandView::Old(&i), 1);
     let owned = MemoryRange::new_with_element_width(
         base.clone(),
-        crate::kernel::MachineOperandView::Old(&1u32.into()),
+        crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(1)),
         crate::kernel::MachineOperandView::Old(&n),
         1,
     );
@@ -817,7 +792,7 @@ fn symbolic_write_permission_does_not_search_views() {
             resources = resources.unchecked_with_fact(ResourceFact::view_memory(
                 MemoryRange::new_with_element_width(
                     base.clone(),
-                    crate::kernel::MachineOperandView::Old(&k.into()),
+                    crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(k)),
                     crate::kernel::MachineOperandView::Old(&n),
                     1,
                 ),
@@ -875,7 +850,7 @@ fn symbolic_partition_read_start_is_indexed_without_searching_other_ranges() {
             .unchecked_with_fact(ResourceFact::view_memory(
                 MemoryRange::new_with_element_width(
                     base.clone(),
-                    crate::kernel::MachineOperandView::Old(&0u32.into()),
+                    crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(0)),
                     crate::kernel::MachineOperandView::Old(&split),
                     1,
                 ),
@@ -892,7 +867,7 @@ fn symbolic_partition_read_start_is_indexed_without_searching_other_ranges() {
             resources = resources.unchecked_with_fact(ResourceFact::view_memory(
                 MemoryRange::new_with_element_width(
                     base.clone(),
-                    crate::kernel::MachineOperandView::Old(&k.into()),
+                    crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(k)),
                     crate::kernel::MachineOperandView::Old(&end),
                     1,
                 ),
@@ -929,10 +904,10 @@ fn indexed_memory_support_and_fragment_consumption_ignore_unrelated_spans() {
         true,
     );
     let own = |base: &Address, start: u32, end: u32| {
-        ResourceFact::own_memory(MemoryRange::new_with_element_width(
+        ResourceFact::own_memory(crate::kernel::test_terms::int32_width_range(
             base.clone(),
-            crate::kernel::MachineOperandView::Old(&start.into()),
-            crate::kernel::MachineOperandView::Old(&end.into()),
+            start,
+            end,
             1,
         ))
     };
@@ -1010,18 +985,13 @@ fn explicit_memory_fragment_composition_scales_with_selected_input() {
         let mut resources = ResourceContext::new_with_equalities(&facts);
         for i in 0..size {
             resources = resources.unchecked_with_fact(ResourceFact::own_memory(
-                MemoryRange::new_with_element_width(
-                    base.clone(),
-                    crate::kernel::MachineOperandView::Old(&i.into()),
-                    crate::kernel::MachineOperandView::Old(&(i + 1).into()),
-                    1,
-                ),
+                crate::kernel::test_terms::int32_width_range(base.clone(), i, i + 1, 1),
             ));
         }
-        let required = ResourceFact::own_memory(MemoryRange::new_with_element_width(
+        let required = ResourceFact::own_memory(crate::kernel::test_terms::int32_width_range(
             base.clone(),
-            crate::kernel::MachineOperandView::Old(&0u32.into()),
-            crate::kernel::MachineOperandView::Old(&size.into()),
+            0,
+            size,
             1,
         ));
         let ((consumed, work), map_work) = crate::persistent::measure_persistent_work(|| {
@@ -1061,10 +1031,10 @@ fn direct_memory_support_does_not_enumerate_overlapping_views() {
     );
     for late_owner in [false, true] {
         for bytes in [4u32, 4096] {
-            let owner = ResourceFact::own_memory(MemoryRange::new_with_element_width(
+            let owner = ResourceFact::own_memory(crate::kernel::test_terms::int32_width_range(
                 p.clone(),
-                crate::kernel::MachineOperandView::Old(&0u32.into()),
-                crate::kernel::MachineOperandView::Old(&bytes.into()),
+                0,
+                bytes,
                 1,
             ));
             let mut samples = Vec::new();
@@ -1373,10 +1343,10 @@ fn composition_object_evidence_ignores_unrelated_admitted_sources() {
 #[ignore = "nightly: 0.5s in the parallel gate"]
 fn composition_provenance_admission_follows_sibling_deltas_not_the_shared_frame() {
     let pointer = |id: u64| Address::symbolic(Variable(901_000 + id));
-    let dormant = ResourceFact::own_memory(MemoryRange::new_with_element_width(
+    let dormant = ResourceFact::own_memory(crate::kernel::test_terms::int32_width_range(
         pointer(0),
-        crate::kernel::MachineOperandView::Old(&0u32.into()),
-        crate::kernel::MachineOperandView::Old(&4u32.into()),
+        0,
+        4,
         1,
     ));
     let left_fact = view(&pointer(1), 0, 4);
@@ -1489,7 +1459,7 @@ fn captured_interior_pointer_reads_keep_owned_bounds_and_opaque_base_identity() 
         .assume_condition_field(relation.clone(), true);
     let range = MemoryRange::new(
         base.clone(),
-        crate::kernel::MachineOperandView::Old(&0u32.into()),
+        crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(0)),
         crate::kernel::MachineOperandView::Old(&n),
     );
     let owner = ResourceFact::own_memory(range.clone());
@@ -1594,7 +1564,7 @@ fn captured_interior_address_selects_its_base_beside_same_block_owners() {
         .assume_condition_field(StoredConditionTerm::signed_less_than(i, n.clone()), true);
     let range = MemoryRange::new(
         base,
-        crate::kernel::MachineOperandView::Old(&0u32.into()),
+        crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(0)),
         crate::kernel::MachineOperandView::Old(&n),
     );
     let mut samples = Vec::new();
@@ -1607,12 +1577,7 @@ fn captured_interior_address_selects_its_base_beside_same_block_owners() {
                 AddressOffset::variable(Variable(974_000 + k)),
             );
             frame = frame.unchecked_with_fact(ResourceFact::own_memory(
-                MemoryRange::new_with_element_width(
-                    field,
-                    crate::kernel::MachineOperandView::Old(&0u32.into()),
-                    crate::kernel::MachineOperandView::Old(&1u32.into()),
-                    8,
-                ),
+                crate::kernel::test_terms::int32_width_range(field, 0, 1, 8),
             ));
         }
         frame.synchronize_memory_equalities(&facts);
@@ -1723,12 +1688,7 @@ fn an_indexed_read_supplier_does_not_resolve_its_pointer_history() {
         let context = PureFactContext::new();
         context.register_pointer_read(&pointer, &retained_state, &field);
         let resources = ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(
-            MemoryRange::new_with_element_width(
-                pointer.clone(),
-                crate::kernel::MachineOperandView::Old(&0u32.into()),
-                crate::kernel::MachineOperandView::Old(&8u32.into()),
-                1,
-            ),
+            crate::kernel::test_terms::int32_width_range(pointer.clone(), 0, 8, 1),
         ));
         resources.synchronize_memory_equalities(&context);
         let (found, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -1752,12 +1712,8 @@ fn opening_checkpoint_work(steps: u64, unrelated: u64) -> usize {
             true,
         );
     }
-    let owner = ResourceFact::own_memory(MemoryRange::new_with_element_width(
-        at(0),
-        crate::kernel::MachineOperandView::Old(&0u32.into()),
-        crate::kernel::MachineOperandView::Old(&4u32.into()),
-        1,
-    ));
+    let owner =
+        ResourceFact::own_memory(crate::kernel::test_terms::int32_width_range(at(0), 0, 4, 1));
     let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
         for step in 0..steps {
             let caller = base.clone();
@@ -1774,10 +1730,10 @@ fn opening_checkpoint_work(steps: u64, unrelated: u64) -> usize {
                 .try_compose_into_valid_context_delaying_normalization(
                     [
                         owner.clone(),
-                        ResourceFact::own_memory(MemoryRange::new_with_element_width(
+                        ResourceFact::own_memory(crate::kernel::test_terms::int32_width_range(
                             at(0).offset_by_bytes(8),
-                            crate::kernel::MachineOperandView::Old(&0u32.into()),
-                            crate::kernel::MachineOperandView::Old(&4u32.into()),
+                            0,
+                            4,
                             1,
                         )),
                     ],

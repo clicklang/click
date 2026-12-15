@@ -335,12 +335,7 @@ fn check_footprint_normalization_scaling(sizes: [u64; 4]) {
                 true,
             ));
             let range = |p, bytes: u32| {
-                Resource::Memory(MemoryRange::new_with_element_width(
-                    p,
-                    crate::kernel::MachineOperandView::Old(&0u32.into()),
-                    crate::kernel::MachineOperandView::Old(&bytes.into()),
-                    1,
-                ))
+                Resource::Memory(crate::kernel::test_terms::int32_width_range(p, 0, bytes, 1))
             };
             facts = facts.with_fact(Proposition::ResourceSeparate {
                 left: Box::new(range(pointer(96_140), 1)),

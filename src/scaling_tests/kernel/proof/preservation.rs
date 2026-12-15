@@ -6,10 +6,10 @@ fn viewability_preservation_checks_only_the_selected_transition_and_facts() {
         let costs = [4, 16, 64, 256].map(|size| {
             let _session = crate::kernel::VerificationSession::enter();
             let pointer = Address::symbolic(Variable(8_530_000));
-            let range = MemoryRange::new_wide(
+            let range = crate::kernel::test_terms::wide_range(
                 pointer.clone(),
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(8_530_001))),
+                crate::kernel::test_terms::uint64_literal(0),
+                crate::kernel::test_terms::int32_var(Variable(8_530_001)),
                 1,
             );
             let mut memory = SymbolicMemory::new();
@@ -19,12 +19,8 @@ fn viewability_preservation_checks_only_the_selected_transition_and_facts() {
                 ambient.push(range.loadable_fact(&memory, Default::default()));
                 let other = Address::symbolic(Variable(8_531_000 + i));
                 ambient.push(
-                    MemoryRange::new(
-                        other,
-                        crate::kernel::MachineOperandView::Old(&0u32.into()),
-                        crate::kernel::MachineOperandView::Old(&1u32.into()),
-                    )
-                    .loadable_fact(&memory, Default::default()),
+                    crate::kernel::test_terms::int32_literal_range(other, 0, 1)
+                        .loadable_fact(&memory, Default::default()),
                 );
                 memory = memory.store(pointer.clone(), crate::kernel::int32(i as u32));
             }
@@ -132,10 +128,10 @@ fn preservation_scalar_names_do_not_walk_prior_memory_history() {
                 unreachable!()
             };
             let address = range.start_pointer();
-            **right = Resource::Memory(MemoryRange::new_with_element_width(
+            **right = Resource::Memory(crate::kernel::test_terms::int32_width_range(
                 address.clone(),
-                crate::kernel::MachineOperandView::Old(&0u32.into()),
-                crate::kernel::MachineOperandView::Old(&1u32.into()),
+                0,
+                1,
                 value_type.byte_width(),
             ));
             // A byte read is compared through its `int32` widening, as C
@@ -236,11 +232,10 @@ fn interior_preservation_work_ignores_range_size_and_memory_history() {
             let Proposition::ResourceSeparate { right, .. } = &mut preservation.separation else {
                 unreachable!()
             };
-            **right = Resource::Memory(MemoryRange::new_with_element_width(
+            **right = Resource::Memory(crate::kernel::test_terms::int32_literal_range(
                 base,
-                crate::kernel::MachineOperandView::Old(&0u32.into()),
-                crate::kernel::MachineOperandView::Old(&(size as u32).into()),
-                4,
+                0,
+                size as u32,
             ));
             preservation.result = goal.clone();
             let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -404,11 +399,10 @@ fn simple_footprint_separation_does_not_walk_a_region_sequence() {
             members,
             true,
         ));
-        let kept = Resource::Memory(MemoryRange::new_with_element_width(
+        let kept = Resource::Memory(crate::kernel::test_terms::int32_literal_range(
             Address::symbolic(Variable(8_390_100)),
-            crate::kernel::MachineOperandView::Old(&0u32.into()),
-            crate::kernel::MachineOperandView::Old(&1u32.into()),
-            4,
+            0,
+            1,
         ));
         let (result, cost) = crate::instrumentation::measure_deterministic_work(|| {
             crate::kernel::region_footprint::separate_using(&region, &kept, &PureFactContext::new())
@@ -428,13 +422,13 @@ fn selected_footprint_separations_are_linear_with_one_shared_address_bucket() {
         let _session = crate::kernel::VerificationSession::enter();
         let state = ExecutionState::new().begin_function_entry_memory();
         let range = |index: u64| {
-            MemoryRange::new_with_element_width(
+            crate::kernel::test_terms::int32_width_range(
                 Address::new(
                     AddressBase::ExternalArgument,
                     AddressOffset::variable(Variable(8_391_000 + index)),
                 ),
-                crate::kernel::MachineOperandView::Old(&0u32.into()),
-                crate::kernel::MachineOperandView::Old(&4u32.into()),
+                0,
+                4,
                 1,
             )
         };
@@ -616,11 +610,10 @@ fn preservation_separation_orientations_use_exact_indexes() {
                 };
                 let mut ambient = Vec::new();
                 for index in 0..size {
-                    let other = Resource::Memory(MemoryRange::new_with_element_width(
+                    let other = Resource::Memory(crate::kernel::test_terms::int32_literal_range(
                         Address::symbolic(Variable(8_900_000 + index)),
-                        crate::kernel::MachineOperandView::Old(&0u32.into()),
-                        crate::kernel::MachineOperandView::Old(&1u32.into()),
-                        4,
+                        0,
+                        1,
                     ));
                     // Grow both separations of this same footprint and
                     // unrelated separations. Neither may be scanned on a miss.
@@ -710,11 +703,10 @@ fn separated_access_index_keeps_the_widest_span_and_does_not_search_for_interior
     ));
     let base = Address::symbolic(Variable(8_390_901));
     let span = |n: u32| {
-        Resource::Memory(MemoryRange::new_with_element_width(
+        Resource::Memory(crate::kernel::test_terms::int32_literal_range(
             base.clone(),
-            crate::kernel::MachineOperandView::Old(&0u32.into()),
-            crate::kernel::MachineOperandView::Old(&n.into()),
-            4,
+            0,
+            n,
         ))
     };
     let mut facts = PureFactContext::new();
