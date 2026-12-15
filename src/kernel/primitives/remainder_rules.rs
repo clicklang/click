@@ -1,7 +1,7 @@
 //! Local Euclidean remainder identities for machine integers. Every signed
 //! identity carries nonnegative, non-wrapping guards; uint64 divisors are
 //! checked at their full width.
-use super::{OldMachineTerm as B, StoredConditionTerm};
+use super::StoredConditionTerm;
 use crate::kernel::MachineBinaryOp;
 #[cfg(test)]
 use crate::kernel::MachineCastSpelling;
@@ -54,14 +54,19 @@ impl crate::kernel::machine_integer::comparison::NativeComparisonView<'_> {
             if format != source {
                 return None;
             }
-            cast_operands = operands.map(|operand| signed_division_guard_operand(operand));
-            cast_operands.each_ref().map(DivisionGuardOperand::view)
+            // The same prefix can occur in each successive division guard.
+            // Keep checking casts compositional across those queries.
+            cast_operands = operands.map(|operand| {
+                crate::kernel::KernelTerm::retained_machine_operand(source, operand)
+                    .checking_machine_cast_preserving_sign_pairs(source, destination)
+            });
+            cast_operands.each_ref().map(V::Shared)
         };
         let compare = StoredConditionTerm::signed_word32_comparison_views;
-        let zero = B::constant(0);
+        let zero = crate::kernel::KernelTerm::int32_literal(0);
         let mut guards = vec![
-            compare(CompareRelation::LessEqual, V::Old(&zero), n),
-            compare(CompareRelation::LessThan, V::Old(&zero), d),
+            compare(CompareRelation::LessEqual, V::Shared(&zero), n),
+            compare(CompareRelation::LessThan, V::Shared(&zero), d),
         ];
         if let Some(upper) = upper
             && !same_division_guard_operand(n, upper)
@@ -110,37 +115,6 @@ fn division_operands(
     })
 }
 
-enum DivisionGuardOperand {
-    Native(B),
-    Shared(crate::kernel::SharedMachineIntegerTerm),
-}
-impl DivisionGuardOperand {
-    fn view(&self) -> crate::kernel::MachineOperandView<'_> {
-        match self {
-            Self::Native(value) => crate::kernel::MachineOperandView::Old(value),
-            Self::Shared(value) => value.operand_view(),
-        }
-    }
-}
-
-// Preserve the native checking constructor's constant and cast-composition
-// conventions. This is a checking premise, not a rewrite of a stored term.
-fn signed_division_guard_operand(
-    operand: crate::kernel::MachineOperandView<'_>,
-) -> DivisionGuardOperand {
-    use crate::kernel::MachineOperandView as V;
-    use MachineIntegerType::{Int32, UInt32};
-    match operand {
-        V::Old(value) => DivisionGuardOperand::Native(B::sign_cast32(UInt32, Int32, value.clone())),
-        V::Shared(root) if let Some(word @ B::Cast { .. }) = root.retained_machine_input() => {
-            DivisionGuardOperand::Native(B::sign_cast32(UInt32, Int32, word.clone()))
-        }
-        V::Shared(_) => {
-            DivisionGuardOperand::Shared(operand.retain(UInt32).checking_cast_operand(Int32))
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -152,86 +126,68 @@ mod tests {
     use std::collections::HashMap;
 
     #[test]
-    fn shared_division_bounds_keep_native_guard_shapes_without_exports() {
-        use crate::kernel::machine_integer::comparison::{
-            condition_for_operand_views, structural_native_comparison_of_integer_observation,
-        };
-        use crate::kernel::{KernelTermExport, KernelTermImport, MachineOperandView as V};
+    fn division_bounds_use_the_signed_values_of_both_unsigned_operands() {
+        use crate::kernel::{KernelTermExport, test_terms as t};
+        use CompareRelation::{Equal, GreaterEqual, LessEqual, LessThan};
+        use MachineIntegerType::{Int32, UInt16, UInt32};
         let _session = crate::kernel::VerificationSession::enter();
-        let n = B::add(B::var(Variable(990101)), B::var(Variable(990102)));
-        let d = B::add(B::var(Variable(990103)), B::constant(1));
-        let narrow = B::machine_integer_cast(
-            MachineIntegerType::UInt16,
-            MachineIntegerType::UInt32,
-            B::var(Variable(990104)),
+        let signed = |from, operand| {
+            t::machine_cast_spelled(MachineCastSpelling::Generic, from, Int32, operand)
+        };
+        let field = |relation, left: &KernelTerm, right: &KernelTerm| {
+            conditions::written_comparison(Int32, relation, [left, right])
+        };
+        let guards =
+            |goal: StoredConditionTerm| goal.producer_view().nonnegative_division_bound_guards();
+        let x = t::machine_variable(UInt32, Variable(990101));
+        let y = t::machine_variable(UInt32, Variable(990102));
+        let sum = binary(UInt32, MachineBinaryOp::Add, x, y);
+        let small = t::machine_variable(UInt16, Variable(990104));
+        let widened =
+            t::machine_cast_spelled(MachineCastSpelling::Generic, UInt16, UInt32, small.clone());
+        let denominator = binary(
+            UInt32,
+            MachineBinaryOp::Add,
+            t::machine_variable(UInt32, Variable(990103)),
+            KernelTerm::machine_word(UInt32, 1),
         );
-        for n in [n, narrow, B::constant(5)] {
-            for format in [MachineIntegerType::Int32, MachineIntegerType::UInt32] {
-                for op in [MachineBinaryOp::Divide, MachineBinaryOp::Remainder] {
-                    let result = B::written_binary(format, op, n.clone(), d.clone());
-                    let mut results = vec![result.clone()];
-                    if format == MachineIntegerType::UInt32 {
-                        results.push(B::sign_cast32(format, MachineIntegerType::Int32, result));
-                    }
-                    for result in results {
-                        for (left, right) in [
-                            (B::constant(0), result.clone()),
-                            (result.clone(), n.clone()),
-                            (result, B::constant(99)),
-                        ] {
-                            for relation in [
-                                CompareRelation::LessEqual,
-                                CompareRelation::GreaterEqual,
-                                CompareRelation::LessThan,
-                                CompareRelation::Equal,
-                            ] {
-                                let native = crate::kernel::StoredConditionTerm::machine_compare(
-                                    MachineIntegerType::Int32,
-                                    relation,
-                                    [
-                                        crate::kernel::MachineOperandView::Old(&left),
-                                        crate::kernel::MachineOperandView::Old(&right),
-                                    ],
-                                );
-                                let expected =
-                                    native.producer_view().nonnegative_division_bound_guards();
-                                let [a, b] = [&left, &right].map(|term| {
-                                    KernelTermImport::default()
-                                        .machine_arithmetic(MachineIntegerType::Int32, term)
-                                        .unwrap()
-                                });
-                                let shared = condition_for_operand_views(
-                                    MachineIntegerType::Int32,
-                                    relation,
-                                    [V::Shared(&a), V::Shared(&b)],
-                                );
-                                let exports = KernelTermExport::machine_export_count();
-                                let actual =
-                                    shared.producer_view().nonnegative_division_bound_guards();
-                                assert_eq!(KernelTermExport::machine_export_count(), exports);
-                                let actual = actual.map(|guards| {
-                                    guards
-                                        .into_iter()
-                                        .map(|condition| {
-                                            structural_native_comparison_of_integer_observation(
-                                                condition.producer_view(),
-                                                true,
-                                            )
-                                            .map(|(native, truth)| {
-                                                assert!(truth);
-                                                native
-                                            })
-                                            .unwrap_or(condition)
-                                        })
-                                        .collect::<Vec<_>>()
-                                });
-                                assert_eq!(actual, expected, "{native:?}");
-                            }
-                        }
-                    }
+        let d = signed(UInt32, denominator.clone());
+        let zero = int32_literal(0);
+        let upper = int32_literal(99);
+        let exports = KernelTermExport::machine_export_count();
+        for (n, reading) in [
+            (sum.clone(), signed(UInt32, sum)),
+            (widened, signed(UInt16, small)),
+            (KernelTerm::machine_word(UInt32, 5), int32_literal(5)),
+        ] {
+            for op in [MachineBinaryOp::Divide, MachineBinaryOp::Remainder] {
+                let quotient = binary(UInt32, op, n.clone(), denominator.clone());
+                let result = signed(UInt32, quotient);
+                let mut expected = vec![
+                    conditions::signed_less_equal(zero.clone(), reading.clone()),
+                    field(LessThan, &zero, &d),
+                ];
+                for goal in [
+                    field(LessEqual, &zero, &result),
+                    field(GreaterEqual, &result, &zero),
+                    field(LessEqual, &result, &reading),
+                ] {
+                    assert_eq!(guards(goal).as_ref(), Some(&expected));
                 }
+                expected.push(conditions::signed_less_equal(
+                    reading.clone(),
+                    upper.clone(),
+                ));
+                assert_eq!(guards(field(LessEqual, &result, &upper)), Some(expected));
+                for relation in [Equal, LessThan] {
+                    assert!(guards(field(relation, &result, &upper)).is_none());
+                }
+                let wrong_format = binary(Int32, op, n.clone(), denominator.clone());
+                let invalid = signed(UInt32, wrong_format.with_machine_observation_type(UInt32));
+                assert!(guards(field(LessEqual, &zero, &invalid)).is_none());
             }
         }
+        assert_eq!(exports, KernelTermExport::machine_export_count());
     }
 
     #[test]
