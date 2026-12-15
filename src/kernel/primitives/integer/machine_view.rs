@@ -796,7 +796,9 @@ impl<'a> MachineMatchArmView<'a> {
 }
 
 impl<'a> MachineMatchView<'a> {
-    pub(crate) fn arms(&self) -> impl ExactSizeIterator<Item = MachineMatchArmView<'a>> + '_ {
+    pub(crate) fn arms(
+        &self,
+    ) -> impl ExactSizeIterator<Item = MachineMatchArmView<'a>> + DoubleEndedIterator + '_ {
         let count = match self.arms {
             MachineMatchArms::Written(arms) => arms.len(),
             MachineMatchArms::Shared(matched) => matched.arms.len(),

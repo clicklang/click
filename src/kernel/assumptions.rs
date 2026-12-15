@@ -4224,15 +4224,6 @@ impl PureFactContext {
         self.equality_graph.add_uint64_equality(left, right);
     }
 
-    #[cfg(test)]
-    pub(in crate::kernel) fn uint64_values_known_equal(
-        &self,
-        left: &OldMachineTerm,
-        right: &OldMachineTerm,
-    ) -> bool {
-        self.equality_graph.are_uint64_equal(left, right)
-    }
-
     /// [`Self::adjust_int32_graph_equality_spelled`] for the fact, and for a native 8- or
     /// 16-bit comparison also for the `int32` comparison of its widenings,
     /// the same fact (rule K8), which the index reads.
