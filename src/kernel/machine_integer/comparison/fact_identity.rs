@@ -114,32 +114,35 @@ pub(in crate::kernel) fn fact_operand_identity_with<'a>(
 mod tests {
     use super::*;
     use crate::kernel::primitives::ComparisonSide;
-    use crate::kernel::{MachineBinaryOp, OldMachineTerm, Variable};
+    use crate::kernel::{MachineBinaryOp, test_terms as terms};
 
     #[test]
     fn written_equality_keeps_closed_arithmetic_while_fact_matching_reads_its_bits() {
-        let operand = OldMachineTerm::written_binary(
+        let operand = terms::machine_binary(
             MachineIntegerType::Int32,
             MachineBinaryOp::Add,
-            OldMachineTerm::constant(2),
-            OldMachineTerm::constant(3),
+            terms::int32_literal(2),
+            terms::int32_literal(3),
         );
-        let variable = OldMachineTerm::var(Variable(994713));
+        let variable = terms::int32_variable(994713);
         let condition = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             MachineIntegerType::UInt32,
             CompareRelation::Equal,
             [
-                crate::kernel::MachineOperandView::Old(&operand),
-                crate::kernel::MachineOperandView::Old(&variable),
+                crate::kernel::MachineOperandView::Shared(&operand),
+                crate::kernel::MachineOperandView::Shared(&variable),
             ],
         );
         let (format, _, left, _) = condition.comparison_fact().unwrap();
         assert_eq!(format, MachineIntegerType::Int32);
-        assert_eq!(left, ComparisonSide::Term(&operand));
+        let ComparisonSide::Term(term) = left else {
+            panic!("the comparison keeps its expression")
+        };
+        assert!(View::from(term).same_predicate_operand((&operand).into()));
         let (format, [left, _]) = fact_operand_identity(
             MachineIntegerType::UInt32,
             CompareRelation::Equal,
-            [&operand, &variable].map(View::Old),
+            [&operand, &variable].map(View::Shared),
         );
         assert_eq!(format, MachineIntegerType::Int32);
         assert!(matches!(left, FactOperand::Value(5)));

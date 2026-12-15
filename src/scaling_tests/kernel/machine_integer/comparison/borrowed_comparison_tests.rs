@@ -11,13 +11,14 @@ fn comparing_conversions_of_a_read_reuses_the_shared_operand() {
     let format = MachineIntegerType::UInt32;
     for size in [8, 32, 128] {
         let _session = crate::kernel::VerificationSession::enter();
-        let read = OldMachineTerm::read_named(
+        let read = crate::kernel::test_terms::machine_read(
+            format,
             ProgramPoint::at(&intern_memory(SymbolicMemory::new())),
-            Box::new(Address::symbolic(Variable(999742))),
+            Address::symbolic(Variable(999742)),
             LoadKind::UInt32,
         );
         let observed =
-            IntegerTerm::from_machine(format, crate::kernel::MachineOperandView::Old(&read))
+            IntegerTerm::from_machine(format, crate::kernel::MachineOperandView::Shared(&read))
                 .unwrap();
         let mut input = KernelTermImport::default().integer(&observed.into());
         let one = KernelTerm::integer_literal(1.into());
@@ -55,16 +56,7 @@ fn conditional_atom_reads_fixed_roots_without_exporting_arithmetic() {
         let mut baseline = None;
         for size in [16, 64, 256, 1024] {
             let _session = crate::kernel::VerificationSession::enter();
-            let literal = |n| {
-                KernelTerm::retained_native_machine_operand(
-                    format,
-                    &if format == MachineIntegerType::UInt32 {
-                        OldMachineTerm::uint32_constant(n as u32)
-                    } else {
-                        OldMachineTerm::uint64_constant(n)
-                    },
-                )
-            };
+            let literal = |bits| KernelTerm::machine_word(format, bits);
             let variable =
                 KernelTerm::variable(KernelType::Program(format.program_type()), Variable(999740));
             let mut arithmetic = variable.clone();
@@ -630,13 +622,12 @@ fn builtin_machine_order_rejects_a_shared_sum_at_its_root() {
 
 #[test]
 fn shared_wide_equality_reads_constant_arithmetic_at_the_root() {
-    use crate::kernel::{KernelTermExport, KernelTermImport, MachineBinaryOp, StoredConditionTerm};
+    use crate::kernel::{KernelTermExport, MachineBinaryOp, StoredConditionTerm};
     let format = MachineIntegerType::Int64;
     let mut samples = Vec::new();
     for depth in [8, 32, 96] {
         let _session = crate::kernel::VerificationSession::enter();
-        let mut import = KernelTermImport::default();
-        let mut word = import.machine(format, &OldMachineTerm::int64_constant(-1));
+        let mut word = crate::kernel::test_terms::int64_literal(-1);
         for _ in 0..depth {
             word = KernelTerm::machine_binary_shared(
                 format,
@@ -646,10 +637,7 @@ fn shared_wide_equality_reads_constant_arithmetic_at_the_root() {
         }
         let mut work = 0;
         for (n, expected) in [(u64::MAX, true), (0, false)] {
-            let other = import.machine(
-                MachineIntegerType::UInt64,
-                &OldMachineTerm::uint64_constant(n),
-            );
+            let other = crate::kernel::test_terms::uint64_literal(n);
             let root = KernelTerm::boolean_comparison_raw(format, R::Equal, [word.clone(), other]);
             let claim = Proposition::condition_is(
                 StoredConditionTerm::from_root(root.clone()).unwrap(),
@@ -674,14 +662,13 @@ fn shared_wide_equality_reads_constant_arithmetic_at_the_root() {
 
 #[test]
 fn unresolved_wide_equalities_leave_shared_arithmetic_unexported() {
-    use crate::kernel::{KernelTermExport, KernelTermImport, MachineBinaryOp, StoredConditionTerm};
+    use crate::kernel::{KernelTermExport, MachineBinaryOp, StoredConditionTerm};
     let format = MachineIntegerType::Int64;
     let mut samples = Vec::new();
     for depth in [8, 32, 96] {
         let _session = crate::kernel::VerificationSession::enter();
-        let mut import = KernelTermImport::default();
-        let zero = import.machine(format, &OldMachineTerm::int64_constant(0));
-        let variable = import.machine(format, &OldMachineTerm::var(Variable(982816)));
+        let zero = crate::kernel::test_terms::int64_literal(0);
+        let variable = crate::kernel::test_terms::machine_variable(format, Variable(982816));
         let undefined = KernelTerm::machine_binary_shared(
             format,
             MachineBinaryOp::Divide,

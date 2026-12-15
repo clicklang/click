@@ -7,9 +7,9 @@ mod fact_identity;
 pub(in crate::kernel) use fact_identity::fact_operand_identity_with;
 pub(crate) use fact_identity::{FactOperand, fact_operand_identity};
 
-#[cfg(test)]
-use super::range;
 use super::{Relation, identity, representation};
+#[cfg(test)]
+use crate::kernel::test_terms as terms;
 use crate::kernel::{
     BooleanOperandView, CompareRelation, IntegerComparisonOperator, IntegerNode, IntegerTerm,
     KernelIntegerOperator, KernelTerm, KernelTermImport, KernelTermNode, MachineIntegerType,
@@ -2242,32 +2242,22 @@ fn narrow_promotion_keeps_the_shared_operand_below_its_widening() {
 
 #[test]
 fn narrow_promotion_preserves_literal_signedness() {
-    use crate::kernel::{CompareRelation, KernelTermImport, MachineIntegerConstant};
+    use crate::kernel::CompareRelation;
     let _session = crate::kernel::VerificationSession::enter();
     for (format, expected) in [
         (MachineIntegerType::Int8, true),
         (MachineIntegerType::UInt8, false),
     ] {
-        let literal = |bits| {
-            OldMachineTerm::machine_constant(MachineIntegerConstant::from_term_bits(
-                format.format(),
-                bits,
-            ))
-        };
-        let [left, right] = [literal(255), literal(0)];
-        let mut import = KernelTermImport::default();
+        let [left, right] = [255, 0].map(|bits| KernelTerm::machine_word(format, bits));
         let root = KernelTerm::boolean_comparison_raw(
             format,
             CompareRelation::LessThan,
-            [&left, &right].map(|term| import.machine(format, term)),
+            [left.clone(), right.clone()],
         );
         let written = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             format,
             CompareRelation::LessThan,
-            [
-                crate::kernel::MachineOperandView::Old(&left),
-                crate::kernel::MachineOperandView::Old(&right),
-            ],
+            [&left, &right].map(MachineOperandView::Shared),
         );
         for input in [written.producer_view(), BooleanOperandView::Shared(&root)] {
             let promoted = narrow_comparison_as_int32(input).unwrap();
@@ -2521,28 +2511,27 @@ mod borrowed_comparison_tests {
     fn promoted_variable_bounds_replay_at_the_written_machine_format() {
         use MachineIntegerType as M;
         use MachineOperandView as V;
-        let word = OldMachineTerm::var(Variable(982414));
         for source in [M::Int8, M::UInt8, M::Int16, M::UInt16] {
-            let variable = KernelTerm::from_written_machine_leaf(source, &word).unwrap();
+            let variable = terms::machine_variable(source, Variable(982414));
             for destination in [M::Int32, M::UInt32] {
                 let promoted = variable.checking_machine_cast(source, destination);
-                let native =
-                    OldMachineTerm::machine_integer_cast(source, destination, word.clone());
-                let bound = range::constant_word(destination, &4.into()).unwrap();
+                let bound = KernelTerm::machine_word(destination, 4);
                 for in_conditional in [false, true] {
-                    let compare = |variable| {
-                        stored_logical_comparison(
-                            destination,
-                            R::LessThan,
-                            [variable, V::Old(&bound)],
-                            in_conditional,
-                        )
-                    };
-                    assert_eq!(
-                        compare(V::Shared(&promoted)),
-                        compare(V::Old(&native)),
-                        "{source:?} to {destination:?}, conditional={in_conditional}"
+                    let condition = stored_logical_comparison(
+                        destination,
+                        R::LessThan,
+                        [&promoted, &bound].map(V::Shared),
+                        in_conditional,
                     );
+                    let (ty, relation, [lhs, rhs]) =
+                        condition.producer_view().comparison().unwrap();
+                    assert_eq!((ty, relation), (destination, R::LessThan));
+                    let (_, from, to, child) = lhs.cast().unwrap();
+                    assert_eq!(
+                        (from, to, child.variable()),
+                        (source, destination, Some(&Variable(982414)))
+                    );
+                    assert_eq!(rhs.written_word32(), Some(4));
                 }
             }
         }
@@ -2561,13 +2550,8 @@ mod borrowed_comparison_tests {
             MachineIntegerType::UInt64,
         ] {
             let signed = format.format().is_signed();
-            let value = if signed {
-                (-1).into()
-            } else {
-                format.format().bounds().1
-            };
-            let left = range::constant_word(format, &value).unwrap();
-            let right = range::constant_word(format, &0.into()).unwrap();
+            let left = KernelTerm::machine_word(format, format.format().mask());
+            let right = KernelTerm::machine_word(format, 0);
             for (relation, expected) in [
                 (R::Equal, false),
                 (R::LessThan, signed),
@@ -2578,10 +2562,7 @@ mod borrowed_comparison_tests {
                 let condition = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                     format,
                     relation,
-                    [
-                        crate::kernel::MachineOperandView::Old(&left),
-                        crate::kernel::MachineOperandView::Old(&right),
-                    ],
+                    [&left, &right].map(MachineOperandView::Shared),
                 );
                 assert_eq!(
                     literal_native_comparison_value(condition.producer_view()),
@@ -2609,10 +2590,11 @@ mod borrowed_comparison_tests {
                     format,
                     relation,
                     [
-                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(
-                            992597,
-                        ))),
-                        crate::kernel::MachineOperandView::Old(&right),
+                        MachineOperandView::Shared(&terms::machine_variable(
+                            format,
+                            Variable(992597),
+                        )),
+                        MachineOperandView::Shared(&right),
                     ],
                 );
                 assert_eq!(
@@ -2719,18 +2701,18 @@ mod borrowed_comparison_tests {
     #[test]
     fn shared_wide_equality_keeps_constant_arithmetic_over_null_addresses() {
         use crate::kernel::{Address, AddressObjectClass, KernelTermImport, MachineBinaryOp};
-        let sum = OldMachineTerm::written_binary(
+        let sum = terms::machine_binary(
             MachineIntegerType::UInt64,
             MachineBinaryOp::Add,
-            OldMachineTerm::IntegerAddress(Box::new(Address::null()), AddressObjectClass::NONE),
-            OldMachineTerm::uint64_constant(u64::MAX),
+            terms::numeric_address(&Address::null(), AddressObjectClass::NONE),
+            terms::uint64_literal(u64::MAX),
         );
         let condition = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             MachineIntegerType::Int64,
             R::Equal,
             [
-                crate::kernel::MachineOperandView::Old(&sum),
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::int64_constant(-1)),
+                MachineOperandView::Shared(&sum),
+                MachineOperandView::Shared(&terms::int64_literal(-1)),
             ],
         );
         let root = KernelTermImport::default().stored_condition(&condition);
@@ -2760,13 +2742,10 @@ mod borrowed_comparison_tests {
                     format,
                     relation,
                     [
-                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(
-                            982412,
-                        ))),
-                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(
-                            982413,
-                        ))),
-                    ],
+                        &terms::machine_variable(format, Variable(982412)),
+                        &terms::machine_variable(format, Variable(982413)),
+                    ]
+                    .map(MachineOperandView::Shared),
                 );
                 let (_, _, [left, right]) = condition.producer_view().comparison().unwrap();
                 let view = comparison_field_view(condition.producer_view(), truth).unwrap();
@@ -2778,21 +2757,15 @@ mod borrowed_comparison_tests {
                     [left, right]
                 };
                 for (operand, expected) in view.operands.iter().zip(written) {
-                    match (operand, expected) {
-                        (ComparisonOperand::Owned(atom), MachineOperandView::Shared(root)) => {
-                            assert_eq!(format.format().bits(), 32);
-                            assert_eq!(Some(atom.clone()), root.written_machine_atom());
-                        }
-                        (ComparisonOperand::Written(a), MachineOperandView::Old(b)) => {
-                            assert!(std::ptr::eq(*a, b));
-                        }
-                        (_, MachineOperandView::Shared(expected)) => {
-                            let MachineOperandView::Shared(actual) = operand.operand_view() else {
-                                panic!("expected the original retained operand");
-                            };
-                            assert_eq!(actual.id(), expected.id());
-                        }
-                        _ => panic!("expected the original written operand"),
+                    assert_eq!(operand.operand_view().variable(), expected.variable());
+                    if let (
+                        MachineOperandView::Shared(actual),
+                        MachineOperandView::Shared(original),
+                    ) = (operand.operand_view(), expected)
+                    {
+                        assert_eq!(actual.id(), original.id());
+                    } else {
+                        assert_eq!(format.format().bits(), 32);
                     }
                 }
             }
@@ -2866,15 +2839,19 @@ mod stored_spelling_tests {
             (Int64, UInt64, u64::MAX as u128),
         ] {
             let literal = KernelTerm::machine_word(source, bits);
-            let native = OldMachineTerm::literal_word(source, bits);
             let variable = KernelTerm::variable(
                 KernelType::Program(reading.program_type()),
                 Variable(3_110_405),
             );
             let exports = crate::kernel::KernelTermExport::machine_export_count();
-            let (written, reference) = (
-                comparison_leaf_root(reading, MachineOperandView::Shared(&literal)).unwrap(),
-                import_comparison_leaf(reading, native.clone()),
+            let written =
+                comparison_leaf_root(reading, MachineOperandView::Shared(&literal)).unwrap();
+            let carrier = if source == UInt32 { Int32 } else { source };
+            let reference =
+                KernelTerm::machine_word(carrier, bits).with_machine_observation_type(reading);
+            assert_eq!(
+                MachineOperandView::Shared(&written).written_literal_bits(),
+                Some((carrier, bits))
             );
             assert_eq!(written, reference);
             assert_eq!(
@@ -2894,10 +2871,18 @@ mod stored_spelling_tests {
                 )
                 .unwrap()
             };
-            assert_eq!(
-                compared(MachineOperandView::Shared(&literal)),
-                compared(MachineOperandView::Old(&native))
+            let value = if reading.format().is_signed() {
+                (-1).into()
+            } else {
+                num_bigint::BigInt::from(bits)
+            };
+            let expected = IntegerComparisonOperator::LessThan.condition(
+                IntegerTerm::Machine(
+                    SharedMachineIntegerTerm::from_shared(reading, variable.clone()).unwrap(),
+                ),
+                IntegerTerm::constant(value),
             );
+            assert_eq!(compared(MachineOperandView::Shared(&literal)), expected);
             let [first, second] = retained_comparison_operands(
                 reading,
                 CompareRelation::Equal,
@@ -2937,13 +2922,15 @@ mod stored_spelling_tests {
                 operator,
                 [variable(format), KernelTerm::machine_word(source, bits)],
             );
-            let expected = OldMachineTerm::written_binary(
+            let expected = KernelTerm::machine_binary_shared_as(
+                result,
                 written_format,
                 operator,
-                OldMachineTerm::var(name),
-                OldMachineTerm::literal_word(written_source, bits),
+                [
+                    variable(written_format),
+                    KernelTerm::machine_word(written_source, bits),
+                ],
             );
-            let expected = KernelTermImport::for_exact_field_inputs().machine(result, &expected);
             let actual =
                 bounded_comparison_operand(format, result, MachineOperandView::Shared(&root), true);
             assert_eq!(actual, Some(expected));
@@ -2958,11 +2945,7 @@ mod stored_spelling_tests {
 
         let complement =
             KernelTerm::machine_unary_shared(UInt64, MachineUnaryOp::BitwiseNot, variable(UInt64));
-        let expected = OldMachineTerm::written_unary(
-            UInt64,
-            MachineUnaryOp::BitwiseNot,
-            OldMachineTerm::var(name),
-        );
+        let expected = complement.with_machine_observation_type(Int64);
         assert_eq!(
             bounded_comparison_operand(
                 UInt64,
@@ -2970,7 +2953,7 @@ mod stored_spelling_tests {
                 MachineOperandView::Shared(&complement),
                 false,
             ),
-            Some(KernelTermImport::for_exact_field_inputs().machine(Int64, &expected))
+            Some(expected)
         );
 
         for (format, operator, count, bits) in [
@@ -2993,32 +2976,26 @@ mod stored_spelling_tests {
     }
 
     #[test]
-    fn canonical_comparison_atoms_match_legacy_without_opening_observations() {
+    fn canonical_comparison_atoms_keep_declared_width_and_polarity_without_opening_observations() {
         use crate::kernel::{KernelTermExport, MachineIntegerType as M};
 
         let _session = VerificationSession::enter();
         for format in [M::Int8, M::UInt16, M::Int32, M::UInt32, M::Int64, M::UInt64] {
             let name = Variable(3_112_046);
-            let mut operands = [
-                (
-                    KernelTerm::variable(KernelType::Program(format.program_type()), name),
-                    OldMachineTerm::var(name),
-                ),
-                (
-                    KernelTerm::machine_word(format, 0),
-                    OldMachineTerm::literal_word(format, 0),
-                ),
+            let mut operands = vec![
+                (terms::machine_variable(format, name), None),
+                (KernelTerm::machine_word(format, 0), Some(0i128)),
                 (
                     KernelTerm::machine_word(format, format.format().mask()),
-                    OldMachineTerm::literal_word(format, format.format().mask()),
+                    Some(if format.format().is_signed() {
+                        -1
+                    } else {
+                        format.format().mask() as i128
+                    }),
                 ),
-            ]
-            .to_vec();
+            ];
             if format == M::UInt32 {
-                operands.push((
-                    KernelTerm::machine_word(M::Int32, 1),
-                    OldMachineTerm::literal_word(M::Int32, 1),
-                ));
+                operands.push((terms::int32_literal(1), Some(1)));
             }
             let observe = |root: &KernelTerm| {
                 SharedMachineIntegerTerm::from_shared(
@@ -3027,8 +3004,8 @@ mod stored_spelling_tests {
                 )
                 .unwrap()
             };
-            for (left, old_left) in &operands {
-                for (right, old_right) in &operands {
+            for (left, a) in &operands {
+                for (right, b) in &operands {
                     let (left, right) = (observe(left), observe(right));
                     let exports = KernelTermExport::machine_export_count();
                     for relation in [
@@ -3037,12 +3014,6 @@ mod stored_spelling_tests {
                         Relation::Equal,
                         Relation::NotEqual,
                     ] {
-                        let expected = representation::comparison(
-                            format,
-                            relation,
-                            old_left.clone(),
-                            old_right.clone(),
-                        );
                         let view = NativeComparisonView {
                             format,
                             relation,
@@ -3051,11 +3022,72 @@ mod stored_spelling_tests {
                                 ComparisonOperand::Observation(right.clone()),
                             ],
                         };
+                        let (condition, truth) = view.canonical_atom_condition().unwrap();
+                        assert_eq!(truth, relation != Relation::NotEqual);
+                        let op = match relation {
+                            Relation::Equal | Relation::NotEqual => CompareRelation::Equal,
+                            Relation::Less => CompareRelation::LessThan,
+                            Relation::LessEqual => CompareRelation::LessEqual,
+                        };
+                        let decided = match (*a, *b) {
+                            (Some(a), Some(b)) => Some(op.holds(a, b)),
+                            (None, None)
+                                if op == CompareRelation::Equal && format.format().bits() == 64 =>
+                            {
+                                Some(true)
+                            }
+                            (None, Some(0))
+                                if format == M::UInt64 && op == CompareRelation::LessThan =>
+                            {
+                                Some(false)
+                            }
+                            (None, Some(max))
+                                if matches!(format, M::UInt32 | M::UInt64)
+                                    && max == format.format().mask() as i128
+                                    && op == CompareRelation::LessEqual =>
+                            {
+                                Some(true)
+                            }
+                            (Some(0), None)
+                                if format == M::UInt64 && op == CompareRelation::LessEqual =>
+                            {
+                                Some(true)
+                            }
+                            (Some(max), None)
+                                if format == M::UInt64
+                                    && max == u64::MAX as i128
+                                    && op == CompareRelation::LessThan =>
+                            {
+                                Some(false)
+                            }
+                            _ => None,
+                        };
                         assert_eq!(
-                            view.canonical_atom_condition(),
-                            expected,
-                            "{format:?} {relation:?} {old_left:?} {old_right:?}",
+                            condition.producer_view().constant(),
+                            decided,
+                            "{format:?} {relation:?} {a:?} {b:?}"
                         );
+                        if decided.is_none() {
+                            let (ty, actual, children) =
+                                condition.producer_view().comparison().unwrap();
+                            let expected_ty = if format == M::UInt64 && op == CompareRelation::Equal
+                            {
+                                M::Int64
+                            } else {
+                                format
+                            };
+                            assert_eq!((ty, actual), (expected_ty, op));
+                            for (child, number) in children.into_iter().zip([a, b]) {
+                                if let Some(n) = number {
+                                    assert_eq!(
+                                        child.written_literal_bits().unwrap().1,
+                                        *n as u128 & format.format().mask()
+                                    );
+                                } else {
+                                    assert_eq!(child.variable(), Some(&name));
+                                }
+                            }
+                        }
                     }
                     assert!(!left.has_boxed_operand());
                     assert!(!right.has_boxed_operand());
@@ -3274,61 +3306,59 @@ mod scalar_atom_comparison_tests {
             let typed_variable =
                 KernelTerm::variable(KernelType::Program(format.program_type()), variable);
             let typed_literal = KernelTerm::written_machine_literal(format, 3);
-            let written_variable = OldMachineTerm::var(variable);
-            let written_literal = typed_literal.retained_machine_leaf().expect("literal word");
+            let sum = terms::machine_binary(
+                format,
+                crate::kernel::MachineBinaryOp::Add,
+                typed_variable.clone(),
+                typed_literal.clone(),
+            );
             for relation in [R::LessThan, R::LessEqual, R::Equal] {
-                let typed = [&typed_variable, &typed_literal].map(MachineOperandView::Shared);
-                let written = [&written_variable, &written_literal].map(MachineOperandView::Old);
-                let mixed = [
-                    MachineOperandView::Shared(&typed_variable),
-                    MachineOperandView::Old(&written_literal),
-                ];
-                let exports = KernelTermExport::machine_export_count();
-                let native = condition_for_operand_views(format, relation, typed);
-                let logical = stored_logical_comparison(format, relation, typed, false);
-                assert_eq!(
-                    KernelTermExport::machine_export_count(),
-                    exports,
-                    "{format:?} {relation:?}"
-                );
-                assert_eq!(
-                    native,
-                    condition_for_operand_views(format, relation, written),
-                    "{format:?} {relation:?}"
-                );
-                assert_eq!(
-                    native,
-                    condition_for_operand_views(format, relation, mixed),
-                    "{format:?} {relation:?}"
-                );
-                // A written compound beside a typed literal keeps its
-                // written comparison.
-                let compound = OldMachineTerm::written_binary(
-                    format,
-                    crate::kernel::MachineBinaryOp::Add,
-                    written_variable.clone(),
-                    written_literal.clone(),
-                );
-                let beside = [
-                    MachineOperandView::Old(&compound),
-                    MachineOperandView::Shared(&typed_literal),
-                ];
-                let written_beside = [&compound, &written_literal].map(MachineOperandView::Old);
-                assert_eq!(
-                    condition_for_operand_views(format, relation, beside),
-                    condition_for_operand_views(format, relation, written_beside),
-                    "{format:?} {relation:?}"
-                );
-                assert_eq!(
-                    stored_logical_comparison(format, relation, beside, false),
-                    stored_logical_comparison(format, relation, written_beside, false),
-                    "{format:?} {relation:?}"
-                );
-                assert_eq!(
-                    logical,
-                    stored_logical_comparison(format, relation, written, false),
-                    "{format:?} {relation:?}"
-                );
+                for left in [&typed_variable, &sum] {
+                    let operands = [left, &typed_literal].map(MachineOperandView::Shared);
+                    let exports = KernelTermExport::machine_export_count();
+                    let checked = condition_for_operand_views(format, relation, operands);
+                    let logical = stored_logical_comparison(format, relation, operands, false);
+                    if left == &sum {
+                        let observed = IntegerTerm::Machine(
+                            SharedMachineIntegerTerm::from_shared(format, sum.clone()).unwrap(),
+                        );
+                        let op = match relation {
+                            R::Equal => IntegerComparisonOperator::Equal,
+                            R::LessThan => IntegerComparisonOperator::LessThan,
+                            R::LessEqual => IntegerComparisonOperator::LessEqual,
+                            _ => unreachable!(),
+                        };
+                        assert_eq!(
+                            checked,
+                            op.condition(observed, IntegerTerm::constant_i64(3))
+                        );
+                    } else {
+                        assert_eq!(checked, logical);
+                    }
+                    {
+                        let (stored, op, [lhs, rhs]) =
+                            logical.producer_view().comparison().unwrap();
+                        assert_eq!(op, relation);
+                        assert_eq!(
+                            stored,
+                            if format == MachineIntegerType::UInt64 && relation == R::Equal {
+                                MachineIntegerType::Int64
+                            } else {
+                                format
+                            }
+                        );
+                        assert_eq!(rhs.written_literal_bits().unwrap().1, 3);
+                        if left == &typed_variable {
+                            assert_eq!(lhs.variable(), Some(&variable));
+                        } else {
+                            let (_, op, [a, b]) = lhs.binary().unwrap();
+                            assert_eq!(op, crate::kernel::MachineBinaryOp::Add);
+                            assert_eq!(a.variable(), Some(&variable));
+                            assert_eq!(b.written_literal_bits().unwrap().1, 3);
+                        }
+                    }
+                    assert_eq!(KernelTermExport::machine_export_count(), exports);
+                }
             }
         }
     }
@@ -3337,9 +3367,7 @@ mod scalar_atom_comparison_tests {
 #[cfg(test)]
 mod canonical_condition_tests {
     use super::*;
-    use crate::kernel::{
-        KernelTermExport, KernelTermImport, MachineBinaryOp, Variable, VerificationSession,
-    };
+    use crate::kernel::{KernelTermExport, MachineBinaryOp, Variable, VerificationSession};
 
     /// A native comparison of a typed operation builds the condition its
     /// written word builds, from the roots, without exporting the word.
@@ -3352,16 +3380,12 @@ mod canonical_condition_tests {
             MachineIntegerType::Int64,
             MachineIntegerType::UInt64,
         ] {
-            let one = KernelTerm::written_machine_literal(format, 1)
-                .retained_machine_leaf()
-                .expect("literal word");
-            let sum = OldMachineTerm::written_binary(
+            let root = terms::machine_binary(
                 format,
                 MachineBinaryOp::Add,
-                OldMachineTerm::var(Variable(1_033_001)),
-                one,
+                terms::machine_variable(format, Variable(1_033_001)),
+                KernelTerm::machine_word(format, 1),
             );
-            let root = KernelTermImport::for_exact_field_inputs().machine(format, &sum);
             let observation =
                 SharedMachineIntegerTerm::arithmetic_observation(format, root).expect("typed sum");
             for relation in [
@@ -3379,11 +3403,6 @@ mod canonical_condition_tests {
                     relation,
                     operands: [ComparisonOperand::Observation(observation.clone()), seven()],
                 };
-                let written = NativeComparisonView {
-                    format,
-                    relation,
-                    operands: [ComparisonOperand::Owned(sum.clone()), seven()],
-                };
                 let exports = KernelTermExport::machine_export_count();
                 let condition = typed.canonical_condition();
                 assert_eq!(
@@ -3391,11 +3410,22 @@ mod canonical_condition_tests {
                     exports,
                     "{format:?} {relation:?}"
                 );
+                let (condition, truth) = condition.unwrap();
+                assert_eq!(truth, relation != Relation::NotEqual);
+                let (_, actual, [lhs, rhs]) = condition.producer_view().comparison().unwrap();
                 assert_eq!(
-                    condition,
-                    written.canonical_condition(),
-                    "{format:?} {relation:?}"
+                    actual,
+                    match relation {
+                        Relation::Less => CompareRelation::LessThan,
+                        Relation::LessEqual => CompareRelation::LessEqual,
+                        _ => CompareRelation::Equal,
+                    }
                 );
+                let (_, op, [x, one]) = lhs.binary().unwrap();
+                assert_eq!(op, MachineBinaryOp::Add);
+                assert_eq!(x.variable(), Some(&Variable(1_033_001)));
+                assert_eq!(one.written_literal_bits().unwrap().1, 1);
+                assert_eq!(rhs.written_literal_bits().unwrap().1, 7);
             }
         }
     }
@@ -3405,26 +3435,19 @@ mod canonical_condition_tests {
 mod address_word_identity_tests {
     use super::*;
     use crate::kernel::{
-        Address, AddressObjectClass, KernelTermImport, MachineBinaryOp, Variable,
-        VerificationSession,
+        Address, AddressObjectClass, MachineBinaryOp, Variable, VerificationSession,
     };
 
-    /// An address word imported from its Old form and the same word retained
-    /// as a written operand are one node, so `addr(w) + 1 == addr(w) + 1`
-    /// built from the two producers stays retained, as lowering retains
-    /// identical operands, instead of folding because the roots differ.
+    /// A pointer observation and a numeric address name the same operand.
     #[test]
     fn both_producers_of_an_address_word_build_one_node() {
         let _session = VerificationSession::enter();
         let format = MachineIntegerType::UInt64;
-        let word = OldMachineTerm::IntegerAddress(
-            Box::new(Address::symbolic(Variable(1_031_002))),
-            AddressObjectClass::NONE,
-        );
-        let imported = KernelTermImport::for_exact_field_inputs().machine(format, &word);
-        let written = KernelTerm::written_machine_operand(format, &word);
+        let address = Address::symbolic(Variable(1_031_002));
+        let imported = terms::integer_address(&address);
+        let written = terms::numeric_address(&address, AddressObjectClass::NONE);
         assert_eq!(imported, written);
-        let one = KernelTerm::written_machine_operand(format, &OldMachineTerm::uint64_constant(1));
+        let one = terms::uint64_literal(1);
         let [left, right] = [imported, written].map(|address| {
             KernelTerm::machine_binary_shared_as(
                 format,
@@ -3475,36 +3498,27 @@ mod promotion_atom_tests {
                 KernelTerm::variable(KernelType::Program(source.program_type()), variable),
             );
             assert!(is_promotion_atom(&root));
-            let word = OldMachineTerm::machine_integer_cast(
-                source,
-                destination,
-                OldMachineTerm::var(variable),
-            );
-            let bound = OldMachineTerm::constant(7);
+            let bound = terms::int32_literal(7);
             for relation in [
                 CompareRelation::LessThan,
                 CompareRelation::GreaterThan,
                 CompareRelation::Equal,
             ] {
-                assert_eq!(
-                    condition_for_operand_views(
-                        destination,
-                        relation,
-                        [
-                            MachineOperandView::Shared(&root),
-                            MachineOperandView::Old(&bound)
-                        ],
-                    ),
-                    condition_for_operand_views(
-                        destination,
-                        relation,
-                        [
-                            MachineOperandView::Old(&word),
-                            MachineOperandView::Old(&bound)
-                        ],
-                    ),
-                    "{source:?} to {destination:?} {relation:?}"
+                let condition = condition_for_operand_views(
+                    destination,
+                    relation,
+                    [&root, &bound].map(MachineOperandView::Shared),
                 );
+                let (format, actual, [left, right]) =
+                    condition.producer_view().comparison().unwrap();
+                assert_eq!((format, actual), (destination, relation));
+                let (encoding, from, to, child) = left.cast().unwrap();
+                assert_eq!(
+                    (encoding, from, to),
+                    (MachineCastSpelling::Generic, source, destination)
+                );
+                assert_eq!(child.variable(), Some(&variable));
+                assert_eq!(right.written_word32(), Some(7));
             }
         }
     }

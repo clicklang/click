@@ -152,6 +152,8 @@ impl KernelTerm {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::kernel::test_terms as terms;
+
     #[test]
     fn nested_boolean_call_keys_match_native_order_and_preserve_word_width() {
         let _session = crate::kernel::VerificationSession::enter();
@@ -283,8 +285,7 @@ mod tests {
     #[test]
     fn pointer_substitution_folds_comparisons_used_as_boolean_arguments() {
         let _session = crate::kernel::VerificationSession::enter();
-        let one = KernelTermImport::default()
-            .machine(MachineIntegerType::Int32, &OldMachineTerm::constant(1));
+        let one = terms::int32_literal(1);
         let comparison = KernelTerm::boolean_comparison_raw(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
@@ -319,11 +320,9 @@ mod tests {
             vec![PureFunctionArgument::SharedMachine(shared)],
         );
         let root = KernelTermImport::for_exact_field_inputs().boolean_call(&application);
-        let seven = OldMachineTerm::uint32_constant(7);
+        let seven = terms::uint32_literal(7);
         let mapped = crate::kernel::reasoning::substitute_bitvector_variable_in_common_condition(
-            &root,
-            variable,
-            &crate::kernel::test_terms::uint32_literal(7),
+            &root, variable, &seven,
         )
         .unwrap();
         let KernelTermNode::Call { arguments, .. } = mapped.node() else {
@@ -335,13 +334,7 @@ mod tests {
             panic!("expected an opaque shared word");
         };
         assert_eq!(mapped.ty(), MachineIntegerType::UInt32);
-        assert_eq!(
-            mapped.value(),
-            &OldMachineTerm::PureFunctionApplication {
-                name: "opaque_word".into(),
-                arguments: vec![seven],
-            }
-        );
+        assert_eq!(mapped.producer_root().as_ref(), &opaque(seven));
     }
 
     #[test]
@@ -400,19 +393,25 @@ mod tests {
             .program_point()
             .for_exact_read();
         let cell = Address::symbolic(Variable(999_408));
-        let read = OldMachineTerm::read_named(point.clone(), cell.clone(), LoadKind::UInt16);
+        let read = terms::machine_read(
+            MachineIntegerType::UInt16,
+            point.clone(),
+            cell.clone(),
+            LoadKind::UInt16,
+        );
         let work = [2, 256].map(|arity| {
-            let sibling = OldMachineTerm::PureFunctionApplication {
-                name: "large_word".into(),
-                arguments: vec![OldMachineTerm::var(Variable(999_409)); arity],
-            };
+            let sibling = terms::word_call(
+                MachineIntegerType::Int32,
+                "large_word",
+                vec![terms::int32_variable(999_409); arity],
+            );
             let application = SharedPureApplication::intern(
                 "read_guard".into(),
                 vec![
                     PureFunctionArgument::Value(ProgramValue::UInt16(
-                        crate::kernel::RetainedUInt16::from_written_word(read.clone()),
+                        crate::kernel::RetainedUInt16::from_exact_root(&read).unwrap(),
                     )),
-                    PureFunctionArgument::Value(crate::kernel::int32(sibling)),
+                    PureFunctionArgument::Value(terms::int32_value(sibling)),
                 ],
             );
             let exports = KernelTermExport::machine_export_count();
@@ -483,10 +482,7 @@ mod tests {
             let exported = KernelTermExport::written_boolean_call(root).unwrap();
             let reimported = KernelTermImport::for_exact_field_inputs().boolean_call(&exported);
             assert_eq!(&reimported, root);
-            let arms = [1, 0].map(|value| {
-                KernelTermImport::default()
-                    .machine(MachineIntegerType::Int32, &OldMachineTerm::constant(value))
-            });
+            let arms = [1, 0].map(terms::int32_literal);
             let [yes, no] = arms;
             let guarded =
                 KernelTerm::machine_if_shared(MachineIntegerType::Int32, [root.clone(), yes, no]);
@@ -588,13 +584,7 @@ mod tests {
                 MachineIntegerType::Int32,
                 KernelTerm::machine_if_shared(
                     MachineIntegerType::Int32,
-                    [
-                        guard,
-                        KernelTermImport::default()
-                            .machine(MachineIntegerType::Int32, &OldMachineTerm::constant(1)),
-                        KernelTermImport::default()
-                            .machine(MachineIntegerType::Int32, &OldMachineTerm::constant(0)),
-                    ],
+                    [guard, terms::int32_literal(1), terms::int32_literal(0)],
                 ),
             )
             .unwrap()

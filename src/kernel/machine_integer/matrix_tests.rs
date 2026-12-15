@@ -11,11 +11,11 @@ use super::representation::{self, Division};
 use super::*;
 use crate::kernel::MachineBinaryOp;
 use crate::kernel::MachineCastSpelling;
-use crate::kernel::binary_node;
+use crate::kernel::{KernelTerm, MachineOperandView as View, test_terms as terms};
 
 use crate::kernel::{
-    IntegerTerm, MachineIntegerConstant, MachineIntegerType as Ty, OldMachineTerm,
-    OverflowOperation, Proposition, SharedMachineIntegerTerm, StoredConditionTerm, Variable,
+    IntegerTerm, MachineIntegerConstant, MachineIntegerType as Ty, OverflowOperation, Proposition,
+    SharedMachineIntegerTerm, StoredConditionTerm, Variable,
 };
 use num_bigint::BigInt;
 use num_traits::{One, Signed, Zero};
@@ -73,30 +73,64 @@ fn samples(ty: Ty) -> Vec<BigInt> {
     values
 }
 
-fn constant(ty: Ty, value: &BigInt) -> OldMachineTerm {
-    range::constant_word(ty, value).unwrap_or_else(|| panic!("{value} is in {ty:?}"))
+fn constant(ty: Ty, value: &BigInt) -> KernelTerm {
+    KernelTerm::machine_word(
+        ty,
+        MachineIntegerConstant::from_integer(ty.format(), value)
+            .unwrap()
+            .bits(),
+    )
 }
 
-/// A symbolic value of `ty` whose word is a canonical carrier: a variable
-/// at 32 bits and more, and for a narrow format the conversion of an
-/// `int32` variable, as a narrow value is never a bare unregistered word.
-fn value(ty: Ty, variable: u64) -> OldMachineTerm {
-    let word = OldMachineTerm::var(Variable(variable));
+fn value(ty: Ty, variable: u64) -> KernelTerm {
     if ty.format().bits() < 32 {
-        OldMachineTerm::Cast {
-            spelling: MachineCastSpelling::Generic,
-            value: Box::new(word),
-            from: Ty::Int32,
-            to: ty,
-        }
+        terms::machine_cast(Ty::Int32, ty, terms::int32_variable(variable))
     } else {
-        word
+        terms::machine_variable(ty, Variable(variable))
     }
 }
 
-fn observe(ty: Ty, word: OldMachineTerm) -> IntegerTerm {
-    IntegerTerm::from_machine(ty, crate::kernel::MachineOperandView::Old(&word))
+fn observe(ty: Ty, word: KernelTerm) -> IntegerTerm {
+    View::Shared(&word)
+        .observe(ty)
         .expect("every format observes its values")
+}
+
+fn compare_words(
+    ty: Ty,
+    relation: Relation,
+    left: KernelTerm,
+    right: KernelTerm,
+) -> (StoredConditionTerm, bool) {
+    use crate::kernel::CompareRelation as R;
+    let op = match relation {
+        Relation::Equal | Relation::NotEqual => R::Equal,
+        Relation::Less => R::LessThan,
+        Relation::LessEqual => R::LessEqual,
+    };
+    (
+        StoredConditionTerm::machine_compare(ty, op, [&left, &right].map(View::Shared)),
+        relation != Relation::NotEqual,
+    )
+}
+
+fn folded(ty: Ty, op: Operation, left: KernelTerm, right: KernelTerm) -> KernelTerm {
+    let format = representation::operator_format(ty).unwrap();
+    KernelTerm::machine_binary_folded(
+        format,
+        representation::machine_binary_op_of(op),
+        [&left, &right].map(View::Shared),
+    )
+    .with_machine_observation_type(ty)
+}
+
+fn cast_word(source: Ty, destination: Ty, operand: KernelTerm) -> KernelTerm {
+    KernelTerm::machine_cast_folded(
+        MachineCastSpelling::Generic,
+        source,
+        destination,
+        View::Shared(&operand),
+    )
 }
 
 fn integer_condition(
@@ -173,13 +207,13 @@ fn every_format_has_its_range_and_spells_its_constants() {
         for value in samples(ty) {
             let word = constant(ty, &value);
             assert_eq!(
-                IntegerTerm::from_machine(ty, crate::kernel::MachineOperandView::Old(&word)),
+                IntegerTerm::from_machine(ty, View::Shared(&word)),
                 Some(IntegerTerm::Constant(value.clone())),
                 "{ty:?} {value}"
             );
         }
-        assert_eq!(range::constant_word(ty, &(&max + 1)), None, "{ty:?}");
-        assert_eq!(range::constant_word(ty, &(&min - 1)), None, "{ty:?}");
+        assert!(MachineIntegerConstant::from_integer(ty.format(), &(&max + 1)).is_none());
+        assert!(MachineIntegerConstant::from_integer(ty.format(), &(&min - 1)).is_none());
         // The range fact of a symbolic value names its format's endpoints.
         let IntegerTerm::Machine(machine) = observe(ty, value(ty, 172_001)) else {
             panic!("{ty:?} observes a variable as a machine value");
@@ -221,8 +255,7 @@ fn exact_comparison_decides_alike_at_every_format() {
                     native, None,
                     "{ty:?} {relation:?} keeps its Integer spelling"
                 );
-                representation::comparison(ty, relation, a.clone(), b.clone())
-                    .unwrap_or_else(|| panic!("{ty:?} {relation:?} has a native comparison"))
+                compare_words(ty, relation, a.clone(), b.clone())
             } else {
                 native.unwrap_or_else(|| panic!("{ty:?} {relation:?} reads natively"))
             };
@@ -249,13 +282,8 @@ fn exact_comparison_decides_alike_at_every_format() {
             // On constants the native comparison decides as the Integers do.
             for x in samples(ty) {
                 for y in samples(ty) {
-                    let (folded, truth) = representation::comparison(
-                        ty,
-                        relation,
-                        constant(ty, &x),
-                        constant(ty, &y),
-                    )
-                    .unwrap();
+                    let (folded, truth) =
+                        compare_words(ty, relation, constant(ty, &x), constant(ty, &y));
                     assert_eq!(
                         folded,
                         crate::kernel::StoredConditionTerm::constant(
@@ -284,18 +312,14 @@ fn every_order_is_native_at_its_own_format() {
             (Relation::Less, CompareRelation::LessThan),
             (Relation::LessEqual, CompareRelation::LessEqual),
         ] {
-            let (native, truth) = representation::comparison(ty, relation, a.clone(), b.clone())
-                .unwrap_or_else(|| panic!("{ty:?} {relation:?} has a native comparison"));
+            let (native, truth) = compare_words(ty, relation, a.clone(), b.clone());
             assert!(truth, "{ty:?} {relation:?}");
             assert_eq!(
                 native,
                 crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                     filed,
                     compare,
-                    [
-                        crate::kernel::MachineOperandView::Old(&a),
-                        crate::kernel::MachineOperandView::Old(&b)
-                    ]
+                    [View::Shared(&a), View::Shared(&b)]
                 ),
                 "{ty:?} {relation:?}"
             );
@@ -316,22 +340,25 @@ fn in_range_identity_holds_at_every_format() {
     for ty in FORMATS {
         let (a, b) = (value(ty, 172_021), value(ty, 172_022));
         for operation in Operation::ALL {
-            let word = representation::operation_word(
-                ty,
-                operation,
-                Box::new(a.clone()),
-                Box::new(b.clone()),
-            );
+            let word = representation::operator_format(ty).map(|format| {
+                terms::machine_binary(
+                    format,
+                    representation::machine_binary_op_of(operation),
+                    a.clone(),
+                    b.clone(),
+                )
+                .with_machine_observation_type(ty)
+            });
             if in_gaps(OPERATION_GAPS, ty) {
                 assert_eq!(word, None, "{ty:?} {operation:?} has no operator");
                 continue;
             }
             let word = word.unwrap_or_else(|| panic!("{ty:?} {operation:?} has an operator"));
-            assert_eq!(
-                representation::word_operation(ty, &word),
-                Some((operation, &a, &b)),
-                "{ty:?} {operation:?}"
-            );
+            let (actual, [left, right]) =
+                representation::view_operation(ty, View::Shared(&word)).unwrap();
+            assert_eq!(actual, operation);
+            assert!(left.same_predicate_operand((&a).into()));
+            assert!(right.same_predicate_operand((&b).into()));
             let observed = observe(ty, word);
             let value = operation.exact(observe(ty, a.clone()), observe(ty, b.clone()));
             assert_eq!(
@@ -394,18 +421,9 @@ fn in_range_identity_holds_at_every_format() {
                     if !contains(ty, &exact) {
                         continue;
                     }
-                    let folded = representation::folded_operation_word(
-                        ty,
-                        operation,
-                        constant(ty, &x),
-                        constant(ty, &y),
-                    )
-                    .unwrap();
+                    let folded = folded(ty, operation, constant(ty, &x), constant(ty, &y));
                     assert_eq!(
-                        IntegerTerm::from_machine(
-                            ty,
-                            crate::kernel::MachineOperandView::Old(&folded)
-                        ),
+                        IntegerTerm::from_machine(ty, View::Shared(&folded)),
                         Some(IntegerTerm::Constant(exact.clone())),
                         "{ty:?} {x} {operation:?} {y}"
                     );
@@ -420,22 +438,15 @@ fn in_range_identity_holds_at_every_format() {
 fn folded_overflow(
     ty: Ty,
     operation: Operation,
-    left: OldMachineTerm,
-    right: OldMachineTerm,
+    left: KernelTerm,
+    right: KernelTerm,
 ) -> crate::kernel::StoredConditionTerm {
     let op = match operation {
         Operation::Add => OverflowOperation::Add,
         Operation::Subtract => OverflowOperation::Subtract,
         Operation::Multiply => OverflowOperation::Multiply,
     };
-    StoredConditionTerm::machine_overflows(
-        ty,
-        op,
-        [
-            crate::kernel::MachineOperandView::Old(&left),
-            crate::kernel::MachineOperandView::Old(&right),
-        ],
-    )
+    StoredConditionTerm::machine_overflows(ty, op, [View::Shared(&left), View::Shared(&right)])
 }
 
 #[test]
@@ -456,7 +467,13 @@ fn definedness_is_the_range_of_the_exact_result_at_every_format() {
             "{ty:?}"
         );
         for operation in Operation::ALL {
-            let condition = representation::overflow_condition(ty, operation, &a, &b);
+            let condition = representation::has_overflow_test(ty).then(|| {
+                StoredConditionTerm::written_overflow(
+                    ty,
+                    operation.overflow_kind(),
+                    [&a, &b].map(View::Shared),
+                )
+            });
             if in_gaps(DEFINEDNESS_GAPS, ty) {
                 assert_eq!(condition, None, "{ty:?} {operation:?} has no overflow test");
                 continue;
@@ -523,63 +540,21 @@ fn definedness_is_the_range_of_the_exact_result_at_every_format() {
 fn division_word(
     ty: Ty,
     division: Division,
-    operand: OldMachineTerm,
-    divisor: OldMachineTerm,
-) -> Option<OldMachineTerm> {
-    use OldMachineTerm as T;
-    let candidates = match division {
-        Division::Quotient => [
-            binary_node!(Int32, Divide, operand.clone(), divisor.clone()),
-            binary_node!(UInt32, Divide, operand.clone(), divisor.clone()),
-            T::written_binary(
-                MachineIntegerType::Int64,
-                MachineBinaryOp::Divide,
-                operand.clone(),
-                divisor.clone(),
-            ),
-            T::written_binary(
-                MachineIntegerType::UInt64,
-                MachineBinaryOp::Divide,
-                operand,
-                divisor,
-            ),
-        ],
-        Division::ShiftRight => [
-            binary_node!(Int32, ShiftRight, operand.clone(), divisor.clone()),
-            binary_node!(UInt32, ShiftRight, operand.clone(), divisor.clone()),
-            T::written_binary(
-                MachineIntegerType::Int64,
-                MachineBinaryOp::ShiftRight,
-                operand.clone(),
-                divisor.clone(),
-            ),
-            T::written_binary(
-                MachineIntegerType::UInt64,
-                MachineBinaryOp::ShiftRight,
-                operand,
-                divisor,
-            ),
-        ],
-        Division::Remainder => [
-            binary_node!(Int32, Remainder, operand.clone(), divisor.clone()),
-            binary_node!(UInt32, Remainder, operand.clone(), divisor.clone()),
-            T::written_binary(
-                MachineIntegerType::Int64,
-                MachineBinaryOp::Remainder,
-                operand.clone(),
-                divisor.clone(),
-            ),
-            T::written_binary(
-                MachineIntegerType::UInt64,
-                MachineBinaryOp::Remainder,
-                operand,
-                divisor,
-            ),
-        ],
+    operand: KernelTerm,
+    divisor: KernelTerm,
+) -> Option<KernelTerm> {
+    let op = match division {
+        Division::Quotient => MachineBinaryOp::Divide,
+        Division::ShiftRight => MachineBinaryOp::ShiftRight,
+        Division::Remainder => MachineBinaryOp::Remainder,
     };
-    let mut accepted = candidates.into_iter().filter(|word| {
-        representation::word_division(ty, word).is_some_and(|(found, _, _)| found == division)
-    });
+    let mut accepted = [Ty::Int32, Ty::UInt32, Ty::Int64, Ty::UInt64]
+        .into_iter()
+        .map(|format| terms::machine_binary(format, op, operand.clone(), divisor.clone()))
+        .filter(|word| {
+            representation::view_division(ty, View::Shared(word))
+                .is_some_and(|(found, _)| found == division)
+        });
     let word = accepted.next();
     assert!(
         accepted.next().is_none(),
@@ -722,13 +697,22 @@ fn modular_equality_reduces_at_every_width() {
             assert_eq!(wrapped, None, "{ty:?}");
             continue;
         }
-        let expected = representation::comparison(
+        let expected = compare_words(
             modulus,
             Relation::Equal,
-            representation::folded_operation_word(modulus, Operation::Subtract, a, b).unwrap(),
+            terms::machine_binary(
+                if modulus == Ty::UInt32 {
+                    Ty::Int32
+                } else {
+                    modulus
+                },
+                MachineBinaryOp::Subtract,
+                a.with_machine_observation_type(modulus),
+                b.with_machine_observation_type(modulus),
+            )
+            .with_machine_observation_type(modulus),
             constant(modulus, &BigInt::zero()),
         )
-        .unwrap()
         .0;
         assert_eq!(wrapped.map(native_spelling), Some(expected), "{ty:?}");
         // On constants, reduction modulo 2^w respects each operation.
@@ -737,18 +721,14 @@ fn modular_equality_reduces_at_every_width() {
         for x in samples(ty) {
             for y in samples(ty) {
                 for operation in Operation::ALL {
-                    let folded = representation::folded_operation_word(
+                    let folded = folded(
                         modulus,
                         operation,
                         constant(modulus, &reduce(&x)),
                         constant(modulus, &reduce(&y)),
-                    )
-                    .unwrap();
+                    );
                     assert_eq!(
-                        IntegerTerm::from_machine(
-                            modulus,
-                            crate::kernel::MachineOperandView::Old(&folded)
-                        ),
+                        IntegerTerm::from_machine(modulus, View::Shared(&folded)),
                         Some(IntegerTerm::Constant(reduce(&exact(operation, &x, &y)))),
                         "{ty:?} {x} {operation:?} {y}"
                     );
@@ -765,19 +745,17 @@ fn modular_equality_reduces_at_every_width() {
         IntegerTerm::constant(BigInt::from(256)).into(),
     );
     for modulus in [Ty::UInt8, Ty::Int8] {
-        let expected = representation::comparison(
+        let expected = compare_words(
             modulus,
             Relation::Equal,
-            representation::folded_operation_word(
+            terms::machine_binary(
                 modulus,
-                Operation::Add,
-                value(Ty::UInt8, 172_054),
-                value(Ty::UInt8, 172_055),
-            )
-            .unwrap(),
+                MachineBinaryOp::Add,
+                value(Ty::UInt8, 172_054).with_machine_observation_type(modulus),
+                value(Ty::UInt8, 172_055).with_machine_observation_type(modulus),
+            ),
             constant(modulus, &BigInt::zero()),
         )
-        .unwrap()
         .0;
         assert_eq!(
             modular::wrapped_equality_at(modulus, wide_sum.producer_view(), true)
@@ -834,12 +812,9 @@ fn conversion_preserves_every_value_its_destination_holds() {
             // pair, and bounds its operand in the destination's range.
             let operand = value(source, 172_061);
             let original = observe(source, operand.clone());
-            let converted =
-                OldMachineTerm::machine_integer_cast(source, destination, operand.clone());
-            let Some(observed) = IntegerTerm::from_machine(
-                destination,
-                crate::kernel::MachineOperandView::Old(&converted),
-            ) else {
+            let converted = cast_word(source, destination, operand.clone());
+            let Some(observed) = IntegerTerm::from_machine(destination, View::Shared(&converted))
+            else {
                 panic!("{source:?} -> {destination:?} is observable");
             };
             // A widening keeps its node, and its observation reads as the
@@ -1006,16 +981,11 @@ fn a_narrow_widening_into_32_bits_has_its_operand_word_at_every_narrow_format() 
                         "{source:?} -> {destination:?} widens"
                     );
                 }
-                let word = destination
-                    .constant_term(widened)
-                    .unwrap()
-                    .constant32()
-                    .unwrap();
+                let word = widened.bits() as u32;
                 assert_eq!(word, carrier, "{source:?} -> {destination:?}: {n}");
-                let folded =
-                    OldMachineTerm::machine_integer_cast(source, destination, constant(source, &n));
+                let folded = cast_word(source, destination, constant(source, &n));
                 assert_eq!(
-                    folded.constant32(),
+                    View::Shared(&folded).word32_constant(),
                     Some(carrier),
                     "{source:?} -> {destination:?}: {n}"
                 );
@@ -1024,19 +994,24 @@ fn a_narrow_widening_into_32_bits_has_its_operand_word_at_every_narrow_format() 
         }
         for destination in [Ty::Int32, Ty::UInt32] {
             let operand = value(source, 172_091);
-            let cast = conversion::convert_term(source, destination, operand.clone());
-            assert!(matches!(
+            let cast = cast_word(source, destination, operand.clone());
+            assert_eq!(
                 cast,
-                OldMachineTerm::Cast {
-                    spelling: MachineCastSpelling::Generic,
-                    ..
-                }
-            ));
-            assert_eq!(cast.narrow_widening32_operand(), Some((source, &operand)));
-            assert_eq!(cast.clone().into_word32(), cast);
+                terms::machine_cast(source, destination, operand.clone())
+            );
+            let (found, child) = View::Shared(&cast).narrow_widening32_operand().unwrap();
+            assert_eq!(found, source);
+            assert!(child.same_predicate_operand((&operand).into()));
+            let increment = |root: &KernelTerm| {
+                KernelTerm::machine_binary_folded(
+                    Ty::Int32,
+                    MachineBinaryOp::Add,
+                    [root, &terms::int32_literal(1)].map(View::Shared),
+                )
+            };
             assert_ne!(
-                OldMachineTerm::add(cast, OldMachineTerm::constant(1)),
-                OldMachineTerm::add(operand, OldMachineTerm::constant(1)),
+                increment(&cast),
+                increment(&operand),
                 "{source:?} -> {destination:?}"
             );
         }
@@ -1051,9 +1026,13 @@ fn a_narrow_widening_into_32_bits_has_its_operand_word_at_every_narrow_format() 
             Ty::UInt64,
         ] {
             let operand = value(source, 172_092);
-            let converted = conversion::convert_term(source, destination, operand.clone());
+            let converted = cast_word(source, destination, operand.clone());
             assert!(
-                converted.sign_cast32_operand().is_none(),
+                !View::Shared(&converted)
+                    .cast()
+                    .is_some_and(|(_, from, to, _)| from.format().bits() == 32
+                        && to.format().bits() == 32
+                        && from != to),
                 "{source:?} -> {destination:?}"
             );
             if destination != source && destination.format().bits() < 32 {
@@ -1121,12 +1100,16 @@ fn the_conversion_table_has_one_term_per_pair_of_formats() {
             } else if destination.format().bits() < 32 {
                 assert_eq!(modular.lowering, L::Cast, "{source:?} -> {destination:?}");
                 let operand = value(source, 172_081);
-                let term = conversion::convert_term(source, destination, operand.clone());
-                assert_eq!(
-                    term,
-                    OldMachineTerm::machine_integer_cast(source, destination, operand),
-                    "{source:?} -> {destination:?}"
-                );
+                let term = cast_word(source, destination, operand.clone());
+                // A second truncation can bypass the intermediate narrow cast.
+                let expected = if source.format().bits() < 32
+                    && destination.format().bits() <= source.format().bits()
+                {
+                    terms::machine_cast(Ty::Int32, destination, terms::int32_variable(172_081))
+                } else {
+                    terms::machine_cast(source, destination, operand)
+                };
+                assert_eq!(term, expected, "{source:?} -> {destination:?}");
             }
             for x in samples(source) {
                 let Some(input) = source.constant_value(
@@ -1149,16 +1132,20 @@ fn the_conversion_table_has_one_term_per_pair_of_formats() {
 
 #[test]
 fn a_division_reads_only_at_its_own_signedness() {
-    let (x, four) = (
-        OldMachineTerm::var(Variable(172_071)),
-        OldMachineTerm::constant(4),
-    );
-    let signed = binary_node!(Int32, Divide, x.clone(), four.clone());
-    let unsigned = binary_node!(UInt32, Divide, x, four);
-    assert!(representation::word_division(Ty::UInt32, &signed).is_none());
-    assert!(representation::word_division(Ty::Int32, &unsigned).is_none());
-    let machine = |word: OldMachineTerm, ty: Ty| -> SharedMachineIntegerTerm {
-        match IntegerTerm::from_machine(ty, crate::kernel::MachineOperandView::Old(&word)) {
+    let divide = |ty| {
+        terms::machine_binary(
+            ty,
+            MachineBinaryOp::Divide,
+            terms::machine_variable(ty, Variable(172_071)),
+            terms::machine_literal(ty, 4),
+        )
+    };
+    let signed = divide(Ty::Int32);
+    let unsigned = divide(Ty::UInt32);
+    assert!(representation::view_division(Ty::UInt32, (&signed).into()).is_none());
+    assert!(representation::view_division(Ty::Int32, (&unsigned).into()).is_none());
+    let machine = |word: KernelTerm, ty: Ty| -> SharedMachineIntegerTerm {
+        match IntegerTerm::from_machine(ty, View::Shared(&word.with_machine_observation_type(ty))) {
             Some(IntegerTerm::Machine(machine)) => machine,
             other => panic!("{other:?}"),
         }

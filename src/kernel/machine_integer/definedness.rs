@@ -311,110 +311,25 @@ pub(crate) fn interval_query_form(proposition: &Proposition) -> Option<Propositi
 #[cfg(test)]
 mod shared_query_tests {
     use super::*;
-    use crate::kernel::OldMachineTerm;
+    use crate::kernel::{MachineBinaryOp, Variable, test_terms as terms};
 
-    fn legacy_overflow_query(
-        bound: &Proposition,
-        formats: impl Iterator<Item = MachineIntegerType>,
-    ) -> Option<Proposition> {
-        let Some((
-            crate::kernel::IntegerComparisonOperator::LessEqual
-            | crate::kernel::IntegerComparisonOperator::GreaterEqual,
-            ref operands,
-            true,
-        )) = bound.written_integer_comparison()
-        else {
-            return None;
-        };
-        // The comparison constructors may put the constant on either side.
-        let [first, second] = operands;
-        let exact = if Operation::of_exact(first).is_some() {
-            first
-        } else {
-            second
-        };
-        let (_, left, right) = Operation::of_exact(exact)?;
-        // An operand is an observation in the operation's format, or a
-        // constant, which the forward map produces for a literal operand such
-        // as `x + 1`. An `int32` observation of a narrow load or of a widened
-        // narrow value reads as the narrow format's
-        // (`IntegerTerm::from_machine`), so an operand's word is the one, as
-        // written or widened, whose observation in the format gives the
-        // operand back.
-        let carrier = |ty: MachineIntegerType, side: &IntegerTerm| -> Option<OldMachineTerm> {
-            match side {
-                IntegerTerm::Machine(machine) => {
-                    let word = machine.value().clone();
-                    let widened = OldMachineTerm::Cast {
-                        spelling: crate::kernel::MachineCastSpelling::Generic,
-                        value: Box::new(word.clone()),
-                        from: machine.ty(),
-                        to: ty,
-                    };
-                    // A value of another width is never `ty`'s word as written:
-                    // its word in `ty` is its widening, a node of its own.
-                    let as_written =
-                        (machine.ty().format().bits() == ty.format().bits()).then_some(word);
-                    as_written.into_iter().chain([widened]).find(|word| {
-                        IntegerTerm::from_machine(
-                            ty,
-                            crate::kernel::MachineOperandView::Old(&word.clone()),
-                        )
-                        .as_ref()
-                            == Some(side)
-                    })
-                }
-                IntegerTerm::Constant(value) => range::constant_word(ty, value),
-                _ => None,
-            }
-        };
-        if !matches!(left, IntegerTerm::Machine(_)) && !matches!(right, IntegerTerm::Machine(_)) {
-            return None;
-        }
-        formats
-            .filter_map(|ty| {
-                let (a, b) = (carrier(ty, left)?, carrier(ty, right)?);
-                Some(
-                    Operation::ALL
-                        .map(|operation| representation::overflow_condition(ty, operation, &a, &b)),
-                )
-            })
-            .flatten()
-            .flatten()
-            .find_map(|condition| {
-                let fact = Proposition::condition_is(condition, false);
-                integer_bounds_of_definedness(&fact)
-                    .iter()
-                    .any(|expected| same_integer_bound(expected, bound))
-                    .then_some(fact)
-            })
+    fn operands(format: MachineIntegerType, id: u64) -> [KernelTerm; 3] {
+        let variable = terms::machine_variable(format, Variable(id));
+        [
+            variable.clone(),
+            terms::machine_binary(format, MachineBinaryOp::Add, variable.clone(), variable),
+            terms::machine_cast(MachineIntegerType::Int32, format, terms::int32_variable(id)),
+        ]
     }
 
     #[test]
-    fn shared_overflow_queries_preserve_the_legacy_reverse_map() {
-        use crate::kernel::{MachineBinaryOp, Variable};
+    fn overflow_queries_require_the_observed_format_and_endpoint() {
         let _session = crate::kernel::VerificationSession::enter();
         for format in FORMATS {
-            let variable = OldMachineTerm::var(Variable(982201));
-            let words = [
-                variable.clone(),
-                OldMachineTerm::written_binary(
-                    format,
-                    MachineBinaryOp::Add,
-                    variable.clone(),
-                    variable.clone(),
-                ),
-                OldMachineTerm::Cast {
-                    spelling: crate::kernel::MachineCastSpelling::Generic,
-                    from: MachineIntegerType::Int32,
-                    to: format,
-                    value: Box::new(variable),
-                },
-            ];
-            for word in words {
+            for word in operands(format, 982201) {
                 let Some(observed) = IntegerTerm::from_machine(
                     format,
-                    crate::kernel::MachineOperandView::Old(&word),
+                    crate::kernel::MachineOperandView::Shared(&word),
                 ) else {
                     continue;
                 };
@@ -422,7 +337,7 @@ mod shared_query_tests {
                     let exact = operation.exact(observed.clone(), IntegerTerm::constant(1.into()));
                     for bounds_format in FORMATS {
                         let (min, max) = range::range(bounds_format);
-                        for bound in [
+                        for (lower, bound) in [
                             Proposition::condition_is(
                                 crate::kernel::IntegerComparisonOperator::LessEqual
                                     .condition(exact.clone(), IntegerTerm::constant(max)),
@@ -433,10 +348,25 @@ mod shared_query_tests {
                                     .condition(exact.clone(), IntegerTerm::constant(min)),
                                 true,
                             ),
-                        ] {
+                        ]
+                        .into_iter()
+                        .enumerate()
+                        {
                             assert_eq!(
                                 overflow_fact_of_integer_bound(&bound, FORMATS.into_iter()),
-                                legacy_overflow_query(&bound, FORMATS.into_iter()),
+                                (format == bounds_format
+                                    || (lower == 1
+                                        && !format.format().is_signed()
+                                        && !bounds_format.format().is_signed()))
+                                .then(|| Proposition::condition_is(
+                                    StoredConditionTerm::written_overflow(
+                                        format,
+                                        operation.overflow_kind(),
+                                        [&word, &KernelTerm::machine_word(format, 1)]
+                                            .map(MachineOperandView::Shared)
+                                    ),
+                                    false
+                                )),
                                 "{format:?} {operation:?}: {bound:?}"
                             );
                         }
@@ -448,29 +378,10 @@ mod shared_query_tests {
 
     #[test]
     fn explicit_shared_overflow_reads_match_written_bounds_without_exporting() {
-        use crate::kernel::{
-            KernelTerm, KernelTermExport, KernelTermImport, MachineBinaryOp, MachineCastSpelling,
-            OverflowOperation, Variable,
-        };
+        use crate::kernel::{KernelTerm, KernelTermExport, OverflowOperation};
         let _session = crate::kernel::VerificationSession::enter();
         for format in FORMATS {
-            let variable = OldMachineTerm::var(Variable(982204));
-            let words = [
-                variable.clone(),
-                OldMachineTerm::written_binary(
-                    format,
-                    MachineBinaryOp::Add,
-                    variable.clone(),
-                    variable.clone(),
-                ),
-                OldMachineTerm::Cast {
-                    spelling: MachineCastSpelling::Generic,
-                    from: MachineIntegerType::Int32,
-                    to: format,
-                    value: Box::new(variable),
-                },
-            ];
-            for word in words {
+            for word in operands(format, 982204) {
                 for op in [
                     OverflowOperation::Add,
                     OverflowOperation::Subtract,
@@ -478,14 +389,10 @@ mod shared_query_tests {
                     OverflowOperation::Divide,
                     OverflowOperation::ShiftLeft,
                 ] {
-                    let one = range::constant_word(format, &1.into()).unwrap();
+                    let one = KernelTerm::machine_word(format, 1);
                     let operands = [&word, &one];
-                    let mut import = KernelTermImport::for_exact_field_inputs();
-                    let root = KernelTerm::boolean_overflow_raw(
-                        format,
-                        op,
-                        operands.map(|operand| import.machine(format, operand)),
-                    );
+                    let root =
+                        KernelTerm::boolean_overflow_raw(format, op, [word.clone(), one.clone()]);
                     let stored = StoredConditionTerm::from_root(root.clone()).unwrap();
                     for polarity in [true, false] {
                         let actual = Proposition::condition_is(stored.clone(), polarity);
@@ -498,7 +405,7 @@ mod shared_query_tests {
                         let expected = Operation::from_overflow(op).filter(|_| !polarity).and_then(
                             |operation| {
                                 let [left, right] = operands
-                                    .map(|word| MachineOperandView::Old(word).observe(format));
+                                    .map(|word| MachineOperandView::Shared(word).observe(format));
                                 Some(operation.exact(left?, right?))
                             },
                         );
@@ -522,27 +429,20 @@ mod shared_query_tests {
     #[test]
     fn overflow_outputs_preserve_each_integer_address_class() {
         use crate::kernel::effective_type::{CAccessClass, CScalarClass};
-        use crate::kernel::{
-            Address, AddressObjectClass, KernelTerm, KernelTermImport, OverflowOperation, Variable,
-        };
+        use crate::kernel::{Address, AddressObjectClass, KernelTerm, OverflowOperation, Variable};
         let _session = crate::kernel::VerificationSession::enter();
         let format = MachineIntegerType::UInt64;
         let classes = [CScalarClass::Int, CScalarClass::Char];
         let outputs = classes.map(|class| {
-            let address = OldMachineTerm::IntegerAddress(
-                Box::new(Address::symbolic(Variable(982205))),
+            let left = terms::numeric_address(
+                &Address::symbolic(Variable(982205)),
                 AddressObjectClass::new(Some(CAccessClass::Scalar(class))),
             );
-            let mut import = KernelTermImport::for_exact_field_inputs();
-            let left = import.machine(format, &address);
             assert!(left.has_opaque_observation_boundary() || !left.is_shared_machine_operand());
             let root = KernelTerm::boolean_overflow_raw(
                 format,
                 OverflowOperation::Add,
-                [
-                    left,
-                    import.machine(format, &OldMachineTerm::uint64_constant(1)),
-                ],
+                [left, terms::uint64_literal(1)],
             );
             let source = Proposition::condition_is(
                 StoredConditionTerm::from_root(root.clone()).unwrap(),
@@ -554,11 +454,10 @@ mod shared_query_tests {
         assert_eq!(outputs[0], outputs[1]);
         for (output, class) in outputs.iter().zip(classes) {
             let (_, _, [left, _]) = output.operand_view().overflow().unwrap();
-            let written = left.written_predicate_operand();
-            let OldMachineTerm::IntegerAddress(_, annotation) = written.as_ref() else {
-                unreachable!()
-            };
-            assert_eq!(annotation.class(), Some(CAccessClass::Scalar(class)));
+            assert_eq!(
+                left.integer_address_parts().unwrap().1,
+                Some(&CAccessClass::Scalar(class))
+            );
         }
     }
 
@@ -643,21 +542,13 @@ mod shared_query_tests {
             assert_eq!(KernelTermExport::machine_export_count(), exports);
             assert!(!root.has_cached_machine_leaf());
 
-            let legacy = IntegerTerm::from_machine(
-                format,
-                crate::kernel::MachineOperandView::Old(&KernelTermExport::machine(&root).unwrap()),
-            )
-            .unwrap();
-            assert_eq!(mathematical(&observed), mathematical(&legacy));
-            let legacy_bound = IntegerOperationRangeBound {
-                exact: Operation::Add
-                    .exact(legacy, IntegerTerm::constant(2.into()))
-                    .into(),
-                ..bound
-            };
             assert_eq!(
                 condition,
-                legacy_bound.overflow_query().unwrap().stored_condition(),
+                StoredConditionTerm::written_overflow(
+                    format,
+                    crate::kernel::OverflowOperation::Add,
+                    [&root, &terms::int32_literal(2)].map(MachineOperandView::Shared)
+                )
             );
         }
     }
