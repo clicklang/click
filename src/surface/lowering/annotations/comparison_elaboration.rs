@@ -6480,7 +6480,7 @@ impl Elaborator<'_> {
                 .then(|| {
                     format!(
                         "the literal `{text}` is not a value of field type `{}` of `{variant}`",
-                        crate::surface::printing::machine_integer_type_name(ty)
+                        ty.name()
                     )
                 })
                 })

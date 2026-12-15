@@ -168,22 +168,6 @@ impl Hint {
     }
 }
 
-fn machine_type_spelling(ty: crate::kernel::MachineIntegerType) -> &'static str {
-    use crate::kernel::MachineIntegerType as M;
-    match ty {
-        M::Int8 => "int8",
-        M::Int16 => "int16",
-        M::Int32 => "int32",
-        M::UInt8 => "uint8",
-        M::UInt16 => "uint16",
-        M::UInt32 => "uint32",
-        M::Int64 => "int64",
-        M::UInt64 => "uint64",
-        M::Int128 => "int128",
-        M::UInt128 => "uint128",
-    }
-}
-
 fn cast(type_name: &str, value: Spelled) -> Spelled {
     if crate::surface::diagnostics::rust_spelling() {
         let rust_name = match type_name {
@@ -812,7 +796,7 @@ impl Printer<'_> {
             Sort::Bitvector32 | Sort::ProgramInt32 => "int32".into(),
             Sort::ProgramInt64 => "int64".into(),
             Sort::Integer => "Integer".into(),
-            Sort::ProgramInteger(ty) => machine_type_spelling(*ty).into(),
+            Sort::ProgramInteger(ty) => ty.name().into(),
             Sort::ProgramObjectPointer(_, class) => format!("{}*", class.spelling()),
             Sort::ProgramPointer(ty) => crate::kernel::program_type_spelling(*ty).into(),
             Sort::Algebraic(ty) => algebraic_type_spelling(&ty.name, &ty.arguments),
@@ -1919,7 +1903,7 @@ impl Printer<'_> {
                 Some(inner_hint) => self.as_type(child, inner_hint, depth)?,
                 None => self.bitvector_operand(child, inner_hint, depth)?,
             };
-            return Some(cast(machine_type_spelling(to), inner));
+            return Some(cast(to.name(), inner));
         }
         if let Some((to, value)) = view.boolean_conversion() {
             if !self.source_mode() {
@@ -1940,7 +1924,7 @@ impl Printer<'_> {
                 } else {
                     atom(format!("({})", condition.text))
                 };
-                Some(cast(machine_type_spelling(to), condition))
+                Some(cast(to.name(), condition))
             };
         }
         if let Some((destination, operand)) = view.stored_integer_conversion() {
@@ -1948,11 +1932,7 @@ impl Printer<'_> {
                 return None;
             }
             let value = self.integer(&operand, depth)?;
-            return Some(atom(format!(
-                "to_{}({})",
-                machine_type_spelling(destination),
-                value.text
-            )));
+            return Some(atom(format!("to_{}({})", destination.name(), value.text)));
         }
         if let Some((guard, [yes, no])) = view.conditional_view() {
             if !self.source_mode() {

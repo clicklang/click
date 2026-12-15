@@ -1584,25 +1584,6 @@ fn write_tactic(output: &mut String, tactic: &ProofTactic, indent: usize, follow
     }
 }
 
-/// The Click spelling of an integer type in certificate text.
-pub(in crate::surface) fn machine_integer_type_name(
-    ty: crate::kernel::MachineIntegerType,
-) -> &'static str {
-    use crate::kernel::MachineIntegerType as Ty;
-    match ty {
-        Ty::Int8 => "int8",
-        Ty::UInt8 => "uint8",
-        Ty::Int16 => "int16",
-        Ty::UInt16 => "uint16",
-        Ty::Int32 => "int32",
-        Ty::UInt32 => "uint32",
-        Ty::Int64 => "int64",
-        Ty::UInt64 => "uint64",
-        Ty::Int128 => "int128",
-        Ty::UInt128 => "uint128",
-    }
-}
-
 /// The spelling of a `step` or `fold` form without its terminating `;`.
 fn step_head_spelling(step: &ProofTactic) -> String {
     match step {
