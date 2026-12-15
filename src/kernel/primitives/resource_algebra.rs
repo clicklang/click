@@ -3572,6 +3572,53 @@ impl ResourceContext {
         fact
     }
 
+    // Expansion-only changes retain the fact and support indexes, but invalidate
+    // both derived views without copying a populated materialization cache.
+    fn replace_expansion_indexes(
+        &mut self,
+        expansions_by_support_occurrence: PersistentMap<
+            ResourceOccurrenceId,
+            Arc<Vec<ResourceFact>>,
+        >,
+        expansions_by_support_entry: PersistentMap<
+            ResourceFact,
+            PersistentMap<usize, Arc<Vec<ResourceFact>>>,
+        >,
+        history: Option<Arc<ResourceContextChange>>,
+    ) {
+        self.storage = std::sync::Arc::new(ResourceContextStorage {
+            facts: self.storage.facts.clone(),
+            next_entry_id: self.storage.next_entry_id,
+            occurrence_by_entry: self.storage.occurrence_by_entry.clone(),
+            entry_by_occurrence: self.storage.entry_by_occurrence.clone(),
+            index: self.storage.index.clone(),
+            supported_by: self.storage.supported_by.clone(),
+            nonmemory_projections_by_fact: self.storage.nonmemory_projections_by_fact.clone(),
+            principal_views_by_fact: self.storage.principal_views_by_fact.clone(),
+            support_occurrence_by_projection: self.storage.support_occurrence_by_projection.clone(),
+            projections_by_support: self.storage.projections_by_support.clone(),
+            projections_by_support_occurrence: self
+                .storage
+                .projections_by_support_occurrence
+                .clone(),
+            support_metadata_by_projection: self.storage.support_metadata_by_projection.clone(),
+            projections_by_memory_block: self.storage.projections_by_memory_block.clone(),
+            projections_by_memory_interval: self.storage.projections_by_memory_interval.clone(),
+            projections_by_memory_interval_subtree: self
+                .storage
+                .projections_by_memory_interval_subtree
+                .clone(),
+            symbolic_memory_support: self.storage.symbolic_memory_support.clone(),
+            unknown_memory_support: self.storage.unknown_memory_support.clone(),
+            expansions_by_support_occurrence,
+            expansions_by_support_entry,
+            origin: self.storage.origin.clone(),
+            history,
+            observable_projection_source: None,
+            materialized: std::sync::OnceLock::new(),
+        });
+    }
+
     /// Rebuild only the canonical cache keys for one support fact. Removing
     /// an earlier equal authority changes the rank of every later equal
     /// authority; leaving the old `(fact, rank)` entries in place would let a
@@ -3607,37 +3654,11 @@ impl ResourceContext {
                 .expansions_by_support_entry
                 .with_inserted(fact.clone(), bucket)
         };
-        self.storage = std::sync::Arc::new(ResourceContextStorage {
-            facts: self.storage.facts.clone(),
-            next_entry_id: self.storage.next_entry_id,
-            occurrence_by_entry: self.storage.occurrence_by_entry.clone(),
-            entry_by_occurrence: self.storage.entry_by_occurrence.clone(),
-            index: self.storage.index.clone(),
-            supported_by: self.storage.supported_by.clone(),
-            nonmemory_projections_by_fact: self.storage.nonmemory_projections_by_fact.clone(),
-            principal_views_by_fact: self.storage.principal_views_by_fact.clone(),
-            support_occurrence_by_projection: self.storage.support_occurrence_by_projection.clone(),
-            projections_by_support: self.storage.projections_by_support.clone(),
-            projections_by_support_occurrence: self
-                .storage
-                .projections_by_support_occurrence
-                .clone(),
-            support_metadata_by_projection: self.storage.support_metadata_by_projection.clone(),
-            projections_by_memory_block: self.storage.projections_by_memory_block.clone(),
-            projections_by_memory_interval: self.storage.projections_by_memory_interval.clone(),
-            projections_by_memory_interval_subtree: self
-                .storage
-                .projections_by_memory_interval_subtree
-                .clone(),
-            symbolic_memory_support: self.storage.symbolic_memory_support.clone(),
-            unknown_memory_support: self.storage.unknown_memory_support.clone(),
-            expansions_by_support_occurrence: self.storage.expansions_by_support_occurrence.clone(),
+        self.replace_expansion_indexes(
+            self.storage.expansions_by_support_occurrence.clone(),
             expansions_by_support_entry,
-            origin: self.storage.origin.clone(),
-            history: self.storage.history.clone(),
-            observable_projection_source: None,
-            materialized: std::sync::OnceLock::new(),
-        });
+            self.storage.history.clone(),
+        );
         self.advance_observable_rekey(&previous, fact);
     }
 
@@ -6768,37 +6789,12 @@ impl ResourceContext {
         expansion: std::sync::Arc<Vec<ResourceFact>>,
     ) -> Self {
         let previous = self.storage.clone();
-        self.storage = std::sync::Arc::new(ResourceContextStorage {
-            facts: self.storage.facts.clone(),
-            next_entry_id: self.storage.next_entry_id,
-            occurrence_by_entry: self.storage.occurrence_by_entry.clone(),
-            entry_by_occurrence: self.storage.entry_by_occurrence.clone(),
-            index: self.storage.index.clone(),
-            supported_by: self.storage.supported_by.clone(),
-            nonmemory_projections_by_fact: self.storage.nonmemory_projections_by_fact.clone(),
-            principal_views_by_fact: self.storage.principal_views_by_fact.clone(),
-            support_occurrence_by_projection: self.storage.support_occurrence_by_projection.clone(),
-            projections_by_support: self.storage.projections_by_support.clone(),
-            projections_by_support_occurrence: self
-                .storage
-                .projections_by_support_occurrence
-                .clone(),
-            support_metadata_by_projection: self.storage.support_metadata_by_projection.clone(),
-            projections_by_memory_block: self.storage.projections_by_memory_block.clone(),
-            projections_by_memory_interval: self.storage.projections_by_memory_interval.clone(),
-            projections_by_memory_interval_subtree: self
-                .storage
-                .projections_by_memory_interval_subtree
-                .clone(),
-            symbolic_memory_support: self.storage.symbolic_memory_support.clone(),
-            unknown_memory_support: self.storage.unknown_memory_support.clone(),
-            expansions_by_support_occurrence: self
-                .storage
+        self.replace_expansion_indexes(
+            self.storage
                 .expansions_by_support_occurrence
                 .with_inserted(support_occurrence, expansion.clone()),
-            expansions_by_support_entry: self.storage.expansions_by_support_entry.clone(),
-            origin: self.storage.origin.clone(),
-            history: Some(std::sync::Arc::new(ResourceContextChange {
+            self.storage.expansions_by_support_entry.clone(),
+            Some(std::sync::Arc::new(ResourceContextChange {
                 depth: self
                     .storage
                     .history
@@ -6808,9 +6804,7 @@ impl ResourceContext {
                 fact: support.clone(),
                 parent: self.storage.history.clone(),
             })),
-            observable_projection_source: None,
-            materialized: std::sync::OnceLock::new(),
-        });
+        );
         self.advance_observable_expansion(&previous, support_occurrence);
         self.rekey_cached_support_entries(support);
         self
@@ -6888,40 +6882,13 @@ impl ResourceContext {
             .entry_by_occurrence
             .get(&occurrence)
             .expect("cached expansion occurrence must be live");
-        self.storage = std::sync::Arc::new(ResourceContextStorage {
-            facts: self.storage.facts.clone(),
-            next_entry_id: self.storage.next_entry_id,
-            occurrence_by_entry: self.storage.occurrence_by_entry.clone(),
-            entry_by_occurrence: self.storage.entry_by_occurrence.clone(),
-            index: self.storage.index.clone(),
-            supported_by: self.storage.supported_by.clone(),
-            nonmemory_projections_by_fact: self.storage.nonmemory_projections_by_fact.clone(),
-            principal_views_by_fact: self.storage.principal_views_by_fact.clone(),
-            support_occurrence_by_projection: self.storage.support_occurrence_by_projection.clone(),
-            projections_by_support: self.storage.projections_by_support.clone(),
-            projections_by_support_occurrence: self
-                .storage
-                .projections_by_support_occurrence
-                .clone(),
-            support_metadata_by_projection: self.storage.support_metadata_by_projection.clone(),
-            projections_by_memory_block: self.storage.projections_by_memory_block.clone(),
-            projections_by_memory_interval: self.storage.projections_by_memory_interval.clone(),
-            projections_by_memory_interval_subtree: self
-                .storage
-                .projections_by_memory_interval_subtree
-                .clone(),
-            symbolic_memory_support: self.storage.symbolic_memory_support.clone(),
-            unknown_memory_support: self.storage.unknown_memory_support.clone(),
-            expansions_by_support_occurrence: self
-                .storage
+        self.replace_expansion_indexes(
+            self.storage
                 .expansions_by_support_occurrence
                 .without_key(&occurrence),
-            expansions_by_support_entry: self.storage.expansions_by_support_entry.clone(),
-            origin: self.storage.origin.clone(),
-            history: self.storage.history.clone(),
-            observable_projection_source: None,
-            materialized: std::sync::OnceLock::new(),
-        });
+            self.storage.expansions_by_support_entry.clone(),
+            self.storage.history.clone(),
+        );
         self.advance_observable_expansion(&previous, occurrence);
         let support = self.fact(support_entry).clone();
         self.rekey_cached_support_entries(&support);
@@ -9904,37 +9871,11 @@ impl ResourceContext {
     /// expansions, leaving every fact, entry, occurrence and support index in
     /// place. The caller advances the observable projection.
     fn clear_cached_support_expansions(&mut self) {
-        self.storage = std::sync::Arc::new(ResourceContextStorage {
-            facts: self.storage.facts.clone(),
-            next_entry_id: self.storage.next_entry_id,
-            occurrence_by_entry: self.storage.occurrence_by_entry.clone(),
-            entry_by_occurrence: self.storage.entry_by_occurrence.clone(),
-            index: self.storage.index.clone(),
-            supported_by: self.storage.supported_by.clone(),
-            nonmemory_projections_by_fact: self.storage.nonmemory_projections_by_fact.clone(),
-            principal_views_by_fact: self.storage.principal_views_by_fact.clone(),
-            support_occurrence_by_projection: self.storage.support_occurrence_by_projection.clone(),
-            projections_by_support: self.storage.projections_by_support.clone(),
-            projections_by_support_occurrence: self
-                .storage
-                .projections_by_support_occurrence
-                .clone(),
-            support_metadata_by_projection: self.storage.support_metadata_by_projection.clone(),
-            projections_by_memory_block: self.storage.projections_by_memory_block.clone(),
-            projections_by_memory_interval: self.storage.projections_by_memory_interval.clone(),
-            projections_by_memory_interval_subtree: self
-                .storage
-                .projections_by_memory_interval_subtree
-                .clone(),
-            unknown_memory_support: self.storage.unknown_memory_support.clone(),
-            symbolic_memory_support: self.storage.symbolic_memory_support.clone(),
-            expansions_by_support_occurrence: PersistentMap::default(),
-            expansions_by_support_entry: PersistentMap::default(),
-            origin: self.storage.origin.clone(),
-            history: self.storage.history.clone(),
-            observable_projection_source: None,
-            materialized: std::sync::OnceLock::new(),
-        });
+        self.replace_expansion_indexes(
+            PersistentMap::default(),
+            PersistentMap::default(),
+            self.storage.history.clone(),
+        );
     }
 
     fn restore_cached_support_expansions(
