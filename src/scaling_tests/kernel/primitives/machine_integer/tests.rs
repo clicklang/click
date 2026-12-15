@@ -3,7 +3,6 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
-use crate::kernel::binary_node;
 use crate::kernel::test_terms as roots;
 use crate::kernel::{IntegerTerm, MachineBinaryOp, MachineIntegerType};
 
@@ -237,41 +236,49 @@ fn sign_cast_construction_and_word_reads_do_constant_work_on_deep_operands() {
 /// the operand, so a 32-bit operator over the widening keeps the widening.
 #[test]
 fn narrow_widening_construction_and_word_reads_do_constant_work_on_deep_operands() {
-    use crate::kernel::Variable;
+    use crate::kernel::{
+        KernelTerm, KernelTermExport, MachineCastSpelling, MachineIntegerType as Ty,
+        MachineOperandView as View,
+    };
     for size in [16, 64, 256, 1024] {
-        let mut sum = OldMachineTerm::var(Variable(149_005));
+        let mut sum = roots::int32_variable(149_005);
+        let other = roots::int32_variable(149_006);
         for _ in 0..size {
-            sum = binary_node!(Int32, Add, sum, OldMachineTerm::var(Variable(149_006)),);
+            sum = roots::int32_binary(MachineBinaryOp::Add, sum, other.clone());
         }
-        // A narrow value over a deep word: the C narrowing of the sum.
-        let operand = OldMachineTerm::machine_integer_cast(
-            MachineIntegerType::Int32,
-            MachineIntegerType::UInt8,
-            sum,
-        );
-        for destination in [MachineIntegerType::Int32, MachineIntegerType::UInt32] {
+        let exports = KernelTermExport::machine_export_count();
+        let operand = roots::machine_cast(Ty::Int32, Ty::UInt8, sum);
+        for destination in [Ty::Int32, Ty::UInt32] {
             let (cast, work) = crate::instrumentation::measure_deterministic_work(|| {
-                crate::kernel::machine_integer::conversion::convert_term(
-                    MachineIntegerType::UInt8,
+                KernelTerm::machine_cast_folded(
+                    MachineCastSpelling::Generic,
+                    Ty::UInt8,
                     destination,
-                    operand.clone(),
+                    View::Shared(&operand),
                 )
             });
             assert_eq!(work, 1, "size {size}");
             let ((), read_work) = crate::instrumentation::measure_deterministic_work(|| {
-                assert_eq!(
-                    cast.narrow_widening32_operand(),
-                    Some((MachineIntegerType::UInt8, &operand))
-                );
-                assert_eq!(cast.sign_cast32_operand(), None);
+                let view = View::Shared(&cast);
+                assert!(matches!(view.narrow_widening32_operand(),
+                    Some((Ty::UInt8, View::Shared(child))) if child == &operand));
+                assert!(matches!(view.cast(), Some((MachineCastSpelling::Generic,
+                    Ty::UInt8, to, _)) if to == destination));
             });
             assert_eq!(read_work, 0, "size {size}");
-            assert_ne!(
-                OldMachineTerm::add(cast.clone(), OldMachineTerm::constant(1)),
-                OldMachineTerm::add(operand.clone(), OldMachineTerm::constant(1)),
-                "size {size}"
-            );
+            let one = roots::machine_literal(destination, 1);
+            let add_one = |root: &KernelTerm| {
+                KernelTerm::machine_binary_folded(
+                    destination,
+                    MachineBinaryOp::Add,
+                    [View::Shared(root), View::Shared(&one)],
+                )
+            };
+            let promoted = add_one(&cast);
+            assert_ne!(promoted, add_one(&operand), "size {size}");
+            assert_eq!(promoted.children()[0], cast, "size {size}");
         }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 }
 

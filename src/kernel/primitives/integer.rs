@@ -6,9 +6,10 @@
 
 use super::*;
 #[cfg(test)]
+use crate::kernel::MachineCastSpelling;
+#[cfg(test)]
 use crate::kernel::constant_u32;
 use crate::kernel::execution_value::storage_keys::{AddressKey, ArgumentKey, ScalarStorageKey};
-use crate::kernel::{MachineCastSpelling, cast_term};
 mod arithmetic_imports;
 mod machine_view;
 mod operand_correspondence;
@@ -1575,11 +1576,7 @@ impl SharedMachineIntegerTerm {
     pub fn intern(ty: MachineIntegerType, value: OldMachineTerm) -> Self {
         match value {
             OldMachineTerm::IntegerAddress(address, class) => {
-                let address = address.shared();
-                Self::with_written_observation(
-                    Self::address_identity(ty, address, &class),
-                    WrittenObservation::Address(address.clone(), class),
-                )
+                Self::address_observation(ty, address.shared(), class)
             }
             read @ OldMachineTerm::MemoryLoad(..) => {
                 let producer = WrittenMachineRead::from_word(read).expect("matched read");
@@ -1631,6 +1628,22 @@ impl SharedMachineIntegerTerm {
         let identity = Self::observe_shared(ty, read.producer(ty))
             .expect("a registered read is a typed machine observation");
         Self::with_written_observation(identity, WrittenObservation::Read(read.clone()))
+    }
+
+    fn address_observation(
+        ty: MachineIntegerType,
+        address: &SharedAddress,
+        class: AddressObjectClass,
+    ) -> Self {
+        Self::with_written_observation(
+            Self::address_identity(ty, address, &class),
+            WrittenObservation::Address(address.clone(), class),
+        )
+    }
+
+    fn count_observation(ty: MachineIntegerType, application: &SharedPureApplication) -> Self {
+        let root = KernelTerm::count_for_observation(ty, application, false);
+        Self::observe_shared(ty, root).expect("count observation")
     }
 
     fn address_identity(
@@ -1762,8 +1775,7 @@ impl SharedMachineIntegerTerm {
             return shared;
         }
         if let OldMachineTerm::PureApplicationCount(application) = &value {
-            let root = KernelTerm::count_for_observation(ty, application, false);
-            return Self::observe_shared(ty, root).expect("count observation");
+            return Self::count_observation(ty, application);
         }
         if let Some(call) = Self::click_call(ty, &value) {
             return call;
@@ -2315,21 +2327,18 @@ impl SharedMachineIntegerTerm {
         }
     }
 
-    pub(crate) fn literal_conversion_value(&self) -> Option<MachineIntegerConstant> {
-        if self.observed_address().is_some()
-            || self.captured_machine_application().is_some()
-            || self.written_call_parts().is_some()
-        {
+    // Calls, addresses and opaque float operations have no integer conversion
+    // reading. Only a typed numeric operand can supply a cast or a literal.
+    fn conversion_operand(&self) -> Option<&KernelTerm> {
+        if self.captured_machine_application().is_some() {
             return None;
         }
-        // This check only needs the written destination and the literal
-        // operand. A native conversion output would materialize an
-        // unnecessary compatibility view.
-        let operand = self
-            .shared_operand()
-            .map(MachineOperandView::Shared)
-            .unwrap_or_else(|| self.operand_view());
-        let (destination, value) = operand.checked_literal_integer_conversion()?;
+        self.shared_operand()
+    }
+
+    pub(crate) fn literal_conversion_value(&self) -> Option<MachineIntegerConstant> {
+        let (destination, value) = MachineOperandView::Shared(self.conversion_operand()?)
+            .checked_literal_integer_conversion()?;
         (destination == self.ty()).then_some(value)
     }
 
@@ -2357,65 +2366,42 @@ impl SharedMachineIntegerTerm {
     }
 
     pub fn value_reading(&self) -> Option<&IntegerTerm> {
-        if self.observed_address().is_some()
-            || self.captured_machine_application().is_some()
-            || self.written_call_parts().is_some()
-        {
-            return None;
-        }
+        let root = self.conversion_operand()?;
         // Reading work is session-local even when the interned observation's
         // OnceLock survives an earlier verification. Warm global nodes must
         // not change the work charged for otherwise identical input.
-        let shared_reading = self.shared_operand().map(|root| {
-            let reading = if matches!(
-                root.node(),
-                KernelTermNode::MachineCast { .. } | KernelTermNode::MachineLiteral(_)
-            ) {
-                machine_view::shared_value_reading(self.ty(), root)
-            } else {
-                Some((self.ty(), root.clone()))
-            };
-            (root, reading)
-        });
+        let reading = if matches!(
+            root.node(),
+            KernelTermNode::MachineCast { .. } | KernelTermNode::MachineLiteral(_)
+        ) {
+            machine_view::shared_value_reading(self.ty(), root)
+        } else {
+            Some((self.ty(), root.clone()))
+        };
         self.0
             .reading
             .get_or_init(|| {
                 if let Some(value) = self.literal_conversion_value() {
                     return Some(IntegerTerm::constant(value.to_integer()));
                 }
-                if let Some((root, reading)) = shared_reading {
-                    let (ty, read) = reading?;
-                    if let KernelTermNode::MachineLiteral(value) = read.node() {
-                        return Some(IntegerTerm::constant(value.constant_at(ty)?.to_integer()));
-                    }
-                    if ty == self.ty() && read.id() == root.id() {
-                        return None;
-                    }
-                    if let KernelTermNode::MachineObservationInput { observation, .. } = read.node()
-                        && let Some(application) = observation.captured_machine_application()
-                    {
-                        let read = Self::application_observation(ty, application);
-                        return Some(IntegerTerm::Machine(Self::from_shared(ty, read)?));
-                    }
-                    let read = SharedMachineIntegerTerm::from_shared(
-                        ty,
-                        read.with_machine_observation_type(ty),
-                    )?;
-                    return Some(Self::settled_reading(read));
+                let (ty, read) = reading?;
+                if let KernelTermNode::MachineLiteral(value) = read.node() {
+                    return Some(IntegerTerm::constant(value.constant_at(ty)?.to_integer()));
                 }
-                let reading = machine_value_reading(self.ty(), self.value())?;
-                match &reading {
-                    ValueReading::Observation(ty, value)
-                        if *ty == self.ty() && std::ptr::eq(*value, self.value()) =>
-                    {
-                        None
-                    }
-                    ValueReading::Observation(ty, value) => {
-                        let read = SharedMachineIntegerTerm::intern(*ty, (*value).clone());
-                        Some(Self::settled_reading(read))
-                    }
-                    ValueReading::Constant(value) => Some(IntegerTerm::constant(value.clone())),
+                if ty == self.ty() && read.id() == root.id() {
+                    return None;
                 }
+                if let KernelTermNode::MachineObservationInput { observation, .. } = read.node()
+                    && let Some(application) = observation.captured_machine_application()
+                {
+                    let read = Self::application_observation(ty, application);
+                    return Some(IntegerTerm::Machine(Self::from_shared(ty, read)?));
+                }
+                let read = SharedMachineIntegerTerm::from_shared(
+                    ty,
+                    read.with_machine_observation_type(ty),
+                )?;
+                Some(Self::settled_reading(read))
             })
             .as_ref()
     }
@@ -3190,42 +3176,44 @@ impl IntegerTerm {
                 }
             }
         }
-        // A constant's observation is its value (kept: a literal has no
-        // structure an Integer constant loses).
-        if let Some(constant) = ty.constant_from_term(&value) {
-            return Some(Self::constant(constant.to_integer()));
-        }
-        if is_machine_constant(&value) {
-            return None;
-        }
-        // The observation is built as written (lowering is structural):
-        // `to_integer(x as int32)` keeps its widening and an observation of
-        // σ keeps σ. The value relations between such an observation and
-        // its operand's (rule W) are read by reasoning through
-        // `SharedMachineIntegerTerm::value_reading`, not folded here. The
-        // reading also decides which observations are well-formed, so an
-        // observation is built exactly when its reading exists.
-        if let ValueReading::Constant(constant) = machine_value_reading(ty, &value)? {
-            return Some(Self::constant(constant));
-        }
-        // A conversion into a type `ty` contains, observed at `ty`, is
-        // observed at its own type: the value is that type's, and the
-        // observation names it at its own format (kept: an observation type
-        // wider than the value's format is the caller's, not structure the
-        // source wrote, and the conversion itself is retained).
-        match &value {
-            OldMachineTerm::Cast {
-                spelling: MachineCastSpelling::Generic,
-                to: destination,
-                ..
-            } if *destination != ty
-                && ty.format().bits() <= 32
-                && ty.format().contains(destination.format()) =>
-            {
-                Self::from_written_machine(*destination, value)
+        // Follow the same conversion relations as the retained reader. Keep
+        // the producer intact when the result is symbolic. Only its outer
+        // destination can change the format of the observation we store.
+        use machine_view::CastReading;
+        let mut input = &value;
+        let mut reading = ty;
+        let mut observed = ty;
+        let mut outer = true;
+        while let OldMachineTerm::Cast {
+            spelling,
+            from,
+            to,
+            value: child,
+        } = input
+        {
+            match machine_view::cast_reading(reading, *spelling, *from, *to)? {
+                CastReading::Keep => break,
+                CastReading::Destination => {
+                    if outer {
+                        observed = *to;
+                    }
+                    reading = *to;
+                }
+                CastReading::Operand(format) => {
+                    reading = format;
+                    input = child;
+                }
             }
-            _ => Some(Self::Machine(SharedMachineIntegerTerm::intern(ty, value))),
+            outer = false;
         }
+        if input.written_literal_bits().is_some() {
+            return Some(Self::constant(
+                reading.constant_from_term(input)?.to_integer(),
+            ));
+        }
+        Some(Self::Machine(SharedMachineIntegerTerm::intern(
+            observed, value,
+        )))
     }
 
     pub(crate) fn is_mathematical(&self) -> bool {
@@ -3389,93 +3377,6 @@ impl IntegerTerm {
                 body.id(),
             ),
         }
-    }
-}
-
-/// A value reading of a machine observation: an Integer constant, or the
-/// observation at `.0` of the operand `.1`, borrowed from the observed term.
-pub(crate) enum ValueReading<'a> {
-    Constant(BigInt),
-    Observation(MachineIntegerType, &'a OldMachineTerm),
-}
-
-fn is_machine_constant(value: &OldMachineTerm) -> bool {
-    value.written_literal_bits().is_some()
-}
-
-/// The value relations of an Integer observation of a conversion (rule W),
-/// read through at most a σ, a retyping and a widening chain, each strictly
-/// narrowing or removing one conversion, so the walk is bounded by the
-/// closed set of machine widths:
-/// - an `int32` or `uint32` observation reads its operand's 32 bits, which
-///   σ keeps: `to_integer` of σ(x) at either format is `x` read there;
-/// - a conversion's result is a value of its destination type, and a wider
-///   type that contains that type observes the same value in it;
-/// - a widening preserves its operand's value: `to_integer(widen(v))` is
-///   `to_integer(v)`.
-///
-/// `None` for an observation no reading supports (a conversion's result
-/// observed at a type that does not contain its destination).
-pub(crate) fn machine_value_reading(
-    ty: MachineIntegerType,
-    value: &OldMachineTerm,
-) -> Option<ValueReading<'_>> {
-    let mut value = value;
-    if matches!(ty, MachineIntegerType::Int32 | MachineIntegerType::UInt32) {
-        // Rule W: σ keeps its operand's 32 bits, so σ(x) observed at
-        // either 32-bit format is `x` read there. σ of σ is kept as
-        // written, so each σ is read through in turn: the walk is the
-        // written chain.
-        while let Some((_, operand)) = value.sign_cast32_operand() {
-            value = operand;
-        }
-    }
-    match value {
-        OldMachineTerm::Cast {
-            spelling: MachineCastSpelling::Generic,
-            to: destination,
-            ..
-        } if *destination != ty
-            && ty.format().bits() <= 32
-            && ty.format().contains(destination.format()) =>
-        {
-            return machine_value_reading(*destination, value);
-        }
-        OldMachineTerm::Cast {
-            spelling: MachineCastSpelling::Generic,
-            to: destination,
-            ..
-        } if *destination != ty => {
-            return None;
-        }
-        OldMachineTerm::Cast {
-            spelling: MachineCastSpelling::Generic,
-            from: source,
-            value: operand,
-            ..
-        } if ty.format().bits() > source.format().bits()
-            && ty.format().contains(source.format()) =>
-        {
-            return machine_value_reading(*source, operand);
-        }
-        // A value-preserving 32-to-64-bit extension node, the spelling C
-        // lowering builds, is read as its operand like the generic widening.
-        cast_term!(Int64From32, operand) if ty == MachineIntegerType::Int64 => {
-            return machine_value_reading(MachineIntegerType::Int32, operand);
-        }
-        cast_term!(Int64FromUInt32, operand) if ty == MachineIntegerType::Int64 => {
-            return machine_value_reading(MachineIntegerType::UInt32, operand);
-        }
-        cast_term!(UInt64From32, operand) if ty == MachineIntegerType::UInt64 => {
-            return machine_value_reading(MachineIntegerType::UInt32, operand);
-        }
-        _ => {}
-    }
-    if is_machine_constant(value) {
-        ty.constant_from_term(value)
-            .map(|constant| ValueReading::Constant(constant.to_integer()))
-    } else {
-        Some(ValueReading::Observation(ty, value))
     }
 }
 
@@ -4637,13 +4538,20 @@ mod tests {
             let _session = crate::kernel::VerificationSession::enter();
             let address = Address::symbolic(Variable(998942));
             let [first, second] = classes.map(|class| {
-                SharedMachineIntegerTerm::intern(
-                    MachineIntegerType::UInt64,
-                    OldMachineTerm::IntegerAddress(
-                        Box::new(address.clone()),
-                        AddressObjectClass::new(Some(CAccessClass::Scalar(class))),
-                    ),
-                )
+                let ty = MachineIntegerType::UInt64;
+                let root = KernelTerm::numeric_address_term(
+                    ty,
+                    &address,
+                    AddressObjectClass::new(Some(CAccessClass::Scalar(class))),
+                );
+                let view = MachineOperandView::Shared(&root);
+                assert!(view.observe(MachineIntegerType::UInt128).is_none());
+                let Some(IntegerTerm::Machine(observation)) = view.observe(ty) else {
+                    panic!("address observation");
+                };
+                assert!(observation.value_reading().is_none());
+                assert!(!root.has_exported_machine_leaf());
+                observation
             });
             assert_eq!(first.id(), second.id());
             for (selected, class) in [(&second, classes[1]), (&first, classes[0])] {
@@ -4659,14 +4567,19 @@ mod tests {
                 assert!(selected.retained_written_operand().is_none());
                 assert!(recovered.retained_written_operand().is_none());
                 assert_eq!(recovered.id(), selected.id());
-                let word = KernelTermExport::machine(root).unwrap();
-                for written in [&word, selected.value(), recovered.value()] {
-                    let OldMachineTerm::IntegerAddress(pointer, class) = written else {
-                        panic!("written address");
+                for producer in [root, recovered.written_root().expect("recovered address")] {
+                    let KernelTermNode::IntegerAddress {
+                        address: pointer,
+                        object_class,
+                        ..
+                    } = producer.node()
+                    else {
+                        panic!("address producer");
                     };
-                    assert_eq!(pointer.as_ref(), &address);
-                    assert_eq!(class.class(), ty);
+                    assert_eq!(pointer, address.shared());
+                    assert_eq!(*object_class, ty);
                 }
+                assert_eq!(KernelTermExport::machine_export_count(), exports);
             }
         }
     }
@@ -4697,22 +4610,18 @@ mod tests {
                     }],
                 );
                 let ty = MachineIntegerType::UInt64;
-                let typed = SharedMachineIntegerTerm::observe_shared(
-                    ty,
-                    KernelTerm::application_count(&application),
-                )
-                .unwrap();
-                let memory = crate::kernel::StoredMemoryValue::from(ProgramValue::UInt64(
-                    crate::kernel::RetainedUInt64::from_test_word(
-                        OldMachineTerm::PureApplicationCount(application.clone()),
-                    ),
-                ));
-                let stored = SharedMachineIntegerTerm::intern(
-                    ty,
-                    OldMachineTerm::PureApplicationCount(application),
-                );
-                assert_eq!(typed, stored);
+                let root = KernelTerm::application_count(&application);
+                let view = MachineOperandView::Shared(&root);
+                assert!(view.observe(MachineIntegerType::Int128).is_none());
+                let Some(IntegerTerm::Machine(stored)) = view.observe(ty) else {
+                    panic!("count observation");
+                };
+                assert!(stored.value_reading().is_none());
                 assert!(!stored.has_boxed_operand());
+                assert!(!root.has_exported_machine_leaf());
+                let memory = StoredMemoryValue::from(ProgramValue::UInt64(
+                    RetainedUInt64::from_exact_root(&root).expect("retained count"),
+                ));
                 (stored, memory)
             };
             let first = make(first_exact);
@@ -4727,10 +4636,12 @@ mod tests {
                     panic!("counted slice")
                 };
                 assert_eq!(at.is_exact_read(), exact);
-                let OldMachineTerm::PureApplicationCount(written) = stored.value() else {
-                    panic!("written count")
+                let written = stored.written_root().expect("selected count");
+                let KernelTermNode::ApplicationCount(count) = written.node() else {
+                    panic!("selected count payload");
                 };
-                assert_eq!(written.payload_id(), application.payload_id());
+                assert_eq!(count.application.payload_id(), application.payload_id());
+                assert!(!stored.has_boxed_operand());
                 let value = memory.into_value();
                 let root = match &value {
                     crate::kernel::ExecutionValue::Shared(root) => root,

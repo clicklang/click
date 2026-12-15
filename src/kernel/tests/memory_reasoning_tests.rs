@@ -4747,7 +4747,9 @@ mod stated_range_guard_derivation {
             int32_literal(1_073_741_823),
         );
         assert!(
-            matches!(fits.written_comparison_operands(), Some((_, _, [left, _])) if left.sign_cast32_operand().is_some()),
+            matches!(fits.producer_view().comparison(), Some((_, _, [left, _]))
+            if matches!(left.cast(), Some((crate::kernel::MachineCastSpelling::Generic,
+                MachineIntegerType::Int32, MachineIntegerType::UInt32, _)))),
             "{fits:?}"
         );
         assert_eq!(guards[1], Proposition::condition_is(fits, true));

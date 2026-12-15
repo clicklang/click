@@ -366,11 +366,48 @@ pub(super) fn clear_shared_value_readings() {
     SHARED_VALUE_READINGS.with(|cache| cache.borrow_mut().clear());
 }
 
+pub(super) enum CastReading {
+    Keep,
+    Destination,
+    Operand(MachineIntegerType),
+}
+
+/// Rule W decides whether an observation keeps this conversion, reads the
+/// same conversion at its destination, or reads its operand. A 32-bit sign
+/// conversion keeps the bits, so the operand retains the observation type.
+pub(super) fn cast_reading(
+    ty: MachineIntegerType,
+    encoding: MachineCastSpelling,
+    source: MachineIntegerType,
+    destination: MachineIntegerType,
+) -> Option<CastReading> {
+    if encoding == MachineCastSpelling::Generic {
+        if ty.format().bits() == 32 && crate::kernel::is_sign_cast32(source, destination) {
+            return Some(CastReading::Operand(ty));
+        }
+        if destination != ty {
+            return (ty.format().bits() <= 32 && ty.format().contains(destination.format()))
+                .then_some(CastReading::Destination);
+        }
+        if ty.format().bits() > source.format().bits() && ty.format().contains(source.format()) {
+            return Some(CastReading::Operand(source));
+        }
+    } else if destination == ty
+        && crate::kernel::machine_integer::conversion::reads_as_operand(
+            encoding,
+            source,
+            destination,
+        )
+    {
+        return Some(CastReading::Operand(source));
+    }
+    Some(CastReading::Keep)
+}
+
 pub(super) fn shared_value_reading(
     mut ty: MachineIntegerType,
     root: &KernelTerm,
 ) -> Option<(MachineIntegerType, KernelTerm)> {
-    use MachineCastSpelling::Generic;
     SHARED_VALUE_READINGS.with(|cache| {
         let mut cache = cache.borrow_mut();
         let mut term = root.clone();
@@ -382,66 +419,22 @@ pub(super) fn shared_value_reading(
                 break result.clone();
             }
             path.push(key);
-            // Rule W reads through a 32-bit sign conversion before checking
-            // the resulting root, exactly as machine_value_reading does. σ
-            // of σ is kept as written, so the operand is read again at the
-            // same format: one cached step per σ node.
-            if matches!(ty, MachineIntegerType::Int32 | MachineIntegerType::UInt32)
-                && let KernelTermNode::MachineCast {
-                    encoding: Generic,
-                    source,
-                    destination,
-                    operand,
-                } = term.node()
-                && source.format().bits() == 32
-                && destination.format().bits() == 32
-                && source != destination
-            {
-                term = operand.clone();
-                continue;
-            }
-            if let KernelTermNode::MachineCast {
-                encoding: Generic,
-                source,
-                destination,
-                operand,
-            } = term.node()
-            {
-                if *destination != ty
-                    && ty.format().bits() <= 32
-                    && ty.format().contains(destination.format())
-                {
-                    ty = *destination;
-                    continue;
-                }
-                if *destination != ty {
-                    break None;
-                }
-                if ty.format().bits() > source.format().bits()
-                    && ty.format().contains(source.format())
-                {
-                    ty = *source;
-                    term = operand.clone();
-                    continue;
-                }
-            }
-            // A value-preserving 32-to-64-bit extension node is read as its
-            // operand, exactly as the generic widening above.
             if let KernelTermNode::MachineCast {
                 encoding,
                 source,
                 destination,
                 operand,
             } = term.node()
-                && *destination == ty
-                && crate::kernel::machine_integer::conversion::reads_as_operand(
-                    *encoding,
-                    *source,
-                    *destination,
-                )
             {
-                ty = *source;
-                term = operand.clone();
+                match cast_reading(ty, *encoding, *source, *destination) {
+                    None => break None,
+                    Some(CastReading::Keep) => break Some((ty, term)),
+                    Some(CastReading::Destination) => ty = *destination,
+                    Some(CastReading::Operand(format)) => {
+                        ty = format;
+                        term = operand.clone();
+                    }
+                }
                 continue;
             }
             if let KernelTermNode::MachineLiteral(value) = term.node()
@@ -1656,9 +1649,8 @@ impl<'a> MachineOperandView<'a> {
         }
     }
 
-    /// An old shift may spell its count at a different width from the word.
-    /// Use the count's explicit format when present. A bare old variable
-    /// has no independently written format and inherits the operator's.
+    /// A shift count keeps its own width. Unsized arguments inherit the
+    /// left operand's width, except for reads whose kind supplies one.
     pub(in crate::kernel) fn binary_right_format(
         self,
         operator: MachineBinaryOp,
@@ -1668,23 +1660,11 @@ impl<'a> MachineOperandView<'a> {
             return format;
         }
         let written = match self {
-            Self::Shared(root) => match root.ty() {
-                KernelType::Program(ty) => MachineIntegerType::from_program_type(*ty),
-                _ => None,
-            },
-            Self::Old(
-                OldMachineTerm::RetainedBinary { format, .. }
-                | OldMachineTerm::Cast { to: format, .. }
-                | OldMachineTerm::BoolCast { to: format, .. }
-                | OldMachineTerm::IntegerToMachine {
-                    destination: format,
-                    ..
-                },
-            ) => Some(*format),
-            Self::Old(OldMachineTerm::RetainedUnary(unary)) => Some(unary.parts().0),
-            Self::Old(OldMachineTerm::PureApplicationCount(_)) => Some(MachineIntegerType::UInt64),
             Self::Old(OldMachineTerm::MemoryLoad(_, _, kind)) => kind.written_integer_format(),
-            Self::Old(word) => word.written_literal_bits().map(|(written, _)| written),
+            Self::Old(OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::SharedLeaf(_)) => {
+                self.written_literal_bits().map(|(written, _)| written)
+            }
+            _ => self.word_argument().0,
         };
         written.unwrap_or(format)
     }
@@ -1870,40 +1850,19 @@ impl<'a> MachineOperandView<'a> {
     /// Whether this word is `start + length` as an int32 addition writes it.
     pub(crate) fn is_int32_sum_of(self, start: Self, length: u32) -> bool {
         let format = MachineIntegerType::Int32;
-        match start {
-            Self::Old(start) => {
-                let end = OldMachineTerm::add(start.clone(), OldMachineTerm::constant(length));
-                crate::kernel::machine_operand_syntax_cmp(self, MachineOperandView::Old(&end))
-                    .is_eq()
-            }
-            Self::Shared(start) => {
-                let children = [
-                    start.clone(),
-                    KernelTerm::machine_word(format, u128::from(length)),
-                ];
-                let sum = KernelTerm::machine_binary_shared(
-                    format,
-                    MachineBinaryOp::Add,
-                    children.clone(),
-                );
-                let expected =
-                    crate::kernel::proof::equality_rewrite::rebuild_normalized_machine_node(
-                        &sum, &children,
-                    )
-                    .expect("int32 addition has a normalized result");
-                crate::kernel::machine_operand_syntax_cmp(
-                    self,
-                    MachineOperandView::Shared(&expected),
-                )
-                .is_eq()
-            }
-        }
+        let children = [
+            KernelTerm::written_machine_operand_view(format, start),
+            KernelTerm::int32_literal(length),
+        ];
+        let sum = KernelTerm::machine_binary_shared(format, MachineBinaryOp::Add, children.clone());
+        let expected = crate::kernel::proof::equality_rewrite::rebuild_normalized_machine_node(
+            &sum, &children,
+        )
+        .expect("int32 addition has a normalized result");
+        crate::kernel::machine_operand_syntax_cmp(self, MachineOperandView::Shared(&expected))
+            .is_eq()
     }
 
-    /// The two written 32-bit literal forms. Constant-valued operations retain
-    /// their own roots and are read separately by `word32_constant`.
-    /// Full payload of either written 32-bit spelling, including high bits
-    /// supplied by unsized word slots. Exact zero and one tests compare this value.
     pub(crate) fn written_word32_bits(self) -> Option<u128> {
         match self.written_literal_bits()? {
             (MachineIntegerType::Int32 | MachineIntegerType::UInt32, bits) => Some(bits),
@@ -2064,10 +2023,37 @@ impl<'a> MachineOperandView<'a> {
         {
             return Some(IntegerTerm::Machine(call));
         }
-        if let Self::Shared(term) = self
-            && let Some(value) = term.machine_conversion_leaf()
-        {
-            return Self::Old(value).observe(ty);
+        if let Self::Shared(term) = self {
+            match term.node() {
+                KernelTermNode::ApplicationCount(count) => {
+                    if ty.format().bits() == 128 {
+                        return None;
+                    }
+                    return Some(IntegerTerm::Machine(
+                        SharedMachineIntegerTerm::count_observation(ty, &count.application),
+                    ));
+                }
+                KernelTermNode::IntegerAddress {
+                    address,
+                    object_class,
+                    ..
+                } => {
+                    if ty.format().bits() == 128 {
+                        return None;
+                    }
+                    return Some(IntegerTerm::Machine(
+                        SharedMachineIntegerTerm::address_observation(
+                            ty,
+                            address,
+                            AddressObjectClass::new(object_class.clone()),
+                        ),
+                    ));
+                }
+                _ => {}
+            }
+            if let Some(value) = term.machine_conversion_leaf() {
+                return Self::Old(value).observe(ty);
+            }
         }
         match self {
             Self::Shared(term)
@@ -2146,6 +2132,26 @@ impl<'a> MachineOperandView<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn int32_range_lengths_compare_the_normalized_written_sum() {
+        use crate::kernel::test_terms as t;
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let end = t::int32_var(Variable(990340));
+        let start = t::int32_subtract(end.clone(), t::int32_literal(3));
+        let exports = KernelTermExport::machine_export_count();
+        let end = MachineOperandView::Shared(&end);
+        let start = MachineOperandView::Shared(&start);
+        assert!(end.is_int32_sum_of(start, 3));
+        assert!(!end.is_int32_sum_of(start, 2));
+        assert!(end.is_int32_sum_of(end, 0));
+        assert!(
+            MachineOperandView::Shared(&t::int32_literal(0))
+                .is_int32_successor_of(MachineOperandView::Shared(&t::uint32_literal(u32::MAX)))
+        );
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
 
     #[test]
     fn importing_a_written_literal_preserves_bits_above_its_format() {
@@ -2458,38 +2464,41 @@ mod tests {
 
     #[test]
     fn wide_shifts_require_a_literal_count_that_fits_the_width() {
+        use crate::kernel::test_terms as t;
         use MachineIntegerType::{Int32, Int64, UInt64};
         let _session = crate::kernel::VerificationSession::enter();
         for format in [Int64, UInt64] {
             for (count, count_format, expected) in [
-                (OldMachineTerm::constant(63), Int32, Some(1)),
-                (OldMachineTerm::uint64_constant(64), UInt64, None),
-                (OldMachineTerm::int64_constant(-1), Int64, None),
-                (OldMachineTerm::uint64_constant(1 << 32), UInt64, None),
+                (t::int32_literal(63), Int32, Some(1)),
+                (t::uint64_literal(64), UInt64, None),
+                (t::int64_literal(-1), Int64, None),
+                (t::uint64_literal(1 << 32), UInt64, None),
                 (
-                    OldMachineTerm::written_binary(
+                    t::binary(
                         UInt64,
                         MachineBinaryOp::Add,
-                        OldMachineTerm::uint64_constant(1),
-                        OldMachineTerm::uint64_constant(0),
+                        t::uint64_literal(1),
+                        t::uint64_literal(0),
                     ),
                     UInt64,
                     None,
                 ),
             ] {
-                let term = OldMachineTerm::written_binary(
+                let root = t::binary(
                     format,
                     MachineBinaryOp::ShiftRight,
-                    OldMachineTerm::uint64_constant(u64::MAX),
+                    t::uint64_literal(u64::MAX),
                     count,
                 );
-                let root = KernelTermImport::default().machine(format, &term);
+                // TODO(M5-delete): retain the three import checks until written operators disappear.
+                let term = root.written_operator().unwrap();
+                let imported = KernelTermImport::default().machine(format, &term);
                 let arithmetic = KernelTermImport::default()
                     .machine_arithmetic(format, &term)
                     .unwrap();
                 let observed =
                     KernelTerm::retained_machine_operand(format, MachineOperandView::Old(&term));
-                for path in [&root, &arithmetic, &observed] {
+                for path in [&root, &imported, &arithmetic, &observed] {
                     let KernelTermNode::MachineBinary { arguments, .. } = path.node() else {
                         panic!("expected shift")
                     };
@@ -2523,14 +2532,15 @@ mod tests {
                 Int64,
             ),
         ] {
-            let count = OldMachineTerm::read_named(point.clone(), address.clone(), kind);
-            let expression = OldMachineTerm::written_binary(
+            use crate::kernel::test_terms as t;
+            let count = t::read_root(count_format, point.clone(), address.clone(), kind);
+            let exports = KernelTermExport::machine_export_count();
+            let root = t::binary(
                 format,
                 MachineBinaryOp::ShiftRight,
-                OldMachineTerm::var(Variable(10994033)),
+                t::machine_variable(format, Variable(10994033)),
                 count.clone(),
             );
-            let root = KernelTermImport::default().machine(format, &expression);
             let KernelTermNode::MachineBinary { arguments, .. } = root.node() else {
                 panic!("retained shift");
             };
@@ -2538,7 +2548,13 @@ mod tests {
                 arguments[1].ty(),
                 &KernelType::Program(count_format.program_type())
             );
-            assert_eq!(arguments[1].machine_read_leaf(), Some(&count));
+            assert_eq!(arguments[1], count);
+            let (source, cell, load) = MachineOperandView::Shared(&arguments[1])
+                .written_read_point()
+                .unwrap();
+            assert!(source.written_read_key() == point.written_read_key());
+            assert_eq!((cell, load), (address.clone(), kind));
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
         }
     }
 
@@ -2606,13 +2622,16 @@ mod tests {
     fn operand_view_observation_preserves_format_admission() {
         let _session = crate::kernel::VerificationSession::enter();
         let ty = MachineIntegerType::UInt32;
-        let boxed = OldMachineTerm::written_binary(
+        use crate::kernel::test_terms as t;
+        let shared = KernelTerm::machine_binary_shared(
             ty,
             MachineBinaryOp::Add,
-            OldMachineTerm::var(Variable(956101)),
-            OldMachineTerm::uint32_constant(0),
+            [
+                t::machine_variable(ty, Variable(956101)),
+                t::machine_literal(ty, 0),
+            ],
         );
-        let shared = KernelTermImport::default().machine(ty, &boxed);
+        let exports = KernelTermExport::machine_export_count();
         for observed_ty in [
             MachineIntegerType::Int8,
             MachineIntegerType::UInt8,
@@ -2626,17 +2645,21 @@ mod tests {
             MachineIntegerType::UInt128,
         ] {
             let actual = MachineOperandView::Shared(&shared).observe(observed_ty);
-            if let Some(IntegerTerm::Machine(machine)) = &actual {
-                assert!(!machine.has_boxed_operand());
+            if observed_ty.format().bits() == 128 {
+                assert!(actual.is_none());
+                continue;
             }
+            let Some(IntegerTerm::Machine(machine)) = actual else {
+                panic!("expected observation at {observed_ty:?}");
+            };
+            assert_eq!(machine.ty(), observed_ty);
             assert_eq!(
-                actual,
-                IntegerTerm::from_machine(
-                    observed_ty,
-                    crate::kernel::MachineOperandView::Old(&boxed.clone())
-                )
+                machine.shared_operand(),
+                Some(&shared.with_machine_observation_type(observed_ty))
             );
+            assert!(!machine.has_boxed_operand());
         }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 }
 
@@ -2644,44 +2667,37 @@ mod tests {
 mod cast_tests {
     use super::*;
 
-    /// σ of σ is kept as written, and rule W reads every σ of the chain: a
-    /// written `(a as uint32) as int32` is observed at `int32`, and that
-    /// observation, through both readers, reads as `a`'s. Reading only the
-    /// outer σ left the `uint32` σ(a) observed at `int32` with no reading,
-    /// so the observation did not exist: its `to_integer` lowered to "no
-    /// single evaluation path", and an `int32` operation over it panicked
-    /// building its domain.
+    /// Both sign casts survive in the producer. Rule W reads through both
+    /// when computing its Integer value or building a signed domain.
     #[test]
     fn a_sign_cast_of_a_sign_cast_is_observed_through_both() {
         use MachineIntegerType::{Int32, UInt32};
         let _session = crate::kernel::VerificationSession::enter();
-        let a = OldMachineTerm::var(Variable(985006));
+        let exports = KernelTermExport::machine_export_count();
         for (outer, inner) in [(Int32, UInt32), (UInt32, Int32)] {
-            let twice = OldMachineTerm::sign_cast32(
+            let a = crate::kernel::test_terms::machine_variable(outer, Variable(985006));
+            let root = KernelTerm::machine_cast_shared(
+                MachineCastSpelling::Generic,
                 inner,
                 outer,
-                OldMachineTerm::sign_cast32(outer, inner, a.clone()),
+                KernelTerm::machine_cast_shared(
+                    MachineCastSpelling::Generic,
+                    outer,
+                    inner,
+                    a.clone(),
+                ),
             );
-            assert!(twice.sign_cast32_operand().is_some(), "kept as written");
-            let observed = IntegerTerm::from_machine(
-                outer,
-                crate::kernel::MachineOperandView::Old(&twice.clone()),
-            )
-            .expect("σ(σ(a)) is observable at its format");
-            let operand = IntegerTerm::from_machine(
-                outer,
-                crate::kernel::MachineOperandView::Old(&a.clone()),
-            )
-            .unwrap();
-            assert_ne!(observed, operand, "the observation keeps its σ nodes");
+            let observed = MachineOperandView::Shared(&root)
+                .observe(outer)
+                .expect("nested sign casts");
+            let operand = MachineOperandView::Shared(&a).observe(outer).unwrap();
+            let IntegerTerm::Machine(machine) = &observed else {
+                panic!("symbolic observation")
+            };
+            assert_eq!(machine.shared_operand(), Some(&root));
+            assert_ne!(observed, operand);
             assert_eq!(observed.value_read(), operand.value_read());
-            let root = KernelTermImport::default()
-                .machine_arithmetic(outer, &twice)
-                .unwrap();
-            assert_eq!(
-                MachineOperandView::Shared(&root).observe(outer),
-                Some(observed)
-            );
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
             if outer == Int32 {
                 // Builds its operands' observations; it panicked before.
                 crate::kernel::Proposition::signed_arithmetic_domain_views(
@@ -2813,146 +2829,41 @@ mod cast_tests {
     }
 
     #[test]
-    fn shared_cast_readings_match_boxed_readings_and_refusals() {
-        use crate::kernel::{MachineCastSpelling as E, machine_integer::FORMATS};
+    fn conversion_readings_require_containment_and_keep_the_written_source() {
+        use crate::kernel::test_terms::machine_variable;
+        use MachineCastSpelling::{Generic, Int64FromUInt32, UInt64FromInt32};
+        use MachineIntegerType::{Int8, Int16, Int32, Int64, UInt8, UInt16, UInt32, UInt64};
         let _session = crate::kernel::VerificationSession::enter();
-        for source in FORMATS {
-            for destination in FORMATS {
-                let base = OldMachineTerm::var(Variable(985001));
-                let inner = OldMachineTerm::Cast {
-                    spelling: MachineCastSpelling::Generic,
-                    from: destination,
-                    to: source,
-                    value: Box::new(base.clone()),
-                };
-                for operand in [
-                    base,
-                    inner,
-                    source
-                        .constant_term(
-                            crate::kernel::MachineIntegerConstant::from_integer(
-                                source.format(),
-                                &1.into(),
-                            )
-                            .unwrap(),
-                        )
-                        .unwrap(),
-                ] {
-                    let boxed = OldMachineTerm::Cast {
-                        spelling: MachineCastSpelling::Generic,
-                        from: source,
-                        to: destination,
-                        value: Box::new(operand),
-                    };
-                    let root = KernelTermImport::default()
-                        .machine_arithmetic(destination, &boxed)
-                        .unwrap();
-                    assert_eq!(
-                        MachineOperandView::Shared(&root).word32_constant(),
-                        boxed.as_const()
-                    );
-                    assert_eq!(
-                        MachineOperandView::Shared(&root).int64_constant(),
-                        boxed.int64_as_const()
-                    );
-                    for observed in FORMATS {
-                        let actual = shared_value_reading(observed, &root);
-                        let expected = machine_value_reading(observed, &boxed);
-                        assert_eq!(
-                            actual.is_some(),
-                            expected.is_some(),
-                            "{observed:?}: {boxed:?}"
-                        );
-                        if let (Some((ty, term)), Some(expected)) = (actual, expected) {
-                            let word = KernelTermExport::machine(&term).unwrap();
-                            match expected {
-                                ValueReading::Observation(expected_ty, expected) => {
-                                    assert_eq!(ty, expected_ty);
-                                    assert_eq!(&word, expected);
-                                }
-                                ValueReading::Constant(value) => assert_eq!(
-                                    ty.constant_from_term(&word).unwrap().to_integer(),
-                                    value
-                                ),
-                            }
-                        }
-                        assert_eq!(
-                            MachineOperandView::Shared(&root).observe(observed),
-                            IntegerTerm::from_machine(
-                                observed,
-                                crate::kernel::MachineOperandView::Old(&boxed.clone())
-                            ),
-                            "observation {observed:?}: {boxed:?}"
-                        );
-                    }
-                }
-            }
-        }
-        let base = OldMachineTerm::var(Variable(985002));
-        for op in [
-            BitvectorUnaryOp::legacy_cast(MachineCastSpelling::Int64From32),
-            BitvectorUnaryOp::legacy_cast(MachineCastSpelling::UInt64From32),
-            BitvectorUnaryOp::legacy_cast(MachineCastSpelling::UInt32From64),
-            BitvectorUnaryOp::legacy_cast(MachineCastSpelling::Int64FromUInt32),
-            BitvectorUnaryOp::legacy_cast(MachineCastSpelling::UInt64FromInt32),
-            BitvectorUnaryOp::legacy_cast(MachineCastSpelling::UInt64FromInt64),
+        let exports = KernelTermExport::machine_export_count();
+        for (encoding, source, destination, observation, expected) in [
+            (Generic, Int8, Int16, Int32, Some(Int8)),
+            (Generic, UInt8, UInt16, Int32, Some(UInt8)),
+            (Generic, Int32, Int16, Int32, Some(Int16)),
+            (Generic, UInt32, Int16, UInt16, None),
+            (Generic, Int8, Int32, Int64, None),
+            (Generic, UInt8, UInt32, Int16, None),
+            (Int64FromUInt32, UInt32, Int64, Int64, Some(UInt32)),
+            (UInt64FromInt32, Int32, UInt64, UInt64, Some(UInt64)),
         ] {
-            let (encoding, source, destination) = E::of_unary(op).unwrap();
-            for (format, literal) in [
-                (
-                    MachineIntegerType::Int32,
-                    OldMachineTerm::constant(u32::MAX),
-                ),
-                (
-                    MachineIntegerType::UInt32,
-                    OldMachineTerm::uint32_constant(u32::MAX),
-                ),
-                (
-                    MachineIntegerType::Int64,
-                    OldMachineTerm::int64_constant(-1),
-                ),
-                (
-                    MachineIntegerType::UInt64,
-                    OldMachineTerm::uint64_constant(u64::MAX),
-                ),
-            ] {
-                let computed = OldMachineTerm::written_binary(
-                    format,
-                    MachineBinaryOp::BitwiseOr,
-                    literal.clone(),
-                    literal.clone(),
-                );
-                for operand in [literal, computed] {
-                    let boxed = op.build_raw(operand);
-                    let root = KernelTermImport::default().machine(destination, &boxed);
-                    let cached = MachineOperandView::Shared(&root);
-                    assert_eq!(cached.word32_constant(), boxed.as_const(), "{boxed:?}");
-                    assert_eq!(cached.int64_constant(), boxed.int64_as_const(), "{boxed:?}");
-                    assert_eq!(
-                        cached.uint64_constant(),
-                        boxed.uint64_as_const(),
-                        "{boxed:?}"
-                    );
-                }
-            }
-            let boxed = op.build_raw(base.clone());
-            let root = KernelTermImport::default()
-                .machine_arithmetic(destination, &boxed)
-                .unwrap();
-            assert_eq!(
-                MachineOperandView::Shared(&root).cast().unwrap().0,
-                encoding
-            );
-            assert_eq!(MachineOperandView::Shared(&root).cast().unwrap().1, source);
-            for observed in FORMATS {
-                assert_eq!(
-                    MachineOperandView::Shared(&root).observe(observed),
-                    IntegerTerm::from_machine(
-                        observed,
-                        crate::kernel::MachineOperandView::Old(&boxed.clone())
-                    )
-                );
-            }
+            let operand = machine_variable(source, Variable(985001));
+            let cast =
+                KernelTerm::machine_cast_shared(encoding, source, destination, operand.clone());
+            let reading = shared_value_reading(observation, &cast);
+            let actual = MachineOperandView::Shared(&cast).observe(observation);
+            let Some(format) = expected else {
+                assert!(reading.is_none());
+                assert!(actual.is_none());
+                continue;
+            };
+            let expected_root = if format == source { &operand } else { &cast };
+            assert_eq!(reading, Some((format, expected_root.clone())));
+            let observed = actual.expect("admitted cast");
+            let IntegerTerm::Machine(value) = observed.value_read() else {
+                panic!("variable reading")
+            };
+            assert_eq!(value.ty(), format);
+            assert_eq!(value.shared_operand(), Some(expected_root));
         }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 }
