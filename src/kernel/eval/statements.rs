@@ -2013,16 +2013,9 @@ pub(super) fn execute_program_heap_allocate_paths(
     )
 }
 
-fn execute_program_heap_allocate_to_paths(
-    state: &ExecutionState,
-    target: AllocationDestination<'_>,
-    bytes_expression: &ProgramExpression,
-    zeroed: bool,
-    object_type: Option<&(crate::kernel::effective_type::CAccessClass, u32, u32)>,
-    ends_program_on_failure: bool,
-    assumptions: &PureFactContext,
-    budget: &mut ExecutionBudget,
-) -> ExecutionResult<Vec<StatementExecutionPath>> {
+fn heap_allocation_target(
+    target: Option<ProgramType>,
+) -> Result<(ProgramType, u32), Vec<StatementExecutionPath>> {
     let Some(
         target_type @ (ProgramType::Int32Pointer
         | ProgramType::UInt8Pointer
@@ -2042,18 +2035,35 @@ fn execute_program_heap_allocate_to_paths(
         | ProgramType::Int64PointerPointer
         | ProgramType::UInt128PointerPointer
         | ProgramType::UInt64PointerPointer),
-    ) = target.program_type(state)
+    ) = target
     else {
-        return Ok(vec![StatementExecutionPath::new(
+        return Err(vec![StatementExecutionPath::new(
             StatementOutcome::RuntimeError(RuntimeError::TypeMismatch),
             Vec::new().into(),
             Vec::new(),
         )]);
     };
-    let element_width = target_type
+    let width = target_type
         .pointee_type()
         .expect("heap allocation target has a pointee type")
         .byte_width();
+    Ok((target_type, width))
+}
+
+fn execute_program_heap_allocate_to_paths(
+    state: &ExecutionState,
+    target: AllocationDestination<'_>,
+    bytes_expression: &ProgramExpression,
+    zeroed: bool,
+    object_type: Option<&(crate::kernel::effective_type::CAccessClass, u32, u32)>,
+    ends_program_on_failure: bool,
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<Vec<StatementExecutionPath>> {
+    let (target_type, element_width) = match heap_allocation_target(target.program_type(state)) {
+        Ok(target) => target,
+        Err(paths) => return Ok(paths),
+    };
 
     // calloc's size is its count of `count_width`-byte elements: the count
     // alone is evaluated, never the product (`design/heap-allocation-sizes.md`,
@@ -2947,37 +2957,10 @@ fn execute_program_realloc_result_paths(
             Vec::new(),
         )]);
     };
-    let Some(
-        target_type @ (ProgramType::Int32Pointer
-        | ProgramType::UInt8Pointer
-        | ProgramType::Int16Pointer
-        | ProgramType::UInt16Pointer
-        | ProgramType::UInt32Pointer
-        | ProgramType::Int128Pointer
-        | ProgramType::Int64Pointer
-        | ProgramType::UInt128Pointer
-        | ProgramType::UInt64Pointer
-        | ProgramType::Int32PointerPointer
-        | ProgramType::UInt8PointerPointer
-        | ProgramType::Int16PointerPointer
-        | ProgramType::UInt16PointerPointer
-        | ProgramType::UInt32PointerPointer
-        | ProgramType::Int128PointerPointer
-        | ProgramType::Int64PointerPointer
-        | ProgramType::UInt128PointerPointer
-        | ProgramType::UInt64PointerPointer),
-    ) = result_type
-    else {
-        return Ok(vec![StatementExecutionPath::new(
-            StatementOutcome::RuntimeError(RuntimeError::TypeMismatch),
-            Vec::new().into(),
-            Vec::new(),
-        )]);
+    let (target_type, element_width) = match heap_allocation_target(result_type) {
+        Ok(target) => target,
+        Err(paths) => return Ok(paths),
     };
-    let element_width = target_type
-        .pointee_type()
-        .expect("realloc target has a pointee type")
-        .byte_width();
     let element_count_expression = heap_element_count_expression(size_expression, element_width);
 
     let mut paths = Vec::new();
