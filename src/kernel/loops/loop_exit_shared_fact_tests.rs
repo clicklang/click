@@ -1,16 +1,12 @@
 use super::*;
-use crate::kernel::{CompareRelation, MachineIntegerType};
+use crate::kernel::test_terms as roots;
 use std::cell::Cell;
 
 fn fact(variable: u64, value: i64) -> Proposition {
     Proposition::condition_is(
-        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-            MachineIntegerType::Int32,
-            CompareRelation::Equal,
-            [
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(variable))),
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(value as _)),
-            ],
+        roots::conditions::int32_equal(
+            roots::int32_variable(variable),
+            roots::int32_literal(value as u32),
         ),
         true,
     )

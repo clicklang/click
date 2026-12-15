@@ -961,6 +961,7 @@ mod tests {
     use crate::kernel::Variable;
 
     use super::*;
+    use crate::kernel::test_terms as roots;
 
     #[test]
     fn integer_affine_graph_collection_stops_at_the_active_budget() {
@@ -1058,9 +1059,7 @@ mod tests {
     fn machine_item(item: u64) -> IntegerTerm {
         IntegerTerm::from_machine(
             crate::kernel::MachineIntegerType::Int32,
-            crate::kernel::MachineOperandView::Old(&crate::kernel::OldMachineTerm::var(Variable(
-                item,
-            ))),
+            roots::view(&roots::int32_var(Variable(item))),
         )
         .expect("a symbolic Int32 item should be a machine observation")
     }
@@ -1093,7 +1092,7 @@ mod tests {
     #[test]
     fn fold_atom_identity_retains_the_exact_memory_state() {
         use crate::kernel::{
-            Address, AddressOffset, IntegerRangeFoldIndex, MachineIntegerType, OldMachineTerm,
+            Address, AddressOffset, IntegerRangeFoldIndex, MachineIntegerType,
             SharedMachineIntegerTerm, SymbolicMemory,
         };
         let pointer = Address::new(
@@ -1107,26 +1106,27 @@ mod tests {
             pointer.clone(),
             crate::kernel::test_terms::int32_literal_value(7),
         ));
-        let load_fold =
-            |memory: &crate::kernel::SharedMemory, accumulator: u64, item: u64| -> IntegerTerm {
-                IntegerTerm::range_fold(
-                    IntegerRangeFoldIndex::Int32 {
-                        start: crate::kernel::test_terms::int32_fold_endpoint(0),
-                        end: crate::kernel::test_terms::int32_fold_endpoint(2),
-                    },
-                    IntegerTerm::constant_i64(0),
-                    Variable(accumulator),
-                    Variable(item),
-                    IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
+        let load_fold = |memory: &crate::kernel::SharedMemory,
+                         accumulator: u64,
+                         item: u64|
+         -> IntegerTerm {
+            IntegerTerm::range_fold(
+                IntegerRangeFoldIndex::Int32 {
+                    start: crate::kernel::test_terms::int32_fold_endpoint(0),
+                    end: crate::kernel::test_terms::int32_fold_endpoint(2),
+                },
+                IntegerTerm::constant_i64(0),
+                Variable(accumulator),
+                Variable(item),
+                IntegerTerm::Machine(
+                    SharedMachineIntegerTerm::observe_shared(
                         MachineIntegerType::Int32,
-                        OldMachineTerm::read_named(
-                            crate::kernel::ProgramPoint::at(memory),
-                            Box::new(pointer.clone()),
-                            crate::kernel::LoadKind::Int32,
-                        ),
-                    )),
-                )
-            };
+                        roots::int32_read(crate::kernel::ProgramPoint::at(memory), pointer.clone()),
+                    )
+                    .unwrap(),
+                ),
+            )
+        };
         let before_fold = load_fold(&before, 700, 701);
         let renamed_before_fold = load_fold(&before, 800, 801);
         let after_fold = load_fold(&after, 800, 801);
@@ -1187,8 +1187,8 @@ mod tests {
 
     #[test]
     fn a_disequality_bounds_only_at_a_type_endpoint() {
-        use crate::kernel::{MachineIntegerType, OldMachineTerm, SharedMachineIntegerTerm};
-        let value = |ty| SharedMachineIntegerTerm::intern(ty, OldMachineTerm::var(Variable(97301)));
+        use crate::kernel::MachineIntegerType;
+        let value = |ty| roots::shared_machine(ty, roots::machine_variable(ty, Variable(97301)));
         let differs = |ty, constant: i64| {
             Proposition::condition_is(
                 crate::kernel::IntegerComparisonOperator::Equal.condition(
