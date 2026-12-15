@@ -33375,3 +33375,33 @@ fn partial_join_certificates_replay() {
             .unwrap_or_else(|error| panic!("{fixture} {function}: {}", error.message()));
     }
 }
+
+#[test]
+fn finish_in_a_match_cannot_discard_a_fold_before_the_first_loop() {
+    let (source, files) = mdtest_sources("mdtests/do_while_otherwise_restates_exit_facts.md");
+    let sources = files
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect::<Vec<_>>();
+    // The Node arm folds c before the first C statement, a do-while
+    // whose invariant reads c.model. Neither finish precedes that fold.
+    for (before, after) in [
+        (
+            "step_until(function.exit);",
+            "finish(); step_until(function.exit);",
+        ),
+        (
+            "Chain::Empty => { close(); }",
+            "Chain::Empty => { finish(); close(); }",
+        ),
+    ] {
+        let variant = source.replacen(before, after, 1);
+        assert_ne!(variant, source);
+        let verified = verify_c_sources(&variant, &sources)
+            .unwrap_or_else(|error| panic!("{after}: {}", error.report()));
+        let expanded = expand_checked_grouped_claim(&variant, &verified, "walk")
+            .unwrap_or_else(|error| panic!("{after}: {}", error.message()));
+        verify_c_sources(&expanded, &sources)
+            .unwrap_or_else(|error| panic!("{after}: {}", error.report()));
+    }
+}

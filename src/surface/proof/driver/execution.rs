@@ -2374,7 +2374,7 @@ fn try_advance_refuted_case_split<'a>(
     depth: usize,
 ) -> Driven<Option<Proof<'a>>> {
     for (index, arm) in branches.iter().enumerate() {
-        let written = refuting_arm_prefix(arm);
+        let written = refuting_arm_prefix(arm, false);
         let Some((bridge, last)) = written else {
             continue;
         };
@@ -2714,14 +2714,7 @@ fn try_check_structural_function_proof_inner<'a>(
                 }
                 proof = proof.with_execution_tactic_index(*index)?;
                 let (next, used_continuation) = driven!(advance_prepared_execution_match(
-                    proof.prepare_execution_match(
-                        proof_match.ensuring.is_some()
-                            || arms.iter().any(|arm| {
-                                let effect = arm.effect();
-                                effect.direct || effect.nested
-                            }),
-                        *source_index
-                    )?,
+                    proof.prepare_execution_match(*source_index)?,
                     proof_match,
                     arms,
                     Some(continuation),
@@ -3593,8 +3586,7 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a>(
                 ..
             } => {
                 proof = proof.with_execution_tactic_index(*index)?;
-                proof =
-                    proof.prepare_execution_match(proof_match.ensuring.is_some(), *source_index)?;
+                proof = proof.prepare_execution_match(*source_index)?;
                 let marker = proof.checkpoint();
                 let plan = proof.plan_execution_match(proof_match)?;
                 let live = plan.live_cases();
@@ -4843,6 +4835,12 @@ fn advance_refuting_bridge<'a>(
     }
     for indexed in tactics {
         proof = proof.at_source_tactic(indexed.source_index);
+        // Leaving a join does not make an impossible constructor a
+        // function return. Keep the finish at its position in the proof.
+        if matches!(indexed.tactic, ProofTactic::Finish) {
+            proof = proof.retain_proposition_arm_finish();
+            continue;
+        }
         let claim_label = proof.claim_label().as_str().to_string();
         proof = driven!(apply_frontier_source_tactic(
             proof,
@@ -4910,10 +4908,7 @@ fn advance_execution_match<'a>(
     owning_source_index: usize,
     depth: usize,
 ) -> Driven<(Proof<'a>, bool)> {
-    let proof = proof.prepare_execution_match(
-        source.ensuring.is_some() || function_continuation.is_some(),
-        source_index,
-    )?;
+    let proof = proof.prepare_execution_match(source_index)?;
     advance_prepared_execution_match(
         proof,
         source,
@@ -4933,7 +4928,10 @@ fn close_refuted_arm<'a>(proof: &Proof<'a>, source_index: usize) -> Result<Proof
         .apply_step_at(ProofStep::CloseUnreachable, source_index)
 }
 
-fn refuting_arm_prefix(arm: &InternalProofNode) -> Option<(&[IndexedTactic], &IndexedTactic)> {
+fn refuting_arm_prefix(
+    arm: &InternalProofNode,
+    mut can_finish: bool,
+) -> Option<(&[IndexedTactic], &IndexedTactic)> {
     let InternalProofNode::Linear {
         tactics,
         continuation,
@@ -4946,9 +4944,10 @@ fn refuting_arm_prefix(arm: &InternalProofNode) -> Option<(&[IndexedTactic], &In
         last.tactic,
         ProofTactic::Close | ProofTactic::CloseUnreachable
     ) && matches!(continuation.as_ref(), InternalProofNode::Done)
-        && prefix
-            .iter()
-            .all(|indexed| bridges_without_executing(&indexed.tactic)))
+        && prefix.iter().all(|indexed| match indexed.tactic {
+            ProofTactic::Finish => std::mem::take(&mut can_finish),
+            _ => bridges_without_executing(&indexed.tactic),
+        }))
     .then_some((prefix, last))
 }
 
@@ -4975,7 +4974,8 @@ fn advance_prepared_execution_match<'a>(
         if plan.excluded_certificate(index).is_some() {
             continue;
         }
-        let Some((bridge, last)) = refuting_arm_prefix(arm) else {
+        let Some((bridge, last)) = refuting_arm_prefix(arm, !starts_at_exit && !require_join)
+        else {
             continue;
         };
         let probe = matches!(last.tactic, ProofTactic::Close)
@@ -7487,25 +7487,21 @@ fn advance_checked_open_scope<'a>(
         .then_some(continuation.as_ref());
         let mut consumed = false;
         let scope = scope.with_execution_tactic_index(*index)?;
-        let scope = driven!(scope.try_execution_match(
-            proof_match.ensuring.is_some(),
-            *source_index,
-            |proof| {
-                let (proof, took_continuation) = driven!(advance_prepared_execution_match(
-                    proof,
-                    proof_match,
-                    arms,
-                    function_continuation,
-                    false,
-                    expansion_capture.as_deref_mut(),
-                    proof_site,
-                    owning_source_index,
-                    0,
-                ));
-                consumed = took_continuation;
-                Ok(Ok(proof))
-            }
-        ));
+        let scope = driven!(scope.try_execution_match(*source_index, |proof| {
+            let (proof, took_continuation) = driven!(advance_prepared_execution_match(
+                proof,
+                proof_match,
+                arms,
+                function_continuation,
+                false,
+                expansion_capture.as_deref_mut(),
+                proof_site,
+                owning_source_index,
+                0,
+            ));
+            consumed = took_continuation;
+            Ok(Ok(proof))
+        }));
         if consumed {
             return Ok(Ok(scope));
         }
