@@ -4865,7 +4865,7 @@ fn synthesize_surface_atomic_proposition(
     {
         Some(SyntaxProposition::FloatClassification {
             expression: raise_float(operand)?,
-            classification: surface_float_classification(classification),
+            classification: syntax::CFloatClassification::from_kernel(classification),
         })
     } else {
         None
@@ -5873,19 +5873,6 @@ fn raise_call(
     })
 }
 
-fn surface_float_classification(
-    classification: crate::kernel::FloatClassification,
-) -> syntax::CFloatClassification {
-    use crate::kernel::FloatClassification as C;
-    match classification {
-        C::Finite => syntax::CFloatClassification::Finite,
-        C::Infinite => syntax::CFloatClassification::Infinite,
-        C::Zero => syntax::CFloatClassification::Zero,
-        C::Subnormal => syntax::CFloatClassification::Subnormal,
-        C::Nan => syntax::CFloatClassification::Nan,
-    }
-}
-
 fn surface_float_comparison(
     operator: crate::kernel::ComparisonOperator,
     left: SyntaxTerm,
@@ -5980,7 +5967,7 @@ fn raise_float_expression(
             ..
         } => noted_bool_value(SyntaxProposition::FloatClassification {
             expression: recurse(operand)?,
-            classification: surface_float_classification(*classification),
+            classification: syntax::CFloatClassification::from_kernel(*classification),
         })
         .ok()?,
         _ => unreachable!("float expression dispatch"),

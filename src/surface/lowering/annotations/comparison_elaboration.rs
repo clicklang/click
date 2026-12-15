@@ -251,23 +251,7 @@ impl Elaborator<'_> {
                 }
                 Some(operand) => SurfaceProposition::FloatClassification {
                     operand,
-                    classification: match classification {
-                        syntax::CFloatClassification::Finite => {
-                            crate::kernel::FloatClassification::Finite
-                        }
-                        syntax::CFloatClassification::Infinite => {
-                            crate::kernel::FloatClassification::Infinite
-                        }
-                        syntax::CFloatClassification::Zero => {
-                            crate::kernel::FloatClassification::Zero
-                        }
-                        syntax::CFloatClassification::Subnormal => {
-                            crate::kernel::FloatClassification::Subnormal
-                        }
-                        syntax::CFloatClassification::Nan => {
-                            crate::kernel::FloatClassification::Nan
-                        }
-                    },
+                    classification: classification.to_kernel(),
                 },
                 None => unelaborated("classified operand"),
             },
@@ -6496,7 +6480,7 @@ impl Elaborator<'_> {
                 .then(|| {
                     format!(
                         "the literal `{text}` is not a value of field type `{}` of `{variant}`",
-                        crate::surface::printing::machine_integer_type_name(ty)
+                        ty.name()
                     )
                 })
                 })

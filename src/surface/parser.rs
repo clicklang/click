@@ -1629,46 +1629,8 @@ pub(super) const SLICE_MODULE: &str = "library/rust/slice.click";
 pub(super) const STR_MODULE: &str = "library/rust/str.click";
 
 pub(super) fn is_c_type_keyword(name: &str) -> bool {
-    matches!(
-        name,
-        "void"
-            | "_Bool"
-            | "bool"
-            | "Bool"
-            | "Pointer"
-            | "struct"
-            | "int32"
-            | "int"
-            | "int32_t"
-            | "int8"
-            | "int16"
-            | "int64"
-            | "int128"
-            | "uint128"
-            | "uint8"
-            | "uint8_t"
-            | "uint32"
-            | "uint32_t"
-            | "uint16"
-            | "uint64"
-            | "unsigned"
-            | "signed"
-            | "char"
-            | "short"
-            | "long"
-            | "size_t"
-            | "uintptr_t"
-            | "ssize_t"
-            | "int8_t"
-            | "int16_t"
-            | "int64_t"
-            | "uint16_t"
-            | "uint64_t"
-            | "float"
-            | "double"
-            | "const"
-            | "volatile"
-    )
+    syntax::shared_type_keyword(name)
+        || matches!(name, "Bool" | "Pointer" | "int128" | "uint128" | "const")
 }
 
 pub(in crate::surface) fn algebraic_field_c_type_supported(interface_type: InterfaceType) -> bool {
@@ -10790,7 +10752,7 @@ impl Parser {
             }
             let start = self.position;
             let (name, arguments) = self.parse_call_arguments("predicate or function name")?;
-            if let Some(classification) = float_classification_from_name(&name) {
+            if let Some(classification) = syntax::CFloatClassification::from_name(&name) {
                 let [expression] = arguments.as_slice() else {
                     return Err(self.error(format!(
                         "floating-point classification `{name}` expects one argument"
@@ -20321,17 +20283,6 @@ fn loop_clause_description(label: Option<&str>) -> String {
     match label {
         Some(label) => format!("the loop `{label}`"),
         None => "the loop".to_string(),
-    }
-}
-
-fn float_classification_from_name(name: &str) -> Option<syntax::CFloatClassification> {
-    match name {
-        "isfinite" => Some(syntax::CFloatClassification::Finite),
-        "isinf" => Some(syntax::CFloatClassification::Infinite),
-        "iszero" => Some(syntax::CFloatClassification::Zero),
-        "issubnormal" => Some(syntax::CFloatClassification::Subnormal),
-        "isnan" => Some(syntax::CFloatClassification::Nan),
-        _ => None,
     }
 }
 

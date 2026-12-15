@@ -12468,6 +12468,8 @@ fn c_floating_point_constants_cover_ties_signs_and_classification() {
         int infinity() { return isinf(INFINITY); }
         int zero() { return iszero(-0.0f); }
         int subnormal() { return issubnormal(1.401298464324817e-45f); }
+        int builtin_finite() { return __builtin_isfinite(1.0f); }
+        int builtin_nan() { return __builtin_isnan(NAN); }
         int nan() { return isnan(NAN); }
         "#,
     )

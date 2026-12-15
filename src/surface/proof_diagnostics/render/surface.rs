@@ -168,22 +168,6 @@ impl Hint {
     }
 }
 
-fn machine_type_spelling(ty: crate::kernel::MachineIntegerType) -> &'static str {
-    use crate::kernel::MachineIntegerType as M;
-    match ty {
-        M::Int8 => "int8",
-        M::Int16 => "int16",
-        M::Int32 => "int32",
-        M::UInt8 => "uint8",
-        M::UInt16 => "uint16",
-        M::UInt32 => "uint32",
-        M::Int64 => "int64",
-        M::UInt64 => "uint64",
-        M::Int128 => "int128",
-        M::UInt128 => "uint128",
-    }
-}
-
 fn cast(type_name: &str, value: Spelled) -> Spelled {
     if crate::surface::diagnostics::rust_spelling() {
         let rust_name = match type_name {
@@ -812,7 +796,7 @@ impl Printer<'_> {
             Sort::Bitvector32 | Sort::ProgramInt32 => "int32".into(),
             Sort::ProgramInt64 => "int64".into(),
             Sort::Integer => "Integer".into(),
-            Sort::ProgramInteger(ty) => machine_type_spelling(*ty).into(),
+            Sort::ProgramInteger(ty) => ty.name().into(),
             Sort::ProgramObjectPointer(_, class) => format!("{}*", class.spelling()),
             Sort::ProgramPointer(ty) => crate::kernel::program_type_spelling(*ty).into(),
             Sort::Algebraic(ty) => algebraic_type_spelling(&ty.name, &ty.arguments),
@@ -1919,7 +1903,7 @@ impl Printer<'_> {
                 Some(inner_hint) => self.as_type(child, inner_hint, depth)?,
                 None => self.bitvector_operand(child, inner_hint, depth)?,
             };
-            return Some(cast(machine_type_spelling(to), inner));
+            return Some(cast(to.name(), inner));
         }
         if let Some((to, value)) = view.boolean_conversion() {
             if !self.source_mode() {
@@ -1940,7 +1924,7 @@ impl Printer<'_> {
                 } else {
                     atom(format!("({})", condition.text))
                 };
-                Some(cast(machine_type_spelling(to), condition))
+                Some(cast(to.name(), condition))
             };
         }
         if let Some((destination, operand)) = view.stored_integer_conversion() {
@@ -1948,11 +1932,7 @@ impl Printer<'_> {
                 return None;
             }
             let value = self.integer(&operand, depth)?;
-            return Some(atom(format!(
-                "to_{}({})",
-                machine_type_spelling(destination),
-                value.text
-            )));
+            return Some(atom(format!("to_{}({})", destination.name(), value.text)));
         }
         if let Some((guard, [yes, no])) = view.conditional_view() {
             if !self.source_mode() {
@@ -2448,16 +2428,13 @@ impl Printer<'_> {
                 .iter()
                 .zip(&naming.1)
                 .filter(|(name, _)| name.name().len() <= 256)
-                .filter(|(_, value)| match value {
-                    crate::kernel::ProgramExpression::Value(literal_value)
-                        if let Some(base) = literal_value.value().pointer() =>
-                    {
+                .filter(|(_, value)| {
+                    value.pointer_literal().is_none_or(|base| {
                         base.program_type()
                             .pointee_type()
                             .and_then(crate::kernel::LoadKind::of_type)
                             .is_some_and(|read| read.reads_word_of(kind))
-                    }
-                    _ => true,
+                    })
                 })
                 .map(|(name, value)| (name.clone(), value.clone()))
                 .unzip();
@@ -2530,18 +2507,18 @@ impl Printer<'_> {
         kind: crate::kernel::LoadKind,
     ) -> bool {
         naming.as_deref().is_some_and(|naming| {
-            naming.1.iter().any(|value| match value {
-                crate::kernel::ProgramExpression::Value(literal_value)
-                    if let Some(base) = literal_value.value().pointer()
-                        && base.address().base == pointer.base =>
-                {
-                    base.program_type()
-                        .pointee_type()
-                        .and_then(crate::kernel::LoadKind::of_type)
-                        .is_some_and(|read| !read.reads_word_of(kind))
-                }
-                _ => false,
-            })
+            naming
+                .1
+                .iter()
+                .filter_map(|value| value.pointer_literal())
+                .any(|base| {
+                    base.address().base == pointer.base
+                        && base
+                            .program_type()
+                            .pointee_type()
+                            .and_then(crate::kernel::LoadKind::of_type)
+                            .is_some_and(|read| !read.reads_word_of(kind))
+                })
         })
     }
 
@@ -2988,21 +2965,14 @@ impl Printer<'_> {
 
     /// The element width of the pointer parameter or local called `name`.
     fn named_element_width(&self, name: &str) -> Option<i64> {
-        let tables = self.labels.naming.as_deref()?;
-        tables
-            .0
-            .iter()
-            .zip(&tables.1)
-            .find_map(|(parameter, value)| match value {
-                crate::kernel::ProgramExpression::Value(literal_value)
-                    if let Some(_) = literal_value.value().pointer()
-                        && parameter.name() == name =>
-                {
-                    Some(crate::surface::diagnostics::diagnostic_parameter_element_width(parameter))
-                }
-                _ => None,
-            })
-            .filter(|width| *width > 0)
+        self.pointer_element_width(|parameter, _| parameter == name)
+    }
+
+    fn pointer_element_width(&self, matches: impl Fn(&str, &Address) -> bool) -> Option<i64> {
+        let (parameter, _) = named_pointers(self.labels.naming.as_deref()?)
+            .find(|(parameter, pointer)| matches(parameter.name(), pointer.address()))?;
+        let width = crate::surface::diagnostics::diagnostic_parameter_element_width(parameter);
+        (width > 0).then_some(width)
     }
 
     /// `pointer` as an element of, or a byte offset from, a pointer
@@ -3016,22 +2986,11 @@ impl Printer<'_> {
         let OffsetView::Add(base_offset, extra) = pointer.offset.view() else {
             return None;
         };
-        let parameter =
-            tables
-                .0
-                .iter()
-                .zip(&tables.1)
-                .find_map(|(parameter, value)| match value {
-                    crate::kernel::ProgramExpression::Value(literal_value)
-                        if let Some(base) = literal_value.value().pointer()
-                            && base.address().base == pointer.base
-                            && base.address().offset == *base_offset
-                            && parameter.name().len() <= 256 =>
-                    {
-                        Some(parameter)
-                    }
-                    _ => None,
-                })?;
+        let (parameter, _) = named_pointers(tables).find(|(parameter, base)| {
+            base.address().base == pointer.base
+                && base.address().offset == *base_offset
+                && parameter.name().len() <= 256
+        })?;
         let name = parameter.name();
         let width = crate::surface::diagnostics::diagnostic_parameter_element_width(parameter);
         let index = match extra.view() {
@@ -3071,21 +3030,7 @@ impl Printer<'_> {
 
     /// The element width of the pointer a naming table binds to `base`.
     fn element_width(&self, base: &Address) -> Option<i64> {
-        let tables = self.labels.naming.as_deref()?;
-        tables
-            .0
-            .iter()
-            .zip(&tables.1)
-            .find_map(|(parameter, value)| match value {
-                crate::kernel::ProgramExpression::Value(literal_value)
-                    if let Some(pointer) = literal_value.value().pointer()
-                        && pointer.address() == base =>
-                {
-                    Some(crate::surface::diagnostics::diagnostic_parameter_element_width(parameter))
-                }
-                _ => None,
-            })
-            .filter(|width| *width > 0)
+        self.pointer_element_width(|_, address| address == base)
     }
 
     fn resource_fact(&mut self, fact: &ResourceFact) -> String {
@@ -3597,22 +3542,13 @@ impl Printer<'_> {
         {
             return None;
         }
-        naming
-            .0
-            .iter()
-            .zip(&naming.1)
-            .find_map(|(name, value)| match value {
-                crate::kernel::ProgramExpression::Value(literal_value)
-                    if let Some(base) = literal_value.value().pointer()
-                        && base == pointer
-                        && (!pointer.is_wide() || base.same_written_slice_components(pointer))
-                        && base.program_type() == pointer.program_type()
-                        && name.name().len() <= 256 =>
-                {
-                    Some(name.name().to_owned())
-                }
-                _ => None,
-            })
+        named_pointers(naming).find_map(|(name, base)| {
+            (base == pointer
+                && (!pointer.is_wide() || base.same_written_slice_components(pointer))
+                && base.program_type() == pointer.program_type()
+                && name.name().len() <= 256)
+                .then(|| name.name().to_owned())
+        })
     }
 
     /// Print the word at its call argument type. A narrow argument may carry
@@ -5159,36 +5095,40 @@ mod tests {
     }
 }
 
+fn named_pointers(
+    naming: &NamingTables,
+) -> impl Iterator<
+    Item = (
+        &crate::languages::interface::ImportedParameter,
+        &crate::kernel::Pointer,
+    ),
+> {
+    naming
+        .0
+        .iter()
+        .zip(&naming.1)
+        .filter_map(|(name, value)| Some((name, value.pointer_literal()?)))
+}
+
 /// The name in `naming` that holds a slice whose count is `count`, with the
 /// slice's element.
 fn counted_slice_name(
     count: Variable,
     naming: &NamingTables,
 ) -> Option<(String, crate::kernel::SliceElement)> {
-    naming
-        .0
-        .iter()
-        .zip(&naming.1)
-        .find_map(|(name, value)| match value {
-            crate::kernel::ProgramExpression::Value(value)
-                if let Some(held) = value.value().pointer()
-                    && held.is_wide()
-                    && held
-                        .shared()
-                        .element_count_root()
-                        .map(crate::kernel::MachineOperandView::Shared)
-                        .is_some_and(|word| {
-                            word.written_input_view().variable() == Some(&count)
-                        })
-                    && name.name().len() <= 256 =>
-            {
-                let crate::kernel::ProgramType::SlicePointer(element) = held.program_type() else {
-                    return None;
-                };
-                Some((name.name().to_owned(), element))
-            }
-            _ => None,
-        })
+    named_pointers(naming).find_map(|(name, held)| {
+        let crate::kernel::ProgramType::SlicePointer(element) = held.program_type() else {
+            return None;
+        };
+        (held.is_wide()
+            && held
+                .shared()
+                .element_count_root()
+                .map(crate::kernel::MachineOperandView::Shared)
+                .is_some_and(|word| word.written_input_view().variable() == Some(&count))
+            && name.name().len() <= 256)
+            .then(|| (name.name().to_owned(), element))
+    })
 }
 
 #[cfg(test)]

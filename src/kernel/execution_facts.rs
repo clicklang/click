@@ -98,6 +98,15 @@ impl FactBlock {
     }
 }
 
+impl<'a> IntoIterator for &'a FactBlock {
+    type Item = &'a ExecutionPureFact;
+    type IntoIter = BorrowedFacts<'a>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
 /// An ordered fact stream whose forks share unchanged chunks and fact objects.
 /// Checked context publications retain their persistent ordered map as a block;
 /// they do not copy one array of all context facts into every returned path.
@@ -437,9 +446,7 @@ impl ExecutionFacts {
     }
     pub fn iter(&self) -> ExecutionFactsIter<'_> {
         ExecutionFactsIter {
-            blocks: self.data.blocks.iter(),
-            front: None,
-            back: None,
+            facts: self.data.blocks.iter().flatten(),
             remaining: self.data.len,
         }
     }
@@ -1037,34 +1044,23 @@ impl PartialEq<Vec<ExecutionPureFact>> for ExecutionFacts {
 
 /// Borrowed insertion-order traversal without a flat fact array.
 pub struct ExecutionFactsIter<'a> {
-    blocks: BlockIter<'a>,
-    front: Option<BorrowedFacts<'a>>,
-    back: Option<BorrowedFacts<'a>>,
+    facts: std::iter::Flatten<BlockIter<'a>>,
     remaining: usize,
 }
+
+impl<'a> ExecutionFactsIter<'a> {
+    fn yielded(&mut self, fact: &'a ExecutionPureFact) -> &'a ExecutionPureFact {
+        self.remaining -= 1;
+        #[cfg(test)]
+        FACT_READS.with(|reads| reads.set(reads.get() + 1));
+        fact
+    }
+}
+
 impl<'a> Iterator for ExecutionFactsIter<'a> {
     type Item = &'a ExecutionPureFact;
     fn next(&mut self) -> Option<Self::Item> {
-        loop {
-            if let Some(fact) = self.front.as_mut().and_then(|iter| iter.next()) {
-                self.remaining -= 1;
-                #[cfg(test)]
-                FACT_READS.with(|reads| reads.set(reads.get() + 1));
-                return Some(fact);
-            }
-            self.front = None;
-            if let Some(block) = self.blocks.next() {
-                self.front = Some(block.iter());
-                continue;
-            }
-            let fact = self.back.as_mut().and_then(|iter| iter.next());
-            if fact.is_some() {
-                self.remaining -= 1;
-                #[cfg(test)]
-                FACT_READS.with(|reads| reads.set(reads.get() + 1));
-            }
-            return fact;
-        }
+        self.facts.next().map(|fact| self.yielded(fact))
     }
     fn size_hint(&self) -> (usize, Option<usize>) {
         (self.remaining, Some(self.remaining))
@@ -1072,26 +1068,7 @@ impl<'a> Iterator for ExecutionFactsIter<'a> {
 }
 impl DoubleEndedIterator for ExecutionFactsIter<'_> {
     fn next_back(&mut self) -> Option<Self::Item> {
-        loop {
-            if let Some(fact) = self.back.as_mut().and_then(|iter| iter.next_back()) {
-                self.remaining -= 1;
-                #[cfg(test)]
-                FACT_READS.with(|reads| reads.set(reads.get() + 1));
-                return Some(fact);
-            }
-            self.back = None;
-            if let Some(block) = self.blocks.next_back() {
-                self.back = Some(block.iter());
-                continue;
-            }
-            let fact = self.front.as_mut().and_then(|iter| iter.next_back());
-            if fact.is_some() {
-                self.remaining -= 1;
-                #[cfg(test)]
-                FACT_READS.with(|reads| reads.set(reads.get() + 1));
-            }
-            return fact;
-        }
+        self.facts.next_back().map(|fact| self.yielded(fact))
     }
 }
 impl ExactSizeIterator for ExecutionFactsIter<'_> {}
@@ -1307,6 +1284,30 @@ mod tests {
             ),
             value,
         )
+    }
+
+    #[test]
+    fn alternating_ends_counts_only_yielded_facts_across_blocks() {
+        let mut facts: ExecutionFacts = [ExecutionPureFact::new(guard(0, true))].into();
+        let context = (0..4).fold(PureFactContext::new(), |context, index| {
+            context.assume_proposition(guard(index, true))
+        });
+        facts.append_context(&context.execution_fact_projection);
+        facts.push(ExecutionPureFact::new(guard(4, true)));
+        let mut iter = facts.iter();
+        take_fact_reads();
+        for (step, index) in [0, 4, 1, 3, 2].into_iter().enumerate() {
+            assert_eq!(iter.len(), 5 - step);
+            let fact = if step % 2 == 0 {
+                iter.next()
+            } else {
+                iter.next_back()
+            };
+            assert_eq!(fact.unwrap().proposition(), &guard(index, true));
+        }
+        assert_eq!(iter.len(), 0);
+        assert!(iter.next_back().is_none() && iter.next().is_none());
+        assert_eq!(take_fact_reads(), 5);
     }
 
     // Indexed lookups must avoid fact-list walks without conflating producer metadata or occurrences.
