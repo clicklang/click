@@ -3,8 +3,9 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
+use crate::kernel::test_terms as t;
 use crate::kernel::{CompareRelation, MachineIntegerType};
-use crate::surface::tests::raw_machine_comparison;
+use crate::surface::tests::raw_root_comparison;
 
 #[test]
 fn speculative_solve_premise_spelling_declines_large_components_without_rendering() {
@@ -20,11 +21,11 @@ fn speculative_solve_premise_spelling_declines_large_components_without_renderin
         0,
         &[],
         Proposition::condition_is(
-            raw_machine_comparison(
+            raw_root_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                &OldMachineTerm::constant(0),
-                &OldMachineTerm::constant(0),
+                &t::int32_literal(0),
+                &t::int32_literal(0),
             ),
             true,
         ),
@@ -41,11 +42,11 @@ fn speculative_solve_premise_spelling_declines_large_components_without_renderin
         let premises = (0..size)
             .map(|index| {
                 Proposition::condition_is(
-                    raw_machine_comparison(
+                    raw_root_comparison(
                         MachineIntegerType::Int32,
                         CompareRelation::Equal,
-                        &OldMachineTerm::var(Variable(8_179_000 + index)),
-                        &OldMachineTerm::constant(0),
+                        &t::int32_var(Variable(8_179_000 + index)),
+                        &t::int32_literal(0),
                     ),
                     true,
                 )

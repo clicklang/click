@@ -185,7 +185,7 @@ pub(super) fn record(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kernel::{OldMachineTerm, Sort, Variable};
+    use crate::kernel::{Sort, Variable};
 
     /// A fact's kind is named from its variant, never from its rendering.
     /// Formatting a memory fact to read its name writes the whole memory it
@@ -1551,11 +1551,11 @@ theorem add3_adds_four() {
     #[test]
     fn a_censused_fact_is_classified_by_the_atom_it_concludes() {
         let atom = Proposition::condition_is(
-            crate::surface::tests::raw_machine_comparison(
+            crate::surface::tests::raw_root_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                &OldMachineTerm::var(Variable(1)),
-                &OldMachineTerm::constant(0),
+                &crate::kernel::test_terms::int32_var(Variable(1)),
+                &crate::kernel::test_terms::int32_literal(0),
             ),
             true,
         );

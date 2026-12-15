@@ -1,8 +1,9 @@
 use super::*;
+use crate::kernel::test_terms as t;
 use crate::kernel::{
     CompareRelation, MachineIntegerType, MachineOperandView, OverflowOperation, StoredConditionTerm,
 };
-use crate::surface::tests::raw_machine_comparison;
+use crate::surface::tests::raw_root_comparison;
 
 #[test]
 #[cfg(not(feature = "fast-gate"))]
@@ -1603,22 +1604,18 @@ fn unrelated_non_comparison_conditions_are_not_polarity_equivalent() {
         StoredConditionTerm::written_overflow(
             MachineIntegerType::Int32,
             OverflowOperation::Add,
-            [
-                &OldMachineTerm::var(Variable(1)),
-                &OldMachineTerm::constant(1),
-            ]
-            .map(MachineOperandView::Old),
+            [&t::int32_var(Variable(1)), &t::int32_literal(1)].map(MachineOperandView::Shared),
         ),
         false,
     );
     let constant =
         Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true);
     let equality = Proposition::condition_is(
-        raw_machine_comparison(
+        raw_root_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
-            &OldMachineTerm::var(Variable(2)),
-            &OldMachineTerm::constant(7),
+            &t::int32_var(Variable(2)),
+            &t::int32_literal(7),
         ),
         true,
     );
@@ -1640,40 +1637,40 @@ fn unrelated_non_comparison_conditions_are_not_polarity_equivalent() {
         assert!(condition_polarity_equivalent(condition, condition));
     }
     let less_than = Proposition::condition_is(
-        raw_machine_comparison(
+        raw_root_comparison(
             MachineIntegerType::Int32,
             CompareRelation::LessThan,
-            &OldMachineTerm::var(Variable(1)),
-            &OldMachineTerm::var(Variable(2)),
+            &t::int32_var(Variable(1)),
+            &t::int32_var(Variable(2)),
         ),
         true,
     );
     let greater_equal = Proposition::condition_is(
-        raw_machine_comparison(
+        raw_root_comparison(
             MachineIntegerType::Int32,
             CompareRelation::GreaterEqual,
-            &OldMachineTerm::var(Variable(1)),
-            &OldMachineTerm::var(Variable(2)),
+            &t::int32_var(Variable(1)),
+            &t::int32_var(Variable(2)),
         ),
         false,
     );
     assert!(condition_polarity_equivalent(&less_than, &greater_equal));
 
     let greater_equal_true = Proposition::condition_is(
-        raw_machine_comparison(
+        raw_root_comparison(
             MachineIntegerType::Int32,
             CompareRelation::GreaterEqual,
-            &OldMachineTerm::var(Variable(2)),
-            &OldMachineTerm::var(Variable(1)),
+            &t::int32_var(Variable(2)),
+            &t::int32_var(Variable(1)),
         ),
         true,
     );
     let reversed_less_equal = Proposition::condition_is(
-        raw_machine_comparison(
+        raw_root_comparison(
             MachineIntegerType::Int32,
             CompareRelation::LessEqual,
-            &OldMachineTerm::var(Variable(1)),
-            &OldMachineTerm::var(Variable(2)),
+            &t::int32_var(Variable(1)),
+            &t::int32_var(Variable(2)),
         ),
         true,
     );

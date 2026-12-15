@@ -3411,7 +3411,7 @@ fn oriented_order_comparisons(proposition: &Proposition) -> Proposition {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::surface::tests::raw_machine_comparison;
+    use crate::surface::tests::raw_root_comparison;
 
     #[test]
     fn theorem_array_parameter_retains_the_theorem_point() {
@@ -3501,17 +3501,23 @@ mod tests {
     fn axiom_comparison_states_each_order_as_less_than_or_less_equal() {
         use crate::kernel::{MachineOperandView, StoredConditionTerm};
         let _session = crate::kernel::VerificationSession::enter();
-        let word = |index| OldMachineTerm::var(crate::kernel::Variable(index));
+        let word = crate::kernel::test_terms::int32_variable;
+        let wide = |index| {
+            crate::kernel::test_terms::machine_variable(
+                MachineIntegerType::UInt64,
+                crate::kernel::Variable(index),
+            )
+        };
         let fact = |condition| Proposition::condition_is(condition, true);
         let signed_greater = StoredConditionTerm::written_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::GreaterThan,
-            [&word(0), &word(1)].map(MachineOperandView::Old),
+            [&word(0), &word(1)].map(MachineOperandView::Shared),
         );
         let unsigned_at_least = StoredConditionTerm::written_machine_comparison(
             MachineIntegerType::UInt64,
             CompareRelation::GreaterEqual,
-            [&word(2), &word(3)].map(MachineOperandView::Old),
+            [&wide(2), &wide(3)].map(MachineOperandView::Shared),
         );
         let greater = Proposition::Implies(
             Box::new(Proposition::condition_is(signed_greater.clone(), true)),
@@ -3521,30 +3527,30 @@ mod tests {
             )))),
         );
         let less = Proposition::Implies(
-            Box::new(fact(raw_machine_comparison(
+            Box::new(fact(raw_root_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::LessThan,
                 &word(1),
                 &word(0),
             ))),
-            Box::new(Proposition::Not(Box::new(fact(raw_machine_comparison(
+            Box::new(Proposition::Not(Box::new(fact(raw_root_comparison(
                 MachineIntegerType::UInt64,
                 CompareRelation::LessEqual,
-                &word(3),
-                &word(2),
+                &wide(3),
+                &wide(2),
             ))))),
         );
         assert_eq!(oriented_order_comparisons(&greater), less);
         assert_eq!(oriented_order_comparisons(&less), less);
         // Orientation swaps operands; it does not reverse the order.
-        let reversed = fact(raw_machine_comparison(
+        let reversed = fact(raw_root_comparison(
             MachineIntegerType::Int32,
             CompareRelation::LessThan,
             &word(0),
             &word(1),
         ));
         assert_ne!(
-            oriented_order_comparisons(&fact(raw_machine_comparison(
+            oriented_order_comparisons(&fact(raw_root_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::GreaterThan,
                 &word(0),

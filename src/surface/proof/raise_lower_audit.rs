@@ -315,16 +315,17 @@ pub(super) fn record(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kernel::{CompareRelation, MachineIntegerType, OldMachineTerm, Variable};
-    use crate::surface::tests::raw_machine_comparison;
+    use crate::kernel::test_terms as t;
+    use crate::kernel::{CompareRelation, MachineIntegerType, Variable};
+    use crate::surface::tests::raw_root_comparison;
 
     fn compare(relation: CompareRelation, value: bool) -> KernelProposition {
         KernelProposition::condition_is(
-            raw_machine_comparison(
+            raw_root_comparison(
                 MachineIntegerType::Int32,
                 relation,
-                &OldMachineTerm::var(Variable(7)),
-                &OldMachineTerm::constant(10),
+                &t::int32_var(Variable(7)),
+                &t::int32_literal(10),
             ),
             value,
         )
