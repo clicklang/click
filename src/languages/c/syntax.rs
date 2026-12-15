@@ -2793,6 +2793,19 @@ pub enum CFloatClassification {
     Nan,
 }
 
+impl CFloatClassification {
+    pub(crate) fn to_kernel(self) -> crate::kernel::FloatClassification {
+        use crate::kernel::FloatClassification as K;
+        match self {
+            Self::Finite => K::Finite,
+            Self::Infinite => K::Infinite,
+            Self::Zero => K::Zero,
+            Self::Subnormal => K::Subnormal,
+            Self::Nan => K::Nan,
+        }
+    }
+}
+
 /// Scale an index for pointer arithmetic in a type wide enough for a C int
 /// index and a stride that can span the modeled storage extent.
 fn widened_stride(index: CExpression, width: u32) -> CExpression {
@@ -4631,15 +4644,7 @@ impl CExpression {
                 classification,
             } => crate::kernel::program_expression::float_classification(
                 expression.lower_expression(),
-                match classification {
-                    CFloatClassification::Finite => crate::kernel::FloatClassification::Finite,
-                    CFloatClassification::Infinite => crate::kernel::FloatClassification::Infinite,
-                    CFloatClassification::Zero => crate::kernel::FloatClassification::Zero,
-                    CFloatClassification::Subnormal => {
-                        crate::kernel::FloatClassification::Subnormal
-                    }
-                    CFloatClassification::Nan => crate::kernel::FloatClassification::Nan,
-                },
+                classification.to_kernel(),
             ),
             Self::AddressOf(target) => match target.as_ref() {
                 Self::AggregateAddress { pointer, .. } | Self::UnionAddress { pointer, .. } => {
@@ -21193,11 +21198,10 @@ fn parse_float_classification_call(
         ));
     }
     let result = match &arguments[0] {
-        CExpression::Float32Literal(bits) => {
-            classify_float_bits(u64::from(*bits), 8, 23, classification_name(classification))
-        }
+        CExpression::Float32Literal(bits) => crate::kernel::KernelFloatType::Float32
+            .classify_bits(u64::from(*bits), classification.to_kernel()),
         CExpression::Float64Literal(bits) => {
-            classify_float_bits(*bits, 11, 52, classification_name(classification))
+            crate::kernel::KernelFloatType::Float64.classify_bits(*bits, classification.to_kernel())
         }
         _ => {
             return Some(Ok(CExpression::FloatClassification {
@@ -21207,37 +21211,6 @@ fn parse_float_classification_call(
         }
     };
     Some(Ok(CExpression::Int32Literal(u32::from(result))))
-}
-
-fn classification_name(classification: CFloatClassification) -> &'static str {
-    match classification {
-        CFloatClassification::Finite => "isfinite",
-        CFloatClassification::Infinite => "isinf",
-        CFloatClassification::Zero => "iszero",
-        CFloatClassification::Subnormal => "issubnormal",
-        CFloatClassification::Nan => "isnan",
-    }
-}
-
-fn classify_float_bits(
-    bits: u64,
-    exponent_bits: u32,
-    fraction_bits: u32,
-    classification: &str,
-) -> bool {
-    let exponent_mask = (1u64 << exponent_bits) - 1;
-    let exponent = (bits >> fraction_bits) & exponent_mask;
-    let fraction = bits & ((1u64 << fraction_bits) - 1);
-    let all_ones = exponent == exponent_mask;
-    let zero_exponent = exponent == 0;
-    match classification {
-        "isfinite" => !all_ones,
-        "isinf" => all_ones && fraction == 0,
-        "iszero" => zero_exponent && fraction == 0,
-        "issubnormal" => zero_exponent && fraction != 0,
-        "isnan" => all_ones && fraction != 0,
-        _ => unreachable!("classification was validated by the caller"),
-    }
 }
 
 fn tokenize(source: &str) -> Result<(Vec<Token>, Vec<SourcePosition>), CSyntaxError> {
