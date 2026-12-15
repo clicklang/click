@@ -1075,9 +1075,6 @@ fn lower_spec_proposition_at_state_with_algebraic_bindings_in(
     {
         return Ok(paths);
     }
-    if let Some(paths) = lower_spec_universal_chain_in(scope, proposition, assumptions, budget)? {
-        return Ok(paths);
-    }
     if let Some(paths) =
         lower_simple_spec_implication_chain_in(scope, proposition, assumptions, budget)?
     {
@@ -1327,148 +1324,10 @@ struct SpecUniversalBinder {
     integer: bool,
 }
 
-/// Lowers a run of written universal quantifiers without putting one Rust
-/// stack frame around each binder. Surface syntax deliberately supports deep
-/// propositions, and the state extensions for C-valued binders can be
-/// accumulated before lowering the innermost body.
-fn lower_spec_universal_chain_in(
-    scope: SpecScope<'_>,
-    proposition: &SpecProposition,
-    assumptions: &PureFactContext,
-    budget: &mut SpecEvaluation<'_>,
-) -> ExecutionResult<Option<Vec<SpecPropositionPath>>> {
-    let mut binders = Vec::new();
-    let mut body = proposition;
-    // A binder is bound by its `Variable` alone, here and in the quantifier
-    // arms of `lower_spec_proposition_at_state_with_algebraic_bindings_one_in`.
-    // The Surface resolves every bound occurrence to that variable before the
-    // kernel sees the body, so the body is lowered at `state` unchanged.
-    // Binding the source spelling as a local would shadow a C local of that
-    // spelling, such as a predicate argument substituted under a same-named
-    // binder, and read it as the bound variable (regression:
-    // `mdtests/an_unfolded_quantifier_does_not_capture_a_same_named_argument.md`).
-    let mut quantified_assumptions = assumptions.clone();
-
-    loop {
-        let quantifier = body;
-        let (binder, next_body) = match body {
-            SpecProposition::ForAllInteger {
-                name,
-                variable,
-                body,
-            } => (
-                SpecUniversalBinder {
-                    name: name.clone(),
-                    variable: *variable,
-                    sort: Sort::Integer,
-                    pointer: false,
-                    integer: true,
-                },
-                body.as_ref(),
-            ),
-            SpecProposition::ForAllAlgebraic {
-                name,
-                variable,
-                algebraic_type,
-                body,
-            } => (
-                SpecUniversalBinder {
-                    name: name.clone(),
-                    variable: *variable,
-                    sort: Sort::Algebraic(algebraic_type.clone()),
-                    pointer: false,
-                    integer: false,
-                },
-                body.as_ref(),
-            ),
-            SpecProposition::ForAllMachineInteger {
-                name,
-                variable,
-                body,
-                ..
-            }
-            | SpecProposition::ForAllInt32 {
-                name,
-                variable,
-                body,
-            } => {
-                let integer_type = match quantifier {
-                    SpecProposition::ForAllMachineInteger { integer_type, .. } => *integer_type,
-                    _ => MachineIntegerType::Int32,
-                };
-                (
-                    SpecUniversalBinder {
-                        name: name.clone(),
-                        variable: *variable,
-                        sort: Sort::machine_integer(integer_type),
-                        pointer: false,
-                        integer: false,
-                    },
-                    body.as_ref(),
-                )
-            }
-            SpecProposition::ForAllPointer {
-                name,
-                variable,
-                program_type,
-                body,
-            } => (
-                SpecUniversalBinder {
-                    name: name.clone(),
-                    variable: *variable,
-                    sort: Sort::ProgramPointer(*program_type),
-                    pointer: true,
-                    integer: false,
-                },
-                body.as_ref(),
-            ),
-            _ => break,
-        };
-        for fact in machine_quantifier_range_facts(&binder.sort, binder.variable) {
-            quantified_assumptions =
-                quantified_assumptions.assume_proposition(fact.proposition().clone());
-        }
-        binders.push(binder);
-        body = next_body;
-    }
-
-    if binders.is_empty() {
-        return Ok(None);
-    }
-
-    let mut paths = lower_spec_proposition_at_state_with_algebraic_bindings_in(
-        scope,
-        body,
-        &quantified_assumptions,
-        budget,
-    )?;
-    for binder in binders.into_iter().rev() {
-        paths = paths
-            .into_iter()
-            .map(|path| {
-                wrap_spec_universal_path(
-                    path,
-                    &binder,
-                    assumptions,
-                    budget.budget.binder_obligation_facts.as_ref(),
-                )
-            })
-            .collect::<ExecutionResult<_>>()?;
-    }
-    Ok(Some(paths))
-}
-
-/// A machine binder's range is its format's: an 8- or 16-bit binder is a
-/// value of its own format, so no fact states it.
-fn machine_quantifier_range_facts(_sort: &Sort, _variable: Variable) -> ExecutionFacts {
-    ExecutionFacts::default()
-}
-
 fn wrap_spec_universal_path(
     path: SpecPropositionPath,
     binder: &SpecUniversalBinder,
-    assumptions: &PureFactContext,
-    obligation_facts: Option<&PureFactContext>,
+    known: &[Option<&PureFactContext>],
 ) -> ExecutionResult<SpecPropositionPath> {
     let (body, guards) = wrap_path_context_with_introductions(path.proposition, &path.facts, &[]);
     let mut introductions = vec![LoweringIntroduction::WrittenUniversal {
@@ -1504,15 +1363,12 @@ fn wrap_spec_universal_path(
             // or its assumable obligations.
             .filter(|obligation| {
                 obligation.is_assumable()
-                    || !(ProofObligation::evaluation_requirement_is_established(
-                        assumptions,
-                        obligation.proposition(),
-                    ) || obligation_facts.is_some_and(|facts| {
+                    || !known.iter().flatten().any(|facts| {
                         ProofObligation::evaluation_requirement_is_established(
                             facts,
                             obligation.proposition(),
                         )
-                    }))
+                    })
             })
             .map(|obligation| {
                 let closed = close(&wrap_path_context(
@@ -1766,28 +1622,7 @@ fn lower_spec_proposition_at_state_with_algebraic_bindings_one_in(
                 budget,
             )?
             .into_iter()
-            .map(|path| {
-                // A negated condition is the condition with the other value,
-                // as an execution spells the branch it did not take. Only the
-                // remaining shape keeps an explicit `Not` node.
-                let (proposition, introductions) = match path.proposition {
-                    Proposition::ConditionIs(condition, value) => (
-                        Proposition::condition_is(condition, !value),
-                        LoweringIntroductions::new(),
-                    ),
-                    proposition => (
-                        Proposition::Not(Box::new(proposition)),
-                        vec![LoweringIntroduction::WrittenNegation],
-                    ),
-                };
-                SpecPropositionPath {
-                    conjuncts: None,
-                    proposition,
-                    facts: path.facts,
-                    obligations: path.obligations,
-                    introductions,
-                }
-            })
+            .map(wrap_spec_negation_path)
             .collect())
         }
         SpecProposition::Implies(left, right) => {
@@ -1836,314 +1671,17 @@ fn lower_spec_proposition_at_state_with_algebraic_bindings_one_in(
             }
             Ok(paths)
         }
-        SpecProposition::ForAllInteger {
-            name,
-            variable,
-            body,
-        } => Ok(lower_spec_proposition_at_state_with_algebraic_bindings_in(
-            scope,
-            body,
-            assumptions,
-            budget,
-        )?
-        .into_iter()
-        .map(|path| {
-            let (body, guards) =
-                wrap_path_context_with_introductions(path.proposition, &path.facts, &[]);
-            let mut introductions = vec![LoweringIntroduction::WrittenUniversal {
-                name: name.clone(),
-                variable: *variable,
-                pointer: false,
-                integer: true,
-            }];
-            introductions.extend(guards);
-            introductions.extend(path.introductions);
-            let close = |body: &Proposition| {
-                crate::kernel::quantifiers::close_forall(
-                    BinderName::binding(name),
-                    *variable,
-                    Sort::Integer,
-                    body,
-                )
-                .ok_or(ExecutionLimit::QuantifierDoesNotClose)
-            };
-            Ok(SpecPropositionPath {
-                conjuncts: None,
-                proposition: close(&body)?,
-                facts: Vec::new().into(),
-                obligations: path
-                    .obligations
-                    .into_iter()
-                    .map(|obligation| {
-                        let closed = close(&wrap_path_context(
-                            obligation.proposition().clone(),
-                            &path.facts,
-                            &[],
-                        ))?;
-                        Ok(obligation.map_proposition(|_| closed))
-                    })
-                    .collect::<ExecutionResult<_>>()?,
-                introductions,
-            })
-        })
-        .collect::<ExecutionResult<_>>()?),
-        SpecProposition::ForAllAlgebraic {
-            name,
-            variable,
-            algebraic_type,
-            body,
-        } => Ok(lower_spec_proposition_at_state_with_algebraic_bindings_in(
-            scope,
-            body,
-            assumptions,
-            budget,
-        )?
-        .into_iter()
-        .map(|path| {
-            let (body, guards) =
-                wrap_path_context_with_introductions(path.proposition, &path.facts, &[]);
-            let mut introductions = vec![LoweringIntroduction::WrittenUniversal {
-                name: name.clone(),
-                variable: *variable,
-                pointer: false,
-                integer: false,
-            }];
-            introductions.extend(guards);
-            introductions.extend(path.introductions);
-            let close = |body: &Proposition| {
-                crate::kernel::quantifiers::close_forall(
-                    BinderName::binding(name),
-                    *variable,
-                    Sort::Algebraic(algebraic_type.clone()),
-                    body,
-                )
-                .ok_or(ExecutionLimit::QuantifierDoesNotClose)
-            };
-            Ok(SpecPropositionPath {
-                conjuncts: None,
-                proposition: close(&body)?,
-                facts: Vec::new().into(),
-                obligations: path
-                    .obligations
-                    .into_iter()
-                    .map(|obligation| {
-                        let closed = close(&wrap_path_context(
-                            obligation.proposition().clone(),
-                            &path.facts,
-                            &[],
-                        ))?;
-                        Ok(obligation.map_proposition(|_| closed))
-                    })
-                    .collect::<ExecutionResult<_>>()?,
-                introductions,
-            })
-        })
-        .collect::<ExecutionResult<_>>()?),
-        SpecProposition::ForAllMachineInteger {
-            name,
-            variable,
-            body,
-            ..
-        }
-        | SpecProposition::ForAllInt32 {
-            name,
-            variable,
-            body,
-        } => {
-            let integer_type = match proposition {
-                SpecProposition::ForAllMachineInteger { integer_type, .. } => *integer_type,
-                _ => MachineIntegerType::Int32,
-            };
-            let range_facts =
-                machine_quantifier_range_facts(&Sort::machine_integer(integer_type), *variable);
-            let mut quantified_assumptions = assumptions.clone();
-            for fact in &range_facts {
-                quantified_assumptions =
-                    quantified_assumptions.assume_proposition(fact.proposition().clone());
-            }
-            Ok(lower_spec_proposition_at_state_with_algebraic_bindings_in(
-                scope,
-                body,
-                &quantified_assumptions,
-                budget,
-            )?
-            .into_iter()
-            .map(|path| {
-                wrap_spec_universal_path(
-                    path,
-                    &SpecUniversalBinder {
-                        name: name.clone(),
-                        variable: *variable,
-                        sort: Sort::machine_integer(integer_type),
-                        pointer: false,
-                        integer: false,
-                    },
-                    assumptions,
-                    budget.budget.binder_obligation_facts.as_ref(),
-                )
-            })
-            .collect::<ExecutionResult<_>>()?)
-        }
-        SpecProposition::ForAllPointer {
-            name,
-            variable,
-            program_type,
-            body,
-        } => Ok(lower_spec_proposition_at_state_with_algebraic_bindings_in(
-            scope,
-            body,
-            assumptions,
-            budget,
-        )?
-        .into_iter()
-        .map(|path| {
-            let (body, guards) =
-                wrap_path_context_with_introductions(path.proposition, &path.facts, &[]);
-            let mut introductions = vec![LoweringIntroduction::WrittenUniversal {
-                name: name.clone(),
-                variable: *variable,
-                pointer: true,
-                integer: false,
-            }];
-            introductions.extend(guards);
-            introductions.extend(path.introductions);
-            let close = |body: &Proposition| {
-                crate::kernel::quantifiers::close_forall(
-                    BinderName::binding(name),
-                    *variable,
-                    Sort::ProgramPointer(*program_type),
-                    body,
-                )
-                .ok_or(ExecutionLimit::QuantifierDoesNotClose)
-            };
-            Ok(SpecPropositionPath {
-                conjuncts: None,
-                proposition: close(&body)?,
-                facts: Vec::new().into(),
-                obligations: path
-                    .obligations
-                    .into_iter()
-                    .map(|obligation| {
-                        let closed = close(&wrap_path_context(
-                            obligation.proposition().clone(),
-                            &path.facts,
-                            &[],
-                        ))?;
-                        Ok(obligation.map_proposition(|_| closed))
-                    })
-                    .collect::<ExecutionResult<_>>()?,
-                introductions,
-            })
-        })
-        .collect::<ExecutionResult<_>>()?),
-        SpecProposition::ExistsInteger {
-            name,
-            variable,
-            body,
-        } => {
-            let body_paths = lower_spec_proposition_at_state_with_algebraic_bindings_in(
-                scope,
-                body,
-                assumptions,
-                budget,
-            )?;
-
-            Ok(vec![
-                existential::ScopedExistential::new(
-                    name.clone(),
-                    *variable,
-                    Sort::Integer,
-                    body_paths,
-                )
-                .into_checked_path()?,
-            ])
-        }
-        SpecProposition::ExistsAlgebraic {
-            name,
-            variable,
-            algebraic_type,
-            body,
-        } => {
-            let body_paths = lower_spec_proposition_at_state_with_algebraic_bindings_in(
-                scope,
-                body,
-                assumptions,
-                budget,
-            )?;
-            Ok(vec![
-                existential::ScopedExistential::new(
-                    name.clone(),
-                    *variable,
-                    Sort::Algebraic(algebraic_type.clone()),
-                    body_paths,
-                )
-                .into_checked_path()?,
-            ])
-        }
-        SpecProposition::ExistsMachineInteger {
-            name,
-            variable,
-            body,
-            ..
-        }
-        | SpecProposition::ExistsInt32 {
-            name,
-            variable,
-            body,
-        } => {
-            let integer_type = match proposition {
-                SpecProposition::ExistsMachineInteger { integer_type, .. } => *integer_type,
-                _ => MachineIntegerType::Int32,
-            };
-            let range_facts =
-                machine_quantifier_range_facts(&Sort::machine_integer(integer_type), *variable);
-            let mut quantified_assumptions = assumptions.clone();
-            for fact in &range_facts {
-                quantified_assumptions =
-                    quantified_assumptions.assume_proposition(fact.proposition().clone());
-            }
-            let mut paths = lower_spec_proposition_at_state_with_algebraic_bindings_in(
-                scope,
-                body,
-                &quantified_assumptions,
-                budget,
-            )?;
-            for path in &mut paths {
-                let mut facts = range_facts.clone();
-                facts.append(&mut path.facts);
-                path.facts = facts;
-            }
-            Ok(vec![
-                existential::ScopedExistential::new(
-                    name.clone(),
-                    *variable,
-                    Sort::machine_integer(integer_type),
-                    paths,
-                )
-                .into_checked_path()?,
-            ])
-        }
-        SpecProposition::ExistsPointer {
-            name,
-            variable,
-            program_type,
-            body,
-        } => {
-            let paths = lower_spec_proposition_at_state_with_algebraic_bindings_in(
-                scope,
-                body,
-                assumptions,
-                budget,
-            )?;
-            Ok(vec![
-                existential::ScopedExistential::new(
-                    name.clone(),
-                    *variable,
-                    Sort::ProgramPointer(*program_type),
-                    paths,
-                )
-                .into_checked_path()?,
-            ])
+        SpecProposition::ForAllInteger { .. }
+        | SpecProposition::ForAllAlgebraic { .. }
+        | SpecProposition::ForAllMachineInteger { .. }
+        | SpecProposition::ForAllInt32 { .. }
+        | SpecProposition::ForAllPointer { .. }
+        | SpecProposition::ExistsInteger { .. }
+        | SpecProposition::ExistsAlgebraic { .. }
+        | SpecProposition::ExistsMachineInteger { .. }
+        | SpecProposition::ExistsInt32 { .. }
+        | SpecProposition::ExistsPointer { .. } => {
+            quantifier_polarity::lower_single(scope, proposition, assumptions, budget)
         }
         SpecProposition::MutexHeld(mutex) => {
             lower_mutex_held_at_state_in(scope, mutex, assumptions, budget)

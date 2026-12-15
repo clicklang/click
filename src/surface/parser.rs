@@ -1696,6 +1696,41 @@ struct ParsedParameters {
     declared_loadable_bytes: Vec<(String, u32)>,
 }
 
+/// Parameter names visible while parsing one definition body.
+struct ParameterScope {
+    structs: BTreeMap<String, String>,
+    struct_arrays: BTreeSet<String>,
+    references: BTreeSet<String>,
+    algebraic: BTreeMap<String, (AlgebraicTypeApplication, usize)>,
+    slices: BTreeSet<String>,
+}
+
+impl NameTable {
+    fn install_parameters(
+        &mut self,
+        parsed: ParsedParameters,
+    ) -> (Vec<FunctionParameter>, ParameterScope) {
+        let scope = ParameterScope {
+            structs: parsed.struct_params,
+            struct_arrays: parsed.struct_array_params,
+            references: parsed.reference_params,
+            algebraic: algebraic_parameter_types(&parsed.parameters),
+            slices: slice_value_parameters(&parsed.parameters),
+        };
+        (parsed.parameters, self.replace_parameters(scope))
+    }
+
+    fn replace_parameters(&mut self, scope: ParameterScope) -> ParameterScope {
+        ParameterScope {
+            structs: std::mem::replace(&mut self.struct_params, scope.structs),
+            struct_arrays: self.replace(NameKind::StructArrayParameter, scope.struct_arrays),
+            references: self.replace(NameKind::ReferenceParameter, scope.references),
+            algebraic: std::mem::replace(&mut self.algebraic_params, scope.algebraic),
+            slices: std::mem::replace(&mut self.slice_value_params, scope.slices),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct ParsedFunctionSignature {
     signature: FunctionSignature,
@@ -4063,41 +4098,16 @@ impl Parser {
         let parsed_parameters = self.parse_click_parameters()?;
         self.expect(Token::RParen)?;
         self.expect(Token::LBrace)?;
-        let previous_struct_params = std::mem::replace(
-            &mut self.names.struct_params,
-            parsed_parameters.struct_params,
-        );
-        let previous_struct_array_params = self.names.replace(
-            NameKind::StructArrayParameter,
-            parsed_parameters.struct_array_params,
-        );
-        let previous_reference_params = self.names.replace(
-            NameKind::ReferenceParameter,
-            parsed_parameters.reference_params,
-        );
-        let previous_algebraic_params = std::mem::replace(
-            &mut self.names.algebraic_params,
-            algebraic_parameter_types(&parsed_parameters.parameters),
-        );
-        let previous_slice_value_params = std::mem::replace(
-            &mut self.names.slice_value_params,
-            slice_value_parameters(&parsed_parameters.parameters),
-        );
+        let (parameters, previous_parameters) = self.names.install_parameters(parsed_parameters);
         let body = self.parse_proposition()?;
-        self.names.struct_params = previous_struct_params;
-        self.names
-            .replace(NameKind::StructArrayParameter, previous_struct_array_params);
-        self.names
-            .replace(NameKind::ReferenceParameter, previous_reference_params);
-        self.names.algebraic_params = previous_algebraic_params;
-        self.names.slice_value_params = previous_slice_value_params;
+        self.names.replace_parameters(previous_parameters);
         self.names
             .replace(NameKind::TypeParameter, previous_type_parameters);
         self.expect(Token::RBrace)?;
         Ok(PredicateDefinition {
             name,
             type_parameters,
-            parameters: parsed_parameters.parameters,
+            parameters,
             body,
         })
     }
@@ -4172,32 +4182,12 @@ impl Parser {
             });
         }
         self.expect(Token::LBrace)?;
-        let previous_struct_params = std::mem::replace(
-            &mut self.names.struct_params,
-            parsed_parameters.struct_params,
-        );
-        let previous_struct_array_params = self.names.replace(
-            NameKind::StructArrayParameter,
-            parsed_parameters.struct_array_params,
-        );
-        let previous_reference_params = self.names.replace(
-            NameKind::ReferenceParameter,
-            parsed_parameters.reference_params,
-        );
-        let previous_algebraic_params = std::mem::replace(
-            &mut self.names.algebraic_params,
-            algebraic_parameter_types(&parsed_parameters.parameters),
-        );
-        let previous_slice_value_params = std::mem::replace(
-            &mut self.names.slice_value_params,
-            slice_value_parameters(&parsed_parameters.parameters),
-        );
+        let (parameters, previous_parameters) = self.names.install_parameters(parsed_parameters);
         let previous_spec_parameter_types = std::mem::replace(
             &mut self.spec_parameter_types,
-            spec_parameter_types(&parsed_parameters.parameters),
+            spec_parameter_types(&parameters),
         );
-        let shadowed_callbacks = parsed_parameters
-            .parameters
+        let shadowed_callbacks = parameters
             .iter()
             .filter(|parameter| matches!(parameter.click_type(), ClickType::Function { .. }))
             .map(|parameter| {
@@ -4219,13 +4209,7 @@ impl Parser {
         } else {
             body
         };
-        self.names.struct_params = previous_struct_params;
-        self.names
-            .replace(NameKind::StructArrayParameter, previous_struct_array_params);
-        self.names
-            .replace(NameKind::ReferenceParameter, previous_reference_params);
-        self.names.algebraic_params = previous_algebraic_params;
-        self.names.slice_value_params = previous_slice_value_params;
+        self.names.replace_parameters(previous_parameters);
         self.names
             .replace(NameKind::TypeParameter, previous_type_parameters);
         self.rust_slice_params = previous_slice_params;
@@ -4233,7 +4217,7 @@ impl Parser {
         Ok(ClickFunctionDefinition {
             name,
             type_parameters,
-            parameters: parsed_parameters.parameters,
+            parameters,
             return_type,
             return_object_class,
             decreases,
@@ -4302,26 +4286,7 @@ impl Parser {
                 return Err(self.error(format!("duplicate resource parameter `{}`", binding.name)));
             }
         }
-        let previous_struct_params = std::mem::replace(
-            &mut self.names.struct_params,
-            parsed_parameters.struct_params,
-        );
-        let previous_struct_array_params = self.names.replace(
-            NameKind::StructArrayParameter,
-            parsed_parameters.struct_array_params,
-        );
-        let previous_reference_params = self.names.replace(
-            NameKind::ReferenceParameter,
-            parsed_parameters.reference_params,
-        );
-        let previous_algebraic_params = std::mem::replace(
-            &mut self.names.algebraic_params,
-            algebraic_parameter_types(&parsed_parameters.parameters),
-        );
-        let previous_slice_value_params = std::mem::replace(
-            &mut self.names.slice_value_params,
-            slice_value_parameters(&parsed_parameters.parameters),
-        );
+        let (parameters, previous_parameters) = self.names.install_parameters(parsed_parameters);
         let previous_contract_bindings = self.names.take(NameKind::ContractBinding);
         let previous_definition = std::mem::replace(&mut self.in_resource_definition, true);
         let previous_hidden = std::mem::take(&mut self.names.hidden_child_fields);
@@ -4368,20 +4333,14 @@ impl Parser {
                 .insert(name.clone(), body.fields.clone());
             self.record_resource_outputs(&name, body);
         }
-        self.names.struct_params = previous_struct_params;
-        self.names
-            .replace(NameKind::StructArrayParameter, previous_struct_array_params);
-        self.names
-            .replace(NameKind::ReferenceParameter, previous_reference_params);
-        self.names.algebraic_params = previous_algebraic_params;
-        self.names.slice_value_params = previous_slice_value_params;
+        self.names.replace_parameters(previous_parameters);
         self.names.resource_bindings = previous_resource_bindings;
         self.names.resource_targets = previous_resource_targets;
         self.names
             .replace(NameKind::ContractBinding, previous_contract_bindings);
         Ok(ResourceDefinition {
             name,
-            parameters: parsed_parameters.parameters,
+            parameters,
             resource_parameters,
             sealed: is_abstract && composite_body.is_some(),
             composite_body,
@@ -5128,7 +5087,7 @@ impl Parser {
             type_parameters.iter().cloned().collect(),
         );
         self.expect(Token::LParen)?;
-        let (parsed_parameters, _) =
+        let (mut parsed_parameters, _) =
             self.parse_parameters_with_resources_and_functions(false, true)?;
         self.expect(Token::RParen)?;
         let previous_resource_parameters = std::mem::replace(
@@ -5234,28 +5193,11 @@ impl Parser {
                 .map(|parameter| parameter.name().to_string())
                 .collect(),
         );
-        let previous_struct_params = std::mem::replace(
-            &mut self.names.struct_params,
-            parsed_parameters.struct_params,
-        );
-        let previous_struct_array_params = self.names.replace(
-            NameKind::StructArrayParameter,
-            parsed_parameters.struct_array_params,
-        );
-        let mut theorem_reference_params = parsed_parameters.reference_params;
-        theorem_reference_params.extend(executed_reference_params);
-        let previous_reference_params = self
-            .names
-            .replace(NameKind::ReferenceParameter, theorem_reference_params);
-        let previous_algebraic_params = std::mem::replace(
-            &mut self.names.algebraic_params,
-            algebraic_parameter_types(&parsed_parameters.parameters),
-        );
-        let previous_slice_value_params = std::mem::replace(
-            &mut self.names.slice_value_params,
-            slice_value_parameters(&parsed_parameters.parameters),
-        );
-        for parameter in &parsed_parameters.parameters {
+        parsed_parameters
+            .reference_params
+            .extend(executed_reference_params);
+        let (parameters, previous_parameters) = self.names.install_parameters(parsed_parameters);
+        for parameter in &parameters {
             if matches!(parameter.click_type(), ClickType::Function { .. }) {
                 if executes.is_some() {
                     return Err(ClickError::new(
@@ -5438,13 +5380,7 @@ impl Parser {
         self.in_pure_theorem = previous_pure_theorem;
         let body_close = self.here();
         self.expect(Token::RBrace)?;
-        self.names.struct_params = previous_struct_params;
-        self.names
-            .replace(NameKind::StructArrayParameter, previous_struct_array_params);
-        self.names
-            .replace(NameKind::ReferenceParameter, previous_reference_params);
-        self.names.algebraic_params = previous_algebraic_params;
-        self.names.slice_value_params = previous_slice_value_params;
+        self.names.replace_parameters(previous_parameters);
         self.names
             .replace(NameKind::TypeParameter, previous_type_parameters);
         self.names
@@ -5510,8 +5446,7 @@ impl Parser {
         };
         Ok(TheoremDefinition {
             kind,
-            generic_pointer_parameters: parsed_parameters
-                .parameters
+            generic_pointer_parameters: parameters
                 .iter()
                 .filter(|parameter| {
                     matches!(
@@ -5534,7 +5469,7 @@ impl Parser {
             },
             name,
             type_parameters,
-            parameters: parsed_parameters.parameters,
+            parameters,
             executes: executes.map(|execution| TheoremExecution {
                 target_instances,
                 ..execution
