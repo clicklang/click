@@ -446,8 +446,8 @@ fn application(
                 )),
                 element_type: ProgramType::Int32,
             },
-            PureFunctionArgument::Value(int32_value(start)),
-            PureFunctionArgument::Value(int32_value(end)),
+            PureFunctionArgument::SharedMachine(int32_index(start)),
+            PureFunctionArgument::SharedMachine(int32_index(end)),
         ],
     )
 }
@@ -668,17 +668,42 @@ fn fold_interval_resolves_a_named_bound_at_its_selected_site_without_export() {
     );
     let (name, definition) = name_integer_read(&read);
     let lower = int32_sum(bv(LO), int32_literal(1));
-    let call = application(&memory, &parameter_base(V), lower.clone(), int32_var(name));
+    let call = application(
+        &memory,
+        &parameter_base(V),
+        lower.clone(),
+        definition.clone(),
+    );
+    let [
+        array,
+        PureFunctionArgument::SharedMachine(start),
+        PureFunctionArgument::SharedMachine(end),
+    ] = call.arguments()
+    else {
+        panic!("shared fold bounds")
+    };
+    assert_eq!(start.shared_operand(), Some(&lower));
+    assert_eq!(end.shared_operand(), Some(&definition));
+    // TODO(M5-delete): CheckedFoldReadSummary::instantiate selects a registered
+    // name only for Value(Int32). SharedMachine already supplies the selected read.
+    let named = SharedPureApplication::intern(
+        "unmarked".into(),
+        vec![
+            array.clone(),
+            PureFunctionArgument::SharedMachine(start.clone()),
+            PureFunctionArgument::Value(int32_value(int32_var(name))),
+        ],
+    );
     let exports = crate::kernel::KernelTermExport::machine_export_count();
-    let interval = summary.instantiate(&call).unwrap();
-    assert_eq!(interval.start.shared_operand(), Some(&lower));
-    let (point, address, kind) = interval.end.operand_view().read_point().unwrap();
-    let (expected, _, _) = MachineOperandView::Shared(&definition)
-        .read_point()
-        .unwrap();
-    assert!(point.written_read_key() == expected.written_read_key());
-    assert_eq!(address, &pointer);
-    assert_eq!(kind, LoadKind::Int32);
+    let (expected, _, _) = view(&definition).read_point().unwrap();
+    for input in [&named, &call] {
+        let interval = summary.instantiate(input).unwrap();
+        assert_eq!(interval.start.shared_operand(), Some(&lower));
+        let (point, address, kind) = interval.end.operand_view().read_point().unwrap();
+        assert!(point.written_read_key() == expected.written_read_key());
+        assert_eq!(address, &pointer);
+        assert_eq!(kind, LoadKind::Int32);
+    }
     assert!(!definition.has_cached_machine_leaf());
     assert!(!read.has_cached_machine_leaf());
     assert_eq!(
@@ -1022,14 +1047,19 @@ fn byte_fold_framing_refuses_overlap_and_counts_byte_endpoints() {
                     pointer: ProgramValue::typed_pointer(base.clone(), ProgramType::UInt8Pointer),
                     element_type,
                 },
-                PureFunctionArgument::Value(crate::kernel::test_terms::int32_literal_value(0)),
-                PureFunctionArgument::Value(crate::kernel::test_terms::int32_literal_value(2)),
+                PureFunctionArgument::SharedMachine(int32_index(int32_literal(0))),
+                PureFunctionArgument::SharedMachine(int32_index(int32_literal(2))),
             ],
         )
     };
     let before = SymbolicMemory::new();
     let old = at(&before, ProgramType::UInt8);
     let summary = registered_fold_read_summary("byte_sum").unwrap();
+    let interval = summary.instantiate(&old).unwrap();
+    for (bound, bits) in [(&interval.start, 0), (&interval.end, 2)] {
+        assert_eq!(bound.ty(), MachineIntegerType::Int32);
+        assert_eq!(bound.shared_operand(), Some(&int32_literal(bits)));
+    }
     assert!(
         summary
             .instantiate(&at(&before, ProgramType::Int32))
