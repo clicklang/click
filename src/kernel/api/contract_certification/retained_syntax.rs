@@ -1839,8 +1839,8 @@ mod tests {
     #[test]
     fn mixed_observation_certification_borrows_the_selected_match() {
         use crate::kernel::{
-            AlgebraicBitvectorMatchArm, AlgebraicValue, AlgebraicValueType, BindingNames,
-            IntegerTerm, KernelMatch, SharedIntegerTerm,
+            AlgebraicValueType, BindingNames, IntegerTerm, KernelMatch, KernelMatchArm,
+            KernelTermImport, SharedIntegerTerm,
         };
 
         let _session = VerificationSession::enter();
@@ -1848,29 +1848,32 @@ mod tests {
             let scrutinee = KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(
                 format.program_type(),
             )]);
-            let call = |binding| OldMachineTerm::ClickFunctionApplication {
-                name: "certify_match_slot".into(),
-                arguments: vec![
-                    A::Value(
-                        format
-                            .value_from_term(OldMachineTerm::AlgebraicMatch {
-                                scrutinee: Box::new(scrutinee.clone()),
-                                arms: vec![AlgebraicBitvectorMatchArm {
-                                    variant: "Arm".into(),
-                                    bindings: vec![AlgebraicValue::Program(
-                                        format
-                                            .value_from_term(OldMachineTerm::var(binding))
-                                            .expect("test value admits its written operand"),
-                                    )],
-                                    binding_names: BindingNames::written(&["field".into()]),
-                                    body: OldMachineTerm::var(binding),
-                                }],
-                            })
-                            .expect("test value admits its written operand"),
-                    ),
-                    A::Value(ProgramValue::bool_constant(true)),
-                ],
-                declared: crate::kernel::DeclaredResultType::int32(),
+            let scrutinee = KernelTermImport::for_exact_field_inputs().algebraic(&scrutinee);
+            let call = |binding| {
+                let declaration = crate::kernel::test_terms::machine_variable(format, binding);
+                let arm = KernelMatchArm {
+                    variant: "Arm".into(),
+                    bindings: vec![declaration.clone()],
+                    binding_names: BindingNames::written(&["field".into()]),
+                };
+                let matched = KernelMatch::new(
+                    declaration.ty().clone(),
+                    scrutinee.clone(),
+                    vec![(arm, declaration)],
+                )
+                .expect("well-typed match")
+                .into_term();
+                OldMachineTerm::ClickFunctionApplication {
+                    name: "certify_match_slot".into(),
+                    arguments: vec![
+                        A::Value(
+                            crate::kernel::wrap_machine_root(format, &matched)
+                                .expect("machine match"),
+                        ),
+                        A::Value(ProgramValue::bool_constant(true)),
+                    ],
+                    declared: crate::kernel::DeclaredResultType::int32(),
+                }
             };
             let written = call(Variable(999_985));
             let changed = call(Variable(999_986));

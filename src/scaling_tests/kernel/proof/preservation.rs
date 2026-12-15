@@ -665,7 +665,7 @@ fn wide_resource_field_preservation_scales_with_explicit_steps_not_ambient_insta
         let mut baseline = None;
         for instances in [4, 16, 64, 256] {
             let _session = crate::kernel::VerificationSession::enter();
-            let value = OldMachineTerm::var(Variable(8_390_901));
+            let value = format.symbolic_value(Variable(8_390_901));
             let (preservation, goal) =
                 tests::resource_fixture_with_values(instances, format, value.clone(), value);
             for steps in [1, 4, 16, 64] {

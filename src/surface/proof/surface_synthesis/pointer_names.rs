@@ -244,8 +244,9 @@ mod tests {
 
     #[test]
     fn numeric_pointer_observation_roots_raise_and_lower_through_existing_casts() {
+        use crate::kernel::test_terms::{machine_value, numeric_address};
         use crate::kernel::{
-            KernelTermImport, MachineIntegerType, OldMachineTerm, PureFunctionArgument,
+            AddressObjectClass, KernelTermImport, MachineIntegerType, PureFunctionArgument,
         };
         let _session = VerificationSession::enter();
         let pointer = Pointer::new(
@@ -256,12 +257,13 @@ mod tests {
         let bindings =
             ProgramValueBindings::from([("p".to_string(), ProgramValue::Pointer(pointer.clone()))]);
         for format in [MachineIntegerType::Int64, MachineIntegerType::UInt64] {
-            let value = format
-                .value_from_term(OldMachineTerm::object_pointer_address(
-                    pointer.address().clone(),
-                    pointer.object_class(),
-                ))
-                .expect("written test value");
+            let value = machine_value(
+                format,
+                numeric_address(
+                    pointer.address(),
+                    AddressObjectClass::new(pointer.object_class()),
+                ),
+            );
             let root =
                 KernelTermImport::default().argument(&PureFunctionArgument::Value(value.clone()));
             let expression =

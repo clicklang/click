@@ -635,49 +635,38 @@ fn a_one_byte_cell_is_read_as_its_own_access() {
 #[test]
 fn a_32_bit_read_of_the_other_signedness_is_the_sign_cast_of_the_word() {
     use MachineIntegerType::{Int32, UInt32};
-    let constant = int32_literal(u32::MAX);
-    let variable = int32_var(Variable(613_101));
-    for term in [constant, variable] {
-        for (stored, read, cast) in [
-            (Int32, Int32, None),
-            (UInt32, UInt32, None),
-            (Int32, UInt32, Some((Int32, UInt32))),
-            (UInt32, Int32, Some((UInt32, Int32))),
-        ] {
-            let cell = stored
-                .value_from_term(old_word(&term.clone()))
-                .expect("written cell");
-            let expected = match cast {
-                None => old_word(&term),
-                Some((source, destination)) => {
-                    OldMachineTerm::sign_cast32(source, destination, old_word(&term.clone()))
-                }
-            };
-            assert_eq!(
-                read.program_type().read_cell(&cell),
-                read.value_from_term(expected.clone()),
-                "{stored:?} cell read at {read:?}"
-            );
-            // A load term answered from the cell is the same value: σ of
-            // the stored word at the other signedness (R-mem), never the
-            // stored word itself.
+    let variable = Variable(613_101);
+    for (stored, read) in [
+        (Int32, Int32),
+        (UInt32, UInt32),
+        (Int32, UInt32),
+        (UInt32, Int32),
+    ] {
+        let literal = |ty| machine_literal(ty, u128::from(u32::MAX));
+        let written = machine_variable(stored, variable);
+        let symbolic = if stored == read {
+            written.clone()
+        } else {
+            machine_cast(stored, read, written.clone())
+        };
+        for (root, expected) in [(literal(stored), literal(read)), (written, symbolic)] {
+            let cell = crate::kernel::wrap_machine_root(stored, &root).expect("stored word");
             let kind = LoadKind::of_type(read.program_type()).unwrap();
             assert_eq!(
                 kind.reads_value(&cell),
-                cast.is_none(),
+                stored == read,
                 "{stored:?} cell, {read:?} load term"
             );
-            assert_eq!(
-                kind.read_cell(&cell),
-                read.value_from_term(expected.clone())
-            );
-            if matches!(
-                view(&term).written_literal_bits(),
-                Some((crate::kernel::MachineIntegerType::Int32, _))
-            ) && cast.is_some()
-            {
-                assert_eq!(expected.constant32(), Some(u32::MAX));
+            let exports = KernelTermExport::machine_export_count();
+            for result in [read.program_type().read_cell(&cell), kind.read_cell(&cell)] {
+                let value = result.expect("32-bit cell read");
+                assert_eq!(
+                    value.written_integer_root(),
+                    Some((read, &expected)),
+                    "{stored:?} cell read at {read:?}"
+                );
             }
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
         }
     }
     assert_eq!(

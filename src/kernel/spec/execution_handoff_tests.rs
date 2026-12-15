@@ -824,21 +824,12 @@ fn mixed_call_assembly_preserves_typed_roots_without_exports() {
             .into_iter()
             .map(|argument| match argument {
                 PureFunctionArgument::SharedMachine(value) => PureFunctionArgument::Value(
-                    value
-                        .ty()
-                        .value_from_term(value.value().clone())
-                        .expect("test value admits its written operand"),
+                    roots::machine_value(value.ty(), value.producer_root().into_owned()),
                 ),
                 argument => argument,
             })
             .collect();
-        format
-            .value_from_term(OldMachineTerm::ClickFunctionApplication {
-                name,
-                arguments,
-                declared: crate::kernel::DeclaredResultType::int32(),
-            })
-            .expect("test value admits its written operand")
+        ProgramValue::machine_call(format, name, arguments).expect("typed mixed call")
     }
     let _session = crate::kernel::VerificationSession::enter();
     let algebraic_type = AlgebraicType::parameter("T".into());
@@ -920,10 +911,13 @@ fn mixed_call_assembly_preserves_typed_roots_without_exports() {
         let actual = evaluate(false);
         assert_eq!(KernelTermExport::float_export_count(), floats);
         assert_eq!(KernelTermExport::algebraic_export_count(), algebraics);
-        let KernelTermNode::Call { arguments, .. } = actual.value.shared().unwrap().node() else {
+        let call = actual.value.shared().expect("retained mixed call");
+        let KernelTermNode::Call { name, arguments } = call.node() else {
             panic!("common call")
         };
+        assert_eq!(name, "mixed_roots");
         assert_eq!(arguments.len(), 9);
+        assert_eq!(arguments[0].ty(), &KernelType::Program(ProgramType::UInt32));
         assert!(matches!(
             arguments[8].written_argument(),
             Some(PureFunctionArgument::ArrayRef {

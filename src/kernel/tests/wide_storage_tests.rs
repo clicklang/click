@@ -101,31 +101,23 @@ fn wide_storage_symbolic_loads_keep_kind_width_and_defining_identity() {
             panic!("symbolic load")
         };
         assert_eq!(value.program_type(), ty);
-        let term = program_value_bitvector_term(value).unwrap();
-        let raw = term;
-        assert!(
-            matches!(&raw, OldMachineTerm::MemoryLoad(_, pointer, actual) if **pointer == address(0) && *actual == kind)
-        );
+        let (format, operand) = value.written_integer_operand().expect("integer read");
+        assert_eq!(format, machine);
+        let (point, pointer, actual) = operand.written_read_point().expect("selected read");
+        assert_eq!(pointer, address(0));
+        assert_eq!(actual, kind);
         assert_eq!(kind.byte_width(), 16);
-        assert!(machine.accepts_wide_term(&raw));
-        assert!(
-            IntegerTerm::from_machine(
-                machine,
-                crate::kernel::MachineOperandView::Old(&raw.clone())
-            )
-            .is_some()
-        );
+        assert!(machine.accepts_wide_operand(operand));
+        assert!(IntegerTerm::from_machine(machine, operand).is_some());
         assert_eq!(
-            crate::kernel::eval::scalar_read_observation(crate::kernel::MachineOperandView::Old(
-                &raw
-            ))
-            .unwrap()
-            .bytes,
+            crate::kernel::eval::scalar_read_observation(operand)
+                .unwrap()
+                .bytes,
             16
         );
         assert!(first[0].facts.is_empty());
         assert!(first[0].obligations.is_empty());
-        identities.push(raw);
+        identities.push((point.read_key(), pointer, actual));
     }
     assert_ne!(identities[0], identities[1]);
 }
@@ -154,22 +146,25 @@ fn wide_storage_refuses_wrong_load_kind_and_typed_reinterpretation() {
         (MachineIntegerType::UInt128, LoadKind::Int128),
         (MachineIntegerType::Int128, LoadKind::Bits64),
     ] {
-        let raw = OldMachineTerm::read_named(
-            ProgramPoint::at(&(intern_memory(memory.clone()))),
+        let read = crate::kernel::WrittenMachineRead::named(
+            ProgramPoint::at(&intern_memory(memory.clone())),
             Box::new(address(0)),
             wrong,
         );
-        assert!(!machine.accepts_wide_term(&raw));
-        assert!(
-            IntegerTerm::from_machine(
-                machine,
-                crate::kernel::MachineOperandView::Old(&raw.clone())
-            )
-            .is_none()
-        );
-        let wrapped = machine
-            .value_from_term(raw)
-            .expect("written wrong-kind read");
+        // Preserve the malformed read in a carrier so execution must reject it.
+        let wrapped = match machine {
+            MachineIntegerType::Int128 => {
+                ProgramValue::Int128(crate::kernel::RetainedInt128::from_unselected_read(read))
+            }
+            MachineIntegerType::UInt128 => {
+                ProgramValue::UInt128(crate::kernel::RetainedUInt128::from_unselected_read(read))
+            }
+            _ => unreachable!(),
+        };
+        let (_, operand) = wrapped.written_integer_operand().expect("malformed read");
+        assert_eq!(operand.read_kind(), Some(wrong));
+        assert!(!machine.accepts_wide_operand(operand));
+        assert!(IntegerTerm::from_machine(machine, operand).is_none());
         assert!(matches!(
             paths(&state, &ProgramExpression::value(wrapped))[0].outcome,
             ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch)
@@ -216,14 +211,13 @@ fn wide_storage_frame_transport_uses_all_sixteen_bytes() {
     let before = SymbolicMemory::new().with_block("local:wide-storage", 48);
     let condition = |memory: &SymbolicMemory| {
         root_condition::int32_equal(
-            old_root(
+            crate::kernel::KernelTerm::scalar_read_descriptor(
                 MachineIntegerType::Int32,
-                &OldMachineTerm::read_named(
-                    ProgramPoint::at(&(intern_memory(memory.clone()))),
-                    Box::new(address(0)),
-                    LoadKind::Int128,
-                ),
-            ),
+                &ProgramPoint::at(&intern_memory(memory.clone())),
+                &address(0),
+                LoadKind::Int128,
+            )
+            .expect("wide read observed at Int32"),
             int32_var(Variable(152_003)),
         )
     };

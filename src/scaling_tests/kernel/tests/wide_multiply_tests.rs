@@ -44,24 +44,25 @@ fn wide_multiply_known_bounds_work_does_not_scan_unrelated_ambient_facts() {
 
 #[test]
 fn wide_multiply_resolves_indexed_narrow_inputs_with_their_signedness() {
-    for (ty, input, expected) in [
+    for (ty, bits, expected) in [
         (
             MachineIntegerType::Int64,
-            OldMachineTerm::int64_constant(i64::MIN),
+            i64::MIN as u64,
             BigInt::from(i64::MIN) * 2,
         ),
         (
             MachineIntegerType::UInt64,
-            OldMachineTerm::uint64_constant(u64::MAX),
+            u64::MAX,
             BigInt::from(u64::MAX) * 2,
         ),
     ] {
-        let variable = OldMachineTerm::var(Variable(153_000));
-        let condition = if ty == MachineIntegerType::Int64 {
-            StoredConditionTerm::int64_equal(variable.clone(), input)
-        } else {
-            StoredConditionTerm::uint64_equal(variable.clone(), input)
-        };
+        let variable = machine_variable(ty, Variable(153_000));
+        let input = machine_literal(ty, u128::from(bits));
+        let condition = StoredConditionTerm::machine_compare_views(
+            ty,
+            crate::kernel::CompareRelation::Equal,
+            [view(&variable), view(&input)],
+        );
         let mut samples = Vec::new();
         for size in [16, 64, 256, 1024] {
             let mut assumptions = PureFactContext::new();
@@ -73,14 +74,11 @@ fn wide_multiply_resolves_indexed_narrow_inputs_with_their_signedness() {
                     ));
             }
             assumptions = assumptions.assume_condition_field(condition.clone(), true);
-            let widened = OldMachineTerm::machine_integer_cast(
-                ty,
-                MachineIntegerType::Int128,
-                variable.clone(),
-            );
+            let widened = machine_cast(ty, MachineIntegerType::Int128, variable.clone());
             let (paths, work) = crate::instrumentation::measure_deterministic_work(|| {
                 crate::kernel::eval::apply_program_multiply(
-                    MachineIntegerType::Int128.value_from_term(widened).unwrap(),
+                    crate::kernel::wrap_machine_root(MachineIntegerType::Int128, &widened)
+                        .expect("widening to Int128"),
                     MachineIntegerType::Int128
                         .constant_value(
                             MachineIntegerConstant::from_signed(

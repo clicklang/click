@@ -4255,7 +4255,7 @@ mod tests {
 
     #[test]
     fn shared_argument_leaves_keep_source_and_exact_spellings_without_export() {
-        use crate::kernel::{KernelTermExport, KernelTermImport, SharedMachineIntegerTerm};
+        use crate::kernel::{KernelTermExport, SharedMachineIntegerTerm};
         use MachineIntegerType as M;
 
         let _session = crate::kernel::VerificationSession::enter();
@@ -4267,15 +4267,15 @@ mod tests {
             (M::Int64, M::Int64, u128::from(u64::MAX)),
             (M::UInt128, M::UInt128, u128::MAX),
         ] {
-            let literal = OldMachineTerm::literal_word(written, bits);
-            let root = KernelTermImport::default().machine(carrier, &literal);
+            let root = crate::kernel::test_terms::machine_literal(written, bits)
+                .with_machine_observation_type(carrier);
             let word = SharedMachineIntegerTerm::from_shared(carrier, root).unwrap();
             let shared = PureFunctionArgument::SharedMachine(word.clone());
-            let native = PureFunctionArgument::Value(
-                carrier
-                    .value_from_term(literal)
-                    .expect("test value admits its written operand"),
-            );
+            let native =
+                PureFunctionArgument::Value(crate::kernel::test_terms::machine_literal_value(
+                    carrier,
+                    bits & carrier.format().mask(),
+                ));
             for mode in [Mode::Source, Mode::Exact, Mode::ExactIdentity] {
                 let mut labels = MemoryStateLabels::default();
                 let mut printer = printer(&mut labels, mode);

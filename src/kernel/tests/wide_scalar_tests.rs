@@ -166,12 +166,7 @@ fn wide_scalar_rejects_legacy_carriers_and_unsupported_arithmetic() {
         } else {
             MachineIntegerType::Int128
         };
-        let wrong = old_root(
-            other,
-            &other
-                .constant_term(MachineIntegerConstant::from_unsigned(other.format(), 1).unwrap())
-                .unwrap(),
-        );
+        let wrong = machine_literal(other, 1);
         for term in [
             int32_literal(1),
             int64_literal(1),
@@ -183,16 +178,19 @@ fn wide_scalar_rejects_legacy_carriers_and_unsupported_arithmetic() {
                 int32_literal(1),
             ),
         ] {
-            assert!(
-                IntegerTerm::from_machine(
-                    ty,
-                    crate::kernel::MachineOperandView::Old(&old_word(&term))
-                )
-                .is_none()
-            );
-            let value = ty
-                .value_from_term(old_word(&term))
-                .expect("written wrong-format word");
+            assert!(IntegerTerm::from_machine(ty, view(&term)).is_none());
+            // TODO(M5-delete): this refusal exercises the malformed inputs
+            // the legacy value constructor still accepts at the outer type.
+            let word = old_word(&term);
+            let value = match ty {
+                MachineIntegerType::Int128 => {
+                    ProgramValue::Int128(crate::kernel::RetainedInt128::from_written_word(word))
+                }
+                MachineIntegerType::UInt128 => {
+                    ProgramValue::UInt128(crate::kernel::RetainedUInt128::from_written_word(word))
+                }
+                _ => unreachable!(),
+            };
             assert_mismatch(ProgramExpression::value(value));
         }
     }

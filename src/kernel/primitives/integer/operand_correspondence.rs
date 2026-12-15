@@ -953,7 +953,11 @@ mod tests {
         let work = [2u64, 256].map(|arity| {
             let _session = crate::kernel::VerificationSession::enter();
             let carrier = MachineIntegerType::Int32;
-            let variable = |offset: u64| OldMachineTerm::var(Variable(1_007_410 + offset));
+            let name = |offset: u64| Variable(1_007_410 + offset);
+            let variable = |offset| OldMachineTerm::var(name(offset));
+            let field = |format: MachineIntegerType, offset| {
+                AlgebraicValue::Program(format.symbolic_value(name(offset)))
+            };
             let arm = |variant: &str, bindings, body| AlgebraicBitvectorMatchArm {
                 variant: variant.into(),
                 bindings,
@@ -973,16 +977,8 @@ mod tests {
                 variant: "Arm".into(),
                 fields: vec![
                     AlgebraicValue::Program(crate::kernel::int32(nested)),
-                    AlgebraicValue::Program(
-                        MachineIntegerType::Int128
-                            .value_from_term(variable(1))
-                            .unwrap(),
-                    ),
-                    AlgebraicValue::Program(
-                        MachineIntegerType::UInt128
-                            .value_from_term(variable(2))
-                            .unwrap(),
-                    ),
+                    field(MachineIntegerType::Int128, 1),
+                    field(MachineIntegerType::UInt128, 2),
                 ],
             };
             let native = |bits| OldMachineTerm::AlgebraicMatch {
@@ -991,30 +987,16 @@ mod tests {
                     arm(
                         "Arm",
                         vec![
-                            AlgebraicValue::Program(crate::kernel::int32(variable(3))),
-                            AlgebraicValue::Program(
-                                MachineIntegerType::Int128
-                                    .value_from_term(variable(4))
-                                    .unwrap(),
-                            ),
-                            AlgebraicValue::Program(
-                                MachineIntegerType::UInt128
-                                    .value_from_term(variable(5))
-                                    .unwrap(),
-                            ),
+                            field(carrier, 3),
+                            field(MachineIntegerType::Int128, 4),
+                            field(MachineIntegerType::UInt128, 5),
                         ],
                         OldMachineTerm::constant(bits),
                     ),
                     arm(
                         "Later",
                         (0..arity)
-                            .map(|index| {
-                                AlgebraicValue::Program(
-                                    MachineIntegerType::UInt128
-                                        .value_from_term(variable(6 + index))
-                                        .unwrap(),
-                                )
-                            })
+                            .map(|index| field(MachineIntegerType::UInt128, 6 + index))
                             .collect(),
                         variable(6),
                     ),
