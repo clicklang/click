@@ -1327,8 +1327,7 @@ struct SpecUniversalBinder {
 fn wrap_spec_universal_path(
     path: SpecPropositionPath,
     binder: &SpecUniversalBinder,
-    assumptions: &PureFactContext,
-    obligation_facts: Option<&PureFactContext>,
+    known: &[Option<&PureFactContext>],
 ) -> ExecutionResult<SpecPropositionPath> {
     let (body, guards) = wrap_path_context_with_introductions(path.proposition, &path.facts, &[]);
     let mut introductions = vec![LoweringIntroduction::WrittenUniversal {
@@ -1364,15 +1363,12 @@ fn wrap_spec_universal_path(
             // or its assumable obligations.
             .filter(|obligation| {
                 obligation.is_assumable()
-                    || !(ProofObligation::evaluation_requirement_is_established(
-                        assumptions,
-                        obligation.proposition(),
-                    ) || obligation_facts.is_some_and(|facts| {
+                    || !known.iter().flatten().any(|facts| {
                         ProofObligation::evaluation_requirement_is_established(
                             facts,
                             obligation.proposition(),
                         )
-                    }))
+                    })
             })
             .map(|obligation| {
                 let closed = close(&wrap_path_context(
@@ -1696,295 +1692,17 @@ fn lower_spec_proposition_at_state_with_algebraic_bindings_one_in(
             }
             Ok(paths)
         }
-        SpecProposition::ForAllInteger {
-            name,
-            variable,
-            body,
-        } => Ok(lower_spec_proposition_at_state_with_algebraic_bindings_in(
-            scope,
-            body,
-            assumptions,
-            budget,
-        )?
-        .into_iter()
-        .map(|path| {
-            let (body, guards) =
-                wrap_path_context_with_introductions(path.proposition, &path.facts, &[]);
-            let mut introductions = vec![LoweringIntroduction::WrittenUniversal {
-                name: name.clone(),
-                variable: *variable,
-                pointer: false,
-                integer: true,
-            }];
-            introductions.extend(guards);
-            introductions.extend(path.introductions);
-            let close = |body: &Proposition| {
-                crate::kernel::quantifiers::close_forall(
-                    BinderName::binding(name),
-                    *variable,
-                    Sort::Integer,
-                    body,
-                )
-                .ok_or(ExecutionLimit::QuantifierDoesNotClose)
-            };
-            Ok(SpecPropositionPath {
-                conjuncts: None,
-                proposition: close(&body)?,
-                facts: Vec::new().into(),
-                obligations: path
-                    .obligations
-                    .into_iter()
-                    .map(|obligation| {
-                        let closed = close(&wrap_path_context(
-                            obligation.proposition().clone(),
-                            &path.facts,
-                            &[],
-                        ))?;
-                        Ok(obligation.map_proposition(|_| closed))
-                    })
-                    .collect::<ExecutionResult<_>>()?,
-                introductions,
-            })
-        })
-        .collect::<ExecutionResult<_>>()?),
-        SpecProposition::ForAllAlgebraic {
-            name,
-            variable,
-            algebraic_type,
-            body,
-        } => Ok(lower_spec_proposition_at_state_with_algebraic_bindings_in(
-            scope,
-            body,
-            assumptions,
-            budget,
-        )?
-        .into_iter()
-        .map(|path| {
-            let (body, guards) =
-                wrap_path_context_with_introductions(path.proposition, &path.facts, &[]);
-            let mut introductions = vec![LoweringIntroduction::WrittenUniversal {
-                name: name.clone(),
-                variable: *variable,
-                pointer: false,
-                integer: false,
-            }];
-            introductions.extend(guards);
-            introductions.extend(path.introductions);
-            let close = |body: &Proposition| {
-                crate::kernel::quantifiers::close_forall(
-                    BinderName::binding(name),
-                    *variable,
-                    Sort::Algebraic(algebraic_type.clone()),
-                    body,
-                )
-                .ok_or(ExecutionLimit::QuantifierDoesNotClose)
-            };
-            Ok(SpecPropositionPath {
-                conjuncts: None,
-                proposition: close(&body)?,
-                facts: Vec::new().into(),
-                obligations: path
-                    .obligations
-                    .into_iter()
-                    .map(|obligation| {
-                        let closed = close(&wrap_path_context(
-                            obligation.proposition().clone(),
-                            &path.facts,
-                            &[],
-                        ))?;
-                        Ok(obligation.map_proposition(|_| closed))
-                    })
-                    .collect::<ExecutionResult<_>>()?,
-                introductions,
-            })
-        })
-        .collect::<ExecutionResult<_>>()?),
-        SpecProposition::ForAllMachineInteger {
-            name,
-            variable,
-            body,
-            ..
-        }
-        | SpecProposition::ForAllInt32 {
-            name,
-            variable,
-            body,
-        } => {
-            let integer_type = match proposition {
-                SpecProposition::ForAllMachineInteger { integer_type, .. } => *integer_type,
-                _ => MachineIntegerType::Int32,
-            };
-            Ok(lower_spec_proposition_at_state_with_algebraic_bindings_in(
-                scope,
-                body,
-                assumptions,
-                budget,
-            )?
-            .into_iter()
-            .map(|path| {
-                wrap_spec_universal_path(
-                    path,
-                    &SpecUniversalBinder {
-                        name: name.clone(),
-                        variable: *variable,
-                        sort: Sort::machine_integer(integer_type),
-                        pointer: false,
-                        integer: false,
-                    },
-                    assumptions,
-                    budget.budget.binder_obligation_facts.as_ref(),
-                )
-            })
-            .collect::<ExecutionResult<_>>()?)
-        }
-        SpecProposition::ForAllPointer {
-            name,
-            variable,
-            program_type,
-            body,
-        } => Ok(lower_spec_proposition_at_state_with_algebraic_bindings_in(
-            scope,
-            body,
-            assumptions,
-            budget,
-        )?
-        .into_iter()
-        .map(|path| {
-            let (body, guards) =
-                wrap_path_context_with_introductions(path.proposition, &path.facts, &[]);
-            let mut introductions = vec![LoweringIntroduction::WrittenUniversal {
-                name: name.clone(),
-                variable: *variable,
-                pointer: true,
-                integer: false,
-            }];
-            introductions.extend(guards);
-            introductions.extend(path.introductions);
-            let close = |body: &Proposition| {
-                crate::kernel::quantifiers::close_forall(
-                    BinderName::binding(name),
-                    *variable,
-                    Sort::ProgramPointer(*program_type),
-                    body,
-                )
-                .ok_or(ExecutionLimit::QuantifierDoesNotClose)
-            };
-            Ok(SpecPropositionPath {
-                conjuncts: None,
-                proposition: close(&body)?,
-                facts: Vec::new().into(),
-                obligations: path
-                    .obligations
-                    .into_iter()
-                    .map(|obligation| {
-                        let closed = close(&wrap_path_context(
-                            obligation.proposition().clone(),
-                            &path.facts,
-                            &[],
-                        ))?;
-                        Ok(obligation.map_proposition(|_| closed))
-                    })
-                    .collect::<ExecutionResult<_>>()?,
-                introductions,
-            })
-        })
-        .collect::<ExecutionResult<_>>()?),
-        SpecProposition::ExistsInteger {
-            name,
-            variable,
-            body,
-        } => {
-            let body_paths = lower_spec_proposition_at_state_with_algebraic_bindings_in(
-                scope,
-                body,
-                assumptions,
-                budget,
-            )?;
-
-            Ok(vec![
-                existential::ScopedExistential::new(
-                    name.clone(),
-                    *variable,
-                    Sort::Integer,
-                    body_paths,
-                )
-                .into_checked_path()?,
-            ])
-        }
-        SpecProposition::ExistsAlgebraic {
-            name,
-            variable,
-            algebraic_type,
-            body,
-        } => {
-            let body_paths = lower_spec_proposition_at_state_with_algebraic_bindings_in(
-                scope,
-                body,
-                assumptions,
-                budget,
-            )?;
-            Ok(vec![
-                existential::ScopedExistential::new(
-                    name.clone(),
-                    *variable,
-                    Sort::Algebraic(algebraic_type.clone()),
-                    body_paths,
-                )
-                .into_checked_path()?,
-            ])
-        }
-        SpecProposition::ExistsMachineInteger {
-            name,
-            variable,
-            body,
-            ..
-        }
-        | SpecProposition::ExistsInt32 {
-            name,
-            variable,
-            body,
-        } => {
-            let integer_type = match proposition {
-                SpecProposition::ExistsMachineInteger { integer_type, .. } => *integer_type,
-                _ => MachineIntegerType::Int32,
-            };
-            let paths = lower_spec_proposition_at_state_with_algebraic_bindings_in(
-                scope,
-                body,
-                assumptions,
-                budget,
-            )?;
-            Ok(vec![
-                existential::ScopedExistential::new(
-                    name.clone(),
-                    *variable,
-                    Sort::machine_integer(integer_type),
-                    paths,
-                )
-                .into_checked_path()?,
-            ])
-        }
-        SpecProposition::ExistsPointer {
-            name,
-            variable,
-            program_type,
-            body,
-        } => {
-            let paths = lower_spec_proposition_at_state_with_algebraic_bindings_in(
-                scope,
-                body,
-                assumptions,
-                budget,
-            )?;
-            Ok(vec![
-                existential::ScopedExistential::new(
-                    name.clone(),
-                    *variable,
-                    Sort::ProgramPointer(*program_type),
-                    paths,
-                )
-                .into_checked_path()?,
-            ])
+        SpecProposition::ForAllInteger { .. }
+        | SpecProposition::ForAllAlgebraic { .. }
+        | SpecProposition::ForAllMachineInteger { .. }
+        | SpecProposition::ForAllInt32 { .. }
+        | SpecProposition::ForAllPointer { .. }
+        | SpecProposition::ExistsInteger { .. }
+        | SpecProposition::ExistsAlgebraic { .. }
+        | SpecProposition::ExistsMachineInteger { .. }
+        | SpecProposition::ExistsInt32 { .. }
+        | SpecProposition::ExistsPointer { .. } => {
+            quantifier_polarity::lower_single(scope, proposition, assumptions, budget)
         }
         SpecProposition::MutexHeld(mutex) => {
             lower_mutex_held_at_state_in(scope, mutex, assumptions, budget)

@@ -158,25 +158,61 @@ pub(super) fn lower_prefix(
         paths = paths.into_iter().map(wrap_spec_negation_path).collect();
     }
     for binder in binders.into_iter().rev() {
-        let Binder { universal, data } = binder;
-        if universal {
-            paths = paths
-                .into_iter()
-                .map(|path| {
-                    wrap_spec_universal_path(
-                        path,
-                        &data,
-                        assumptions,
-                        budget.budget.binder_obligation_facts.as_ref(),
-                    )
-                })
-                .collect::<ExecutionResult<_>>()?;
-        } else {
-            paths = vec![
-                existential::ScopedExistential::new(data.name, data.variable, data.sort, paths)
-                    .into_checked_path()?,
-            ];
-        }
+        paths = binder.wrap(
+            paths,
+            &[
+                Some(assumptions),
+                budget.budget.binder_obligation_facts.as_ref(),
+            ],
+        )?;
     }
     Ok(Some(paths))
+}
+
+/// The simple implication route lowers just the outer binder before
+/// processing the body's prefix. Only its machine universals discharge
+/// requirements against the incoming context at this step.
+pub(super) fn lower_single(
+    scope: SpecScope<'_>,
+    proposition: &SpecProposition,
+    assumptions: &PureFactContext,
+    budget: &mut SpecEvaluation<'_>,
+) -> ExecutionResult<Vec<SpecPropositionPath>> {
+    let (binder, body) = binder(proposition).expect("quantified proposition");
+    let paths = lower_spec_proposition_at_state_with_algebraic_bindings_in(
+        scope,
+        body,
+        assumptions,
+        budget,
+    )?;
+    let known = [
+        Some(assumptions),
+        budget.budget.binder_obligation_facts.as_ref(),
+    ];
+    let machine_universal = matches!(
+        proposition,
+        SpecProposition::ForAllMachineInteger { .. } | SpecProposition::ForAllInt32 { .. }
+    );
+    binder.wrap(paths, if machine_universal { &known } else { &[] })
+}
+
+impl Binder {
+    fn wrap(
+        self,
+        paths: Vec<SpecPropositionPath>,
+        known: &[Option<&PureFactContext>],
+    ) -> ExecutionResult<Vec<SpecPropositionPath>> {
+        let data = self.data;
+        if self.universal {
+            paths
+                .into_iter()
+                .map(|path| wrap_spec_universal_path(path, &data, known))
+                .collect()
+        } else {
+            Ok(vec![
+                existential::ScopedExistential::new(data.name, data.variable, data.sort, paths)
+                    .into_checked_path()?,
+            ])
+        }
+    }
 }
