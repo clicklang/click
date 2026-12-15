@@ -117,6 +117,10 @@ fn binder(proposition: &SpecProposition) -> Option<(Binder, &SpecProposition)> {
     ))
 }
 
+/// Collect the entire prefix iteratively. Bound occurrences already name
+/// their Variable. Installing binder spellings as locals would capture a
+/// same-named C argument substituted under the binder (see
+/// `mdtests/an_unfolded_quantifier_does_not_capture_a_same_named_argument.md`).
 pub(super) fn lower_prefix(
     scope: SpecScope<'_>,
     proposition: &SpecProposition,
