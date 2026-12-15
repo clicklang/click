@@ -279,12 +279,8 @@ pub(crate) fn checked_integer_literal(value: MachineIntegerConstant) -> ProgramE
     )))
 }
 
-pub(in crate::kernel) fn layout_query_value(name: String) -> ExecutionValue {
-    ExecutionValue::Shared(KernelTerm::machine_word_call(
-        MachineIntegerType::UInt64,
-        name,
-        Vec::new(),
-    ))
+pub(in crate::kernel) fn layout_query_root(name: String) -> KernelTerm {
+    KernelTerm::machine_word_call(MachineIntegerType::UInt64, name, Vec::new())
 }
 
 fn machine_literal(format: MachineIntegerType, bits: u128) -> ProgramExpression {

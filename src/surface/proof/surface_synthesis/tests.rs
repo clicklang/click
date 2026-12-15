@@ -8377,22 +8377,15 @@ fn pure_machine_layout_calls_raise_to_the_written_query() {
     let SpecExpression::Value(offset) = layout.offset_spec_expression(0) else {
         unreachable!()
     };
+    let offset_root = layout.offset_term(0);
+    let (offset_name, _) = crate::kernel::MachineOperandView::Shared(&offset_root)
+        .word_call()
+        .unwrap();
     for (value, producer, source) in [
         (size, "sizeof<T>", "sizeof(T)"),
         (alignment, "alignof<T>", "alignof(T)"),
-        (
-            offset,
-            match layout.offset_term(0) {
-                OldMachineTerm::PureFunctionApplication { name, .. } => name.leak(),
-                _ => unreachable!(),
-            },
-            "offsetof(FrontendQueryLayout, field)",
-        ),
+        (offset, offset_name, "offsetof(FrontendQueryLayout, field)"),
     ] {
-        let word = OldMachineTerm::PureFunctionApplication {
-            name: producer.into(),
-            arguments: vec![],
-        };
         let root = value.root().expect("typed layout query").clone();
         let exports = crate::kernel::KernelTermExport::machine_export_count();
         assert_eq!(
@@ -8420,10 +8413,14 @@ fn pure_machine_layout_calls_raise_to_the_written_query() {
             crate::kernel::KernelTermExport::machine_export_count(),
             exports
         );
+        let (name, words) = crate::kernel::MachineOperandView::Shared(&root)
+            .word_call()
+            .unwrap();
+        assert_eq!(name, producer);
+        assert_eq!(words.len(), 0);
         assert_eq!(
             value.old_form(),
-            // TODO(M5-delete): bridge for a callee that still takes the old word
-            &ProgramValue::UInt64(retained_uint64(old_root(MachineIntegerType::UInt64, &word)))
+            &ProgramValue::UInt64(retained_uint64(root))
         );
     }
 }
@@ -14456,15 +14453,18 @@ fn a_colliding_layout_name_raises_and_lowers_to_its_own_terms() {
     )
     .expect("the raised spellings parse in the program that declares `Cell<T>`");
     let lowered = format!("{:?}", file.function_blocks()[0].ensures());
-    let name = |term: OldMachineTerm| match term {
-        OldMachineTerm::PureFunctionApplication { name, .. } => name,
-        _ => unreachable!(),
+    let name = |term: &crate::kernel::KernelTerm| {
+        let (name, words) = crate::kernel::MachineOperandView::Shared(term)
+            .word_call()
+            .unwrap();
+        assert_eq!(words.len(), 0);
+        name.to_owned()
     };
     for term in [layout.size_term(), layout.offset_term(1)] {
-        assert!(lowered.contains(&name(term)), "{lowered}");
+        assert!(lowered.contains(&name(&term)), "{lowered}");
     }
     for term in [other_layout.size_term(), other_layout.offset_term(1)] {
-        assert!(!lowered.contains(&name(term)), "{lowered}");
+        assert!(!lowered.contains(&name(&term)), "{lowered}");
     }
 }
 

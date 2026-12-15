@@ -2594,7 +2594,8 @@ fn object_segment_covers_typed_read(segment: &ContractSegment, read: &ResourceFa
         return false;
     }
     if *base == read.base {
-        return end.same_predicate_operand(crate::kernel::MachineOperandView::Old(&extent.term()));
+        return end
+            .same_predicate_operand(crate::kernel::MachineOperandView::Shared(&extent.term()));
     }
     // A field's read inside the whole object of its symbolic layout, by the
     // layout's rule: `p + offsetof(L, f)` reaching no further than `f`, in
@@ -2607,7 +2608,9 @@ fn object_segment_covers_typed_read(segment: &ContractSegment, read: &ResourceFa
         return false;
     };
     **pointer == *base
-        && end.same_predicate_operand(crate::kernel::MachineOperandView::Old(&layout.size_term()))
+        && end.same_predicate_operand(crate::kernel::MachineOperandView::Shared(
+            &layout.size_term(),
+        ))
         && layout.within_field(*field, extent)
 }
 

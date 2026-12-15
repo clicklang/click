@@ -4794,10 +4794,12 @@ impl Address {
     pub(crate) fn offset_by_layout(&self, offset: super::LayoutOffset) -> Self {
         match offset {
             super::LayoutOffset::Bytes(bytes) => self.offset_by_bytes(bytes),
-            super::LayoutOffset::Field(..) => self.with_offset(AddressOffset::add(
-                self.offset.clone(),
-                AddressOffset::scaled_int64_node(offset.term(), 1, true),
-            )),
+            super::LayoutOffset::Field(..) => self.offset_by_typed_elements(
+                MachineOperandView::Shared(&offset.term()),
+                1,
+                true,
+                true,
+            ),
         }
     }
 

@@ -35,28 +35,16 @@ fn a_value_of_an_abstract_type_lives_in_an_allocation_of_its_size() {
     // and at most `PTRDIFF_MAX`.
     let facts = PureFactContext::new()
         .assume_condition_field(
-            root_condition::uint64_greater_than(
-                old_root(MachineIntegerType::UInt64, &size),
-                uint64_literal(0),
-            ),
+            root_condition::uint64_greater_than(size.clone(), uint64_literal(0)),
             true,
         )
         .assume_condition_field(
-            root_condition::uint64_less_equal(
-                old_root(MachineIntegerType::UInt64, &size),
-                uint64_literal(i64::MAX as u64),
-            ),
+            root_condition::uint64_less_equal(size.clone(), uint64_literal(i64::MAX as u64)),
             true,
         );
     let state = ExecutionState::new()
         .with_local("p", ProgramValue::pointer(Address::null()))
-        .with_local(
-            "n",
-            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_root(old_root(
-                MachineIntegerType::UInt64,
-                &size,
-            ))),
-        )
+        .with_local("n", crate::kernel::test_terms::uint64_value(size))
         .with_local("x", ProgramValue::Parameter(Box::new(value.clone())));
     let allocated = step(
         &state,

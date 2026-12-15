@@ -14,8 +14,8 @@ fn symbolic_subobject_bounds_read_retained_layout_widths() {
         "RetainedBoundLayout",
         vec![("byte".into(), ProgramType::UInt8)],
     );
-    let field = start.with_offset(AddressOffset::scale_int64(layout.offset_term(0), 1, true));
-    for (written, address, extent, accepted) in [
+    let field = start.with_offset(t::scale_int64_root(layout.offset_term(0), 1, true));
+    for (width, address, extent, accepted) in [
         (
             parameter.size_term(),
             &start,
@@ -31,8 +31,6 @@ fn symbolic_subobject_bounds_read_retained_layout_widths() {
         (layout.size_term(), &field, AccessExtent::Bytes(1), true),
         (layout.offset_term(0), &field, AccessExtent::Bytes(1), false),
     ] {
-        let (name, _) = MachineOperandView::Old(&written).word_call().unwrap();
-        let width = KernelTerm::machine_word_call(MachineIntegerType::UInt64, name.into(), vec![]);
         let exports = KernelTermExport::machine_export_count();
         assert_eq!(
             symbolic_field_within_bounds(
