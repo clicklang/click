@@ -2020,6 +2020,12 @@ mod condition_premise_tests {
                 [alias.clone()]
             );
             assert_eq!(KernelTermExport::machine_export_count(), exports);
+            for equality in [redundant, alias] {
+                let Proposition::ConditionIs(field, true) = equality else {
+                    unreachable!()
+                };
+                assert!(field.root().unwrap().cached_predicate_operands().is_none());
+            }
         }
     }
 

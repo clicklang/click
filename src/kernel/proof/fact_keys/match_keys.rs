@@ -282,25 +282,21 @@ mod tests {
     }
 
     #[test]
-    fn match_operands_have_the_same_stored_and_written_comparison_keys() {
+    fn comparison_keys_keep_the_selected_match_and_its_free_operand() {
         let _session = crate::kernel::VerificationSession::enter();
         for format in [MachineIntegerType::Int32, MachineIntegerType::UInt64] {
+            let selected = selected_match(format, 100, 2).into_term();
+            let variable = machine_variable(format, Variable(101));
             let source = crate::kernel::test_terms::root_condition::written_comparison(
                 format,
                 CompareRelation::LessThan,
-                [
-                    &selected_match(format, 100, 2).into_term(),
-                    &machine_variable(format, Variable(101)),
-                ],
+                [&selected, &variable],
             );
             let root = source.root().cloned().unwrap();
-            // TODO(M5-delete): needs root API `as_fact_comparison` and
-            // `memory_erased_bitvector_key` over operand views.
-            let (operator, left, right) = source.as_fact_comparison().unwrap();
             let expected = MemoryErasedConditionKey::Comparison(
-                operator,
-                memory_erased_bitvector_key(&left),
-                memory_erased_bitvector_key(&right),
+                BitvectorComparisonOp::Compare(format, CompareRelation::LessThan),
+                memory_operands::operand(crate::kernel::test_terms::view(&selected)),
+                memory_operands::operand(crate::kernel::test_terms::view(&variable)),
             );
             assert_stored_proposition_keys(&root, &expected);
         }

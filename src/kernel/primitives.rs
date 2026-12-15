@@ -1700,8 +1700,8 @@ enum ConditionIdentity<'a> {
     Overflows {
         format: MachineIntegerType,
         op: OverflowOperation,
-        left: PredicateWord<'a>,
-        right: PredicateWord<'a>,
+        left: PredicateOperand<'a>,
+        right: PredicateOperand<'a>,
     },
     Float32(FloatCondition<&'a crate::kernel::execution_value::storage_keys::ScalarStorageKey>),
     Float64(FloatCondition<&'a crate::kernel::execution_value::storage_keys::ScalarStorageKey>),
@@ -1757,12 +1757,10 @@ impl AtomicConditionKey {
                     KernelFloatType::Float64 => ConditionIdentity::Float64(predicate),
                 }
             }
-            Self::MachinePredicate(operator, operands) => {
-                ConditionIdentity::retained_machine_predicate(
-                    *operator,
-                    operands.each_ref().map(MachineOperandView::Shared),
-                )
-            }
+            Self::MachinePredicate(operator, operands) => ConditionIdentity::machine_predicate(
+                *operator,
+                operands.each_ref().map(MachineOperandView::Shared),
+            ),
             Self::IntegerComparison(operator, [left, right]) => {
                 ConditionIdentity::integer_comparison(*operator, left, right)
             }
@@ -1823,45 +1821,15 @@ impl<'a> ConditionIdentity<'a> {
 
     fn machine_predicate(
         operator: BitvectorComparisonOp,
-        operands: [&'a OldMachineTerm; 2],
-    ) -> Self {
-        match operator {
-            BitvectorComparisonOp::Compare(format, relation) => {
-                Self::comparison(format, relation, operands[0], operands[1])
-            }
-            BitvectorComparisonOp::Overflows(format, op) => Self::Overflows {
-                format,
-                op,
-                left: PredicateWord::Native(operands[0]),
-                right: PredicateWord::Native(operands[1]),
-            },
-        }
-    }
-
-    fn comparison(
-        format: MachineIntegerType,
-        relation: CompareRelation,
-        left: &'a OldMachineTerm,
-        right: &'a OldMachineTerm,
-    ) -> Self {
-        let (format, left, right) = comparison_identity(format, relation, left, right);
-        Self::Compare {
-            format,
-            relation,
-            left: left.into(),
-            right: right.into(),
-        }
-    }
-
-    fn retained_machine_predicate(
-        operator: BitvectorComparisonOp,
         operands: [MachineOperandView<'a>; 2],
     ) -> Self {
         use crate::kernel::machine_integer::comparison::{FactOperand, fact_operand_identity_with};
 
-        let word = PredicateWord::from_operand;
+        let word = PredicateOperand;
         match operator {
             BitvectorComparisonOp::Compare(format, relation) => {
+                #[cfg(test)]
+                COMPARISON_IDENTITY_VISITS.with(|visits| visits.set(visits.get() + 1));
                 let (format, sides) = fact_operand_identity_with(
                     format,
                     relation,
@@ -1892,96 +1860,96 @@ impl<'a> ConditionIdentity<'a> {
     }
 }
 
-/// A comparison side as its fact identity reads it
-/// ([`comparison_identity`]): a term, or the value of a
-/// constant of the comparison's identity format (an 8- or 16-bit format, or
-/// `int32` for a 32-bit equality's constant of either spelling).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub(crate) enum ComparisonSide<'a> {
-    Term(&'a OldMachineTerm),
-    Value(i128),
-}
-
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 enum PredicateSide<'a> {
-    Term(PredicateWord<'a>),
+    Term(PredicateOperand<'a>),
     Value(i128),
 }
 
-impl<'a> From<ComparisonSide<'a>> for PredicateSide<'a> {
-    fn from(side: ComparisonSide<'a>) -> Self {
-        match side {
-            ComparisonSide::Term(word) => Self::Term(PredicateWord::Native(word)),
-            ComparisonSide::Value(value) => Self::Value(value),
+/// Keep lookup borrowed even when the operand is a cast over arithmetic
+/// or a typed call. The scalar storage key already orders those producers
+/// by written shape and keeps each argument's carrier.
+#[derive(Clone, Copy)]
+struct PredicateOperand<'a>(MachineOperandView<'a>);
+
+impl Ord for PredicateOperand<'_> {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        use crate::kernel::execution_value::storage_keys::ScalarAtom;
+        if let (MachineOperandView::Shared(a), MachineOperandView::Shared(b)) = (self.0, other.0)
+            && a == b
+        {
+            return std::cmp::Ordering::Equal;
         }
+        // A probe of the ordered fact index must not build storage keys
+        // for unrelated leaves, or walk both trees for a single binary step.
+        match (self.0.written_leaf(), other.0.written_leaf()) {
+            (Some(a), Some(b)) => return ScalarAtom::written(a).cmp(&ScalarAtom::written(b)),
+            (Some(a), None) => {
+                return other
+                    .0
+                    .written_scalar_key()
+                    .cmp_atom(&ScalarAtom::written(a))
+                    .reverse();
+            }
+            (None, Some(b)) => {
+                return self
+                    .0
+                    .written_scalar_key()
+                    .cmp_atom(&ScalarAtom::written(b));
+            }
+            (None, None) => {}
+        }
+        if let (Some((af, ao, [a, b])), Some((bf, bo, [c, d]))) =
+            (self.0.binary_roots(), other.0.binary_roots())
+        {
+            use kernel_term::StoredBinaryOperand;
+            return (ao, af)
+                .cmp(&(bo, bf))
+                .then_with(|| StoredBinaryOperand::compare_roots(a, c))
+                .then_with(|| StoredBinaryOperand::compare_roots(b, d));
+        }
+        self.0
+            .written_scalar_key()
+            .cmp(&other.0.written_scalar_key())
     }
 }
 
-#[cfg(test)]
-impl<'a> ComparisonSide<'a> {
-    /// The side as a term of its comparison's identity `format`: a term as
-    /// itself, a value as that format's native constant.
-    pub(crate) fn term(self, format: MachineIntegerType) -> std::borrow::Cow<'a, OldMachineTerm> {
-        match self {
-            Self::Term(term) => std::borrow::Cow::Borrowed(term),
-            Self::Value(value) if format.format().bits() == 32 => {
-                std::borrow::Cow::Owned(OldMachineTerm::constant_at32(format, value as u32))
-            }
-            Self::Value(value) => std::borrow::Cow::Owned(OldMachineTerm::machine_constant(
-                MachineIntegerConstant::from_signed(format.format(), value)
-                    .expect("an identity value lies in its narrow format's range"),
-            )),
+impl PartialOrd for PredicateOperand<'_> {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl PartialEq for PredicateOperand<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other).is_eq()
+    }
+}
+
+impl Eq for PredicateOperand<'_> {}
+
+impl Hash for PredicateOperand<'_> {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        use crate::kernel::execution_value::storage_keys::ScalarAtom;
+        if let Some(leaf) = self.0.written_leaf() {
+            ScalarAtom::written(leaf).hash(state);
+            return;
         }
+        if let MachineOperandView::Shared(root) = self.0
+            && root.hash_leaf_binary_as_word(state)
+        {
+            return;
+        }
+        self.0.written_scalar_key().hash_stored_word(state);
     }
 }
 
 #[cfg(test)]
 thread_local! {
-    /// Calls of [`comparison_identity`], for its scaling test.
+    /// Number of comparison identities read when ordering two stored predicates.
     static COMPARISON_IDENTITY_VISITS: std::cell::Cell<usize> = const {
         std::cell::Cell::new(0)
     };
-}
-
-/// The identity of the comparison `left REL right` at `format`. A native
-/// 8- or 16-bit comparison and the signed `int32` comparison of its
-/// operands' widenings are one fact (rule K8 at the fact level, as K6
-/// makes a 32-bit equality one fact at either signedness): the promoted
-/// comparison whose sides are widenings from one narrow format `S`, or
-/// constants of `S`'s range, is identified at `S` over the widenings'
-/// operands. Terms keep their written spelling; only identity, hashing,
-/// order and the fact keys read this form. One match on each side; no
-/// clone.
-///
-/// A 32-bit equality compares bits, which σ keeps (rule K6, a lookup-level
-/// equivalence since σ is a node of its own): it is identified at `int32`
-/// whichever signedness it is written at, each side read through one σ and
-/// a constant of either spelling read as its bits. So `u == v` at `uint32`,
-/// `u as int32 == v as int32` and `u == x as uint32` with `v == x as
-/// uint32` are one fact. The terms keep their format and their σ.
-fn comparison_identity<'a>(
-    format: MachineIntegerType,
-    relation: CompareRelation,
-    left: &'a OldMachineTerm,
-    right: &'a OldMachineTerm,
-) -> (MachineIntegerType, ComparisonSide<'a>, ComparisonSide<'a>) {
-    #[cfg(test)]
-    COMPARISON_IDENTITY_VISITS.with(|visits| visits.set(visits.get() + 1));
-    use crate::kernel::machine_integer::comparison::{FactOperand, fact_operand_identity_with};
-    let (format, sides) = fact_operand_identity_with(
-        format,
-        relation,
-        [left, right].map(MachineOperandView::Old),
-        |term| term.written_word32(),
-    );
-    let [left, right] = sides.map(|side| match side {
-        FactOperand::Term(MachineOperandView::Old(term)) => ComparisonSide::Term(term),
-        FactOperand::Value(value) => ComparisonSide::Value(value),
-        FactOperand::Term(MachineOperandView::Shared(_)) => {
-            unreachable!("native comparison operands have native children")
-        }
-    });
-    (format, left, right)
 }
 
 impl CompareRelation {
@@ -1992,47 +1960,6 @@ impl CompareRelation {
         } else {
             format
         }
-    }
-}
-
-#[cfg(test)]
-impl StoredConditionTerm {
-    /// A machine comparison as its fact identity reads it: its identity
-    /// format, relation and sides ([`comparison_identity`]). A native 8- or
-    /// 16-bit comparison and the `int32` comparison of its operands'
-    /// widenings give the same reading. `None` for every other condition.
-    /// One match on the root and each side; no clone.
-    pub(crate) fn comparison_fact(
-        &self,
-    ) -> Option<(
-        MachineIntegerType,
-        CompareRelation,
-        ComparisonSide<'_>,
-        ComparisonSide<'_>,
-    )> {
-        let (format, relation, [left, right]) = self.written_comparison_operands()?;
-        let (format, left, right) = comparison_identity(format, relation, left, right);
-        Some((format, relation, left, right))
-    }
-
-    /// The machine comparison filed by a structural fact key. A promoted
-    /// comparison of widenings from one narrow format reads as the native
-    /// comparison of their operands (a constant as that format's native
-    /// constant), so both spellings of one fact share a key. The only
-    /// allocation is a narrow constant side.
-    pub(crate) fn as_fact_comparison(
-        &self,
-    ) -> Option<(
-        crate::kernel::primitives::BitvectorComparisonOp,
-        std::borrow::Cow<'_, OldMachineTerm>,
-        std::borrow::Cow<'_, OldMachineTerm>,
-    )> {
-        let (format, relation, left, right) = self.comparison_fact()?;
-        Some((
-            BitvectorComparisonOp::Compare(format, relation),
-            left.term(format),
-            right.term(format),
-        ))
     }
 }
 
@@ -19742,89 +19669,3 @@ mod scaling_tests {
 }
 
 pub(crate) use bindings::NamedBindingMap;
-
-#[cfg(test)]
-mod comparison_identity_view_parity_tests {
-    use super::*;
-    use crate::kernel::{KernelTerm, KernelType, MachineBinaryOp};
-
-    /// A comparison's fact identity is the same whether it is built from the
-    /// typed operand views or from their exported written words, so a typed
-    /// query finds every fact an exported query found.
-    #[test]
-    fn typed_comparison_identity_matches_the_exported_identity() {
-        let _session = crate::kernel::VerificationSession::enter();
-        let relations = [
-            CompareRelation::LessThan,
-            CompareRelation::LessEqual,
-            CompareRelation::GreaterThan,
-            CompareRelation::GreaterEqual,
-            CompareRelation::Equal,
-        ];
-        let mut checked = 0;
-        for format in [
-            MachineIntegerType::Int8,
-            MachineIntegerType::UInt16,
-            MachineIntegerType::Int32,
-            MachineIntegerType::UInt32,
-            MachineIntegerType::Int64,
-            MachineIntegerType::UInt64,
-        ] {
-            let ty = KernelType::Program(format.program_type());
-            let x = KernelTerm::variable(ty.clone(), Variable(993_630));
-            let y = KernelTerm::variable(ty, Variable(993_631));
-            let roots = [
-                x.clone(),
-                y.clone(),
-                KernelTerm::machine_binary_shared(format, MachineBinaryOp::Add, [x.clone(), y]),
-                KernelTerm::machine_binary_shared(
-                    format,
-                    MachineBinaryOp::Remainder,
-                    [x, KernelTerm::machine_word(format, 10)],
-                ),
-                KernelTerm::machine_word(format, 0),
-                KernelTerm::machine_word(format, 7),
-                KernelTerm::machine_word(format, format.format().mask()),
-            ];
-            for left in &roots {
-                for right in &roots {
-                    for relation in relations {
-                        let condition = StoredConditionTerm::machine_compare_views(
-                            format,
-                            relation,
-                            [
-                                MachineOperandView::Shared(left),
-                                MachineOperandView::Shared(right),
-                            ],
-                        );
-                        let Some((format, relation, views)) =
-                            condition.producer_view().comparison()
-                        else {
-                            continue;
-                        };
-                        let (_, _, [a, b]) = condition.written_comparison_operands().unwrap();
-                        let exported = ConditionIdentity::comparison(format, relation, a, b);
-                        let typed = ConditionIdentity::retained_machine_predicate(
-                            BitvectorComparisonOp::Compare(format, relation),
-                            views,
-                        );
-                        assert_eq!(
-                            typed.cmp(&exported),
-                            std::cmp::Ordering::Equal,
-                            "{format:?} {relation:?} {left:?} {right:?}"
-                        );
-                        let hash = |identity: &ConditionIdentity<'_>| {
-                            use std::hash::{Hash, Hasher};
-                            let mut state = std::hash::DefaultHasher::new();
-                            identity.hash(&mut state);
-                            state.finish()
-                        };
-                        assert_eq!(hash(&typed), hash(&exported));
-                        checked += 1;
-                    }
-                }
-            }
-        }
-        assert!(checked > 0);
-    }
-}

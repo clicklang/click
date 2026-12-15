@@ -6363,21 +6363,20 @@ mod machine_condition_tests {
         use CompareRelation::*;
         for format in crate::kernel::machine_integer::FORMATS {
             for relation in [Equal, LessThan, LessEqual, GreaterThan, GreaterEqual] {
-                let source = crate::kernel::test_terms::root_condition::written_comparison(
-                    format,
-                    relation,
-                    [
-                        &crate::kernel::test_terms::machine_variable(format, Variable(998632)),
-                        &crate::kernel::test_terms::machine_literal(format, 1),
-                    ],
-                );
-                // TODO(M5-delete): needs root API `as_fact_comparison` and
-                // `memory_erased_bitvector_key` over operand views.
-                let (operator, left, right) = source.as_fact_comparison().unwrap();
+                use crate::kernel::test_terms as t;
+                let variable = t::machine_variable(format, Variable(998632));
+                let literal = t::machine_literal(format, 1);
+                let source =
+                    t::root_condition::written_comparison(format, relation, [&variable, &literal]);
+                let identity = if format == MachineIntegerType::UInt32 && relation == Equal {
+                    MachineIntegerType::Int32
+                } else {
+                    format
+                };
                 let expected = MemoryErasedConditionKey::Comparison(
-                    operator,
-                    memory_erased_bitvector_key(&left),
-                    memory_erased_bitvector_key(&right),
+                    BitvectorComparisonOp::Compare(identity, relation),
+                    memory_operands::operand(t::view(&variable)),
+                    memory_operands::operand(t::view(&t::machine_literal(identity, 1))),
                 );
                 assert_stored_proposition_keys(source.root().unwrap(), &expected);
             }

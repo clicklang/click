@@ -240,10 +240,12 @@ impl AtomicConditionKey {
     }
 }
 
+#[cfg(test)]
 fn export_machine_operands(operands: [MachineOperandView<'_>; 2]) -> Box<[OldMachineTerm; 2]> {
     Box::new(operands.map(|operand| operand.written_predicate_operand().into_owned()))
 }
 
+#[cfg(test)]
 impl KernelTerm {
     pub(in crate::kernel) fn cached_predicate_operands(
         &self,
@@ -331,6 +333,7 @@ impl StoredConditionTerm {
 
     /// Borrow the written operands for worklists over native machine terms.
     /// A cold shared predicate retains only its operand pair.
+    #[cfg(test)]
     pub(crate) fn written_machine_predicate_operands(
         &self,
     ) -> Option<(BitvectorComparisonOp, [&OldMachineTerm; 2])> {
@@ -416,9 +419,6 @@ impl<'a> BooleanOperandView<'a> {
         'a: 'b,
     {
         let root = self.root();
-        if let Some((operator, operands)) = root.cached_predicate_operands() {
-            return ConditionIdentity::machine_predicate(operator, operands);
-        }
         match root.node() {
             KernelTermNode::BoolLiteral(value) => ConditionIdentity::Constant(*value),
             KernelTermNode::Variable(variable) => ConditionIdentity::Variable(variable),
@@ -598,7 +598,10 @@ mod predicate_key_tests {
                 let condition = make(root.clone());
                 let key = AtomicConditionKey::machine_predicate(condition.operand_view()).unwrap();
                 let (operator, words) = condition.written_machine_predicate_operands().unwrap();
-                let legacy = ConditionIdentity::machine_predicate(operator, words);
+                let legacy = ConditionIdentity::machine_predicate(
+                    operator,
+                    words.map(MachineOperandView::Old),
+                );
                 assert!(key.identity().cmp(&legacy).is_eq());
                 assert_eq!(hashes.hash_one(key.identity()), hashes.hash_one(legacy));
                 let (selected, _, _) = MachineOperandView::from(words[0]).read_point().unwrap();

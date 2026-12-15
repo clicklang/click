@@ -64,11 +64,9 @@ fn stored_fold_predicate_orders_without_exporting_the_fold() {
                         [word, &literal],
                     );
                     assert_eq!(query(condition), Ordering::Equal);
-                    let written = ConditionIdentity::comparison(
-                        format,
-                        CompareRelation::LessThan,
-                        word,
-                        &literal,
+                    let written = ConditionIdentity::machine_predicate(
+                        BitvectorComparisonOp::Compare(format, CompareRelation::LessThan),
+                        [word, &literal].map(MachineOperandView::Old),
                     );
                     assert_eq!(hashes.hash_one(condition), hashes.hash_one(written));
                     let retained =
@@ -133,8 +131,10 @@ fn stored_count_predicate_borrows_application_identity() {
         );
         let exports = KernelTermExport::machine_export_count();
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
-            let written =
-                ConditionIdentity::comparison(format, CompareRelation::Equal, &word, &seven);
+            let written = ConditionIdentity::machine_predicate(
+                BitvectorComparisonOp::Compare(format, CompareRelation::Equal),
+                [&word, &seven].map(MachineOperandView::Old),
+            );
             for (a, b) in conditions[0].iter().zip(&conditions[1]) {
                 assert_eq!(a.cmp(b), first.cmp(&second));
                 assert_eq!(query(a), Ordering::Equal);
