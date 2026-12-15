@@ -2611,14 +2611,7 @@ pub(super) fn plan_recorded_int32_equal_one_predecessor(
             .iter()
             .find(|(kernel, _)| kernel == step.premise())?;
         let oriented_surface = orient_surface_bitvector_equality(step, surface)?;
-        let oriented_kernel = Proposition::condition_is(
-            StoredConditionTerm::written_machine_comparison(
-                MachineIntegerType::Int32,
-                CompareRelation::Equal,
-                [step.source_view(), step.target_view()],
-            ),
-            true,
-        );
+        let oriented_kernel = step.oriented_equality();
         current =
             rewrite_proposition_by_exact_equality(&current, &oriented_kernel, &available).ok()?;
         equality_tactics.push(ProofTactic::Rewrite(oriented_surface));
@@ -2742,10 +2735,8 @@ fn orient_surface_bitvector_equality(
         .operands
         .each_ref()
         .map(|operand| operand.operand_view().retain(MachineIntegerType::Int32));
-    let source = step.source_view().retain(MachineIntegerType::Int32);
-    let target = step.target_view().retain(MachineIntegerType::Int32);
-    let reverse = source == right && target == left;
-    if !(reverse || source == left && target == right) {
+    let reverse = step.source() == &right && step.target() == &left;
+    if !(reverse || step.source() == &left && step.target() == &right) {
         return None;
     }
     fn oriented(surface: &SyntaxProposition, reverse: bool) -> Option<SyntaxProposition> {
@@ -2826,14 +2817,7 @@ fn plan_equality_steps(
             .iter()
             .find(|(kernel, _)| kernel == step.premise())?;
         let oriented_surface = orient_surface_bitvector_equality(step, surface)?;
-        let oriented_kernel = Proposition::condition_is(
-            StoredConditionTerm::written_machine_comparison(
-                MachineIntegerType::Int32,
-                CompareRelation::Equal,
-                [step.source_view(), step.target_view()],
-            ),
-            true,
-        );
+        let oriented_kernel = step.oriented_equality();
         current =
             rewrite_proposition_by_exact_equality(&current, &oriented_kernel, &available).ok()?;
         tactics.push(ProofTactic::Rewrite(oriented_surface));
@@ -2921,14 +2905,7 @@ pub(super) fn plan_recorded_load_address_congruence(
         }
         for (step, (_, surface)) in path.iter().zip(pairs) {
             let oriented_surface = orient_surface_bitvector_equality(step, surface)?;
-            let oriented_kernel = Proposition::condition_is(
-                StoredConditionTerm::written_machine_comparison(
-                    MachineIntegerType::Int32,
-                    CompareRelation::Equal,
-                    [step.source_view(), step.target_view()],
-                ),
-                true,
-            );
+            let oriented_kernel = step.oriented_equality();
             current = rewrite_proposition_by_exact_equality(&current, &oriented_kernel, &available)
                 .ok()?;
             tactics.push(ProofTactic::Rewrite(oriented_surface));

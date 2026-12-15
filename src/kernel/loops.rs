@@ -2215,28 +2215,15 @@ impl LoopExitRestatement {
                     )
                 }),
         );
-        let from = match scalar_bitvector(held) {
-            Some(crate::kernel::MachineOperandView::Old(OldMachineTerm::RetainedVariable(
-                from,
-            ))) => Some(*from.variable()),
-            Some(crate::kernel::MachineOperandView::Shared(root)) => {
-                match crate::kernel::MachineOperandView::Shared(root).written_leaf() {
-                    Some(crate::kernel::WrittenMachineLeaf::Variable(from)) => Some(from),
-                    _ => None,
-                }
-            }
-            _ => None,
-        };
-        if let (Some(from), Some(to)) = (from, scalar_bitvector(fresh)) {
-            self.renamings.push((
-                from,
-                crate::kernel::proof::term_rewrite::machine_replacement_root(to).into_owned(),
-            ));
+        if let Some(source) = scalar_bitvector_root(held)
+            && let Some(crate::kernel::WrittenMachineLeaf::Variable(from)) =
+                MachineOperandView::Shared(source).written_leaf()
+            && let Some(to) = scalar_bitvector_root(fresh)
+        {
+            self.renamings.push((from, to.clone()));
         }
     }
 
-    /// Records that this exit's `held` resource argument or field became the
-    /// successor's `fresh` one.
     fn pin_resource_value(&mut self, fresh: &AlgebraicValue, held: &AlgebraicValue) {
         if let (AlgebraicValue::Program(fresh), AlgebraicValue::Program(held)) = (fresh, held) {
             self.pin(fresh, held);
@@ -2380,29 +2367,44 @@ fn equation_states_nothing(equation: &Proposition) -> bool {
 }
 
 /// The scalar term a C value carries, for the one-variable renaming above.
-fn scalar_bitvector(value: &ProgramValue) -> Option<crate::kernel::MachineOperandView<'_>> {
-    use crate::kernel::MachineOperandView;
+fn scalar_bitvector_root(value: &ProgramValue) -> Option<&KernelTerm> {
     match value.numeric_value() {
-        ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
-        value @ (ProgramValue::Int8(_)
-        | ProgramValue::UInt8(_)
-        | ProgramValue::Int16(_)
-        | ProgramValue::UInt16(_)
-        | ProgramValue::Int32(_)
-        | ProgramValue::UInt32(_)
-        | ProgramValue::Int64(_)
-        | ProgramValue::UInt64(_)
-        | ProgramValue::Int128(_)
-        | ProgramValue::UInt128(_)) => Some(value.written_integer_operand()?.1),
-        ProgramValue::Bool(term) => Some(term.operand_view()),
-        ProgramValue::Float32(term) => Some(MachineOperandView::Old(term.old_form())),
-        ProgramValue::Float64(term) => Some(MachineOperandView::Old(term.old_form())),
-        ProgramValue::Void | ProgramValue::Pointer(_) | ProgramValue::Parameter(_) => None,
+        ProgramValue::Bool(term) => Some(term.operand_root()),
+        ProgramValue::Float32(term) => Some(term.root()),
+        ProgramValue::Float64(term) => Some(term.root()),
+        numeric => numeric.written_integer_root().map(|(_, root)| root),
     }
 }
 
-/// Gives each declared loop binder the arguments and fields every exit agrees
-/// on, and one fresh name wherever they disagree.
+#[test]
+fn loop_exit_renamings_keep_the_floating_replacement_width() {
+    use crate::kernel::{KernelTermExport, RetainedFloat};
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let mut restatement = LoopExitRestatement::default();
+    let from32 = Variable(897_423);
+    let from64 = Variable(897_424);
+    let fresh32 = RetainedFloat::variable(Variable(897_425));
+    let fresh64 = RetainedFloat::variable(Variable(897_426));
+    let exports = KernelTermExport::float_export_count();
+    restatement.pin(
+        &ProgramValue::Float32(fresh32.clone()),
+        &ProgramValue::Float32(RetainedFloat::variable(from32)),
+    );
+    restatement.pin(
+        &ProgramValue::Float64(fresh64.clone()),
+        &ProgramValue::Float64(RetainedFloat::variable(from64)),
+    );
+    assert_eq!(
+        restatement.renamings,
+        [
+            (from32, fresh32.root().clone()),
+            (from64, fresh64.root().clone()),
+        ]
+    );
+    assert_eq!(KernelTermExport::float_export_count(), exports);
+}
+
 fn abstract_loop_exit_binders(
     successor: &mut ExecutionState,
     exits: &[ExecutionState],
@@ -9179,26 +9181,24 @@ mod pointer_domain_clause_tests {
         );
         for (end, refused) in [(0, false), (1, false), (2, true)] {
             for wide in [false, true] {
-                let (start, end, kind) = if wide {
-                    (
-                        OldMachineTerm::uint64_constant(0),
-                        OldMachineTerm::uint64_constant(end),
-                        RangeIndexKind::UInt64,
-                    )
+                let kind = if wide {
+                    RangeIndexKind::UInt64
                 } else {
-                    (
-                        0u32.into(),
-                        OldMachineTerm::constant(end as u32),
-                        RangeIndexKind::Int32,
-                    )
+                    RangeIndexKind::Int32
+                };
+                let bound = |bits| {
+                    crate::kernel::test_terms::stored(crate::kernel::test_terms::machine_literal(
+                        kind.machine_format(),
+                        bits,
+                    ))
                 };
                 assert_eq!(
                     memory_range_bounds_refusal(
                         &base,
                         &MemoryRange::from_bound_operands(
                             base.address().clone(),
-                            StoredMachineTerm::from_written_word(kind.machine_format(), start),
-                            StoredMachineTerm::from_written_word(kind.machine_format(), end),
+                            bound(0),
+                            bound(end),
                             4,
                             kind
                         ),

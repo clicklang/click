@@ -4638,9 +4638,8 @@ fn substitute_bitvector_variable_in_integer_checked_with_mode(
     resolve_registered_loads: bool,
 ) -> Result<IntegerTerm, IntegerPureSubstitutionError> {
     let source = rewrite_source(from);
-    let to = crate::kernel::proof::term_rewrite::machine_replacement_root(to.into());
     let mut rewrite =
-        crate::kernel::proof::term_rewrite::TermRewrite::for_bits_checked(&source, &to);
+        crate::kernel::proof::term_rewrite::TermRewrite::for_bits_checked(&source, to);
     if resolve_registered_loads {
         rewrite.enable_registered_load_resolution();
     }
@@ -5661,8 +5660,7 @@ pub(in crate::kernel) fn instantiate_integer_range_fold_step(
             return Err(IntegerPureSubstitutionError::UnsupportedCarrier);
         };
         let source = rewrite_source(temporary_item);
-        let operand =
-            crate::kernel::proof::term_rewrite::machine_replacement_root(operand.operand_view());
+        let operand = operand.producer_root();
         let mut rewrite =
             crate::kernel::proof::term_rewrite::TermRewrite::for_bits_checked(&source, &operand);
         rewrite.enable_registered_load_resolution();
@@ -6058,9 +6056,8 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_spec_expression(
     to: &KernelTerm,
 ) -> SpecExpression {
     let source = rewrite_source(from);
-    let to = crate::kernel::proof::term_rewrite::machine_replacement_root(to.into());
     let mut rewrite =
-        crate::kernel::proof::term_rewrite::TermRewrite::for_bits_checked(&source, &to);
+        crate::kernel::proof::term_rewrite::TermRewrite::for_bits_checked(&source, to);
     rewrite
         .spec_expression(expression)
         .unwrap_or_else(|error| panic!("spec expression substitution refused: {error}"))
@@ -6072,9 +6069,8 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_spec_proposition(
     to: &KernelTerm,
 ) -> SpecProposition {
     let source = rewrite_source(from);
-    let to = crate::kernel::proof::term_rewrite::machine_replacement_root(to.into());
     let mut rewrite =
-        crate::kernel::proof::term_rewrite::TermRewrite::for_bits_checked(&source, &to);
+        crate::kernel::proof::term_rewrite::TermRewrite::for_bits_checked(&source, to);
     rewrite
         .spec_proposition(proposition)
         .unwrap_or_else(|error| panic!("spec proposition substitution refused: {error}"))
@@ -6086,9 +6082,8 @@ fn substitute_bitvector_variable_in_spec_integer(
     to: &KernelTerm,
 ) -> SpecIntegerExpression {
     let source = rewrite_source(from);
-    let to = crate::kernel::proof::term_rewrite::machine_replacement_root(to.into());
     let mut rewrite =
-        crate::kernel::proof::term_rewrite::TermRewrite::for_bits_checked(&source, &to);
+        crate::kernel::proof::term_rewrite::TermRewrite::for_bits_checked(&source, to);
     rewrite
         .spec_integer_expression(expression)
         .unwrap_or_else(|error| panic!("spec Integer substitution refused: {error}"))
@@ -10760,9 +10755,7 @@ mod integer_range_fold_substitution_tests {
         );
         let from = rewrite_source(source);
         let exports = KernelTermExport::machine_export_count();
-        let replacement = crate::kernel::proof::term_rewrite::machine_replacement_root(
-            replacement.operand_view(),
-        );
+        let replacement = replacement.producer_root();
         let mut rewrite =
             crate::kernel::proof::term_rewrite::TermRewrite::for_bits_checked(&from, &replacement);
         let result = rewrite.integer(&fold);

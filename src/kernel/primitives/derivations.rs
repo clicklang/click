@@ -175,11 +175,11 @@ impl PropositionDerivation {
     /// prover: the quantified fact, concrete argument, and guard premises.
     pub fn forall_int32_instantiation(
         &self,
-    ) -> Option<(&Proposition, &OldMachineTerm, &[Proposition])> {
+    ) -> Option<(&Proposition, &StoredMachineTerm, &[Proposition])> {
         match self.atomic_evidence()? {
             AtomicPropositionDerivationEvidence::ForallInt32Instantiation(evidence) => Some((
                 &evidence.quantified,
-                evidence.argument.old_form(),
+                &evidence.argument,
                 &evidence.guard_premises,
             )),
             _ => None,
@@ -1275,20 +1275,26 @@ impl SignedOrderDerivationStep {
 }
 
 impl BitvectorEqualityDerivationStep {
-    pub(crate) fn source_view(&self) -> MachineOperandView<'_> {
-        self.source.operand_view()
-    }
-    pub(crate) fn target_view(&self) -> MachineOperandView<'_> {
-        self.target.operand_view()
+    pub fn source(&self) -> &SharedMachineIntegerTerm {
+        &self.source
     }
 
-    /// Explicit compatibility output for surface certificate construction.
-    pub fn source(&self) -> &OldMachineTerm {
-        self.source.value()
+    pub fn target(&self) -> &SharedMachineIntegerTerm {
+        &self.target
     }
 
-    pub fn target(&self) -> &OldMachineTerm {
-        self.target.value()
+    pub(crate) fn oriented_equality(&self) -> Proposition {
+        Proposition::condition_is(
+            StoredConditionTerm::written_machine_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                [
+                    self.source.operand_view_preserving_casts(),
+                    self.target.operand_view_preserving_casts(),
+                ],
+            ),
+            true,
+        )
     }
 
     pub fn premise(&self) -> &Proposition {

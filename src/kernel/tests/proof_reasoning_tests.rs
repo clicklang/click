@@ -1,6 +1,6 @@
 // These tests exercise discovery explicitly through kernel::search::ProofSearch.
 use super::*;
-use crate::kernel::binary_term;
+use crate::kernel::MachineCastSpelling;
 use crate::kernel::proof::fact_reasoning::{
     ForallInstantiationError, InstanceArgument, check_forall_instantiation, instantiate_universal,
 };
@@ -8,13 +8,12 @@ use crate::kernel::test_terms::root_condition;
 use crate::kernel::test_terms::{
     RootElementOffsets, int32_binary, int32_difference, int32_fold, int32_literal, int32_product,
     int32_read, int32_sum, int32_value, int32_var, machine_binary, machine_cast,
-    machine_cast_spelled, machine_variable, old_word, scale_int32, stored, stored_at,
-    uint64_literal, uint64_var, view,
+    machine_cast_spelled, machine_variable, scale_int32, stored, stored_at, uint64_literal,
+    uint64_var, view,
 };
 use crate::kernel::{
     CompareRelation, IntegerComparisonOperator, MachineOperandView, OverflowOperation,
 };
-use crate::kernel::{MachineCastSpelling, OldMachineTerm};
 use crate::kernel::{constant_i64, constant_u32, constant_u64};
 
 #[test]
@@ -191,7 +190,10 @@ fn checked_algebraic_constructor_rules_are_sound() {
                 &algebraic_type,
                 "Some",
                 vec![ProgramValue::UInt32(
-                    crate::kernel::RetainedUInt32::from_written_word(old_word(&left)),
+                    crate::kernel::RetainedUInt32::from_exact_root(
+                        &left.with_machine_observation_type(MachineIntegerType::UInt32),
+                    )
+                    .unwrap(),
                 )],
             )
             .into(),
@@ -201,7 +203,10 @@ fn checked_algebraic_constructor_rules_are_sound() {
                 &algebraic_type,
                 "Some",
                 vec![ProgramValue::UInt32(
-                    crate::kernel::RetainedUInt32::from_written_word(old_word(&right)),
+                    crate::kernel::RetainedUInt32::from_exact_root(
+                        &right.with_machine_observation_type(MachineIntegerType::UInt32),
+                    )
+                    .unwrap(),
                 )],
             )
             .into(),
@@ -412,7 +417,10 @@ fn algebraic_symbolic_reflexivity_checks_well_formed_terms() {
             &ty,
             "Some",
             vec![ProgramValue::UInt32(
-                crate::kernel::RetainedUInt32::from_written_word(old_word(&int32_literal(0))),
+                crate::kernel::RetainedUInt32::from_exact_root(
+                    &int32_literal(0).with_machine_observation_type(MachineIntegerType::UInt32),
+                )
+                .unwrap(),
             )],
         ))];
     }
@@ -2017,8 +2025,8 @@ fn predecessor_derivation_retains_equal_one_path_instead_of_a_derived_bound() {
         }
         .expect("the predecessor decision should retain its exact equality path");
         assert_eq!(path.len(), 1);
-        assert_eq!(path[0].source(), &old_word(&value));
-        assert_eq!(path[0].target(), &old_word(&one));
+        assert_eq!(path[0].source().producer_root().as_ref(), &value);
+        assert_eq!(path[0].target().producer_root().as_ref(), &one);
         assert_eq!(path[0].premise(), &equal_one);
         assert!(derivation.check(&assumptions));
         assert!(!derivation.check(&PureFactContext::new()));
@@ -2058,8 +2066,8 @@ fn predecessor_zero_derivation_retains_its_equal_one_path() {
             .int32_equal_one_predecessor_is_zero_path()
             .expect("the predecessor-zero decision should retain its exact equality path");
         assert_eq!(path.len(), 1);
-        assert_eq!(path[0].source(), &old_word(&value));
-        assert_eq!(path[0].target(), &old_word(&one));
+        assert_eq!(path[0].source().producer_root().as_ref(), &value);
+        assert_eq!(path[0].target().producer_root().as_ref(), &one);
         assert_eq!(path[0].premise(), &equal_one);
         assert!(derivation.check(&assumptions));
         assert!(!derivation.check(&PureFactContext::new()));
@@ -2094,11 +2102,11 @@ fn bitvector_equality_derivation_retains_its_exact_oriented_path() {
         .bitvector_equality_path()
         .expect("the atomic decision should retain its selected equality path");
     assert_eq!(path.len(), 2);
-    assert_eq!(path[0].source(), &old_word(&left));
-    assert_eq!(path[0].target(), &old_word(&middle));
+    assert_eq!(path[0].source().producer_root().as_ref(), &left);
+    assert_eq!(path[0].target().producer_root().as_ref(), &middle);
     assert_eq!(path[0].premise(), &first);
-    assert_eq!(path[1].source(), &old_word(&middle));
-    assert_eq!(path[1].target(), &old_word(&right));
+    assert_eq!(path[1].source().producer_root().as_ref(), &middle);
+    assert_eq!(path[1].target().producer_root().as_ref(), &right);
     assert_eq!(path[1].premise(), &second);
     assert!(derivation.check(&assumptions));
 }
@@ -2996,7 +3004,8 @@ fn quantified_signed_condition_fact_certifies_a_symbolic_index() {
         .forall_int32_instantiation()
         .expect("the specialization should retain its universal evidence");
     assert_eq!(selected, &fact);
-    assert_eq!(argument, &old_word(&int32_var(target_index)));
+    assert_eq!(argument.operand_root(), &int32_var(target_index));
+    assert!(!argument.has_written_output());
     assert_eq!(guards.len(), 2);
     assert!(derivation.check(&assumptions));
 }
@@ -3057,7 +3066,8 @@ fn quantified_atomic_derivation_retains_its_specialization_and_guards() {
         .forall_int32_instantiation()
         .expect("the atomic decision should retain its specialization");
     assert_eq!(selected, &quantified);
-    assert_eq!(argument, &old_word(&int32_literal(2)));
+    assert_eq!(argument.operand_root(), &int32_literal(2));
+    assert!(!argument.has_written_output());
     assert_eq!(guards, std::slice::from_ref(&exit_guard));
     assert!(derivation.check(&assumptions));
     assert!(!derivation.check(&PureFactContext::new().assume_proposition(quantified)));
@@ -4201,13 +4211,18 @@ fn forall_integer_instantiation_rejects_a_missing_guard_or_another_sort() {
         Sort::ProgramInt32,
         Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true),
     );
-    assert!(matches!(
-        instantiate_universal(
-            &machine,
-            &InstanceArgument::Integer(IntegerTerm::constant_i64(4).into())
+    for argument in [
+        InstanceArgument::Integer(IntegerTerm::constant_i64(4).into()),
+        InstanceArgument::Machine(
+            crate::kernel::ExecutionValue::Shared(crate::kernel::test_terms::uint32_literal(4))
+                .into(),
         ),
-        Err(ForallInstantiationError::ArgumentSort)
-    ));
+    ] {
+        assert!(matches!(
+            instantiate_universal(&machine, &argument),
+            Err(ForallInstantiationError::ArgumentSort)
+        ));
+    }
 }
 
 #[test]
@@ -6577,13 +6592,7 @@ fn int32_remainder_bridge_matches_independent_signed_boundary_models() {
     let Proposition::Implies(integer_nonzero, conclusion) = rest.as_ref() else {
         panic!("missing mathematical domain");
     };
-    let observe = |term| {
-        IntegerTerm::from_machine(
-            MachineIntegerType::Int32,
-            crate::kernel::MachineOperandView::Old(&old_word(&term)),
-        )
-        .unwrap()
-    };
+    let observe = |term| IntegerTerm::from_machine(MachineIntegerType::Int32, view(&term)).unwrap();
     assert_eq!(
         integer_nonzero.as_ref(),
         &Proposition::condition_is(
@@ -6644,7 +6653,12 @@ fn uint32_division_integer_bridges_match_unsigned_boundary_models() {
             IntegerTerm::Constant(value) => value.clone(),
             IntegerTerm::Machine(value) => {
                 assert_eq!(value.ty(), MachineIntegerType::UInt32);
-                BigInt::from(value.value().as_const().expect("constant unsigned word"))
+                BigInt::from(
+                    value
+                        .operand_view()
+                        .word32_constant()
+                        .expect("constant unsigned word"),
+                )
             }
             IntegerTerm::TruncatingQuotient(a, b) => integer(a) / integer(b),
             IntegerTerm::TruncatingRemainder(a, b) => integer(a) % integer(b),
@@ -6706,8 +6720,8 @@ fn uint64_integer_bridges_match_full_width_wrap_and_division_boundary_models() {
                 assert_eq!(value.ty(), MachineIntegerType::UInt64);
                 BigInt::from(
                     value
-                        .value()
-                        .uint64_as_const()
+                        .operand_view()
+                        .uint64_constant()
                         .expect("constant unsigned operation"),
                 )
             }
@@ -7462,48 +7476,36 @@ fn native_loadability_window_requires_every_full_width_guard() {
 #[test]
 fn unsigned_u16_packing_bridges_match_disjoint_fields_and_retain_both_bounds() {
     use num_bigint::BigInt;
-    fn word(term: &OldMachineTerm) -> u64 {
-        match term {
-            literal_word if let Some(value) = &literal_word.written_word32_bits() => {
-                u64::from(constant_u32(*value))
+    fn word(term: MachineOperandView<'_>) -> u64 {
+        use MachineIntegerType::{Int32, Int64, UInt32, UInt64};
+        if let Some((ty, bits)) = term.written_literal_bits() {
+            return match ty {
+                Int32 | UInt32 => u64::from(constant_u32(bits)),
+                UInt64 => constant_u64(bits),
+                Int64 => constant_i64(bits) as u64,
+                _ => panic!("unexpected packing literal"),
+            };
+        }
+        match term.binary() {
+            Some((Int32 | UInt32 | UInt64, MachineBinaryOp::BitwiseOr, [a, b])) => {
+                word(a) | word(b)
             }
-            literal_word
-                if let Some((crate::kernel::MachineIntegerType::UInt64, value)) =
-                    &literal_word.written_literal_bits() =>
-            {
-                constant_u64(*value)
-            }
-            literal_word
-                if let Some((crate::kernel::MachineIntegerType::Int64, value)) =
-                    &literal_word.written_literal_bits() =>
-            {
-                constant_i64(*value) as u64
-            }
-            binary_term!(Bits32, BitwiseOr, a, b)
-            | OldMachineTerm::RetainedBinary {
-                format: MachineIntegerType::UInt64,
-                op: MachineBinaryOp::BitwiseOr,
-                left: a,
-                right: b,
-            } => word(a) | word(b),
-            binary_term!(Bits32, ShiftLeft, a, b) => {
+            Some((Int32 | UInt32, MachineBinaryOp::ShiftLeft, [a, b])) => {
                 u64::from((word(a) as u32).wrapping_shl(word(b) as u32))
             }
-            OldMachineTerm::RetainedBinary {
-                format: MachineIntegerType::UInt64,
-                op: MachineBinaryOp::ShiftLeft,
-                left: a,
-                right: b,
-            } => word(a).wrapping_shl(word(b) as u32),
-            _ => panic!("unexpected native packing term"),
+            Some((UInt64, MachineBinaryOp::ShiftLeft, [a, b])) => {
+                word(a).wrapping_shl(word(b) as u32)
+            }
+            _ => panic!("unexpected packing operation"),
         }
     }
     fn observed(term: &IntegerTerm) -> BigInt {
         match term {
             IntegerTerm::Constant(value) => value.clone(),
             IntegerTerm::Machine(value) => BigInt::from(match value.ty() {
-                MachineIntegerType::UInt32 => word(value.value()),
-                MachineIntegerType::UInt64 => word(value.value()),
+                MachineIntegerType::UInt32 | MachineIntegerType::UInt64 => {
+                    word(value.operand_view())
+                }
                 _ => panic!("unexpected observation"),
             }),
             IntegerTerm::Add(a, b) => observed(a) + observed(b),
@@ -7639,25 +7641,21 @@ fn model_fact_restriction_keeps_only_selected_graph_support() {
 
 #[test]
 fn uint32_unpacking_rules_retain_bounds_and_recover_all_word_bits() {
-    fn evaluate(term: &OldMachineTerm) -> u32 {
-        match term {
-            literal_word
-                if let Some((crate::kernel::MachineIntegerType::Int32, value)) =
-                    &literal_word.written_literal_bits() =>
-            {
-                constant_u32(*value)
-            }
-            binary_term!(Int32, BitwiseOr, left, right) => evaluate(left) | evaluate(right),
-            binary_term!(Int32, BitwiseAnd, left, right) => evaluate(left) & evaluate(right),
-            binary_term!(Int32, ShiftLeft, left, right) => {
-                evaluate(left).wrapping_shl(evaluate(right))
-            }
-            binary_term!(UInt32, ShiftRight, left, right) => {
-                evaluate(left).wrapping_shr(evaluate(right))
-            }
+    fn evaluate(term: MachineOperandView<'_>) -> u32 {
+        use MachineIntegerType::{Int32, UInt32};
+        if let Some((Int32, bits)) = term.written_literal_bits() {
+            return constant_u32(bits);
+        }
+        let (ty, op, [left, right]) = term.binary().expect("extraction operation");
+        match (ty, op) {
+            (Int32, MachineBinaryOp::BitwiseOr) => evaluate(left) | evaluate(right),
+            (Int32, MachineBinaryOp::BitwiseAnd) => evaluate(left) & evaluate(right),
+            (Int32, MachineBinaryOp::ShiftLeft) => evaluate(left).wrapping_shl(evaluate(right)),
+            (UInt32, MachineBinaryOp::ShiftRight) => evaluate(left).wrapping_shr(evaluate(right)),
             _ => panic!("unexpected extraction term"),
         }
     }
+
     let mut boundaries = vec![
         0,
         1,
@@ -7699,12 +7697,12 @@ fn uint32_unpacking_rules_retain_bounds_and_recover_all_word_bits() {
                     panic!("word identity missing")
                 };
                 let identity_holds = condition.producer_view().constant().unwrap_or_else(|| {
-                    match condition.written_comparison_operands() {
+                    match condition.producer_view().comparison_roots() {
                         Some((
                             MachineIntegerType::Int32,
                             CompareRelation::Equal,
                             [extracted, original],
-                        )) => evaluate(extracted) == evaluate(original),
+                        )) => evaluate(view(extracted)) == evaluate(view(original)),
                         _ => panic!("unexpected word identity"),
                     }
                 });
