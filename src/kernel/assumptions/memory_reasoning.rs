@@ -1,7 +1,5 @@
 use super::*;
 use crate::kernel::MachineCastSpelling;
-#[cfg(test)]
-use crate::kernel::OldMachineTerm;
 use crate::kernel::constant_u32;
 use crate::kernel::reasoning::element_count_from_byte_operand;
 use crate::kernel::{CompareRelation, MachineIntegerType, RangeIndexKind};
@@ -6999,12 +6997,12 @@ mod shared_range_index_tests {
         let at = state.program_point().for_exact_read();
         let count = KernelMemoryRead::at(at.clone(), &cell).scalar_operand(format, LoadKind::Int32);
         let base = Address::symbolic(Variable(1_031_845));
-        let zero = OldMachineTerm::constant(0);
-        let limit = OldMachineTerm::constant(crate::kernel::memory_range_element_count_limit(4));
+        let zero = t::int32_literal(0);
+        let limit = t::int32_literal(crate::kernel::memory_range_element_count_limit(4));
         let positive = PureFactContext::new().assume_condition_field(
             index_comparison(
                 CompareRelation::LessThan,
-                (&zero).into(),
+                t::view(&zero),
                 MachineOperandView::Shared(&count),
             ),
             true,
@@ -7013,7 +7011,7 @@ mod shared_range_index_tests {
             index_comparison(
                 CompareRelation::LessEqual,
                 MachineOperandView::Shared(&count),
-                (&limit).into(),
+                t::view(&limit),
             ),
             true,
         );
@@ -7048,13 +7046,13 @@ mod shared_range_index_tests {
             .offset_by_bytes(4);
         let low = index_comparison(
             CompareRelation::LessEqual,
-            MachineOperandView::Old(&OldMachineTerm::constant(0)),
+            t::view(&t::int32_literal(0)),
             index.operand_view(),
         );
         let high = index_comparison(
             CompareRelation::LessThan,
             index.operand_view(),
-            MachineOperandView::Old(&OldMachineTerm::constant(8)),
+            t::view(&t::int32_literal(8)),
         );
         let empty = PureFactContext::new();
         let lower = empty.clone().assume_condition_field(low, true);
@@ -7064,7 +7062,7 @@ mod shared_range_index_tests {
             assert_eq!(
                 facts.proves_cell_within_strided_region(
                     &base,
-                    (&OldMachineTerm::constant(128)).into(),
+                    t::view(&t::int32_literal(128)),
                     &pointer,
                     4,
                     &|a, b, strict| {
@@ -7182,18 +7180,18 @@ mod shared_range_index_tests {
         let exports = KernelTermExport::machine_export_count();
         assert!(delta.as_index_term().is_none());
         assert!(!delta.is_constant());
-        let zero = OldMachineTerm::constant(0);
-        let end = OldMachineTerm::constant(8);
+        let zero = t::int32_literal(0);
+        let end = t::int32_literal(8);
         assert!(!element_delta_in_range_by_affine_arithmetic(
             &delta,
-            RangeBound::View((&zero).into()),
-            RangeBound::View((&end).into()),
+            RangeBound::View(t::view(&zero)),
+            RangeBound::View(t::view(&end)),
             &PureFactContext::new()
         ));
         let shifted = index_binary(
             MachineBinaryOp::Add,
             index.operand_view(),
-            MachineOperandView::Old(&OldMachineTerm::constant(1)),
+            t::view(&t::int32_literal(1)),
         );
         assert_eq!(
             exact_affine_index_difference_views(shifted.operand_view(), index.operand_view(), None),
@@ -7202,7 +7200,7 @@ mod shared_range_index_tests {
         let facts = PureFactContext::new().assume_condition_field(
             index_comparison(
                 CompareRelation::LessEqual,
-                MachineOperandView::Old(&zero),
+                t::view(&zero),
                 shifted.operand_view(),
             ),
             true,
