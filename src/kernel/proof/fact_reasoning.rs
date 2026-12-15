@@ -1040,15 +1040,14 @@ pub(crate) fn instantiate_universal(
     };
     match (sort, argument) {
         (sort, InstanceArgument::Machine(value)) => {
-            let word = sort
-                .machine_integer_type()
-                .and_then(|format| value.machine_word(format))
+            let (_, word) = value
+                .value()
+                .machine()
+                .filter(|(format, _)| Some(*format) == sort.machine_integer_type())
                 .ok_or(ForallInstantiationError::ArgumentSort)?;
             Ok(
                 crate::kernel::reasoning::substitute_bitvector_variable_in_proposition(
-                    body,
-                    **var,
-                    &crate::kernel::proof::term_rewrite::machine_replacement_root(word),
+                    body, **var, word,
                 ),
             )
         }

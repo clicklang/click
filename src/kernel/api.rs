@@ -5212,11 +5212,7 @@ pub fn substitute_int32_variable_in_proposition(
     value: impl MachineWordInput,
 ) -> Proposition {
     let value = value.into_stored_word();
-    substitute_bitvector_variable_in_proposition(
-        proposition,
-        variable,
-        &crate::kernel::proof::term_rewrite::machine_replacement_root(value.operand_view()),
-    )
+    substitute_bitvector_variable_in_proposition(proposition, variable, value.operand_root())
 }
 
 /// Planning evidence for certificate lowering: the guided instantiation

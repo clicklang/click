@@ -52,24 +52,6 @@ pub(crate) fn machine_variable_root(variable: Variable) -> KernelTerm {
     KernelTerm::variable(KernelType::Program(ProgramType::Int32), variable)
 }
 
-/// The root a machine replacement names, as the checked walker substitutes
-/// it. A shared replacement is its own root.
-// TODO(M5-delete): every replacement is a root (T's `substitute_*` `to` list).
-pub(crate) fn machine_replacement_root(
-    to: MachineOperandView<'_>,
-) -> std::borrow::Cow<'_, KernelTerm> {
-    match to {
-        MachineOperandView::Shared(root) => std::borrow::Cow::Borrowed(root),
-        MachineOperandView::Old(word) => {
-            std::borrow::Cow::Owned(KernelTerm::retained_machine_operand(
-                word.written_format_hint()
-                    .unwrap_or(MachineIntegerType::Int32),
-                to,
-            ))
-        }
-    }
-}
-
 thread_local! {
     // Completed arithmetic comparisons depend only on immutable terms and
     // their registered read identities. Reset with the load-origin session.
