@@ -574,13 +574,16 @@ mod tests {
             AddressOffset::variable(Variable(994001)),
         ];
         for width in [0, -8, 4] {
-            values.push(AddressOffset::scaled_int32_node(
-                OldMachineTerm::var(Variable(994002)),
+            values.push(crate::kernel::test_terms::scaled_int32_root(
+                crate::kernel::test_terms::int32_var(Variable(994002)),
                 width,
             ));
             for unsigned in [false, true] {
-                values.push(AddressOffset::scaled_int64_node(
-                    OldMachineTerm::var(Variable(994003)),
+                values.push(crate::kernel::test_terms::scaled_int64_root(
+                    crate::kernel::test_terms::machine_variable(
+                        crate::kernel::MachineIntegerType::Int64,
+                        Variable(994003),
+                    ),
                     width,
                     unsigned,
                 ));
@@ -602,13 +605,13 @@ mod tests {
             );
             assert_eq!(root.node().offset_children().len(), 2);
         }
-        let signed = AddressOffset::scaled_int64_node(
-            OldMachineTerm::literal_word(MachineIntegerType::Int64, u64::MAX as u128),
+        let signed = crate::kernel::test_terms::scaled_int64_root(
+            crate::kernel::test_terms::machine_literal(MachineIntegerType::Int64, u64::MAX as u128),
             1,
             false,
         );
-        let unsigned = AddressOffset::scaled_int64_node(
-            OldMachineTerm::literal_word(MachineIntegerType::Int64, u64::MAX as u128),
+        let unsigned = crate::kernel::test_terms::scaled_int64_root(
+            crate::kernel::test_terms::machine_literal(MachineIntegerType::Int64, u64::MAX as u128),
             1,
             true,
         );
@@ -770,11 +773,17 @@ mod tests {
     fn written_offsets_fold_constants_and_trailing_displacements() {
         let _session = crate::kernel::VerificationSession::enter();
         let variable = AddressOffset::variable(Variable(994108));
-        let scaled = AddressOffset::scaled_int32_node(OldMachineTerm::constant(3), 4);
+        let scaled = crate::kernel::test_terms::scaled_int32_root(
+            crate::kernel::test_terms::int32_literal(3),
+            4,
+        );
         assert_eq!(scaled.as_const(), Some(12));
         assert!(matches!(scaled.view(), OffsetView::Int32Scaled { .. }));
-        let wide = AddressOffset::scaled_int64_node(
-            OldMachineTerm::literal_word(MachineIntegerType::UInt64, u64::MAX as u128),
+        let wide = crate::kernel::test_terms::scaled_int64_root(
+            crate::kernel::test_terms::machine_literal(
+                MachineIntegerType::UInt64,
+                u64::MAX as u128,
+            ),
             1,
             true,
         );
@@ -802,13 +811,16 @@ mod tests {
             AddressOffset::raw_add(variable, AddressOffset::constant(8))
         );
         assert_eq!(
-            AddressOffset::scale_int32(OldMachineTerm::constant(u32::MAX), 8),
+            crate::kernel::test_terms::scale_int32_root(
+                crate::kernel::test_terms::int32_literal(u32::MAX),
+                8
+            ),
             AddressOffset::constant(-8)
         );
-        let index = OldMachineTerm::var(Variable(994109));
+        let index = crate::kernel::test_terms::int32_var(Variable(994109));
         assert_eq!(
-            AddressOffset::scale_int32(index.clone(), 8),
-            AddressOffset::scaled_int32_node(index, 8)
+            crate::kernel::test_terms::scale_int32_root(index.clone(), 8),
+            crate::kernel::test_terms::scaled_int32_root(index, 8)
         );
     }
 
@@ -852,8 +864,11 @@ mod tests {
             );
             values.push(written);
         }
-        values.push(AddressOffset::scaled_int64_node(
-            OldMachineTerm::var(Variable(994204)),
+        values.push(crate::kernel::test_terms::scaled_int64_root(
+            crate::kernel::test_terms::machine_variable(
+                crate::kernel::MachineIntegerType::Int64,
+                Variable(994204),
+            ),
             8,
             true,
         ));

@@ -316,22 +316,27 @@ mod tests {
         ];
         for width in [0, -8, 4, 1 << 24, (1 << 24) + 1] {
             for bits in [
-                OldMachineTerm::constant(0),
-                OldMachineTerm::var(Variable(998002)),
+                crate::kernel::test_terms::int32_literal(0),
+                crate::kernel::test_terms::int32_var(Variable(998002)),
             ] {
-                result.push(AddressOffset::scaled_int32_node(bits, width));
+                result.push(crate::kernel::test_terms::scaled_int32_root(bits, width));
             }
             for unsigned in [false, true] {
-                result.push(AddressOffset::scaled_int64_node(
-                    OldMachineTerm::var(Variable(998003)),
+                result.push(crate::kernel::test_terms::scaled_int64_root(
+                    crate::kernel::test_terms::machine_variable(
+                        crate::kernel::MachineIntegerType::Int64,
+                        Variable(998003),
+                    ),
                     width,
                     unsigned,
                 ));
             }
         }
         for n in [30, 31, 32, 33] {
-            let mut offset =
-                AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(998002)), 4);
+            let mut offset = crate::kernel::test_terms::scaled_int32_root(
+                crate::kernel::test_terms::int32_var(Variable(998002)),
+                4,
+            );
             for _ in 0..n {
                 offset = AddressOffset::raw_add(offset, AddressOffset::constant(1));
             }
@@ -361,8 +366,8 @@ mod tests {
 
     #[test]
     fn offset_equality_refuses_residue_reduction_past_the_occurrence_limit() {
-        let index = OldMachineTerm::var(Variable(998004));
-        let mut left = AddressOffset::scaled_int32_node(index, -4);
+        let index = crate::kernel::test_terms::int32_variable(998004);
+        let mut left = crate::kernel::test_terms::scaled_int32_root(index, -4);
         let right = AddressOffset::constant(1);
         for _ in 0..31 {
             left = AddressOffset::raw_add(left, AddressOffset::constant(0));
@@ -438,7 +443,12 @@ mod tests {
         let memory_b = crate::kernel::intern_memory(after);
         for wide in [false, true] {
             let condition = |memory| {
-                let value = OldMachineTerm::read_named(
+                let value = crate::kernel::test_terms::read_root(
+                    if wide {
+                        crate::kernel::MachineIntegerType::Int64
+                    } else {
+                        crate::kernel::MachineIntegerType::Int32
+                    },
                     memory,
                     Box::new(crate::kernel::SymbolicMemory::global_pointer(
                         "offset-condition",
@@ -450,9 +460,9 @@ mod tests {
                     },
                 );
                 let offset = if wide {
-                    AddressOffset::scaled_int64_node(value, 8, false)
+                    crate::kernel::test_terms::scaled_int64_root(value, 8, false)
                 } else {
-                    AddressOffset::scaled_int32_node(value, 4)
+                    crate::kernel::test_terms::scaled_int32_root(value, 4)
                 };
                 StoredConditionTerm::written_offset_equal(&offset, &AddressOffset::constant(0))
             };

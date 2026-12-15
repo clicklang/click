@@ -1745,9 +1745,8 @@ impl KernelTermImport {
             Old::IntegerAddress(..) => {
                 unreachable!("integer address observed at machine format {result:?}")
             }
-            // Every offset index is a machine root
-            // (`SharedMachineIntegerTerm::index`), so `scalar_read` admits
-            // every read above.
+            // Every offset index retains its machine root, so the
+            // `scalar_read` arm above admits every read.
             Old::MemoryLoad(..) => {
                 unreachable!("read not admitted at machine format {result:?}")
             }

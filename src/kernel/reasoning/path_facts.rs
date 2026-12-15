@@ -727,8 +727,8 @@ pub(in crate::kernel) fn shared_element_index_from_offset_with_facts(
 ///
 /// [`element_index_from_offset`] answers with one machine word, and that
 /// is a lossy answer for anything but an equality. A byte offset is
-/// mathematical `i64` — [`AddressOffset::scale_int32`] sign-extends its
-/// index before scaling, and `Add` adds exactly — while a machine word is
+/// mathematical `i64` — a scaled `int32` offset sign-extends its index
+/// before scaling, and `Add` adds exactly — while a machine word is
 /// modular, so collapsing a sum of offsets into one machine addition keeps
 /// the delta only *modulo* `2^32`. A membership or order conclusion drawn from
 /// such a term would be reading a residue as a number.

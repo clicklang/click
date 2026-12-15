@@ -231,8 +231,8 @@ pub(crate) fn int32_index(root: KernelTerm) -> crate::kernel::SharedMachineInteg
         .expect("an int32 index producer")
 }
 
-/// The scaled `int32` index `value * byte_width` as an address offset, with a
-/// literal index folded to its displacement as `scale_int32` folds it.
+/// Scale an index using its constant reading, including closed arithmetic.
+/// Use [`scale_int32_root`] to fold only a literal root in pointer formation.
 pub(crate) fn scale_int32(value: KernelTerm, byte_width: i64) -> crate::kernel::AddressOffset {
     use crate::kernel::OffsetTree;
     let index = int32_index(value);
@@ -442,8 +442,7 @@ impl Int32Operand for crate::kernel::OldMachineTerm {
     }
 }
 
-/// The written `int32` index node `value * byte_width`, unfolded: the offset
-/// `AddressOffset::scaled_int32_node` builds.
+/// The unfolded `int32` index node `value * byte_width`.
 pub(crate) fn scaled_int32_node(
     value: KernelTerm,
     byte_width: i64,
@@ -452,8 +451,7 @@ pub(crate) fn scaled_int32_node(
     crate::kernel::AddressOffset::int32_scaled(int32_index(value), byte_width)
 }
 
-/// The written `int64` index node `value * byte_width`, unfolded: the offset
-/// `AddressOffset::scaled_int64_node` builds.
+/// The unfolded `int64` index node `value * byte_width`.
 pub(crate) fn scaled_int64_node(
     value: KernelTerm,
     byte_width: i64,

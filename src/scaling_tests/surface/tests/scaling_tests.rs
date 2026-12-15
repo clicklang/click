@@ -7881,62 +7881,58 @@ fn atomic_memory_evidence_cites_only_connected_conditions() {
 #[test]
 fn atomic_load_dependencies_ignore_other_state_cells() {
     use crate::kernel::{
-        Address, AddressOffset, OldMachineTerm, Proposition, PureFactContext, SymbolicMemory,
-        Variable,
+        Address, AddressOffset, Proposition, PureFactContext, SymbolicMemory, Variable,
+        test_terms as t,
     };
 
     let index_cell = Address::new("selected-index".into(), AddressOffset::constant(0));
-    let index = OldMachineTerm::var(Variable(490_000));
+    let index = t::int32_var(Variable(490_000));
     let equality = Proposition::condition_is(
-        raw_machine_comparison(
+        crate::surface::tests::raw_root_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
             &index,
-            &OldMachineTerm::constant(2),
+            &t::int32_literal(2),
         ),
         true,
     );
     let mut samples = Vec::new();
     for size in [8usize, 16, 32, 64] {
         let mut memory =
-            SymbolicMemory::new().store(index_cell.clone(), crate::kernel::int32(index.clone()));
+            SymbolicMemory::new().store(index_cell.clone(), t::int32_value(index.clone()));
         let mut context = PureFactContext::new();
         for i in 0..size {
-            let value = OldMachineTerm::var(Variable(491_000 + i as u64));
+            let value = t::int32_var(Variable(491_000 + i as u64));
             memory = memory.store(
                 Address::new(
                     format!("other-cell-{i}").as_str().into(),
                     AddressOffset::constant(0),
                 ),
-                crate::kernel::int32(value.clone()),
+                t::int32_value(value.clone()),
             );
             context = context.assume_proposition(Proposition::condition_is(
-                raw_machine_comparison(
+                crate::surface::tests::raw_root_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::Equal,
                     &value,
-                    &OldMachineTerm::constant(7),
+                    &t::int32_literal(7),
                 ),
                 true,
             ));
         }
-        let at = |value| {
-            Address::new(
-                "selected-array".into(),
-                AddressOffset::scaled_int32_node(value, 4),
-            )
-        };
+        let at = |value| Address::new("selected-array".into(), t::scaled_int32_root(value, 4));
         let source = Proposition::MemoryLoadable {
             point: Default::default(),
             memory: memory.clone(),
-            base: at(OldMachineTerm::constant(2)),
+            base: at(t::int32_literal(2)),
             bytes: crate::kernel::StoredMachineTerm::from(4),
             wide: false,
         };
         let goal = Proposition::MemoryLoadable {
             point: Default::default(),
             memory: memory.clone(),
-            base: at(OldMachineTerm::read_named(
+            base: at(t::read_root(
+                crate::kernel::MachineIntegerType::Int32,
                 crate::kernel::ProgramPoint::of_memory(&memory),
                 Box::new(index_cell.clone()),
                 crate::kernel::LoadKind::Int32,
@@ -7980,21 +7976,22 @@ fn atomic_load_dependencies_ignore_other_state_cells() {
 #[ignore = "nightly: 1.1s in the parallel gate"]
 fn atomic_evidence_without_one_source_cites_connected_facts() {
     use crate::kernel::{
-        Address, AddressOffset, OldMachineTerm, Proposition, PureFactContext, Sort, SymbolicMemory,
-        Variable,
+        Address, AddressOffset, Proposition, PureFactContext, Sort, SymbolicMemory, Variable,
+        test_terms as t,
     };
 
     let memory = SymbolicMemory::new();
     let load = |offset: AddressOffset| {
-        OldMachineTerm::read_named(
+        t::read_root(
+            crate::kernel::MachineIntegerType::Int32,
             crate::kernel::ProgramPoint::at(&(crate::kernel::intern_memory_ref(&memory))),
             Box::new(Address::new("data".into(), offset)),
             crate::kernel::LoadKind::Int32,
         )
     };
-    let equal = |left: OldMachineTerm, right: OldMachineTerm| {
+    let equal = |left: crate::kernel::KernelTerm, right: crate::kernel::KernelTerm| {
         Proposition::condition_is(
-            raw_machine_comparison(
+            crate::surface::tests::raw_root_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
                 &left,
@@ -8003,9 +8000,9 @@ fn atomic_evidence_without_one_source_cites_connected_facts() {
             true,
         )
     };
-    let less = |left: OldMachineTerm, right: OldMachineTerm, holds: bool| {
+    let less = |left: crate::kernel::KernelTerm, right: crate::kernel::KernelTerm, holds: bool| {
         Proposition::condition_is(
-            raw_machine_comparison(
+            crate::surface::tests::raw_root_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::LessThan,
                 &left,
@@ -8014,7 +8011,7 @@ fn atomic_evidence_without_one_source_cites_connected_facts() {
             holds,
         )
     };
-    let variable = |id: u64| OldMachineTerm::var(Variable(id));
+    let variable = |id: u64| t::int32_var(Variable(id));
     let index = Variable(480_000);
     // forall index. index < exit ==> data[index] == index
     let quantified = crate::kernel::quantifiers::test_forall(
@@ -8024,18 +8021,15 @@ fn atomic_evidence_without_one_source_cites_connected_facts() {
         Proposition::Implies(
             Box::new(less(variable(480_000), variable(480_001), true)),
             Box::new(equal(
-                load(AddressOffset::scaled_int32_node(variable(480_000), 4)),
+                load(t::scaled_int32_root(variable(480_000), 4)),
                 variable(480_000),
             )),
         ),
     );
     // The instantiation certificate must cite the guard itself. An
     // equivalent bound would require a separate arithmetic derivation.
-    let bound = less(OldMachineTerm::constant(2), variable(480_001), true);
-    let goal = equal(
-        load(AddressOffset::constant(8)),
-        OldMachineTerm::constant(2),
-    );
+    let bound = less(t::int32_literal(2), variable(480_001), true);
+    let goal = equal(load(AddressOffset::constant(8)), t::int32_literal(2));
     let context = |unrelated: u64, with_bound: bool| {
         let mut context = PureFactContext::new();
         for index in 0..unrelated {
@@ -8050,7 +8044,7 @@ fn atomic_evidence_without_one_source_cites_connected_facts() {
                     memory: memory.clone(),
                     base: Address::new(
                         format!("other{index}").as_str().into(),
-                        AddressOffset::scaled_int32_node(variable(482_000 + index), 4),
+                        t::scaled_int32_root(variable(482_000 + index), 4),
                     ),
                     bytes: crate::kernel::StoredMachineTerm::from(16),
                     wide: false,

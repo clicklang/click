@@ -100,62 +100,53 @@ fn same_block_offset_rewrite_work(
         crate::kernel::AddressBase::ExternalArgument,
         crate::kernel::test_terms::int32_var_offset(Variable(8_179_100), 4),
     );
-    let remaining = OldMachineTerm::var(Variable(8_179_101));
-    // `k as uint32 as int32`: σ of the low word, as written.
-    let k = OldMachineTerm::sign_cast32(
-        MachineIntegerType::UInt32,
-        MachineIntegerType::Int32,
-        OldMachineTerm::legacy_cast(
+    use crate::kernel::{
+        MachineIntegerType::{Int32, UInt32, UInt64},
+        test_terms as t,
+    };
+    let remaining = t::uint64_var(Variable(8_179_101));
+    // Keep both conversions of `k as uint32 as int32` in the source premise.
+    let k = t::machine_cast(
+        UInt32,
+        Int32,
+        t::machine_cast_spelled(
             MachineCastSpelling::UInt32From64,
-            Box::new(remaining.clone()),
+            UInt64,
+            UInt32,
+            remaining.clone(),
         ),
     );
+    let displacement =
+        |count| t::scaled_int32_root(t::int32_subtract(t::int32_literal(4), count), 4);
     let shifted = base.with_offset(AddressOffset::raw_add(
         base.offset.clone(),
-        AddressOffset::scaled_int32_node(
-            binary_node!(Int32, Subtract, OldMachineTerm::constant(4), k.clone(),),
-            4,
-        ),
+        displacement(k.clone()),
     ));
     let cursor = Address::symbolic(Variable(8_179_099));
     let state = ExecutionState::new()
         .with_local("cursor", ProgramValue::pointer(cursor.clone()))
         .with_local("base", ProgramValue::pointer(base.clone()))
-        .with_local(
-            "k",
-            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(remaining)),
-        );
+        .with_local("k", t::uint64_value(remaining));
     let mut facts = (0..pointer_history)
         .flat_map(|i| {
-            let old = OldMachineTerm::legacy_cast(
-                MachineCastSpelling::UInt32From64,
-                Box::new(OldMachineTerm::var(Variable(8_180_000 + i as u64))),
-            );
+            let old = t::uint64_var(Variable(8_180_000 + i as u64)).checking_low_word();
             [
                 Proposition::condition_is(
                     StoredConditionTerm::address_equal(
                         &base.with_offset(AddressOffset::raw_add(
                             base.offset.clone(),
-                            AddressOffset::scaled_int32_node(
-                                binary_node!(
-                                    Int32,
-                                    Subtract,
-                                    OldMachineTerm::constant(4),
-                                    old.clone(),
-                                ),
-                                4,
-                            ),
+                            displacement(old.clone()),
                         )),
                         &base.clone(),
                     ),
                     true,
                 ),
                 Proposition::condition_is(
-                    raw_machine_comparison(
+                    crate::surface::tests::raw_root_comparison(
                         MachineIntegerType::Int32,
                         CompareRelation::Equal,
                         &old,
-                        &OldMachineTerm::constant(4),
+                        &t::int32_literal(4),
                     ),
                     true,
                 ),
@@ -163,11 +154,11 @@ fn same_block_offset_rewrite_work(
         })
         .collect::<Vec<_>>();
     let bound = Proposition::condition_is(
-        raw_machine_comparison(
+        crate::surface::tests::raw_root_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
             &k,
-            &OldMachineTerm::constant(4),
+            &t::int32_literal(4),
         ),
         true,
     );

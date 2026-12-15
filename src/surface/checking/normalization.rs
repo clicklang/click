@@ -2036,26 +2036,26 @@ mod tests {
 
     #[test]
     fn rewrite_substitutes_index_and_base_equalities_inside_load_addresses() {
+        use crate::kernel::test_terms as t;
         let memory = crate::kernel::intern_memory(SymbolicMemory::new());
-        let data = OldMachineTerm::var(Variable(51));
-        let alias = OldMachineTerm::var(Variable(52));
-        let index = OldMachineTerm::var(Variable(53));
+        let data = t::int32_var(Variable(51));
+        let alias = t::int32_var(Variable(52));
+        let index = t::int32_var(Variable(53));
         let pointer = |offset| Address::new(AddressBase::ExternalArgument, offset);
         let load = |offset| {
-            crate::kernel::OldMachineTerm::read_named(
+            t::read_root(
+                crate::kernel::MachineIntegerType::Int32,
                 crate::kernel::ProgramPoint::at(&memory),
                 pointer(offset),
                 crate::kernel::LoadKind::Int32,
             )
         };
-        let data_offset = AddressOffset::scale_int32(data.clone(), 4);
-        let alias_offset = AddressOffset::scale_int32(alias.clone(), 4);
-        let indexed_offset = AddressOffset::add(
-            data_offset.clone(),
-            AddressOffset::scale_int32(index.clone(), 4),
-        );
+        let data_offset = t::scale_int32_root(data.clone(), 4);
+        let alias_offset = t::scale_int32_root(alias.clone(), 4);
+        let indexed_offset =
+            AddressOffset::add(data_offset.clone(), t::scale_int32_root(index.clone(), 4));
         let goal = Proposition::condition_is(
-            raw_machine_comparison(
+            crate::surface::tests::raw_root_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
                 &load(indexed_offset),
@@ -2064,11 +2064,11 @@ mod tests {
             true,
         );
         let index_is_zero = Proposition::condition_is(
-            raw_machine_comparison(
+            crate::surface::tests::raw_root_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
                 &index,
-                &OldMachineTerm::constant(0),
+                &t::int32_literal(0),
             ),
             true,
         );

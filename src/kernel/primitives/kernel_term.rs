@@ -2672,8 +2672,8 @@ impl KernelTerm {
 
     /// An opaque address index already owns its exact producer syntax and
     /// semantic identity. Keep both through offset import and checked reads.
-    /// An offset index is a machine root (`SharedMachineIntegerTerm::index`);
-    /// a selected observation such as `(uint64)p` is its written root.
+    /// The index retains its machine root, including the written root of
+    /// a selected observation such as `(uint64)p`.
     pub(super) fn retain_address_index(index: &SharedMachineIntegerTerm) -> Self {
         index
             .written_root()

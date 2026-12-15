@@ -10632,60 +10632,51 @@ mod tests {
     }
 
     #[test]
-    fn retained_offset_literal_folding_matches_written_scale_rules() {
+    fn retained_offset_literals_fold_only_representable_displacements() {
+        use crate::kernel::test_terms as t;
         use MachineIntegerType::{Int32, Int64, UInt32, UInt64};
-
         let _session = VerificationSession::enter();
         let empty = HashMap::new();
-        for (format, bits, wide, width) in [
-            (Int32, u32::MAX as u128, None, 4),
-            (UInt32, u32::MAX as u128, None, 4),
-            (Int64, u64::MAX as u128, Some(false), 8),
-            (UInt64, 3, Some(true), 8),
-            (UInt64, i64::MAX as u128, Some(true), 8),
-            (UInt64, 1 << 63, Some(true), 0),
+        for (format, bits, wide, width, displacement) in [
+            (Int32, u32::MAX as u128, None, 4, Some(-4)),
+            (UInt32, u32::MAX as u128, None, 4, Some(-4)),
+            (Int64, u64::MAX as u128, Some(false), 8, Some(-8)),
+            (UInt64, 3, Some(true), 8, Some(24)),
+            (UInt64, i64::MAX as u128, Some(true), 8, None),
+            (UInt64, 1 << 63, Some(true), 0, None),
         ] {
             let root = KernelTerm::machine_word(format, bits);
-            let native = root.retained_machine_leaf().unwrap();
-            let index = SharedMachineIntegerTerm::from_shared(format, root).unwrap();
-            let expected = match wide {
-                None => AddressOffset::scale_int32(native.clone(), width),
-                Some(unsigned) => AddressOffset::scale_int64(native.clone(), width, unsigned),
+            let index = SharedMachineIntegerTerm::from_shared(format, root.clone()).unwrap();
+            let unfolded = match wide {
+                None => t::scaled_int32_root(root, width),
+                Some(unsigned) => t::scaled_int64_root(root, width, unsigned),
             };
+            let folded = displacement.map_or_else(|| unfolded.clone(), AddressOffset::constant);
             let exports = KernelTermExport::machine_export_count();
             assert_eq!(
                 crate::kernel::memory_history::rebuild_scaled_pointer_index(
                     index.clone(),
                     width,
-                    wide,
+                    wide
                 ),
-                expected,
+                folded
             );
-            assert_eq!(KernelTermExport::machine_export_count(), exports);
             for resolve_reads in [false, true] {
                 let mut rewrite = TermRewrite::for_conditions(&empty);
                 if resolve_reads {
                     rewrite.enable_registered_load_resolution();
                 }
-                let expected = match (wide, resolve_reads) {
-                    (None, true) => AddressOffset::scale_int32(native.clone(), width),
-                    (None, false) => AddressOffset::scaled_int32_node(native.clone(), width),
-                    (Some(unsigned), true) => {
-                        AddressOffset::scale_int64(native.clone(), width, unsigned)
-                    }
-                    (Some(unsigned), false) => {
-                        AddressOffset::scaled_int64_node(native.clone(), width, unsigned)
-                    }
-                };
-                assert_eq!(rewrite.rebuilt_index(index.clone(), width, wide), expected);
+                let expected = if resolve_reads { &folded } else { &unfolded };
+                assert_eq!(&rewrite.rebuilt_index(index.clone(), width, wide), expected);
             }
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
         }
     }
 
     #[test]
     fn retained_contract_offset_rewrite_preserves_index_rules() {
         let _session = VerificationSession::enter();
-        let variable = OldMachineTerm::var(Variable(3_103_905));
+        let variable = crate::kernel::test_terms::int32_variable(3_103_905);
         for (replacement, wide) in [
             (crate::kernel::test_terms::int32_literal(u32::MAX), None),
             (crate::kernel::test_terms::int64_literal(-1), Some(false)),
@@ -10703,15 +10694,17 @@ mod tests {
             ),
         ] {
             let index = match wide {
-                None => AddressOffset::scaled_int32_node(variable.clone(), 4),
-                Some(unsigned) => AddressOffset::scaled_int64_node(variable.clone(), 8, unsigned),
+                None => crate::kernel::test_terms::scaled_int32_root(variable.clone(), 4),
+                Some(unsigned) => {
+                    crate::kernel::test_terms::scaled_int64_root(variable.clone(), 8, unsigned)
+                }
             };
             let native = AddressOffset::raw_add(AddressOffset::constant(0), index);
             let input = StoredPointerOffset::from(native.clone());
-            let variable_root = crate::kernel::test_terms::int32_variable(3_103_905);
+
             for resolve_registered_loads in [false, true] {
                 let rewrite = || {
-                    let mut rewrite = TermRewrite::for_bits_checked(&variable_root, &replacement);
+                    let mut rewrite = TermRewrite::for_bits_checked(&variable, &replacement);
                     if resolve_registered_loads {
                         rewrite.enable_registered_load_resolution();
                     }
@@ -10737,21 +10730,13 @@ mod tests {
     #[test]
     fn retained_contract_offset_uses_the_same_unsigned_narrowing_and_work_refusal() {
         let _session = VerificationSession::enter();
-        let variable = OldMachineTerm::var(Variable(3_103_906));
-        let native = AddressOffset::scaled_int64_node(variable.clone(), 8, true);
+        use crate::kernel::test_terms as t;
+        let variable = t::uint64_var(Variable(3_103_906));
+        let native = t::scaled_int64_root(variable.clone(), 8, true);
         let input = StoredPointerOffset::from(native.clone());
         let empty = HashMap::new();
         let conditions = ConditionFacts::default().with_inserted(
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-                MachineIntegerType::UInt64,
-                CompareRelation::LessEqual,
-                [
-                    crate::kernel::MachineOperandView::Old(&variable),
-                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(
-                        i32::MAX as u64,
-                    )),
-                ],
-            ),
+            t::root_condition::uint64_less_equal(variable, t::uint64_literal(i32::MAX as u64)),
             true,
         );
         let expected = TermRewrite::for_conditions(&empty)
@@ -10789,11 +10774,11 @@ mod tests {
         let mut rewrite =
             TermRewrite::for_integer_variables(source, &replacement, false, &renamings);
         rewrite.enable_registered_load_resolution();
-        let offset = AddressOffset::scaled_int32_node(
-            OldMachineTerm::IntegerToMachine {
-                value: IntegerTerm::var(source).into(),
-                destination: MachineIntegerType::Int32,
-            },
+        let offset = crate::kernel::test_terms::scaled_int32_root(
+            crate::kernel::test_terms::integer_to_machine(
+                crate::kernel::MachineIntegerType::Int32,
+                IntegerTerm::var(source),
+            ),
             4,
         );
         let rewritten = rewrite.term(&Term::PointerOffset(offset.into()));
@@ -10816,11 +10801,11 @@ mod tests {
         let mut rewrite =
             TermRewrite::for_integer_variables(source, &replacement, false, &renamings);
         rewrite.enable_registered_load_resolution();
-        let offset = AddressOffset::scaled_int32_node(
-            OldMachineTerm::IntegerToMachine {
-                value: IntegerTerm::var(source).into(),
-                destination: MachineIntegerType::Int32,
-            },
+        let offset = crate::kernel::test_terms::scaled_int32_root(
+            crate::kernel::test_terms::integer_to_machine(
+                crate::kernel::MachineIntegerType::Int32,
+                IntegerTerm::var(source),
+            ),
             4,
         );
         let rewritten = rewrite.term(&Term::PointerOffset(offset.into()));
@@ -10842,11 +10827,11 @@ mod tests {
         let mut rewrite =
             TermRewrite::for_integer_variables(source, &replacement, false, &renamings);
         rewrite.enable_registered_load_resolution();
-        let offset = AddressOffset::scaled_int32_node(
-            OldMachineTerm::IntegerToMachine {
-                value: IntegerTerm::var(source).into(),
-                destination: MachineIntegerType::Int32,
-            },
+        let offset = crate::kernel::test_terms::scaled_int32_root(
+            crate::kernel::test_terms::integer_to_machine(
+                crate::kernel::MachineIntegerType::Int32,
+                IntegerTerm::var(source),
+            ),
             4,
         );
         let rewritten = rewrite.term(&Term::PointerOffset(offset.into()));
@@ -14898,12 +14883,12 @@ mod pointer_integer_rewrite_tests {
     #[test]
     fn numeric_index_rewrite_keeps_nested_pointer_read_versions_and_states() {
         let _session = crate::kernel::VerificationSession::enter();
-        let from = OldMachineTerm::var(Variable(996_020));
-        let to = OldMachineTerm::var(Variable(996_021));
+        let from = crate::kernel::test_terms::int32_var(Variable(996_020));
+        let to = crate::kernel::test_terms::int32_var(Variable(996_021));
         let address = |index| {
             Address::new(
                 AddressBase::ExternalArgument,
-                AddressOffset::scale_int32(index, 8),
+                crate::kernel::test_terms::scale_int32_root(index, 8),
             )
         };
         let destination = address(to.clone());
@@ -14916,10 +14901,8 @@ mod pointer_integer_rewrite_tests {
         for depth in 1..=32 {
             input = Address::loaded_value_at(&point, &input);
             expected = Address::loaded_value_at(&point, &expected);
-            let from_root = crate::kernel::test_terms::int32_variable(996_020);
-            let to_replacement = crate::kernel::test_terms::int32_variable(996_021);
             assert_eq!(
-                TermRewrite::for_bits(&from_root, &to_replacement).pointer(&input),
+                TermRewrite::for_bits(&from, &to).pointer(&input),
                 expected,
                 "nested read depth {depth}",
             );
@@ -14930,17 +14913,10 @@ mod pointer_integer_rewrite_tests {
         );
         let _ = crate::kernel::ProgramPoint::starting_at(&later)
             .symbolic_pointer_version_load(&address(to.clone()), ProgramType::Int32Pointer);
-        let from_root = crate::kernel::test_terms::int32_variable(996_020);
-        let to_replacement = crate::kernel::test_terms::int32_variable(996_021);
-        assert_eq!(
-            TermRewrite::for_bits(&from_root, &to_replacement).pointer(&input),
-            expected
-        );
+        assert_eq!(TermRewrite::for_bits(&from, &to).pointer(&input), expected);
         let value = ProgramValue::pointer(input);
-        let from_root = crate::kernel::test_terms::int32_variable(996_020);
-        let to_replacement = crate::kernel::test_terms::int32_variable(996_021);
         assert_eq!(
-            TermRewrite::for_bits(&from_root, &to_replacement).value(&value),
+            TermRewrite::for_bits(&from, &to).value(&value),
             ProgramValue::pointer(expected),
             "all projections of the same read retain its version",
         );

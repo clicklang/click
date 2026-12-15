@@ -815,8 +815,9 @@ mod tests {
                 ProgramPoint::at(&outer),
                 Address::new(
                     AddressBase::Symbolic(Variable(993141)),
-                    AddressOffset::scaled_int32_node(
-                        OldMachineTerm::read_named(
+                    crate::kernel::test_terms::scaled_int32_root(
+                        crate::kernel::test_terms::read_root(
+                            crate::kernel::MachineIntegerType::Int32,
                             ProgramPoint::at(&inner),
                             Box::new(p.clone()),
                             kind,
@@ -885,9 +886,16 @@ mod tests {
             crate::kernel::eval::clear_load_variable_registry();
             assert_eq!(value.structural_value(), &descriptor);
             let restored = if wide {
-                AddressOffset::scaled_int64_node(value.structural_value().clone(), 4, true)
+                crate::kernel::test_terms::scaled_int64_root(
+                    value.shared_operand().unwrap().clone(),
+                    4,
+                    true,
+                )
             } else {
-                AddressOffset::scaled_int32_node(value.structural_value().clone(), 4)
+                crate::kernel::test_terms::scaled_int32_root(
+                    value.shared_operand().unwrap().clone(),
+                    4,
+                )
             };
             assert_eq!(offset, restored);
         }

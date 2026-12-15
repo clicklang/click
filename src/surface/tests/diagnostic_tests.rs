@@ -1,6 +1,5 @@
 use super::*;
 use crate::kernel::StoredConditionTerm;
-use crate::kernel::binary_node;
 use crate::kernel::{CompareRelation, MachineIntegerType};
 use crate::surface::tests::raw_machine_comparison;
 
@@ -3841,8 +3840,8 @@ void symbolic(int32* p, const struct callbacks* cb) {
 #[cfg_attr(feature = "fast-gate", ignore = "covered by diagnostic_batch_19")]
 fn call_resource_diagnostic_distinguishes_exact_pointer_arguments_and_states() {
     use crate::kernel::{
-        Address, AddressBase, AddressOffset, AlgebraicValue, LoadKind, Pointer, ProgramType,
-        ProgramValue, Resource, SymbolicMemory, Variable, intern_memory,
+        Address, AddressBase, AddressOffset, AlgebraicValue, Pointer, ProgramType, ProgramValue,
+        Resource, SymbolicMemory, intern_memory,
     };
     let _session = crate::kernel::VerificationSession::enter();
     let read = Address::new(
@@ -3855,16 +3854,13 @@ fn call_resource_diagnostic_distinguishes_exact_pointer_arguments_and_states() {
         AlgebraicValue::Program(ProgramValue::Pointer(Pointer::new(
             Address::new(
                 AddressBase::Concrete("nodes".into()),
-                AddressOffset::scale_int32(
-                    binary_node!(
-                        Int32,
-                        Subtract,
-                        OldMachineTerm::read_named(
+                crate::kernel::test_terms::scale_int32_root(
+                    crate::kernel::test_terms::int32_subtract(
+                        crate::kernel::test_terms::int32_read(
                             crate::kernel::ProgramPoint::at(&(intern_memory(memory))),
-                            Box::new(read.clone()),
-                            LoadKind::Int32,
+                            read.clone(),
                         ),
-                        OldMachineTerm::var(Variable(993451)),
+                        crate::kernel::test_terms::int32_variable(993451),
                     ),
                     4,
                 ),

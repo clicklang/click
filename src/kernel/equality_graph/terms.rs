@@ -3494,16 +3494,13 @@ mod tests {
 
     #[test]
     fn affine_registration_retains_shared_machine_atoms() {
-        use crate::kernel::{KernelTermExport, KernelTermImport, MachineOperandView as V};
+        use crate::kernel::{KernelTermExport, MachineOperandView as V};
         let _session = crate::kernel::VerificationSession::enter();
         let format = MachineIntegerType::Int32;
-        let native = OldMachineTerm::add(
-            OldMachineTerm::var(Variable(991301)),
-            OldMachineTerm::var(Variable(991302)),
+        let root = crate::kernel::test_terms::int32_add(
+            crate::kernel::test_terms::int32_variable(991301),
+            crate::kernel::test_terms::int32_variable(991302),
         );
-        let root = KernelTermImport::default()
-            .machine_arithmetic(format, &native)
-            .unwrap();
         let mut affine = AffineOffset::constant(12);
         affine
             .add_atom(
@@ -3513,7 +3510,7 @@ mod tests {
             .unwrap();
         let written = AddressOffset::add(
             AddressOffset::constant(12),
-            AddressOffset::scale_int32(native, 4),
+            crate::kernel::test_terms::scale_int32_root(root, 4),
         );
         let mut terms = TermClasses::default();
         let exports = KernelTermExport::machine_export_count();
@@ -3699,10 +3696,10 @@ mod tests {
 
     #[test]
     fn late_wide_constants_reconnect_offsets_without_using_low_words_or_wrapping() {
-        let value = OldMachineTerm::var(Variable(895_080));
+        let value = crate::kernel::test_terms::uint64_var(Variable(895_080));
         let base = Address::symbolic(Variable(895_081));
         let scaled = |width, unsigned| {
-            base.with_offset(AddressOffset::scaled_int64_node(
+            base.with_offset(crate::kernel::test_terms::scaled_int64_root(
                 value.clone(),
                 width,
                 unsigned,
@@ -3714,7 +3711,7 @@ mod tests {
                 let mut graph = EqualityGraph::default();
                 assert!(!graph.are_equal(&pointer, &base));
                 let sibling = graph.clone();
-                graph.add_uint64_equality(&value, &OldMachineTerm::uint64_constant(0));
+                graph.add_uint64_equality(&value, &crate::kernel::test_terms::uint64_literal(0));
                 assert!(
                     graph.are_equal(&pointer, &base),
                     "late zero: {width}, {unsigned}"
@@ -3724,22 +3721,25 @@ mod tests {
         }
         let mut low_word_only = EqualityGraph::default();
         low_word_only.add_int32_equality(
-            &OldMachineTerm::legacy_cast(
-                crate::kernel::MachineCastSpelling::UInt32From64,
-                Box::new(value.clone()),
-            ),
-            &OldMachineTerm::constant(0),
+            &value.checking_low_word(),
+            &crate::kernel::test_terms::int32_literal(0),
         );
         assert!(!low_word_only.are_equal(&scaled(1, true), &base));
         let mut high_word = EqualityGraph::default();
-        high_word.add_uint64_equality(&value, &OldMachineTerm::uint64_constant(1u64 << 32));
+        high_word.add_uint64_equality(
+            &value,
+            &crate::kernel::test_terms::uint64_literal(1u64 << 32),
+        );
         assert!(high_word.are_equal(
             &scaled(4, true),
             &base.with_offset(AddressOffset::constant(4i64 << 32))
         ));
         assert!(!high_word.are_equal(&scaled(4, true), &base));
         let mut overflow = EqualityGraph::default();
-        overflow.add_uint64_equality(&value, &OldMachineTerm::uint64_constant(1u64 << 63));
+        overflow.add_uint64_equality(
+            &value,
+            &crate::kernel::test_terms::uint64_literal(1u64 << 63),
+        );
         for unsigned in [false, true] {
             assert!(!overflow.are_equal(&scaled(2, unsigned), &base));
         }
@@ -3748,9 +3748,10 @@ mod tests {
     #[test]
     fn offset_equality_preserves_width_signedness_and_state_identity() {
         let _session = crate::kernel::VerificationSession::enter();
-        let scaled =
-            |value, width, unsigned| AddressOffset::scaled_int64_node(value, width, unsigned);
-        let value = OldMachineTerm::var(Variable(10));
+        let scaled = |value, width, unsigned| {
+            crate::kernel::test_terms::scaled_int64_root(value, width, unsigned)
+        };
+        let value = crate::kernel::test_terms::uint64_var(Variable(10));
         let signed = scaled(value.clone(), 4, false);
         let target = var(11);
         let mut graph = EqualityGraph::default();
@@ -3766,13 +3767,15 @@ mod tests {
             crate::kernel::test_terms::int32_literal_value(9),
         ));
         let load = |memory: &crate::kernel::SharedMemory| {
-            OldMachineTerm::var(crate::kernel::load_variable_for_cell_with_origin(
-                &crate::kernel::ProgramPoint::starting_at((memory).memory()),
-                &address,
-                crate::kernel::LoadKind::Int32,
-                8,
-                &crate::kernel::ProgramPoint::starting_at((memory).memory()),
-            ))
+            crate::kernel::test_terms::uint64_var(
+                crate::kernel::load_variable_for_cell_with_origin(
+                    &crate::kernel::ProgramPoint::starting_at((memory).memory()),
+                    &address,
+                    crate::kernel::LoadKind::Int32,
+                    8,
+                    &crate::kernel::ProgramPoint::starting_at((memory).memory()),
+                ),
+            )
         };
         let old = scaled(load(&before), 4, false);
         let new = scaled(load(&after), 4, false);

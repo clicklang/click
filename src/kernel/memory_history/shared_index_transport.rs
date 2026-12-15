@@ -667,10 +667,9 @@ mod tests {
             assert_eq!(selected_address, &address);
             assert_eq!(selected_kind, kind);
             assert_eq!(width, 12);
-            let native = read.into_word();
             let expected = match wide {
-                None => AddressOffset::scale_int32(native, 12),
-                Some(unsigned) => AddressOffset::scale_int64(native, 12, unsigned),
+                None => crate::kernel::test_terms::scaled_int32_root(root, 12),
+                Some(unsigned) => crate::kernel::test_terms::scaled_int64_root(root, 12, unsigned),
             };
             assert_eq!(offset, expected);
         }
@@ -1081,8 +1080,8 @@ mod tests {
                     Some(bits) => AddressOffset::constant(i64::from(bits as i32) * width),
                     None => AddressOffset::int32_scaled(retained(ty, &expected), width),
                 },
-                _ => AddressOffset::scale_int64(
-                    expected.clone(),
+                _ => crate::kernel::test_terms::scale_int64_root(
+                    retained(ty, &expected).shared_operand().unwrap().clone(),
                     width,
                     ty == MachineIntegerType::UInt64,
                 ),
@@ -1164,9 +1163,14 @@ mod tests {
                 let exports = KernelTermExport::machine_export_count();
                 let offset = transported_scaled_index(result.clone(), width, wide);
                 assert_eq!(exports, KernelTermExport::machine_export_count());
+                let expected_index = retained(ty, &expected).shared_operand().unwrap().clone();
                 let expected_offset = match wide {
-                    None => AddressOffset::scale_int32(expected.clone(), width),
-                    Some(unsigned) => AddressOffset::scale_int64(expected.clone(), width, unsigned),
+                    // A transported closed expression, including a raw 0 + 0,
+                    // uses its constant reading even when the root is an operator.
+                    None => crate::kernel::test_terms::scale_int32(expected_index, width),
+                    Some(unsigned) => {
+                        crate::kernel::test_terms::scale_int64_root(expected_index, width, unsigned)
+                    }
                 };
                 match (offset.view(), expected_offset.view()) {
                     (
@@ -1700,8 +1704,11 @@ mod tests {
                 }
             }
         }
-        let index = OldMachineTerm::var(Variable(1018953));
-        let query = pointer.with_offset(AddressOffset::scaled_int32_node(index.clone(), 4));
+        let index = crate::kernel::test_terms::int32_variable(1018953);
+        let query = pointer.with_offset(crate::kernel::test_terms::scaled_int32_root(
+            index.clone(),
+            4,
+        ));
         let load = OldMachineTerm::read_named(
             ProgramPoint::at(
                 &(crate::kernel::intern_memory(
@@ -1717,7 +1724,10 @@ mod tests {
         );
         let parent = normalize_exact_index(&value, &empty).unwrap();
         let child = empty.clone().assume_condition_field(
-            StoredConditionTerm::int32_equal(index, OldMachineTerm::constant(0)),
+            crate::kernel::test_terms::root_condition::int32_equal(
+                index,
+                crate::kernel::test_terms::int32_literal(0),
+            ),
             true,
         );
         check_normalization(

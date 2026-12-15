@@ -10550,14 +10550,17 @@ mod tests {
 
     #[test]
     fn indexed_load_uses_proven_alias_without_inventing_initialization() {
-        let index = OldMachineTerm::var(Variable(839));
+        let index = crate::kernel::test_terms::int32_var(Variable(839));
         let base = Address::new("local:indexed".into(), AddressOffset::constant(0));
         let pointer = base.with_offset(AddressOffset::add(
             AddressOffset::constant(4),
-            AddressOffset::scale_int32(index.clone(), 4),
+            crate::kernel::test_terms::scale_int32_root(index.clone(), 4),
         ));
         let assumptions = PureFactContext::new().assume_condition_field(
-            StoredConditionTerm::int32_equal(index, OldMachineTerm::constant(1)),
+            crate::kernel::test_terms::root_condition::int32_equal(
+                index,
+                crate::kernel::test_terms::int32_literal(1),
+            ),
             true,
         );
         let memory = SymbolicMemory::new()
@@ -10626,13 +10629,13 @@ mod tests {
 
     #[test]
     fn validity_read_does_not_cross_into_an_aliasing_fact_context() {
-        let retained_index = OldMachineTerm::var(Variable(812));
-        let written_index = OldMachineTerm::var(Variable(813));
-        let read_index = OldMachineTerm::var(Variable(814));
+        let retained_index = crate::kernel::test_terms::int32_var(Variable(812));
+        let written_index = crate::kernel::test_terms::int32_var(Variable(813));
+        let read_index = crate::kernel::test_terms::int32_var(Variable(814));
         let at = |index| {
             Address::new(
                 AddressBase::ExternalArgument,
-                AddressOffset::scale_int32(index, 4),
+                crate::kernel::test_terms::scale_int32_root(index, 4),
             )
         };
         let retained = at(retained_index);
@@ -10649,11 +10652,14 @@ mod tests {
         let current = state.memory();
         let site = state.program_point();
         let distinct = PureFactContext::new().assume_condition_field(
-            StoredConditionTerm::int32_equal(read_index.clone(), written_index.clone()),
+            crate::kernel::test_terms::root_condition::int32_equal(
+                read_index.clone(),
+                written_index.clone(),
+            ),
             false,
         );
         let aliasing = PureFactContext::new().assume_condition_field(
-            StoredConditionTerm::int32_equal(read_index, written_index),
+            crate::kernel::test_terms::root_condition::int32_equal(read_index, written_index),
             true,
         );
         let mut cache = MemoryLoadAliasCache::default();
@@ -13502,17 +13508,17 @@ mod pointer_read_value_definition_tests {
 fn arithmetic_comparison_normalizes_selected_read_addresses_without_changing_terms() {
     use crate::kernel::{MachineBinaryOp, MachineIntegerType};
     let _session = crate::kernel::VerificationSession::enter();
-    let index = OldMachineTerm::var(Variable(989_784));
-    let written = OldMachineTerm::logical_machine_binary(
+    let index = crate::kernel::test_terms::uint64_var(Variable(989_784));
+    let written = crate::kernel::test_terms::binary(
         MachineIntegerType::UInt64,
         MachineBinaryOp::Add,
-        OldMachineTerm::uint64_constant(0),
+        crate::kernel::test_terms::uint64_literal(0),
         index.clone(),
     );
     let pointer = |value| {
         Address::new(
             Address::symbolic(Variable(989_785)).base.clone(),
-            AddressOffset::scaled_int64_node(value, 4, true),
+            crate::kernel::test_terms::scaled_int64_root(value, 4, true),
         )
     };
     let memory = crate::kernel::intern_memory(SymbolicMemory::new());
@@ -13539,9 +13545,9 @@ fn arithmetic_comparison_normalizes_selected_read_addresses_without_changing_ter
         "the original read must retain its written address"
     );
     assert!(matches!(
-        written,
-        OldMachineTerm::RetainedBinary {
-            op: MachineBinaryOp::Add,
+        written.node(),
+        crate::kernel::KernelTermNode::MachineBinary {
+            operator: MachineBinaryOp::Add,
             ..
         }
     ));
@@ -14421,11 +14427,16 @@ mod float_memory_handoff_tests {
         for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
             let value_type = format.program_type();
             let bytes = value_type.byte_width();
-            let index = OldMachineTerm::var(Variable(986_234));
-            let pointer =
-                base.with_offset(AddressOffset::scale_int32(index.clone(), i64::from(bytes)));
+            let index = crate::kernel::test_terms::int32_var(Variable(986_234));
+            let pointer = base.with_offset(crate::kernel::test_terms::scale_int32_root(
+                index.clone(),
+                i64::from(bytes),
+            ));
             let assumptions = PureFactContext::new().assume_condition_field(
-                StoredConditionTerm::int32_equal(index, OldMachineTerm::constant(0)),
+                crate::kernel::test_terms::root_condition::int32_equal(
+                    index,
+                    crate::kernel::test_terms::int32_literal(0),
+                ),
                 true,
             );
             let expected = format.retain(crate::kernel::KernelTerm::float_read(

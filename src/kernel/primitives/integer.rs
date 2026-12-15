@@ -1479,35 +1479,8 @@ impl SharedMachineIntegerTerm {
         .then_some(found)
     }
 
-    /// An address index owns its exact structure. Import shared operands
-    /// directly: a cached native input may still contain a reserved name,
-    /// and native state equality is not a cross-arena structural key.
-    /// Every index is a machine root: [`AddressOffset`] stores the root.
-    #[cfg(test)]
-    pub(crate) fn index(ty: MachineIntegerType, value: OldMachineTerm) -> Self {
-        if let Some(call) = Self::click_call(ty, &value) {
-            return call;
-        }
-        let mut import = KernelTermImport::default();
-        if let Some(term) = import.machine_arithmetic(ty, &value) {
-            let shared = Self::from_shared(ty, term).expect("admitted index operand");
-            if !import.machine_input_requires_export
-                && let MachineIntegerOperand::Shared { structural, .. } = &shared.0.operand
-                && structural.get().is_none()
-            {
-                // Retain the explicit input; reconstructing it would export
-                // an operand that the producer already supplied.
-                let _ = structural.set(MachineWordSpelling::supplied(value));
-            }
-            return shared;
-        }
-        // C evaluation builds an address index from a typed value, whose
-        // operand is a machine root; nothing else builds an offset index.
-        unreachable!("address index {value:?} is not a machine root")
-    }
-
     /// A Click function call is its shared call root: every entry that
-    /// receives the call's word (`intern`, `index`, the observation identity
+    /// receives the call's word (`intern`, the observation identity
     /// and `machine_arithmetic`) builds that root with
     /// [`KernelTermImport::click_call_root`], so the call has one identity.
     /// The supplied application stays beside the root as its spelling.

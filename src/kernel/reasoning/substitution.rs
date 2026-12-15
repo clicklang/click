@@ -2224,7 +2224,10 @@ mod resource_frame_substitution_tests {
                 let _session = crate::kernel::VerificationSession::enter();
                 let offset = AddressOffset::raw_add(
                     AddressOffset::constant(0),
-                    AddressOffset::scaled_int32_node(OldMachineTerm::constant(0), 4),
+                    crate::kernel::test_terms::scaled_int32_root(
+                        crate::kernel::test_terms::int32_literal(0),
+                        4,
+                    ),
                 );
                 let from = Variable(991116);
                 let local = |name: &str, ty| {
@@ -2317,15 +2320,15 @@ mod resource_frame_substitution_tests {
             // Closing the quantifier preserves even the written zero addend.
             AddressOffset::raw_add(
                 AddressOffset::constant(0),
-                AddressOffset::scaled_int32_node(
-                    OldMachineTerm::RangeFold {
-                        start: Box::new(OldMachineTerm::var(start)),
-                        end: Box::new(end),
-                        initial: Box::new(OldMachineTerm::constant(0)),
-                        accumulator: Variable(991105),
+                crate::kernel::test_terms::scaled_int32_root(
+                    crate::kernel::test_terms::int32_fold_node(
+                        crate::kernel::test_terms::int32_var(start),
+                        end,
+                        crate::kernel::test_terms::int32_literal(0),
+                        Variable(991105),
                         item,
-                        body: Box::new(OldMachineTerm::var(item)),
-                    },
+                        crate::kernel::test_terms::int32_var(item),
+                    ),
                     4,
                 ),
             )
@@ -2333,7 +2336,7 @@ mod resource_frame_substitution_tests {
         for order in [declarations, [declarations[1], declarations[0]]] {
             for cached in [false, true] {
                 let _session = crate::kernel::VerificationSession::enter();
-                let offset = scaled(index, OldMachineTerm::var(end));
+                let offset = scaled(index, crate::kernel::test_terms::int32_var(end));
                 let pointers = order.map(|(name, ty)| {
                     let owner = LocalFunctionId::new(None, "pointer_equality_binder".into());
                     let binding = LocalBindingId::new(owner, false, 0, Some(name.into()));
@@ -2417,7 +2420,7 @@ mod resource_frame_substitution_tests {
                             );
                         }
                     };
-                let expected = scaled(**var, OldMachineTerm::var(end));
+                let expected = scaled(**var, crate::kernel::test_terms::int32_var(end));
                 check_pointers(p, &expected, &crate::kernel::test_terms::uint64_var(count));
                 let Proposition::ConditionIs(field, true) = o.as_ref() else {
                     panic!("expected offset predicate")
@@ -6545,26 +6548,17 @@ mod machine_integer_substitution_tests {
         let _session = crate::kernel::VerificationSession::enter();
         let point = ProgramPoint::starting_at(&SymbolicMemory::new()).for_exact_read();
         let [accumulator, item] = [38_561, 38_562].map(Variable);
-        let index = OldMachineTerm::RangeFold {
-            start: Box::new(OldMachineTerm::constant(0)),
-            end: Box::new(OldMachineTerm::constant(3)),
-            initial: Box::new(OldMachineTerm::constant(0)),
+        use crate::kernel::test_terms as t;
+        let index = t::int32_fold_node(
+            t::int32_literal(0),
+            t::int32_literal(3),
+            t::int32_literal(0),
             accumulator,
             item,
-            body: Box::new(OldMachineTerm::add(
-                OldMachineTerm::var(accumulator),
-                OldMachineTerm::var(item),
-            )),
-        };
-        let pointer = Address::symbolic(Variable(38_563))
-            .with_offset(AddressOffset::scale_int32(index.clone(), 4));
-        let read = crate::kernel::OldMachineTerm::read_named(
-            point.clone(),
-            pointer.clone(),
-            LoadKind::Int32,
+            t::int32_add(t::int32_var(accumulator), t::int32_var(item)),
         );
-        let address =
-            OldMachineTerm::IntegerAddress(Box::new(pointer.clone()), AddressObjectClass::NONE);
+        let pointer =
+            Address::symbolic(Variable(38_563)).with_offset(t::scale_int32_root(index, 4));
         let read_root = KernelTerm::scalar_read_descriptor(
             MachineIntegerType::Int32,
             &point,
@@ -6577,10 +6571,8 @@ mod machine_integer_substitution_tests {
             &pointer,
             AddressObjectClass::NONE,
         );
-        for (root, native) in [(&read_root, &read), (&address_root, &address)] {
-            let mut expected = BTreeSet::new();
-            collect_bitvector_bound_variables(native, &mut expected);
-            assert!(expected.is_superset(&BTreeSet::from([accumulator, item])));
+        let expected = BTreeSet::from([accumulator, item]);
+        for root in [&read_root, &address_root] {
             let exports = KernelTermExport::machine_export_count();
             let mut variables = BTreeSet::new();
             collect_shared_bound_variables(root, &mut variables);
@@ -10542,11 +10534,11 @@ mod integer_mixed_quantifier_tests {
             &crate::kernel::ProgramPoint::starting_at(memory.memory()),
             &Address::new(
                 AddressBase::Concrete("integer-witness-capture".into()),
-                AddressOffset::scaled_int32_node(
-                    OldMachineTerm::IntegerToMachine {
-                        value: IntegerTerm::var(free_index).into(),
-                        destination: MachineIntegerType::Int32,
-                    },
+                crate::kernel::test_terms::scaled_int32_root(
+                    crate::kernel::test_terms::integer_to_machine(
+                        crate::kernel::MachineIntegerType::Int32,
+                        IntegerTerm::var(free_index),
+                    ),
                     4,
                 ),
             ),
@@ -12241,15 +12233,15 @@ fn contract_offset_freshness_includes_retained_fold_binders() {
     let end = Variable(999985);
     let accumulator = Variable(999986);
     let item = Variable(999987);
-    let offset = AddressOffset::scaled_int32_node(
-        OldMachineTerm::RangeFold {
-            start: Box::new(OldMachineTerm::constant(0)),
-            end: Box::new(OldMachineTerm::var(end)),
-            initial: Box::new(OldMachineTerm::constant(0)),
+    let offset = crate::kernel::test_terms::scaled_int32_root(
+        crate::kernel::test_terms::int32_fold_node(
+            crate::kernel::test_terms::int32_literal(0),
+            crate::kernel::test_terms::int32_var(end),
+            crate::kernel::test_terms::int32_literal(0),
             accumulator,
             item,
-            body: Box::new(OldMachineTerm::var(accumulator)),
-        },
+            crate::kernel::test_terms::int32_var(accumulator),
+        ),
         4,
     );
     let stored = crate::kernel::StoredPointerOffset::from(offset);

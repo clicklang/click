@@ -292,7 +292,12 @@ mod tests {
         let memory_b = crate::kernel::intern_memory(after);
         for wide in [false, true] {
             let condition = |memory| {
-                let value = OldMachineTerm::read_named(
+                let value = crate::kernel::test_terms::read_root(
+                    if wide {
+                        crate::kernel::MachineIntegerType::Int64
+                    } else {
+                        crate::kernel::MachineIntegerType::Int32
+                    },
                     memory,
                     Box::new(crate::kernel::SymbolicMemory::global_pointer(
                         "offset-condition",
@@ -304,9 +309,9 @@ mod tests {
                     },
                 );
                 let offset = if wide {
-                    AddressOffset::scaled_int64_node(value, 8, false)
+                    crate::kernel::test_terms::scaled_int64_root(value, 8, false)
                 } else {
-                    AddressOffset::scaled_int32_node(value, 4)
+                    crate::kernel::test_terms::scaled_int32_root(value, 4)
                 };
                 StoredConditionTerm::written_address_equal(
                     &Address::new(AddressBase::Symbolic(Variable(999030)), offset),

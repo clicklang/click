@@ -2897,7 +2897,7 @@ fn pointer_addition_rejects_an_int32_index_beyond_the_object() {
 #[test]
 fn uint64_pointer_index_bounds_use_the_full_value() {
     let index = int32_var(Variable(93_815));
-    let offset = AddressOffset::scaled_int64_node(old_word(&index.clone()), 1, true);
+    let offset = crate::kernel::test_terms::scaled_int64_root(index.clone(), 1, true);
     assert_eq!(shared_written_byte_offset(&offset.clone()), None);
 
     let base = Address::new("bytes".into(), AddressOffset::constant(0));
@@ -3261,7 +3261,7 @@ fn pointer_order_and_subtraction_require_external_parameters_to_share_an_object(
     let external = |variable| {
         Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scaled_int32_node(old_word(&int32_var(Variable(variable))), 4),
+            crate::kernel::test_terms::scaled_int32_root(int32_var(Variable(variable)), 4),
         )
     };
     let left = external(31_000);
@@ -3414,7 +3414,7 @@ fn null_pointers_have_no_object_provenance_for_ordering_or_subtraction() {
 fn an_external_pointer_does_not_share_an_object_with_itself_until_nonnull() {
     let pointer = Address::new(
         AddressBase::ExternalArgument,
-        AddressOffset::scaled_int32_node(old_word(&int32_var(Variable(31_050))), 4),
+        crate::kernel::test_terms::scaled_int32_root(int32_var(Variable(31_050)), 4),
     );
     let state = ExecutionState::new().with_local("pointer", ProgramValue::pointer(pointer));
 
@@ -3464,7 +3464,7 @@ fn an_external_pointer_does_not_share_an_object_with_itself_until_nonnull() {
 fn nonempty_loadability_establishes_external_pointer_object_provenance() {
     let pointer = Address::new(
         AddressBase::ExternalArgument,
-        AddressOffset::scaled_int32_node(old_word(&int32_var(Variable(31_060))), 4),
+        crate::kernel::test_terms::scaled_int32_root(int32_var(Variable(31_060)), 4),
     );
     let state = ExecutionState::new().with_local("pointer", ProgramValue::pointer(pointer.clone()));
     let loadable = |bytes| Proposition::MemoryLoadable {
@@ -3515,11 +3515,11 @@ fn nonempty_loadability_establishes_external_pointer_object_provenance() {
 fn pointer_arithmetic_preserves_external_object_identity() {
     let left = Address::new(
         AddressBase::ExternalArgument,
-        AddressOffset::scaled_int32_node(old_word(&int32_var(Variable(31_100))), 4),
+        crate::kernel::test_terms::scaled_int32_root(int32_var(Variable(31_100)), 4),
     );
     let right = Address::new(
         AddressBase::ExternalArgument,
-        AddressOffset::scaled_int32_node(old_word(&int32_var(Variable(31_101))), 4),
+        crate::kernel::test_terms::scaled_int32_root(int32_var(Variable(31_101)), 4),
     );
     let derived_left = left.offset_by_int32_root(int32_var(Variable(31_102)));
     let derived_right = right.offset_by_int32_root(int32_literal(1));

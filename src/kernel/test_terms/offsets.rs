@@ -1,6 +1,4 @@
-//! Scaled address offsets over root indices, the offsets
-//! `AddressOffset::scaled_int32_node` and `AddressOffset::scale_int32` (and
-//! their 64-bit forms) build from written words.
+//! Scaled address offsets over typed index operands.
 
 use crate::kernel::{
     AddressOffset, KernelTerm, MachineIntegerType, MachineOperandView, OffsetTree,
@@ -35,38 +33,28 @@ pub(crate) fn scaled_int64_root(
     )
 }
 
-/// The smart `int32` scaled index: a literal index folds into a constant
-/// displacement.
+/// Apply the same literal folding as pointer arithmetic.
 pub(crate) fn scale_int32_root(value: KernelTerm, byte_width: i64) -> AddressOffset {
-    match MachineOperandView::Shared(&value).written_literal_bits() {
-        Some((MachineIntegerType::Int32 | MachineIntegerType::UInt32, bits)) => {
-            AddressOffset::constant(i64::from(bits as u32 as i32) * byte_width)
-        }
-        _ => scaled_int32_root(value, byte_width),
-    }
+    crate::kernel::primitives::scaled_index_offset(
+        MachineOperandView::Shared(&value),
+        byte_width,
+        false,
+        false,
+    )
 }
 
-/// The smart 64-bit scaled index for an index that is neither a widened
-/// `int32` nor a product with one: a literal index folds into a constant
-/// displacement.
+/// Fold literals and recover the exact scale of widened signed indices.
 pub(crate) fn scale_int64_root(
     value: KernelTerm,
     byte_width: i64,
     unsigned: bool,
 ) -> AddressOffset {
-    let constant = match MachineOperandView::Shared(&value).written_literal_bits() {
-        Some((MachineIntegerType::UInt64, bits)) if unsigned => i64::try_from(bits as u64)
-            .ok()
-            .and_then(|value| value.checked_mul(byte_width)),
-        Some((MachineIntegerType::Int64, bits)) if !unsigned => {
-            (bits as u64 as i64).checked_mul(byte_width)
-        }
-        _ => None,
-    };
-    match constant {
-        Some(value) => AddressOffset::constant(value),
-        None => scaled_int64_root(value, byte_width, unsigned),
-    }
+    crate::kernel::primitives::scaled_index_offset(
+        MachineOperandView::Shared(&value),
+        byte_width,
+        unsigned,
+        true,
+    )
 }
 
 /// The `uint64` observation of `address`, as a written `(uint64)p` builds it.

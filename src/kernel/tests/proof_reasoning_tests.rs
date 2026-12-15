@@ -6275,7 +6275,7 @@ fn wide_scaled_offset_congruence_checks_full_width_and_scale() {
         index.clone(),
         uint64_literal(1),
     );
-    let offset = AddressOffset::scale_int64(old_word(&sum), 4, true);
+    let offset = crate::kernel::test_terms::scale_int64_root(sum, 4, true);
     let zero = PureFactContext::new().assume_proposition(Proposition::condition_is(
         root_condition::uint64_equal(index.clone(), uint64_literal(0)),
         true,
@@ -6298,7 +6298,7 @@ fn wide_scaled_offset_congruence_checks_full_width_and_scale() {
     ));
     assert!(!evidence.checks(&offset.clone(), &four.clone(), &low_word_only));
     let overflowing =
-        AddressOffset::scaled_int64_node(old_word(&uint64_literal(i64::MAX as u64)), 2, true);
+        crate::kernel::test_terms::scaled_int64_root(uint64_literal(i64::MAX as u64), 2, true);
     assert!(
         zero.pointer_offset_congruence_evidence(
             &overflowing.clone(),
@@ -7293,8 +7293,8 @@ fn native_loadability_window_checks_offset_end_and_retirement() {
     }
     let root = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
     let large = 1u64 << 32;
-    let goal_base = root.with_offset(AddressOffset::scaled_int64_node(
-        old_word(&uint64_literal(large)),
+    let goal_base = root.with_offset(crate::kernel::test_terms::scaled_int64_root(
+        uint64_literal(large),
         1,
         true,
     ));
@@ -7337,8 +7337,8 @@ fn native_loadability_window_requires_every_full_width_guard() {
     let held = uint64_var(Variable(973_201));
     let offset = uint64_var(Variable(973_202));
     let requested = uint64_var(Variable(973_203));
-    let target = base.with_offset(AddressOffset::scaled_int64_node(
-        old_word(&offset.clone()),
+    let target = base.with_offset(crate::kernel::test_terms::scaled_int64_root(
+        offset.clone(),
         1,
         true,
     ));
@@ -8391,7 +8391,7 @@ fn offset_and_existential_matches_ignore_unrelated_facts() {
         ProgramPoint::at(&(crate::kernel::intern_memory_ref(&memory))),
         Address::new("shape-target".into(), AddressOffset::constant(0)),
     );
-    let scaled = AddressOffset::scaled_int32_node(old_word(&load), 4);
+    let scaled = crate::kernel::test_terms::scaled_int32_root(load, 4);
     let existential = crate::kernel::quantifiers::test_exists(
         String::new(),
         Variable(97_000),

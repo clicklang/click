@@ -263,15 +263,18 @@ fn pointer_spelling_names_the_local_it_was_derived_from() {
     let mut samples = Vec::new();
     for size in [1usize, 8, 32, 128] {
         let block = Address::symbolic(Variable(985_000));
-        let index = OldMachineTerm::var(Variable(985_001));
+        let index = crate::kernel::test_terms::int32_variable(985_001);
         // `z = a + i`, then the pointer `z + 1`.
-        let derived = block.with_offset(AddressOffset::scaled_int32_node(index.clone(), 4));
+        let derived = block.with_offset(crate::kernel::test_terms::scaled_int32_root(
+            index.clone(),
+            4,
+        ));
         let pointer = derived.with_offset(AddressOffset::add(
             derived.offset.clone(),
             AddressOffset::constant(4),
         ));
         let mut state = ExecutionState::new()
-            .with_local("i", crate::kernel::int32(index))
+            .with_local("i", crate::kernel::test_terms::int32_value(index))
             .with_local(
                 "a",
                 ProgramValue::typed_pointer(block.clone(), ProgramType::Int32Pointer),

@@ -4348,8 +4348,8 @@ mod tests {
         Address::new(block, AddressOffset::constant(offset))
     }
 
-    fn index(id: u64) -> OldMachineTerm {
-        OldMachineTerm::var(Variable(id))
+    fn index(id: u64) -> crate::kernel::KernelTerm {
+        crate::kernel::test_terms::int32_variable(id)
     }
 
     // Retained zero-displacement spellings may share their base's class.
@@ -4358,8 +4358,8 @@ mod tests {
     fn additive_spelling_alignment_is_bounded_when_its_base_is_equal() {
         let mut graph = EqualityGraph::default();
         let base = Address::symbolic(Variable(999_101));
-        let index = OldMachineTerm::var(Variable(999_102));
-        let address = base.offset_by_elements(crate::kernel::MachineOperandView::Old(&index), 4);
+        let index = index(999_102);
+        let address = base.offset_by_elements(crate::kernel::MachineOperandView::Shared(&index), 4);
         assert!(graph.add_equality(&base, &address));
         let unrelated = Address::symbolic(Variable(999_103));
         assert!(graph.pointer_at_base(&base, &unrelated).is_none());
@@ -4370,18 +4370,21 @@ mod tests {
         let mut graph = EqualityGraph::default();
         let bytes = Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(index(999_400), 1),
+            crate::kernel::test_terms::scale_int32_root(index(999_400), 1),
         );
         let mixed = bytes
             .offset_by_typed_elements(
-                crate::kernel::MachineOperandView::Old(&index(999_401)),
+                crate::kernel::MachineOperandView::Shared(&index(999_401)),
                 1,
                 true,
                 true,
             )
-            .offset_by_elements(crate::kernel::MachineOperandView::Old(&index(999_402)), 1);
+            .offset_by_elements(
+                crate::kernel::MachineOperandView::Shared(&index(999_402)),
+                1,
+            );
         let wide = bytes.offset_by_typed_elements(
-            crate::kernel::MachineOperandView::Old(&index(999_403)),
+            crate::kernel::MachineOperandView::Shared(&index(999_403)),
             1,
             true,
             true,
@@ -4398,24 +4401,24 @@ mod tests {
         let mut graph = EqualityGraph::default();
         let bytes = Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(index(999_410), 1),
+            crate::kernel::test_terms::scale_int32_root(index(999_410), 1),
         );
         let entry = Address::symbolic(Variable(999_411));
         let cursor = Address::symbolic(Variable(999_412));
         let entry_from_bytes = bytes.offset_by_typed_elements(
-            crate::kernel::MachineOperandView::Old(&index(999_413)),
+            crate::kernel::MachineOperandView::Shared(&index(999_413)),
             1,
             true,
             true,
         );
         let cursor_from_bytes = bytes.offset_by_typed_elements(
-            crate::kernel::MachineOperandView::Old(&index(999_414)),
+            crate::kernel::MachineOperandView::Shared(&index(999_414)),
             1,
             true,
             true,
         );
         let cursor_from_entry = entry.offset_by_typed_elements(
-            crate::kernel::MachineOperandView::Old(&index(999_415)),
+            crate::kernel::MachineOperandView::Shared(&index(999_415)),
             1,
             true,
             true,
@@ -4439,10 +4442,12 @@ mod tests {
         let mut graph = EqualityGraph::default();
         let base = Address::symbolic(Variable(999_300));
         let bytes = Address::symbolic(Variable(999_301));
-        let computed =
-            base.offset_by_elements(crate::kernel::MachineOperandView::Old(&index(999_302)), 1);
+        let computed = base.offset_by_elements(
+            crate::kernel::MachineOperandView::Shared(&index(999_302)),
+            1,
+        );
         let wide = bytes.offset_by_typed_elements(
-            crate::kernel::MachineOperandView::Old(&index(999_303)),
+            crate::kernel::MachineOperandView::Shared(&index(999_303)),
             1,
             true,
             true,
@@ -4460,26 +4465,29 @@ mod tests {
     fn offsets_spelled_differently_share_one_normal_form() {
         let nested = AddressOffset::raw_add(
             AddressOffset::raw_add(
-                AddressOffset::scaled_int32_node(index(7), 4),
+                crate::kernel::test_terms::scaled_int32_root(index(7), 4),
                 AddressOffset::constant(4),
             ),
             AddressOffset::constant(4),
         );
         let flat = AddressOffset::raw_add(
             AddressOffset::constant(8),
-            AddressOffset::scaled_int32_node(index(7), 4),
+            crate::kernel::test_terms::scaled_int32_root(index(7), 4),
         );
         assert_eq!(AffineOffset::of(&nested), AffineOffset::of(&flat));
         let other_index = AddressOffset::raw_add(
             AddressOffset::constant(8),
-            AddressOffset::scaled_int32_node(index(8), 4),
+            crate::kernel::test_terms::scaled_int32_root(index(8), 4),
         );
         assert_ne!(AffineOffset::of(&flat), AffineOffset::of(&other_index));
     }
 
     #[test]
     fn a_constant_index_folds_with_its_sign() {
-        let minus_one = AddressOffset::scaled_int32_node(OldMachineTerm::constant(u32::MAX), 8);
+        let minus_one = crate::kernel::test_terms::scaled_int32_root(
+            crate::kernel::test_terms::int32_literal(u32::MAX),
+            8,
+        );
         assert_eq!(
             AffineOffset::of(&minus_one),
             Some(AffineOffset::constant(-8))
@@ -4771,7 +4779,7 @@ mod tests {
         let base = symbolic(11_010);
         let offset = |id| {
             AddressOffset::add(
-                AddressOffset::scale_int32(index(id), 4),
+                crate::kernel::test_terms::scale_int32_root(index(id), 4),
                 AddressOffset::constant(8),
             )
         };
@@ -4780,7 +4788,7 @@ mod tests {
         let wrong_width = at_offset(
             base.clone(),
             AddressOffset::add(
-                AddressOffset::scale_int32(index(11_012), 8),
+                crate::kernel::test_terms::scale_int32_root(index(11_012), 8),
                 AddressOffset::constant(8),
             ),
         );
@@ -4795,18 +4803,21 @@ mod tests {
     #[test]
     fn same_block_pointer_query_does_not_turn_wrapping_index_into_exact_offset() {
         let base = symbolic(11_014);
-        let max = OldMachineTerm::constant(i32::MAX as u32);
+        let max = crate::kernel::test_terms::int32_literal(i32::MAX as u32);
         let wrapped = at_offset(
             base.clone(),
-            AddressOffset::scale_int32(
-                OldMachineTerm::add(max.clone(), OldMachineTerm::constant(1)),
+            crate::kernel::test_terms::scale_int32_root(
+                crate::kernel::test_terms::int32_sum(
+                    max.clone(),
+                    crate::kernel::test_terms::int32_literal(1),
+                ),
                 4,
             ),
         );
         let exact_sum = at_offset(
             base,
             AddressOffset::add(
-                AddressOffset::scale_int32(max, 4),
+                crate::kernel::test_terms::scale_int32_root(max, 4),
                 AddressOffset::constant(4),
             ),
         );
@@ -4816,12 +4827,15 @@ mod tests {
     #[test]
     fn a_symbolic_displacement_carries_through_the_class() {
         let mut classes = EqualityGraph::default();
-        let element = Address::new(symbolic(2), AddressOffset::scaled_int32_node(index(9), 4));
+        let element = Address::new(
+            symbolic(2),
+            crate::kernel::test_terms::scaled_int32_root(index(9), 4),
+        );
         classes.add_equality(&at(symbolic(1), 0), &element);
         let next = Address::new(
             symbolic(2),
             AddressOffset::raw_add(
-                AddressOffset::scaled_int32_node(index(9), 4),
+                crate::kernel::test_terms::scaled_int32_root(index(9), 4),
                 AddressOffset::constant(4),
             ),
         );
@@ -4833,7 +4847,10 @@ mod tests {
     fn an_equality_inside_one_class_records_its_exact_offset() {
         let mut classes = EqualityGraph::default();
         classes.add_equality(&at(symbolic(1), 0), &at(symbolic(2), 0));
-        let indexed = at_offset(symbolic(2), AddressOffset::scale_int32(index(91), 4));
+        let indexed = at_offset(
+            symbolic(2),
+            crate::kernel::test_terms::scale_int32_root(index(91), 4),
+        );
         assert!(classes.add_equality(&at(symbolic(1), 0), &indexed));
         assert!(classes.are_equal(&at(symbolic(1), 0), &at(symbolic(2), 0)));
         assert!(classes.are_equal(&at(symbolic(1), 0), &indexed));
@@ -4861,7 +4878,10 @@ mod tests {
     fn pointer_spellings_name_the_same_address_in_each_member() {
         let mut classes = EqualityGraph::default();
         assert!(classes.pointer_spellings(&at(symbolic(1), 4)).is_empty());
-        let element = Address::new(symbolic(2), AddressOffset::scaled_int32_node(index(9), 8));
+        let element = Address::new(
+            symbolic(2),
+            crate::kernel::test_terms::scaled_int32_root(index(9), 8),
+        );
         classes.add_equality(&at(symbolic(1), 0), &element);
         classes.add_equality(&at(symbolic(3), 16), &at(symbolic(1), 0));
         let spellings = classes.pointer_spellings(&at(symbolic(1), 4));
@@ -4999,11 +5019,11 @@ mod tests {
         let memory = crate::kernel::intern_memory(SymbolicMemory::new());
         let p = at_offset(
             symbolic(910_001),
-            AddressOffset::scale_int32(index(910_002), 8),
+            crate::kernel::test_terms::scale_int32_root(index(910_002), 8),
         );
         let q = at_offset(
             symbolic(910_001),
-            AddressOffset::scale_int32(index(910_003), 8),
+            crate::kernel::test_terms::scale_int32_root(index(910_003), 8),
         );
         let left = Address::loaded_value(&memory, &p);
         let right = Address::loaded_value(&memory, &q);
