@@ -114,6 +114,7 @@ theorem single(data: uint8[], lo: uint64, hi: uint64) {
             } }
         }
         reveal(utf8::multibyte(data, lo, hi));
+        have lo <= hi by { close(); }
         close();
     }
 }

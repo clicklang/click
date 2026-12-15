@@ -4599,6 +4599,37 @@ fn charon_slice_returns_are_one_slice() {
 }
 
 #[test]
+fn charon_str_boundaries_use_utf8_byte_offsets() {
+    let sidecar = include_str!("fixtures/rust-verification/str-boundary/checks.click");
+    let p = Project::from_fixture("tests/fixtures/rust-verification/str-boundary");
+    fs::write(p.root.join("borrow.click"), sidecar).unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(sidecar, &prepared)
+        .unwrap_or_else(|error| panic!("{error:?}"));
+    for (function, expected, wrong) in [
+        ("interior", "ensures not result;", "ensures result;"),
+        ("end", "ensures result;", "ensures not result;"),
+        ("past", "ensures not result;", "ensures result;"),
+    ] {
+        let head = format!("fn checks::{function}");
+        let start = sidecar.find(&head).unwrap();
+        let invalid = format!(
+            "{}{}",
+            &sidecar[..start],
+            sidecar[start..].replacen(expected, wrong, 1)
+        );
+        assert_ne!(invalid, sidecar);
+        let error = verify_rust_proof_after(&invalid, &prepared, &head)
+            .expect_err("the opposite boundary result must fail");
+        assert_eq!(
+            error.kind(),
+            click::surface::ClickErrorKind::Proof,
+            "{error}"
+        );
+    }
+}
+
+#[test]
 fn charon_str_comparisons_use_contents_without_implying_identity() {
     let sidecar = include_str!("fixtures/rust-verification/str-equality/eq.click");
     let p = Project::from_fixture("tests/fixtures/rust-verification/str-equality");

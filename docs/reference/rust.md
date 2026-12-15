@@ -1429,7 +1429,21 @@ byte read through the result is the string's byte, so
 contract spells the byte view of a `fn`'s `&str` parameter that way: the
 parameter's methods there are `s.len()` and `s.as_ptr()`. `&mut str`,
 `String` and the other `str` methods are refused with
-their names. The UTF-8 validity of a `&str`'s bytes is not modeled.
+their names.
+
+### UTF-8 validity and character boundaries
+
+A supported Rust core `str` call gives the caller
+`click::utf8::valid(s.as_ptr(), s.len())` for each input string `s`.
+This is a reported Rust core assumption. The pure specification cast
+`click::rust::str::from_utf8_unchecked` alone gives no validity fact.
+
+Rust's `s.is_char_boundary(index)` returns the shared
+[`utf8::boundary`](library/index.md#utf8boundary) predicate at that byte
+offset. For `"é"`, byte 1 is inside the character, byte 2 is the end
+and byte 3 is out of range. Only byte 2 of those three returns true.
+See `tests/fixtures/rust-verification/str-boundary/checks.click` for
+the symbolic contract and all three literal examples.
 
 ### String equality
 

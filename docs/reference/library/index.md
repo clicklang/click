@@ -4951,6 +4951,7 @@ theorem single(data: uint8[], lo: uint64, hi: uint64) {
             } }
         }
         reveal(utf8::multibyte(data, lo, hi));
+        have lo <= hi by { close(); }
         close();
     }
 }
@@ -9833,9 +9834,9 @@ own type. A `Str` is no `Slice<T>`: a generic `Slice<T>` parameter, a slice
 method other than `len` and `as_ptr`, an index and a comparison with a byte
 slice each refuse it, and `str::as_bytes` gives its bytes as a
 `Slice<uint8>`. `==` on string slices is identity. A string slice grants no
-access. The UTF-8 validity Rust's `str` holds is not modeled: no function
-here states or requires it, and nothing proved about a string's bytes
-depends on it. None has a body: `len` and `as_ptr` read the component in
+access. [Rust core calls](#rust-string-slice-methods) provide UTF-8
+validity for their string arguments. The four component operations below
+have no body. `len` and `as_ptr` read the component in
 place, and `as_bytes` and `from_utf8_unchecked` are casts between the two
 slice types, which keep the data pointer and the length, so
 `str::as_bytes(s).len()` is `s.len()` and
@@ -9880,8 +9881,7 @@ function from_utf8_unchecked(v: Slice<uint8>) -> Str;
 
 The byte slice `v` as a string slice, Rust's
 `core::str::from_utf8_unchecked(v)`: the same data pointer and length at the
-type `Str`. Rust requires `v` to be valid UTF-8; the requirement is not
-modeled, so building one owes nothing.
+type `Str`. This logical retyping alone supplies no proof of UTF-8 validity.
 
 
 ### `str::equal`
@@ -10323,14 +10323,18 @@ method, each on one line. This file is not a module: the Rust importer
 appends to a sidecar the line of each method an import calls, and only those.
 A `&str` is a shared slice of the UTF-8 bytes it refers to
 ([string slices](../rust.md#string-slices)), so each contract states its
-method over the slice's length.
+method over the slice's bytes. Each supported call supplies
+[`utf8::valid`](#utf8valid) for its string inputs. `str::is_char_boundary`
+returns true exactly at [code point boundaries](#utf8boundary), including
+the byte length. Indices past the end return false.
 
 ```click
-fn str::len(s: &str) -> usize { ensures result == s.len(); }
-fn str::is_empty(s: &str) -> bool { ensures result == (s.len() == 0u64); }
-fn str::as_bytes(s: &str) -> &[u8] { ensures result == click::rust::str::as_bytes(s); }
-fn str::eq(left: &str, right: &str) -> bool { ensures result implies click::rust::str::equal(left, right); ensures not result implies not click::rust::str::equal(left, right); }
-fn str::ne(left: &str, right: &str) -> bool { ensures result implies not click::rust::str::equal(left, right); ensures not result implies click::rust::str::equal(left, right); }
+fn str::len(s: &str) -> usize { ensures result == s.len(); ensures click::utf8::valid(s.as_ptr(), s.len()); }
+fn str::is_empty(s: &str) -> bool { ensures result == (s.len() == 0u64); ensures click::utf8::valid(s.as_ptr(), s.len()); }
+fn str::as_bytes(s: &str) -> &[u8] { ensures result == click::rust::str::as_bytes(s); ensures click::utf8::valid(s.as_ptr(), s.len()); }
+fn str::eq(left: &str, right: &str) -> bool { ensures result implies click::rust::str::equal(left, right); ensures not result implies not click::rust::str::equal(left, right); ensures click::utf8::valid(left.as_ptr(), left.len()); ensures click::utf8::valid(right.as_ptr(), right.len()); }
+fn str::ne(left: &str, right: &str) -> bool { ensures result implies not click::rust::str::equal(left, right); ensures not result implies click::rust::str::equal(left, right); ensures click::utf8::valid(left.as_ptr(), left.len()); ensures click::utf8::valid(right.as_ptr(), right.len()); }
+fn str::is_char_boundary(s: &str, index: usize) -> bool { ensures click::utf8::valid(s.as_ptr(), s.len()); ensures result implies click::utf8::boundary(s.as_ptr(), s.len(), index); ensures not result implies not click::utf8::boundary(s.as_ptr(), s.len(), index); }
 ```
 
 `str::as_bytes` gives the string slice's bytes as a byte slice, the
@@ -10340,7 +10344,7 @@ so a caller reads the result with the byte slice's own methods.
 The standard `PartialEq` calls compare content through [`str::equal`](#strequal).
 The caller can use the result without assuming pointer identity.
 
-**Verified use:** [`tests/rust_import.rs`](https://github.com/clicklang/click/blob/master/tests/rust_import.rs) verifies `byte_len`, `blank`, `longer` and `width` in [`tests/fixtures/rust-verification/str-views/strs.rs`](https://github.com/clicklang/click/blob/master/tests/fixtures/rust-verification/str-views/strs.rs) in `charon_str_views_read_as_byte_slices`, and refuses claims about a length the calls do not give. It verifies `byte_count` and `first_byte` in [`tests/fixtures/rust-verification/str-bytes/bytes.rs`](https://github.com/clicklang/click/blob/master/tests/fixtures/rust-verification/str-bytes/bytes.rs), which read a string's length and index its first byte through `s.as_bytes()`, in `charon_str_as_bytes_reads_the_same_bytes`, and refuses a claim about a length the view does not have and an index into a string that may be empty. The test `charon_str_comparisons_use_contents_without_implying_identity` verifies [string comparisons](https://github.com/clicklang/click/blob/master/tests/fixtures/rust-verification/str-equality/eq.rs).
+**Verified use:** [`tests/rust_import.rs`](https://github.com/clicklang/click/blob/master/tests/rust_import.rs) verifies `byte_len`, `blank`, `longer` and `width` in [`tests/fixtures/rust-verification/str-views/strs.rs`](https://github.com/clicklang/click/blob/master/tests/fixtures/rust-verification/str-views/strs.rs) in `charon_str_views_read_as_byte_slices`, and refuses claims about a length the calls do not give. It verifies `byte_count` and `first_byte` in [`tests/fixtures/rust-verification/str-bytes/bytes.rs`](https://github.com/clicklang/click/blob/master/tests/fixtures/rust-verification/str-bytes/bytes.rs), which read a string's length and index its first byte through `s.as_bytes()`, in `charon_str_as_bytes_reads_the_same_bytes`, and refuses a claim about a length the view does not have and an index into a string that may be empty. The test `charon_str_comparisons_use_contents_without_implying_identity` verifies [string comparisons](https://github.com/clicklang/click/blob/master/tests/fixtures/rust-verification/str-equality/eq.rs). The [boundary fixture](https://github.com/clicklang/click/blob/master/tests/fixtures/rust-verification/str-boundary/checks.rs) checks validity and byte offsets inside, at the end of and past a two-byte character.
 
 ## `click::separation`
 
