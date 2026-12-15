@@ -552,13 +552,12 @@ impl ScalarStorageKey {
         self.0.fingerprint
     }
 
-    /// Compare a compound word to a leaf using native variant order.
+    /// Compare with a borrowed atom without interning a key for it.
     pub(in crate::kernel) fn cmp_atom(&self, atom: &ScalarAtom) -> Ordering {
-        self.0
-            .shape
-            .rank()
-            .cmp(&atom.rank())
-            .then(Ordering::Greater)
+        match self.atom() {
+            Some(value) => value.cmp(atom),
+            None => self.0.shape.rank().cmp(&atom.rank()),
+        }
     }
 
     /// Hash-conses `shape` in the current session's interner. Its children

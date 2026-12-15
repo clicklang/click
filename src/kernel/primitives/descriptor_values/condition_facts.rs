@@ -113,7 +113,7 @@ impl ConditionFacts {
         relation: CompareRelation,
         operands: [MachineOperandView<'_>; 2],
     ) -> Option<(&StoredConditionTerm, bool)> {
-        self.atomic_fact(ConditionIdentity::retained_machine_predicate(
+        self.atomic_fact(ConditionIdentity::machine_predicate(
             BitvectorComparisonOp::Compare(format, relation),
             operands,
         ))
@@ -127,7 +127,7 @@ impl ConditionFacts {
         op: OverflowOperation,
         operands: [MachineOperandView<'_>; 2],
     ) -> Option<bool> {
-        self.atomic_fact(ConditionIdentity::retained_machine_predicate(
+        self.atomic_fact(ConditionIdentity::machine_predicate(
             BitvectorComparisonOp::Overflows(format, op),
             operands,
         ))

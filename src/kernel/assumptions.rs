@@ -15699,9 +15699,11 @@ mod shared_load_atom_comparison_tests {
     fn shared_fact_matching_preserves_native_comparison_identities() {
         let _session = crate::kernel::VerificationSession::enter();
         let (_, _, a, b) = load_pair(MachineIntegerType::Int32);
+        use crate::kernel::test_terms as t;
         let forms = |variable| {
             let mut forms = Vec::new();
             for format in [MachineIntegerType::Int32, MachineIntegerType::UInt32] {
+                let word = t::machine_variable(format, variable);
                 for relation in [
                     CompareRelation::Equal,
                     CompareRelation::LessThan,
@@ -15709,44 +15711,29 @@ mod shared_load_atom_comparison_tests {
                     CompareRelation::GreaterThan,
                     CompareRelation::GreaterEqual,
                 ] {
-                    for constant in [
-                        OldMachineTerm::constant(u32::MAX),
-                        OldMachineTerm::constant_at32(MachineIntegerType::Int32, u32::MAX),
-                        OldMachineTerm::constant_at32(MachineIntegerType::UInt32, u32::MAX),
+                    for (literal, bits) in [
+                        (t::int32_literal(u32::MAX), u32::MAX),
+                        (t::uint32_literal(u32::MAX), u32::MAX),
+                        (t::int32_literal(1), 1),
                     ] {
-                        forms.push(
-                            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-                                format,
-                                relation,
-                                [
-                                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(
-                                        variable,
-                                    )),
-                                    crate::kernel::MachineOperandView::Old(&constant),
-                                ],
-                            ),
+                        let field = t::root_condition::written_comparison(
+                            format,
+                            relation,
+                            [&word, &literal],
                         );
+                        forms.push((format, relation, bits, field));
                     }
                 }
             }
             forms
         };
-        for left in forms(a) {
-            for right in forms(b) {
-                let (lo, ll, lr) = left.as_fact_comparison().unwrap();
-                let (ro, rl, rr) = right.as_fact_comparison().unwrap();
-                // A shared 32-bit literal is one typed root whatever its
-                // written spelling, so equal bits are the same operand.
-                let same = |a: &OldMachineTerm, b: &OldMachineTerm| {
-                    terms_equal_with_load_atoms(a, b, &|_, _| true)
-                        || crate::kernel::MachineOperandView::from(a)
-                            .word32_constant()
-                            .is_some_and(|value| {
-                                crate::kernel::MachineOperandView::from(b).word32_constant()
-                                    == Some(value)
-                            })
-                };
-                let expected = lo == ro && same(&ll, &rl) && same(&lr, &rr);
+        let right_forms = forms(b);
+        for (lf, lr, lb, left) in forms(a) {
+            for (rf, rr, rb, right) in &right_forms {
+                // The callback identifies the two reads. Orders still require
+                // the same signedness and all relations require the same bits.
+                let expected =
+                    lr == *rr && lb == *rb && (lf == *rf || lr == CompareRelation::Equal);
                 assert_eq!(
                     boolean_operands_equal_with_load_atoms(
                         left.producer_view(),

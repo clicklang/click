@@ -5,18 +5,13 @@
 use super::*;
 
 /// A `uint8` value `depth` additions deep over one variable.
-fn deep_uint8_value(depth: u64) -> OldMachineTerm {
-    let mut value = OldMachineTerm::var(Variable(930_000));
+fn deep_uint8_value(depth: u64) -> KernelTerm {
+    use crate::kernel::test_terms as t;
+    let format = MachineIntegerType::UInt8;
+    let mut value = t::machine_variable(format, Variable(930_000));
+    let one = t::machine_literal(format, 1);
     for _ in 0..depth {
-        value = OldMachineTerm::written_binary(
-            MachineIntegerType::UInt8,
-            MachineBinaryOp::Add,
-            value,
-            OldMachineTerm::machine_constant(
-                MachineIntegerConstant::from_signed(MachineIntegerType::UInt8.format(), 1)
-                    .expect("1 is a uint8 value"),
-            ),
-        );
+        value = t::binary_root!(UInt8, Add, value, one.clone());
     }
     value
 }
@@ -33,19 +28,17 @@ fn narrow_comparison_identity_is_constant_in_operand_size() {
         condition.hash(&mut state);
         state.finish()
     };
-    let seven = OldMachineTerm::machine_constant(
-        MachineIntegerConstant::from_signed(MachineIntegerType::UInt8.format(), 7)
-            .expect("7 is a uint8 value"),
-    );
+    use crate::kernel::machine_integer::comparison::{FactOperand, fact_operand_identity_with};
+    use crate::kernel::{MachineOperandView as V, test_terms as t};
+    let format = MachineIntegerType::UInt8;
+    let seven = t::machine_literal(format, 7);
     let mut counts = Vec::new();
     for depth in [16, 64, 256, 1024] {
-        let native = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-            MachineIntegerType::UInt8,
+        let value = deep_uint8_value(depth);
+        let native = t::root_condition::written_comparison(
+            format,
             CompareRelation::LessThan,
-            [
-                crate::kernel::MachineOperandView::Old(&deep_uint8_value(depth)),
-                crate::kernel::MachineOperandView::Old(&seven),
-            ],
+            [&value, &seven],
         );
         let promoted = crate::kernel::machine_integer::comparison::narrow_comparison_as_int32(
             native.producer_view(),
@@ -67,13 +60,22 @@ fn narrow_comparison_identity_is_constant_in_operand_size() {
         );
         let visits = COMPARISON_IDENTITY_VISITS.with(std::cell::Cell::get);
         assert_eq!(hash(&native), hash(&promoted), "depth={depth}");
-        let (native_operator, native_left, native_right) =
-            native.as_fact_comparison().expect("a comparison");
-        let (promoted_operator, promoted_left, promoted_right) =
-            promoted.as_fact_comparison().expect("a comparison");
-        assert_eq!(native_operator, promoted_operator, "depth={depth}");
-        assert_eq!(native_left, promoted_left, "depth={depth}");
-        assert_eq!(native_right, promoted_right, "depth={depth}");
+        for field in [&native, &promoted] {
+            assert!(
+                field.root().unwrap().cached_predicate_operands().is_none(),
+                "ordering or hashing exported a comparison at depth {depth}",
+            );
+            let (ty, relation, operands) = field.producer_view().comparison().unwrap();
+            let (identity_format, [left, right]) =
+                fact_operand_identity_with(ty, relation, operands, V::written_word32);
+            assert_eq!(identity_format, format, "depth={depth}");
+            assert_eq!(relation, CompareRelation::LessThan, "depth={depth}");
+            assert!(
+                matches!(left, FactOperand::Term(V::Shared(root)) if root == &value),
+                "depth={depth}"
+            );
+            assert!(matches!(right, FactOperand::Value(7)), "depth={depth}");
+        }
         counts.push(visits);
     }
     // Two comparisons, each read once per equality and once per order.

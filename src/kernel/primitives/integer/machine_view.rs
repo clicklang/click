@@ -1635,8 +1635,15 @@ impl<'a> MachineOperandView<'a> {
     }
 
     pub(crate) fn binary(self) -> Option<(MachineIntegerType, MachineBinaryOp, [Self; 2])> {
+        let (format, operator, children) = self.binary_roots()?;
+        Some((format, operator, children.map(Self::Shared)))
+    }
+
+    pub(in crate::kernel) fn binary_roots(
+        self,
+    ) -> Option<(MachineIntegerType, MachineBinaryOp, [&'a KernelTerm; 2])> {
         if let Some(value) = self.retained_native_input() {
-            return Self::Old(value).binary();
+            return Self::Old(value).binary_roots();
         }
 
         match self {
@@ -1645,11 +1652,7 @@ impl<'a> MachineOperandView<'a> {
                     format,
                     operator,
                     arguments,
-                } => Some((
-                    *format,
-                    *operator,
-                    [Self::Shared(&arguments[0]), Self::Shared(&arguments[1])],
-                )),
+                } => Some((*format, *operator, arguments.each_ref())),
                 _ => None,
             },
             Self::Old(OldMachineTerm::RetainedBinary {
@@ -1657,11 +1660,7 @@ impl<'a> MachineOperandView<'a> {
                 op,
                 left,
                 right,
-            }) => Some((
-                *format,
-                *op,
-                [Self::Shared(left.root()), Self::Shared(right.root())],
-            )),
+            }) => Some((*format, *op, [left.root(), right.root()])),
             Self::Old(_) => None,
         }
     }

@@ -20,8 +20,11 @@ pub(crate) fn fact_operand_identity<'a>(
     fact_operand_identity_with(format, relation, operands, View::word32_constant)
 }
 
-/// Written keys read only literal words. Proof matching also folds closed
-/// word expressions. The two readers share cast, signedness and widening rules.
+/// K6 reads a 32-bit equality at Int32 through one signedness cast per
+/// side. K8 identifies promotions of two operands of one narrow format
+/// at their source width. An in-range literal can stand for either side.
+/// Written keys read only literals. Proof matching also folds closed
+/// expressions. Neither changes the spelling retained by the condition.
 pub(in crate::kernel) fn fact_operand_identity_with<'a>(
     format: MachineIntegerType,
     relation: CompareRelation,
@@ -96,7 +99,7 @@ pub(in crate::kernel) fn fact_operand_identity_with<'a>(
     }
     let side = |term: View<'a>| {
         // K6: either 32-bit literal spelling denotes the same word in an
-        // equality. Match ComparisonSide's signed identity value without
+        // equality. Read its signed identity value without
         // converting or exporting the surrounding operand.
         if relation == CompareRelation::Equal
             && format.format().bits() == 32
@@ -113,7 +116,6 @@ pub(in crate::kernel) fn fact_operand_identity_with<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kernel::primitives::ComparisonSide;
     use crate::kernel::{MachineBinaryOp, test_terms as terms};
 
     #[test]
@@ -133,12 +135,14 @@ mod tests {
                 crate::kernel::MachineOperandView::Shared(&variable),
             ],
         );
-        let (format, _, left, _) = condition.comparison_fact().unwrap();
+        let (format, relation, operands) = condition.producer_view().comparison().unwrap();
+        let (format, [left, _]) =
+            fact_operand_identity_with(format, relation, operands, View::written_word32);
         assert_eq!(format, MachineIntegerType::Int32);
-        let ComparisonSide::Term(term) = left else {
+        let FactOperand::Term(term) = left else {
             panic!("the comparison keeps its expression")
         };
-        assert!(View::from(term).same_predicate_operand((&operand).into()));
+        assert!(matches!(term, View::Shared(root) if root == &operand));
         let (format, [left, _]) = fact_operand_identity(
             MachineIntegerType::UInt32,
             CompareRelation::Equal,
