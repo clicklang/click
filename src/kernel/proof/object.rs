@@ -3296,7 +3296,7 @@ impl<P: Clone, O: Clone, E: Clone> ProofBranches<ProofBranch<ProofObligation<P, 
 mod tests {
     use super::*;
     use crate::kernel::proof::PropositionObligation;
-    use crate::kernel::{OldMachineTerm, Sort, Term, Variable};
+    use crate::kernel::{Sort, Term, Variable, test_terms as roots};
 
     fn known_computation_proof(
         goal: Proposition,
@@ -3318,40 +3318,43 @@ mod tests {
     fn conditional_match_identity_uses_only_its_operands() {
         use crate::instrumentation::measure_deterministic_work;
         use crate::kernel::{
-            AlgebraicBitvectorMatchArm, AlgebraicTerm, AlgebraicTermNode, AlgebraicType,
-            AlgebraicValue, IntegerTerm, MachineIntegerType, VerificationSession,
+            AlgebraicTerm, AlgebraicTermNode, AlgebraicType, AlgebraicValue, IntegerTerm,
+            KernelMatch, KernelMatchArm, KernelTermImport, KernelType, MachineIntegerType,
+            ProgramType, VerificationSession,
         };
         let _session = VerificationSession::enter();
-        let observe = |term: crate::kernel::MachineOperandView<'_>| {
-            IntegerTerm::from_machine(MachineIntegerType::Int32, term).unwrap()
+        let observe = |term| {
+            IntegerTerm::from_machine(MachineIntegerType::Int32, roots::view(&term)).unwrap()
         };
         let guard = Variable(10);
-        let zero = IntegerTerm::constant_i64(0);
+        let condition = crate::kernel::IntegerComparisonOperator::Equal.condition(
+            observe(roots::int32_var(guard)),
+            IntegerTerm::constant_i64(0),
+        );
+        let mut import = KernelTermImport::for_exact_field_inputs();
+        let scrutinee = import.algebraic(&AlgebraicTerm {
+            algebraic_type: AlgebraicType::parameter("Payload".into()),
+            node: AlgebraicTermNode::Variable(Variable(11)),
+        });
         let conditional = |binder, body| {
-            observe(crate::kernel::MachineOperandView::Old(
-                &OldMachineTerm::If {
-                    condition: crate::kernel::IntegerComparisonOperator::Equal.condition(
-                        observe(crate::kernel::MachineOperandView::Old(
-                            &OldMachineTerm::var(guard),
-                        )),
-                        zero.clone(),
-                    ),
-                    then_term: Box::new(OldMachineTerm::AlgebraicMatch {
-                        scrutinee: Box::new(AlgebraicTerm {
-                            algebraic_type: AlgebraicType::parameter("Payload".into()),
-                            node: AlgebraicTermNode::Variable(Variable(11)),
-                        }),
-                        arms: vec![AlgebraicBitvectorMatchArm {
-                            variant: "Item".into(),
-                            bindings: vec![AlgebraicValue::Program(
-                                crate::kernel::test_terms::int32_variable_value(binder),
-                            )],
-                            body: OldMachineTerm::var(Variable(body)),
-                            binding_names: Default::default(),
-                        }],
-                    }),
-                    else_term: Box::new(OldMachineTerm::constant(0)),
-                },
+            let arm = KernelMatchArm::import(
+                &mut KernelTermImport::for_exact_field_inputs(),
+                "Item",
+                &[AlgebraicValue::Program(roots::int32_variable_value(binder))],
+                roots::int32_variable(body),
+                &Default::default(),
+            );
+            let matched = KernelMatch::new(
+                KernelType::Program(ProgramType::Int32),
+                scrutinee.clone(),
+                vec![arm],
+            )
+            .unwrap()
+            .into_term();
+            observe(roots::int32_if(
+                &condition,
+                matched,
+                roots::int32_literal(0),
             ))
         };
         let equality = |right| {
@@ -3377,12 +3380,8 @@ mod tests {
                 for left in [guard, Variable(1_000 + n)] {
                     facts = facts.with_fact(Proposition::condition_is(
                         crate::kernel::IntegerComparisonOperator::LessThan.condition(
-                            observe(crate::kernel::MachineOperandView::Old(
-                                &OldMachineTerm::var(left),
-                            )),
-                            observe(crate::kernel::MachineOperandView::Old(
-                                &OldMachineTerm::var(Variable(2_000 + n)),
-                            )),
+                            observe(roots::int32_var(left)),
+                            observe(roots::int32_variable(2_000 + n)),
                         ),
                         true,
                     ));
@@ -3846,12 +3845,8 @@ mod tests {
                                 MachineIntegerType::Int32,
                                 CompareRelation::LessEqual,
                                 [
-                                    crate::kernel::MachineOperandView::Old(
-                                        &OldMachineTerm::constant(0),
-                                    ),
-                                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(
-                                        variable,
-                                    )),
+                                    roots::view(&roots::int32_literal(0)),
+                                    roots::view(&roots::int32_var(variable)),
                                 ],
                             ),
                             true,
@@ -3861,12 +3856,8 @@ mod tests {
                                 MachineIntegerType::Int32,
                                 CompareRelation::LessEqual,
                                 [
-                                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(
-                                        variable,
-                                    )),
-                                    crate::kernel::MachineOperandView::Old(
-                                        &OldMachineTerm::constant(16),
-                                    ),
+                                    roots::view(&roots::int32_var(variable)),
+                                    roots::view(&roots::int32_literal(16)),
                                 ],
                             ),
                             true,
@@ -3914,7 +3905,7 @@ mod tests {
                     IntegerTerm::var(accumulator),
                     IntegerTerm::from_machine(
                         MachineIntegerType::Int32,
-                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(item)),
+                        roots::view(&roots::int32_var(item)),
                     )
                     .unwrap(),
                 ),

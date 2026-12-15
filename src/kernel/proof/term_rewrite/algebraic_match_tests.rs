@@ -1,5 +1,4 @@
 use super::*;
-use crate::kernel::{CompareRelation, MachineIntegerType};
 
 pub(super) fn tree_type() -> AlgebraicType {
     let key = AlgebraicValueType::Algebraic {
@@ -256,14 +255,9 @@ fn algebraic_match_normalization_substitutes_integer_fields() {
 
 #[test]
 fn algebraic_conditional_is_one_branch_once_its_condition_is_decided() {
-    let condition = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-        MachineIntegerType::Int32,
-        CompareRelation::Equal,
-        [
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(7))),
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
-        ],
-    );
+    use crate::kernel::test_terms as roots;
+    let condition =
+        roots::conditions::int32_equal(roots::int32_variable(7), roots::int32_literal(0));
     // The smart constructor never builds a decided or branch-equal conditional.
     assert_eq!(
         AlgebraicTerm::if_then_else_stored(
