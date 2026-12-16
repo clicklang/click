@@ -1087,8 +1087,10 @@ impl ScalarStorageKey {
                 return input.stored_word_key();
             }
             _ => {
-                if let Some(view) = float {
-                    return Self::native(view.old_form().expect("float atom key"));
+                if float.is_some() {
+                    return FloatOperandView::argument_root(root)
+                        .expect("float argument producer")
+                        .scalar_storage_key();
                 }
                 if let Some(value) = root.retained_machine_input() {
                     return Self::native(value);

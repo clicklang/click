@@ -393,9 +393,9 @@ impl KernelTerm {
             }
             root = match root.node() {
                 KernelTermNode::MemoryLoad { .. } => return root.read_for_output().map(Cow::Owned),
-                KernelTermNode::MachineObservationInput { observation, .. } => observation
-                    .supplied_root()
-                    .unwrap_or_else(|| observation.producer()),
+                KernelTermNode::MachineObservationInput { observation, .. } => {
+                    observation.written_producer()
+                }
                 _ => return None,
             };
         }

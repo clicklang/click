@@ -625,7 +625,16 @@ impl KernelTermExport {
                                 StoredFloatArithmetic::from_root(root),
                             ));
                         }
-                        _ => values.push(view.old_form().ok_or("unsupported float node")?.clone()),
+                        KernelTermNode::ObservedArgument(_) | KernelTermNode::CallArgument(_) => {
+                            let producer = FloatOperandView::argument_root(root)
+                                .ok_or("unsupported float argument")?;
+                            pending.push(Task::Enter(producer));
+                        }
+                        _ => values.push(
+                            root.float_written_atom()
+                                .ok_or("unsupported float node")?
+                                .clone(),
+                        ),
                     }
                 }
                 Task::Match(matched) => {

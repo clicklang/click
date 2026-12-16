@@ -493,17 +493,20 @@ impl Comparison {
             }
             let atom = |view| match view {
                 Operand::Shared(root)
-                    if matches!(
-                        root.node(),
-                        N::FloatRead(_) | N::FloatLiteral { .. } | N::Variable(_)
-                    ) =>
-                {
-                    Some(view)
-                }
-                Operand::Shared(root)
                     if let Some(float) = crate::kernel::FloatOperandView::from_shared(root) =>
                 {
-                    float.written_input().map(Operand::Old)
+                    match float.scalar_operand() {
+                        Err(input) => Some(input),
+                        Ok(crate::kernel::FloatOperandView::Shared(input))
+                            if matches!(
+                                input.node(),
+                                N::FloatRead(_) | N::FloatLiteral { .. } | N::Variable(_)
+                            ) =>
+                        {
+                            Some(Operand::Shared(input))
+                        }
+                        _ => None,
+                    }
                 }
                 view => Some(view),
             };
@@ -578,8 +581,12 @@ impl Comparison {
             let selected = |view| match view {
                 Operand::Shared(root) => {
                     root.retained_machine_input().map(Operand::Old).or_else(|| {
-                        matches!(root.node(), N::MemoryLoad { .. } | N::FloatRead(_))
-                            .then_some(view)
+                        (matches!(root.node(), N::MemoryLoad { .. } | N::FloatRead(_))
+                            || matches!(
+                                root.node().written_word_slot(),
+                                Some(WrittenWordSlot::Read(..))
+                            ))
+                        .then_some(view)
                     })
                 }
                 Operand::Old(_) => Some(view),
@@ -1613,6 +1620,24 @@ mod tests {
                     selected.read_version_id()
                 );
                 let kind = format.load_kind();
+                let mismatched = crate::kernel::test_terms::float_read_with_kind(
+                    format, selected, &cell, wrong_kind,
+                );
+                let N::ImportedScalar(input) = mismatched.node() else {
+                    panic!("supplied read");
+                };
+                for (other, expected) in [(&read, false), (&mismatched, true)] {
+                    assert_eq!(
+                        Comparison::default().machine_operands_at_boundary(
+                            Operand::Shared(&mismatched),
+                            Operand::Shared(other),
+                            false,
+                            [true, true]
+                        ),
+                        expected
+                    );
+                }
+                assert!(!input.has_cached_exact_read_word());
                 for (at, address, written_kind, expected) in [
                     (selected, cell.clone(), kind, true),
                     (other, cell.clone(), kind, false),

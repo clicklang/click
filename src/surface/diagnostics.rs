@@ -9522,13 +9522,6 @@ fn describe_machine_cell(
     })
 }
 
-pub(super) fn describe_bitvector_with_context(
-    term: &OldMachineTerm,
-    parameter_binding: ParameterBinding<'_>,
-) -> String {
-    describe_machine_operand(MachineOperandView::Old(term), parameter_binding)
-}
-
 pub(super) fn describe_machine_operand(
     operand: MachineOperandView<'_>,
     parameter_binding: ParameterBinding<'_>,
@@ -9632,20 +9625,24 @@ pub(super) fn describe_machine_operand(
             parameter_binding,
         );
     }
+    if let Some(float) = operand.float_operation() {
+        return describe_float_diagnostic_operand(float, parameter_binding);
+    }
+    if operand.thread_handle().is_some() {
+        return format!("{operand:?}");
+    }
+    if let MachineOperandView::Shared(root) = operand
+        && let Some(conversion) = describe_numeric_conversion(root, parameter_binding)
+    {
+        return conversion;
+    }
     match operand {
-        MachineOperandView::Old(OldMachineTerm::FloatArithmetic(operation)) => {
-            describe_float_diagnostic_operand(
-                crate::kernel::FloatOperandView::Shared(&operation.root()),
-                parameter_binding,
-            )
-        }
-        MachineOperandView::Old(word @ OldMachineTerm::SharedLeaf(_)) => format!("{word:?}"),
         MachineOperandView::Old(_) => unreachable!("written machine operand head handled above"),
         // A carried application can still have a written descriptor. Keep the
         // bridge at the untyped input, away from its arithmetic parents.
-        MachineOperandView::Shared(_) => {
-            describe_bitvector_with_context(&operand.written_predicate_operand(), parameter_binding)
-        }
+        MachineOperandView::Shared(_) => describe(MachineOperandView::Old(
+            &operand.written_predicate_operand(),
+        )),
     }
 }
 
@@ -10087,6 +10084,18 @@ fn describe_retained_float_read(
     .or_else(|| Some(describe_load_at(address.written().ok()?, binding)))
 }
 
+fn describe_numeric_conversion(
+    root: &crate::kernel::KernelTerm,
+    binding: ParameterBinding<'_>,
+) -> Option<String> {
+    let (name, source) = root.numeric_conversion_parts()?;
+    let source = match crate::kernel::FloatOperandView::from_shared(source) {
+        Some(value) => describe_float_diagnostic_operand(value, binding),
+        None => describe_machine_operand(MachineOperandView::Shared(source), binding),
+    };
+    Some(format!("{name}({source})"))
+}
+
 fn describe_float_diagnostic_operand(
     operand: crate::kernel::FloatOperandView<'_>,
     binding: ParameterBinding<'_>,
@@ -10136,12 +10145,8 @@ fn describe_float_diagnostic_operand(
             return describe_parameter_machine_operand(MachineOperandView::Shared(root), binding)
                 .unwrap_or_else(|| describe_machine_variable(variable, binding));
         }
-        if let Some((name, source)) = root.numeric_conversion_parts() {
-            let source = match FloatOperandView::from_shared(source) {
-                Some(value) => describe_float_diagnostic_operand(value, binding),
-                None => describe_machine_operand(MachineOperandView::Shared(source), binding),
-            };
-            return format!("{name}({source})");
+        if let Some(conversion) = describe_numeric_conversion(root, binding) {
+            return conversion;
         }
         match root.node() {
             Node::If {
@@ -10347,6 +10352,32 @@ mod float_diagnostic_tests {
         KernelType, ProgramPoint, StoredConditionTerm, SymbolicMemory,
     };
     #[test]
+    fn handle_and_conversion_diagnostics_inspect_their_typed_inputs() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let handle = KernelTerm::thread_handle(crate::kernel::ThreadHandleId(37));
+        let literal = float_literal(KernelFloatType::Float32, MachineIntegerType::UInt32, 17);
+        let converted = KernelTerm::numeric_float_convert(
+            ProgramType::Int32,
+            ProgramType::Float32,
+            literal.clone(),
+        )
+        .unwrap();
+        let before = KernelTermExport::machine_export_count();
+        let describe = |term: &KernelTerm| {
+            describe_machine_operand(
+                MachineOperandView::Shared(term),
+                ParameterBinding::default(),
+            )
+        };
+        assert_eq!(describe(&handle), "ThreadHandle(ThreadHandleId(37))");
+        assert_eq!(describe(&converted), "c_float32_to_int32(17u32)");
+        assert_eq!(KernelTermExport::machine_export_count(), before);
+        for root in [handle, literal, converted] {
+            assert!(!root.has_cached_machine_leaf());
+        }
+    }
+
+    #[test]
     fn a_click_call_in_a_word_spells_its_arguments() {
         let _session = crate::kernel::VerificationSession::enter();
         let call = written_mixed_call(
@@ -10430,6 +10461,13 @@ mod float_diagnostic_tests {
                 KernelTerm::float_classify(format, FloatClassification::Finite, sum.clone())
                     .unwrap();
             let sum_spelling = format!("(-{location} + {payload})");
+            let before = KernelTermExport::float_export_count();
+            assert_eq!(
+                describe_machine_operand(MachineOperandView::Shared(&sum), names),
+                sum_spelling
+            );
+            assert_eq!(KernelTermExport::float_export_count(), before);
+            assert!(!sum.has_cached_machine_leaf());
             assert_eq!(
                 describe_execution_value(
                     &crate::kernel::ExecutionValue::Shared(sum.clone()),

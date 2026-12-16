@@ -166,13 +166,13 @@ pub(in crate::surface) fn diagnostic_machine_binder(
 }
 
 /// Read the producer of a floating label, including an explicitly supplied word.
-fn float_label_operand(value: crate::kernel::FloatOperandView<'_>) -> MachineOperandView<'_> {
+pub(in crate::surface) fn float_label_operand(
+    value: crate::kernel::FloatOperandView<'_>,
+) -> MachineOperandView<'_> {
     use crate::kernel::FloatOperandView;
-    match value {
+    match value.producer() {
         FloatOperandView::Native(_, word) => MachineOperandView::Old(word),
-        FloatOperandView::Shared(root) => value
-            .written_input()
-            .map_or(MachineOperandView::Shared(root), MachineOperandView::Old),
+        FloatOperandView::Shared(root) => MachineOperandView::Shared(root),
     }
 }
 

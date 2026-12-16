@@ -166,6 +166,14 @@ impl<'a> FloatOperandView<'a> {
         match self.producer() {
             Self::Native(_, word) => Err(word.into()),
             Self::Shared(root) => match root.node() {
+                KernelTermNode::ImportedScalar(_)
+                    if matches!(
+                        root.node().written_word_slot(),
+                        Some(WrittenWordSlot::Read(..))
+                    ) =>
+                {
+                    Err(MachineOperandView::Shared(root))
+                }
                 KernelTermNode::ImportedScalar(input) => Err(input.value().into()),
                 _ => Ok(Self::Shared(root)),
             },
@@ -265,40 +273,6 @@ impl<'a> FloatOperandView<'a> {
                 _ => None,
             },
         }
-    }
-    /// Read a supplied word. Legacy consumers of an exact call slot may explicitly
-    /// request the selected float's compatibility word.
-    pub(crate) fn written_input(self) -> Option<&'a OldMachineTerm> {
-        match self {
-            Self::Native(_, word) => Some(word),
-            Self::Shared(root) => match root.node() {
-                KernelTermNode::ImportedScalar(input) => Some(input.value()),
-                KernelTermNode::ObservedArgument(_) | KernelTermNode::CallArgument(_) => {
-                    if let Some(producer) = Self::selected_operand(root) {
-                        return producer.written_operand();
-                    }
-                    let PureFunctionArgument::Value(value) = root.written_argument()? else {
-                        return None;
-                    };
-                    Self::from_value(value)?.written_input()
-                }
-                _ => None,
-            },
-        }
-    }
-    /// Explicit selected native reading of an atom or supplied word.
-    pub(crate) fn old_form(self) -> Option<&'a OldMachineTerm> {
-        if let Self::Shared(root) = self
-            && matches!(
-                root.node(),
-                KernelTermNode::FloatRead(_)
-                    | KernelTermNode::FloatLiteral { .. }
-                    | KernelTermNode::Variable(_)
-            )
-        {
-            return root.float_written_atom();
-        }
-        self.written_input()
     }
 }
 

@@ -798,9 +798,7 @@ pub(crate) fn term_width(operand: MachineOperandView<'_>) -> WidthResult {
         node if let Some((_, slots)) = node.written_word_slots() => call_width(slots),
         // TODO(M5-delete): opaque machine inputs still supply written operands.
         KernelTermNode::MachineObservationInput { observation, .. } => {
-            let producer = observation
-                .supplied_root()
-                .unwrap_or_else(|| observation.producer());
+            let producer = observation.written_producer();
             term_width(MachineOperandView::Shared(producer))
         }
         KernelTermNode::ObservedArgument(_) | KernelTermNode::CallArgument(_) => {
