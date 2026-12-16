@@ -23,6 +23,19 @@ fn reads() -> [KernelTerm; 3] {
         )
     })
 }
+fn assert_source_cells_cold(read: &KernelTerm) {
+    let (point, _, _) = MachineOperandView::Shared(read)
+        .written_read_parts()
+        .unwrap();
+    let source = point.seen_memory();
+    let cells = source.memory().cells.concrete();
+    assert!(!cells.is_empty());
+    for (_, value) in cells.iter() {
+        let root = value.value().shared().expect("retained cell");
+        assert!(!root.has_boxed_machine_output());
+    }
+}
+
 fn scaled(root: &KernelTerm) -> AddressOffset {
     AddressOffset::int32_scaled(
         MachineOperandView::Shared(root).retain(MachineIntegerType::Int32),
@@ -69,6 +82,9 @@ fn state_indices_preserve_operand_syntax_and_frame_limits() {
                 assert_eq!(KernelTermExport::machine_export_count(), exports);
             }
         }
+    }
+    for read in [&before, &separate, &overlap] {
+        assert_source_cells_cold(read);
     }
     let cast = |value| {
         terms::machine_cast_spelled(
@@ -130,13 +146,20 @@ fn state_source_index_matches_retained_signed_and_unsigned_ring_terms() {
             true,
         );
         let parent = PureFactContext::new();
-        let context = parent.clone().assume_proposition(fact.clone());
         let exports = KernelTermExport::machine_export_count();
+        let context = parent.clone().assume_proposition(fact.clone());
+        // Registration follows the exact source cell to collect its dependencies.
+        // Both registration and subsequent lookups leave that cell unprojected.
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert_source_cells_cold(&before);
         assert!(context.has_pointer_offset_state_fact(&target, &end.clone()));
         assert!(context.has_pointer_offset_state_fact(&end.clone(), &target));
         assert!(!context.has_pointer_offset_state_fact(&changed, &end.clone()));
         assert!(!parent.has_pointer_offset_state_fact(&target, &end.clone()));
         assert_eq!(KernelTermExport::machine_export_count(), exports);
+        for read in [&before, &separate, &overlap] {
+            assert_source_cells_cold(read);
+        }
     }
 }
 

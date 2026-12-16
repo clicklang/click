@@ -3,27 +3,6 @@
 use super::*;
 use crate::kernel::primitives::float_conversion::numeric_float_conversion_name;
 
-#[derive(Clone, Copy)]
-pub(crate) enum FloatConversionOperand<'a> {
-    Shared(&'a KernelTerm),
-}
-impl<'a> FloatConversionOperand<'a> {
-    pub(crate) fn shared(self) -> Option<&'a KernelTerm> {
-        match self {
-            Self::Shared(root) => Some(root),
-        }
-    }
-
-    pub(crate) fn source_type(self) -> ProgramType {
-        match self {
-            Self::Shared(root) => match root.ty() {
-                KernelType::Program(source) => *source,
-                _ => unreachable!("numeric conversion operand"),
-            },
-        }
-    }
-}
-
 impl<'a> FloatOperandView<'a> {
     pub(crate) fn widened_float32(self) -> Option<Self> {
         self.float_conversion_operand(KernelFloatType::Float32, KernelFloatType::Float64)
@@ -41,11 +20,8 @@ impl<'a> FloatOperandView<'a> {
         if self.format() != target {
             return None;
         }
-        match self.conversion()? {
-            FloatConversionOperand::Shared(root) => {
-                Some(Self::from_shared(root)?).filter(|operand| operand.format() == source)
-            }
-        }
+        let (_, root) = self.conversion()?;
+        Self::from_shared(root).filter(|operand| operand.format() == source)
     }
 
     /// A retained conversion's C name and source operand.
@@ -54,14 +30,14 @@ impl<'a> FloatOperandView<'a> {
         root.numeric_conversion_parts()
     }
 
-    pub(crate) fn conversion(self) -> Option<FloatConversionOperand<'a>> {
-        match self {
-            Self::Shared(root) => match root.node() {
-                KernelTermNode::FloatConvert { operand, .. } => {
-                    Some(FloatConversionOperand::Shared(operand))
-                }
-                _ => None,
-            },
+    /// The declared source type and its original operand travel together.
+    pub(crate) fn conversion(self) -> Option<(ProgramType, &'a KernelTerm)> {
+        let Self::Shared(root) = self;
+        match root.node() {
+            KernelTermNode::FloatConvert {
+                source, operand, ..
+            } => Some((*source, operand)),
+            _ => None,
         }
     }
 }
@@ -116,13 +92,6 @@ impl KernelTerm {
             },
         ))
     }
-}
-
-#[cfg(test)]
-pub(super) fn float_conversion_name(source: ProgramType, target: KernelFloatType) -> String {
-    numeric_float_conversion_name(source, target.program_type())
-        .expect("typed float conversion")
-        .to_owned()
 }
 
 #[cfg(test)]
@@ -240,15 +209,15 @@ mod tests {
                 let input = KernelTerm::variable(KernelType::Program(source), Variable(999960));
                 let root = KernelTerm::float_convert(target, source, input.clone()).unwrap();
                 let count = KernelTermExport::machine_export_count();
-                let view = FloatOperandView::from_shared(&root)
+                let (format, operand) = FloatOperandView::from_shared(&root)
                     .unwrap()
                     .conversion()
                     .unwrap();
-                assert_eq!(view.source_type(), source);
+                assert_eq!(format, source);
                 assert_eq!(root.children().len(), 1);
                 assert_eq!(root.children()[0].ty(), &KernelType::Program(source));
                 assert_eq!(KernelTermExport::machine_export_count(), count);
-                assert_eq!(view.shared(), Some(&input));
+                assert_eq!(operand, &input);
                 round_trip_float(&root);
             }
         }

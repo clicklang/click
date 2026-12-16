@@ -361,6 +361,16 @@ impl TermRewrite<'_> {
         if let Some(value) = self.rewrite_retained_algebraic_child(child) {
             return value;
         }
+        // A mathematical integer is already the root used by the integer
+        // rewriter. Keep captured arguments on their supplied descriptors.
+        if child.ty() == &KernelType::Integer && child.written_argument().is_none() {
+            let value = SharedIntegerTerm::from_root(child.clone());
+            let rewritten = self.integer_shared(&value);
+            return self
+                .refusal_status()
+                .is_none()
+                .then(|| SharedIntegerTerm::from(rewritten).root().clone());
+        }
         let argument = self.fold_integer_bridge.argument(child).ok()?;
         let rewritten = self.argument(&argument);
         if self.refusal_status().is_some() {

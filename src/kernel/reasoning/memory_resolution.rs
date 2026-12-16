@@ -4184,19 +4184,16 @@ fn canonical_memory_for_pointer_load_uncached(
     let mut visited = 0usize;
     // Lazily: the collection below stops at the first cell that is not a
     // cached load, so an ordinary store costs one visit, not every cell.
-    let observable: Box<dyn Iterator<Item = (&Address, &ProgramValue)>> = match &reachable {
-        Some(reachable) => Box::new(reachable.iter().map(|(p, v)| (p, v.native()))),
-        None => Box::new(
-            candidates
-                .entries(memory.cells.concrete())
-                .map(|(p, v)| (p, v.native())),
-        ),
-    };
+    let observable: Box<dyn Iterator<Item = (&Address, &crate::kernel::StoredMemoryValue)>> =
+        match &reachable {
+            Some(reachable) => Box::new(reachable.iter()),
+            None => Box::new(candidates.entries(memory.cells.concrete())),
+        };
     let materialization_sources = observable
         .inspect(|_| visited += 1)
         .filter(|(cell_pointer, _)| cell_pointer.base.observable_by_load(&pointer.base))
         .map(|(cell_pointer, value)| {
-            let source = materialized_cell_source(cell_pointer, value)?;
+            let source = retained_cell_source(cell_pointer, value)?;
             Some(canonical_memory_for_pointer_load(&source, cell_pointer))
         })
         .chain(
@@ -4266,10 +4263,10 @@ fn canonical_memory_for_pointer_load_uncached(
     // longer holds (pinned by
     // `a_load_projection_jump_does_not_restore_a_havocked_cell`).
     let mut cells = (*canonical.cells).clone();
-    let keep = |cell_pointer: &Address, value: &ProgramValue| {
+    let keep = |cell_pointer: &Address, _, width| {
         cell_pointer.base.observable_by_load(&pointer.base)
-            && !cell_disjoint_from_load_by_constant_offset(cell_pointer, value, pointer)
-            && (!jumped || memory.cells.get(cell_pointer).is_some())
+            && !cell_disjoint_from_load_by_constant_offset(cell_pointer, width, pointer)
+            && (!jumped || memory.cells.contains_key(cell_pointer))
     };
     // A load through an unresolved pointer observes every pointer-reachable
     // cell outside a few key ranges; projecting from the store's maintained
@@ -4296,7 +4293,7 @@ fn canonical_memory_for_pointer_load_uncached(
             cell_pointer.base.observable_by_load(&pointer.base)
                 && !cell_disjoint_from_load_by_constant_offset(
                     cell_pointer,
-                    value.native(),
+                    value.physical_cell_width(),
                     pointer,
                 )
         })
@@ -4846,7 +4843,7 @@ fn run_slots_kept_by_load_projection_set(run: &CellRun, pointer: &Address) -> Sl
 /// disjoint from it.
 fn cell_disjoint_from_load_by_constant_offset(
     cell_pointer: &Address,
-    value: &ProgramValue,
+    width: u32,
     load_pointer: &Address,
 ) -> bool {
     // Offsets are only comparable inside one block. Two blocks that may be
@@ -4861,7 +4858,7 @@ fn cell_disjoint_from_load_by_constant_offset(
         return false;
     }
     // A `Void` cell holds no bytes, so it spans no interval to compare.
-    let cell_width = i64::from(value.byte_width());
+    let cell_width = i64::from(width);
     if cell_width == 0 {
         return false;
     }
@@ -5389,6 +5386,32 @@ impl StoreByteInterval {
     }
 }
 
+// A word32 cell can lend its exact operand under the same admission
+// check used for its program descriptor. Keep pointer evidence, failed
+// projections and the remaining domains on their original route.
+fn retained_cell_source(
+    cell_pointer: &Address,
+    value: &crate::kernel::StoredMemoryValue,
+) -> Option<SharedMemory> {
+    use crate::kernel::primitives::{RetainedInt32, RetainedUInt32};
+    if !value.has_pointer_integer_payload()
+        && let Some(root) = value.value().shared()
+    {
+        if RetainedInt32::accepts_exact_root(root) {
+            return materialized_operand_source(
+                cell_pointer,
+                MachineOperandView::Shared(root),
+                crate::kernel::LoadKind::Int32,
+            );
+        }
+        // The unsigned cell does not select a signed load variable.
+        if RetainedUInt32::accepts_exact_root(root) {
+            return None;
+        }
+    }
+    materialized_cell_source(cell_pointer, value.native())
+}
+
 /// The source state a materialization cell stands for: a cell at `p`
 /// whose value is `load(source, p)`, or — with terms canonical at creation —
 /// the load variable registered for a load of `p`, whose source the registry
@@ -5444,6 +5467,18 @@ fn materialized_cell_source(cell_pointer: &Address, value: &ProgramValue) -> Opt
         ProgramValue::Parameter(_) => return None,
         ProgramValue::Void | ProgramValue::UInt32(_) => return None,
     };
+    materialized_operand_source(
+        cell_pointer,
+        operand,
+        crate::kernel::LoadKind::of_value(value)?,
+    )
+}
+
+fn materialized_operand_source(
+    cell_pointer: &Address,
+    operand: MachineOperandView<'_>,
+    expected: crate::kernel::LoadKind,
+) -> Option<SharedMemory> {
     let read;
     let (point, pointer, kind) = match operand.written_read_parts() {
         Some(parts) => parts,
@@ -5457,7 +5492,7 @@ fn materialized_cell_source(cell_pointer: &Address, value: &ProgramValue) -> Opt
         }
     };
     // A narrower or differently signed read in the cell does not name its value.
-    (pointer == cell_pointer && kind.reads_value(value)).then(|| point.seen_memory())
+    (pointer == cell_pointer && kind == expected).then(|| point.seen_memory())
 }
 
 pub(in crate::kernel) fn memories_match_for_pointer_load_under_assumptions(
@@ -5713,6 +5748,9 @@ fn external_load_projection_retains_aliases_across_cell_updates() {
                 "{pointer:?} through {load:?}"
             );
         }
+    }
+    for (_, cell) in memory.cells.concrete().iter() {
+        assert!(!cell.value().shared().unwrap().has_boxed_machine_output());
     }
     let updated = memory.clone().store(
         pointers[0].clone(),

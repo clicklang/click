@@ -12533,7 +12533,7 @@ mod tests {
         let other = Address::symbolic(Variable(1_007_491));
         let null = Address::null();
         let exports = KernelTermExport::machine_export_count();
-        let words = crate::omt_census::bits_conversion_count();
+        let conversions = crate::omt_census::conversion_count();
         for (from, to, expected) in [
             (&other, &null, root.clone()),
             (
@@ -12547,7 +12547,7 @@ mod tests {
             assert_eq!(rewrite.shared_machine_operand(&root).unwrap(), expected);
             assert_eq!(rewrite.refusal(), None);
         }
-        assert_eq!(crate::omt_census::bits_conversion_count(), words);
+        assert_eq!(crate::omt_census::conversion_count(), conversions);
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
@@ -12733,7 +12733,8 @@ mod tests {
             let [a, b] =
                 [1_007_590, 1_007_591].map(|id| KernelTerm::variable(ty.clone(), Variable(id)));
             let literal = format.literal_from_bits(0x3f80_0000);
-            let before = crate::omt_census::bits_conversion_count();
+            let machine_outputs = crate::kernel::KernelTermExport::machine_export_count();
+            let conversions = crate::omt_census::conversion_count();
             let exports = KernelTermExport::float_export_count();
             let program_values = BTreeMap::from([(
                 Variable(1_007_590),
@@ -12761,7 +12762,11 @@ mod tests {
             for leaf in [&a, &b, &literal, &slot] {
                 assert!(!leaf.has_cached_machine_leaf());
             }
-            assert_eq!(crate::omt_census::bits_conversion_count(), before);
+            assert_eq!(crate::omt_census::conversion_count(), conversions);
+            assert_eq!(
+                crate::kernel::KernelTermExport::machine_export_count(),
+                machine_outputs
+            );
             assert_eq!(KernelTermExport::float_export_count(), exports);
         }
     }
@@ -12886,12 +12891,17 @@ mod tests {
             let (integer, algebraic) = (BTreeMap::new(), BTreeMap::new());
             let mut rewrite =
                 TermRewrite::for_typed_variables(&program_values, &integer, &algebraic);
-            let conversions = crate::omt_census::bits_conversion_count();
+            let machine_outputs = crate::kernel::KernelTermExport::machine_export_count();
+            let conversions = crate::omt_census::conversion_count();
             assert_eq!(
                 rewrite.float_root(FloatOperandView::Shared(&sum(&a))),
                 sum(&b)
             );
-            assert_eq!(crate::omt_census::bits_conversion_count(), conversions);
+            assert_eq!(crate::omt_census::conversion_count(), conversions);
+            assert_eq!(
+                crate::kernel::KernelTermExport::machine_export_count(),
+                machine_outputs
+            );
             assert!(rewrite.replaced_anything());
             let mut unchanged =
                 TermRewrite::for_typed_variables(&program_values, &integer, &algebraic);
@@ -15225,9 +15235,14 @@ mod pointer_integer_rewrite_tests {
         let (source, replacement) = (word(1_007_680), word(1_007_681));
         let mut rewrite = TermRewrite::for_bits(&source, &replacement);
         let input = compare(1_007_680);
-        let conversions = crate::omt_census::bits_conversion_count();
+        let machine_outputs = crate::kernel::KernelTermExport::machine_export_count();
+        let conversions = crate::omt_census::conversion_count();
         let output = rewrite.rewrite_written_field(&input);
-        assert_eq!(crate::omt_census::bits_conversion_count(), conversions);
+        assert_eq!(crate::omt_census::conversion_count(), conversions);
+        assert_eq!(
+            crate::kernel::KernelTermExport::machine_export_count(),
+            machine_outputs
+        );
         assert_eq!(rewrite.refusal(), None);
         assert!(rewrite.replaced_anything());
         assert_eq!(output, compare(1_007_681));
@@ -15263,9 +15278,14 @@ mod pointer_integer_rewrite_tests {
 
         let mut rewrite = TermRewrite::for_bits(&source, &replacement);
         // Walking the observation must not convert it.
-        let conversions = crate::omt_census::bits_conversion_count();
+        let machine_outputs = crate::kernel::KernelTermExport::machine_export_count();
+        let conversions = crate::omt_census::conversion_count();
         let output = rewrite.integer(&input);
-        assert_eq!(crate::omt_census::bits_conversion_count(), conversions);
+        assert_eq!(crate::omt_census::conversion_count(), conversions);
+        assert_eq!(
+            crate::kernel::KernelTermExport::machine_export_count(),
+            machine_outputs
+        );
         assert!(rewrite.replaced_anything());
         assert_eq!(rewrite.refusal(), None);
         let IntegerTerm::Machine(output) = output else {

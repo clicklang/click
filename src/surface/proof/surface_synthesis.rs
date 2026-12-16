@@ -11907,11 +11907,9 @@ fn variable_spells_uint64(
     })
 }
 
-/// Whether [`raise_old_word`] spells `term` as a `uint32`
-/// expression: by the name of a `uint32` local or parameter, or as
-/// arithmetic the usual conversions make `uint32` because one operand is.
-/// It follows that function's choice of name, so it reads one local or
-/// parameter per name in the term.
+/// Whether the raised expression has type `uint32`. Follow the same local
+/// and parameter names as the raiser before inspecting casts and arithmetic.
+/// Each name lookup examines one local or parameter.
 fn bitvector_spells_uint32(
     term: MachineOperandView<'_>,
     parameter_binding: ParameterBinding<'_>,

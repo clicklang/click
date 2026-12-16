@@ -1942,7 +1942,8 @@ fn nested_float_call_carriers_keep_shared_arguments_in_linear_work() {
         let from = int32_var(word);
         let to = int32_literal(7);
         let mut rewrite = TermRewrite::for_bits_checked(&from, &to);
-        let before = crate::omt_census::bits_conversion_count();
+        let machine_outputs = crate::kernel::KernelTermExport::machine_export_count();
+        let conversions = crate::omt_census::conversion_count();
         let (mut rewritten, work) = crate::instrumentation::measure_deterministic_work(|| {
             rewrite.float_root(FloatOperandView::Shared(&root))
         });
@@ -1973,7 +1974,11 @@ fn nested_float_call_carriers_keep_shared_arguments_in_linear_work() {
             KernelTerm::variable(KernelType::Integer, integer)
         );
         assert!(call.shared_machine_arguments[1].is_none());
-        assert_eq!(crate::omt_census::bits_conversion_count(), before);
+        assert_eq!(crate::omt_census::conversion_count(), conversions);
+        assert_eq!(
+            crate::kernel::KernelTermExport::machine_export_count(),
+            machine_outputs
+        );
         assert!(!root.has_cached_machine_leaf());
         assert_eq!(KernelTermExport::float_export_count(), exports);
     }

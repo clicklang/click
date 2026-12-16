@@ -2597,7 +2597,7 @@ fn evaluate_retained_memory_load_case(
             let normalized = std::cell::OnceCell::new();
             let visited = reduced.retain_only_candidates_by(
                 &candidates,
-                |stored_pointer, stored_value| {
+                |stored_pointer, stored_type, stored_width| {
                     // Dropping a cell names this load at a state that no longer
                     // records it, so the question is the same byte question
                     // `1a3b2701` put in front of the three state comparisons:
@@ -2608,7 +2608,10 @@ fn evaluate_retained_memory_load_case(
                     !(alias_cache.resolution_distinct(&pointer, stored_pointer, split)
                         && access_byte_overlap(
                             stored_pointer,
-                            crate::kernel::assumptions::access_extent_of_value(stored_value),
+                            crate::kernel::assumptions::access_extent_of_type(
+                                stored_type,
+                                stored_width,
+                            ),
                             &pointer,
                             crate::kernel::AccessExtent::of_type(value_type),
                             split,

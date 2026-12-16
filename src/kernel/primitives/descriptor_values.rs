@@ -214,7 +214,11 @@ impl<const SIGNED: bool, const BITS: u8> RetainedWrittenInteger<SIGNED, BITS> {
     }
 
     pub(crate) fn from_exact_root(root: &KernelTerm) -> Option<Self> {
-        (root.ty() == &KernelType::Program(Self::FORMAT.program_type())
+        Self::accepts_exact_root(root).then(|| Self::from_admitted_root(root.clone()))
+    }
+
+    pub(in crate::kernel) fn accepts_exact_root(root: &KernelTerm) -> bool {
+        root.ty() == &KernelType::Program(Self::FORMAT.program_type())
             && (!matches!(root.node(), KernelTermNode::MemoryLoad { .. })
                 || root.selected_read_load().is_some()
                 || root.owned_integer_read().is_some())
@@ -227,8 +231,7 @@ impl<const SIGNED: bool, const BITS: u8> RetainedWrittenInteger<SIGNED, BITS> {
                         .is_none_or(|kind| {
                             LoadKind::of_type(Self::FORMAT.program_type()) == Some(kind)
                         })
-            })
-        .then(|| Self::from_admitted_root(root.clone()))
+            }
     }
 
     pub(in crate::kernel) fn variable(variable: Variable) -> Self {

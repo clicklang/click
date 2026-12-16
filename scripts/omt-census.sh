@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
-# Counts the run-time conversions to the old term format (`src/omt_census.rs`)
-# over the mdtest and example corpus, and prints the total, the total per
-# kind, and the top sites. It is the milestone metric for "nothing builds an
-# old-format value at run time"; it is a measurement, not the gate.
+# Count conversions from kernel terms to native carriers across the mdtests
+# and examples. Report outermost conversions by kind and caller.
 #
 #     scripts/omt-census.sh [REPORT_DIR] [JOBS]
 #
@@ -10,11 +8,6 @@
 # JOBS (default 4) CPUs, which bounds their fixture pools. Each process writes
 # its counts at exit to REPORT_DIR (default: a fresh directory under target/);
 # this script adds them up. Fixture verdicts do not affect the count.
-#
-# It also counts every call of a retiring route (`omt_census::count_call`),
-# such as `raise_old_word`, by call site, and lists the route's
-# written call sites, so a route's remaining callers and how often the corpus
-# reaches each are one report.
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
@@ -69,26 +62,12 @@ for path in glob.glob(os.path.join(report, "omt-*.tsv")):
             count, kind, site = line.rstrip("\n").split("\t")
             sites[(kind, site)] += int(count)
             kinds[kind] += int(count)
-# Route calls are counted per call site, not as conversions.
-ROUTES = {"raise_old_word"}
-total = sum(count for kind, count in kinds.items() if kind not in ROUTES)
-print(f"old-format conversions: {total} over {processes} processes (corpus run {elapsed}s wall)")
+total = sum(kinds.values())
+print(f"native carrier conversions: {total} over {processes} processes (corpus run {elapsed}s wall)")
 print("\nby kind:")
 for kind, count in kinds.most_common():
-    if kind not in ROUTES:
-        print(f"  {count:>10}  {kind}")
+    print(f"  {count:>10}  {kind}")
 print("\ntop 30 sites:")
-for (kind, site), count in [item for item in sites.most_common() if item[0][0] not in ROUTES][:30]:
+for (kind, site), count in sites.most_common(30):
     print(f"  {count:>10}  {kind:<28} {site}")
-for route in sorted(ROUTES):
-    calls = [(site, count) for (kind, site), count in sites.most_common() if kind == route]
-    print(f"\n{route} calls by call site: {sum(count for _, count in calls)} at {len(calls)} sites")
-    for site, count in calls:
-        print(f"  {count:>10}  {site}")
 PY
-
-# The written call sites of each retiring route, reached or not.
-echo
-echo "raise_old_word written call sites (definition and recursion included):"
-git grep -n -w raise_old_word -- 'src/*.rs' ':!*tests.rs' ':!src/scaling_tests' \
-    | awk -F: '{print "  " $1 ":" $2}'

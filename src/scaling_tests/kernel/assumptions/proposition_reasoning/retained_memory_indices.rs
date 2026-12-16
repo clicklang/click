@@ -4,7 +4,7 @@ fn growing_state_index_comparisons_and_fingerprints_retain_dags() {
     for size in [16, 64, 256] {
         let _session = VerificationSession::enter();
         let [before, separate, _] = reads();
-        let (mut a, mut b) = (before, separate);
+        let (mut a, mut b) = (before.clone(), separate.clone());
         let context = PureFactContext::new();
         let exports = KernelTermExport::machine_export_count();
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -30,6 +30,8 @@ fn growing_state_index_comparisons_and_fingerprints_retain_dags() {
             }
         });
         assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert_source_cells_cold(&before);
+        assert_source_cells_cold(&separate);
         samples.push(work);
     }
     assert!(

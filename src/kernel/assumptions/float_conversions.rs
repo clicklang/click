@@ -47,11 +47,10 @@ pub(super) fn fingerprint(root: FloatOperandView<'_>, policy: OperandFingerprint
         }
         let mut hash = std::collections::hash_map::DefaultHasher::new();
         value.format().hash(&mut hash);
-        let children = if let Some(conversion) = value.conversion() {
+        let children = if let Some((source, root)) = value.conversion() {
             0u8.hash(&mut hash);
-            conversion.source_type().hash(&mut hash);
-            let root = conversion.shared().expect("selected conversion operand");
-            if KernelFloatType::from_program_type(conversion.source_type()).is_some() {
+            source.hash(&mut hash);
+            if KernelFloatType::from_program_type(source).is_some() {
                 vec![FloatOperandView::Shared(root)]
             } else {
                 let operand = MachineOperandView::Shared(root);
