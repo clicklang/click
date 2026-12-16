@@ -3962,12 +3962,15 @@ mod tests {
             let from = roots::machine_variable(format, Variable(74101));
             let to = roots::machine_literal(format, 7);
             let read = roots::int32_read_value(point.clone(), address.clone());
-            let call = SharedPureApplication::intern_declared(
+            let call = SharedPureApplication::retained_slot_fixture(
                 "prefix".into(),
-                vec![
-                    PureFunctionArgument::Value(read),
-                    PureFunctionArgument::Value(roots::machine_value(format, from.clone())),
-                    PureFunctionArgument::Value(
+                &[
+                    crate::kernel::ApplicationSlot::scalar_fixture(read),
+                    crate::kernel::ApplicationSlot::scalar_fixture(roots::machine_value(
+                        format,
+                        from.clone(),
+                    )),
+                    crate::kernel::ApplicationSlot::scalar_fixture(
                         MachineIntegerType::UInt8.symbolic_value(Variable(74101)),
                     ),
                 ],

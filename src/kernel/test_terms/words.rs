@@ -240,6 +240,18 @@ pub(crate) fn written_slot(format: MachineIntegerType, argument: KernelTerm) -> 
     KernelTerm::from_written_word_slot(format, slot)
 }
 
+pub(in crate::kernel) fn written_mixed_slots(
+    format: MachineIntegerType,
+    name: &str,
+    slots: impl IntoIterator<Item = crate::kernel::ApplicationSlot>,
+    declared: crate::kernel::DeclaredResultType,
+) -> KernelTerm {
+    KernelTerm::from_written_word_slot(
+        format,
+        crate::kernel::WrittenWordSlot::mixed_slot_fixture(name.into(), slots, declared),
+    )
+}
+
 pub(crate) fn written_mixed_call(
     format: MachineIntegerType,
     name: &str,
@@ -251,6 +263,42 @@ pub(crate) fn written_mixed_call(
 
 /// An opaque call whose single argument has its own declared result and
 /// ordered arguments of potentially different sorts.
+/// The same retained scalar at a declared call and inside an unsized word slot.
+pub(crate) fn wrapped_scalar_call(
+    format: MachineIntegerType,
+    outer: &str,
+    name: &str,
+    first: crate::kernel::PureFunctionArgument,
+    word: crate::kernel::ProgramValue,
+) -> (crate::kernel::SharedPureApplication, KernelTerm) {
+    use crate::kernel::ApplicationSlot;
+
+    let slots = [
+        ApplicationSlot::new(first),
+        ApplicationSlot::scalar_fixture(word),
+    ];
+    let application = crate::kernel::SharedPureApplication::slot_fixture(name.into(), &slots);
+    let wrapped = word_call_with_mixed_slots(
+        format,
+        outer,
+        name,
+        slots,
+        crate::kernel::DeclaredResultType::int32(),
+    );
+    (application, wrapped)
+}
+
+pub(in crate::kernel) fn word_call_with_mixed_slots(
+    format: MachineIntegerType,
+    outer: &str,
+    inner: &str,
+    slots: impl IntoIterator<Item = crate::kernel::ApplicationSlot>,
+    declared: crate::kernel::DeclaredResultType,
+) -> KernelTerm {
+    let slot = crate::kernel::WrittenWordSlot::mixed_slot_fixture(inner.into(), slots, declared);
+    KernelTerm::written_word_call(format, outer.into(), [slot])
+}
+
 pub(crate) fn word_call_with_mixed_argument(
     format: MachineIntegerType,
     outer: &str,

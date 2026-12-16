@@ -2647,16 +2647,18 @@ mod call_tests {
         let read = KernelMemoryRead::at(point.clone(), &address).written_read(LoadKind::Bits64);
         let sibling = RetainedUInt64::from_read(read).unwrap();
         let integer = SharedIntegerTerm::from_root(KernelTerm::integer_literal(37.into()));
-        let inner = WrittenWordSlot::mixed_call(
+        let inner = WrittenWordSlot::mixed_slot_fixture(
             "mixed".into(),
             [
-                PureFunctionArgument::Value(int32_value(&from)),
-                PureFunctionArgument::Integer(integer.clone()),
-                PureFunctionArgument::Value(ProgramValue::UInt64(sibling.clone())),
-                PureFunctionArgument::from(
+                crate::kernel::ApplicationSlot::scalar_fixture(int32_value(&from)),
+                crate::kernel::ApplicationSlot::new(PureFunctionArgument::Integer(integer.clone())),
+                crate::kernel::ApplicationSlot::scalar_fixture(ProgramValue::UInt64(
+                    sibling.clone(),
+                )),
+                crate::kernel::ApplicationSlot::new(PureFunctionArgument::from(
                     SharedMachineIntegerTerm::from_shared(MachineIntegerType::Int32, from.clone())
                         .unwrap(),
-                ),
+                )),
             ],
             crate::kernel::DeclaredResultType::int32(),
         );
@@ -3348,11 +3350,13 @@ mod call_tests {
         )
         .unwrap()
         .into_term();
-        let application = SharedPureApplication::intern_fixture(
+        let application = crate::kernel::SharedPureApplication::slot_fixture(
             "observed_value_descriptor".into(),
-            vec![
-                PureFunctionArgument::Value(int32_value(word.clone())),
-                PureFunctionArgument::Integer(IntegerTerm::constant_i64(11).into()),
+            &[
+                crate::kernel::ApplicationSlot::scalar_fixture(int32_value(word.clone())),
+                crate::kernel::ApplicationSlot::Input(PureFunctionArgument::Integer(
+                    IntegerTerm::constant_i64(11).into(),
+                )),
             ],
         );
         let observation = SharedMachineIntegerTerm::from_shared(

@@ -405,14 +405,15 @@ mod tests {
                 "large_word",
                 vec![terms::int32_variable(999_409); arity],
             );
-            let application = SharedPureApplication::intern(
+            let application = SharedPureApplication::retained_slot_fixture(
                 "read_guard".into(),
-                vec![
-                    PureFunctionArgument::Value(ProgramValue::UInt16(
+                &[
+                    crate::kernel::ApplicationSlot::scalar_fixture(ProgramValue::UInt16(
                         crate::kernel::RetainedUInt16::from_exact_root(&read).unwrap(),
                     )),
-                    PureFunctionArgument::Value(terms::int32_value(sibling)),
+                    crate::kernel::ApplicationSlot::scalar_fixture(terms::int32_value(sibling)),
                 ],
+                crate::kernel::DeclaredResultType::none(),
             );
             let exports = KernelTermExport::machine_export_count();
             let (argument, work) = crate::instrumentation::measure_deterministic_work(|| {

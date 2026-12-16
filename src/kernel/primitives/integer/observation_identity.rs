@@ -698,7 +698,7 @@ mod recursive_call_tests {
         let exports = KernelTermExport::machine_export_count();
         let shared = t::shared_machine(format, t::int32_literal(7));
         let call = |argument| {
-            t::written_mixed_call(
+            t::written_mixed_slots(
                 format,
                 "math_guard_length",
                 vec![argument],
@@ -706,12 +706,14 @@ mod recursive_call_tests {
             )
         };
         let boxed = |bits| {
-            PureFunctionArgument::Value(ProgramValue::UInt64(t::retained_uint64(t::int32_literal(
-                bits,
-            ))))
+            crate::kernel::ApplicationSlot::scalar_fixture(ProgramValue::UInt64(
+                t::retained_uint64(t::int32_literal(bits)),
+            ))
         };
         let native = call(boxed(7));
-        let retained = call(PureFunctionArgument::from(shared));
+        let retained = call(crate::kernel::ApplicationSlot::new(
+            PureFunctionArgument::from(shared),
+        ));
         let guard = |call: &KernelTerm| {
             let observation = KernelTerm::intern(
                 KernelType::Integer,

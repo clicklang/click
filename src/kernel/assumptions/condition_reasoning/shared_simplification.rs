@@ -498,10 +498,10 @@ mod tests {
         let read = crate::kernel::KernelMemoryRead::at(point.clone(), &cell)
             .scalar_operand(MachineIntegerType::UInt16, LoadKind::UInt16);
         let arguments = [
-            PureFunctionArgument::from(
+            crate::kernel::ApplicationSlot::new(PureFunctionArgument::from(
                 S::from_shared(MachineIntegerType::UInt16, read.clone()).expect("typed read"),
-            ),
-            PureFunctionArgument::Value(ProgramValue::UInt16(
+            )),
+            crate::kernel::ApplicationSlot::scalar_fixture(ProgramValue::UInt16(
                 crate::kernel::RetainedUInt16::from_read(
                     crate::kernel::KernelMemoryRead::at(point.clone(), &cell)
                         .written_read(LoadKind::UInt16),
@@ -510,11 +510,13 @@ mod tests {
             )),
         ];
         for (argument, captured) in arguments.into_iter().zip([true, false]) {
-            let application = SharedPureApplication::intern_fixture(
+            let application = SharedPureApplication::slot_fixture(
                 "opaque_checked_scalar".into(),
-                vec![
+                &[
                     argument,
-                    PureFunctionArgument::Integer(IntegerTerm::constant_i64(4).into()),
+                    crate::kernel::ApplicationSlot::new(PureFunctionArgument::Integer(
+                        IntegerTerm::constant_i64(4).into(),
+                    )),
                 ],
             );
             let root = KernelTermImport::default().machine_call(format, &application);

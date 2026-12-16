@@ -826,7 +826,7 @@ mod tests {
             ),
             (
                 "call result over a written word",
-                call(PureFunctionArgument::Value(roots::uint32_value(
+                call(PureFunctionArgument::from(roots::uint32_value(
                     word.clone(),
                 ))),
             ),
@@ -870,20 +870,17 @@ mod tests {
         for (case, argument) in [
             (
                 "captured call result",
-                PureFunctionArgument::from(word.clone()),
+                crate::kernel::ApplicationSlot::new(PureFunctionArgument::from(word.clone())),
             ),
             (
                 "written call result",
-                PureFunctionArgument::Value(ProgramValue::UInt32(
+                crate::kernel::ApplicationSlot::scalar_fixture(ProgramValue::UInt32(
                     crate::kernel::RetainedUInt32::variable(Variable(10993404)),
                 )),
             ),
         ] {
-            let application = SharedPureApplication::intern_carried(
-                "field_identity_result".into(),
-                vec![argument],
-                crate::kernel::DeclaredResultType::int32(),
-            );
+            let application =
+                SharedPureApplication::slot_fixture("field_identity_result".into(), &[argument]);
             let root =
                 KernelTermImport::default().machine_call(MachineIntegerType::UInt32, &application);
             assert!(matches!(root.node(), KernelTermNode::Call { .. }), "{case}");

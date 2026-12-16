@@ -2785,15 +2785,13 @@ fn mixed_calls_raise_boxed_word_arguments_without_export() {
         "nested_word",
         [int32_var(variable)],
     );
-    let inputs = vec![
-        PureFunctionArgument::Integer(IntegerTerm::constant_i64(17).into()),
-        PureFunctionArgument::Value(int32_value(word)),
-    ];
     let format = MachineIntegerType::UInt32;
-    let input = crate::kernel::SharedPureApplication::intern_carried(
-        "observed_mixed".into(),
-        inputs.clone(),
-        crate::kernel::DeclaredResultType::int32(),
+    let (input, wrapped) = crate::kernel::test_terms::wrapped_scalar_call(
+        format,
+        "wrapper",
+        "observed_mixed",
+        PureFunctionArgument::Integer(IntegerTerm::constant_i64(17).into()),
+        int32_value(word),
     );
     let observation = shared_machine(format, KernelTermImport::click_call_root(format, &input));
     let application = observation.captured_machine_application().unwrap().clone();
@@ -2826,13 +2824,6 @@ fn mixed_calls_raise_boxed_word_arguments_without_export() {
     let producer = application.retained_compound_machine_argument(1).unwrap();
     assert!(!producer.node().written_call_has_native_output());
 
-    let wrapped = crate::kernel::test_terms::word_call_with_mixed_argument(
-        format,
-        "wrapper",
-        "observed_mixed",
-        inputs,
-        crate::kernel::DeclaredResultType::int32(),
-    );
     let raised_wrapper =
         raise_kernel_term(&wrapped, ParameterBinding::default(), &state, &bound).unwrap();
     assert_eq!(

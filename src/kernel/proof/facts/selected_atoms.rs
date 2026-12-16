@@ -950,11 +950,11 @@ mod tests {
             &pointer,
             AddressObjectClass::NONE,
         );
-        let application = SharedPureApplication::intern_fixture(
+        let application = SharedPureApplication::slot_fixture(
             "opaque_body".into(),
-            vec![PureFunctionArgument::Value(ProgramValue::int32_variable(
-                Variable(1005397),
-            ))],
+            &[crate::kernel::ApplicationSlot::scalar_fixture(
+                ProgramValue::int32_variable(Variable(1005397)),
+            )],
         );
         let mut import = KernelTermImport::default();
         let call = import.machine_call(int32, &application);

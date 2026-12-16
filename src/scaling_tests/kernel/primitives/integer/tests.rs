@@ -10,14 +10,18 @@ fn preparing_a_selected_machine_slot_ignores_other_arguments() {
     let mut samples = Vec::new();
     for size in [8, 64, 512] {
         let _session = crate::kernel::VerificationSession::enter();
-        let arguments = (0..size)
+        let slots: Vec<_> = (0..size)
             .map(|i| {
-                PureFunctionArgument::Value(crate::kernel::test_terms::int32_variable_value(
+                ApplicationSlot::scalar_fixture(crate::kernel::test_terms::int32_variable_value(
                     998900 + i,
                 ))
             })
             .collect();
-        let application = SharedPureApplication::intern("selected_word".into(), arguments);
+        let application = SharedPureApplication::retained_slot_fixture(
+            "selected_word".into(),
+            &slots,
+            crate::kernel::DeclaredResultType::none(),
+        );
         let index = application.arity() - 1;
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             let root = application.common_argument(index).unwrap();

@@ -387,11 +387,11 @@ fn written_comparison_reads_keep_the_point_of_a_scalar_call_argument() {
         address.clone(),
         LoadKind::UInt32,
     );
-    let application = SharedPureApplication::intern_fixture(
+    let application = SharedPureApplication::slot_fixture(
         "read_input".into(),
-        vec![PureFunctionArgument::Value(ProgramValue::UInt32(
-            roots::retained_uint32(read),
-        ))],
+        &[crate::kernel::ApplicationSlot::scalar_fixture(
+            ProgramValue::UInt32(roots::retained_uint32(read)),
+        )],
     );
     let argument = KernelTerm::written_call_argument(&application, 0);
     let root = KernelTerm::boolean_comparison_raw(
@@ -432,13 +432,13 @@ fn a_word_call_argument_borrows_its_selected_read_before_any_written_output() {
                 WrittenWordSlot::untyped_call("unselected".into(), (0..arity).map(|_| bare())),
             ],
         );
-        let application = SharedPureApplication::intern_fixture(
+        let application = SharedPureApplication::slot_fixture(
             "selected_argument".into(),
-            vec![
-                PureFunctionArgument::Value(ProgramValue::UInt32(
+            &[
+                crate::kernel::ApplicationSlot::scalar_fixture(ProgramValue::UInt32(
                     crate::kernel::RetainedUInt32::from_built_root(&inner).unwrap(),
                 )),
-                PureFunctionArgument::Value(ProgramValue::UInt16(
+                crate::kernel::ApplicationSlot::scalar_fixture(ProgramValue::UInt16(
                     crate::kernel::RetainedUInt16::from_exact_root(&read).unwrap(),
                 )),
             ],
@@ -472,7 +472,7 @@ fn a_word_call_argument_borrows_its_selected_read_before_any_written_output() {
         assert!(!sibling.has_native_output());
         assert_eq!(
             KernelTermExport::default().argument(&descriptor).unwrap(),
-            PureFunctionArgument::Value(ProgramValue::UInt32(
+            PureFunctionArgument::from(ProgramValue::UInt32(
                 crate::kernel::RetainedUInt32::from_built_root(&inner).unwrap()
             )),
         );
@@ -509,13 +509,15 @@ fn selected_machine_call_values_keep_the_producer_during_typed_read_recording() 
         ),
     )
     .unwrap();
-    let application = SharedPureApplication::intern_fixture(
+    let application = SharedPureApplication::slot_fixture(
         "mixed".into(),
-        vec![
-            PureFunctionArgument::Value(ProgramValue::UInt16(
+        &[
+            crate::kernel::ApplicationSlot::scalar_fixture(ProgramValue::UInt16(
                 crate::kernel::RetainedUInt16::from_built_root(&call).unwrap(),
             )),
-            PureFunctionArgument::Integer(IntegerTerm::constant_i64(17).into()),
+            crate::kernel::ApplicationSlot::new(PureFunctionArgument::Integer(
+                IntegerTerm::constant_i64(17).into(),
+            )),
         ],
     );
     let descriptor = KernelTerm::written_call_argument(&application, 0);
@@ -563,9 +565,12 @@ fn exact_call_float_slots_use_their_selected_producers() {
         variable,
     ));
     let integer = crate::kernel::int16(7);
-    let arguments = [concrete, symbolic, integer].map(PureFunctionArgument::Value);
-    let application =
-        SharedPureApplication::intern_fixture("selected_scalar".into(), arguments.to_vec());
+    let values = [concrete, symbolic, integer];
+    let arguments = values.clone().map(PureFunctionArgument::from);
+    let application = SharedPureApplication::slot_fixture(
+        "selected_scalar".into(),
+        &values.map(crate::kernel::ApplicationSlot::scalar_fixture),
+    );
     let exports = KernelTermExport::float_export_count();
     let call = KernelTermImport::for_exact_field_inputs().boolean_call(&application);
     let children = call.children();

@@ -2771,12 +2771,12 @@ fn mixed_call_storage_keys_keep_each_arguments_written_read() {
                 point.clone().for_indexed_cell_read()
             };
             let format = MachineIntegerType::UInt8;
-            let call = written_mixed_call(
+            let call = crate::kernel::test_terms::written_mixed_slots(
                 format,
                 "observe",
-                vec![PureFunctionArgument::Value(selected_uint64_read(
-                    point, &address,
-                ))],
+                [crate::kernel::ApplicationSlot::scalar_fixture(
+                    selected_uint64_read(point, &address),
+                )],
                 crate::kernel::DeclaredResultType::int32(),
             );
             let value = machine_value(format, call);

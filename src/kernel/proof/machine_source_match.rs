@@ -492,14 +492,13 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let format = MachineIntegerType::Int32;
         let call = |name: &str, values: [u32; 2]| {
-            roots::word_call_with_mixed_argument(
+            roots::word_call_with_mixed_slots(
                 format,
                 "outer",
                 name,
-                values
-                    .into_iter()
-                    .map(|bits| PureFunctionArgument::Value(roots::int32_literal_value(bits)))
-                    .collect(),
+                values.into_iter().map(|bits| {
+                    crate::kernel::ApplicationSlot::scalar_fixture(roots::int32_literal_value(bits))
+                }),
                 DeclaredResultType::int32(),
             )
         };
@@ -649,12 +648,14 @@ mod tests {
         let format = MachineIntegerType::Int32;
         let var = Variable(1_006_610);
         let name = "checked_machine_source";
-        let native = roots::click_call(
-            name,
-            vec![PureFunctionArgument::Value(roots::int32_value(
-                roots::int32_var(var),
-            ))],
-            crate::kernel::DeclaredResultType::int32(),
+        let native = crate::kernel::KernelTermImport::default().machine_call(
+            format,
+            &crate::kernel::SharedPureApplication::slot_fixture(
+                name.into(),
+                &[crate::kernel::ApplicationSlot::scalar_fixture(
+                    roots::int32_value(roots::int32_var(var)),
+                )],
+            ),
         );
         let call = |argument_type, variable| {
             KernelTerm::fixture_call(

@@ -11497,16 +11497,16 @@ mod tests {
         );
         assert_eq!(pointers(nested.clone()), [address.clone(), address.clone()]);
 
-        let written = PureFunctionArgument::Value(ProgramValue::UInt32(
-            RetainedUInt32::from_unselected_read(crate::kernel::WrittenMachineRead::named(
+        let written = ProgramValue::UInt32(RetainedUInt32::from_unselected_read(
+            crate::kernel::WrittenMachineRead::named(
                 point,
                 Box::new(address.clone()),
                 LoadKind::UInt32,
-            )),
+            ),
         ));
-        let application = SharedPureApplication::intern_fixture(
+        let application = SharedPureApplication::slot_fixture(
             "same_reads".into(),
-            vec![written.clone(), written],
+            &[written.clone(), written].map(crate::kernel::ApplicationSlot::scalar_fixture),
         );
         let field = StoredConditionTerm::from_written_call(&application).kernel_operand();
         assert_eq!(pointers(field), [address.clone(), address.clone()]);
@@ -13058,11 +13058,11 @@ mod tests {
             &int32_literal(4),
             &int32_var(compared),
         );
-        let count = SharedPureApplication::intern_fixture(
+        let count = SharedPureApplication::slot_fixture(
             "slot_count".into(),
-            vec![PureFunctionArgument::Value(int32_value(int32_var(
-                argument,
-            )))],
+            &[crate::kernel::ApplicationSlot::scalar_fixture(int32_value(
+                int32_var(argument),
+            ))],
         );
         let cases = [
             (
@@ -13711,9 +13711,9 @@ mod tests {
             // Rewrite a boxed argument as well when its application retains
             // the match root. The payload keeps the argument's own carrier.
             let argument = ExecutionValue::Shared(root.clone()).into_native();
-            let application = SharedPureApplication::intern_fixture(
+            let application = SharedPureApplication::slot_fixture(
                 "matched_argument".into(),
-                vec![PureFunctionArgument::Value(argument)],
+                &[crate::kernel::ApplicationSlot::scalar_fixture(argument)],
             );
             let Some(retained) = application.retained_match_argument(0) else {
                 continue;
@@ -13762,13 +13762,17 @@ mod tests {
             .for_exact_read();
         let read = t::int32_read(point, Address::symbolic(Variable(996_097)));
         let call = |root: &KernelTerm| {
-            SharedPureApplication::intern_fixture(
+            SharedPureApplication::slot_fixture(
                 "ordered_arguments".into(),
-                vec![
-                    PureFunctionArgument::Value(t::int32_value(root)),
-                    PureFunctionArgument::Value(KernelFloatType::Float32.retain(nan.clone())),
-                    PureFunctionArgument::Value(t::int32_value(&read)),
-                    PureFunctionArgument::from(t::int32_index(root.clone())),
+                &[
+                    crate::kernel::ApplicationSlot::scalar_fixture(t::int32_value(root)),
+                    crate::kernel::ApplicationSlot::new(PureFunctionArgument::from(
+                        KernelFloatType::Float32.retain(nan.clone()),
+                    )),
+                    crate::kernel::ApplicationSlot::scalar_fixture(t::int32_value(&read)),
+                    crate::kernel::ApplicationSlot::new(PureFunctionArgument::from(
+                        t::int32_index(root.clone()),
+                    )),
                 ],
             )
         };

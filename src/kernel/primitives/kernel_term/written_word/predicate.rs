@@ -791,13 +791,12 @@ mod keyed_rank_tests {
         let captured = KernelTermImport::for_exact_field_inputs().machine_call(Int32, &application);
         assert!(captured.captured_machine_application().is_some());
         let written = |values: [u32; 2]| {
-            roots::written_mixed_call(
+            roots::written_mixed_slots(
                 Int32,
                 name,
-                values
-                    .into_iter()
-                    .map(|n| PureFunctionArgument::Value(roots::int32_literal_value(n)))
-                    .collect(),
+                values.map(|n| {
+                    crate::kernel::ApplicationSlot::scalar_fixture(roots::int32_literal_value(n))
+                }),
                 DeclaredResultType::int32(),
             )
         };

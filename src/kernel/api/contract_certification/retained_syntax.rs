@@ -1126,12 +1126,14 @@ mod tests {
         let _session = VerificationSession::enter();
         let format = MachineIntegerType::Int32;
         let call = |name: &str, value| {
-            roots::written_mixed_call(
+            crate::kernel::test_terms::written_mixed_slots(
                 format,
                 name,
-                vec![
-                    A::Value(roots::int32_literal_value(value)),
-                    A::Value(roots::int32_literal_value(7)),
+                [
+                    crate::kernel::ApplicationSlot::scalar_fixture(roots::int32_literal_value(
+                        value,
+                    )),
+                    crate::kernel::ApplicationSlot::scalar_fixture(roots::int32_literal_value(7)),
                 ],
                 DeclaredResultType::int32(),
             )
@@ -2133,14 +2135,17 @@ mod tests {
         let _session = VerificationSession::enter();
         let format = MachineIntegerType::Int32;
         let make_call = |first, arity| {
-            let application = SharedPureApplication::intern_carried(
+            let application = SharedPureApplication::slot_fixture(
                 "observed_certification".into(),
-                std::iter::once(A::Value(crate::kernel::test_terms::int32_literal_value(
-                    first,
-                )))
-                .chain((1..arity).map(|_| A::Integer(IntegerTerm::constant_i64(7).into())))
-                .collect(),
-                crate::kernel::DeclaredResultType::int32(),
+                &std::iter::once(crate::kernel::ApplicationSlot::scalar_fixture(
+                    crate::kernel::test_terms::int32_literal_value(first),
+                ))
+                .chain((1..arity).map(|_| {
+                    crate::kernel::ApplicationSlot::new(A::Integer(
+                        IntegerTerm::constant_i64(7).into(),
+                    ))
+                }))
+                .collect::<Vec<_>>(),
             );
             KernelTermImport::click_call_root(format, &application)
         };
@@ -2211,16 +2216,17 @@ mod tests {
                 )
                 .expect("well-typed match")
                 .into_term();
-                let application = SharedPureApplication::intern_carried(
+                let application = SharedPureApplication::slot_fixture(
                     "certify_match_slot".into(),
-                    vec![
-                        A::Value(
+                    &[
+                        crate::kernel::ApplicationSlot::scalar_fixture(
                             crate::kernel::wrap_machine_root(format, &matched)
                                 .expect("machine match"),
                         ),
-                        A::from(ProgramValue::bool_constant(true)),
+                        crate::kernel::ApplicationSlot::new(A::from(ProgramValue::bool_constant(
+                            true,
+                        ))),
                     ],
-                    crate::kernel::DeclaredResultType::int32(),
                 );
                 KernelTermImport::click_call_root(MachineIntegerType::Int32, &application)
             };

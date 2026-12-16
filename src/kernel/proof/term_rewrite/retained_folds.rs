@@ -86,13 +86,16 @@ mod tests {
         let replacement = int32_var(item);
         let point = ProgramPoint::starting_at(&SymbolicMemory::new()).for_indexed_cell_read();
         let read = int32_read(point.clone(), Address::symbolic(Variable(227)));
-        let application = SharedPureApplication::intern(
+        let application = SharedPureApplication::retained_slot_fixture(
             "mixed_integer_body".into(),
-            vec![
-                PureFunctionArgument::Value(int32_value(source.clone())),
-                PureFunctionArgument::from(int32_index(replacement.clone())),
-                PureFunctionArgument::Value(int32_value(read)),
+            &[
+                crate::kernel::ApplicationSlot::scalar_fixture(int32_value(source.clone())),
+                crate::kernel::ApplicationSlot::new(PureFunctionArgument::from(int32_index(
+                    replacement.clone(),
+                ))),
+                crate::kernel::ApplicationSlot::scalar_fixture(int32_value(read)),
             ],
+            crate::kernel::DeclaredResultType::none(),
         );
         let body =
             SharedIntegerTerm::from(IntegerTerm::PureFunctionApplication(application.clone()));

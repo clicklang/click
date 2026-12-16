@@ -440,12 +440,19 @@ fn mixed_integer_call_replay_scales_with_ordered_slots() {
     for size in [16, 64, 256] {
         let _session = VerificationSession::enter();
         let source = roots::int32_variable(229);
-        let mut arguments =
-            vec![PureFunctionArgument::Value(roots::int32_value(source.clone())); size];
-        arguments.push(PureFunctionArgument::Integer(
-            IntegerTerm::constant_i64(3).into(),
+        let mut slots: Vec<_> = (0..size)
+            .map(|_| {
+                crate::kernel::ApplicationSlot::scalar_fixture(roots::int32_value(source.clone()))
+            })
+            .collect();
+        slots.push(crate::kernel::ApplicationSlot::new(
+            PureFunctionArgument::Integer(IntegerTerm::constant_i64(3).into()),
         ));
-        let application = SharedPureApplication::intern("mixed_integer_scaling".into(), arguments);
+        let application = SharedPureApplication::retained_slot_fixture(
+            "mixed_integer_scaling".into(),
+            &slots,
+            crate::kernel::DeclaredResultType::none(),
+        );
         let input = IntegerTerm::PureFunctionApplication(application);
         let (result, cost) = crate::instrumentation::measure_deterministic_work(|| {
             let source_root = crate::kernel::test_terms::int32_variable(229);

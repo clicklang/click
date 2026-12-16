@@ -46,9 +46,9 @@ fn unsized_mixed_calls_rewrite_each_slot_once() {
         let _session = VerificationSession::enter();
         let from = int32_variable(996846);
         let to = int32_literal(8);
-        let inner = WrittenWordSlot::mixed_call(
+        let inner = WrittenWordSlot::mixed_slot_fixture(
             "packed".into(),
-            (0..size).map(|_| PureFunctionArgument::Value(int32_value(&from))),
+            (0..size).map(|_| ApplicationSlot::scalar_fixture(int32_value(&from))),
             crate::kernel::DeclaredResultType::int32(),
         );
         let root =

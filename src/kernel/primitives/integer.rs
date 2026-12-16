@@ -221,6 +221,14 @@ pub(in crate::kernel) enum ApplicationSlot {
 }
 
 impl ApplicationSlot {
+    #[cfg(test)]
+    pub(in crate::kernel) fn scalar_fixture(value: ProgramValue) -> Self {
+        Self::Scalar {
+            producer: crate::kernel::RetainedProgramValue::boxed_scalar(value),
+            output: OnceLock::new(),
+        }
+    }
+
     pub(in crate::kernel) fn view(&self) -> ApplicationArgumentView<'_> {
         match self {
             Self::Scalar { producer, .. } => ApplicationArgumentView::Scalar(producer),
@@ -813,12 +821,34 @@ impl SharedPureApplication {
     }
 
     /// Keep the selected scalar producers when a written call becomes an application.
+    #[cfg(test)]
+    pub(in crate::kernel) fn slot_fixture(name: String, slots: &[ApplicationSlot]) -> Self {
+        Self::from_written_slots(name, slots, crate::kernel::DeclaredResultType::int32())
+    }
+
     pub(in crate::kernel::primitives) fn from_written_slots(
         name: String,
         slots: &[ApplicationSlot],
         declared: DeclaredResultType,
     ) -> Self {
         debug_assert!(declared.get().is_some(), "missing result type for {name}");
+        Self::retained_slots(name, slots, declared)
+    }
+
+    #[cfg(test)]
+    pub(in crate::kernel) fn retained_slot_fixture(
+        name: String,
+        slots: &[ApplicationSlot],
+        declared: DeclaredResultType,
+    ) -> Self {
+        Self::retained_slots(name, slots, declared)
+    }
+
+    fn retained_slots(
+        name: String,
+        slots: &[ApplicationSlot],
+        declared: DeclaredResultType,
+    ) -> Self {
         let identity = Self::identity_for_written_slots(&name, slots);
         let arguments = ApplicationArguments::Slots {
             slots: slots.iter().map(ApplicationSlot::retained_input).collect(),
@@ -4126,8 +4156,13 @@ mod tests {
         let arguments = [998_977, 998_978].map(|id| {
             PureFunctionArgument::Value(crate::kernel::test_terms::int32_variable_value(id))
         });
-        let application =
-            SharedPureApplication::intern("check_slot_output".into(), arguments.to_vec());
+        let application = SharedPureApplication::retained_slot_fixture(
+            "check_slot_output".into(),
+            &[998_977, 998_978].map(|id| {
+                ApplicationSlot::scalar_fixture(crate::kernel::test_terms::int32_variable_value(id))
+            }),
+            crate::kernel::DeclaredResultType::none(),
+        );
         assert!(!application.has_native_call_output());
         assert_eq!(application.argument(1), &arguments[1]);
         assert!(!application.has_native_call_output());
@@ -4335,19 +4370,20 @@ mod tests {
         let point = entry.for_indexed_cell_read();
         let address = Address::symbolic(Variable(997560));
         let read = crate::kernel::test_terms::int32_read_value(point.clone(), address);
-        let source = SharedPureApplication::intern(
+        let source = SharedPureApplication::retained_slot_fixture(
             "rebuild_mixed_slots".into(),
-            vec![
-                PureFunctionArgument::Value(read),
-                PureFunctionArgument::from(
+            &[
+                ApplicationSlot::scalar_fixture(read),
+                ApplicationSlot::Input(PureFunctionArgument::from(
                     SharedMachineIntegerTerm::from_shared(
                         MachineIntegerType::UInt64,
                         crate::kernel::test_terms::uint64_literal(1 << 63),
                     )
                     .unwrap(),
-                ),
-                PureFunctionArgument::Value(crate::kernel::test_terms::int32_literal_value(5)),
+                )),
+                ApplicationSlot::scalar_fixture(crate::kernel::test_terms::int32_literal_value(5)),
             ],
+            crate::kernel::DeclaredResultType::none(),
         );
         let keep = source
             .rebuild_slots(vec![Rewrite::Keep, Rewrite::Keep, Rewrite::Keep])
