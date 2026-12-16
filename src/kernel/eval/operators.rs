@@ -783,7 +783,6 @@ pub(in crate::kernel) fn apply_program_add(
             left @ (crate::kernel::integer32_c_value!(_)),
             right @ (crate::kernel::integer32_c_value!(_)),
         ) if scalar_width(&left, &right) == Some(ScalarWidth::UInt32) => {
-            let facts = facts;
             let Some(left) = promote_program_path_root(&left, MachineIntegerType::UInt32) else {
                 return Vec::new();
             };
@@ -805,7 +804,6 @@ pub(in crate::kernel) fn apply_program_add(
             left @ (crate::kernel::int_promoted_c_value!(_)),
             right @ (crate::kernel::int_promoted_c_value!(_)),
         ) => {
-            let facts = facts;
             let Some(left) = promote_program_path_root(&left, MachineIntegerType::Int32) else {
                 return Vec::new();
             };
@@ -2064,7 +2062,6 @@ pub(in crate::kernel) fn apply_program_bitwise_binary(
     if !scalar_left || !scalar_right {
         return vec![program_type_mismatch_expression_path(facts, obligations)];
     }
-    let facts = facts;
     let Some((left, right, width)) = apply_program_scalar_terms(left, right) else {
         return Vec::new();
     };
@@ -3029,7 +3026,6 @@ pub(super) fn apply_program_comparison(
             left @ (crate::kernel::integer32_c_value!(_)),
             right @ (crate::kernel::integer32_c_value!(_)),
         ) if scalar_width(&left, &right) == Some(ScalarWidth::UInt32) => {
-            let facts = facts;
             let Some(left) = promote_program_path_root(&left, MachineIntegerType::UInt32) else {
                 return Vec::new();
             };
@@ -3047,7 +3043,6 @@ pub(super) fn apply_program_comparison(
             left @ (crate::kernel::int_promoted_c_value!(_)),
             right @ (crate::kernel::int_promoted_c_value!(_)),
         ) => {
-            let facts = facts;
             let Some(left) = promote_program_path_root(&left, MachineIntegerType::Int32) else {
                 return Vec::new();
             };
@@ -3114,7 +3109,6 @@ pub(in crate::kernel) fn apply_program_subtract(
             left @ (crate::kernel::int_promoted_c_value!(_)),
             right @ (crate::kernel::int_promoted_c_value!(_)),
         ) => {
-            let facts = facts;
             let Some(left) = promote_program_path_root(&left, MachineIntegerType::Int32) else {
                 return Vec::new();
             };
@@ -3127,7 +3121,6 @@ pub(in crate::kernel) fn apply_program_subtract(
             left @ (crate::kernel::integer32_c_value!(_)),
             right @ (crate::kernel::integer32_c_value!(_)),
         ) if scalar_width(&left, &right) == Some(ScalarWidth::UInt32) => {
-            let facts = facts;
             let Some(left) = promote_program_path_root(&left, MachineIntegerType::UInt32) else {
                 return Vec::new();
             };
@@ -3146,7 +3139,6 @@ pub(in crate::kernel) fn apply_program_subtract(
             }]
         }
         (ProgramValue::Pointer(pointer), right @ (crate::kernel::int_promoted_c_value!(_))) => {
-            let facts = facts;
             let Some(right) = promote_program_path_root(&right, MachineIntegerType::Int32) else {
                 return Vec::new();
             };
@@ -6358,7 +6350,6 @@ pub(super) fn apply_program_equality(
     }
     let (left, right) = promote_program_bool_scalar_operands(left, right);
     if let Some(ScalarWidth::Int64 | ScalarWidth::UInt64) = scalar_width(&left, &right) {
-        let facts = facts;
         let Some((left, right, _)) = apply_program_scalar_terms(left, right) else {
             return Vec::new();
         };
@@ -6428,7 +6419,6 @@ pub(super) fn apply_program_equality(
             left @ (crate::kernel::integer32_c_value!(_)),
             right @ (crate::kernel::integer32_c_value!(_)),
         ) if scalar_width(&left, &right) == Some(ScalarWidth::UInt32) => {
-            let facts = facts;
             let Some(left) = promote_program_path_root(&left, MachineIntegerType::UInt32) else {
                 return Vec::new();
             };
@@ -6451,7 +6441,6 @@ pub(super) fn apply_program_equality(
             left @ (crate::kernel::int_promoted_c_value!(_)),
             right @ (crate::kernel::int_promoted_c_value!(_)),
         ) => {
-            let facts = facts;
             let Some(left) = promote_program_path_root(&left, MachineIntegerType::Int32) else {
                 return Vec::new();
             };
