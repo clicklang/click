@@ -302,10 +302,8 @@ pub(crate) fn written_word_call(
     KernelTerm::written_word_call(format, name.into(), slots)
 }
 
-/// The typed opaque machine call `name(arguments)` at `format`
-/// (`KernelTermNode::MachineWordCall`). It is not the written word call an
-/// old `PureFunctionApplication` or `opaque_conversion` imports to: the two
-/// export and convert differently, so a test of that written form needs it.
+/// A typed opaque call whose arguments are machine roots.
+/// Use [`written_word_call`] to exercise the distinct unsized argument slots.
 pub(crate) fn word_call(
     format: MachineIntegerType,
     name: impl Into<String>,

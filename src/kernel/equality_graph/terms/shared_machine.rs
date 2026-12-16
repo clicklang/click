@@ -1,14 +1,11 @@
 //! Register shared machine operands without exporting boxed prefixes.
-//! The operator nodes are the same nodes used by legacy congruence registration.
+//! All graph inputs use the same operator nodes and observation widths.
 use super::*;
 use crate::kernel::MachineCastSpelling;
 use crate::kernel::{
     BitvectorBinaryOp as B, CarrierWidth as W, KernelMachineLiteral as L, KernelTerm,
     KernelTermNode as N,
 };
-
-#[cfg(test)]
-use crate::kernel::OldMachineTerm as T;
 
 fn graph_format(width: W) -> MachineIntegerType {
     match width {
@@ -41,6 +38,39 @@ fn graph_producer(term: &KernelTerm) -> Option<&KernelTerm> {
 }
 
 impl TermClasses {
+    pub(super) fn intern_machine_operand(
+        &mut self,
+        operand: crate::kernel::MachineOperandView<'_>,
+        width: W,
+    ) -> u64 {
+        use crate::kernel::{MachineOperandView, OldMachineTerm as T};
+        let term = match operand {
+            MachineOperandView::Shared(root) => return self.intern_shared_machine(root, width),
+            MachineOperandView::Old(term) => term,
+        };
+        // Keep selected points and object evidence at the observed width.
+        let format = graph_format(width);
+        let root = match term {
+            T::MemoryLoad(read) => read.producer(format),
+            T::IntegerAddress(pointer, class) => KernelTerm::shared_pointer_address_observation(
+                format,
+                pointer.shared().clone(),
+                class.clone(),
+            ),
+            T::FloatArithmetic(operation) => KernelTerm::from_written_word_slot(
+                format,
+                crate::kernel::WrittenWordSlot::Float(operation.root()),
+            ),
+            _ => KernelTerm::retained_machine_operand(format, operand),
+        };
+        if root.is_shared_machine_operand() {
+            self.intern_shared_machine(&root, width)
+        } else {
+            let prepared = super::super::machine_inputs::retained_graph_root(&root);
+            self.intern_shared_machine(&prepared, width)
+        }
+    }
+
     fn intern_opaque_shared_machine(&mut self, term: &KernelTerm, width: W) -> u64 {
         let format = graph_format(width);
         let atom = if let N::Variable(name) = term.node() {
@@ -737,63 +767,65 @@ mod tests {
         }
     }
 
+    const WIDTHS: [W; 5] = [W::Bits8, W::Bits16, W::Bits32, W::Bits64, W::Bits128];
+
+    fn opaque_class(classes: &mut TermClasses, root: &KernelTerm, width: W) -> u64 {
+        let observed = graph_format(width);
+        let atom = SharedMachineIntegerTerm::from_shared(
+            observed,
+            root.with_machine_observation_type(observed),
+        )
+        .unwrap();
+        classes.intern_machine_atom(width, MachineAtom(atom))
+    }
+
     #[test]
-    fn stored_cast_classes_match_native_at_the_declared_and_observed_widths() {
-        use crate::kernel::{KernelTermExport, StoredConditionTerm};
+    fn integer_conversions_are_applications_only_at_the_declared_width() {
+        use crate::kernel::{KernelTermExport, KernelType, WrittenWordSlot};
+        let _session = crate::kernel::VerificationSession::enter();
+        let variable = Variable(1_006_651);
         for destination in crate::kernel::machine_integer::FORMATS {
-            for width in [W::Bits8, W::Bits16, W::Bits32, W::Bits64, W::Bits128] {
-                let _session = crate::kernel::VerificationSession::enter();
-                let variable = Variable(1_006_651);
-                for native in [
-                    T::BoolCast {
-                        to: destination,
-                        value: StoredConditionTerm::variable(variable),
-                    },
-                    T::IntegerToMachine {
-                        destination,
-                        value: IntegerTerm::var(variable).into(),
-                    },
-                ] {
-                    let root = KernelTermImport::default()
-                        .machine_arithmetic(destination, &native)
-                        .unwrap();
-                    let mut classes = TermClasses::default();
-                    let exports = KernelTermExport::integer_export_count();
-                    let actual = classes.intern_shared_machine(&root, width);
-                    assert_eq!(KernelTermExport::integer_export_count(), exports);
-                    assert!(!root.has_cached_machine_leaf());
-                    if let T::IntegerToMachine { value, .. } = &native
-                        && width == W::of_machine_type(destination)
-                    {
-                        use crate::kernel::WrittenWordSlot;
-                        let slot = KernelTerm::from_written_word_slot(
-                            destination,
-                            WrittenWordSlot::IntegerConversion(
-                                value.clone(),
-                                destination,
-                                Default::default(),
-                            ),
-                        );
-                        let retained = classes.intern_shared_machine(&slot, width);
-                        assert_eq!(classes.root(retained), classes.root(actual));
-                        assert!(
-                            matches!(slot.node().written_word_slot(), Some(WrittenWordSlot::IntegerConversion(_, _, output)) if output.get().is_none())
-                        );
-                        assert_eq!(KernelTermExport::integer_export_count(), exports);
-                    }
-                    let expected = classes.intern_typed_machine(&native, width);
-                    assert_eq!(
-                        classes.root(actual),
-                        classes.root(expected),
-                        "{destination:?} at {width:?}"
-                    );
-                }
+            let root = KernelTerm::integer_to_machine(
+                destination,
+                KernelTerm::variable(KernelType::Integer, variable),
+            )
+            .unwrap();
+            let slot = KernelTerm::from_written_word_slot(
+                destination,
+                WrittenWordSlot::IntegerConversion(
+                    IntegerTerm::var(variable).into(),
+                    destination,
+                    Default::default(),
+                ),
+            );
+            for width in WIDTHS {
+                let mut classes = TermClasses::default();
+                let exports = KernelTermExport::integer_export_count();
+                let actual = classes.intern_shared_machine(&root, width);
+                let expected = if width == W::of_machine_type(destination) {
+                    let retained = classes.intern_shared_machine(&slot, width);
+                    assert_eq!(classes.root(retained), classes.root(actual));
+                    let head = classes.intern_node(Node::IntegerToMachine(destination));
+                    let operand = classes.intern_integer(&IntegerTerm::var(variable));
+                    classes.intern_node(Node::Apply(head, operand))
+                } else {
+                    opaque_class(&mut classes, &root, width)
+                };
+                assert_eq!(
+                    classes.root(actual),
+                    classes.root(expected),
+                    "{destination:?} at {width:?}"
+                );
+                assert!(!root.has_cached_machine_leaf());
+                assert!(matches!(slot.node().written_word_slot(),
+                    Some(WrittenWordSlot::IntegerConversion(_, _, output)) if output.get().is_none()));
+                assert_eq!(KernelTermExport::integer_export_count(), exports);
             }
         }
     }
 
     #[test]
-    fn common_float_conversion_registration_matches_native_classes_without_export() {
+    fn float_conversions_keep_their_opaque_class_without_export() {
         use crate::kernel::{KernelTermExport, KernelType, ProgramType};
         let _session = crate::kernel::VerificationSession::enter();
         for format in [
@@ -801,58 +833,66 @@ mod tests {
             MachineIntegerType::UInt32,
             MachineIntegerType::Int64,
         ] {
-            let native = T::opaque_conversion(
-                format!(
-                    "c_float32_to_{}",
-                    crate::kernel::program_type_spelling(format.program_type())
-                ),
-                T::var(Variable(999974)),
-            );
             let root = KernelTerm::numeric_float_convert(
                 format.program_type(),
                 ProgramType::Float32,
                 KernelTerm::variable(KernelType::Program(ProgramType::Float32), Variable(999974)),
             )
             .unwrap();
-            for width in [W::Bits8, W::Bits16, W::Bits32, W::Bits64, W::Bits128] {
+            for width in WIDTHS {
                 let mut classes = TermClasses::default();
                 let exports = KernelTermExport::machine_export_count();
-                let shared = classes.intern_shared_machine(&root, width);
-                let written = classes.intern_typed_machine(&native, width);
+                let actual = classes.intern_shared_machine(&root, width);
+                let expected = opaque_class(&mut classes, &root, width);
                 assert_eq!(
-                    classes.root(shared),
-                    classes.root(written),
+                    classes.root(actual),
+                    classes.root(expected),
                     "{format:?} {width:?}"
                 );
+                assert!(!root.has_cached_machine_leaf());
                 assert_eq!(KernelTermExport::machine_export_count(), exports);
             }
         }
     }
 
     #[test]
-    fn common_boolean_cast_registration_matches_native_classes() {
-        use crate::kernel::KernelTermExport;
+    fn boolean_casts_keep_the_guard_and_destination_at_the_declared_width() {
+        use crate::kernel::{KernelTermExport, KernelType};
         let _session = crate::kernel::VerificationSession::enter();
+        let variable = Variable(999461);
         for format in crate::kernel::machine_integer::FORMATS {
-            let guard = crate::kernel::StoredConditionTerm::variable(Variable(999461));
             let slot = KernelTerm::from_written_word_slot(
                 format,
-                crate::kernel::WrittenWordSlot::BoolCast(format, guard.clone(), Default::default()),
+                crate::kernel::WrittenWordSlot::BoolCast(
+                    format,
+                    crate::kernel::StoredConditionTerm::variable(variable),
+                    Default::default(),
+                ),
             );
-            let native = T::bool_cast_stored(format, guard);
-            let root = KernelTermImport::default()
-                .machine_arithmetic(format, &native)
-                .unwrap();
+            let root =
+                KernelTerm::bool_cast(format, KernelTerm::variable(KernelType::Bool, variable))
+                    .unwrap();
             assert!(matches!(root.node(), N::BoolCast { .. }));
-            for width in [W::Bits8, W::Bits16, W::Bits32, W::Bits64, W::Bits128] {
+            for width in WIDTHS {
                 let mut classes = TermClasses::default();
                 let exports = KernelTermExport::machine_export_count();
-                let shared = classes.intern_shared_machine(&root, width);
+                let actual = classes.intern_shared_machine(&root, width);
                 let retained = classes.intern_shared_machine(&slot, width);
-                let written = classes.intern_typed_machine(&native, width);
-                assert_eq!(classes.root(shared), classes.root(retained));
+                let expected = if width == W::of_machine_type(format) {
+                    let head = classes.intern_node(Node::BoolCast(format));
+                    let operand = classes.intern_node(Node::BoolVariable(variable));
+                    classes.intern_node(Node::Apply(head, operand))
+                } else {
+                    opaque_class(&mut classes, &root, width)
+                };
+                assert_eq!(classes.root(actual), classes.root(retained));
+                assert_eq!(
+                    classes.root(actual),
+                    classes.root(expected),
+                    "{format:?} {width:?}"
+                );
+                assert!(!root.has_cached_machine_leaf());
                 assert!(!slot.node().written_boolean_cast_has_native_output());
-                assert_eq!(classes.root(shared), classes.root(written));
                 assert_eq!(KernelTermExport::machine_export_count(), exports);
             }
         }
@@ -873,17 +913,13 @@ mod tests {
             );
             let root = KernelTermImport::default().boolean_call(&application);
             let to = MachineIntegerType::Int32;
-            let cast = T::BoolCast {
-                to,
-                value: StoredConditionTerm::from_root(root.clone()).unwrap(),
-            };
-
-            let shared = classes.intern_typed_machine(&cast, W::Bits32);
-            let written =
-                T::bool_cast_stored(to, StoredConditionTerm::from_written_call(&application));
-            let native = classes.intern_typed_machine(&written, W::Bits32);
-            assert_eq!(shared, native);
-
+            let cast = KernelTerm::bool_cast(to, root).unwrap();
+            let shared = classes.intern_shared_machine(&cast, W::Bits32);
+            let guard = StoredConditionTerm::from_written_call(&application);
+            let retained = classes.intern_bool_cast(to, &guard, W::Bits32).unwrap();
+            assert_eq!(shared, retained);
+            assert!(!cast.has_cached_machine_leaf());
+            assert!(!application.has_native_call_output());
             shared
         };
         let x = crate::kernel::test_terms::int32_variable(995851);
@@ -999,7 +1035,7 @@ mod tests {
     }
 
     #[test]
-    fn captured_machine_call_registration_keeps_the_native_congruence_class() {
+    fn captured_machine_call_registration_keeps_the_selected_arguments() {
         use crate::kernel::{
             ExecutionState, LoadKind, PureFunctionArgument, SharedPureApplication,
         };
@@ -1028,25 +1064,27 @@ mod tests {
                 PureFunctionArgument::Integer(crate::kernel::IntegerTerm::constant_i64(7).into()),
             ],
         );
-        let written = T::ClickFunctionApplication {
-            name: application.name().into(),
-            arguments: application.arguments().to_vec(),
-            declared: crate::kernel::DeclaredResultType::int32(),
-        };
         let mut classes = TermClasses::default();
         for format in [MachineIntegerType::Int32, MachineIntegerType::UInt64] {
             let root = KernelTermImport::default().machine_call(format, &application);
             let width = W::of_machine_type(format);
-            let native = classes.intern_typed_machine(&written, width);
+            let captured = classes.intern_captured_machine_call(&application, width);
             let retained = classes.intern_shared_machine(&root, width);
-            assert_eq!(classes.root(native), classes.root(retained));
+            assert_eq!(classes.root(captured), classes.root(retained));
+            assert_eq!(
+                root.captured_machine_application().unwrap().payload_id(),
+                application.payload_id()
+            );
+            assert!(!root.has_exported_machine_leaf());
             assert!(!application.has_native_call_output());
         }
     }
 
     #[test]
-    fn comparison_nodes_match_written_operands_across_formats_and_merges() {
-        use crate::kernel::{CompareRelation as R, MachineOperandView as V};
+    fn comparison_nodes_preserve_supported_relations_truth_and_late_merges() {
+        use crate::kernel::{
+            CompareRelation as R, MachineOperandView as V, test_terms::machine_variable,
+        };
         for format in crate::kernel::machine_integer::FORMATS {
             for relation in [
                 R::Equal,
@@ -1056,64 +1094,64 @@ mod tests {
                 R::GreaterEqual,
             ] {
                 let _session = crate::kernel::VerificationSession::enter();
-                let variable = T::var(Variable(982410));
-                let other = T::var(Variable(982411));
-                let left = T::written_binary(
+                let x = machine_variable(format, Variable(982410));
+                let y = machine_variable(format, Variable(982411));
+                let sum = KernelTerm::machine_binary_shared(
                     format,
                     MachineBinaryOp::Add,
-                    variable.clone(),
-                    other.clone(),
+                    [x.clone(), y.clone()],
                 );
-                let mut import = KernelTermImport::default();
-                let shared_left = import.machine(format, &left);
-                let shared_right = import.machine(format, &other);
-                let written = [&left, &other].map(V::Old);
+                let operands = [&sum, &y].map(V::Shared);
+                let supported = match format.format().bits() {
+                    8 | 16 => relation == R::Equal,
+                    32 => true,
+                    64 => format == MachineIntegerType::Int64 || relation != R::Equal,
+                    128 => false,
+                    _ => unreachable!(),
+                };
+
                 let mut classes = TermClasses::default();
-                let a = classes.machine_comparison_node(
-                    format,
-                    relation,
-                    [V::Shared(&shared_left), V::Shared(&shared_right)],
-                );
-                let b = classes.machine_comparison_node(format, relation, written);
-                assert_eq!(a, b, "{format:?} {relation:?}");
+                let before = classes.machine_comparison_node(format, relation, operands);
+                assert_eq!(before.is_some(), supported, "{format:?} {relation:?}");
                 for truth in [false, true] {
-                    let operands = [V::Shared(&shared_left), V::Shared(&shared_right)];
-                    let mut admitted_shared = TermClasses::default();
-                    let mut admitted_written = TermClasses::default();
+                    let mut admitted = TermClasses::default();
                     assert_eq!(
-                        admitted_shared.admit_machine_comparison(format, relation, operands, truth),
-                        a.is_some()
+                        admitted.admit_machine_comparison(format, relation, operands, truth,),
+                        supported
                     );
                     assert_eq!(
-                        admitted_written.admit_machine_comparison(format, relation, written, truth),
-                        a.is_some()
+                        admitted.knows_machine_comparison(format, relation, operands, truth,),
+                        supported
                     );
-                    assert_eq!(
-                        admitted_shared.knows_machine_comparison(format, relation, written, truth),
-                        a.is_some()
-                    );
-                    assert_eq!(
-                        admitted_written
-                            .knows_machine_comparison(format, relation, operands, truth),
-                        a.is_some()
-                    );
-                    assert!(
-                        !admitted_shared
-                            .knows_machine_comparison(format, relation, written, !truth)
-                    );
-                    assert!(
-                        !admitted_written
-                            .knows_machine_comparison(format, relation, operands, !truth)
-                    );
+                    assert!(!admitted.knows_machine_comparison(format, relation, operands, !truth));
                 }
 
-                classes.add_typed_equality(W::of_machine_type(format), &variable, &other);
-                let again = classes.machine_comparison_node(
+                classes.add_machine_equality(W::of_machine_type(format), [&x, &y].map(V::Shared));
+                let again = classes.machine_comparison_node(format, relation, operands);
+                assert_eq!(
+                    before.map(|n| classes.root(n)),
+                    again.map(|n| classes.root(n))
+                );
+                let doubled = KernelTerm::machine_binary_shared(
+                    format,
+                    MachineBinaryOp::Add,
+                    [y.clone(), y.clone()],
+                );
+                let replaced = classes.machine_comparison_node(
                     format,
                     relation,
-                    [V::Shared(&shared_left), V::Shared(&shared_right)],
+                    [&doubled, &x].map(V::Shared),
                 );
-                assert_eq!(a.map(|n| classes.root(n)), again.map(|n| classes.root(n)));
+                assert_eq!(
+                    before.map(|n| classes.root(n)),
+                    replaced.map(|n| classes.root(n)),
+                    "{format:?} {relation:?}"
+                );
+                assert!(
+                    [&x, &y, &sum, &doubled]
+                        .iter()
+                        .all(|root| !root.has_cached_machine_leaf())
+                );
             }
         }
     }
@@ -1185,68 +1223,77 @@ mod tests {
 
     #[test]
     fn shared_registration_preserves_cross_width_opaque_identities() {
+        use crate::kernel::{
+            MachineIntegerType as M,
+            test_terms::{machine_literal, machine_variable},
+        };
         for format in crate::kernel::machine_integer::FORMATS {
-            let variable = T::var(Variable(982401));
-            let literal = if format.format().bits() <= 32 {
-                T::constant(1)
-            } else {
-                T::uint64_constant(1)
-            };
-            let child = T::written_binary(
-                MachineIntegerType::UInt32,
-                MachineBinaryOp::Add,
-                variable.clone(),
-                literal.clone(),
+            let _session = crate::kernel::VerificationSession::enter();
+            let variable = machine_variable(format, Variable(982401));
+            let literal = machine_literal(
+                if format.format().bits() <= 32 {
+                    M::Int32
+                } else {
+                    M::UInt64
+                },
+                1,
             );
+            let child = KernelTerm::machine_binary_shared(
+                M::UInt32,
+                MachineBinaryOp::Add,
+                [&variable, &literal].map(|root| root.with_machine_observation_type(M::UInt32)),
+            )
+            .with_machine_observation_type(format);
             for op in [
                 MachineBinaryOp::Add,
                 MachineBinaryOp::Subtract,
                 MachineBinaryOp::Multiply,
                 MachineBinaryOp::ShiftRight,
             ] {
-                for left in [variable.clone(), child.clone()] {
-                    let term = T::written_binary(format, op, left, literal.clone());
-                    let cancellation = T::written_binary(
-                        format,
-                        MachineBinaryOp::Subtract,
-                        T::written_binary(
-                            format,
-                            MachineBinaryOp::Add,
-                            term.clone(),
-                            literal.clone(),
-                        ),
-                        literal.clone(),
-                    );
-                    let complement = T::written_unary(
+                for left in [&variable, &child] {
+                    let binary = |operator: MachineBinaryOp, base: &KernelTerm| {
+                        let right = if operator.is_shift() {
+                            literal.clone()
+                        } else {
+                            literal.with_machine_observation_type(format)
+                        };
+                        KernelTerm::machine_binary_shared(format, operator, [base.clone(), right])
+                    };
+                    let term = binary(op, left);
+                    let add = binary(MachineBinaryOp::Add, &term);
+                    let cancellation = binary(MachineBinaryOp::Subtract, &add);
+                    let complement = KernelTerm::machine_unary_shared(
                         format,
                         crate::kernel::MachineUnaryOp::BitwiseNot,
                         term.clone(),
                     );
-                    for boxed in [term, cancellation, complement] {
-                        let shared = KernelTermImport::default().machine(format, &boxed);
-                        for observed in [
-                            MachineIntegerType::UInt8,
-                            MachineIntegerType::UInt16,
-                            MachineIntegerType::Int32,
-                            MachineIntegerType::UInt64,
-                            MachineIntegerType::UInt128,
-                        ] {
-                            let _session = crate::kernel::VerificationSession::enter();
-                            let width = W::of_machine_type(observed);
-                            let observation = SharedMachineIntegerTerm::from_shared(
-                                observed,
-                                shared.with_machine_observation_type(observed),
-                            )
-                            .unwrap();
-                            let mut classes = TermClasses::default();
-                            let a = classes.intern_shared_machine(
-                                observation.shared_operand().unwrap(),
-                                width,
-                            );
-                            classes.intern_integer(&IntegerTerm::Machine(observation.clone()));
-                            assert!(!observation.has_boxed_operand());
-                            let b = classes.intern_typed_machine(&boxed, width);
-                            assert_eq!(classes.root(a), classes.root(b), "{observed:?}: {boxed:?}");
+                    for width in WIDTHS {
+                        let mut classes = TermClasses::default();
+                        let observed = graph_format(width);
+                        let [value, cancelled, inverted] =
+                            [&term, &cancellation, &complement].map(|root| {
+                                let observation = SharedMachineIntegerTerm::from_shared(
+                                    observed,
+                                    root.with_machine_observation_type(observed),
+                                )
+                                .unwrap();
+                                let id = classes.intern_shared_machine(
+                                    observation.shared_operand().unwrap(),
+                                    width,
+                                );
+                                classes.intern_integer(&IntegerTerm::Machine(observation.clone()));
+                                assert!(!observation.has_boxed_operand());
+                                let original = classes.intern_shared_machine(root, width);
+                                assert_eq!(
+                                    classes.root(id),
+                                    classes.root(original),
+                                    "{format:?} {op:?} at {observed:?}"
+                                );
+                                id
+                            });
+                        assert_ne!(classes.root(value), classes.root(inverted));
+                        if matches!(format.format().bits(), 32 | 64) {
+                            assert_eq!(classes.root(value), classes.root(cancelled));
                         }
                     }
                 }
@@ -1255,21 +1302,19 @@ mod tests {
     }
 
     #[test]
-    fn shared_machine_registration_meets_legacy_classes_and_late_merges() {
+    fn shared_machine_operators_follow_late_merges() {
+        use crate::kernel::{
+            MachineOperandView as V,
+            test_terms::{machine_literal, machine_variable},
+        };
         let _session = crate::kernel::VerificationSession::enter();
-        for format in [
-            MachineIntegerType::Int8,
-            MachineIntegerType::UInt8,
-            MachineIntegerType::Int16,
-            MachineIntegerType::UInt16,
-            MachineIntegerType::Int32,
-            MachineIntegerType::UInt32,
-            MachineIntegerType::Int64,
-            MachineIntegerType::UInt64,
-        ] {
+        for format in crate::kernel::machine_integer::FORMATS {
+            if format.format().bits() == 128 {
+                continue;
+            }
             let width = W::of_machine_type(format);
-            let variable = |id| T::var(Variable(id));
-            let constant = |bits| T::literal_word(format, bits);
+            let variable = |id| machine_variable(format, Variable(id));
+            let constant = |bits| machine_literal(format, bits);
             for op in [
                 MachineBinaryOp::Add,
                 MachineBinaryOp::Subtract,
@@ -1283,63 +1328,77 @@ mod tests {
                 MachineBinaryOp::BitwiseXor,
             ] {
                 for right in [variable(981001), constant(0), constant(1)] {
-                    let boxed = T::written_binary(format, op, variable(981000), right.clone());
-                    let shared = KernelTermImport::default().machine(format, &boxed);
+                    let x = variable(981000);
+                    let three = constant(3);
+                    let root =
+                        KernelTerm::machine_binary_shared(format, op, [x.clone(), right.clone()]);
                     let observation =
-                        SharedMachineIntegerTerm::from_shared(format, shared.clone()).unwrap();
+                        SharedMachineIntegerTerm::from_shared(format, root.clone()).unwrap();
                     let mut classes = TermClasses::default();
-                    let a = classes.intern_shared_machine(&shared, width);
+                    let original = classes.intern_shared_machine(&root, width);
+                    classes.intern_integer(&IntegerTerm::Machine(observation.clone()));
                     assert!(!observation.has_boxed_operand());
-                    let b = classes.intern_typed_machine(&boxed, width);
-                    assert_eq!(classes.root(a), classes.root(b));
-                    let observed = IntegerTerm::Machine(observation);
-                    classes.intern_integer(&observed);
-                    classes.add_typed_equality(width, &variable(981000), &constant(3));
-                    let replaced = T::written_binary(format, op, constant(3), right);
-                    let after = classes.intern_typed_machine(&replaced, width);
-                    let again = classes.intern_shared_machine(&shared, width);
-                    assert_eq!(classes.root(after), classes.root(again));
+                    classes.add_machine_equality(width, [&x, &three].map(V::Shared));
+                    let replaced = KernelTerm::machine_binary_shared(format, op, [three, right]);
+                    let after = classes.intern_shared_machine(&replaced, width);
+                    let again = classes.intern_shared_machine(&root, width);
+                    assert_eq!(classes.root(original), classes.root(again));
+                    assert_eq!(
+                        classes.root(after),
+                        classes.root(again),
+                        "{format:?} {op:?}"
+                    );
+                    assert!(!root.has_cached_machine_leaf());
+                    assert!(!replaced.has_cached_machine_leaf());
                 }
             }
         }
     }
+
     #[test]
-    fn shared_cast_registration_matches_legacy_across_widths() {
-        use crate::kernel::machine_integer::FORMATS;
+    fn generic_casts_follow_source_merges_only_at_transparent_widths() {
+        use crate::kernel::{
+            MachineOperandView as V, machine_integer::FORMATS, test_terms::machine_variable,
+        };
         let _session = crate::kernel::VerificationSession::enter();
         for source in FORMATS {
             for destination in FORMATS {
-                let boxed = T::Cast {
-                    spelling: MachineCastSpelling::Generic,
-                    from: source,
-                    to: destination,
-                    value: Box::new(T::var(Variable(985101))),
-                };
-                let root = KernelTermImport::default()
-                    .machine_arithmetic(destination, &boxed)
-                    .unwrap();
-                for observed in [
-                    MachineIntegerType::UInt8,
-                    MachineIntegerType::UInt16,
-                    MachineIntegerType::Int32,
-                    MachineIntegerType::UInt64,
-                    MachineIntegerType::UInt128,
-                ] {
-                    let width = W::of_machine_type(observed);
-                    let observation = SharedMachineIntegerTerm::from_shared(
-                        observed,
-                        root.with_machine_observation_type(observed),
+                let variables = [985101, 985102].map(|id| machine_variable(source, Variable(id)));
+                let casts = variables.each_ref().map(|root| {
+                    KernelTerm::machine_cast_shared(
+                        MachineCastSpelling::Generic,
+                        source,
+                        destination,
+                        root.clone(),
                     )
-                    .unwrap();
+                });
+                for width in WIDTHS {
+                    let observed = graph_format(width);
                     let mut classes = TermClasses::default();
-                    let shared =
-                        classes.intern_shared_machine(observation.shared_operand().unwrap(), width);
-                    assert!(!observation.has_boxed_operand());
-                    let legacy = classes.intern_typed_machine(&boxed, width);
+                    let [left, right] = casts.each_ref().map(|root| {
+                        let observation = SharedMachineIntegerTerm::from_shared(
+                            observed,
+                            root.with_machine_observation_type(observed),
+                        )
+                        .unwrap();
+                        let value = classes
+                            .intern_shared_machine(observation.shared_operand().unwrap(), width);
+                        assert!(!observation.has_boxed_operand());
+                        value
+                    });
+                    assert_ne!(classes.root(left), classes.root(right));
+                    classes.add_machine_equality(
+                        W::of_machine_type(source),
+                        variables.each_ref().map(V::Shared),
+                    );
+                    let transparent = width == W::of_machine_type(destination)
+                        || (width == W::Bits32
+                            && source.format().bits() <= 32
+                            && destination.format().bits() <= 32);
                     assert_eq!(
-                        classes.root(shared),
-                        classes.root(legacy),
-                        "{source:?} -> {destination:?} at {observed:?}"
+                        classes.root(left) == classes.root(right),
+                        transparent,
+                        "{source:?} -> {destination:?} at {observed:?}",
                     );
                 }
             }

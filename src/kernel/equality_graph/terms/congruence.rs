@@ -216,46 +216,23 @@ impl TermClasses {
     // This interner runs under the graph mutex. Select memory versions
     // before locking, since a cell-version walk can re-enter the graph.
     // Raw reads here retain their own state.
-    pub(super) fn intern_typed_machine(&mut self, term: &T, width: W) -> u64 {
-        self.intern_expression(Some((term, width)), None, None, None, None)
-    }
-
-    /// Admits `left == right` between two native values of `width`.
-    #[cfg(test)]
-    pub(in crate::kernel::equality_graph) fn add_typed_equality(
-        &mut self,
-        width: W,
-        left: &T,
-        right: &T,
-    ) -> bool {
-        let left = self.intern_typed_machine(left, width);
-        let right = self.intern_typed_machine(right, width);
-        left != right && self.close(vec![(left, right)])
-    }
-
     pub(super) fn intern_algebraic(&mut self, term: &crate::kernel::AlgebraicTerm) -> u64 {
         self.intern_algebraic_operand(AlgebraicOperand::Written(term))
     }
 
     /// Intern an algebraic operand; a root is read from its root.
     pub(super) fn intern_algebraic_operand(&mut self, operand: AlgebraicOperand<'_>) -> u64 {
-        self.intern_expression(None, Some(operand), None, None, None)
+        self.intern_expression(Some(operand), None, None, None)
     }
 
     pub(super) fn intern_integer(&mut self, term: &crate::kernel::IntegerTerm) -> u64 {
-        self.intern_expression(None, None, Some(IntegerInput::Native(term)), None, None)
+        self.intern_expression(None, Some(IntegerInput::Native(term)), None, None)
     }
 
     /// Intern an Integer from its shared root, without building the native
     /// reading of a mathematical root or of its mathematical children.
     pub(super) fn intern_shared_integer(&mut self, term: &SharedIntegerTerm) -> u64 {
-        self.intern_expression(
-            None,
-            None,
-            Some(IntegerInput::Root(term.root())),
-            None,
-            None,
-        )
+        self.intern_expression(None, Some(IntegerInput::Root(term.root())), None, None)
     }
 
     pub(in crate::kernel::equality_graph) fn add_integer_equality(
@@ -312,15 +289,7 @@ impl TermClasses {
             };
         if relation == CompareRelation::Equal && truth {
             let width = Self::machine_comparison_width(format, relation, operands);
-            let [left, right] = operands.map(|operand| match operand {
-                crate::kernel::MachineOperandView::Shared(term) => {
-                    self.intern_shared_machine(term, width)
-                }
-                crate::kernel::MachineOperandView::Old(term) => {
-                    self.intern_typed_machine(term, width)
-                }
-            });
-            self.register_pending_loads();
+            let [left, right] = self.machine_classes(width, operands);
             self.close(vec![(left, right)])
         } else {
             self.admit_machine_comparison(format, relation, operands, truth)
@@ -605,7 +574,6 @@ impl TermClasses {
             None,
             None,
             None,
-            None,
             Some((CallInput::Captured(application), CallHead::Pointer)),
         )
     }
@@ -615,7 +583,6 @@ impl TermClasses {
         application: &SharedPureApplication,
     ) -> u64 {
         self.intern_expression(
-            None,
             None,
             None,
             None,
@@ -629,7 +596,6 @@ impl TermClasses {
         width: W,
     ) -> u64 {
         self.intern_expression(
-            None,
             None,
             None,
             None,
@@ -647,7 +613,6 @@ impl TermClasses {
             None,
             None,
             None,
-            None,
             Some((
                 CallInput::WrittenMachine(name, slots),
                 CallHead::Machine(width),
@@ -662,7 +627,6 @@ impl TermClasses {
         width: W,
     ) -> u64 {
         self.intern_expression(
-            None,
             None,
             None,
             None,
@@ -743,14 +707,12 @@ impl TermClasses {
             None,
             None,
             None,
-            None,
             Some((CallInput::Root(name, arguments), CallHead::Bool)),
         )
     }
 
     pub(super) fn intern_bool_call(&mut self, application: &SharedPureApplication) -> u64 {
         self.intern_expression(
-            None,
             None,
             None,
             None,
@@ -773,7 +735,6 @@ impl TermClasses {
 
     fn intern_expression(
         &mut self,
-        machine: Option<(&T, W)>,
         algebraic: Option<AlgebraicOperand<'_>>,
         integer: Option<IntegerInput<'_>>,
         value: Option<&ProgramValue>,
@@ -789,7 +750,6 @@ impl TermClasses {
             IntegerRoot(&'a crate::kernel::KernelTerm),
             RememberInteger(crate::kernel::SharedIntegerTerm),
             Field(&'a crate::kernel::AlgebraicValue),
-            Machine(&'a T, W),
             CommonMachine(&'a crate::kernel::KernelTerm, W),
             RememberCommonMachine(&'a crate::kernel::KernelTerm, W),
             Argument(&'a A),
@@ -804,9 +764,6 @@ impl TermClasses {
             Pointer(&'a crate::kernel::Pointer),
             Wrap(ArgumentTag),
             Call(u64, usize),
-            /// Exact observation followed by conversion back to its own type.
-            /// Keep both written application nodes and join their word value.
-            ObservationRoundTrip(crate::kernel::MachineIntegerType),
         }
         // Read an Integer node from its root: literals, variables,
         // operations, conditionals and matches; an observation of an exact
@@ -852,8 +809,6 @@ impl TermClasses {
         }
         let mut pending = if let Some(value) = value {
             vec![Work::Value(value)]
-        } else if let Some((term, width)) = machine {
-            vec![Work::Machine(term, width)]
         } else if let Some(term) = integer {
             vec![match term {
                 IntegerInput::Native(term) => Work::Integer(term),
@@ -874,15 +829,7 @@ impl TermClasses {
         while let Some(work) = pending.pop() {
             // Preserve existing scalar work accounting; new argument/call
             // nodes are charged once each, like the old wide traversal.
-            if !matches!(&work, Work::Machine(_, W::Bits32)) {
-                crate::instrumentation::record_deterministic_work(1);
-            }
-            // A 64-bit read, for its call-kept source once interned.
-            let mut uint64_read_cell = None;
-            let scalar_source = match &work {
-                Work::Machine(term, W::Bits32) if matches!(term, T::If { .. }) => Some(*term),
-                _ => None,
-            };
+            crate::instrumentation::record_deterministic_work(1);
             let node = match work {
                 Work::Application(application, identity) => {
                     if let CallHead::Machine(width) = identity {
@@ -1345,131 +1292,6 @@ impl TermClasses {
                         .insert((root.id(), width), (root.clone(), class));
                     continue;
                 }
-                Work::Machine(term, width) => {
-                    // Operator descriptors already retain their child producers.
-                    // Use the same width-sensitive registration and memo as an
-                    // observed root, even when a generic child needs graph inputs.
-                    let operator = match term {
-                        T::RetainedBinary {
-                            format,
-                            op,
-                            left,
-                            right,
-                        } => Some(crate::kernel::KernelTerm::from_stored_binary(
-                            *format,
-                            *format,
-                            *op,
-                            [left, right],
-                        )),
-                        T::RetainedUnary(unary) => Some(unary.root()),
-                        T::Cast { to, .. } => Some(
-                            crate::kernel::KernelTerm::retained_native_machine_operand(*to, term),
-                        ),
-                        _ => None,
-                    };
-                    if let Some(root) = operator {
-                        let root = if root.is_shared_machine_operand() {
-                            root
-                        } else {
-                            super::super::machine_inputs::retained_graph_root(&root)
-                        };
-                        values.push(self.intern_shared_machine(&root, width));
-                        continue;
-                    }
-                    let wide = width == W::Bits64;
-                    if let T::IntegerToMachine { value, destination } = term
-                        && width == W::of_machine_type(*destination)
-                    {
-                        if let crate::kernel::IntegerTerm::Machine(source) = value.as_ref()
-                            && source.ty() == *destination
-                        {
-                            // The observation is in this exact type's range by
-                            // construction. Other widths or signednesses need
-                            // their ordinary range evidence; do not erase them.
-                            pending.push(Work::ObservationRoundTrip(*destination));
-                            pending.push(Work::CommonMachine(source.arithmetic_root(), width));
-                            continue;
-                        }
-                        let head = self.intern_node(Node::IntegerToMachine(*destination));
-                        pending.push(Work::Call(head, 1));
-                        pending.push(integer_work(value.root()));
-                        continue;
-                    }
-                    // Rule C1: the cast `b as F`, a head applied to `b`'s
-                    // class, linked with it and with the constants 0 and 1.
-                    if let T::BoolCast { to, value } = term
-                        && let Some(cast) = self.intern_bool_cast(*to, value, width)
-                    {
-                        values.push(cast);
-                        continue;
-                    }
-                    // A slice application's count is a projection of the
-                    // application's identity, so the counts of applications
-                    // to equal arguments are equal.
-                    if wide && let T::PureApplicationCount(application) = term {
-                        values.push(self.pure_application_count(application));
-                        continue;
-                    }
-                    if let T::ClickFunctionApplication {
-                        name, arguments, ..
-                    } = term
-                    {
-                        let symbol = SharedPureApplication::intern(format!("click:{name}"), vec![]);
-                        let head = self.intern_node(Node::Function(symbol, width, arguments.len()));
-                        pending.push(Work::Call(head, arguments.len()));
-                        pending.extend(arguments.iter().rev().map(Work::Argument));
-                        continue;
-                    }
-                    // Legacy applications carry no argument sorts. Keep
-                    // them opaque instead of guessing a machine width.
-                    let operand = crate::kernel::MachineOperandView::Old(term);
-                    if width == W::Bits128 {
-                        Node::Machine128(MachineAtom::from_operand(
-                            MachineIntegerType::UInt128,
-                            operand,
-                        ))
-                    } else if matches!(width, W::Bits8 | W::Bits16) {
-                        // A native narrow value, by its bits: both
-                        // signednesses of one width share its classes, as
-                        // the 32-bit words do, and a constant is keyed by
-                        // its bits at the unsigned format.
-                        let canonical = if width == W::Bits8 {
-                            crate::kernel::MachineIntegerType::UInt8
-                        } else {
-                            crate::kernel::MachineIntegerType::UInt16
-                        };
-                        let atom = match operand.written_literal_bits() {
-                            Some((
-                                MachineIntegerType::Int8
-                                | MachineIntegerType::UInt8
-                                | MachineIntegerType::Int16
-                                | MachineIntegerType::UInt16
-                                | MachineIntegerType::Int128
-                                | MachineIntegerType::UInt128,
-                                bits,
-                            )) => MachineAtom::literal(canonical, bits & canonical.format().mask()),
-                            _ => MachineAtom::from_operand(canonical, operand),
-                        };
-                        Node::MachineNarrow(atom)
-                    } else if wide {
-                        if let Some((point, pointer)) = uint64_read(operand) {
-                            // Values enter through explicit equations, never cell-cache lookups.
-                            let node = self.uint64_read_node(&point, &pointer);
-                            uint64_read_cell = Some((point, pointer));
-                            node
-                        } else if let Some(pointer) = term.address_pointer() {
-                            values.push(self.numeric_address(pointer));
-                            continue;
-                        } else {
-                            Node::UInt64(MachineAtom::from_operand(
-                                MachineIntegerType::UInt64,
-                                operand,
-                            ))
-                        }
-                    } else {
-                        Node::Int32(MachineAtom::int32(operand))
-                    }
-                }
                 Work::CallArgument(argument) => {
                     match argument {
                         ApplicationArgumentView::Scalar(producer)
@@ -1609,7 +1431,6 @@ impl TermClasses {
                                 A::Value(value) => values.push(self.intern_expression(
                                     None,
                                     None,
-                                    None,
                                     Some(&value),
                                     None,
                                 )),
@@ -1642,7 +1463,6 @@ impl TermClasses {
                                         element_type,
                                     )));
                                     values.push(self.intern_expression(
-                                        None,
                                         None,
                                         None,
                                         Some(&pointer),
@@ -1814,11 +1634,6 @@ impl TermClasses {
                     let tag = self.intern_node(Node::ArgumentTag(tag));
                     Node::Apply(tag, value)
                 }
-                Work::ObservationRoundTrip(format) => {
-                    let operand = values.pop().expect("observed machine operand");
-                    values.push(self.intern_observation_round_trip(format, operand));
-                    continue;
-                }
                 Work::Call(mut head, count) => {
                     let constructor = self.constructor_heads.contains_key(&head);
                     for argument in values.split_off(values.len() - count) {
@@ -1832,12 +1647,6 @@ impl TermClasses {
                 }
             };
             let id = self.intern_node(node);
-            if let Some(term) = scalar_source {
-                self.register_scalar_witness_view(crate::kernel::MachineOperandView::Old(term), id);
-            }
-            if let Some((point, pointer)) = uint64_read_cell {
-                self.enqueue_call_kept_uint64_read(id, point, pointer);
-            }
             values.push(id);
         }
         values.pop().expect("machine term")
@@ -2138,20 +1947,8 @@ impl TermClasses {
         );
         let bounds = (self.bounds_node(a), self.bounds_node(b));
         let counts = self.count_nodes(a, b);
-        let a = self.intern_expression(
-            None,
-            None,
-            None,
-            Some(&ProgramValue::Pointer(a.clone())),
-            None,
-        );
-        let b = self.intern_expression(
-            None,
-            None,
-            None,
-            Some(&ProgramValue::Pointer(b.clone())),
-            None,
-        );
+        let a = self.intern_expression(None, None, Some(&ProgramValue::Pointer(a.clone())), None);
+        let b = self.intern_expression(None, None, Some(&ProgramValue::Pointer(b.clone())), None);
         self.register_pending_loads();
         let mut pending = vec![roots, bounds];
         pending.extend(counts);
@@ -2239,20 +2036,8 @@ impl TermClasses {
         a: &crate::kernel::Pointer,
         b: &crate::kernel::Pointer,
     ) -> bool {
-        let a = self.intern_expression(
-            None,
-            None,
-            None,
-            Some(&ProgramValue::Pointer(a.clone())),
-            None,
-        );
-        let b = self.intern_expression(
-            None,
-            None,
-            None,
-            Some(&ProgramValue::Pointer(b.clone())),
-            None,
-        );
+        let a = self.intern_expression(None, None, Some(&ProgramValue::Pointer(a.clone())), None);
+        let b = self.intern_expression(None, None, Some(&ProgramValue::Pointer(b.clone())), None);
         self.register_pending_loads();
         self.root(a) == self.root(b)
     }
@@ -2304,7 +2089,6 @@ impl TermClasses {
         value: &crate::kernel::Pointer,
     ) -> crate::kernel::Pointer {
         let node = self.intern_expression(
-            None,
             None,
             None,
             Some(&ProgramValue::Pointer(value.clone())),
@@ -2568,13 +2352,8 @@ impl TermClasses {
         // Equality of a native narrow value uses its own carrier even when
         // written with the 32-bit equality constructor.
         let width = Self::machine_comparison_width(format, relation, [left, right]);
-        let mut operand = |view| match view {
-            crate::kernel::MachineOperandView::Shared(term) => {
-                self.intern_shared_machine(term, width)
-            }
-            crate::kernel::MachineOperandView::Old(term) => self.intern_typed_machine(term, width),
-        };
-        let (left, right) = (operand(left), operand(right));
+        let [left, right] =
+            [left, right].map(|operand| self.intern_machine_operand(operand, width));
         Some(self.intern_node(Node::Condition(kind, left, right)))
     }
 
@@ -2701,20 +2480,8 @@ impl TermClasses {
         let (kind, left, right) = match pair {
             WrittenPointerEquality::Pointer([a, b]) => (
                 PointerEq,
-                self.intern_expression(
-                    None,
-                    None,
-                    None,
-                    Some(&ProgramValue::Pointer(a.clone())),
-                    None,
-                ),
-                self.intern_expression(
-                    None,
-                    None,
-                    None,
-                    Some(&ProgramValue::Pointer(b.clone())),
-                    None,
-                ),
+                self.intern_expression(None, None, Some(&ProgramValue::Pointer(a.clone())), None),
+                self.intern_expression(None, None, Some(&ProgramValue::Pointer(b.clone())), None),
             ),
             WrittenPointerEquality::Address([a, b]) => (
                 AddressEq,
@@ -3195,15 +2962,7 @@ impl TermClasses {
             .map(|operand| operand.operand_view());
         if relation == CompareRelation::Equal && truth {
             let width = Self::machine_comparison_width(format, relation, operands);
-            let [left, right] = operands.map(|operand| match operand {
-                crate::kernel::MachineOperandView::Shared(term) => {
-                    self.intern_shared_machine(term, width)
-                }
-                crate::kernel::MachineOperandView::Old(term) => {
-                    self.intern_typed_machine(term, width)
-                }
-            });
-            self.register_pending_loads();
+            let [left, right] = self.machine_classes(width, operands);
             return self.root(left) == self.root(right);
         }
         use CompareRelation::*;
@@ -3362,14 +3121,7 @@ impl TermClasses {
         &mut self,
         operands: [crate::kernel::MachineOperandView<'_>; 2],
     ) -> u64 {
-        let [left, right] = operands.map(|operand| match operand {
-            crate::kernel::MachineOperandView::Shared(term) => {
-                self.intern_shared_machine(term, W::Bits32)
-            }
-            crate::kernel::MachineOperandView::Old(term) => {
-                self.intern_typed_machine(term, W::Bits32)
-            }
-        });
+        let [left, right] = operands.map(|operand| self.intern_machine_operand(operand, W::Bits32));
         self.intern_node(Node::Condition(
             ConditionKind::Int32AddOverflow,
             left,
@@ -3513,7 +3265,7 @@ mod root_bool_call_tests {
             unreachable!()
         };
         let exports = KernelTermExport::machine_export_count();
-        let id = classes.intern_expression(None, None, None, Some(&value), None);
+        let id = classes.intern_expression(None, None, Some(&value), None);
         let carrier = classes.intern_shared_machine(byte.operand_root(), W::Bits8);
         let mut tagged = |ty| {
             let tag = classes.intern_node(Node::ArgumentTag(ArgumentTag::Value(ty)));
