@@ -1536,36 +1536,40 @@ mod condition_output_tests {
     /// one the written operands build.
     #[test]
     fn narrow_specification_comparisons_build_from_operand_roots() {
+        use crate::kernel::{MachineIntegerType as T, MachineOperandView, test_terms as t};
         let _session = crate::kernel::VerificationSession::enter();
-        let x = OldMachineTerm::var(Variable(1_099_421));
-        let y = OldMachineTerm::var(Variable(1_099_422));
+        let x = Variable(1_099_421);
+        let y = Variable(1_099_422);
         let pairs = [
             (
-                MachineIntegerType::UInt8,
-                ProgramValue::UInt8(crate::kernel::RetainedUInt8::from_written_word(x.clone())),
-                ProgramValue::UInt8(crate::kernel::RetainedUInt8::from_written_word(y.clone())),
-                y.clone(),
+                T::UInt8,
+                T::UInt8.symbolic_value(x),
+                T::UInt8.symbolic_value(y),
+                [
+                    t::machine_variable(T::UInt8, x),
+                    t::machine_variable(T::UInt8, y),
+                ],
             ),
             (
-                MachineIntegerType::Int16,
-                ProgramValue::Int16(crate::kernel::RetainedInt16::from_written_word(x.clone())),
-                ProgramValue::Int32(crate::kernel::RetainedInt32::literal(7)),
-                OldMachineTerm::narrow_constant(MachineIntegerType::Int16, 7),
+                T::Int16,
+                T::Int16.symbolic_value(x),
+                ProgramValue::int32_literal(7),
+                [
+                    t::machine_variable(T::Int16, x),
+                    t::machine_literal(T::Int16, 7),
+                ],
+            ),
+            (
+                T::UInt8,
+                t::machine_literal_value(T::UInt8, 3),
+                ProgramValue::int32_literal(7),
+                [
+                    t::machine_literal(T::UInt8, 3),
+                    t::machine_literal(T::UInt8, 7),
+                ],
             ),
         ];
-        let three = OldMachineTerm::narrow_constant(MachineIntegerType::UInt8, 3);
-        let literals = (
-            MachineIntegerType::UInt8,
-            ProgramValue::UInt8(crate::kernel::RetainedUInt8::from_written_word(
-                three.clone(),
-            )),
-            ProgramValue::Int32(crate::kernel::RetainedInt32::literal(7)),
-            OldMachineTerm::narrow_constant(MachineIntegerType::UInt8, 7),
-        );
-        for (index, (format, left, right, written_right)) in
-            pairs.iter().chain([&literals]).enumerate()
-        {
-            let written_left = if index == 2 { three.clone() } else { x.clone() };
+        for (index, (format, left, right, written)) in pairs.iter().enumerate() {
             for (op, relation, value) in [
                 (
                     ComparisonOperator::LessThan,
@@ -1586,10 +1590,7 @@ mod condition_output_tests {
                     StoredConditionTerm::machine_compare(
                         *format,
                         relation,
-                        [
-                            crate::kernel::MachineOperandView::Old(&written_left),
-                            crate::kernel::MachineOperandView::Old(written_right),
-                        ],
+                        written.each_ref().map(MachineOperandView::Shared),
                     ),
                     value,
                 );
@@ -1610,17 +1611,10 @@ mod condition_output_tests {
 
     #[test]
     fn wide_specification_comparisons_read_operand_roots_without_export() {
-        use crate::kernel::{
-            RetainedInt32, RetainedInt64, RetainedUInt8, RetainedUInt32, RetainedUInt64,
-        };
+        use crate::kernel::{MachineIntegerType as T, test_terms::machine_literal_value};
         use ComparisonOperator as Op;
         let _session = crate::kernel::VerificationSession::enter();
-        let var = |id: u64| OldMachineTerm::var(Variable(1_099_500 + id));
-        let int32 = |word| ProgramValue::Int32(RetainedInt32::from_written_word(word));
-        let uint32 = |word| ProgramValue::UInt32(RetainedUInt32::from_written_word(word));
-        let uint8 = |word| ProgramValue::UInt8(RetainedUInt8::from_written_word(word));
-        let int64 = |word| ProgramValue::Int64(RetainedInt64::from_test_word(word));
-        let uint64 = |word| ProgramValue::UInt64(RetainedUInt64::from_test_word(word));
+        let var = |format: T, id: u64| format.symbolic_value(Variable(1_099_500 + id));
         let operators = [
             Op::Equal,
             Op::NotEqual,
@@ -1635,12 +1629,12 @@ mod condition_output_tests {
         // Each pair compares at the format of the wider or unsigned side:
         // σ, widenings, and 64-bit conversions of the other side.
         let symbolic = [
-            (int32(var(1)), uint32(var(2))),
-            (uint8(var(3)), int32(var(4))),
-            (uint64(var(5)), uint8(var(6))),
-            (int64(var(7)), uint32(var(8))),
-            (int32(var(9)), int64(var(10))),
-            (uint64(var(11)), int64(var(12))),
+            (var(T::Int32, 1), var(T::UInt32, 2)),
+            (var(T::UInt8, 3), var(T::Int32, 4)),
+            (var(T::UInt64, 5), var(T::UInt8, 6)),
+            (var(T::Int64, 7), var(T::UInt32, 8)),
+            (var(T::Int32, 9), var(T::Int64, 10)),
+            (var(T::UInt64, 11), var(T::Int64, 12)),
         ];
         for (left, right) in &symbolic {
             for op in operators {
@@ -1655,27 +1649,24 @@ mod condition_output_tests {
         // Literal and width folds read the views, as the written
         // constructors read the words.
         let folds = [
-            // 3 < 7 after σ.
+            // Compare 3 and 7 after the signed-to-unsigned conversion.
             (
-                int32(OldMachineTerm::constant(3)),
-                uint32(OldMachineTerm::uint32_constant(7)),
+                ProgramValue::int32_literal(3),
+                machine_literal_value(T::UInt32, 7),
                 Op::LessThan,
                 true,
             ),
-            // A narrow literal widened to `uint64`.
+            // A narrow literal widened to uint64.
             (
-                uint64(OldMachineTerm::uint64_constant(5)),
-                uint8(OldMachineTerm::narrow_constant(
-                    MachineIntegerType::UInt8,
-                    5,
-                )),
+                ProgramValue::uint64_literal(5),
+                machine_literal_value(T::UInt8, 5),
                 Op::Equal,
                 true,
             ),
-            // An `int` widened to `int64` never exceeds `INT64_MAX`.
+            // An int widened to int64 never exceeds INT64_MAX.
             (
-                int32(var(13)),
-                int64(OldMachineTerm::int64_constant(i64::MAX)),
+                var(T::Int32, 13),
+                ProgramValue::int64_literal(i64::MAX),
                 Op::GreaterThan,
                 false,
             ),
