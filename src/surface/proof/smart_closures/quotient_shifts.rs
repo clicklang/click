@@ -163,10 +163,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 ] {
                     proof = proof
                         .driver()
-                        .apply_step(super::super::wide_arithmetic::have(
-                            guard.clone(),
-                            vec![ProofStep::CloseByFact],
-                        ))?;
+                        .apply_step(have(guard.clone(), vec![ProofStep::CloseByFact]))?;
                     guards.push(guard);
                 }
                 let n = add(x.clone(), mul(d.clone(), k.clone()));
@@ -184,29 +181,24 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 }
                 proof = proof
                     .driver()
-                    .apply_step(super::super::wide_arithmetic::have(
-                        d_identity.clone(),
-                        vec![ProofStep::CloseByFact],
-                    ))?;
+                    .apply_step(have(d_identity.clone(), vec![ProofStep::CloseByFact]))?;
                 let shifted = eq(
                     quotient(n, d.clone()),
                     add(quotient(x.clone(), d.clone()), k.clone()),
                 );
-                proof = proof
-                    .driver()
-                    .apply_step(super::super::wide_arithmetic::have(
-                        shifted.clone(),
-                        vec![
-                            ProofStep::ApplyPlannedTheorem {
-                                application: TheoremApplication {
-                                    name: "click::integer::nonnegative_quotient_shift".into(),
-                                    arguments: vec![x.clone(), d.clone(), k.clone()],
-                                },
-                                premises: guards,
+                proof = proof.driver().apply_step(have(
+                    shifted.clone(),
+                    vec![
+                        ProofStep::ApplyPlannedTheorem {
+                            application: TheoremApplication {
+                                name: "click::integer::nonnegative_quotient_shift".into(),
+                                arguments: vec![x.clone(), d.clone(), k.clone()],
                             },
-                            ProofStep::CloseByFact,
-                        ],
-                    ))?;
+                            premises: guards,
+                        },
+                        ProofStep::CloseByFact,
+                    ],
+                ))?;
                 if proof.focused_discharged() {
                     return Ok(Some(proof));
                 }

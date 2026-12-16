@@ -41,9 +41,6 @@ fn product(terms: &[Expr]) -> Expr {
         [head, tail @ ..] => mul(head.clone(), product(tail)),
     }
 }
-fn have(p: SyntaxProposition, body: Vec<ProofStep>) -> ProofStep {
-    super::super::wide_arithmetic::have(p, body)
-}
 // Reject non-identities before evaluating Surface arguments or selecting laws.
 // In particular, native arithmetic stays an atom while its bridge is proved.
 fn symbolic_shape(

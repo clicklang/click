@@ -203,10 +203,7 @@ impl<'a> Emitter<'a> {
         Ok(())
     }
     fn known(&mut self, proposition: SyntaxProposition) -> Result<(), ClickError> {
-        self.apply(super::super::wide_arithmetic::have(
-            proposition.clone(),
-            vec![ProofStep::CloseByFact],
-        ))?;
+        self.apply(have(proposition.clone(), vec![ProofStep::CloseByFact]))?;
         self.sources.push(proposition);
         Ok(())
     }

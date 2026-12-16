@@ -87,9 +87,6 @@ fn apply(name: &str, args: Vec<SyntaxTerm>, mut premises: Vec<SyntaxProposition>
     }
     integer_application(name, args, premises)
 }
-fn have(p: SyntaxProposition, steps: Vec<ProofStep>) -> ProofStep {
-    super::super::wide_arithmetic::have(p, steps)
-}
 fn known(steps: &mut Vec<ProofStep>, p: SyntaxProposition) {
     steps.push(have(p, vec![ProofStep::CloseByFact]));
 }

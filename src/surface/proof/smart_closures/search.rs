@@ -3211,7 +3211,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         operator: ComparisonOperator::Equal,
                         right: spelled_value,
                     };
-                    super::super::wide_arithmetic::have(operation, vec![ProofStep::CloseByFact])
+                    have(operation, vec![ProofStep::CloseByFact])
                 } else {
                     return Ok(None);
                 };
@@ -4204,9 +4204,11 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             return Ok(None);
         }
         let observed_closure = if let Some(observed) = observed
-            && let Some(established) = attempt::candidate_outcome(scope.driver().apply_step(
-                super::super::wide_arithmetic::have(observed, vec![ProofStep::CloseByFact]),
-            ))? {
+            && let Some(established) = attempt::candidate_outcome(
+                scope
+                    .driver()
+                    .apply_step(have(observed, vec![ProofStep::CloseByFact])),
+            )? {
             attempt::candidate_outcome(established.driver().apply_step(ProofStep::CloseByFact))?
         } else {
             None
@@ -4585,12 +4587,11 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let Some(count_surface) = surfaces.last() else {
             return Ok(None);
         };
-        let Some(proof) = attempt::candidate_outcome(proof.driver().apply_step(
-            super::super::wide_arithmetic::have(
-                count_surface.clone(),
-                vec![ProofStep::CloseByFact],
-            ),
-        ))?
+        let Some(proof) = attempt::candidate_outcome(
+            proof
+                .driver()
+                .apply_step(have(count_surface.clone(), vec![ProofStep::CloseByFact])),
+        )?
         else {
             return Ok(None);
         };
@@ -4599,12 +4600,11 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             .chain(std::iter::once_with(|| signed_max_shift_signed_identity(goal)).flatten());
         for identity in identities {
             if let Some(equality) = proof.structural_proposition_candidate(&identity)
-                && let Some(with_identity) = attempt::candidate_outcome(proof.driver().apply_step(
-                    super::super::wide_arithmetic::have(
-                        equality.clone(),
-                        vec![ProofStep::CloseByFact],
-                    ),
-                ))?
+                && let Some(with_identity) = attempt::candidate_outcome(
+                    proof
+                        .driver()
+                        .apply_step(have(equality.clone(), vec![ProofStep::CloseByFact])),
+                )?
                 && let Some(rewritten) = attempt::candidate_outcome(
                     with_identity
                         .driver()
@@ -4691,9 +4691,11 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let Some(intermediate) = input.structural_proposition_candidate(&plan.intermediate) else {
             return Ok(None);
         };
-        let Some(proof) = attempt::candidate_outcome(input.driver().apply_step(
-            super::super::wide_arithmetic::have(intermediate.clone(), vec![ProofStep::CloseByFact]),
-        ))?
+        let Some(proof) = attempt::candidate_outcome(
+            input
+                .driver()
+                .apply_step(have(intermediate.clone(), vec![ProofStep::CloseByFact])),
+        )?
         else {
             return Ok(None);
         };
@@ -4943,10 +4945,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let proof = if ordered == less_equal {
             proof
         } else {
-            let step = super::super::wide_arithmetic::have(
-                less_equal.clone(),
-                vec![ProofStep::CloseByFact],
-            );
+            let step = have(less_equal.clone(), vec![ProofStep::CloseByFact]);
             let Some(retained) = attempt::candidate_outcome(proof.driver().apply_step(step))?
             else {
                 return Ok(None);
@@ -5004,8 +5003,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let Some(surface) = input.structural_proposition_candidate(tighter) else {
             return Ok(None);
         };
-        let step =
-            super::super::wide_arithmetic::have(surface.clone(), vec![ProofStep::CloseByFact]);
+        let step = have(surface.clone(), vec![ProofStep::CloseByFact]);
         Ok(attempt::candidate_outcome(input.driver().apply_step(step))?
             .map(|retained| (retained, surface)))
     }
@@ -5044,12 +5042,11 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             },
             premises: vec![source],
         };
-        let Some(proof) = attempt::candidate_outcome(input.driver().apply_step(
-            super::super::wide_arithmetic::have(
-                bound.clone(),
-                vec![weakening, ProofStep::CloseByFact],
-            ),
-        ))?
+        let Some(proof) = attempt::candidate_outcome(
+            input
+                .driver()
+                .apply_step(have(bound.clone(), vec![weakening, ProofStep::CloseByFact])),
+        )?
         else {
             return Ok(None);
         };
@@ -5109,12 +5106,10 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             },
             premises: vec![first, second, finite(a), finite(b)],
         };
-        let Some(proof) = attempt::candidate_outcome(proof.driver().apply_step(
-            super::super::wide_arithmetic::have(
-                intermediate.clone(),
-                vec![application, ProofStep::CloseByFact],
-            ),
-        ))?
+        let Some(proof) = attempt::candidate_outcome(proof.driver().apply_step(have(
+            intermediate.clone(),
+            vec![application, ProofStep::CloseByFact],
+        )))?
         else {
             return Ok(None);
         };
@@ -5207,12 +5202,10 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             },
             premises: vec![source_bound, finite, sign],
         };
-        let Some(proof) = attempt::candidate_outcome(proof.driver().apply_step(
-            super::super::wide_arithmetic::have(
-                intermediate.clone(),
-                vec![application, ProofStep::CloseByFact],
-            ),
-        ))?
+        let Some(proof) = attempt::candidate_outcome(proof.driver().apply_step(have(
+            intermediate.clone(),
+            vec![application, ProofStep::CloseByFact],
+        )))?
         else {
             return Ok(None);
         };
@@ -5469,9 +5462,11 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 let Some(surface) = proof.structural_proposition_candidate(bound) else {
                     continue 'counts;
                 };
-                let Some(materialized) = attempt::candidate_outcome(proof.driver().apply_step(
-                    super::super::wide_arithmetic::have(surface, vec![ProofStep::CloseByFact]),
-                ))?
+                let Some(materialized) = attempt::candidate_outcome(
+                    proof
+                        .driver()
+                        .apply_step(have(surface, vec![ProofStep::CloseByFact])),
+                )?
                 else {
                     continue 'counts;
                 };
@@ -7250,13 +7245,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     operator: ComparisonOperator::Equal,
                     right: branch.as_ref().clone(),
                 };
-                let Ok(equation) =
-                    search_input
-                        .driver()
-                        .apply_step(super::super::wide_arithmetic::have(
-                            equality.clone(),
-                            vec![ProofStep::CloseByFact],
-                        ))
+                let Ok(equation) = search_input
+                    .driver()
+                    .apply_step(have(equality.clone(), vec![ProofStep::CloseByFact]))
                 else {
                     continue;
                 };
@@ -14112,13 +14103,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     operator: ComparisonOperator::Equal,
                     right: object_expression.clone(),
                 };
-                let proof =
-                    search_input
-                        .driver()
-                        .apply_step(super::super::wide_arithmetic::have(
-                            equality.clone(),
-                            vec![ProofStep::CloseByFact],
-                        ))?;
+                let proof = search_input
+                    .driver()
+                    .apply_step(have(equality.clone(), vec![ProofStep::CloseByFact]))?;
                 let rewritten = proof.driver().apply_step(ProofStep::Rewrite(equality))?;
                 if rewritten.focused_discharged() {
                     return Ok(rewritten);
