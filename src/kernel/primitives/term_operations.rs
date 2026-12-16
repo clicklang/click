@@ -3625,12 +3625,6 @@ impl Address {
     /// variable minted for it. The value is the read's own name, whatever
     /// storage held it and whatever its pointee; `None` when `bits` is
     /// neither a load nor a registered load variable.
-    #[cfg(test)]
-    pub(crate) fn loaded(bits: &OldMachineTerm) -> Option<Self> {
-        Self::loaded_from_operand(MachineOperandView::Old(bits))
-    }
-
-    /// Recover the complete pointer a load or registered load name denotes.
     pub(crate) fn loaded_from_operand(operand: MachineOperandView<'_>) -> Option<Self> {
         let read = crate::kernel::eval::written_read_operand(operand)?;
         Some(Self::loaded_from_written_read(&read))

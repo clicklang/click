@@ -9952,7 +9952,7 @@ mod tests {
         assert_eq!(definition.defining_address, defining_address);
         assert_eq!(definition.displacement, AddressOffset::constant(0));
         assert!(
-            crate::kernel::equality_graph::logical_pointer_read_term(pointer.address()).is_some()
+            crate::kernel::equality_graph::logical_pointer_read_cell(pointer.address()).is_some()
         );
         assert!(
             crate::kernel::memory_history::checked_pointer_read_stored_value(
@@ -11613,7 +11613,7 @@ mod tests {
         assert!(context.pointers_known_equal(current.address(), stored.address()));
         assert!(context.pure_facts().is_empty());
         assert!(
-            crate::kernel::equality_graph::logical_pointer_read_term(stored.address()).is_none()
+            crate::kernel::equality_graph::logical_pointer_read_cell(stored.address()).is_none()
         );
         let partial = state.clone().with_memory(state.memory().clone().store(
             field.offset_by_bytes(4),
@@ -11777,7 +11777,7 @@ mod tests {
         assert_eq!(read(&state, &field), stored);
         assert_eq!(read(&state, &other), stored);
         assert!(
-            crate::kernel::equality_graph::logical_pointer_read_term(stored.address()).is_none()
+            crate::kernel::equality_graph::logical_pointer_read_cell(stored.address()).is_none()
         );
         let overwritten = state.memory().clone().store(
             field.clone().offset_by_bytes(4),
@@ -12931,20 +12931,19 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let address = Address::symbolic(Variable(190_001));
         let memory = SymbolicMemory::new();
+        let point = ProgramPoint::of_memory(&memory);
+        let selected = point.pointer_read_point(&address);
         let ProgramValue::Pointer(value) =
-            memory.symbolic_pointer_load_here(&address, ProgramType::Int32Pointer)
+            point.symbolic_pointer_load(&address, ProgramType::Int32Pointer)
         else {
             panic!("typed pointer read")
         };
-        assert_eq!(
-            crate::kernel::equality_graph::logical_pointer_read_term(value.address()),
-            Some(crate::kernel::OldMachineTerm::read_named(
-                ProgramPoint::at(&(intern_memory(memory.clone()))),
-                address.clone(),
-                LoadKind::Int32
-            )),
-        );
-        // Recording a definition does not settle a value or grant a cell.
+        let read = crate::kernel::equality_graph::logical_pointer_read_cell(value.address())
+            .expect("the original pointer read");
+        let (at, cell) = read.parts();
+        assert!(at.written_read_key() == selected.written_read_key());
+        assert_eq!(at.seen_memory().arena_id(), point.seen_memory().arena_id());
+        assert!(cell == address.shared());
         let assumptions = PureFactContext::new();
         assert_eq!(
             assumptions.decide_boolean_operand(
@@ -12957,28 +12956,25 @@ mod tests {
             None
         );
         assert!(!memory.is_loadable_concretely(&address, 8));
-        let cell_bits = crate::kernel::OldMachineTerm::read_named(
-            ProgramPoint::at(&(intern_memory(memory))),
-            address.clone(),
-            LoadKind::Int32,
-        );
+        let cell_bits = crate::kernel::test_terms::int32_read(point, address.clone());
         // The pointee width does not enter the read's identity.
         assert_eq!(
-            &Address::loaded(&cell_bits.clone()).unwrap(),
+            &Address::loaded_from_operand(crate::kernel::MachineOperandView::Shared(&cell_bits))
+                .unwrap(),
             value.address()
         );
         // A displaced read, or an address indexed by the cell's scalar, has
         // no read definition of its own.
         assert!(
-            crate::kernel::equality_graph::logical_pointer_read_term(
+            crate::kernel::equality_graph::logical_pointer_read_cell(
                 &value.address().offset_by_bytes(8)
             )
             .is_none()
         );
         let scalar_indexed =
-            address.offset_by_elements(crate::kernel::MachineOperandView::Old(&cell_bits), 8);
+            address.offset_by_elements(crate::kernel::MachineOperandView::Shared(&cell_bits), 8);
         assert!(
-            crate::kernel::equality_graph::logical_pointer_read_term(&scalar_indexed).is_none()
+            crate::kernel::equality_graph::logical_pointer_read_cell(&scalar_indexed).is_none()
         );
     }
 

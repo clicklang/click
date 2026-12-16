@@ -680,11 +680,6 @@ pub(crate) fn logical_pointer_read_cell(
     ))
 }
 /// The native spelling for comparison in pointer-read regression tests.
-#[cfg(test)]
-pub(crate) fn logical_pointer_read_term(value: &Address) -> Option<OldMachineTerm> {
-    Some(logical_pointer_read_cell(value)?.written_scalar(LoadKind::Int32))
-}
-
 impl EqualityGraph {
     /// Naming consumes producer definitions, but cannot ask for stored-value
     /// equations: establishing those equations itself calls the naming walk.
@@ -4934,20 +4929,22 @@ mod tests {
             AddressOffset::constant(8)
         );
         assert!(from_p.has_symbolic_block());
-        let cell_bits = crate::kernel::OldMachineTerm::read_named(
-            ProgramPoint::at(&memory),
-            p.clone(),
-            crate::kernel::LoadKind::Int32,
-        );
+        let cell_bits = crate::kernel::test_terms::int32_read(ProgramPoint::at(&memory), p.clone());
         // A pointer read of the cell names the typed read, whatever the
         // pointee width; an address indexed by the cell's scalar does not.
-        let named_read = Address::loaded(&cell_bits.clone()).unwrap();
-        assert_eq!(Address::loaded(&cell_bits.clone()).unwrap(), named_read);
+        let named_read =
+            Address::loaded_from_operand(crate::kernel::MachineOperandView::Shared(&cell_bits))
+                .unwrap();
+        assert_eq!(
+            Address::loaded_from_operand(crate::kernel::MachineOperandView::Shared(&cell_bits))
+                .unwrap(),
+            named_read
+        );
         let read = named_read.as_loaded_value().expect("a typed pointer read");
         assert_eq!(read.defining_address, p);
         assert_eq!(read.displacement, AddressOffset::constant(0));
         let scalar_indexed_address =
-            p.offset_by_elements(crate::kernel::MachineOperandView::Old(&cell_bits), 8);
+            p.offset_by_elements(crate::kernel::MachineOperandView::Shared(&cell_bits), 8);
         assert!(scalar_indexed_address.as_loaded_value().is_none());
         assert_ne!(scalar_indexed_address, named_read);
         assert_ne!(scalar_indexed_address, from_p);
@@ -5367,13 +5364,12 @@ mod tests {
             &raw.address().offset_by_bytes(24),
             &model.offset_by_bytes(24)
         ));
-        let cell_bits = crate::kernel::OldMachineTerm::read_named(
-            ProgramPoint::at(&memory),
-            address.clone(),
-            crate::kernel::LoadKind::Int32,
-        );
+        let cell_bits =
+            crate::kernel::test_terms::int32_read(ProgramPoint::at(&memory), address.clone());
         // The pointee width does not enter a read's identity; displacement does.
-        let other_stride = Address::loaded(&cell_bits.clone()).unwrap();
+        let other_stride =
+            Address::loaded_from_operand(crate::kernel::MachineOperandView::Shared(&cell_bits))
+                .unwrap();
         assert_eq!(&other_stride, raw.address());
         assert!(!graph.are_equal(
             &other_stride.offset_by_bytes(16),
@@ -5382,15 +5378,15 @@ mod tests {
         // Arithmetic resemblance supplies no read identity: an address
         // indexed by the cell's scalar is not the read.
         let scalar_indexed =
-            base.offset_by_elements(crate::kernel::MachineOperandView::Old(&cell_bits), 8);
+            base.offset_by_elements(crate::kernel::MachineOperandView::Shared(&cell_bits), 8);
         assert!(!graph.are_equal(
             &scalar_indexed.offset_by_bytes(24),
             &model.offset_by_bytes(24)
         ));
         let later = crate::kernel::intern_memory(memory.memory().clone().store(
             address.clone(),
-            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
-                OldMachineTerm::int64_constant(9),
+            ProgramValue::UInt64(crate::kernel::test_terms::retained_uint64(
+                crate::kernel::test_terms::int64_literal(9),
             )),
         ));
         let ProgramValue::Pointer(changed) = later
