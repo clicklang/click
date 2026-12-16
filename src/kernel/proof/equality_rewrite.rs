@@ -53,6 +53,60 @@ fn rewrite_pointer_index<'a>(
         .expect("rewritten pointer index at its selected format")
 }
 
+/// A refused boxed replacement keeps its original carrier and producer.
+fn rewrite_integer_application(
+    application: &SharedPureApplication,
+    from: &KernelTerm,
+    to: &KernelTerm,
+) -> Option<SharedPureApplication> {
+    use ApplicationArgumentView as Slot;
+    use ApplicationSlotRewrite as Action;
+    let actions = application
+        .argument_views()
+        .map(|slot| match slot {
+            Slot::Descriptor(PureFunctionArgument::SharedMachine(value)) => {
+                let next = rewrite_pointer_index(value, from, to);
+                if next.producer() == value.producer() {
+                    Action::Keep
+                } else {
+                    Action::Descriptor(PureFunctionArgument::SharedMachine(next))
+                }
+            }
+            Slot::Scalar(value)
+                if !value.is_pointer_integer()
+                    && matches!(
+                        value.program_type(),
+                        ProgramType::Int32
+                            | ProgramType::UInt32
+                            | ProgramType::Int64
+                            | ProgramType::UInt64
+                    ) =>
+            {
+                let Some(root) = value.written_operand_root() else {
+                    return Action::Keep;
+                };
+                let Some(next) = shared::rewrite(root, from, to).filter(|next| next != root) else {
+                    return Action::Keep;
+                };
+                let admitted = match value.program_type() {
+                    ProgramType::Int32 => RetainedInt32::from_exact_root(&next).map(|_| next),
+                    ProgramType::UInt32 => RetainedUInt32::from_exact_root(&next).map(|_| next),
+                    ProgramType::Int64 => RetainedInt64::from_operator_result(next)
+                        .ok()
+                        .map(RetainedInt64::into_operator_root),
+                    ProgramType::UInt64 => RetainedUInt64::from_operator_result(next)
+                        .ok()
+                        .map(RetainedUInt64::into_operator_root),
+                    _ => unreachable!(),
+                };
+                admitted.map_or(Action::Keep, Action::BoxedMachine)
+            }
+            _ => Action::Keep,
+        })
+        .collect();
+    application.rebuild_slots(actions)
+}
+
 fn rewrite_byte_count<'a>(
     bytes: &StoredMachineTerm,
     wide: bool,
@@ -2002,9 +2056,30 @@ fn rewrite_atomic_proposition_by_exact_equality(
                                             .ok_or(POINTER_REWRITE_REFUSAL)?,
                                     )
                                 }
-                                PureFunctionArgument::Value(value) => PureFunctionArgument::Value(
-                                    rewrite_program_value(value, rewrite_pointer, scope)?,
-                                ),
+                                PureFunctionArgument::Value(value) => {
+                                    let next =
+                                        rewrite_program_value(value, rewrite_pointer, scope)?;
+                                    if let Some((format, root)) = next.written_integer_root()
+                                        && value
+                                            .written_integer_root()
+                                            .is_some_and(|(_, old)| old != root)
+                                        && root.is_shared_machine_operand()
+                                        && !matches!(
+                                            root.node(),
+                                            KernelTermNode::IntegerAddress { .. }
+                                        )
+                                    {
+                                        PureFunctionArgument::SharedMachine(
+                                            SharedMachineIntegerTerm::from_shared(
+                                                format,
+                                                root.clone(),
+                                            )
+                                            .expect("admitted integer argument"),
+                                        )
+                                    } else {
+                                        PureFunctionArgument::Value(next)
+                                    }
+                                }
                                 PureFunctionArgument::Algebraic(value) => {
                                     PureFunctionArgument::algebraic(rewrite_algebraic(
                                         value,
@@ -2744,60 +2819,13 @@ fn rewrite_atomic_proposition_by_exact_equality(
                     .into()
             }
             IntegerNode::Application(application) => {
-                // Rewrite scalar arguments, preserving captured array memory
-                // and its element type. No state contents are traversed.
-                let arguments = application
-                    .arguments()
-                    .iter()
-                    .map(|argument| {
-                        let value = match argument {
-                            PureFunctionArgument::SharedMachine(value) => {
-                                return PureFunctionArgument::SharedMachine(rewrite_pointer_index(
-                                    value, from, to,
-                                ));
-                            }
-                            PureFunctionArgument::Value(ProgramValue::Int32(value)) => {
-                                ProgramValue::Int32(
-                                    rewrite_retained_integer(value, |word| {
-                                        shared::rewrite(word, from, to)
-                                    })
-                                    .unwrap_or_else(|| value.clone()),
-                                )
-                            }
-                            PureFunctionArgument::Value(ProgramValue::UInt32(value)) => {
-                                ProgramValue::UInt32(
-                                    rewrite_retained_integer(value, |word| {
-                                        shared::rewrite(word, from, to)
-                                    })
-                                    .unwrap_or_else(|| value.clone()),
-                                )
-                            }
-                            PureFunctionArgument::Value(ProgramValue::Int64(value)) => {
-                                ProgramValue::Int64(
-                                    rewrite_retained_word64(value, |word| {
-                                        shared::rewrite(word, from, to)
-                                    })
-                                    .unwrap_or_else(|| value.clone()),
-                                )
-                            }
-                            PureFunctionArgument::Value(ProgramValue::UInt64(value)) => {
-                                ProgramValue::UInt64(
-                                    rewrite_retained_word64(value, |word| {
-                                        shared::rewrite(word, from, to)
-                                    })
-                                    .unwrap_or_else(|| value.clone()),
-                                )
-                            }
-                            _ => return argument.clone(),
-                        };
-                        PureFunctionArgument::Value(value)
-                    })
-                    .collect();
-                IntegerTerm::PureFunctionApplication(SharedPureApplication::intern(
-                    application.name().to_string(),
-                    arguments,
-                ))
-                .into()
+                let Some(next) = rewrite_integer_application(application, from, to) else {
+                    return term.clone();
+                };
+                if next.payload_id() == application.payload_id() {
+                    return term.clone();
+                }
+                IntegerTerm::PureFunctionApplication(next).into()
             }
             IntegerNode::Fold(fold)
                 if let Ok(IntegerFoldNode {
@@ -3936,6 +3964,69 @@ mod tests {
             _ => ty,
         };
         roots::conditions::compare(format, relation, &left, &right)
+    }
+
+    #[test]
+    fn integer_application_rewrite_keeps_selected_slots_cold_and_declared() {
+        let _session = VerificationSession::enter();
+        let point = ExecutionState::new()
+            .begin_function_entry_memory()
+            .program_point()
+            .for_exact_read();
+        let address = Address::symbolic(Variable(74100));
+        let exports = KernelTermExport::machine_export_count();
+        for format in [
+            MachineIntegerType::Int32,
+            MachineIntegerType::UInt32,
+            MachineIntegerType::Int64,
+            MachineIntegerType::UInt64,
+        ] {
+            let from = roots::machine_variable(format, Variable(74101));
+            let to = roots::machine_literal(format, 7);
+            let read = roots::int32_read_value(point.clone(), address.clone());
+            let call = SharedPureApplication::intern_declared(
+                "prefix".into(),
+                vec![
+                    PureFunctionArgument::Value(read),
+                    PureFunctionArgument::Value(roots::machine_value(format, from.clone())),
+                    PureFunctionArgument::Value(
+                        MachineIntegerType::UInt8.symbolic_value(Variable(74101)),
+                    ),
+                ],
+                DeclaredResultType::declared(KernelType::Integer),
+            );
+            let unchanged = rewrite_integer_application(&call, &to, &from).unwrap();
+            assert_eq!(unchanged.payload_id(), call.payload_id());
+            let next = rewrite_integer_application(&call, &from, &to).unwrap();
+            assert_eq!(next.declared().get(), Some(&KernelType::Integer));
+            let held = next.written_machine_argument(0).unwrap();
+            let (at, cell, kind) = held.written_read_parts().unwrap();
+            assert!(at.written_read_key() == point.written_read_key());
+            assert_eq!((cell, kind), (&address, LoadKind::Int32));
+            assert_eq!(
+                next.written_machine_argument(1)
+                    .unwrap()
+                    .written_operand_root(),
+                Some(&to)
+            );
+            assert_eq!(
+                next.written_machine_argument(2)
+                    .unwrap()
+                    .written_operand_root(),
+                Some(&roots::machine_variable(
+                    MachineIntegerType::UInt8,
+                    Variable(74101)
+                ))
+            );
+            for index in 0..3 {
+                assert!(!call.has_written_scalar_argument_output(index));
+                assert!(!next.has_written_scalar_argument_output(index));
+            }
+            assert!(
+                matches!(next.argument(1), PureFunctionArgument::Value(value) if value.written_integer_root() == Some((format, &to)))
+            );
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]
