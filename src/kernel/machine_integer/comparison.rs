@@ -441,13 +441,13 @@ fn retained_compare(
     .expect("logical machine comparison")
 }
 
-fn import_comparison_leaf(format: MachineIntegerType, word: OldMachineTerm) -> KernelTerm {
-    let word = if format.format().bits() == 32 {
-        word.into_word32()
-    } else {
-        word
-    };
-    KernelTermImport::for_exact_field_inputs().machine(format, &word)
+fn import_comparison_leaf(format: MachineIntegerType, word: &OldMachineTerm) -> KernelTerm {
+    if format.format().bits() == 32
+        && let Some((MachineIntegerType::UInt32, bits)) = word.written_literal_bits()
+    {
+        return KernelTerm::comparison_uint32_literal(format, bits as u32);
+    }
+    KernelTermImport::for_exact_field_inputs().machine(format, word)
 }
 
 fn comparison_leaf_root(
@@ -476,18 +476,7 @@ fn comparison_atom_root(
     };
     let (source, bits) = literal.written_bits();
     if normalize_word32 && format.format().bits() == 32 && source == MachineIntegerType::UInt32 {
-        use crate::kernel::machine_integer::format_audit::{self, WordIdentity};
-        format_audit::record(
-            WordIdentity::UInt32ConstantPeeled,
-            std::panic::Location::caller(),
-        );
-        return Some(
-            KernelTerm::written_machine_literal(
-                MachineIntegerType::Int32,
-                u128::from(crate::kernel::constant_u32(bits)),
-            )
-            .with_machine_observation_type(format),
-        );
+        return Some(KernelTerm::comparison_uint32_literal(format, bits as u32));
     }
     Some(root.with_machine_observation_type(format))
 }
@@ -801,7 +790,7 @@ fn condition_for_operand_views_in(
                 let V::Old(word) = operands[index] else {
                     unreachable!()
                 };
-                import_comparison_leaf(observation, word.clone())
+                import_comparison_leaf(observation, word)
             }
         });
         let comparison = KernelTerm::boolean_comparison(format, relation, arguments.clone());
@@ -879,7 +868,7 @@ fn condition_for_operand_views_in(
             return retained_compare(
                 format,
                 relation,
-                [left.clone(), right.clone()].map(|word| import_comparison_leaf(observation, word)),
+                [left, right].map(|word| import_comparison_leaf(observation, word)),
             );
         }
         return condition;

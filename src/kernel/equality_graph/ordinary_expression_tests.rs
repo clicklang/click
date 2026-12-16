@@ -22,7 +22,7 @@ fn binary_format(op: B) -> M {
     format
 }
 
-/// The bare operator node over two roots, the node `build_raw` builds.
+/// The bare operator node over two roots.
 fn build_binary(op: B, left: KernelTerm, right: KernelTerm) -> KernelTerm {
     let B::Machine(format, op) = op else {
         panic!("a machine operator");
@@ -39,7 +39,7 @@ fn unary_source(op: U) -> M {
     }
 }
 
-/// The bare unary node over a root, the node `build_raw` builds.
+/// The bare unary node over a root.
 fn build_unary(op: U, value: KernelTerm) -> KernelTerm {
     match op {
         U::Machine(format, op) => KernelTerm::machine_unary_shared(

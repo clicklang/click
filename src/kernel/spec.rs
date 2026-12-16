@@ -6581,13 +6581,7 @@ fn combine_resource_count(
     operands: [MachineOperandView<'_>; 2],
 ) -> KernelTerm {
     let format = MachineIntegerType::Int32;
-    let children = operands.map(|operand| match operand {
-        MachineOperandView::Shared(root) => root.clone(),
-        MachineOperandView::Old(word) => {
-            let word = OldMachineTerm::operand32(format, word.clone());
-            KernelTerm::retained_native_machine_operand(format, &word)
-        }
-    });
+    let children = operands.map(|operand| shared_machine::retained_operand(format, operand));
     let written = KernelTerm::machine_binary_shared(format, operator, children.clone());
     crate::kernel::proof::equality_rewrite::rebuild_selected_machine_node(&written, &children)
         .expect("signed count addition or subtraction")
@@ -6803,8 +6797,11 @@ fn evaluate_resource_count_paths(
                     if let Some((true, quantity)) = &symbolic.symbolic_delta
                         && symbolic.delta > 0
                     {
-                        let numerical = OldMachineTerm::constant(symbolic.delta as u32);
-                        let [left, right] = [quantity.operand_view(), (&numerical).into()];
+                        let numerical = KernelTerm::int32_literal(symbolic.delta as u32);
+                        let [left, right] = [
+                            quantity.operand_view(),
+                            MachineOperandView::Shared(&numerical),
+                        ];
                         let overflow = StoredConditionTerm::machine_overflows_views(
                             MachineIntegerType::Int32,
                             OverflowOperation::Add,
