@@ -175,15 +175,6 @@ fn truncating(name: &str, n: SyntaxTerm, d: SyntaxTerm) -> SyntaxTerm {
         arguments: vec![n, d],
     }
 }
-fn apply(name: &str, arguments: Vec<SyntaxTerm>, premises: Vec<SyntaxProposition>) -> ProofStep {
-    ProofStep::ApplyPlannedTheorem {
-        application: TheoremApplication {
-            name: format!("click::integer::{name}"),
-            arguments,
-        },
-        premises,
-    }
-}
 
 fn have_applied(
     proposition: SyntaxProposition,
@@ -193,7 +184,10 @@ fn have_applied(
 ) -> ProofStep {
     super::super::wide_arithmetic::have(
         proposition,
-        vec![apply(name, arguments, premises), ProofStep::CloseByFact],
+        vec![
+            integer_application(name, arguments, premises),
+            ProofStep::CloseByFact,
+        ],
     )
 }
 
@@ -468,11 +462,13 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 } else {
                     observed
                 };
-                rewritten.driver().apply_step_then_close(apply(
-                    law,
-                    vec![left, right],
-                    vec![granted],
-                ))
+                rewritten
+                    .driver()
+                    .apply_step_then_close(integer_application(
+                        law,
+                        vec![left, right],
+                        vec![granted],
+                    ))
             })();
             return attempt::candidate_outcome(proof);
         }
@@ -857,7 +853,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let proof = proof
             .driver()
             .apply_step(have(weakened, vec![ProofStep::CloseByFact]))?;
-        let proof = proof.driver().apply_step(apply(
+        let proof = proof.driver().apply_step(integer_application(
             "le_trans",
             vec![first, middle, last],
             vec![before, after],
