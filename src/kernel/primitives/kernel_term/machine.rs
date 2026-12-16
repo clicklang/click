@@ -1182,15 +1182,6 @@ pub(super) fn constant_reading(node: &KernelTermNode) -> Option<KernelMachineLit
 /// `MachineCast` node keeps the [`MachineCastSpelling`], so an
 /// import/export round trip preserves the exact constructor.
 impl MachineCastSpelling {
-    pub(crate) fn of_unary(
-        op: BitvectorUnaryOp,
-    ) -> Option<(Self, MachineIntegerType, MachineIntegerType)> {
-        match op {
-            BitvectorUnaryOp::Cast { spelling, from, to } => Some((spelling, from, to)),
-            _ => None,
-        }
-    }
-
     pub(crate) fn unary(
         self,
         source: MachineIntegerType,
@@ -1420,21 +1411,17 @@ impl KernelTermImport {
                     written_unary::WrittenOperatorImport::Arithmetic,
                 );
             }
-            value
-                if value
-                    .as_unary()
-                    .and_then(|(op, _)| MachineCastSpelling::of_unary(op))
-                    .is_some() =>
-            {
-                let (op, operand) = value.as_unary()?;
-                let (encoding, source, destination) = MachineCastSpelling::of_unary(op)?;
-                KernelTermNode::MachineCast {
-                    encoding,
-                    source,
-                    destination,
-                    operand: self.machine_arithmetic(source, operand)?,
-                }
-            }
+            Old::Cast {
+                spelling,
+                value,
+                from,
+                to,
+            } => KernelTermNode::MachineCast {
+                encoding: *spelling,
+                source: *from,
+                destination: *to,
+                operand: self.machine_arithmetic(*from, value)?,
+            },
             Old::PureApplicationCount(application) => {
                 return Some(
                     KernelTerm::application_count(application)

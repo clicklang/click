@@ -216,13 +216,9 @@ impl BitvectorBinaryOp {
         }
     }
 
-    /// Whether the operator is a float operation.
-    pub(crate) fn is_float(self) -> bool {
-        matches!(self, Self::Float32(_) | Self::Float64(_))
-    }
-
     /// Whether the operator is a 32-bit machine operator, which reads words.
     /// Some traversals rebuild exactly these as bare nodes.
+    #[cfg(test)]
     pub(crate) fn is_bitvector32(self) -> bool {
         matches!(
             self,

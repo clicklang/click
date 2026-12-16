@@ -2,9 +2,9 @@
 //! Curried application nodes have shallow keys and indexed parent uses. A late
 //! operand merge therefore updates precisely the applications depending on it.
 use super::*;
+use crate::kernel::MachineCastSpelling;
 use crate::kernel::MachineIntegerType;
 use crate::kernel::WrittenPointerEquality;
-use crate::kernel::binary_term;
 use crate::kernel::equality_graph::AlgebraicOperand;
 use crate::kernel::machine_integer::comparison::integer_comparison_field;
 use crate::kernel::machine_integer::representation;
@@ -15,7 +15,6 @@ use crate::kernel::{
 };
 use crate::kernel::{CompareRelation, OverflowOperation};
 use crate::kernel::{IntegerComparisonOperator, MachineBinaryOp, SharedIntegerTerm};
-use crate::kernel::{MachineCastSpelling, cast_op};
 
 /// The Integer an expression interns: a native term, or a shared root read
 /// without its native reading where the root allows.
@@ -209,45 +208,6 @@ pub(in crate::kernel::equality_graph) enum ConditionKind {
     /// application, a conditional or a read. Its truth is the annotation of
     /// the value's class, which can also arrive through an L-Eq merge.
     BoolValue,
-}
-
-/// A local wrapping identity used only by the comparison graph. Literal
-/// matching examines two operation roots and leaves their source terms intact.
-fn add_sub_cancel_operand(term: &T) -> Option<&T> {
-    let T::RetainedBinary {
-        format,
-        op,
-        left,
-        right,
-    } = term
-    else {
-        return None;
-    };
-    if !matches!(format.format().bits(), 32 | 64) {
-        return None;
-    }
-    let view = crate::kernel::MachineOperandView::Shared(left.root());
-    let (inner_format, inner_op, [_, added]) = view.binary()?;
-    if *format != inner_format
-        || !matches!(
-            (op, inner_op),
-            (MachineBinaryOp::Add, MachineBinaryOp::Subtract)
-                | (MachineBinaryOp::Subtract, MachineBinaryOp::Add)
-        )
-    {
-        return None;
-    }
-    let literal = added.written_literal_bits()?;
-    if !matches!(literal.0.format().bits(), 32 | 64)
-        || crate::kernel::MachineOperandView::Shared(right.root()).written_literal_bits()
-            != Some(literal)
-    {
-        return None;
-    }
-    let T::RetainedBinary { left: base, .. } = left.written() else {
-        return None;
-    };
-    Some(base.written())
 }
 
 impl TermClasses {
@@ -814,11 +774,6 @@ impl TermClasses {
         value: Option<&ProgramValue>,
         application: Option<(CallInput<'_>, CallHead)>,
     ) -> u64 {
-        enum Binary {
-            Int32Add,
-            Int32(Int32Binary),
-            UInt64(UInt64Binary),
-        }
         enum Work<'a> {
             Application(CallInput<'a>, CallHead),
             Algebraic(&'a crate::kernel::AlgebraicTerm),
@@ -833,7 +788,6 @@ impl TermClasses {
             RetainedMachine(&'a crate::kernel::SharedMachineIntegerTerm, W),
             CommonMachine(&'a crate::kernel::KernelTerm, W),
             RememberCommonMachine(&'a crate::kernel::KernelTerm, W),
-            OpaqueCount(&'a T),
             Argument(&'a A),
             CallArgument(ApplicationArgumentView<'a>),
             RootArgument(&'a crate::kernel::KernelTerm, RootArgumentMode),
@@ -849,16 +803,6 @@ impl TermClasses {
             /// Exact observation followed by conversion back to its own type.
             /// Keep both written application nodes and join their word value.
             ObservationRoundTrip(crate::kernel::MachineIntegerType),
-            Binary(Binary),
-            Unary(Int32Unary, bool),
-            /// A conversion into an 8- or 16-bit format, whose operand's
-            /// class is on the value stack: the cast node, joined with its
-            /// rule-K7 word.
-            NarrowCast {
-                source: MachineIntegerType,
-                destination: MachineIntegerType,
-                inverse: bool,
-            },
         }
         // Read an Integer node from its root: literals, variables,
         // operations, conditionals and matches; an observation of an exact
@@ -926,10 +870,7 @@ impl TermClasses {
         while let Some(work) = pending.pop() {
             // Preserve existing scalar work accounting; new argument/call
             // nodes are charged once each, like the old wide traversal.
-            if !matches!(
-                &work,
-                Work::Machine(_, W::Bits32) | Work::Binary(Binary::Int32Add | Binary::Int32(_))
-            ) {
+            if !matches!(&work, Work::Machine(_, W::Bits32)) {
                 crate::instrumentation::record_deterministic_work(1);
             }
             // A 64-bit read, for its call-kept source once interned.
@@ -992,15 +933,6 @@ impl TermClasses {
                     });
                     pending.push(Work::Call(head, arity));
                     pending.extend(arguments.iter().rev().map(Work::Argument));
-                    continue;
-                }
-                Work::OpaqueCount(term) => {
-                    values.push(self.intern_node(Node::OpaqueMachineCount(
-                        MachineAtom::from_operand(
-                            MachineIntegerType::UInt64,
-                            crate::kernel::MachineOperandView::Old(term),
-                        ),
-                    )));
                     continue;
                 }
                 Work::RememberInteger(term) => {
@@ -1439,270 +1371,40 @@ impl TermClasses {
                     continue;
                 }
                 Work::Machine(term, width) => {
-                    let wide = width == W::Bits64;
-                    // Structural arithmetic stays intact in logical terms.
-                    // Register its total word identities only for comparison.
-                    if wide
-                        && let T::RetainedBinary {
+                    // Operator descriptors already retain their child producers.
+                    // Use the same width-sensitive registration and memo as an
+                    // observed root, even when a generic child needs graph inputs.
+                    let operator = match term {
+                        T::RetainedBinary {
                             format,
                             op,
                             left,
                             right,
-                        } = term
-                        && matches!(
-                            format,
-                            MachineIntegerType::Int64 | MachineIntegerType::UInt64
-                        )
-                    {
-                        let zero = |t: &T| {
-                            matches!(
-                                t.written_literal_bits(),
-                                Some((crate::kernel::MachineIntegerType::Int64, 0))
-                                    | Some((crate::kernel::MachineIntegerType::UInt64, 0))
-                            )
-                        };
-                        let one = |t: &T| {
-                            matches!(
-                                t.written_literal_bits(),
-                                Some((crate::kernel::MachineIntegerType::Int64, 1))
-                                    | Some((crate::kernel::MachineIntegerType::UInt64, 1))
-                            )
-                        };
-                        let identity = match op {
-                            MachineBinaryOp::Add if zero(left) => Some(right.as_ref()),
-                            MachineBinaryOp::Add | MachineBinaryOp::Subtract if zero(right) => {
-                                Some(left.as_ref())
-                            }
-                            MachineBinaryOp::Multiply if zero(left) || one(right) => {
-                                Some(left.as_ref())
-                            }
-                            MachineBinaryOp::Multiply if zero(right) || one(left) => {
-                                Some(right.as_ref())
-                            }
-                            _ => None,
-                        };
-                        if let Some(base) = identity {
-                            pending.push(Work::Machine(base, width));
-                            continue;
-                        }
-                        if *op == MachineBinaryOp::Subtract && left == right {
-                            let zero = if *format == MachineIntegerType::Int64 {
-                                T::int64_constant(0)
-                            } else {
-                                T::uint64_constant(0)
-                            };
-                            values.push(self.intern_typed_machine(&zero, width));
-                            continue;
-                        }
-                    }
-                    if let Some(base) = add_sub_cancel_operand(term) {
-                        pending.push(Work::Machine(base, width));
-                        continue;
-                    }
-
-                    let binary = if wide {
-                        uint64_binary(term).map(|(op, a, b)| (Binary::UInt64(op), a, b))
-                    } else if width == W::Bits32 {
-                        // The e-graph reads a 32-bit sign-free operator as
-                        // the word operator it computes, at either format:
-                        // its operands are of that format, and σ, a node of
-                        // its own, relates the two (R0, R-dist).
-                        match term {
-                            binary_term!(Bits32, Add, a, b) => {
-                                Some((Binary::Int32Add, a.as_ref(), b.as_ref()))
-                            }
-                            binary_term!(UInt32, Divide, a, b) => Some((
-                                Binary::Int32(Int32Binary::UnsignedDivide),
-                                a.as_ref(),
-                                b.as_ref(),
-                            )),
-                            binary_term!(UInt32, Remainder, a, b) => Some((
-                                Binary::Int32(Int32Binary::UnsignedRemainder),
-                                a.as_ref(),
-                                b.as_ref(),
-                            )),
-                            binary_term!(Bits32, BitwiseXor, a, b) => Some((
-                                Binary::Int32(Int32Binary::BitwiseXor),
-                                a.as_ref(),
-                                b.as_ref(),
-                            )),
-                            _ => match term.as_binary() {
-                                Some((
-                                    crate::kernel::BitvectorBinaryOp::Machine(format, op),
-                                    a,
-                                    b,
-                                )) if format.format().bits() == 32 => {
-                                    Some((Binary::Int32(Int32Binary::other(format, op)), a, b))
-                                }
-                                _ => None,
-                            },
-                        }
-                    } else {
-                        None
+                        } => Some(crate::kernel::KernelTerm::from_stored_binary(
+                            *format,
+                            *format,
+                            *op,
+                            [left, right],
+                        )),
+                        T::RetainedUnary(unary) => Some(unary.root()),
+                        T::Cast { to, .. } => Some(
+                            crate::kernel::KernelTerm::retained_native_machine_operand(*to, term),
+                        ),
+                        _ => None,
                     };
-                    // A conversion into a narrow format: its node, of its
-                    // own width, whose 32-bit widening has its operand's
-                    // masked word (rule K7').
-                    if let T::Cast {
-                        spelling: MachineCastSpelling::Generic,
-                        value,
-                        from: source,
-                        to: destination,
-                    } = term
-                        && width == W::of_machine_type(*destination)
-                        && representation::narrow_carrier_mask(*destination).is_some()
-                        && source.format().bits() <= 64
-                    {
-                        pending.push(Work::NarrowCast {
-                            source: *source,
-                            destination: *destination,
-                            inverse: constants::has_byte_load_inverse(
-                                *source,
-                                *destination,
-                                crate::kernel::MachineOperandView::Old(value),
-                            ),
-                        });
-                        pending.push(Work::Machine(value, W::of_machine_type(*source)));
-                        continue;
-                    }
-                    if width == W::Bits32 {
-                        // A complement reads a word; a conversion reads its
-                        // operand at the source's width.
-                        let unary = if let crate::kernel::OldMachineTerm::RetainedUnary(unary) =
-                            term
-                            && unary.parts().0.format().bits() == 32
-                        {
-                            let value = unary.written_child();
-                            Some((Int32Unary::Not, value, false, W::Bits32))
+                    if let Some(root) = operator {
+                        let root = if root.is_shared_machine_operand() {
+                            root
                         } else {
-                            constants::word_cast_operand(term).map(
-                                |(value, source, destination)| {
-                                    (
-                                        Int32Unary::Cast(source, destination),
-                                        value,
-                                        constants::has_byte_load_inverse(
-                                            source,
-                                            destination,
-                                            crate::kernel::MachineOperandView::Old(value),
-                                        ),
-                                        W::of_machine_type(source),
-                                    )
-                                },
+                            super::super::machine_inputs::graph_root(
+                                &root,
+                                crate::kernel::KernelTerm::retained_native_machine_operand,
                             )
                         };
-                        if let Some((op, value, inverse, operand_width)) = unary {
-                            pending.push(Work::Unary(op, inverse));
-                            pending.push(Work::Machine(value, operand_width));
-                            continue;
-                        }
-                    }
-                    if let Some((op, a, b)) = binary {
-                        if !wide {
-                            crate::instrumentation::record_deterministic_work(1);
-                        }
-                        pending.push(Work::Binary(op));
-                        pending.push(Work::Machine(b, width));
-                        pending.push(Work::Machine(a, width));
+                        values.push(self.intern_shared_machine(&root, width));
                         continue;
                     }
-                    if let Some((op, a, b)) = term.as_binary()
-                        && !op.is_float()
-                        && width
-                            == match op {
-                                // A native narrow operator is a head of its
-                                // own width.
-                                crate::kernel::BitvectorBinaryOp::Machine(format, _)
-                                    if format.format().bits() < 32 =>
-                                {
-                                    W::native(format)
-                                }
-                                op if op.is_bitvector32() => W::Bits32,
-                                _ => W::Bits64,
-                            }
-                    {
-                        let head = self.intern_node(Node::MachineBinary(op, width));
-                        pending.push(Work::Call(head, 2));
-                        // Wide shifts admit independently promoted counts. Without
-                        // a source width, retain the complete count identity rather
-                        // than guessing its carrier from the shifted value.
-                        if matches!(
-                            op,
-                            crate::kernel::BitvectorBinaryOp::Machine(
-                                MachineIntegerType::Int64
-                                    | MachineIntegerType::UInt64
-                                    | MachineIntegerType::Int8
-                                    | MachineIntegerType::UInt8
-                                    | MachineIntegerType::Int16
-                                    | MachineIntegerType::UInt16,
-                                MachineBinaryOp::ShiftRight
-                            ) | crate::kernel::BitvectorBinaryOp::Machine(
-                                MachineIntegerType::Int64 | MachineIntegerType::UInt64,
-                                MachineBinaryOp::ShiftLeft
-                            )
-                        ) {
-                            pending.push(Work::OpaqueCount(b));
-                        } else if matches!(
-                            op,
-                            crate::kernel::BitvectorBinaryOp::Machine(
-                                MachineIntegerType::Int8
-                                    | MachineIntegerType::UInt8
-                                    | MachineIntegerType::Int16
-                                    | MachineIntegerType::UInt16,
-                                MachineBinaryOp::ShiftLeft
-                            )
-                        ) {
-                            // A native narrow shift's count is a 32-bit word,
-                            // as a 32-bit shift's is (rule N).
-                            pending.push(Work::Machine(b, W::Bits32));
-                        } else {
-                            pending.push(Work::Machine(b, width));
-                        }
-                        pending.push(Work::Machine(a, width));
-                        continue;
-                    }
-                    if let Some((op, value)) = term.as_unary()
-                        && !matches!(op, U::Float32Negate | U::Float64Negate)
-                        && width
-                            == match op {
-                                U::Machine(
-                                    crate::kernel::MachineIntegerType::Int32,
-                                    crate::kernel::MachineUnaryOp::BitwiseNot,
-                                )
-                                | cast_op!(UInt32From64) => W::Bits32,
-                                U::Cast {
-                                    spelling: MachineCastSpelling::Generic,
-                                    to: destination,
-                                    ..
-                                } => W::of_machine_type(destination),
-                                U::Machine(format, _) if format.format().bits() < 32 => {
-                                    W::native(format)
-                                }
-                                _ => W::Bits64,
-                            }
-                    {
-                        let source = match op {
-                            cast_op!(Int64From32)
-                            | cast_op!(UInt64From32)
-                            | cast_op!(Int64FromUInt32)
-                            | cast_op!(UInt64FromInt32)
-                            | U::Machine(
-                                crate::kernel::MachineIntegerType::Int32,
-                                crate::kernel::MachineUnaryOp::BitwiseNot,
-                            ) => W::Bits32,
-                            cast_op!(UInt32From64) | cast_op!(UInt64FromInt64) => W::Bits64,
-                            U::Machine(format, _) => W::native(format),
-                            U::Cast {
-                                spelling: MachineCastSpelling::Generic,
-                                from: source,
-                                ..
-                            } => W::of_machine_type(source),
-                            U::Float32Negate | U::Float64Negate => unreachable!(),
-                        };
-                        let head = self.intern_node(Node::MachineUnary(op, width));
-                        pending.push(Work::Call(head, 1));
-                        pending.push(Work::Machine(value, source));
-                        continue;
-                    }
+                    let wide = width == W::Bits64;
                     if let T::IntegerToMachine { value, destination } = term
                         && width == W::of_machine_type(*destination)
                     {
@@ -2169,38 +1871,10 @@ impl TermClasses {
                     values.push(head);
                     continue;
                 }
-                Work::Unary(op, inverse) => {
-                    let value = values.pop().expect("unary operand");
-                    let node = self.intern_node(Node::Int32Unary(op, value));
-                    if inverse {
-                        self.register_byte_inverse(node, value);
-                    }
-                    values.push(node);
-                    continue;
-                }
-                Work::NarrowCast {
-                    source,
-                    destination,
-                    inverse,
-                } => {
-                    let value = values.pop().expect("cast operand");
-                    let node = self.narrow_cast_node(source, destination, value, inverse);
-                    values.push(node);
-                    continue;
-                }
-                Work::Binary(op) => {
-                    let b = values.pop().expect("right operand");
-                    let a = values.pop().expect("left operand");
-                    match op {
-                        Binary::Int32Add => Node::Int32Add(a, b),
-                        Binary::Int32(op) => Node::Int32Binary(op, a, b),
-                        Binary::UInt64(op) => Node::UInt64Binary(op, a, b),
-                    }
-                }
             };
             let id = self.intern_node(node);
             if let Some(term) = scalar_source {
-                self.register_scalar_witness(term, id);
+                self.register_scalar_witness_view(crate::kernel::MachineOperandView::Old(term), id);
             }
             if let Some((point, pointer)) = uint64_read_cell {
                 self.enqueue_call_kept_uint64_read(id, point, pointer);

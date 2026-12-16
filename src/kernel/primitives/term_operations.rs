@@ -1,10 +1,10 @@
 use super::*;
 #[cfg(test)]
+use crate::kernel::OverflowOperation;
+#[cfg(test)]
 use crate::kernel::execution_value::machine_word_root;
 use crate::kernel::{CompareRelation, MachineBinaryOp, MachineUnaryOp};
 use crate::kernel::{MachineCastSpelling, OldMachineTerm, cast_term};
-#[cfg(test)]
-use crate::kernel::{OverflowOperation, binary_term};
 use crate::kernel::{constant_i64, constant_u32, constant_u64};
 
 fn written_alignment(masked: MachineOperandView<'_>) -> Option<(&Address, u64)> {
@@ -796,37 +796,6 @@ impl OldMachineTerm {
             | Self::RetainedBinary { .. }
             | Self::RangeFold { .. } => None,
         }
-    }
-
-    #[cfg(test)]
-    pub(in crate::kernel) fn add_const_base(&self, value: u32) -> Option<Self> {
-        let binary_term!(Int32, Add, left, right) = self else {
-            return None;
-        };
-        [(right, left), (left, right)]
-            .into_iter()
-            .find_map(|(literal, base)| {
-                (MachineOperandView::Shared(literal.root()).written_literal_bits()
-                    == Some((MachineIntegerType::Int32, u128::from(value))))
-                .then(|| base.written().clone())
-            })
-    }
-
-    #[cfg(test)]
-    pub(in crate::kernel) fn add_const_parts(&self) -> Option<(Self, u32)> {
-        let binary_term!(Int32, Add, left, right) = self else {
-            return None;
-        };
-        [(right, left), (left, right)]
-            .into_iter()
-            .find_map(|(literal, base)| {
-                let (MachineIntegerType::Int32, bits) =
-                    MachineOperandView::Shared(literal.root()).written_literal_bits()?
-                else {
-                    return None;
-                };
-                Some((base.written().clone(), constant_u32(bits)))
-            })
     }
 
     pub fn if_then_else(condition: StoredConditionTerm, then_term: Self, else_term: Self) -> Self {
