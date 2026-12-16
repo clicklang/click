@@ -2495,31 +2495,18 @@ impl PureFactContext {
                     | crate::kernel::machine_integer::Relation::Equal
             )
         {
-            let operands = view
+            let roots = view
                 .operands
                 .each_ref()
-                .map(|operand| match operand.operand_view() {
-                    MachineOperandView::Shared(root) => {
-                        Some(if view.format.format().bits() == 64 {
-                            crate::kernel::proof::term_rewrite::TermRewrite::checking_wide_syntax(
-                                root,
-                            )
-                        } else {
-                            self.checking_word32_shared_root(root)
-                        })
-                    }
-                    MachineOperandView::Old(_) => None,
-                });
-            let changed = operands
-                .iter()
-                .zip(view.operands.iter())
-                .any(|(read, written)| match written.operand_view() {
-                    MachineOperandView::Shared(root) => {
-                        read.as_ref().is_some_and(|read| read != root)
-                    }
-                    MachineOperandView::Old(_) => false,
-                });
-            if changed {
+                .map(|operand| operand.operand_root());
+            let operands = roots.map(|root| {
+                if view.format.format().bits() == 64 {
+                    crate::kernel::proof::term_rewrite::TermRewrite::checking_wide_syntax(root)
+                } else {
+                    self.checking_word32_shared_root(root)
+                }
+            });
+            if operands.each_ref() != roots {
                 let normalized =
                     crate::kernel::machine_integer::comparison::condition_for_operand_views(
                         view.format,
@@ -2535,12 +2522,7 @@ impl PureFactContext {
                             }
                             crate::kernel::machine_integer::Relation::NotEqual => unreachable!(),
                         },
-                        std::array::from_fn(|i| {
-                            operands[i]
-                                .as_ref()
-                                .map(MachineOperandView::Shared)
-                                .unwrap_or_else(|| view.operands[i].operand_view())
-                        }),
+                        operands.each_ref().map(MachineOperandView::Shared),
                     );
                 return Some(normalized);
             }

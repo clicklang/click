@@ -3103,6 +3103,8 @@ impl KernelTermImport {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::kernel::test_terms as roots;
+
     #[test]
     fn retained_integer_handles_have_constant_work_across_sessions() {
         use crate::instrumentation::measure_deterministic_work;
@@ -3353,9 +3355,9 @@ mod tests {
         assert_eq!(observation.id(), shared.id());
         assert_eq!(observation.value(), &cast);
         assert!(observation.value_reading().is_some());
-        let opaque = KernelTerm::imported_scalar(
+        let opaque = KernelTerm::owned_imported_scalar(
             format.program_type(),
-            &OldMachineTerm::var(Variable(87654327)),
+            WrittenWordSlot::rewritten_argument(roots::int32_variable(87654327)).unwrap(),
         );
         let parent =
             KernelTerm::arithmetic_binary(format, MachineBinaryOp::Add, [opaque.clone(), opaque])
@@ -3545,10 +3547,11 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let payload = RetainedUInt64::literal(u64::MAX);
         let argument = PureFunctionArgument::Value(ProgramValue::UInt64(payload.clone()));
-        let numeric = SharedMachineIntegerTerm::intern(
+        let numeric = SharedMachineIntegerTerm::from_shared(
             MachineIntegerType::UInt64,
-            OldMachineTerm::uint64_constant(u64::MAX),
-        );
+            roots::uint64_literal(u64::MAX),
+        )
+        .unwrap();
         assert_eq!(argument.machine_identity(), Some(numeric));
         let app = SharedPureApplication::intern("literal_argument".into(), vec![argument]);
         let root = KernelTerm::written_call_argument(&app, 0);
@@ -3569,7 +3572,7 @@ mod tests {
 
     #[test]
     fn closed_comparisons_read_literals_inside_producer_arguments() {
-        let word = OldMachineTerm::constant(u32::MAX);
+        let word = WrittenWordSlot::rewritten_argument(roots::int32_literal(u32::MAX)).unwrap();
         let application = SharedPureApplication::intern(
             "closed_arguments".into(),
             vec![
@@ -3584,7 +3587,7 @@ mod tests {
         )
         .unwrap();
         for left in [
-            KernelTerm::imported_scalar(ProgramType::Int32, &word),
+            KernelTerm::owned_imported_scalar(ProgramType::Int32, word),
             KernelTerm::written_call_argument(&application, 0),
         ] {
             let comparison = KernelTerm::boolean_comparison_raw(
@@ -3605,27 +3608,25 @@ mod tests {
     #[test]
     fn wide_comparison_reads_wrapped_operands_with_their_written_literal_rules() {
         use MachineIntegerType::{Int32, Int64};
-        let literal = OldMachineTerm::constant(2);
-        let computed = OldMachineTerm::written_binary(
+        let literal = roots::int32_literal(2);
+        let computed = KernelTerm::machine_binary_shared(
             Int32,
             MachineBinaryOp::Add,
-            OldMachineTerm::constant(1),
-            OldMachineTerm::constant(1),
+            [1, 1].map(roots::int32_literal),
         );
-        let wide_sum = OldMachineTerm::written_binary(
+        let wide_sum = KernelTerm::machine_binary_shared(
             Int64,
             MachineBinaryOp::Add,
-            OldMachineTerm::int64_constant(1),
-            OldMachineTerm::int64_constant(1),
+            [1, 1].map(roots::int64_literal),
         );
-        let wide =
-            |n| KernelTermImport::default().machine(Int64, &OldMachineTerm::int64_constant(n));
+        let wide = roots::int64_literal;
         for (ty, input, shifted, widened) in [
             (Int32, literal, Some(true), Some(true)),
             (Int32, computed, None, None),
             (Int64, wide_sum, None, Some(true)),
         ] {
-            let wrapped = KernelTerm::imported_scalar(ty.program_type(), &input);
+            let slot = WrittenWordSlot::rewritten_argument(input).unwrap();
+            let wrapped = KernelTerm::owned_imported_scalar(ty.program_type(), slot);
             let shift = KernelTerm::machine_binary_shared(
                 Int64,
                 MachineBinaryOp::ShiftLeft,
@@ -3656,7 +3657,6 @@ mod tests {
 
     #[test]
     fn machine_observation_retains_its_format_and_reconstructs_after_source_drop() {
-        let word = OldMachineTerm::var(Variable(87654322));
         let mut observations = Vec::new();
         for format in [
             MachineIntegerType::Int32,
@@ -3664,7 +3664,8 @@ mod tests {
             MachineIntegerType::Int64,
             MachineIntegerType::UInt64,
         ] {
-            let machine = SharedMachineIntegerTerm::intern(format, word.clone());
+            let word = roots::machine_variable(format, Variable(87654322));
+            let machine = SharedMachineIntegerTerm::from_shared(format, word).unwrap();
             let source: SharedIntegerTerm = IntegerTerm::Machine(machine.clone()).into();
             let common = KernelTermImport::default().integer(&source);
             assert!(

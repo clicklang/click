@@ -531,10 +531,6 @@ impl OldMachineTerm {
         Self::literal_word(MachineIntegerType::UInt64, value.into())
     }
 
-    pub fn machine_constant(value: MachineIntegerConstant) -> Self {
-        Self::literal_word(MachineIntegerType::of_format(value.format()), value.bits())
-    }
-
     /// A root constant as a checked [`MachineIntegerConstant`] of its
     /// format, if this term is one. One match on the root; it charges no
     /// work, as matching the constant's node does not.
@@ -1457,16 +1453,6 @@ impl OldMachineTerm {
         let child = machine_word_root(format, operand);
         let root = KernelTerm::machine_unary_shared(format, op, child);
         Self::RetainedUnary(kernel_term::StoredMachineUnary::from_root(&root))
-    }
-
-    /// The native 8- or 16-bit constant of `format` whose bits are `bits`
-    /// reduced modulo 2^N: a value of its own width, not a 32-bit word.
-    pub(crate) fn narrow_constant(format: MachineIntegerType, bits: u128) -> Self {
-        let format = format.format();
-        Self::machine_constant(
-            MachineIntegerConstant::from_bits(format, bits & format.mask())
-                .expect("masked bits fit the format"),
-        )
     }
 }
 
@@ -2988,10 +2974,6 @@ impl SharedPureApplication {
             }
             _ => None,
         }
-    }
-
-    pub(in crate::kernel) fn integer_address_word(&self) -> Option<MachineOperandView<'_>> {
-        self.integer_address_root().map(MachineOperandView::Shared)
     }
 }
 

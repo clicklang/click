@@ -560,10 +560,6 @@ impl OldMachineTerm {
         MachineOperandView::from(self).written_literal_bits()
     }
 
-    pub(crate) fn written_word32_bits(&self) -> Option<u128> {
-        MachineOperandView::from(self).written_word32_bits()
-    }
-
     /// Borrow a binder or a registered read name from a written word slot.
     pub(crate) fn written_variable(&self) -> Option<&Variable> {
         MachineOperandView::from(self).variable()

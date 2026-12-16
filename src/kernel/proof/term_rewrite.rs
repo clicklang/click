@@ -5894,8 +5894,8 @@ impl<'a> TermRewrite<'a> {
                     && let AddressBase::PureFunctionApplication(application) =
                         &mapped.address().base
                     && let Some(address) = application
-                        .integer_address_word()
-                        .and_then(MachineOperandView::integer_address)
+                        .integer_address_root()
+                        .and_then(|root| MachineOperandView::Shared(root).integer_address())
                         .and_then(|address| address.borrow_written_address())
                     && ((matches!(
                         v.object_class(),
@@ -7334,9 +7334,8 @@ impl<'a> TermRewrite<'a> {
                 // A displaced direct projection keeps the underlying
                 // binder address and adds the written byte displacement.
                 if !matches!(offset.view(), OffsetView::Constant(0))
-                    && let Some(address) = rewritten
-                        .integer_address_word()
-                        .and_then(MachineOperandView::integer_address)
+                    && let Some(address) = word
+                        .and_then(|root| MachineOperandView::Shared(root).integer_address())
                         .and_then(|address| address.borrow_written_address())
                     && matches!(address.base, AddressBase::Symbolic(variable) if variable.algebraic_binder_index().is_some())
                 {

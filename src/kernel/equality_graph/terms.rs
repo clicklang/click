@@ -432,16 +432,6 @@ pub(super) struct BoolCastLink {
 /// two operands and attaches nothing to them.
 /// The product's shared kernel term. A map keyed by its id holds the term
 /// too: a dropped term can be built again under a new id.
-fn byte_product_key(
-    value: &crate::kernel::SharedMachineIntegerTerm,
-) -> Option<crate::kernel::KernelTerm> {
-    match value.operand_view() {
-        crate::kernel::MachineOperandView::Shared(root) => Some(root.clone()),
-        crate::kernel::MachineOperandView::Old(term) => crate::kernel::KernelTermImport::default()
-            .machine_arithmetic(MachineIntegerType::Int32, term),
-    }
-}
-
 type AdditiveSpellings<T> = PersistentMap<u64, (Option<Arc<T>>, Option<Arc<T>>)>;
 
 /// The position of the symbolic index and the positive stride of an `int32`
@@ -1488,46 +1478,41 @@ impl TermClasses {
     /// retained atom identities; structural spelling order belongs to output.
     /// Keep the same representable coefficient domain as `to_offset_term`.
     fn intern_affine_offset(&mut self, offset: &AffineOffset) -> Option<u64> {
-        use crate::kernel::MachineOperandView as V;
         let constant = i64::try_from(offset.constant).ok()?;
         let mut result = self.intern_node(Node::Constant(constant));
         let mut empty = constant == 0;
         for (atom, coefficient) in &offset.terms {
             crate::instrumentation::record_deterministic_work(1);
             let coefficient = i64::try_from(*coefficient).ok()?;
-            let node =
-                match atom {
-                    OffsetAtom::Variable(variable) if coefficient == 1 => Node::Variable(*variable),
-                    OffsetAtom::Variable(_) => return None,
-                    OffsetAtom::Int32(value) => {
-                        let shared = value;
-                        let value = match value.operand_view() {
-                            V::Old(term) => self.intern_int32(term),
-                            V::Shared(root) => self
-                                .intern_shared_machine(root, crate::kernel::CarrierWidth::Bits32),
+            let node = match atom {
+                OffsetAtom::Variable(variable) if coefficient == 1 => Node::Variable(*variable),
+                OffsetAtom::Variable(_) => return None,
+                OffsetAtom::Int32(atom) => {
+                    let value = self.intern_shared_machine(
+                        atom.0.arithmetic_root(),
+                        crate::kernel::CarrierWidth::Bits32,
+                    );
+                    if coefficient == 1 {
+                        let id = self.intern_node(Node::Int32Scaled(value, 1));
+                        self.register_byte_product_node(&atom.0, id);
+                        result = if empty {
+                            id
+                        } else {
+                            self.intern_node(Node::Add(result, id))
                         };
-                        if coefficient == 1 {
-                            let id = self.intern_node(Node::Int32Scaled(value, 1));
-                            self.register_byte_product_node(&shared.0, id);
-                            result = if empty {
-                                id
-                            } else {
-                                self.intern_node(Node::Add(result, id))
-                            };
-                            empty = false;
-                            continue;
-                        }
-                        Node::Int32Scaled(value, coefficient)
+                        empty = false;
+                        continue;
                     }
-                    OffsetAtom::Int64 { value, unsigned } => {
-                        let value = match value.operand_view() {
-                            V::Old(term) => self.intern_uint64(term),
-                            V::Shared(root) => self
-                                .intern_shared_machine(root, crate::kernel::CarrierWidth::Bits64),
-                        };
-                        Node::Int64Scaled(value, coefficient, *unsigned)
-                    }
-                };
+                    Node::Int32Scaled(value, coefficient)
+                }
+                OffsetAtom::Int64 { value, unsigned } => {
+                    let value = self.intern_shared_machine(
+                        value.0.arithmetic_root(),
+                        crate::kernel::CarrierWidth::Bits64,
+                    );
+                    Node::Int64Scaled(value, coefficient, *unsigned)
+                }
+            };
             let addend = self.intern_node(node);
             result = if empty {
                 addend
@@ -1566,16 +1551,10 @@ impl TermClasses {
                     }
                     OffsetView::Int32Scaled { index, byte_width } => {
                         let node = Node::Int32Scaled(
-                            match index.operand_view() {
-                                crate::kernel::MachineOperandView::Old(term) => {
-                                    self.intern_int32(term)
-                                }
-                                crate::kernel::MachineOperandView::Shared(root) => self
-                                    .intern_shared_machine(
-                                        root,
-                                        crate::kernel::CarrierWidth::Bits32,
-                                    ),
-                            },
+                            self.intern_shared_machine(
+                                index.arithmetic_root(),
+                                crate::kernel::CarrierWidth::Bits32,
+                            ),
                             byte_width,
                         );
                         if byte_width == 1 {
@@ -1591,13 +1570,10 @@ impl TermClasses {
                         byte_width,
                         unsigned,
                     } => Node::Int64Scaled(
-                        match index.operand_view() {
-                            crate::kernel::MachineOperandView::Old(term) => {
-                                self.intern_uint64(term)
-                            }
-                            crate::kernel::MachineOperandView::Shared(root) => self
-                                .intern_shared_machine(root, crate::kernel::CarrierWidth::Bits64),
-                        },
+                        self.intern_shared_machine(
+                            index.arithmetic_root(),
+                            crate::kernel::CarrierWidth::Bits64,
+                        ),
                         byte_width,
                         unsigned,
                     ),
@@ -1629,12 +1605,10 @@ impl TermClasses {
         if byte_product_stride(factors).is_none() {
             return;
         }
-        let Some(product) = byte_product_key(value) else {
-            return;
-        };
+        let product = value.arithmetic_root();
         let key = product.id();
         if self.byte_product_nodes.get(&key).is_none() {
-            self.byte_product_nodes.insert(key, (product, id));
+            self.byte_product_nodes.insert(key, (product.clone(), id));
         }
         if let Some((_, index, stride)) = self.defined_byte_products.get(&key).cloned() {
             let element = self.intern(&AddressOffset::int32_scaled(index, stride));
@@ -1653,12 +1627,10 @@ impl TermClasses {
         index: crate::kernel::SharedMachineIntegerTerm,
         stride: i64,
     ) {
-        let Some(product) = byte_product_key(value) else {
-            return;
-        };
+        let product = value.arithmetic_root();
         let key = product.id();
         self.defined_byte_products
-            .insert(key, (product, index.clone(), stride));
+            .insert(key, (product.clone(), index.clone(), stride));
         if let Some(&(_, node)) = self.byte_product_nodes.get(&key) {
             let element = self.intern(&AddressOffset::int32_scaled(index, stride));
             self.close(vec![(node, element)]);
@@ -1895,18 +1867,14 @@ impl TermClasses {
             }
             if let Some((value, application)) = self.pending_pointer_calls.pop() {
                 crate::instrumentation::record_deterministic_work(1);
-                if let Some(word) = application.integer_address_word() {
+                if let Some(root) = application.integer_address_root() {
                     // Decode only numeric coordinates. In particular, do not
                     // merge the address node with a word or a pointer value.
                     // The existing dependency worklist also handles nested
                     // casts without recursively registering their states.
                     let numeric = self.read_address(value);
-                    let bits = match word {
-                        crate::kernel::MachineOperandView::Old(bits) => self.intern_uint64(bits),
-                        crate::kernel::MachineOperandView::Shared(root) => {
-                            self.intern_shared_machine(root, crate::kernel::CarrierWidth::Bits64)
-                        }
-                    };
+                    let bits =
+                        self.intern_shared_machine(root, crate::kernel::CarrierWidth::Bits64);
                     self.close_with_affine_definition(vec![(numeric, bits)], true);
                     continue;
                 }
@@ -2098,10 +2066,6 @@ impl TermClasses {
         self.wide_equation_endpoints.insert(kept, larger);
     }
 
-    fn intern_uint64(&mut self, term: &crate::kernel::OldMachineTerm) -> u64 {
-        self.intern_machine(term, true)
-    }
-
     pub(super) fn thread_handle_of_class(&self, id: u64) -> Option<crate::kernel::ThreadHandleId> {
         let root = self.root(id);
         if self.scalar_conflicts.contains(&root) {
@@ -2144,13 +2108,6 @@ impl TermClasses {
 
     pub(super) fn scalar_class_root(&self, id: u64) -> u64 {
         self.root(id)
-    }
-
-    fn intern_int32(&mut self, term: &crate::kernel::OldMachineTerm) -> u64 {
-        // This interner runs under the graph mutex. SymbolicMemory canonicalization
-        // can re-enter this graph through a cell-version walk; callers perform
-        // it before locking, while raw reads here retain their own state.
-        self.intern_machine(term, false)
     }
 
     pub(super) fn shared_int32_class(&mut self, term: &crate::kernel::KernelTerm) -> u64 {
@@ -2207,7 +2164,9 @@ impl TermClasses {
             crate::kernel::MachineOperandView::Shared(term) => {
                 self.intern_shared_machine(term, crate::kernel::CarrierWidth::Bits32)
             }
-            crate::kernel::MachineOperandView::Old(term) => self.intern_int32(term),
+            crate::kernel::MachineOperandView::Old(term) => {
+                self.intern_typed_machine(term, crate::kernel::CarrierWidth::Bits32)
+            }
         };
         self.register_pending_loads();
         let root = self.root(node);

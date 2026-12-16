@@ -1733,23 +1733,6 @@ impl EqualityGraph {
         if left == right {
             return true;
         }
-        // As for shared scalar queries, retain shared syntax and states.
-        // Canonicalize genuinely native inputs before locking; the interner
-        // itself never walks memory history.
-        let selected = |value: &crate::kernel::SharedMachineIntegerTerm| match value.operand_view()
-        {
-            crate::kernel::MachineOperandView::Shared(_) => value.clone(),
-            crate::kernel::MachineOperandView::Old(term) => {
-                crate::kernel::SharedMachineIntegerTerm::from_shared(
-                    value.ty(),
-                    selected_graph_word(value.ty(), term),
-                )
-                .expect("selected index operand")
-            }
-        };
-        let left = left.map_scaled_operands(selected);
-        let right = right.map_scaled_operands(selected);
-        let (left, right) = (&left, &right);
         // Offset addition is exact byte arithmetic. Its affine form catches
         // reordering and regrouping without a premise or term-class merge.
         if let (Some(left), Some(right)) = (AffineOffset::of(left), AffineOffset::of(right))
