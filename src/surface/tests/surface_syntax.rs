@@ -2136,10 +2136,7 @@ fn surface_synthesis_prefers_struct_field_places_to_typed_loads() {
     let SyntaxProposition::Comparison { left, .. } = surface else {
         panic!("expected a comparison spelling");
     };
-    assert_eq!(
-        describe_contract_expression(&left),
-        "load<int32>(owner->data)"
-    );
+    assert_eq!(describe_contract_expression(&left), "owner->data[0]");
 }
 
 #[test]

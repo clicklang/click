@@ -13297,9 +13297,38 @@ fn synthesize_typed_load(pointer: SyntaxTerm, value_type: ProgramType) -> Syntax
     }
 }
 
+/// A read of an element of a spelled pointer whose declared type points at
+/// `value_type` is written in source as `base[index]`: `base` itself reads
+/// element zero and `base + index` the element `index`. Anything else is
+/// handed back for a typed `load`.
+fn source_element_read(
+    pointer: SyntaxTerm,
+    value_type: ProgramType,
+) -> Result<SyntaxTerm, SyntaxTerm> {
+    // Only a source place reads elements this way; a raw `load` base stays a
+    // `load` of its own.
+    let reads_elements = |base: &SyntaxTerm| {
+        !matches!(base, SyntaxTerm::MemoryLoad { .. })
+            && spelled_load_type(base).and_then(|pointer| pointer.pointee_type())
+                == Some(value_type)
+    };
+    match pointer {
+        SyntaxTerm::Add(base, index) if reads_elements(&base) => Ok(SyntaxTerm::Index(base, index)),
+        base if reads_elements(&base) => Ok(SyntaxTerm::Index(
+            Box::new(base),
+            Box::new(SyntaxTerm::IntegerLiteral("0".to_string())),
+        )),
+        pointer => Err(pointer),
+    }
+}
+
 // Lower these reads through the selected memory, even when a program
 // expression could also be interpreted as a by-value aggregate projection.
 fn synthesize_memory_load(operand: SyntaxTerm, value_type: ProgramType) -> SyntaxTerm {
+    let operand = match source_element_read(operand, value_type) {
+        Ok(index) => return index,
+        Err(operand) => operand,
+    };
     SyntaxTerm::MemoryLoad {
         pointer: Box::new(operand),
         value_type,

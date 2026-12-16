@@ -228,15 +228,11 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         };
         // The current read, raised on demand, names the pointer field its
         // array base is read from; the kernel read gives the element index.
-        let Some(SyntaxTerm::MemoryLoad { pointer, .. }) =
-            search_input.machine_operand_spelling(left_operand)
+        let Some(SyntaxTerm::Index(field, _)) = search_input.machine_operand_spelling(left_operand)
         else {
             return Ok(None);
         };
-        let field = match *pointer {
-            SyntaxTerm::Add(field, _) => *field,
-            field => field,
-        };
+        let field = *field;
         if !matches!(
             search_input.machine_operand_spelling(right_operand),
             Some(SyntaxTerm::Old(_))
