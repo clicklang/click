@@ -11,7 +11,7 @@ fn advance_return_sequence<'a>(
     evidence: &mut OutcomeEvidence,
 ) -> Result<(Proof<'a>, Vec<Proposition>), ClickError> {
     use crate::surface::proof::claim_proofs::check_return_operation;
-    use crate::surface::proof::driver::branching::interpret_sequence;
+    use crate::surface::proof::driver::branching::interpret_linear_sequence;
     let rest = match pending.split_first() {
         Some((first, rest))
             if evidence
@@ -29,11 +29,12 @@ fn advance_return_sequence<'a>(
     let rest = rest
         .iter()
         .take_while(|step| !step.tactic.enters_contract_cursor());
-    let (end, certificates) = interpret_sequence(entry.clone(), rest.clone(), |state, step| {
-        let (checked, certificate) = check_return_operation(state, step)?;
-        let retained = ReturnStepEvidence::new(&checked, certificate);
-        Ok((checked, retained))
-    })?;
+    let (end, certificates) =
+        interpret_linear_sequence(entry.clone(), rest.clone(), |state, step| {
+            let (checked, certificate) = check_return_operation(state, step)?;
+            let retained = ReturnStepEvidence::new(&checked, certificate);
+            Ok((checked, retained))
+        })?;
     evidence.branch_decisions.sequence_locals = Some(Arc::new(end.state.locals().clone()));
     let delta = end
         .facts()
@@ -156,13 +157,15 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             PostExecutionTactic::If {
                 execution_route: None,
                 ..
+            } | PostExecutionTactic::Match {
+                exclusions: None,
+                ..
             }
         );
         let logical_block = logical_split
             && nodes.iter().all(|node| match node {
                 OutcomeNode::Case(case) => case.execution_route.is_none(),
-                OutcomeNode::Match(_) => false,
-                OutcomeNode::Finish | OutcomeNode::Have { .. } => true,
+                OutcomeNode::Match(_) | OutcomeNode::Finish | OutcomeNode::Have { .. } => true,
             });
         let resumed = sole.as_ref().is_some_and(|ev| {
             if logical_split
@@ -388,6 +391,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                         error
                     })
                 },
+                matches: BTreeMap::new(),
                 match_cases: &match_cases,
                 prove: &|surface, written, facts, path_evidence, bindings| {
                     let result = (|| {
@@ -520,6 +524,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     OutcomeSplitFailure::Partition(error)
                 }
             })?;
+            let matches = partitioner.matches;
             let split_path = paths.len() - first_output > 1;
             continuing = continuing.or(fork.continuation);
             departures |= fork.departures;
@@ -576,7 +581,10 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     &entry.at_source_tactic(split.source_index),
                     split,
                     &routes,
-                    &coverage,
+                    &crate::surface::proof::claim_proofs::ReturnCoverage {
+                        disjunctions: coverage,
+                        matches,
+                    },
                     &mut prefixes,
                 )
                 .map_err(OutcomeSplitFailure::Obligation)?;

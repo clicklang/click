@@ -380,18 +380,32 @@ entry premises, and contract registration consumes the retained clause and
 producer-path identities. It does not lower the ensure again, including
 quantified ensures whose binders belong to the original obligation.
 
-A logical `if` or `cases` on one returned outcome has one proof state up to each
-fork. The branching interpreter checks the operations in source order,
+On a single returned outcome, `if`, `cases` and `match` share one proof state
+up to each fork. The branching interpreter checks the operations in source order,
 including local bindings and resource exchanges. A nested `finish()`
 inherits the prefix that led to it and takes its own contract cursor. A
 single survivor keeps its case assumptions. When several arms rejoin, each
 restores the resource state from the fork and only their common facts pass
 to the continuation. Expansion places the retained steps at their source
 occurrences without executing the shared prefix on each contract cursor.
+
+The sequence interpreter retains each step’s evidence before deciding
+whether to request another step. A nested split can report private exits
+and refutations alongside a live state. Only that state advances through
+the remaining steps. When the last arm leaves, the sequence stops and
+returns the evidence and departure kinds to its parent. A private exit
+still owes the enclosing proof on its own cursor.
+
 For `cases`, the interpreter uses the checked disjunction as coverage and
 visits each written arm once in source order. Each arm assumes its own
 alternative. Alternatives may overlap, so finishing one arm never rules
 its proposition out in a sibling. Expansion reuses the coverage proof.
+
+For `match`, the checked constructor partition supplies the written arm
+index and its payload bindings. The interpreter reuses those identities
+for the shared arm prefix and its private exits. A payload name stays
+inside its arm. When only one arm survives, a constructor equality that
+can be spelled outside that arm can survive with it.
 
 The resource state and its trace advance together before the next split.
 An `obtain` used by a subsequent return proof retains the kernel's fresh

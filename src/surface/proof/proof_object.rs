@@ -1129,8 +1129,9 @@ impl ReturnStepEvidence {
 /// for case selection. Looking up one condition never walks path history.
 #[derive(Clone, Default)]
 struct ExecutionBranchDecisions {
-    /// Edges taken in this partition, including paths with no continuation.
-    return_sites: PersistentSequence<(usize, bool)>,
+    /// (Source occurrence, arm index) edges, including private exits.
+    /// Binary splits use 0 for then and 1 for else. Matches use written order.
+    return_sites: PersistentSequence<(usize, usize)>,
     checked_joins: PersistentMap<usize, SurfacePathSelector>,
     sequence_steps: PersistentMap<usize, Arc<ReturnStepEvidence>>,
     sequence_locals: Option<Arc<ProofLocals>>,
@@ -4643,7 +4644,7 @@ fn proof_step_source_name(step: &ProofStep) -> &'static str {
 
 mod construction;
 mod match_cases;
-pub(in crate::surface::proof) use match_cases::{OutcomeMatchInput, match_arm_group_condition};
+pub(in crate::surface::proof) use match_cases::{OutcomeMatchCases, OutcomeMatchInput};
 mod termination;
 pub(in crate::surface::proof) use match_cases::ExecutionMatchPlan;
 pub(in crate::surface::proof) use match_cases::PureMatchPlan;

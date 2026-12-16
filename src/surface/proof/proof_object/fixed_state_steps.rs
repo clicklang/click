@@ -187,6 +187,7 @@ struct OutcomePartitioner<'a> {
         &[Proposition],
         OutcomeBindings<'_>,
     ) -> Result<Proposition, ClickError>,
+    matches: BTreeMap<usize, OutcomeMatchCases>,
     match_cases: &'a OutcomeMatchPartition<'a>,
     prove: &'a dyn Fn(
         &SyntaxProposition,
@@ -228,6 +229,10 @@ fn partition_outcome_match(
                 .cloned()
                 .collect::<Vec<_>>();
             let mut child = outcome_evidence.clone();
+            child
+                .branch_decisions
+                .return_sites
+                .push((node.occurrence, written));
             child.match_arms = child.match_arms.with_inserted(node.occurrence, selection);
             let arm_query = added.iter().fold(query.clone(), |query, fact| {
                 query.with_kernel_checked_fact(fact.clone())
@@ -251,10 +256,9 @@ fn partition_outcome_match(
         },
         |(), ()| Ok(()),
     )?;
-    Ok(checked.map(|arms| OutcomeEvidenceFork::Split {
-        partition: cases.partition,
-        arms,
-    }))
+    let partition = cases.partition.clone();
+    partitioner.matches.insert(node.occurrence, cases);
+    Ok(checked.map(|arms| OutcomeEvidenceFork::Split { partition, arms }))
 }
 
 /// The case one arm of a post-execution split stands for, as it records it
@@ -282,7 +286,7 @@ fn descend_outcome_case(
     child
         .branch_decisions
         .return_sites
-        .push((node.occurrence, take_then));
+        .push((node.occurrence, usize::from(!take_then)));
     child.branch_decisions.push(ExecutionBranchDecision {
         disjunction_arm: None,
         fingerprint: std::sync::OnceLock::from(ExecutionBranchDecisions::key(arm_case.surface)),
@@ -448,7 +452,7 @@ fn partition_outcome_cases(
         outcome_evidence
             .branch_decisions
             .return_sites
-            .push((node.occurrence, value));
+            .push((node.occurrence, usize::from(!value)));
         return partition_outcome_cases(
             partitioner,
             node.arms[usize::from(!value)],
@@ -3096,6 +3100,7 @@ mod outcome_case_tests {
                             arguments: Vec::new(),
                         })
                     },
+                    matches: BTreeMap::new(),
                     match_cases: &|_, _, _, _| unreachable!("the graph has no match"),
                     prove: &|_, _, _, _, _| {
                         unreachable!("the graph has no proposition obligations")

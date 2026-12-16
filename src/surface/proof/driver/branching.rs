@@ -40,6 +40,19 @@ impl<S, E> ArmResult<S, E> {
         self
     }
 
+    /// Transform only a live continuation. A terminal result still carries
+    /// its evidence and the kinds of departure observed below it.
+    pub(in crate::surface::proof) fn try_map_state<T>(
+        self,
+        f: impl FnOnce(S) -> Result<T, ClickError>,
+    ) -> Result<ArmResult<T, E>, ClickError> {
+        Ok(ArmResult {
+            continuation: self.continuation.map(f).transpose()?,
+            evidence: self.evidence,
+            departures: self.departures,
+        })
+    }
+
     pub(in crate::surface::proof) fn map<T>(self, f: impl FnOnce(E) -> T) -> ArmResult<S, T> {
         ArmResult {
             continuation: self.continuation,
@@ -77,20 +90,52 @@ pub(in crate::surface::proof) fn interpret_arms<A, S, E>(
     })
 }
 
-/// The state before a fork belongs to its enclosing block. Advance the
-/// block once and give each successor the resulting state and evidence.
+/// Consume each operation once, including the one that ends the block.
+/// A nested fork may have private exits and still supply a continuation.
+/// Do not even request the next operation once the last path has left.
 pub(in crate::surface::proof) fn interpret_sequence<S, T, E>(
     mut state: S,
     steps: impl IntoIterator<Item = T>,
+    mut advance: impl FnMut(S, T) -> Result<ArmResult<S, E>, ClickError>,
+) -> Result<ArmResult<S, Vec<E>>, ClickError> {
+    let mut evidence = Vec::new();
+    let mut departures = Departures::default();
+    for step in steps {
+        let checked = advance(state, step)?;
+        evidence.push(checked.evidence);
+        departures |= checked.departures;
+        let Some(next) = checked.continuation else {
+            return Ok(ArmResult {
+                continuation: None,
+                departures,
+                evidence,
+            });
+        };
+        state = next;
+    }
+    Ok(ArmResult {
+        continuation: Some(state),
+        departures,
+        evidence,
+    })
+}
+
+/// A linear prefix or restoration scope supplies only continuing operations.
+pub(in crate::surface::proof) fn interpret_linear_sequence<S, T, E>(
+    state: S,
+    steps: impl IntoIterator<Item = T>,
     mut advance: impl FnMut(S, T) -> Result<(S, E), ClickError>,
 ) -> Result<(S, Vec<E>), ClickError> {
-    let mut evidence = Vec::new();
-    for step in steps {
-        let (next, checked) = advance(state, step)?;
-        state = next;
-        evidence.push(checked);
-    }
-    Ok((state, evidence))
+    let result = interpret_sequence(state, steps, |state, step| {
+        let (next, evidence) = advance(state, step)?;
+        Ok(ArmResult::continuing(next, evidence))
+    })?;
+    Ok((
+        result
+            .continuation
+            .expect("linear operation always continues"),
+        result.evidence,
+    ))
 }
 
 /// A deferred arm can be reached from several checked outcomes. Account for
@@ -114,6 +159,56 @@ impl Continuations {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sequence_stops_at_last_departure_and_retains_the_terminator() {
+        for finish in [true, false] {
+            let steps = [1, 2]
+                .into_iter()
+                .chain(std::iter::once_with(|| panic!("read past termination")));
+            let result = interpret_sequence(0, steps, |state, step| {
+                let next = ArmResult::continuing(state + step, step);
+                Ok(if step == 1 {
+                    next
+                } else if finish {
+                    next.finish()
+                } else {
+                    next.refute()
+                })
+            })
+            .unwrap();
+            assert_eq!(result.continuation, None);
+            assert_eq!(result.departures.finished, finish);
+            assert_eq!(result.departures.refuted, !finish);
+            assert_eq!(result.evidence, [1, 2]);
+        }
+    }
+
+    #[test]
+    fn sequence_continues_after_partial_departure_then_stops_at_exhausted_fork() {
+        let result = interpret_sequence(0, [1, 2, 3], |state, step| {
+            assert_eq!(state, step - 1);
+            assert_ne!(step, 3);
+            interpret_arms(
+                [true, false],
+                |private| {
+                    let arm = ArmResult::continuing(state + 1, private);
+                    Ok(if private {
+                        arm.finish()
+                    } else if step == 2 {
+                        arm.refute()
+                    } else {
+                        arm
+                    })
+                },
+                |_, _| panic!("at most one survivor"),
+            )
+        })
+        .unwrap();
+        assert!(result.continuation.is_none());
+        assert!(result.departures.finished && result.departures.refuted);
+        assert_eq!(result.evidence, [vec![true, false], vec![true, false]]);
+    }
 
     #[test]
     fn nested_departures_keep_evidence_and_only_join_live_states() {

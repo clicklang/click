@@ -629,7 +629,7 @@ fn check_selected_return_arm_interface<'a>(
 /// One cursor per piece of expansion evidence. All cursors at the same
 /// lexical position share a single proof state until the next fork.
 struct ReturnCursor<'r> {
-    edges: std::slice::Iter<'r, (usize, bool)>,
+    edges: std::slice::Iter<'r, (usize, usize)>,
     continues: bool,
     body: Vec<ProofStep>,
     choices: Vec<SurfacePathChoice>,
@@ -644,7 +644,11 @@ pub(in crate::surface::proof) struct ReturnPrefix<'a> {
         crate::persistent::PersistentMap<usize, Arc<super::proof_object::ReturnStepEvidence>>,
 }
 
-type ReturnCoverage = BTreeMap<usize, Arc<(Proposition, ProofCertificate)>>;
+pub(in crate::surface::proof) struct ReturnCoverage {
+    pub(in crate::surface::proof) disjunctions:
+        BTreeMap<usize, Arc<(Proposition, ProofCertificate)>>,
+    pub(in crate::surface::proof) matches: BTreeMap<usize, super::proof_object::OutcomeMatchCases>,
+}
 
 fn interpret_return_split<'a>(
     root: Proof<'a>,
@@ -653,54 +657,80 @@ fn interpret_return_split<'a>(
     inherited: &ReturnPrefix<'a>,
     coverage: &ReturnCoverage,
     prefixes: &mut BTreeMap<usize, ReturnPrefix<'a>>,
-) -> Result<Proof<'a>, ClickError> {
+) -> Result<crate::surface::proof::driver::branching::ArmResult<Proof<'a>, ()>, ClickError> {
     use super::smart_closures::ReturnJoinFacts;
     use crate::surface::proof::driver::branching::{ArmResult, interpret_arms, interpret_sequence};
-    let PostExecutionTactic::If {
-        condition,
-        disjunction,
-        then_tactics,
-        else_tactics,
-        ensuring,
-        ..
-    } = &step.tactic
-    else {
-        return Err(root.step_error("missing logical split at return"));
-    };
-    let assertions = ensuring.as_ref().and_then(|check| match &check.tactic {
-        PostExecutionTactic::Ensuring(assertions) => Some(assertions.clone()),
-        _ => None,
-    });
-    let written = written_return_arms(*disjunction, [then_tactics, else_tactics]);
-    let width = written.len();
-    let cases = if *disjunction {
-        root.case_conditions(condition, width)?
-    } else {
-        vec![
-            condition.clone(),
-            SyntaxProposition::Not(Box::new(condition.clone())),
-        ]
-    };
-    // Coverage was checked on this occurrence before partitioning. Reuse its
-    // conclusion and emit its evidence before the fork, with no second search.
-    let root = if let Some(receipt) = coverage.get(&step.source_index) {
-        for cursor in cursors.iter_mut() {
-            cursor.body.extend_from_slice(receipt.1.steps());
+    let (root, name, assertions, written, arms, cases) = match &step.tactic {
+        PostExecutionTactic::Match { source, arms, .. } => {
+            let partition = coverage
+                .matches
+                .get(&step.source_index)
+                .ok_or_else(|| root.step_error("missing return match partition"))?;
+            let entered = root.return_match_arms(source, partition)?;
+            (
+                root,
+                "match",
+                source.ensuring.clone().map(Arc::from),
+                arms.iter().collect(),
+                entered,
+                partition.spellings(source),
+            )
         }
-        root.publish_restored_return_facts([(receipt.0.clone(), condition.clone())])?
-    } else {
-        root
+        PostExecutionTactic::If {
+            condition,
+            disjunction,
+            then_tactics,
+            else_tactics,
+            ensuring,
+            ..
+        } => {
+            let assertions = ensuring.as_ref().and_then(|check| match &check.tactic {
+                PostExecutionTactic::Ensuring(assertions) => Some(assertions.clone()),
+                _ => None,
+            });
+            let written = written_return_arms(*disjunction, [then_tactics, else_tactics]);
+            let width = written.len();
+            let cases = if *disjunction {
+                root.case_conditions(condition, width)?
+            } else {
+                vec![
+                    condition.clone(),
+                    SyntaxProposition::Not(Box::new(condition.clone())),
+                ]
+            };
+            // Coverage was checked on this occurrence before partitioning. Reuse its
+            // conclusion and emit its evidence before the fork, with no second search.
+            let root = if let Some(receipt) = coverage.disjunctions.get(&step.source_index) {
+                for cursor in cursors.iter_mut() {
+                    cursor.body.extend_from_slice(receipt.1.steps());
+                }
+                root.publish_restored_return_facts([(receipt.0.clone(), condition.clone())])?
+            } else {
+                root
+            };
+            let arms = root
+                .return_split_arms(condition, *disjunction, width)?
+                .ok_or_else(|| root.step_error("missing outcome join partition"))?;
+
+            (
+                root,
+                if *disjunction { "cases" } else { "if" },
+                assertions,
+                written,
+                arms.into_iter().map(Some).collect(),
+                cases.into_iter().map(Some).collect(),
+            )
+        }
+        _ => return Err(root.step_error("missing logical split at return")),
     };
-    let arms = root
-        .return_split_arms(condition, *disjunction, width)?
-        .ok_or_else(|| root.step_error("missing outcome join partition"))?;
+    let width = written.len();
     let mut groups: Vec<Vec<_>> = (0..width).map(|_| Vec::new()).collect();
     for cursor in cursors {
         let mut node = step;
         let mut index = width - 1;
         let slot = cursor.choices.len();
         loop {
-            let Some(&(site, value)) = cursor
+            let Some(&(site, edge)) = cursor
                 .edges
                 .as_slice()
                 .first()
@@ -712,8 +742,21 @@ fn interpret_return_split<'a>(
                 return Err(root.step_error("missing outcome join edge"));
             };
             cursor.edges.next();
+            if let PostExecutionTactic::Match { source, .. } = &node.tactic {
+                cursor.choices.push(SurfacePathChoice {
+                    occurrence: site,
+                    selector: SurfacePathSelector::MatchArm(Arc::clone(source), edge),
+                    value: true,
+                    tactic_offset: cursor.body.len(),
+                    scope_end: None,
+                });
+                groups[edge].push((&mut **cursor, slot));
+                break;
+            }
+            let value = edge == 0;
             let PostExecutionTactic::If {
                 condition,
+                disjunction,
                 then_tactics,
                 ..
             } = &node.tactic
@@ -755,45 +798,55 @@ fn interpret_return_split<'a>(
             let mut binds_locals = false;
             // A private contract cursor takes over at the last fork on
             // its route. Everything up to that point belongs to this block.
-            let name = if *disjunction { "cases" } else { "if" };
+            let arm =
+                arm.ok_or_else(|| root.step_error("missing constructor state for a live arm"))?;
             let interface = assertions
                 .as_deref()
                 .filter(|items| {
                     !private && items.iter().any(|a| matches!(a, ProofAssertion::Fact(_)))
                 })
                 .map(super::checked_drivers::return_interface_facts);
-            let mut handed_off = false;
             // A goal-directed operation starts the ordinary proposition
             // proof of the interface. Its preceding operations still run on
             // the arm's outcome, including resource changes and nested forks.
             let operations = steps.iter().take_while(|child| {
                 interface.is_none()
-                    || matches!(child.tactic, PostExecutionTactic::If { .. })
+                    || matches!(
+                        child.tactic,
+                        PostExecutionTactic::If { .. }
+                            | PostExecutionTactic::Match {
+                                exclusions: None,
+                                ..
+                            }
+                    )
                     || (!child.tactic.enters_contract_cursor()
                         && !matches!(
                             child.tactic,
                             PostExecutionTactic::Leaf(ProofTactic::Rewrite(_))
                         ))
             });
-            let (mut end, visited) = interpret_sequence(arm, operations, |state, child| {
+            let mut sequence = interpret_sequence(arm, operations, |state, child| {
                 if private
-                    && (handed_off
-                        || paths.iter().all(|cursor| cursor.edges.len() == 0)
+                    && (paths.iter().all(|cursor| cursor.edges.len() == 0)
                         || matches!(child.tactic, PostExecutionTactic::Leaf(ProofTactic::Finish)))
                 {
-                    handed_off = true;
-                    return Ok((state, ()));
+                    // The private cursor owns the remaining contract proof.
+                    return Ok(ArmResult::continuing(state, ()).finish());
                 }
                 let state = state.at_source_tactic(child.source_index);
-                if matches!(child.tactic, PostExecutionTactic::If { .. }) {
+                if matches!(
+                    child.tactic,
+                    PostExecutionTactic::If { .. }
+                        | PostExecutionTactic::Match {
+                            exclusions: None,
+                            ..
+                        }
+                ) {
                     prefix.end = Some(state.clone());
                     prefixes.insert(child.source_index, prefix.clone());
-                    return Ok((
-                        interpret_return_split(
-                            state, child, &mut paths, &prefix, coverage, prefixes,
-                        )?,
-                        (),
-                    ));
+                    return interpret_return_split(
+                        state, child, &mut paths, &prefix, coverage, prefixes,
+                    );
                 }
                 if let PostExecutionTactic::Leaf(tactic) = &child.tactic {
                     binds_locals |= deferred_value_binders(tactic).next().is_some();
@@ -806,12 +859,16 @@ fn interpret_return_split<'a>(
                 for path in &mut paths {
                     path.body.extend_from_slice(certificate.steps());
                 }
-                Ok((next, ()))
+                let closed = matches!(child.tactic, PostExecutionTactic::Leaf(ProofTactic::Close))
+                    && next.facts().holds_false();
+                let result = ArmResult::continuing(next, ());
+                Ok(if closed { result.refute() } else { result })
             })?;
-            if let Some(goal) = interface
+            if let Some(end) = sequence.continuation.as_mut()
+                && let Some(goal) = interface
                 && !end.facts().holds_false()
             {
-                let tail = &steps[visited.len()..];
+                let tail = &steps[sequence.evidence.len()..];
                 let tactics = tail
                     .iter()
                     .map(|step| {
@@ -836,13 +893,18 @@ fn interpret_return_split<'a>(
                 if finish.is_some() {
                     return Err(end.step_error("a finishing arm cannot rejoin"));
                 }
-                end = proved;
+                *end = proved;
                 for path in &mut paths {
                     path.body.extend_from_slice(certificate.steps());
                 }
             }
             for (path, slot) in paths.iter_mut().zip(slots) {
-                for slot in slot..slot + (width - index.max(1)) {
+                let count = if matches!(step.tactic, PostExecutionTactic::Match { .. }) {
+                    1
+                } else {
+                    width - index.max(1)
+                };
+                for slot in slot..slot + count {
                     path.choices[slot].scope_end = Some(SurfaceScopeEnd {
                         step_offset: path.body.len(),
                         nested_choices: path.choices.len() - slot - 1,
@@ -851,27 +913,34 @@ fn interpret_return_split<'a>(
                     });
                 }
             }
-            let mut facts = ReturnJoinFacts::default();
             if private {
-                return Ok(ArmResult::continuing(facts, ()).finish());
-            }
-            if end.facts().holds_false() {
-                return Ok(ArmResult::continuing(facts, ()).refute());
-            }
-            end.check_return_restoration(&root, name)?;
-            if let Some(assertions) = &assertions
-                && let Some(PostExecutionTactic::Ensuring(resources)) =
-                    super::checked_drivers::return_interface_resource_check(assertions)
+                sequence = sequence.finish();
+            } else if sequence
+                .continuation
+                .as_ref()
+                .is_some_and(|end| end.facts().holds_false())
             {
-                end =
-                    end.check_named_sole_arm_interface(&format!("{name} ensuring"), &resources)?;
+                sequence = sequence.refute();
             }
-            facts.include_with_case(&root, &end, Some(&cases[index]))?;
-            Ok(ArmResult::continuing(facts, ()))
+            sequence.map(|_| ()).try_map_state(|mut end| {
+                let mut facts = ReturnJoinFacts::default();
+                end.check_return_restoration(&root, name)?;
+                if let Some(assertions) = &assertions
+                    && let Some(PostExecutionTactic::Ensuring(resources)) =
+                        super::checked_drivers::return_interface_resource_check(assertions)
+                {
+                    end = end
+                        .check_named_sole_arm_interface(&format!("{name} ensuring"), &resources)?;
+                }
+                facts.include_with_case(&root, &end, cases[index].as_ref())?;
+                Ok(facts)
+            })
         },
         ReturnJoinFacts::join,
     )?;
-    root.publish_restored_return_facts(checked.continuation.unwrap_or_default().into_common())
+    checked
+        .map(|_| ())
+        .try_map_state(|facts| root.publish_restored_return_facts(facts.into_common()))
 }
 
 pub(in crate::surface::proof) fn check_return_operation<'a>(
@@ -989,7 +1058,7 @@ pub(in crate::surface::proof) fn time_return_step(
 pub(in crate::surface::proof) fn check_joined_return<'a>(
     root: &Proof<'a>,
     step: &DeferredPostExecutionTactic,
-    routes: &[(bool, Vec<(usize, bool)>)],
+    routes: &[(bool, Vec<(usize, usize)>)],
     coverage: &ReturnCoverage,
     prefixes: &mut BTreeMap<usize, ReturnPrefix<'a>>,
 ) -> Result<(Proof<'a>, SurfacePathSelector), ClickError> {
@@ -1017,7 +1086,10 @@ pub(in crate::surface::proof) fn check_joined_return<'a>(
         }
         evidence.push((cursor.body, cursor.choices));
     }
-    Ok((joined, SurfacePathSelector::Joined(Arc::new(evidence))))
+    Ok((
+        joined.continuation.unwrap_or_else(|| root.clone()),
+        SurfacePathSelector::Joined(Arc::new(evidence)),
+    ))
 }
 
 /// Visit one leaf at a time so each control node sees the checked facts left
@@ -1154,6 +1226,30 @@ fn next_checked_post_execution_tactic<'a>(
             pending.extend(arm);
             locals.joining_without_goal = false;
             surface_tactics.push(ProofTactic::Finish);
+            continue;
+        }
+        if matches!(
+            deferred.tactic,
+            PostExecutionTactic::Match { .. } | PostExecutionTactic::If { .. }
+        ) && let Some(selector) =
+            required_outcome(proof)?.checked_return_join(deferred.source_index)
+        {
+            // A private sibling may also have visited a nested split.
+            // Its continuation was reached by these checked arms.
+            if let SurfacePathSelector::Joined(routes) = &selector {
+                for (_, edges) in routes.iter() {
+                    for edge in edges {
+                        continuations.record(edge.occurrence, true);
+                    }
+                }
+            }
+            choices.push(SurfacePathChoice {
+                occurrence: deferred.source_index,
+                selector,
+                value: true,
+                tactic_offset: surface_tactics.len(),
+                scope_end: None,
+            });
             continue;
         }
         if let PostExecutionTactic::Match {
@@ -1296,25 +1392,6 @@ fn next_checked_post_execution_tactic<'a>(
                     PostExecutionTactic::Ensuring(assertions) => Some(assertions.clone()),
                     _ => None,
                 });
-                if let Some(selector) = scoped.checked_return_join(deferred.source_index) {
-                    // A private sibling may also have visited a nested split.
-                    // Its continuation was reached by these checked arms.
-                    if let SurfacePathSelector::Joined(routes) = &selector {
-                        for (_, edges) in routes.iter() {
-                            for edge in edges {
-                                continuations.record(edge.occurrence, true);
-                            }
-                        }
-                    }
-                    choices.push(SurfacePathChoice {
-                        occurrence: deferred.source_index,
-                        selector,
-                        value: true,
-                        tactic_offset: surface_tactics.len(),
-                        scope_end: None,
-                    });
-                    continue;
-                }
                 if *local_join {
                     let (joined, certificate) = checked_return_join(
                         scoped,
@@ -1620,9 +1697,6 @@ fn checked_driver_refusal(
     claim_labels: &[String],
     decline: Decline,
 ) -> ClickError {
-    if matches!(decline, Decline::TerminalMatchContinuation(_)) {
-        return super::checked_drivers::terminal_match_continuation_error();
-    }
     if decline == Decline::OutcomesAfterExit {
         return ClickError::new(format!(
             "`{proof_label}`: `outcomes` requires a maybe-throwing call at the execution frontier"

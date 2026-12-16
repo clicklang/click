@@ -59,6 +59,7 @@ fn nested_case_partition_reuses_decisions_without_relowering_or_forking() {
         let (fork, work) = crate::instrumentation::measure_deterministic_work(|| {
             partition_outcome_cases(
                 &mut OutcomePartitioner {
+                    matches: Default::default(),
                     join_root: None,
                     nodes: &nodes,
                     lower: &|_, _, _| panic!("a recorded case must not be lowered again"),
@@ -180,6 +181,7 @@ fn flat_haves_before_a_case_use_linear_work_and_constant_traversal_stack() {
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             partition_outcome_cases(
                 &mut OutcomePartitioner {
+                    matches: Default::default(),
                     join_root: None,
                     nodes: &nodes,
                     lower: &|_, _, _| unreachable!(),
