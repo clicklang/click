@@ -2308,14 +2308,7 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
       }
      }
     }
-    have adler_byte_sum(at(loop(4).entry, buf), 0) == 0 by {
-     reveal(adler_byte_sum(at(loop(4).entry, buf), 0));
-     close();
-    }
-    have adler_weighted_sum(at(loop(4).entry, buf), 0, 0) == 0 by {
-     reveal(adler_weighted_sum(at(loop(4).entry, buf), 0, 0));
-     close();
-    }
+    apply(adler_sum_empty(at(loop(4).entry, buf), 0));
     have to_integer(adler) <= to_integer(1500000u64);
     have to_integer(sum2) <= to_integer(10000000000u64);
     have to_integer(adler) == to_integer(at(loop(4).entry, adler)) + adler_byte_sum(at(loop(4).entry, buf), zlib_prefix_count(at(loop(4).entry, len), len)) by { rewrite(zlib_prefix_count(at(loop(4).entry, len), len), 0); deduce(adler_byte_sum(at(loop(4).entry, buf), 0) == 0); }
