@@ -1,6 +1,8 @@
 //! Borrow the structural identity of a written predicate operand.
 use super::exact_call::{CALL_RANK, ExactCallKey};
-use super::exact_key::{ExactWrittenKey, MIXED_CALL_RANK, READ_RANK, owned_atom_from_root};
+use super::exact_key::{
+    ExactMixedCallKey, ExactWrittenKey, MIXED_CALL_RANK, READ_RANK, owned_atom_from_root,
+};
 use super::*;
 use crate::kernel::execution_value::storage_keys::{ScalarAtom, ScalarStorageKey};
 use std::cmp::Ordering;
@@ -83,6 +85,13 @@ impl<'a> PredicateWord<'a> {
     fn exact_written_key(self) -> Option<ExactWrittenKey<'a>> {
         match self {
             Self::Native(word) => ExactWrittenKey::from_native(word),
+            // A captured application owns the original argument choices. Its
+            // visible children can already be normalized observations.
+            Self::Root(root)
+                if let Some((name, inputs)) = MachineOperandView::Shared(root).mixed_call() =>
+            {
+                ExactMixedCallKey::for_inputs(name, inputs).map(ExactWrittenKey::MixedCall)
+            }
             Self::Root(root) if matches!(root.node(), KernelTermNode::WrittenMachine(_)) => root
                 .node()
                 .exact_written_call_key()
@@ -628,6 +637,77 @@ mod keyed_rank_tests {
     /// A call root, keyed exactly, orders against an operator word of
     /// another variant by rank without exporting either, and every pair
     /// orders and hashes as the written words do.
+    #[test]
+    fn captured_mixed_call_predicates_compare_selected_slots_without_opening_outputs() {
+        use crate::kernel::test_terms as roots;
+        use MachineIntegerType::Int32;
+        let _session = crate::kernel::VerificationSession::enter();
+        let name = "captured_predicate";
+        let captured_argument = |n| {
+            PureFunctionArgument::SharedMachine(
+                SharedMachineIntegerTerm::from_shared(Int32, roots::int32_literal(n)).unwrap(),
+            )
+        };
+        let application = SharedPureApplication::intern_fixture(
+            name.into(),
+            vec![captured_argument(7), captured_argument(9)],
+        );
+        let captured = KernelTermImport::for_exact_field_inputs().machine_call(Int32, &application);
+        assert!(captured.captured_machine_application().is_some());
+        let written = |values: [u32; 2]| {
+            roots::written_mixed_call(
+                Int32,
+                name,
+                values
+                    .into_iter()
+                    .map(|n| PureFunctionArgument::Value(roots::int32_literal_value(n)))
+                    .collect(),
+                DeclaredResultType::int32(),
+            )
+        };
+        let same = written([7, 9]);
+        let reversed = written([9, 7]);
+        let before = KernelTermExport::machine_export_count();
+        let [a, b, c] = [&captured, &same, &reversed]
+            .map(|root| PredicateWord::from_operand(MachineOperandView::Shared(root)));
+        assert!(a.same_without_export(b));
+        assert!(!a.same_without_export(c));
+        assert!(a == b);
+        let order = a.cmp(&c);
+        assert_ne!(order, Ordering::Equal);
+        assert_eq!(b.cmp(&c), order);
+        let hash = |word: PredicateWord<'_>| {
+            let mut state = DefaultHasher::new();
+            word.hash(&mut state);
+            state.finish()
+        };
+        let fingerprint = hash(a);
+        assert_eq!(fingerprint, hash(b));
+        assert!(!application.has_native_call_output());
+        assert_eq!(
+            captured
+                .captured_machine_application()
+                .unwrap()
+                .payload_id(),
+            application.payload_id()
+        );
+        assert!(!captured.has_exported_machine_leaf());
+        for root in [&same, &reversed] {
+            let call = root.node().written_word_mixed_call().unwrap();
+            assert!(!call.has_native_output());
+            assert!(call.parts().1.iter().all(|slot| matches!(slot,
+                ApplicationSlot::Scalar {output, ..} if output.get().is_none()
+            )));
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), before);
+        let native = application.native_call();
+        assert_eq!(fingerprint, hash(PredicateWord::Native(native)));
+        assert_eq!(
+            order,
+            native.cmp(&KernelTermExport::machine(&reversed).unwrap())
+        );
+    }
+
     #[test]
     fn direct_call_predicates_keep_written_argument_order_and_hash_without_export() {
         use crate::kernel::test_terms as roots;

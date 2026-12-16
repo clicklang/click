@@ -59,13 +59,21 @@ impl ExactMixedCallKey {
 
     fn for_slots(call: &WrittenMixedCall) -> Option<Self> {
         let (name, slots) = call.parts();
-        let arguments = slots
-            .iter()
-            .map(|slot| match slot {
-                ApplicationSlot::Input(argument) if Self::accepts_argument(argument) => {
+        Self::for_inputs(name, slots.iter().map(ApplicationSlot::view))
+    }
+
+    pub(super) fn for_inputs<'a>(
+        name: &str,
+        inputs: impl Iterator<Item = ApplicationArgumentView<'a>>,
+    ) -> Option<Self> {
+        let arguments = inputs
+            .map(|input| match input {
+                ApplicationArgumentView::Descriptor(argument)
+                    if Self::accepts_argument(argument) =>
+                {
                     Some(argument.clone())
                 }
-                ApplicationSlot::Scalar { producer, .. } if !producer.is_pointer_integer() => {
+                ApplicationArgumentView::Scalar(producer) if !producer.is_pointer_integer() => {
                     if let Some(word) = producer.retained_uint64_payload() {
                         return Some(PureFunctionArgument::Value(ProgramValue::UInt64(word)));
                     }

@@ -203,12 +203,7 @@ impl<'a> ApplicationInputs<'a> {
             Self::Descriptors(arguments) => {
                 ApplicationArgumentView::Descriptor(arguments.get(index)?)
             }
-            Self::Slots(slots) => match slots.get(index)? {
-                ApplicationSlot::Scalar { producer, .. } => {
-                    ApplicationArgumentView::Scalar(producer)
-                }
-                ApplicationSlot::Input(argument) => ApplicationArgumentView::Descriptor(argument),
-            },
+            Self::Slots(slots) => slots.get(index)?.view(),
         })
     }
 
@@ -227,6 +222,13 @@ pub(in crate::kernel) enum ApplicationSlot {
 }
 
 impl ApplicationSlot {
+    pub(in crate::kernel::primitives) fn view(&self) -> ApplicationArgumentView<'_> {
+        match self {
+            Self::Scalar { producer, .. } => ApplicationArgumentView::Scalar(producer),
+            Self::Input(argument) => ApplicationArgumentView::Descriptor(argument),
+        }
+    }
+
     pub(in crate::kernel) fn new(argument: PureFunctionArgument) -> Self {
         match argument {
             PureFunctionArgument::Value(value) if Self::retains_scalar(&value) => Self::Scalar {
