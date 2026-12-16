@@ -1213,46 +1213,28 @@ impl SignedOrderDerivationStep {
         strict: bool,
         premise: Proposition,
     ) -> Self {
-        use super::super::assumptions::checked_scalar_facts::ScalarOperandKey as Key;
-        let retain = |operand| match operand {
-            MachineOperandView::Old(term) => OrderStepEndpoint::Written(Key::written(
-                KernelTerm::written_machine_operand(MachineIntegerType::Int32, term),
-            )),
-            MachineOperandView::Shared(root) => OrderStepEndpoint::Root(root.clone()),
-        };
         Self {
-            lower: retain(lower),
-            upper: retain(upper),
+            lower: lower.root().clone(),
+            upper: upper.root().clone(),
             strict,
             premise,
         }
     }
 
-    fn endpoint_view(endpoint: &OrderStepEndpoint) -> MachineOperandView<'_> {
-        match endpoint {
-            OrderStepEndpoint::Written(key) => key.operand_view(),
-            OrderStepEndpoint::Root(root) => MachineOperandView::Shared(root),
-        }
-    }
-
     pub(in crate::kernel) fn lower_view(&self) -> MachineOperandView<'_> {
-        Self::endpoint_view(&self.lower)
+        MachineOperandView::Shared(&self.lower)
     }
 
     pub(in crate::kernel) fn upper_view(&self) -> MachineOperandView<'_> {
-        Self::endpoint_view(&self.upper)
+        MachineOperandView::Shared(&self.upper)
     }
 
-    fn endpoint_matches(endpoint: &OrderStepEndpoint, value: MachineOperandView<'_>) -> bool {
+    fn endpoint_matches(endpoint: &KernelTerm, value: MachineOperandView<'_>) -> bool {
         use super::super::assumptions::checked_scalar_facts::ScalarOperandKey as Key;
-        if let (OrderStepEndpoint::Written(Key::Written(left)), MachineOperandView::Old(_)) =
-            (endpoint, value)
-        {
-            left.matches(value)
-        } else {
-            Key::for_format(MachineIntegerType::Int32, Self::endpoint_view(endpoint))
-                == Key::for_format(MachineIntegerType::Int32, value)
-        }
+        Key::for_format(
+            MachineIntegerType::Int32,
+            MachineOperandView::Shared(endpoint),
+        ) == Key::for_format(MachineIntegerType::Int32, value)
     }
 
     pub(in crate::kernel) fn lower_matches_view(&self, value: MachineOperandView<'_>) -> bool {

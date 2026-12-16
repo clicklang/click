@@ -285,33 +285,6 @@ impl KernelFold {
     }
 
     // TODO(M5-delete): machine.rs imports native RangeFold nodes.
-    pub(crate) fn import_machine_in(
-        import: &mut KernelTermImport,
-        source: &OldMachineTerm,
-    ) -> Option<Self> {
-        let OldMachineTerm::RangeFold {
-            start,
-            end,
-            initial,
-            accumulator,
-            item,
-            body,
-        } = source
-        else {
-            return None;
-        };
-        let arguments = [start, end, initial, body].map(|term| {
-            KernelTerm::retained_machine_operand_in(
-                import,
-                MachineIntegerType::Int32,
-                MachineOperandView::Old(term),
-            )
-        });
-        Some(
-            Self::new(KernelFoldIndex::Int32, *accumulator, *item, arguments)
-                .expect("native machine fold types"),
-        )
-    }
 
     // TODO(M5-delete): execution_value and descriptor_values still own boxed fold parts.
     pub(crate) fn integer_compatibility(
@@ -345,23 +318,6 @@ impl KernelFold {
             accumulator: self.accumulator,
             item: self.item,
             body: export.integer(body)?,
-        })
-    }
-
-    /// TODO(M5-delete): KernelTermExport::machine still returns a boxed range fold.
-    #[cfg(test)]
-    pub(crate) fn export_machine(&self) -> Result<OldMachineTerm, &'static str> {
-        if self.result_type() != &KernelType::Program(ProgramType::Int32) {
-            return Err("expected int32 fold result");
-        }
-        let [start, end, initial, body] = &self.arguments;
-        Ok(OldMachineTerm::RangeFold {
-            start: Box::new(KernelTermExport::machine(start)?),
-            end: Box::new(KernelTermExport::machine(end)?),
-            initial: Box::new(KernelTermExport::machine(initial)?),
-            accumulator: self.accumulator,
-            item: self.item,
-            body: Box::new(KernelTermExport::machine(body)?),
         })
     }
 }
@@ -435,9 +391,7 @@ mod tests {
         let (accumulator, item, inputs) = MachineOperandView::Shared(&root).fold().unwrap();
         assert_eq!((accumulator, item), (Variable(11), Variable(12)));
         let restored = inputs.map(|input| {
-            let MachineOperandView::Shared(term) = input else {
-                panic!("shared fold child")
-            };
+            let MachineOperandView::Shared(term) = input;
             term.clone()
         });
         assert_eq!(restored, args);

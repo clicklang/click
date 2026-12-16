@@ -387,9 +387,7 @@ fn stored_read_views_borrow_their_own_selected_point_without_boxing_a_word() {
         assert_eq!(stored[0].storage_key(), stored[1].storage_key());
         assert_eq!(hash(stored[0].storage_key()), hash(stored[1].storage_key()));
         for (word, expected) in stored.iter().zip(&points).rev() {
-            let MachineOperandView::Shared(root) = word.operand_view() else {
-                panic!("retained read operand");
-            };
+            let MachineOperandView::Shared(root) = word.operand_view();
             let (point, cell, kind) = MachineOperandView::Shared(root).read_point().unwrap();
             assert!(point.written_read_key() == expected.written_read_key());
             assert_eq!(cell, &address);

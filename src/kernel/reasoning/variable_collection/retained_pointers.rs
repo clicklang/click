@@ -123,9 +123,6 @@ pub(super) fn collect_equality_capture_variables(
             variables,
             seen,
         ),
-        EqualityInput::Count(MachineOperandView::Old(word)) => {
-            WordVariables::Capture(variables, seen).written(word)
-        }
         EqualityInput::Count(MachineOperandView::Shared(root)) => variables.extend(
             common_variables(
                 root,

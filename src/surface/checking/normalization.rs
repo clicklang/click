@@ -345,7 +345,8 @@ fn evaluate_bitvector_constant(operand: MachineOperandView<'_>) -> Option<u32> {
     while let Some(work) = pending.pop() {
         match work {
             Work::Read(view) => {
-                if let MachineOperandView::Shared(root) = view {
+                {
+                    let MachineOperandView::Shared(root) = view;
                     if root.has_retained_machine_call_input() {
                         crate::instrumentation::record_deterministic_work(1);
                         return None;
@@ -1016,10 +1017,7 @@ mod tests {
         .unwrap();
         let cast = mixed.cast_operand(MachineIntegerType::Int64);
         let (_, _, _, MachineOperandView::Shared(mixed_root)) =
-            cast.operand_view().cast().expect("retained cast")
-        else {
-            panic!("expected a captured mixed call");
-        };
+            cast.operand_view().cast().expect("retained cast");
         let exports = KernelTermExport::machine_export_count();
         for argument in [&pure, mixed_root] {
             let term = StoredMachineTerm::from_root(argument.clone()).expect("retained call");

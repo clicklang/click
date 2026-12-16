@@ -113,7 +113,6 @@ impl OrderBoundIndex {
             let key = Key::for_format(format, term);
             let alias = match term {
                 V::Shared(_) => None,
-                V::Old(_) => Some(Key::canonical(format, term)).filter(|other| other != &key),
             };
             std::iter::once(key)
                 .chain(alias)

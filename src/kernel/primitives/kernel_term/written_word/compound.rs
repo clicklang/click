@@ -14,8 +14,6 @@ pub(crate) struct WrittenCompound {
     /// Borrowed by views of the unsized argument. A typed parent can
     /// still request a different reading with `opened`.
     argument: OnceLock<KernelTerm>,
-    #[cfg(test)]
-    exported: OnceLock<()>,
     exact_cast_key: OnceLock<Option<ExactCastKey>>,
 }
 
@@ -443,65 +441,6 @@ impl WrittenCompound {
         KernelTerm::exact_scalar_input(ty, WrittenWordInput::Word(slot))
     }
 
-    pub(super) fn new(word: OldMachineTerm) -> Self {
-        use OldMachineTerm as Old;
-        use WrittenCompoundPart as Part;
-
-        let mut pending = vec![word];
-        let mut parts = Vec::new();
-        while let Some(word) = pending.pop() {
-            parts.push(match word {
-                Old::Cast {
-                    spelling,
-                    from,
-                    to,
-                    value,
-                } => {
-                    pending.push(*value);
-                    Part::Cast(spelling, from, to)
-                }
-                Old::If {
-                    condition,
-                    then_term,
-                    else_term,
-                } => {
-                    pending.extend([*else_term, *then_term]);
-                    Part::Choice(condition)
-                }
-                Old::RangeFold {
-                    start,
-                    end,
-                    initial,
-                    accumulator,
-                    item,
-                    body,
-                } => {
-                    pending.extend([*body, *initial, *end, *start]);
-                    Part::Fold(accumulator, item)
-                }
-                Old::AlgebraicMatch { scrutinee, arms } => {
-                    let mut declarations = Vec::with_capacity(arms.len());
-                    let mut bodies = Vec::with_capacity(arms.len());
-                    for arm in arms {
-                        declarations.push(WrittenMatchDeclaration {
-                            variant: arm.variant,
-                            bindings: arm.bindings.into_iter().map(Into::into).collect(),
-                            binding_names: arm.binding_names,
-                        });
-                        bodies.push(arm.body);
-                    }
-                    pending.extend(bodies.into_iter().rev());
-                    Part::Match((*scrutinee).into(), declarations.into_boxed_slice())
-                }
-                leaf => match WrittenOperandLeaf::from_word(&leaf) {
-                    Some(atom) => Part::Atom(atom),
-                    None => Part::Leaf(leaf.into()),
-                },
-            });
-        }
-        Self::from_parts(parts)
-    }
-
     pub(super) fn from_parts(parts: Vec<WrittenCompoundPart>) -> Self {
         use WrittenCompoundPart as Part;
         let has_written_source = parts.iter().any(|part| match part {
@@ -523,8 +462,6 @@ impl WrittenCompound {
             match_keys,
             has_written_source,
             argument: OnceLock::new(),
-            #[cfg(test)]
-            exported: OnceLock::new(),
             exact_cast_key: OnceLock::new(),
         }
     }
@@ -636,9 +573,7 @@ impl WrittenCompound {
                     Self::numeric_match(format.program_type(), scrutinee, declarations, child)
                 }
                 Part::Atom(atom) => {
-                    let (_, MachineOperandView::Shared(root)) = atom.argument() else {
-                        unreachable!("retained leaf")
-                    };
+                    let (_, MachineOperandView::Shared(root)) = atom.argument();
                     root.with_machine_observation_type(format)
                 }
                 Part::Leaf(slot) => slot.opened(format),
@@ -659,64 +594,10 @@ impl WrittenCompound {
     }
 
     #[cfg(test)]
-    pub(super) fn export(&self) -> OldMachineTerm {
-        use OldMachineTerm as Old;
-        use WrittenCompoundPart as Part;
-
-        let _ = self.exported.set(());
-        let mut values = Vec::new();
-        for part in self.parts.iter().rev() {
-            let word = match part {
-                Part::Cast(spelling, from, to) => Old::Cast {
-                    spelling: *spelling,
-                    from: *from,
-                    to: *to,
-                    value: Box::new(values.pop().expect("cast operand")),
-                },
-                Part::Choice(condition) => Old::If {
-                    condition: condition.clone(),
-                    then_term: Box::new(values.pop().expect("then branch")),
-                    else_term: Box::new(values.pop().expect("else branch")),
-                },
-                Part::Fold(accumulator, item) => Old::RangeFold {
-                    start: Box::new(values.pop().expect("fold start")),
-                    end: Box::new(values.pop().expect("fold end")),
-                    initial: Box::new(values.pop().expect("fold initial value")),
-                    accumulator: *accumulator,
-                    item: *item,
-                    body: Box::new(values.pop().expect("fold body")),
-                },
-                Part::Match(scrutinee, declarations) => Old::AlgebraicMatch {
-                    scrutinee: Box::new(scrutinee.old_form().clone()),
-                    arms: declarations
-                        .iter()
-                        .map(|arm| AlgebraicBitvectorMatchArm {
-                            variant: arm.variant.clone(),
-                            bindings: arm
-                                .bindings
-                                .iter()
-                                .map(WrittenMatchBinding::written)
-                                .collect(),
-                            body: values.pop().expect("match arm"),
-                            binding_names: arm.binding_names.clone(),
-                        })
-                        .collect(),
-                },
-                Part::Atom(leaf) => leaf.word(),
-                Part::Leaf(slot) => slot.word(),
-            };
-            values.push(word);
-        }
-        values.pop().expect("written compound operand")
-    }
-
-    #[cfg(test)]
     pub(super) fn has_native_output(&self) -> bool {
-        self.exported.get().is_some()
-            || self
-                .argument
-                .get()
-                .is_some_and(KernelTerm::has_boxed_machine_output)
+        self.argument
+            .get()
+            .is_some_and(KernelTerm::has_boxed_machine_output)
     }
 }
 

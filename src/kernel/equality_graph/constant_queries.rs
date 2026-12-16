@@ -1,7 +1,6 @@
 //! Constant discovery uses shared class annotations. Contextual arithmetic
 //! retains selected exact source premises when implicit consulted premises are requested.
 use super::*;
-use crate::kernel::OldMachineTerm;
 use crate::kernel::assumptions::record_implicit_consulted_premises;
 use crate::kernel::{MachineCastSpelling as Cast, MachineOperandView as V, PureFactContext};
 use std::collections::{BTreeMap, BTreeSet};
@@ -68,7 +67,6 @@ impl EqualityGraph {
                             crate::kernel::assumptions::implicit_consulted_premises_capturing(),
                         )
                     }),
-                V::Old(_) => None,
             };
             if miss_key.is_some_and(|key| {
                 SHARED_WIDE_CONSTANT_MISSES.with(|memo| memo.borrow().contains(&key))
@@ -76,7 +74,6 @@ impl EqualityGraph {
                 return None;
             }
             let identity = match term {
-                V::Old(term) => (false, term as *const OldMachineTerm as usize as u64),
                 V::Shared(term) => (true, term.id()),
             };
             if let Some(memoized) = memo.get(&identity) {

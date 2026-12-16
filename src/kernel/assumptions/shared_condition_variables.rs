@@ -62,15 +62,8 @@ impl Index {
                         MachineOperandView::Shared(root) => {
                             shared = true;
                             root.clone()
-                        }
-                        // A written operand contributes only as a variable;
-                        // a written literal has none.
-                        _ if let Some(variable) = view.variable() => KernelTerm::variable(
-                            KernelType::Program(value.ty().program_type()),
-                            *variable,
-                        ),
-                        _ if view.written_literal_bits().is_some() => continue,
-                        _ => return None,
+                        } // A written operand contributes only as a variable;
+                          // a written literal has none.
                     };
                     // Read addresses and states have their own dependency
                     // collector, just as registered read names did before.

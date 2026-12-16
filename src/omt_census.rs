@@ -1,7 +1,5 @@
-//! Run-time census of conversions to the old term format: each export of a
-//! kernel term to an [`OldMachineTerm`](crate::kernel::OldMachineTerm) or
-//! another native carrier. It is the milestone metric for "nothing builds an
-//! old-format value at run time" (`scripts/omt-census.sh`).
+//! Counts conversions from kernel terms to native carriers at run time.
+//! See `scripts/omt-census.sh` for the per-site report.
 //!
 //! Built only with the `omt-census` cargo feature. Without it, [`enter`] is
 //! an empty inline function returning a zero-sized guard, and the exporters
@@ -14,12 +12,6 @@
 //! `CLICK_OMT_CENSUS` names a directory, the counts are written at process
 //! exit to `omt-<pid>.tsv` there, one `count<TAB>kind<TAB>file:line` row per
 //! site. Counting never changes what an export returns.
-
-/// The kind for the shared Variable leaf's transitional
-/// `OldMachineTerm::var` export, once it lands: that export calls
-/// `enter(SHARED_VARIABLE_LEAF)` like the other exporters.
-#[allow(dead_code)]
-pub(crate) const SHARED_VARIABLE_LEAF: &str = "shared_variable_leaf";
 
 /// A conversion in progress on this thread; dropping it ends the conversion.
 pub(crate) struct Conversion {
@@ -76,19 +68,6 @@ pub(crate) fn bits_conversion_count() -> usize {
 #[cfg_attr(feature = "omt-census", track_caller)]
 pub(crate) fn enter_if(converts: bool, kind: &'static str) -> Option<Conversion> {
     if converts { Some(enter(kind)) } else { None }
-}
-
-/// Counts one call of a retiring route, keyed by `kind` and the location
-/// that called it. Unlike [`enter`], nesting does not suppress the count: a
-/// route that recurses through itself counts each call at its call site, so
-/// the report names every caller that still reaches it.
-#[inline(always)]
-#[cfg_attr(feature = "omt-census", track_caller)]
-pub(crate) fn count_call(kind: &'static str) {
-    #[cfg(feature = "omt-census")]
-    enabled::count(kind, std::panic::Location::caller());
-    #[cfg(not(feature = "omt-census"))]
-    let _ = kind;
 }
 
 #[cfg(feature = "omt-census")]

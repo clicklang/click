@@ -5,8 +5,6 @@
 //! Checked conversions preserve the numeric value; modulo conversions are an
 //! explicit, separate policy for languages that specify them.
 
-#[cfg(test)]
-use super::OldMachineTerm;
 use super::{MachineIntegerType, ProgramValue};
 use crate::kernel::MachineCastSpelling;
 use num_bigint::BigInt;
@@ -116,14 +114,6 @@ impl WrittenMachineRead {
         self.point.point()
     }
 
-    pub(super) fn fmt_word(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_tuple("MemoryLoad")
-            .field(&self.point)
-            .field(&self.cell)
-            .field(&self.kind)
-            .finish()
-    }
-
     pub(crate) fn written_read_parts(
         &self,
     ) -> (&super::ProgramPoint, &super::Address, super::LoadKind) {
@@ -180,11 +170,6 @@ impl WrittenMachineRead {
             self.kind.written_integer_format()?,
             self.clone(),
         ))
-    }
-
-    #[cfg(test)]
-    pub(crate) fn into_word(self) -> OldMachineTerm {
-        OldMachineTerm::MemoryLoad(self)
     }
 }
 

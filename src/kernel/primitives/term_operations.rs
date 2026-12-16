@@ -1,8 +1,8 @@
 use super::*;
+use crate::kernel::MachineCastSpelling;
 #[cfg(test)]
 use crate::kernel::OverflowOperation;
 use crate::kernel::{CompareRelation, MachineBinaryOp, MachineUnaryOp};
-use crate::kernel::{MachineCastSpelling, OldMachineTerm, cast_term};
 use crate::kernel::{constant_i64, constant_u32, constant_u64};
 
 fn written_alignment(masked: MachineOperandView<'_>) -> Option<(&Address, u64)> {
@@ -131,21 +131,6 @@ impl StoredConditionTerm {
     ) -> Self {
         let arguments = match operands {
             // TODO(M5-delete): written word callers request the width-specific folds.
-            [
-                MachineOperandView::Old(left),
-                MachineOperandView::Old(right),
-            ] => {
-                if matches!(format.format().bits(), 32 | 64) {
-                    return Self::machine_compare(format, relation, operands);
-                }
-                if let [Some(a), Some(b)] = operands.map(MachineOperandView::written_literal)
-                    && let Some(truth) = a.compare_at(format, relation, &b)
-                {
-                    return Self::constant(truth);
-                }
-                let mut import = KernelTermImport::for_exact_field_inputs();
-                [left, right].map(|word| import.machine(format, word))
-            }
             _ => operands.map(|operand| KernelTerm::retained_machine_operand(format, operand)),
         };
         Self::from_root(KernelTerm::boolean_comparison(format, relation, arguments))
@@ -190,27 +175,12 @@ impl StoredConditionTerm {
                 relation.holds(a, b)
             });
         }
-        // TODO(M5-delete): only a pair of written words carries the old
-        // selected-load cache contract. A retained read must stay cold.
-        let written_equality = relation == CompareRelation::Equal
-            && matches!(
-                operands,
-                [MachineOperandView::Old(_), MachineOperandView::Old(_)]
-            );
         let arguments = operands.map(|operand| match operand {
-            MachineOperandView::Old(OldMachineTerm::MemoryLoad(read))
-                if written_equality && read.address().base.block_payload().is_none() =>
-            {
-                KernelTerm::compared_read_operand(format, read)
-            }
             // Rule K1 gives a comparison one spelling for each 32-bit word.
             _ if let Some((MachineIntegerType::UInt32, bits)) = operand.written_literal_bits() => {
                 KernelTerm::comparison_uint32_literal(format, bits as u32)
             }
             MachineOperandView::Shared(root) => root.with_machine_observation_type(format),
-            MachineOperandView::Old(word) => {
-                KernelTermImport::for_exact_field_inputs().machine(format, word)
-            }
         });
         if format == MachineIntegerType::Int32 && relation != CompareRelation::Equal {
             return Self::from_root(KernelTerm::boolean_comparison(format, relation, arguments))
@@ -240,14 +210,6 @@ impl StoredConditionTerm {
             format,
             CompareRelation::Equal,
             [status, &zero].map(MachineOperandView::Shared),
-        )
-    }
-
-    pub(in crate::kernel) fn int32_equal(left: OldMachineTerm, right: OldMachineTerm) -> Self {
-        Self::word32_compare_views(
-            MachineIntegerType::Int32,
-            CompareRelation::Equal,
-            [&left, &right].map(MachineOperandView::Old),
         )
     }
 }
@@ -506,34 +468,6 @@ fn int64_interval_fits(lower: i128, upper: i128) -> bool {
     lower >= i128::from(i64::MIN) && upper <= i128::from(i64::MAX)
 }
 
-impl OldMachineTerm {
-    /// Carry a typed literal through a native word field.
-    #[cfg(test)]
-    pub(crate) fn literal_word(format: MachineIntegerType, bits: u128) -> Self {
-        let root = KernelTerm::written_machine_literal(format, bits);
-        Self::RetainedLiteral(SharedMachineLeaf(root))
-    }
-
-    #[cfg(test)]
-    pub(crate) fn constant(bits: u32) -> Self {
-        Self::literal_word(MachineIntegerType::Int32, bits.into())
-    }
-
-    /// A root constant as a checked [`MachineIntegerConstant`] of its
-    /// format, if this term is one. One match on the root; it charges no
-    /// work, as matching the constant's node does not.
-    #[cfg(test)]
-    pub(crate) fn as_machine_constant(&self) -> Option<MachineIntegerConstant> {
-        let WrittenMachineLeaf::Literal(format, bits) =
-            MachineOperandView::from(self).written_leaf()?
-        else {
-            return None;
-        };
-        (bits <= format.format().mask())
-            .then(|| MachineIntegerConstant::from_term_bits(format.format(), bits))
-    }
-}
-
 mod folded_roots;
 
 /// The bits of a 32-bit literal root, either spelling.
@@ -569,7 +503,7 @@ fn same_operand(left: &KernelTerm, right: &KernelTerm) -> bool {
 
 impl KernelTerm {
     /// `left + right` at the 32-bit `format` over operand views, with the
-    /// folds of `OldMachineTerm::add_at`: constants, `x + 0`, and the
+    /// following reductions. Fold constants and `x + 0`. Apply the
     /// cancellations `x + (y - x)`, `(y - x) + x` and `(0 - x) + (x + y)` with
     /// their mirrors, matching operators of `format` only.
     #[cfg_attr(not(test), allow(dead_code))] // First root-operand caller removes this.
@@ -697,116 +631,10 @@ impl KernelTerm {
     }
 }
 
-impl OldMachineTerm {
-    #[cfg(test)]
-    pub(crate) fn var(var: Variable) -> Self {
-        let root = KernelTerm::variable(KernelType::Program(ProgramType::Int32), var);
-        Self::RetainedVariable(RetainedMachineVariable(root))
-    }
-
-    pub(crate) fn as_const(&self) -> Option<u32> {
-        match self {
-            Self::RetainedLiteral(_) => MachineOperandView::from(self).written_word32(),
-            Self::RetainedBinary {
-                format: format @ (MachineIntegerType::Int32 | MachineIntegerType::UInt32),
-                op,
-                left,
-                right,
-            } => op.evaluate_word32(
-                *format,
-                left.root().written_arithmetic_reading()?.word32()?,
-                right.root().written_arithmetic_reading()?.word32()?,
-            ),
-
-            Self::RetainedUnary(unary) => {
-                let (format, _, operand) = unary.parts();
-                (format.format().bits() == 32)
-                    .then(|| operand.written_arithmetic_reading()?.word32().map(|v| !v))
-                    .flatten()
-            }
-            Self::If {
-                condition,
-                then_term,
-                else_term,
-            } => match condition.producer_view().constant() {
-                Some(true) => then_term.as_const(),
-                Some(false) => else_term.as_const(),
-                _ => None,
-            },
-            Self::SharedLeaf(_)
-            | Self::Cast { .. }
-            | Self::BoolCast { .. }
-            | Self::FloatArithmetic(_)
-            | Self::RetainedVariable(_)
-            | Self::MemoryLoad(..)
-            | Self::IntegerAddress(..)
-            | Self::IntegerToMachine { .. }
-            | Self::PureFunctionApplication { .. }
-            | Self::ClickFunctionApplication { .. }
-            | Self::PureApplicationCount(_)
-            | Self::AlgebraicMatch { .. }
-            | Self::RetainedBinary { .. }
-            | Self::RangeFold { .. } => None,
-        }
-    }
-}
-
 // The original term type is retained as the shared arena for both machine
 // widths.  These helpers use dedicated constructors and constants for 64-bit
 // values, so a 64-bit value can never be mistaken for a wrapped 32-bit one by
 // the existing C paths.
-fn int64_constant(term: &OldMachineTerm) -> Option<i64> {
-    match term {
-        word if let Some(WrittenMachineLeaf::Literal(MachineIntegerType::Int64, bits)) =
-            MachineOperandView::from(word).written_leaf() =>
-        {
-            Some(bits as i64)
-        }
-        cast_term!(Int64From32, value) => MachineOperandView::from(value.as_ref())
-            .written_word32()
-            .map(|bits| i64::from(bits as i32))
-            .or_else(|| int64_constant(value)),
-        cast_term!(Int64FromUInt32, value) => MachineOperandView::from(value.as_ref())
-            .written_word32()
-            .map(i64::from)
-            .or_else(|| int64_constant(value)),
-        OldMachineTerm::RetainedBinary {
-            format: MachineIntegerType::Int64,
-            op,
-            left,
-            right,
-        } => {
-            let left = left.root().written_arithmetic_reading()?.signed64()?;
-            let right = if op.is_shift() {
-                i64::from(
-                    MachineOperandView::Shared(right.root())
-                        .written_literal()?
-                        .shift_count()?,
-                )
-            } else {
-                right.root().written_arithmetic_reading()?.signed64()?
-            };
-            op.evaluate_int64(left, right)
-        }
-        OldMachineTerm::RetainedUnary(unary) if unary.parts().0 == MachineIntegerType::Int64 => {
-            Some(!unary.parts().2.written_arithmetic_reading()?.signed64()?)
-        }
-        OldMachineTerm::If {
-            condition,
-            then_term,
-            else_term,
-        } => match condition.producer_view().constant() {
-            Some(true) => int64_constant(then_term),
-            Some(false) => int64_constant(else_term),
-            _ => None,
-        },
-        _ => uint64_constant(term).map(|bits| bits as i64),
-    }
-}
-
-fn uint64_constant(term: &OldMachineTerm) -> Option<u64> {
-    written_uint64_constant(MachineOperandView::Old(term))
-}
 
 /// The written unsigned reading used by the order constructor. A checked
 /// literal reading alone deliberately excludes unsized inputs.
@@ -1353,16 +1181,6 @@ fn float_binary_bits(
     }
 }
 
-impl OldMachineTerm {
-    pub(crate) fn int64_as_const(&self) -> Option<i64> {
-        int64_constant(self)
-    }
-
-    pub(crate) fn uint64_as_const(&self) -> Option<u64> {
-        uint64_constant(self)
-    }
-}
-
 impl CompareRelation {
     /// Checked full-width guards for truncated index bounds and order.
     /// Order requires the upper endpoint to fit in the signed word range;
@@ -1394,7 +1212,6 @@ impl CompareRelation {
                 V::Shared(root) => root.clone(),
                 // An explicit declared name may also have a registered read.
                 // Keep the name selected by the written low-word operand.
-                V::Old(word) => KernelTerm::written_machine_operand(UInt64, word),
             };
             if let Some(value) = low_word(input) {
                 return Some(retain(value));
@@ -1547,9 +1364,7 @@ mod index_order_guard_tests {
                 };
                 assert_eq!(actual, expected);
                 assert_eq!(limit, right);
-                let Shared(root) = selected_operand else {
-                    panic!("retained read");
-                };
+                let Shared(root) = selected_operand;
                 assert_eq!(root, &read);
                 let (at, address, kind) = selected_operand.written_read_point().unwrap();
                 assert!(at.written_read_key() == selected.written_read_key());
@@ -1911,14 +1726,6 @@ impl StoredConditionTerm {
     }
 
     pub(in crate::kernel) fn word64_equal_views(operands: [MachineOperandView<'_>; 2]) -> Self {
-        if let [
-            MachineOperandView::Old(left),
-            MachineOperandView::Old(right),
-        ] = operands
-            && left == right
-        {
-            return Self::constant(true);
-        }
         Self::reduced_word64_equality(operands).unwrap_or_else(|| {
             Self::word64_comparison(MachineIntegerType::Int64, CompareRelation::Equal, operands)
         })
@@ -5289,11 +5096,6 @@ pub(in crate::kernel) fn scaled_index_offset(
         SharedAddressOffset::exact_index(&KernelTerm::retained_machine_operand(format, elements))
     };
     if !wide {
-        if let MachineOperandView::Old(word) = elements
-            && let Some(bits) = word.as_const()
-        {
-            return AddressOffset::constant(i64::from(bits as i32) * byte_width);
-        }
         return AddressOffset::int32_scaled(index(Int32), byte_width);
     }
     if !unsigned && let Some((child, width)) = elements.widened_index_scale(byte_width) {

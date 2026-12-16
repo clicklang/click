@@ -691,7 +691,6 @@ impl<'a> Operand<'a> {
         match self {
             Self::Word(word) => word.written_read_parts(),
             Self::Float(Float::Shared(root)) => root.float_read_parts(),
-            _ => None,
         }
     }
 

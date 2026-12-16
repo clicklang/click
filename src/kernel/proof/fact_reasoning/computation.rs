@@ -469,9 +469,7 @@ fn retained_int32_literal_comparison(
             .constant_at(MachineIntegerType::Int32)
     };
     let read = |operand: MachineOperandView<'_>| {
-        let MachineOperandView::Shared(root) = operand else {
-            return None;
-        };
+        let MachineOperandView::Shared(root) = operand;
         match root.node() {
             KernelTermNode::If { .. } if relation == CompareRelation::Equal => {
                 let (guard, arms) = operand.conditional_view()?;
@@ -617,7 +615,6 @@ fn condition_value(condition: &StoredConditionTerm) -> Option<bool> {
 fn operand_key(operand: MachineOperandView<'_>) -> ScalarStorageKey {
     match operand {
         MachineOperandView::Shared(root) => root.scalar_storage_key(),
-        MachineOperandView::Old(word) => ScalarStorageKey::native(word),
     }
 }
 
@@ -843,9 +840,6 @@ fn int32_conditional_guard(guard: BooleanOperandView<'_>) -> Option<bool> {
     };
     match (left, right) {
         (MachineOperandView::Shared(a), MachineOperandView::Shared(b)) if a == b => Some(true),
-        (MachineOperandView::Old(a), MachineOperandView::Old(b)) if std::ptr::eq(a, b) => {
-            Some(true)
-        }
         _ if left
             .variable()
             .is_some_and(|var| right.variable() == Some(var)) =>
@@ -871,11 +865,7 @@ fn conditional_matches_alpha_equal(left: &SharedIntegerTerm, right: &SharedInteg
                     arms.into_iter().any(|arm| match arm {
                         MachineOperandView::Shared(root) => {
                             matches!(root.node(), KernelTermNode::Match(_))
-                        }
-                        // TODO(M5-delete): goes with `MachineOperandView::Old` (S).
-                        MachineOperandView::Old(term) => {
-                            matches!(term, OldMachineTerm::AlgebraicMatch { .. })
-                        }
+                        } // TODO(M5-delete): goes with `MachineOperandView::Old` (S).
                     })
                 })
     };
@@ -1367,18 +1357,16 @@ fn constructor_match_projection(term: &KernelTerm) -> Option<&KernelTerm> {
 }
 
 fn retained_affine_atom_key(operand: MachineOperandView<'_>) -> Option<ScalarStorageKey> {
-    let MachineOperandView::Shared(root) = operand else {
-        return None;
-    };
+    let MachineOperandView::Shared(root) = operand;
     (root.plain_word_depth().is_some() || root.held_written_machine_read().is_some())
         .then(|| root.scalar_storage_key())
 }
 
 pub(super) fn canonical_affine_atom_key(
-    format: MachineIntegerType,
     operand: MachineOperandView<'_>,
 ) -> Option<ScalarStorageKey> {
-    if let MachineOperandView::Shared(root) = operand {
+    {
+        let MachineOperandView::Shared(root) = operand;
         if root.plain_word_depth().is_some() {
             return Some(root.scalar_storage_key());
         }
@@ -1401,7 +1389,7 @@ pub(super) fn canonical_affine_atom_key(
         };
         MachineIntegerType::from_program_type(*ty)?;
     }
-    Some(crate::kernel::eval::canonical_machine_operand(format, operand).scalar_storage_key())
+    Some(crate::kernel::eval::canonical_machine_operand(operand).scalar_storage_key())
 }
 
 /// Decide a machine equality by flattening sums and differences modulo the
@@ -1428,11 +1416,9 @@ pub(super) fn machine_affine_equality<'a>(
     #[derive(Clone, Copy, Eq, Hash, PartialEq)]
     enum OperandId {
         Shared(u64),
-        Written(*const OldMachineTerm),
     }
     let identity = |operand| match operand {
         MachineOperandView::Shared(root) => OperandId::Shared(root.id()),
-        MachineOperandView::Old(word) => OperandId::Written(std::ptr::from_ref(word)),
     };
     enum Step<'a> {
         Visit(MachineOperandView<'a>),

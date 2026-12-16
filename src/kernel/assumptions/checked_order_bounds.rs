@@ -60,18 +60,6 @@ impl CheckedOrderBounds {
 
     /// A written endpoint may still name its read indirectly. Shared
     /// endpoints already have their selected key.
-    fn canonical_alias(
-        format: MachineIntegerType,
-        endpoint: MachineOperandView<'_>,
-        key: &MachineAtom,
-    ) -> Option<MachineAtom> {
-        let Cow::Owned(root) = indexed_endpoint(format, endpoint) else {
-            return None;
-        };
-        let alias = MachineAtom::from_numeric_operand(format, MachineOperandView::Shared(&root));
-        (&alias != key).then_some(alias)
-    }
-
     fn adjust_word_endpoints(
         &mut self,
         kind: usize,
@@ -109,47 +97,44 @@ impl CheckedOrderBounds {
                     }
             });
             let key = Self::word_key(endpoint);
-            let alias = Self::canonical_alias(MachineIntegerType::Int32, endpoint, &key);
-            for key in std::iter::once(key).chain(alias) {
-                crate::instrumentation::record_deterministic_work(1);
-                let mut bounds = self.endpoints[kind].get(&key).cloned().unwrap_or_default();
-                if number.is_none() {
-                    let sources = if upper {
-                        &mut bounds.symbolic_upper
-                    } else {
-                        &mut bounds.symbolic_lower
-                    };
-                    let source = (condition.clone(), value);
-                    *sources = sources.with_value(source);
-                }
-                if strict {
-                    if upper {
-                        bounds.strict_upper = true;
-                    } else {
-                        bounds.strict_lower = true;
-                    }
-                }
-                if let Some(number) = number {
-                    let sources = if upper {
-                        &mut bounds.upper
-                    } else {
-                        &mut bounds.lower
-                    };
-                    let source = (number, condition.clone(), value);
-                    *sources = sources.with_value(source);
-                }
-                self.endpoints[kind] = if bounds.lower.is_empty()
-                    && bounds.upper.is_empty()
-                    && bounds.symbolic_lower.is_empty()
-                    && bounds.symbolic_upper.is_empty()
-                    && !bounds.strict_lower
-                    && !bounds.strict_upper
-                {
-                    self.endpoints[kind].without_key(&key)
+            crate::instrumentation::record_deterministic_work(1);
+            let mut bounds = self.endpoints[kind].get(&key).cloned().unwrap_or_default();
+            if number.is_none() {
+                let sources = if upper {
+                    &mut bounds.symbolic_upper
                 } else {
-                    self.endpoints[kind].with_inserted(key.clone(), bounds)
+                    &mut bounds.symbolic_lower
                 };
+                let source = (condition.clone(), value);
+                *sources = sources.with_value(source);
             }
+            if strict {
+                if upper {
+                    bounds.strict_upper = true;
+                } else {
+                    bounds.strict_lower = true;
+                }
+            }
+            if let Some(number) = number {
+                let sources = if upper {
+                    &mut bounds.upper
+                } else {
+                    &mut bounds.lower
+                };
+                let source = (number, condition.clone(), value);
+                *sources = sources.with_value(source);
+            }
+            self.endpoints[kind] = if bounds.lower.is_empty()
+                && bounds.upper.is_empty()
+                && bounds.symbolic_lower.is_empty()
+                && bounds.symbolic_upper.is_empty()
+                && !bounds.strict_lower
+                && !bounds.strict_upper
+            {
+                self.endpoints[kind].without_key(&key)
+            } else {
+                self.endpoints[kind].with_inserted(key, bounds)
+            };
         }
     }
 
@@ -240,8 +225,7 @@ impl CheckedOrderBounds {
     fn signed_wide_keys(term: MachineOperandView<'_>) -> impl Iterator<Item = MachineAtom> {
         let format = MachineIntegerType::UInt64;
         let key = MachineAtom::from_numeric_operand(format, term);
-        let alias = Self::canonical_alias(format, term, &key);
-        std::iter::once(key).chain(alias)
+        std::iter::once(key)
     }
 
     pub(super) fn signed_wide_intervals(

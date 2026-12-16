@@ -2175,7 +2175,6 @@ fn same_operand(left: MachineOperandView<'_>, right: MachineOperandView<'_>) -> 
 /// with `into()`: a written leaf of a typed term is read as that term.
 fn converted(operand: MachineOperandView<'_>) -> MachineOperandView<'_> {
     match operand {
-        MachineOperandView::Old(term) => term.into(),
         shared => shared,
     }
 }
@@ -2353,7 +2352,6 @@ impl<'a> ResolutionOperand<'a> {
     fn float_bits(view: crate::kernel::FloatOperandView<'a>) -> Self {
         use crate::kernel::{FloatOperandView, KernelFloatType, KernelTermNode};
         let root = match view.producer() {
-            FloatOperandView::Native(_, word) => return Self::Operand(word.into()),
             FloatOperandView::Shared(root) => root,
         };
         let format = view.format();
@@ -5431,7 +5429,6 @@ fn materialized_cell_source(cell_pointer: &Address, value: &ProgramValue) -> Opt
                     }
                     MachineOperandView::Shared(root)
                 }
-                Ok(FloatOperandView::Native(..)) => unreachable!("native operand is a word"),
             }
         }
         // A pointer cell is a materialization when it holds the pointer a
@@ -6097,9 +6094,7 @@ mod operand_equality_view_tests {
                     matches!(view.scalar_operand(), Err(MachineOperandView::Shared(borrowed)) if borrowed == root)
                 );
                 let bits = ResolutionOperand::float_bits(view);
-                let MachineOperandView::Shared(word) = bits.view() else {
-                    panic!("retained word")
-                };
+                let MachineOperandView::Shared(word) = bits.view();
                 assert_eq!(word.ty(), &KernelType::Program(width.program_type()));
                 assert_eq!(bits.view().written_scalar_key(), root.scalar_storage_key());
             }
@@ -6169,9 +6164,7 @@ mod operand_equality_view_tests {
                 for (left, right) in [(x, y), (y, x)] {
                     let view = FloatOperandView::Shared(left);
                     let bits = ResolutionOperand::float_bits(view);
-                    let MachineOperandView::Shared(word) = bits.view() else {
-                        panic!("shared bits")
-                    };
+                    let MachineOperandView::Shared(word) = bits.view();
                     assert!(
                         matches!(word.node().written_word_slot(), Some(WrittenWordSlot::Float(producer)) if producer == left)
                     );

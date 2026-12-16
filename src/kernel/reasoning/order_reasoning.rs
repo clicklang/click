@@ -750,9 +750,6 @@ pub(in crate::kernel) fn count_fold_split_matches<'a>(
         assumptions.decide_boolean_operand(condition.producer_view()) == Some(true)
     };
     let equal = |a, b| match (a, b) {
-        (MachineOperandView::Old(a), MachineOperandView::Old(b)) => {
-            assumptions.bitvector_terms_proven_equal(a, b)
-        }
         _ => compare(CompareRelation::Equal, a, b),
     };
     let same_callback = |part: &CountFoldParts<'a>| {
@@ -1052,7 +1049,6 @@ fn retained_fold_affine_equal(
     use crate::kernel::{MachineBinaryOp as Op, MachineOperandView as V};
     let pair = |a: V<'_>, b: V<'_>| match (a, b) {
         (V::Shared(a), V::Shared(b)) => Some((a.id().min(b.id()), a.id().max(b.id()))),
-        _ => None,
     };
     FOLD_AFFINE_EQUALITIES.with(|cache| {
         let mut cache = cache.borrow_mut();
@@ -1097,7 +1093,6 @@ fn retained_fold_affine_base(
             crate::instrumentation::record_deterministic_work(1);
             let id = match view {
                 V::Shared(root) => Some(root.id()),
-                V::Old(_) => None,
             };
             if let Some(known) = id.and_then(|id| cache.get(&id)) {
                 break known.clone();
@@ -1147,7 +1142,6 @@ fn retained_fold_affine_form(
     use crate::kernel::{MachineBinaryOp as Op, MachineOperandView as V};
     let identity = |view: V<'_>| match view {
         V::Shared(term) => (true, term.id()),
-        V::Old(term) => (false, term as *const _ as usize as u64),
     };
     fn children(view: V<'_>) -> Option<(MachineIntegerType, Op, [V<'_>; 2])> {
         view.binary().filter(|(format, op, _)| {

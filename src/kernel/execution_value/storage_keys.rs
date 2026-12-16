@@ -23,14 +23,6 @@ impl BooleanStorageKey {
     }
 
     // TODO(M5-delete): keys the old word `matches_written_integer` compares.
-    pub(super) fn native(word: &OldMachineTerm) -> Self {
-        Self(match word {
-            OldMachineTerm::BoolCast { to, value } => {
-                BooleanKeyKind::Cast(*to, ConditionStorageKey::stored(value))
-            }
-            _ => BooleanKeyKind::Word(ScalarStorageKey::native(word)),
-        })
-    }
 
     pub(super) fn shared(root: &KernelTerm) -> Self {
         if root.ty() == &KernelType::Program(ProgramType::Bool) {

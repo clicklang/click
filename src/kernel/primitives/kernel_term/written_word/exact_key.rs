@@ -339,51 +339,6 @@ impl ExactLeaf {
             Self::Scalar(atom) => atom.hash(state),
         }
     }
-
-    fn from_native(word: &OldMachineTerm) -> Option<Self> {
-        match word {
-            OldMachineTerm::MemoryLoad(read) => {
-                let (load, kind) = read.identity();
-                Some(Self::Read(load, kind))
-            }
-            OldMachineTerm::PureFunctionApplication { name, arguments } => {
-                ExactCallKey::from_native(name, arguments).map(Self::Call)
-            }
-            OldMachineTerm::ClickFunctionApplication {
-                name, arguments, ..
-            } => ExactMixedCallKey::for_written_arguments(name, arguments).map(Self::MixedCall),
-            OldMachineTerm::RetainedBinary {
-                format,
-                op,
-                left,
-                right,
-            } => {
-                let root = KernelTerm::machine_binary_shared(
-                    *format,
-                    *op,
-                    [left.root().clone(), right.root().clone()],
-                );
-                RetainedArithmeticWord::from_cast_source(root)
-                    .ok()
-                    .map(Self::Arithmetic)
-            }
-            OldMachineTerm::RetainedUnary(unary) => {
-                RetainedArithmeticWord::from_cast_source(unary.root().clone())
-                    .ok()
-                    .map(Self::Arithmetic)
-            }
-            OldMachineTerm::IntegerAddress(address, _) => Some(Self::Scalar(Box::new(
-                ExactWrittenKey::ProjectedAddress(address.as_ref().clone()),
-            ))),
-            OldMachineTerm::IntegerToMachine { value, destination } => {
-                Some(Self::Scalar(Box::new(ExactWrittenKey::IntegerConversion(
-                    value.clone(),
-                    *destination,
-                ))))
-            }
-            word => WrittenOperandLeaf::from_word(word).map(Self::Word),
-        }
-    }
 }
 
 fn written_leaf_rank(leaf: &WrittenOperandLeaf) -> isize {
@@ -491,52 +446,8 @@ impl<'a> ExactWrittenKey<'a> {
     ) -> Option<Self> {
         ExactMixedCallKey::for_written_arguments(name, arguments).map(Self::MixedCall)
     }
-
-    pub(in crate::kernel::primitives) fn from_native(word: &OldMachineTerm) -> Option<Self> {
-        if let OldMachineTerm::PureFunctionApplication { name, arguments } = word {
-            return ExactCallKey::from_native(name, arguments)
-                .map(|key| Self::Call(Cow::Owned(key)));
-        }
-        owned_atom_from_native(word)
-    }
 }
 
-pub(super) fn owned_atom_from_native(
-    mut word: &OldMachineTerm,
-) -> Option<ExactWrittenKey<'static>> {
-    use ExactWrittenKey as Key;
-    if let OldMachineTerm::MemoryLoad(read) = word {
-        let (load, kind) = read.identity();
-        return Some(Key::Read(load, kind));
-    }
-    if let OldMachineTerm::ClickFunctionApplication {
-        name, arguments, ..
-    } = word
-    {
-        return Key::mixed_call(name, arguments);
-    }
-    if let OldMachineTerm::FloatArithmetic(operation) = word {
-        return Some(Key::FloatArithmetic(operation.clone()));
-    }
-    if !matches!(word, OldMachineTerm::Cast { .. }) {
-        return WrittenOperandLeaf::from_word(word).map(Key::Word);
-    }
-    let mut casts = Vec::new();
-    while let OldMachineTerm::Cast {
-        spelling,
-        value,
-        from,
-        to,
-    } = word
-    {
-        casts.push((*spelling, *from, *to));
-        word = value;
-    }
-    Some(Key::Cast(Cow::Owned(ExactCastKey {
-        casts: casts.into_boxed_slice(),
-        leaf: ExactLeaf::from_native(word)?,
-    })))
-}
 pub(super) fn owned_atom_from_slot(slot: &WrittenWordSlot) -> Option<ExactWrittenKey<'static>> {
     match slot {
         WrittenWordSlot::Leaf(leaf, ..) => Some(ExactWrittenKey::Word(leaf.clone())),

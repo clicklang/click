@@ -143,15 +143,6 @@ impl ConditionFacts {
         relation: CompareRelation,
         [left, right]: [MachineOperandView<'_>; 2],
     ) -> Option<(&StoredConditionTerm, bool)> {
-        if matches!(
-            [left, right],
-            [MachineOperandView::Old(_), MachineOperandView::Old(_)]
-        ) && let [Some(a), Some(b)] = [left, right].map(MachineOperandView::written_word32)
-        {
-            return self.atomic_fact(ConditionIdentity::Constant(
-                relation.holds(a as i32, b as i32),
-            ));
-        }
         let signed = |operand: MachineOperandView<'_>| {
             let (MachineIntegerType::UInt32, bits) = operand.written_literal_bits()? else {
                 return None;
@@ -174,12 +165,6 @@ impl ConditionFacts {
         relation: CompareRelation,
         operands: [MachineOperandView<'_>; 2],
     ) -> Option<(&StoredConditionTerm, bool)> {
-        if matches!(
-            operands,
-            [MachineOperandView::Old(_), MachineOperandView::Old(_)]
-        ) {
-            return self.signed_order_fact(relation, operands);
-        }
         let constant = |operand: MachineOperandView<'_>| {
             operand
                 .written_word32()

@@ -1,9 +1,8 @@
 //! Exact source evidence owned by the service, distinct from closure queries.
 use super::*;
-use crate::kernel::assumptions::indexed_endpoint;
 use crate::kernel::{BitvectorEqualityDerivationStep, Proposition};
 use crate::kernel::{
-    CompareRelation, KernelTerm, MachineIntegerType, MachineOperandView, SharedMachineIntegerTerm,
+    CompareRelation, MachineIntegerType, MachineOperandView, SharedMachineIntegerTerm,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -17,11 +16,10 @@ pub(in crate::kernel) fn offset_evidence_pair(
 }
 
 fn evidence_key(operand: MachineOperandView<'_>) -> SharedMachineIntegerTerm {
-    let root = indexed_endpoint(MachineIntegerType::Int32, operand);
-    if let Some(key) = root.plain_word32_evidence() {
-        return key;
-    }
-    MachineOperandView::Shared(&root).retain(MachineIntegerType::Int32)
+    operand
+        .root()
+        .plain_word32_evidence()
+        .unwrap_or_else(|| operand.retain(MachineIntegerType::Int32))
 }
 
 impl EqualityGraph {
@@ -286,36 +284,11 @@ impl EqualityGraph {
         let (_, R::Known(value)) = self.scalar_normalization_class_view(term)? else {
             return None;
         };
-        let MachineOperandView::Old(term) = term else {
-            crate::instrumentation::record_deterministic_work(1);
-            return self
-                .admitted
-                .scalar_literal_inputs
-                .contains(&(term.retain(MachineIntegerType::Int32), value as u32))
-                .then_some(value as u32);
-        };
-        // Probe both written orders without interning a legacy query as a new
-        // scalar class. The literal is an Int32 spelling for either comparison.
-        let root = KernelTerm::written_machine_literal(
-            MachineIntegerType::Int32,
-            u128::from(value as u32),
-        );
-        let literal = MachineOperandView::Shared(&root);
-        let term = MachineOperandView::from(term);
-        for format in [MachineIntegerType::Int32, MachineIntegerType::UInt32] {
-            for (left, right) in [(term, literal), (literal, term)] {
-                crate::instrumentation::record_deterministic_work(1);
-                let query = StoredConditionTerm::machine_comparison_lookup(
-                    format,
-                    CompareRelation::Equal,
-                    [left, right],
-                );
-                if self.admitted.scalar_evidence_keys.get_by(query).is_some() {
-                    return Some(value as u32);
-                }
-            }
-        }
-        None
+        crate::instrumentation::record_deterministic_work(1);
+        self.admitted
+            .scalar_literal_inputs
+            .contains(&(term.retain(MachineIntegerType::Int32), value as u32))
+            .then_some(value as u32)
     }
 }
 

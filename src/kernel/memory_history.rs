@@ -1015,9 +1015,7 @@ fn canonicalize_retained_tree(
                 | KernelTermNode::FloatClassify { .. } => {
                     let predicate = BooleanOperandView::Shared(term).float_predicate()?;
                     Some(predicate.try_rewrite(|operand| {
-                        let FloatOperandView::Shared(child) = operand else {
-                            return None;
-                        };
+                        let FloatOperandView::Shared(child) = operand;
                         Some(result(child).clone())
                     })?)
                 }
@@ -2407,7 +2405,8 @@ pub(super) fn with_atomic_read_parts<T>(
     operand: MachineOperandView<'_>,
     inspect: impl FnOnce(AtomicReadParts<'_>) -> T,
 ) -> Option<T> {
-    if let MachineOperandView::Shared(root) = operand {
+    {
+        let MachineOperandView::Shared(root) = operand;
         if root.has_retained_machine_call_input() {
             return None;
         }
@@ -2550,13 +2549,11 @@ impl AtomicMemoryLoadEqualityEvidence {
         // Resolve just those descriptors and keep them alive for this check.
         let reads = operands.map(|operand| match operand {
             MachineOperandView::Shared(root) => root.comparison_read(),
-            MachineOperandView::Old(_) => None,
         });
         let [Some(left), Some(right)] = std::array::from_fn(|i| match operands[i] {
             MachineOperandView::Shared(_) => reads[i]
                 .as_deref()
                 .map(WrittenMachineRead::written_read_parts),
-            MachineOperandView::Old(_) => operands[i].read_point(),
         }) else {
             return false;
         };
@@ -5081,9 +5078,7 @@ fn exact_stored_slice_count(stored: &StoredMemoryValue) -> Option<WrittenMachine
 fn plain_canonical_read_operand(
     operand: Option<(MachineIntegerType, MachineOperandView<'_>)>,
 ) -> Option<StoredMachineTerm> {
-    let (carrier, MachineOperandView::Shared(root)) = operand? else {
-        return None;
-    };
+    let (carrier, MachineOperandView::Shared(root)) = operand?;
     if carrier.format().bits() > 64 {
         return None;
     }
@@ -5101,9 +5096,7 @@ fn plain_canonical_read_operand(
 fn canonicalize_stored_integer_expression(
     operand: Option<(MachineIntegerType, MachineOperandView<'_>)>,
 ) -> Option<StoredMachineTerm> {
-    let (carrier, MachineOperandView::Shared(root)) = operand? else {
-        return None;
-    };
+    let (carrier, MachineOperandView::Shared(root)) = operand?;
     if carrier.format().bits() > 64 || !root.has_machine_reads() {
         return None;
     }
@@ -6032,7 +6025,6 @@ pub(crate) fn narrow_read_has_recorded_value(
                 .map(std::borrow::Cow::Owned)
                 .or_else(|| match term {
                     MachineOperandView::Shared(root) => root.comparison_read(),
-                    MachineOperandView::Old(_) => None,
                 });
             let Some(read) = &written else {
                 return false;
@@ -6770,7 +6762,8 @@ fn collect_operand_read_points(
     let mut pending = vec![view];
     while let Some(operand) = pending.pop() {
         crate::instrumentation::record_deterministic_work(1);
-        if let V::Shared(root) = operand {
+        {
+            let V::Shared(root) = operand;
             if !seen.insert(root.id()) {
                 continue;
             }
@@ -6800,15 +6793,6 @@ fn collect_operand_read_points(
                 | Node::IntegerAddress { .. } => continue,
                 _ => {}
             }
-        } else if let Some((_, arguments)) = operand.word_call() {
-            pending.extend(arguments.iter().rev());
-            continue;
-        } else if let Some(matched) = operand.matched() {
-            pending.extend(matched.arms().rev().map(|arm| arm.body));
-            continue;
-        } else if let Some(float) = operand.float_operation() {
-            collect_float_operand_read_points(std::iter::once(float), points, seen);
-            continue;
         }
         if let Some((point, _, _)) = operand.read_point() {
             if !points.contains(point) {

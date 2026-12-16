@@ -15,7 +15,6 @@ enum CallArgument<'a> {
 }
 
 enum CallArguments<'a> {
-    Native(&'a [A]),
     Stored(&'a [crate::kernel::ApplicationSlot]),
     Shared(&'a [KernelTerm]),
     // A float value preserves which machine arguments were already
@@ -27,7 +26,6 @@ enum CallArguments<'a> {
 impl<'a> CallArguments<'a> {
     fn len(&self) -> usize {
         match self {
-            Self::Native(arguments) => arguments.len(),
             Self::Stored(slots) => slots.len(),
             Self::Shared(arguments) | Self::FloatValues(arguments, _) => arguments.len(),
             Self::Captured(application) => application.arity(),
@@ -37,7 +35,6 @@ impl<'a> CallArguments<'a> {
     fn argument(&self, index: usize) -> Option<CallArgument<'a>> {
         Some(match self {
             Self::Stored(slots) => return CallArgument::from_input(slots[index].view()),
-            Self::Native(arguments) => CallArgument::Native(&arguments[index]),
             Self::Shared(arguments) => CallArgument::Shared(&arguments[index]),
             Self::FloatValues(arguments, observations) => {
                 if let Some(machine) = &observations[index] {
@@ -184,7 +181,6 @@ impl<'a> CallArgument<'a> {
         let (ty, operand) = self.retained().scalar_operand()?;
         let format = crate::kernel::KernelFloatType::from_program_type(ty)?;
         let literal = match operand {
-            Operand::Old(word) => FloatOperandView::Native(format, word).literal(),
             Operand::Shared(root) => FloatOperandView::from_shared(root)?.literal(),
         }?;
         Some((format, literal))
@@ -431,8 +427,7 @@ impl Comparison {
             // descriptor call. Typed calls below still apply their own
             // width rules to each selected argument.
             let stored = |view| {
-                matches!(view, Operand::Old(_))
-                    || matches!(view, Operand::Shared(root) if
+                matches!(view, Operand::Shared(root) if
                         root.node().written_word_mixed_call().is_some()
                         || matches!(root.node(), N::MachineObservationInput { .. }))
             };
@@ -569,10 +564,7 @@ impl Comparison {
                 if af != bf || ao != bo {
                     return false;
                 }
-                if !width
-                    && (left_boxed || matches!(left, Operand::Old(_)))
-                    && (right_boxed || matches!(right, Operand::Old(_)))
-                {
+                if !width && left_boxed && right_boxed {
                     // Written binary children retain typed handles. Admission
                     // still checks the written width grammar at both children.
                     if !self.machine_operands(al, bl, true) || !self.machine_operands(ar, br, true)
@@ -1000,9 +992,7 @@ fn boolean_argument_byte(root: &KernelTerm) -> Option<crate::kernel::RetainedBoo
 /// Read the selected machine producer of a stored argument. Opaque
 /// projections cannot supply an integer spelling.
 fn width_operand(view: Operand<'_>) -> Option<Operand<'_>> {
-    let Operand::Shared(root) = view else {
-        return Some(view);
-    };
+    let Operand::Shared(root) = view;
     if !matches!(root.node(), N::ObservedArgument(_) | N::CallArgument(_)) {
         return Some(view);
     }
@@ -1022,7 +1012,6 @@ fn width_operand(view: Operand<'_>) -> Option<Operand<'_>> {
 
 fn has_stored_spelling(view: Operand<'_>) -> bool {
     match view {
-        Operand::Old(_) => true,
         Operand::Shared(root) => match root.node() {
             N::WrittenMachine(_) | N::MachineObservationInput { .. } | N::ImportedScalar(_) => true,
             _ => false,
@@ -1058,15 +1047,12 @@ fn numeric_call(
             }
             _ => None,
         },
-        Operand::Old(OldMachineTerm::ClickFunctionApplication {
-            name, arguments, ..
-        }) => Some((name, CallArguments::Native(arguments))),
-        _ => None,
     }
 }
 
 fn numeric_conversion(view: Operand<'_>) -> Option<((ProgramType, ProgramType), Operand<'_>)> {
-    if let Operand::Shared(root) = view {
+    {
+        let Operand::Shared(root) = view;
         match root.node() {
             N::FloatConvert {
                 source,

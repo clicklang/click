@@ -10,8 +10,8 @@ use crate::kernel::machine_integer::comparison::integer_comparison_field;
 use crate::kernel::machine_integer::representation;
 use crate::kernel::primitives::{ApplicationArgumentView, ApplicationSlot, WrittenWordSlot};
 use crate::kernel::{
-    BitvectorUnaryOp as U, CarrierWidth as W, OldMachineTerm as T, ProgramType, ProgramValue,
-    PureFunctionArgument as A, SharedPureApplication, StoredConditionTerm as C,
+    BitvectorUnaryOp as U, CarrierWidth as W, ProgramType, ProgramValue, PureFunctionArgument as A,
+    SharedPureApplication, StoredConditionTerm as C,
 };
 use crate::kernel::{CompareRelation, OverflowOperation};
 use crate::kernel::{IntegerComparisonOperator, MachineBinaryOp, SharedIntegerTerm};
@@ -3030,7 +3030,6 @@ impl TermClasses {
         }
         let calls = operands.map(|operand| match operand {
             V::Shared(root) => M::existing_int32_nested_word_call(root),
-            V::Old(_) => None,
         });
         if calls.iter().all(Option::is_none) {
             return None;
@@ -3043,8 +3042,6 @@ impl TermClasses {
             }
             let root = match operand {
                 V::Shared(root) => root,
-                V::Old(T::RetainedLiteral(literal)) => literal.root(),
-                _ => return None,
             };
             Some(M::existing_int32_literal(root)?.and_then(existing_atom))
         };

@@ -1614,9 +1614,6 @@ fn alpha_machine_key<const ALLOW_LOADS: bool>(
         }
         // A written input has an extra selection step. Shared counts,
         // folds and handles already paid for their producer in node().
-        if matches!(view, V::Old(_)) {
-            alpha_work_checkpoint(bindings, 1)?;
-        }
         if let Some((accumulator, item, arguments)) = view.fold() {
             return fold_keys::machine_fold_key::<ALLOW_LOADS>(
                 arguments,
@@ -1636,25 +1633,6 @@ fn alpha_machine_key<const ALLOW_LOADS: bool>(
             alpha_work_checkpoint(bindings, 1)?;
         }
         match view {
-            V::Old(_) => {
-                if let Some((scrutinee, arms)) = view.written_match() {
-                    return match_keys::machine::<ALLOW_LOADS>(
-                        scrutinee,
-                        arms,
-                        bindings,
-                        next_binder,
-                    );
-                }
-                if let Some((point, address, kind)) = view.written_read_parts() {
-                    return alpha_machine_read_key::<ALLOW_LOADS>(
-                        point,
-                        address,
-                        kind,
-                        bindings,
-                        next_binder,
-                    );
-                }
-            }
             V::Shared(root) => match root.node() {
                 N::FloatLiteral { carrier, bits } => {
                     return alpha_machine_literal_key(
@@ -1704,7 +1682,6 @@ fn alpha_machine_key<const ALLOW_LOADS: bool>(
             V::Shared(root) if let N::IntegerAddress { address, .. } = root.node() => {
                 Some(address.written().ok()?)
             }
-            V::Old(_) => view.written_integer_address(),
             _ => None,
         };
         if let Some(address) = address {
@@ -1724,13 +1701,12 @@ fn alpha_machine_key<const ALLOW_LOADS: bool>(
         use crate::kernel::FloatOperandView;
         let view = match view {
             V::Shared(root) => V::Shared(root.retained_observation_producer()),
-            other => other,
         };
         let shared_id = match view {
             V::Shared(term) => Some(term.id()),
-            V::Old(_) => None,
         };
-        if let V::Shared(root) = view {
+        {
+            let V::Shared(root) = view;
             if let Some(id) = index.shared.get(&root.id()) {
                 return Some(*id);
             }
@@ -1788,14 +1764,11 @@ fn alpha_machine_key<const ALLOW_LOADS: bool>(
             {
                 FloatOperandView::from_shared(root)
             }
-            V::Old(_) => view.float_operation(),
             _ => None,
         } {
             // This key admits unary floating negation only. A binary floating
             // operation still refuses the alpha route.
-            let FloatOperandView::Shared(operand) = operation.negate()? else {
-                unreachable!("retained floating operand")
-            };
+            let FloatOperandView::Shared(operand) = operation.negate()?;
             AlphaMachineNode::FloatNegate(
                 operation.format().program_type(),
                 child(V::Shared(operand))?,
@@ -2791,9 +2764,7 @@ fn retained_scalar(
     if let Some((format, operand)) = producer.value().written_machine() {
         return Some((format.program_type(), operand));
     }
-    let crate::kernel::FloatOperandView::Shared(root) = producer.value().float()? else {
-        unreachable!("retained floating producer")
-    };
+    let crate::kernel::FloatOperandView::Shared(root) = producer.value().float()?;
     Some((
         producer.program_type(),
         crate::kernel::MachineOperandView::Shared(root),
@@ -3314,7 +3285,6 @@ fn alpha_narrow_comparison_key<const ALLOW_LOADS: bool>(
             return ComparisonOperand::literal_at(format, &integer);
         }
         Some(match view {
-            V::Old(_) => ComparisonOperand::retain(format, view),
             V::Shared(root) => ComparisonOperand::Observation(
                 crate::kernel::SharedMachineIntegerTerm::from_shared(format, root.clone())?,
             ),

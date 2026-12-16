@@ -32,18 +32,11 @@ pub(in crate::kernel) enum NumericWordKey {
 }
 
 impl NumericWordKey {
-    pub(in crate::kernel) fn written(term: &OldMachineTerm) -> Self {
-        ScalarAtom::native(term)
-            .map(Self::Atom)
-            .unwrap_or_else(|| Self::Compound(ScalarStorageKey::native(term)))
-    }
-
     /// The key of an operand in either form: a written word's own key, a
     /// typed leaf's atom, a typed read's read atom, or a typed root's
     /// retained storage key.
     pub(in crate::kernel) fn of_view(operand: MachineOperandView<'_>) -> Self {
         match operand {
-            MachineOperandView::Old(term) => Self::written(term),
             MachineOperandView::Shared(root) => {
                 if let Some(leaf) = operand.written_leaf() {
                     return Self::Atom(ScalarAtom::written(leaf));
@@ -81,12 +74,6 @@ impl PartialOrd for NumericWordKey {
     fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
         Some(self.cmp(other))
     }
-}
-
-#[derive(Debug, Eq, PartialEq, Hash)]
-enum SignedIntervalOperandKey {
-    Written(NumericWordKey),
-    Shared(crate::kernel::KernelTerm),
 }
 
 #[cfg(test)]
@@ -371,9 +358,7 @@ fn load_atom_operands_retain_noninteger_origins_without_selecting_a_new_read() {
             let read = cell.written_read(kind);
             assert!(read.integer_operand().is_none());
             with_load_atom_operand(&read, |view| {
-                let MachineOperandView::Shared(root) = view else {
-                    panic!("retained load atom")
-                };
+                let MachineOperandView::Shared(root) = view;
                 let carrier = match kind {
                     LoadKind::Float32 => ProgramType::Float32,
                     LoadKind::Float64 => ProgramType::Float64,
@@ -462,89 +447,28 @@ fn operands_equal_with_load_atoms(
     loads_match: LoadAtomsMatch<'_>,
 ) -> bool {
     use crate::kernel::MachineOperandView as V;
-    if let (V::Old(_), V::Old(_)) = (left, right) {
-        return written_operands_equal_with_load_atoms(left, right, loads_match);
-    }
     // Comparing two selected atoms needs no DAG correspondence summary.
-    // Resolve registered load authority in this query, just as native atoms do.
+    // Resolve registered load authority in this query.
     if let (Some(a), Some(b)) = (operand_load_leaf(left), operand_load_leaf(right)) {
         return equal_selected_load_leaves(a, b, loads_match);
     }
-    if let (V::Shared(left), V::Shared(right)) = (left, right) {
-        return crate::kernel::shared_condition_operand_leaf_pairs(format, left, right)
-            .is_some_and(|pairs| {
-                pairs.values().all(|(a, b)| {
-                    if a.ty() == &crate::kernel::KernelType::Bool {
-                        return boolean_operands_equal_with_load_atoms(
-                            crate::kernel::BooleanOperandView::Shared(a),
-                            crate::kernel::BooleanOperandView::Shared(b),
-                            loads_match,
-                        );
-                    }
-                    equal_selected_load_leaves(
-                        operand_load_leaf(V::Shared(a)).expect("selected leaf"),
-                        operand_load_leaf(V::Shared(b)).expect("selected leaf"),
-                        loads_match,
-                    )
-                })
-            });
-    }
-    let mut pending = vec![(format, left, right)];
-    while let Some((format, left, right)) = pending.pop() {
-        crate::instrumentation::record_deterministic_work(1);
-        if let (V::Old(_), V::Old(_)) = (left, right) {
-            if !written_operands_equal_with_load_atoms(left, right, loads_match) {
-                return false;
+    let (V::Shared(left), V::Shared(right)) = (left, right);
+    crate::kernel::shared_condition_operand_leaf_pairs(format, left, right).is_some_and(|pairs| {
+        pairs.values().all(|(a, b)| {
+            if a.ty() == &crate::kernel::KernelType::Bool {
+                return boolean_operands_equal_with_load_atoms(
+                    crate::kernel::BooleanOperandView::Shared(a),
+                    crate::kernel::BooleanOperandView::Shared(b),
+                    loads_match,
+                );
             }
-            continue;
-        }
-        if let (Some(a), Some(b)) = (operand_load_leaf(left), operand_load_leaf(right)) {
-            if !equal_selected_load_leaves(a, b, loads_match) {
-                return false;
-            }
-            continue;
-        }
-        if let (Some(a), Some(b)) = (left.direct_literal(), right.direct_literal()) {
-            if !a
-                .constant_at(format)
-                .zip(b.constant_at(format))
-                .is_some_and(|(a, b)| a.bits() == b.bits())
-            {
-                return false;
-            }
-            continue;
-        }
-        if let (Some((a, [al, ar])), Some((b, [bl, br]))) =
-            (left.conditional_view(), right.conditional_view())
-        {
-            if !boolean_operands_equal_with_load_atoms(a, b, loads_match) {
-                return false;
-            }
-            pending.extend([(format, al, bl), (format, ar, br)]);
-            continue;
-        }
-        if let (Some((af, ao, [al, ar])), Some((bf, bo, [bl, br]))) =
-            (left.binary(), right.binary())
-        {
-            if af != bf || ao != bo {
-                return false;
-            }
-            pending.extend([(af, al, bl), (af, ar, br)]);
-        } else if let (Some((af, ao, a)), Some((bf, bo, b))) = (left.unary(), right.unary()) {
-            if af != bf || ao != bo {
-                return false;
-            }
-            pending.push((af, a, b));
-        } else if let (Some((ae, af, at, a)), Some((be, bf, bt, b))) = (left.cast(), right.cast()) {
-            if ae != be || af != bf || at != bt {
-                return false;
-            }
-            pending.push((af, a, b));
-        } else {
-            return false;
-        }
-    }
-    true
+            equal_selected_load_leaves(
+                operand_load_leaf(V::Shared(a)).expect("selected leaf"),
+                operand_load_leaf(V::Shared(b)).expect("selected leaf"),
+                loads_match,
+            )
+        })
+    })
 }
 
 fn comparison_views_equal_with_load_atoms(
@@ -601,7 +525,6 @@ pub(in crate::kernel) fn boolean_operands_equal_with_load_atoms(
             crate::kernel::MachineOperandView::Shared(a),
             crate::kernel::MachineOperandView::Shared(b),
         ) => crate::kernel::shared_machine_syntax_equal(a, b),
-        _ => crate::kernel::machine_operand_syntax_cmp(a, b).is_eq(),
     });
     if exact {
         return true;
@@ -962,7 +885,7 @@ fn overflow_condition_match_key(
     if format != MachineIntegerType::Int32 || operation != OverflowOperation::Add {
         return None;
     }
-    let mut sides = operands.map(|operand| canonical_side_word_key(format, operand, false));
+    let mut sides = operands.map(|operand| canonical_side_word_key(operand, false));
     sides.sort();
     Some(ConditionMatchKey::OverflowAdd(sides))
 }
@@ -1000,7 +923,7 @@ fn word_comparison_match_key_views(
         {
             return key;
         }
-        canonical_side_word_key(format, operand, equality)
+        canonical_side_word_key(operand, equality)
     });
     let (strict, sides) = match relation {
         CompareRelation::LessThan => (true, [left, right]),
@@ -1022,20 +945,16 @@ fn word_comparison_match_key_views(
 
 /// Equality observes the bits under one sign cast. Order and overflow
 /// observe the cast itself. Select memory reads after choosing that operand.
-fn canonical_side_word_key(
-    format: MachineIntegerType,
-    operand: MachineOperandView<'_>,
-    equality: bool,
-) -> NumericWordKey {
-    let (format, operand) = match operand.cast() {
+fn canonical_side_word_key(operand: MachineOperandView<'_>, equality: bool) -> NumericWordKey {
+    let operand = match operand.cast() {
         Some((crate::kernel::MachineCastSpelling::Generic, from, to, inner))
             if equality && is_sign_cast32(from, to) =>
         {
-            (from, inner)
+            inner
         }
-        _ => (format, operand),
+        _ => operand,
     };
-    let canonical = crate::kernel::eval::canonical_machine_operand(format, operand);
+    let canonical = crate::kernel::eval::canonical_machine_operand(operand);
     unchanged_side_word_key(&canonical, equality)
         .unwrap_or_else(|| NumericWordKey::of_view(MachineOperandView::Shared(&canonical)))
 }
@@ -1194,20 +1113,6 @@ pub(in crate::kernel) fn load_state_and_pointer<'a>(
         read.pointer,
         read.kind,
     ))
-}
-
-/// A retained endpoint already names the producer selected by the premise.
-/// Select reads in written inputs once, using the format of the index.
-pub(in crate::kernel) fn indexed_endpoint(
-    format: MachineIntegerType,
-    term: MachineOperandView<'_>,
-) -> Cow<'_, KernelTerm> {
-    match term {
-        MachineOperandView::Shared(root) => Cow::Borrowed(root),
-        MachineOperandView::Old(_) => {
-            Cow::Owned(crate::kernel::eval::canonical_machine_operand(format, term))
-        }
-    }
 }
 
 thread_local! {
@@ -1552,7 +1457,7 @@ thread_local! {
         std::collections::HashMap<(u64, NumericWordKey), Option<i64>>,
     > = RefCell::new(std::collections::HashMap::new());
     static SIGNED_INTERVAL_MEMO: RefCell<
-        std::collections::HashMap<(u64, SignedIntervalOperandKey), Option<(i64, i64)>>,
+        std::collections::HashMap<(u64, KernelTerm), Option<(i64, i64)>>,
     > = RefCell::new(std::collections::HashMap::new());
     /// Keyed by `atomic_derivation_memo_key`: the premises, whether the
     /// query is for `close()`, and the DAG modes the derivation reads.
@@ -1987,9 +1892,6 @@ impl ConditionDecisionKey {
             MachineOperandView::written_word32,
         );
         let operands = operands.map(|operand| match operand {
-            FactOperand::Term(MachineOperandView::Old(word)) => {
-                ComparisonDecisionOperand::Term(NumericWordKey::written(word))
-            }
             FactOperand::Value(value) => ComparisonDecisionOperand::Value(value),
             FactOperand::Term(operand @ MachineOperandView::Shared(_)) => {
                 let key = operand.written_scalar_key();
@@ -2750,9 +2652,6 @@ fn operand_fingerprint(root: MachineOperandView<'_>, policy: OperandFingerprintP
     use std::hash::{Hash, Hasher};
     let key = |policy, value: MachineOperandView<'_>| match value {
         MachineOperandView::Shared(term) => (policy, true, term.id()),
-        MachineOperandView::Old(term) => {
-            (policy, false, term as *const OldMachineTerm as usize as u64)
-        }
     };
     let mut values = std::collections::HashMap::new();
     let mut pending = vec![(policy, root, false)];
@@ -2776,7 +2675,8 @@ fn operand_fingerprint(root: MachineOperandView<'_>, policy: OperandFingerprintP
             float_conversions::fingerprint(operand, policy.without_frame()).hash(&mut hash);
             let hash = hash.finish();
             values.insert(key(policy, value), hash);
-            if let MachineOperandView::Shared(root) = value {
+            {
+                let MachineOperandView::Shared(root) = value;
                 OPERAND_FINGERPRINTS
                     .with(|memo| memo.borrow_mut().insert((policy, root.id()), hash));
             }
@@ -2836,7 +2736,8 @@ fn operand_fingerprint(root: MachineOperandView<'_>, policy: OperandFingerprintP
             }
             let hash = hash.finish();
             values.insert(key(policy, value), hash);
-            if let MachineOperandView::Shared(term) = value {
+            {
+                let MachineOperandView::Shared(term) = value;
                 OPERAND_FINGERPRINTS
                     .with(|memo| memo.borrow_mut().insert((policy, term.id()), hash));
             }
@@ -2855,7 +2756,8 @@ fn operand_fingerprint(root: MachineOperandView<'_>, policy: OperandFingerprintP
             }
             let hash = hash.finish();
             values.insert(key(policy, value), hash);
-            if let MachineOperandView::Shared(term) = value {
+            {
+                let MachineOperandView::Shared(term) = value;
                 OPERAND_FINGERPRINTS
                     .with(|memo| memo.borrow_mut().insert((policy, term.id()), hash));
             }
@@ -2868,14 +2770,9 @@ fn operand_fingerprint(root: MachineOperandView<'_>, policy: OperandFingerprintP
 fn application_count_identity(
     value: MachineOperandView<'_>,
 ) -> Option<std::sync::Arc<crate::kernel::PureApplicationIdentity>> {
-    use crate::kernel::execution_value::storage_keys::ScalarAtom;
     match value {
         MachineOperandView::Shared(root) => match root.node() {
             KernelTermNode::ApplicationCount(count) => Some(count.application.identity()),
-            _ => None,
-        },
-        MachineOperandView::Old(_) => match NumericWordKey::of_view(value) {
-            NumericWordKey::Atom(ScalarAtom::ApplicationCount(identity)) => Some(identity),
             _ => None,
         },
     }
@@ -7254,7 +7151,7 @@ impl PureFactContext {
         graph
             .decide_comparison_operands(format, relation, operands)
             .or_else(|| {
-                let canonical = canonical_graph_operands(format, operands)?;
+                let canonical = canonical_graph_operands(operands)?;
                 graph.decide_comparison_operands(
                     format,
                     relation,
@@ -7301,7 +7198,7 @@ impl PureFactContext {
         graph
             .decide_overflow_operands(format, operation, operands)
             .or_else(|| {
-                let canonical = canonical_graph_operands(format, operands)?;
+                let canonical = canonical_graph_operands(operands)?;
                 graph.decide_overflow_operands(
                     format,
                     operation,
@@ -12384,12 +12281,8 @@ mod dynamic_current_load_tests {
 
 /// The graph can hold either the cited expression or the result of
 /// selecting its reads. Only query a second key when selection changed it.
-fn canonical_graph_operands(
-    format: MachineIntegerType,
-    operands: [MachineOperandView<'_>; 2],
-) -> Option<[KernelTerm; 2]> {
-    let canonical =
-        operands.map(|operand| crate::kernel::eval::canonical_machine_operand(format, operand));
+fn canonical_graph_operands(operands: [MachineOperandView<'_>; 2]) -> Option<[KernelTerm; 2]> {
+    let canonical = operands.map(crate::kernel::eval::canonical_machine_operand);
     let unchanged = canonical
         .iter()
         .zip(operands)
@@ -14405,8 +14298,7 @@ impl OrderFactsByLower {
         &'a self,
         lower: MachineOperandView<'_>,
     ) -> impl Iterator<Item = &'a StoredConditionTerm> + use<'a> {
-        let canonical =
-            crate::kernel::eval::canonical_machine_operand(MachineIntegerType::Int32, lower);
+        let canonical = crate::kernel::eval::canonical_machine_operand(lower);
         self.canonical
             .get(&checked_scalar_facts::ScalarOperandKey::for_format(
                 MachineIntegerType::Int32,

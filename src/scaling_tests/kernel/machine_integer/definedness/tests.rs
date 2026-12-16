@@ -39,10 +39,7 @@ fn arithmetic_guard_classification_keeps_shared_prefixes() {
                     let result = ordinary_arithmetic_guard(&guard).unwrap();
                     assert_eq!(condition.root().unwrap(), result.root().unwrap());
                     let (_, _, [crate::kernel::MachineOperandView::Shared(left), _]) =
-                        result.operand_view().overflow().unwrap()
-                    else {
-                        unreachable!()
-                    };
+                        result.operand_view().overflow().unwrap();
                     assert_eq!(left, &term);
                     assert_eq!(
                         crate::kernel::KernelTermExport::machine_export_count(),

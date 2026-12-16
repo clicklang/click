@@ -11007,10 +11007,8 @@ pub(in crate::kernel) fn quantity_comparison_holds_views(
     relation: CompareRelation,
     operands: [MachineOperandView<'_>; 2],
 ) -> bool {
-    let mut import = KernelTermImport::for_exact_field_inputs();
     let operands = operands.map(|operand| match operand {
         MachineOperandView::Shared(root) => root.clone(),
-        MachineOperandView::Old(word) => import.machine(format, word),
     });
     let root = KernelTerm::boolean_comparison_raw(format, relation, operands);
     quantity_condition_holds(
@@ -11170,7 +11168,6 @@ pub(in crate::kernel) fn population_quantity_sum(
 fn same_quantity_operand(left: MachineOperandView<'_>, right: MachineOperandView<'_>) -> bool {
     match (left, right) {
         (MachineOperandView::Shared(left), MachineOperandView::Shared(right)) => left == right,
-        _ => crate::kernel::machine_operand_syntax_cmp(left, right).is_eq(),
     }
 }
 
@@ -13686,17 +13683,7 @@ pub(in crate::kernel) fn shared_wide_range_bounds(
     let (start, end) = range.retained_bounds();
     let retain = |operand: &StoredMachineTerm| {
         let view = operand.operand_view();
-        if let MachineOperandView::Old(value) = view
-            && (view.written_literal_bits().is_some()
-                || view.variable().is_some()
-                || view.word_call().is_some_and(|(_, words)| words.len() == 0))
-        {
-            let root =
-                KernelTerm::retained_native_machine_operand(MachineIntegerType::UInt64, value);
-            MachineOperandView::Shared(&root).retain(MachineIntegerType::UInt64)
-        } else {
-            view.retain(MachineIntegerType::UInt64)
-        }
+        view.retain(MachineIntegerType::UInt64)
     };
     match range.kind() {
         RangeIndexKind::UInt64 => Some((retain(start), retain(end))),

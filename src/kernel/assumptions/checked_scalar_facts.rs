@@ -15,12 +15,6 @@ pub(in crate::kernel) struct WrittenScalarOperand {
     producer: KernelTerm,
 }
 
-impl WrittenScalarOperand {
-    pub(in crate::kernel) fn matches(&self, operand: MachineOperandView<'_>) -> bool {
-        self.key == NumericWordKey::of_view(operand)
-    }
-}
-
 impl PartialEq for WrittenScalarOperand {
     fn eq(&self, other: &Self) -> bool {
         self.key == other.key
@@ -87,7 +81,7 @@ impl ScalarOperandKey {
         {
             return Self::for_format(ty, view);
         }
-        let root = crate::kernel::eval::canonical_machine_operand(ty, view);
+        let root = crate::kernel::eval::canonical_machine_operand(view);
         Self::for_format(ty, MachineOperandView::Shared(&root))
     }
 
@@ -118,51 +112,8 @@ impl ScalarOperandKey {
             // supplied floating operation, independent of the observation width.
             return Self::written(root.clone());
         }
-        let MachineOperandView::Old(term) = view else {
-            return Self::Shared(MachineAtom::from_numeric_operand(ty, view));
-        };
-        // A call retains its argument identity even when the arguments are not
-        // arithmetic. Admit other written producers once, before observing them.
-        if matches!(term, OldMachineTerm::ClickFunctionApplication { .. }) {
-            return Self::Shared(MachineAtom::from_numeric_operand(ty, view));
-        }
-        if let Some(root) = KernelTermImport::default().machine_arithmetic(ty, term) {
-            Self::Shared(MachineAtom::from_numeric_operand(
-                ty,
-                MachineOperandView::Shared(&root),
-            ))
-        } else if selected_call_expression(view) {
-            Self::Shared(MachineAtom::from_numeric_operand(ty, view))
-        } else {
-            Self::written(KernelTerm::written_machine_operand(ty, term))
-        }
+        Self::Shared(MachineAtom::from_numeric_operand(ty, view))
     }
-}
-
-// Inspect only the selected numeric syntax, never call arguments, states,
-// or ambient facts. Other opaque leaves keep their existing context-local key.
-fn selected_call_expression(root: MachineOperandView<'_>) -> bool {
-    let mut pending = vec![root];
-    let mut has_call = false;
-    while let Some(view) = pending.pop() {
-        crate::instrumentation::record_deterministic_work(1);
-        if matches!(
-            view,
-            MachineOperandView::Old(OldMachineTerm::ClickFunctionApplication { .. })
-        ) {
-            has_call = true;
-        } else if view.variable().is_some() || view.written_literal_bits().is_some() {
-        } else if let Some((_, _, operands)) = view.binary() {
-            pending.extend(operands);
-        } else if let Some((_, _, operand)) = view.unary() {
-            pending.push(operand);
-        } else if let Some((_, _, _, operand)) = view.cast() {
-            pending.push(operand);
-        } else {
-            return false;
-        }
-    }
-    has_call
 }
 
 #[derive(Clone, Debug, Default)]
@@ -254,11 +205,6 @@ impl CheckedScalarFacts {
                 let key = ScalarOperandKey::new(endpoint);
                 let alias = match endpoint {
                     MachineOperandView::Shared(_) => None,
-                    MachineOperandView::Old(_) => {
-                        let canonical =
-                            ScalarOperandKey::canonical(MachineIntegerType::Int32, endpoint);
-                        (canonical != key).then_some(canonical)
-                    }
                 };
                 for key in std::iter::once(key).chain(alias) {
                     let mut excluded = self.exclusions.get(&key).cloned().unwrap_or_default();
@@ -282,7 +228,6 @@ impl CheckedScalarFacts {
 
     fn written_key(term: MachineOperandView<'_>) -> (u64, ScalarStorageKey) {
         let key = match term {
-            MachineOperandView::Old(word) => ScalarStorageKey::native(word),
             MachineOperandView::Shared(root) => root.scalar_storage_key(),
         };
         // The index matches exact operands. Order its keys by their retained
@@ -368,9 +313,7 @@ fn opaque_scalar_keys_keep_each_written_read_producer() {
         assert!(keys[0].cmp(&keys[1]).is_eq());
         assert_eq!(hash(&keys[0]), hash(&keys[1]));
         for (key, point) in keys.iter().zip(&points).rev() {
-            let MachineOperandView::Shared(producer) = key.operand_view() else {
-                panic!("reading a scalar key must keep the selected producer");
-            };
+            let MachineOperandView::Shared(producer) = key.operand_view();
             let (seen, _, _) = MachineOperandView::Shared(producer)
                 .written_read_point()
                 .expect("selected read");

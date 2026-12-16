@@ -29,14 +29,7 @@ fn binary(operand: V<'_>, op: Op) -> Option<[V<'_>; 2]> {
 
 fn same(a: V<'_>, b: V<'_>) -> bool {
     match (a, b) {
-        (V::Old(a), V::Old(b)) => a == b,
         (V::Shared(a), V::Shared(b)) => a == b,
-        (V::Shared(shared), V::Old(legacy)) | (V::Old(legacy), V::Shared(shared)) => {
-            crate::kernel::KernelTermImport::default()
-                .machine_arithmetic(T::UInt64, legacy)
-                .as_ref()
-                == Some(shared)
-        }
     }
 }
 

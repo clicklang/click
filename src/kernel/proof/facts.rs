@@ -2588,7 +2588,7 @@ fn substituted_range_span(
         return None;
     };
     let endpoints = endpoints.map(|endpoint| {
-        let word = StoredMachineTerm::from_operand(Int32, endpoint).expect("range endpoint");
+        let word = StoredMachineTerm::from_operand(endpoint).expect("range endpoint");
         reasoning::substitute_bitvector_variable_in_word(&word, from, to)
             .operand_root()
             .clone()

@@ -120,31 +120,7 @@ impl TermRewrite<'_> {
     pub(in crate::kernel::proof) fn reduce_known_int32_match(
         operand: MachineOperandView<'_>,
     ) -> Option<KernelTerm> {
-        let imported;
         let matched = match operand {
-            MachineOperandView::Old(value) => {
-                let (scrutinee, arms) = operand.written_match()?;
-                if !matches!(scrutinee.node, AlgebraicTermNode::Constructor { .. })
-                    || !arms.iter().all(|arm| {
-                        let body = MachineOperandView::Old(&arm.body);
-                        body.word32_constant().is_some()
-                            || body.variable().is_some_and(|variable| {
-                                arm.bindings.iter().any(|binding| {
-                                matches!(binding, AlgebraicValue::Program(ProgramValue::Int32(word))
-                                    if word.operand_view().variable() == Some(variable))
-                            })
-                            })
-                    })
-                {
-                    return None;
-                }
-                imported = KernelMatch::import_machine(
-                    &mut KernelTermImport::default(),
-                    MachineIntegerType::Int32,
-                    value,
-                )?;
-                &imported
-            }
             MachineOperandView::Shared(root) => {
                 let KernelTermNode::Match(matched) = root.node() else {
                     return None;
@@ -749,10 +725,7 @@ mod tests {
                 let (actual_format, relation, [MachineOperandView::Shared(left), right]) = result
                     .producer_view()
                     .comparison()
-                    .expect("rewritten comparison")
-                else {
-                    panic!("expected a retained machine comparison");
-                };
+                    .expect("rewritten comparison");
                 assert_eq!(
                     (actual_format, relation),
                     (format, CompareRelation::LessThan)
@@ -820,10 +793,7 @@ mod tests {
                     ],
                 );
                 let (_, _, [MachineOperandView::Shared(original), _]) =
-                    fact.producer_view().comparison().unwrap()
-                else {
-                    panic!("retained comparison");
-                };
+                    fact.producer_view().comparison().unwrap();
                 let KernelTermNode::Match(matched) = original.node() else {
                     panic!("retained original match");
                 };
@@ -832,10 +802,7 @@ mod tests {
                 }
                 let rewritten = TermRewrite::empty().rewrite_written_field(&fact);
                 let (_, _, [MachineOperandView::Shared(result), _]) =
-                    rewritten.producer_view().comparison().unwrap()
-                else {
-                    panic!("retained rewritten comparison");
-                };
+                    rewritten.producer_view().comparison().unwrap();
                 let selected = if scrutinee == &known {
                     result
                 } else {
@@ -1008,10 +975,7 @@ mod tests {
         );
         let result = rewrite.rewrite_written_field(&comparison);
         let (_, _, [MachineOperandView::Shared(left), right]) =
-            result.producer_view().comparison().unwrap()
-        else {
-            panic!("expected retained comparison operands");
-        };
+            result.producer_view().comparison().unwrap();
         let KernelTermNode::Match(matched) = left.node() else {
             panic!("the proof rewrite keeps the written match");
         };

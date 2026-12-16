@@ -259,9 +259,7 @@ fn slice_count_read_over_write_keeps_the_producer_after_written_output() {
             LoadKind::SliceCount,
         );
         let inspect = |operand: MachineOperandView<'_>| {
-            let MachineOperandView::Shared(selected) = operand else {
-                panic!("retained slice count");
-            };
+            let MachineOperandView::Shared(selected) = operand;
             assert_eq!(selected, &count);
             Some(())
         };

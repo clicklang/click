@@ -718,7 +718,6 @@ fn native_comparison_may_observe_as(atomic: &Proposition, source: &IntegerTerm) 
         )
     };
     operands.into_iter().any(|operand| match operand {
-        MachineOperandView::Old(_) => true,
         MachineOperandView::Shared(term) => {
             if is_opaque_or_cast(term.node()) {
                 return true;

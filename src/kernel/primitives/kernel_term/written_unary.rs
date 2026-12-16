@@ -1,6 +1,5 @@
 //! Exact typed unary syntax retained by machine-valued fields.
 use super::*;
-use crate::kernel::execution_value::storage_keys::ScalarStorageKey;
 
 /// Arithmetic over declarations and literal bits needs no producer-specific output.
 /// A cast preserves that property, but is outside the leaf-only predicate grammar.
@@ -49,107 +48,6 @@ impl KernelTerm {
 }
 
 /// A node key retains the typed child without making a root own its cached output.
-#[derive(Clone)]
-pub struct StoredMachineUnary(Arc<UnaryData>);
-
-struct UnaryData {
-    key: NodeKey,
-    storage_key: OnceLock<ScalarStorageKey>,
-}
-
-impl StoredMachineUnary {
-    #[cfg(test)]
-    pub(in crate::kernel) fn from_root(root: &KernelTerm) -> Self {
-        debug_assert!(matches!(root.node(), KernelTermNode::MachineUnary { .. }));
-        Self(Arc::new(UnaryData {
-            key: root.0.key.clone(),
-            storage_key: OnceLock::new(),
-        }))
-    }
-
-    pub(in crate::kernel) fn storage_key(&self) -> &ScalarStorageKey {
-        self.0.storage_key.get_or_init(|| {
-            let (format, op, child) = self.parts();
-            ScalarStorageKey::word_unary(format, op, child)
-        })
-    }
-
-    pub(in crate::kernel) fn root(&self) -> KernelTerm {
-        KernelTerm::from_node_key(self.0.key.clone())
-    }
-
-    pub(crate) fn parts(&self) -> (MachineIntegerType, MachineUnaryOp, &KernelTerm) {
-        let KernelTermNode::MachineUnary {
-            format,
-            operator,
-            operand,
-        } = &self.0.key.0.node
-        else {
-            unreachable!("typed unary producer");
-        };
-        (*format, *operator, operand)
-    }
-}
-
-impl std::fmt::Debug for StoredMachineUnary {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let (format, op, child) = self.parts();
-        f.debug_struct("Unary")
-            .field("format", &format)
-            .field("op", &op)
-            .field("operand", &MachineOperandView::Shared(child))
-            .finish()
-    }
-}
-impl PartialEq for StoredMachineUnary {
-    fn eq(&self, other: &Self) -> bool {
-        self.storage_key() == other.storage_key()
-    }
-}
-impl Eq for StoredMachineUnary {}
-impl PartialOrd for StoredMachineUnary {
-    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-        Some(self.cmp(other))
-    }
-}
-impl Ord for StoredMachineUnary {
-    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        self.storage_key().cmp(other.storage_key())
-    }
-}
-impl std::hash::Hash for StoredMachineUnary {
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        self.storage_key().hash(state);
-    }
-}
-
-impl KernelTermExport {
-    #[cfg(test)]
-    pub(super) fn check_written_operator(root: &KernelTerm) -> Result<(), &'static str> {
-        if root.0.key.0.known_machine_output {
-            return Ok(());
-        }
-        let mut pending = vec![root];
-        let mut visited = std::collections::HashSet::new();
-        while let Some(node) = pending.pop() {
-            if node.0.key.0.known_machine_output || !visited.insert(node.id()) {
-                continue;
-            }
-            match node.node() {
-                KernelTermNode::MachineBinary { arguments, .. } => {
-                    pending.extend(arguments.iter().rev())
-                }
-                KernelTermNode::MachineUnary { operand, .. }
-                | KernelTermNode::MachineCast { operand, .. } => pending.push(operand),
-                _ => {
-                    KernelTermExport::machine(node)?;
-                }
-            }
-        }
-        Ok(())
-    }
-}
-
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum WrittenOperatorImport {
     Machine,

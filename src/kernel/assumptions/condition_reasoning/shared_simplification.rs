@@ -343,14 +343,7 @@ impl PureFactContext {
             memo.insert(key, result.clone());
             result
         }
-        let written;
-        let root = match operand {
-            V::Shared(root) => root,
-            V::Old(_) => {
-                written = KernelTerm::written_machine_operand_view(format, operand);
-                &written
-            }
-        };
+        let V::Shared(root) = operand;
         walk(self, root, format, false, &mut BTreeMap::new())
     }
 }

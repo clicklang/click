@@ -208,8 +208,7 @@ impl<'a> RangeBound<'a> {
     pub(in crate::kernel) fn stored(self) -> StoredMachineTerm {
         match self {
             Self::Stored(bound) => bound.clone(),
-            Self::View(view) => StoredMachineTerm::from_operand(MachineIntegerType::Int32, view)
-                .expect("machine range bound"),
+            Self::View(view) => StoredMachineTerm::from_operand(view).expect("machine range bound"),
         }
     }
 
@@ -256,7 +255,7 @@ fn element_count_operand(bytes: MachineOperandView<'_>, width: u32) -> Option<St
             .is_multiple_of(width)
             .then(|| (literal / width).into());
     };
-    StoredMachineTerm::from_operand(MachineIntegerType::Int32, count)
+    StoredMachineTerm::from_operand(count)
 }
 
 pub(crate) fn entry_loadability_read_range(

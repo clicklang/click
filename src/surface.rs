@@ -24,17 +24,16 @@ use crate::kernel::{
     FunctionContractClaimTarget, FunctionContractExecutionMode, FunctionExecutionCandidates,
     FunctionOutcome, FunctionSpecification, LoopEarlyExit, LoopEffect, LoopEffectCheck,
     LoopEffectSpan, LoopFinalExitCandidate, LoopInvariantCheck, LoopReturnExit, MemoryRange,
-    MemorySegment, OldMachineTerm, ProgramExpression, ProgramFunction, ProgramStatement,
-    ProgramType, ProgramValue, ProofObligation, Proposition, PropositionDerivation,
-    PureFactContext, Resource, ResourceAccessMode as KernelResourceAccessMode, ResourceContext,
-    ResourceContextValidityError, ResourceFact, ResourceFamily, ResourceSpec, ResourceStateSource,
-    ResourceTransferRole, Sort, SpecAlgebraicExpression, SpecExpression, SpecPoint,
-    SpecPredicateArgument, SpecProposition, SpecResource, StatementOutcome, SymbolicExecution,
-    SymbolicMemory, Term, TerminationRefusal, Theorem, UnsuitableCallback, Variable,
-    VerifiedLoopRule, VerifiedPureTheorem as KernelVerifiedPureTheorem, int32,
-    loop_invariants_hold_at_entry, program_assign, program_declare,
-    program_do_while_with_invariant_and_effect_checks, program_function,
-    program_function_contract_refinement_arguments, program_function_entry_state,
+    MemorySegment, ProgramExpression, ProgramFunction, ProgramStatement, ProgramType, ProgramValue,
+    ProofObligation, Proposition, PropositionDerivation, PureFactContext, Resource,
+    ResourceAccessMode as KernelResourceAccessMode, ResourceContext, ResourceContextValidityError,
+    ResourceFact, ResourceFamily, ResourceSpec, ResourceStateSource, ResourceTransferRole, Sort,
+    SpecAlgebraicExpression, SpecExpression, SpecPoint, SpecPredicateArgument, SpecProposition,
+    SpecResource, StatementOutcome, SymbolicExecution, SymbolicMemory, Term, TerminationRefusal,
+    Theorem, UnsuitableCallback, Variable, VerifiedLoopRule,
+    VerifiedPureTheorem as KernelVerifiedPureTheorem, int32, loop_invariants_hold_at_entry,
+    program_assign, program_declare, program_do_while_with_invariant_and_effect_checks,
+    program_function, program_function_contract_refinement_arguments, program_function_entry_state,
     program_function_termination_plan, program_if, program_pointer_offsets_proven_equal_for_effect,
     program_seq, program_while_with_invariant_and_effect_checks, prove_int32_le_antisymmetric,
     prove_owned_resource_quantity_nonnegative, prove_program_function_contract_refinement,
@@ -10024,7 +10023,6 @@ impl ParameterNaming {
             crate::kernel::MachineOperandView::Shared(root) => {
                 self.machine_producers.get(&(ty, root.id()))
             }
-            _ => None,
         };
         let written = word.written_input_view();
         let index = producer.or_else(|| {
@@ -11678,8 +11676,6 @@ impl ClickFile {
         }
     }
 }
-
-impl ImportDeclaration {}
 
 impl AlgebraicTypeDefinition {
     pub fn name(&self) -> &str {

@@ -1408,15 +1408,13 @@ impl Printer<'_> {
 
     /// The source type of a term, where it shows.
     fn hint_of(&mut self, value: MachineOperandView<'_>) -> Option<Hint> {
-        if let MachineOperandView::Shared(root) = value {
-            if let Some(hint) = self.machine_hints.get(&root.id()) {
-                return *hint;
-            }
-            let hint = self.written_hint(value);
-            self.machine_hints.insert(root.id(), hint);
-            return hint;
+        let MachineOperandView::Shared(root) = value;
+        if let Some(hint) = self.machine_hints.get(&root.id()) {
+            return *hint;
         }
-        self.written_hint(value)
+        let hint = self.written_hint(value);
+        self.machine_hints.insert(root.id(), hint);
+        hint
     }
 
     fn written_hint(&mut self, value: MachineOperandView<'_>) -> Option<Hint> {
@@ -1609,9 +1607,7 @@ impl Printer<'_> {
             Ok(view) => view,
             Err(input) => return self.bitvector_operand(input, None, depth),
         };
-        let FloatOperandView::Shared(root) = view else {
-            unreachable!("typed floating expression");
-        };
+        let FloatOperandView::Shared(root) = view;
         if matches!(root.node(), Node::Match(_) | Node::If { .. }) {
             return self.bitvector_operand(MachineOperandView::Shared(root), None, depth);
         }

@@ -82,10 +82,7 @@ fn visit_machine_operand_carrier_leaves_selected(
     ceiling_only: bool,
     mut visit: impl FnMut(CarrierLeaf<'_>),
 ) {
-    let MachineOperandView::Shared(root) = operand else {
-        visit(CarrierLeaf::Operand(operand));
-        return;
-    };
+    let MachineOperandView::Shared(root) = operand;
     // A root atom needs no DAG summary. Keep the native collector's one-leaf
     // cost, including its current registry and state handling.
     if let Some(variable) = operand.variable() {
@@ -251,7 +248,8 @@ fn collect_carrier_leaf_bitvector_variables(
     operand: MachineOperandView<'_>,
     variables: &mut BTreeSet<Variable>,
 ) {
-    if let MachineOperandView::Shared(root) = operand {
+    {
+        let MachineOperandView::Shared(root) = operand;
         if has_word_input(root) {
             WordVariables::Expression(variables).input(root);
             return;
@@ -321,8 +319,6 @@ fn collect_carrier_leaf_bitvector_variables(
         collect_pointer_bitvector_variables(pointer, variables);
         collect_stored_load_connection_variables(&memory, pointer, variables);
         collect_state_havoc_ranges(&memory, variables);
-    } else if let MachineOperandView::Old(term) = operand {
-        collect_bitvector_variables(term, variables);
     } else {
         unreachable!("carrier leaf");
     }
@@ -333,7 +329,8 @@ fn collect_operand_integer_variables_seen(
     variables: &mut BTreeSet<Variable>,
     seen: &mut SeenTerms,
 ) {
-    if let MachineOperandView::Shared(root) = operand {
+    {
+        let MachineOperandView::Shared(root) = operand;
         if has_word_input(root) {
             WordVariables::Integer(variables, seen).input(root);
             return;
@@ -401,8 +398,6 @@ fn collect_operand_integer_variables_seen(
     }
     if let Some((_, pointer, _)) = operand.read() {
         collect_pointer_integer_variables(pointer, variables, seen);
-    } else if let MachineOperandView::Old(term) = operand {
-        WordVariables::Integer(variables, seen).written(term);
     } else {
         unreachable!("carrier leaf");
     }
@@ -936,9 +931,6 @@ fn collect_machine_term_variables(
         return;
     }
     let root = match operand {
-        MachineOperandView::Old(word) => {
-            return WordVariables::Expression(variables).written(word);
-        }
         MachineOperandView::Shared(root) => root,
     };
     if !root.is_shared_machine_operand()
@@ -971,10 +963,6 @@ fn collect_comparison_variables(
     while let Some(operand) = pending.pop() {
         let root = match operand {
             MachineOperandView::Shared(root) => root,
-            MachineOperandView::Old(word) => {
-                collect_bitvector_variables(word, variables);
-                continue;
-            }
         };
         if root.plain_word_depth().is_some()
             && matches!(
@@ -4255,160 +4243,6 @@ impl WordVariables<'_, '_> {
             Node::Fold(_) | Node::Match(_) => unreachable!("scoped Integer"),
         }
     }
-
-    fn scrutinee(&mut self, input: &AlgebraicTerm) {
-        match self {
-            Self::Expression(out) => {
-                if collecting_connection_variables() {
-                    collect_algebraic_term_bitvector_variables(input, out);
-                }
-            }
-            Self::Integer(out, seen) => collect_algebraic_integer_variables(input, out, seen),
-            Self::Capture(out, seen) => {
-                collect_capture_variables_in_algebraic_term(input, out, seen)
-            }
-            Self::Binders(binders) => binders.algebraic_term(input),
-            Self::Maximum(out, summaries) => {
-                out.merge(collect_algebraic_scope_summary(input, summaries))
-            }
-        }
-    }
-
-    fn binding(&mut self, binding: &AlgebraicValue) {
-        match self {
-            Self::Expression(_) => {}
-            Self::Integer(out, seen) => {
-                collect_algebraic_value_integer_variables(binding, out, seen)
-            }
-            Self::Capture(out, seen) => {
-                collect_capture_variables_in_algebraic_value(binding, out, seen)
-            }
-            Self::Binders(binders) => binders.algebraic_value(binding),
-            Self::Maximum(out, summaries) => {
-                out.merge(collect_algebraic_value_scope_summary(binding, summaries))
-            }
-        }
-    }
-
-    fn fold_body(&mut self, body: &OldMachineTerm, accumulator: Variable, item: Variable) {
-        let expression = matches!(self, Self::Expression(_));
-        match self {
-            Self::Expression(out) | Self::Capture(out, _) => {
-                let mut inside = BTreeSet::new();
-                if expression {
-                    WordVariables::Expression(&mut inside).written(body);
-                } else {
-                    WordVariables::Capture(&mut inside, &mut SeenTerms::default()).written(body);
-                    if crate::instrumentation::checked_collection_exhausted() {
-                        return;
-                    }
-                }
-                inside.remove(&accumulator);
-                inside.remove(&item);
-                out.extend(inside);
-            }
-            _ => {
-                match self {
-                    Self::Binders(binders) => {
-                        binders.machines.insert(accumulator);
-                        binders.machines.insert(item);
-                    }
-                    Self::Maximum(out, _) => {
-                        out.reserve(accumulator);
-                        out.reserve(item);
-                    }
-                    _ => {}
-                }
-                self.written(body);
-            }
-        }
-    }
-
-    fn written(&mut self, term: &OldMachineTerm) {
-        if self.stopped()
-            || (!matches!(self, Self::Expression(_)) && checked_collection_checkpoint())
-        {
-            return;
-        }
-        match term {
-            OldMachineTerm::SharedLeaf(_) | OldMachineTerm::RetainedLiteral(_) => {}
-            OldMachineTerm::RetainedVariable(leaf) => self.variable(leaf.variable()),
-            OldMachineTerm::RetainedBinary { left, right, .. } => {
-                self.root(left.root());
-                self.root(right.root());
-            }
-            OldMachineTerm::RetainedUnary(unary) => self.root(unary.parts().2),
-            OldMachineTerm::Cast { value, .. } => self.written(value),
-            OldMachineTerm::FloatArithmetic(operation) => self.float(&operation.root()),
-            OldMachineTerm::IntegerToMachine { value, .. } => self.integer(value),
-            OldMachineTerm::BoolCast { value, .. } => self.condition(value),
-            OldMachineTerm::If {
-                condition,
-                then_term,
-                else_term,
-            } => {
-                if let Self::Expression(out) = self {
-                    collect_boolean_bitvector_variables(condition.variable_collection_view(), out);
-                } else {
-                    self.condition(condition);
-                }
-                self.written(then_term);
-                self.written(else_term);
-            }
-            OldMachineTerm::RangeFold {
-                start,
-                end,
-                initial,
-                accumulator,
-                item,
-                body,
-            } => {
-                self.written(start);
-                self.written(end);
-                self.written(initial);
-                if !self.stopped() {
-                    self.fold_body(body, *accumulator, *item);
-                }
-            }
-            OldMachineTerm::PureFunctionApplication { arguments, .. } => {
-                for argument in arguments {
-                    if self.stopped() {
-                        return;
-                    }
-                    self.written(argument);
-                }
-            }
-            OldMachineTerm::PureApplicationCount(call) => self.application(call.arguments()),
-            OldMachineTerm::ClickFunctionApplication { arguments, .. } => {
-                self.application(arguments)
-            }
-            OldMachineTerm::AlgebraicMatch { scrutinee, arms } => {
-                self.scrutinee(scrutinee);
-                for arm in arms {
-                    if !matches!(self, Self::Expression(_)) {
-                        for binding in &arm.bindings {
-                            if self.stopped() {
-                                return;
-                            }
-                            self.binding(binding);
-                        }
-                    }
-                    if self.stopped() {
-                        return;
-                    }
-                    self.written(&arm.body);
-                }
-            }
-            OldMachineTerm::MemoryLoad(read) => {
-                if let Self::Expression(out) = self {
-                    collect_machine_read_variables(read.point(), read.address(), read.kind(), out);
-                } else {
-                    self.address(read.address());
-                }
-            }
-            OldMachineTerm::IntegerAddress(pointer, _) => self.address(pointer),
-        }
-    }
 }
 
 /// Variables that can be captured by a machine callback binder, including
@@ -4449,7 +4283,6 @@ fn collect_machine_capture_variables_seen(
                 );
             }
         }
-        MachineOperandView::Old(word) => WordVariables::Capture(variables, seen).written(word),
     }
 }
 
@@ -4704,9 +4537,6 @@ fn collect_machine_operand_capture_variables(
     integer_seen: &mut SeenTerms,
 ) {
     let root = match operand {
-        MachineOperandView::Old(word) => {
-            return WordVariables::Capture(variables, integer_seen).written(word);
-        }
         MachineOperandView::Shared(root) => root,
     };
     if let Some(leaves) =
@@ -5423,12 +5253,7 @@ fn collect_machine_operand_scope_summary(
     operand: MachineOperandView<'_>,
     summaries: &mut ScopeSummaries,
 ) -> IntegerScopeSummary {
-    let MachineOperandView::Shared(root) = operand else {
-        let MachineOperandView::Old(term) = operand else {
-            unreachable!()
-        };
-        return collect_bitvector_scope_summary(term, summaries);
-    };
+    let MachineOperandView::Shared(root) = operand;
     if let Some(variable) = operand.variable() {
         return machine_variable_scope_summary(variable, summaries);
     }
@@ -5719,18 +5544,6 @@ fn word_input_scope_summary(
 ) -> IntegerScopeSummary {
     let mut summary = IntegerScopeSummary::default();
     WordVariables::Maximum(&mut summary, summaries).input(root);
-    if crate::instrumentation::checked_collection_exhausted() {
-        return IntegerScopeSummary::default();
-    }
-    summary
-}
-
-fn collect_bitvector_scope_summary(
-    term: &OldMachineTerm,
-    summaries: &mut ScopeSummaries,
-) -> IntegerScopeSummary {
-    let mut summary = IntegerScopeSummary::default();
-    WordVariables::Maximum(&mut summary, summaries).written(term);
     if crate::instrumentation::checked_collection_exhausted() {
         return IntegerScopeSummary::default();
     }
@@ -6046,7 +5859,8 @@ impl BinderVariables<'_> {
     }
 
     fn operand(&mut self, operand: MachineOperandView<'_>) {
-        if let MachineOperandView::Shared(root) = operand {
+        {
+            let MachineOperandView::Shared(root) = operand;
             if has_word_input(root) {
                 WordVariables::Binders(self).input(root);
                 return;
@@ -6129,11 +5943,7 @@ impl BinderVariables<'_> {
             }
             return;
         }
-        if let MachineOperandView::Old(term) = operand {
-            WordVariables::Binders(self).written(term);
-        } else {
-            unreachable!("carrier leaf");
-        }
+        unreachable!("carrier leaf");
     }
 
     fn application(&mut self, arguments: &[PureFunctionArgument]) {

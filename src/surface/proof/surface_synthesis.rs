@@ -1224,23 +1224,6 @@ fn names_holding_view<'a>(
 ) -> Box<dyn Iterator<Item = &'a crate::kernel::BindingName> + 'a> {
     match term {
         MachineOperandView::Shared(root) => locals.names_holding_operand(root),
-        MachineOperandView::Old(word) => {
-            if let Some(variable) = word.written_variable() {
-                return Box::new(locals.names_holding_variable(*variable));
-            }
-            let mut recorded = locals
-                .names_holding_recorded(crate::kernel::RecordedInteger::from(word))
-                .peekable();
-            if recorded.peek().is_some() {
-                return Box::new(recorded);
-            }
-            match word.written_format_hint() {
-                Some(format) => locals.names_holding_operand(
-                    &crate::kernel::KernelTermImport::default().machine(format, word),
-                ),
-                None => Box::new(std::iter::empty()),
-            }
-        }
     }
 }
 
@@ -2004,9 +1987,7 @@ fn synthesize_surface_value_in_scope(
     }
     if let Some(float) = crate::kernel::FloatOperandView::from_value(value) {
         // Float import preserves matches as typed nodes, including in captured arguments.
-        let crate::kernel::FloatOperandView::Shared(root) = float.producer() else {
-            unreachable!("stored float has a retained root")
-        };
+        let crate::kernel::FloatOperandView::Shared(root) = float.producer();
         return match root.node() {
             crate::kernel::KernelTermNode::Match(_) => {
                 raise_kernel_term(root, parameter_binding, state, bound_variables)
@@ -2022,13 +2003,6 @@ fn synthesize_surface_value_in_scope(
         && matches!(root.node(), crate::kernel::KernelTermNode::Match(_))
     {
         return raise_kernel_term(root, parameter_binding, state, bound_variables);
-    }
-    if let Some(MachineOperandView::Old(word @ OldMachineTerm::AlgebraicMatch { .. })) = operand {
-        // Every Boolean and float already supplied a root above.
-        let format = MachineIntegerType::from_program_type(value.program_type())
-            .expect("a written integer match");
-        let root = crate::kernel::KernelTermImport::for_exact_field_inputs().machine(format, word);
-        return raise_kernel_term(&root, parameter_binding, state, bound_variables);
     }
     match value {
         ProgramValue::Pointer(pointer) if pointer.is_wide() => {
@@ -2468,9 +2442,6 @@ fn raise_written_word(
             }
             raise_kernel_term(root, parameter_binding, state, bound_variables)
         }
-        crate::kernel::MachineOperandView::Old(term) => {
-            raise_old_word(None, term, parameter_binding, state, bound_variables)
-        }
     }
 }
 
@@ -2504,11 +2475,7 @@ fn raise_operand_word(
         }
         MachineOperandView::Shared(_) => {
             raise_written_word(operand, parameter_binding, state, bound_variables)
-        }
-        // TODO(M5-delete): a supplied written word goes with `MachineOperandView::Old`.
-        MachineOperandView::Old(word) => {
-            raise_old_word(format, word, parameter_binding, state, bound_variables)
-        }
+        } // TODO(M5-delete): a supplied written word goes with `MachineOperandView::Old`.
     }
 }
 
@@ -2519,9 +2486,7 @@ fn int32_scaled_offset(word: MachineOperandView<'_>, byte_width: i64) -> Option<
     if let Some(bits) = word.word32_constant() {
         return Some(AddressOffset::constant(i64::from(bits as i32) * byte_width));
     }
-    let MachineOperandView::Shared(word) = word else {
-        return None;
-    };
+    let MachineOperandView::Shared(word) = word;
     let index = crate::kernel::SharedMachineIntegerTerm::from_shared(
         MachineIntegerType::Int32,
         word.with_machine_observation_type(MachineIntegerType::Int32),
@@ -2536,20 +2501,6 @@ fn is_descriptor_read(term: &crate::kernel::KernelTerm) -> bool {
 
 /// A comparison operand's root at the comparison's format: the retained
 /// root itself, or the import of a supplied written word.
-fn comparison_operand_root(
-    format: MachineIntegerType,
-    operand: MachineOperandView<'_>,
-) -> crate::kernel::KernelTerm {
-    match operand {
-        MachineOperandView::Shared(root) => root.clone(),
-        // TODO(M5-delete): a supplied written word goes with `MachineOperandView::Old`.
-        MachineOperandView::Old(word) => {
-            crate::kernel::KernelTermImport::default().machine(format, word)
-        }
-    }
-}
-
-/// The range a viewable fact covers, spelled with `state`'s names.
 fn synthesize_viewable_segment(
     base: &Address,
     bytes: MachineOperandView<'_>,
@@ -4565,22 +4516,12 @@ fn synthesize_surface_atomic_proposition(
                                     )
                                 })?
                         } else {
-                            let Some((_, MachineOperandView::Old(word))) =
-                                value.value().written_machine()
-                            else {
-                                return None.or_declined(|| {
-                                    format!(
-                                        "predicate {name}: argument {index} has no written \
+                            return None.or_declined(|| {
+                                format!(
+                                    "predicate {name}: argument {index} has no written \
                                          machine word"
-                                    )
-                                });
-                            };
-                            raise_old_word(None, word, parameter_binding, state, bound_variables)
-                                .or_declined(|| {
-                                    format!(
-                                        "predicate {name}: argument {index}'s word is unspelled"
-                                    )
-                                })?
+                                )
+                            });
                         }
                     };
                     call_arguments.push(expression);
@@ -4927,13 +4868,8 @@ fn synthesize_surface_atomic_proposition(
         return None;
     };
     let raise_float = |operand: crate::kernel::FloatOperandView<'_>| {
-        let imported;
         let root = match operand {
             crate::kernel::FloatOperandView::Shared(root) => root,
-            crate::kernel::FloatOperandView::Native(format, term) => {
-                imported = crate::kernel::KernelTermImport::default().float(format, term);
-                &imported
-            }
         };
         let raised = raise_kernel_term(root, parameter_binding, state, bound_variables)?;
         // A comparison otherwise reads a written sum as Integer arithmetic.
@@ -5241,7 +5177,7 @@ fn synthesize_surface_atomic_proposition(
             format,
             MachineIntegerType::Int64 | MachineIntegerType::UInt64
         ) {
-            let root = comparison_operand_root(format, term);
+            let root = term.root().clone();
             match root.node() {
                 // A 64-bit equality reads both words at its own format,
                 // so a call there is the call as declared: lowering
@@ -5303,7 +5239,7 @@ fn synthesize_surface_atomic_proposition(
                 crate::kernel::KernelTermNode::MachineLiteral(literal)
                     if relation == CompareRelation::Equal
                         && matches!(
-                            comparison_operand_root(format, sibling).node(),
+                            sibling.root().node(),
                             crate::kernel::KernelTermNode::If { .. }
                         )
                         && let Some(written) = written_wide_literal(literal) =>
@@ -5313,7 +5249,7 @@ fn synthesize_surface_atomic_proposition(
                 _ => raise_kernel_term(&root, parameter_binding, state, bound_variables)?,
             }
         } else {
-            let root = comparison_operand_root(format, term);
+            let root = term.root().clone();
             raise_kernel_term(&root, parameter_binding, state, bound_variables)?
         };
         let mut expression = expression;
@@ -7583,9 +7519,6 @@ fn raise_machine_word_call(
         let format = MachineIntegerType::UInt64;
         let root = match call {
             MachineOperandView::Shared(root) => root.with_machine_observation_type(format),
-            MachineOperandView::Old(word) => {
-                crate::kernel::KernelTermImport::default().machine(format, word)
-            }
         };
         return Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
             crate::kernel::ExecutionValue::Shared(root),
@@ -7625,9 +7558,6 @@ fn raise_machine_word_arguments(
             }
             match words.get(index)? {
                 MachineOperandView::Shared(root) => inputs.term(root),
-                MachineOperandView::Old(word) => {
-                    raise_old_word(None, word, parameter_binding, state, bound_variables)
-                }
             }
         })
         .collect::<Option<_>>()?;
@@ -8493,9 +8423,7 @@ fn raise_kernel_term_dispatch(
         Node::ImportedScalar(_) => {
             // The slot's carrier need not be the signature of the supplied call.
             let word = MachineOperandView::Shared(term).written_producer();
-            let MachineOperandView::Shared(producer) = word else {
-                unreachable!("an imported scalar retains its producer")
-            };
+            let MachineOperandView::Shared(producer) = word;
             let mixed = producer.node().written_word_mixed_call();
             let retained_call = matches!(
                 producer.node(),
@@ -8954,7 +8882,7 @@ fn wide_operand_sign(
             WideOperandSign::Unsigned
         }
         term => {
-            let root = comparison_operand_root(MachineIntegerType::Int64, term);
+            let root = term.root().clone();
             match root.node() {
                 crate::kernel::KernelTermNode::Call { .. }
                 | crate::kernel::KernelTermNode::If { .. } => {
@@ -9038,10 +8966,6 @@ fn call_result_type(term: MachineOperandView<'_>, state: &ExecutionState) -> Opt
             .step_holding_kernel_integer(root)
             .and_then(|step| results.get(&step)),
         // TODO(M5-delete): a supplied written word goes with `MachineOperandView::Old`.
-        MachineOperandView::Old(word) => results
-            .keyed_by_variable(*word.written_variable()?)
-            .next()
-            .map(|(_, value)| value),
     });
     if let Some(value) = step {
         return Some(value.program_type());
@@ -9192,21 +9116,11 @@ fn synthesize_unsigned_wide_operand(
             term.cast()
             && unsigned_pointer_difference(difference) =>
         {
-            raise_kernel_term(
-                &comparison_operand_root(MachineIntegerType::UInt64, term),
-                parameter_binding,
-                state,
-                bound_variables,
-            )
+            raise_kernel_term(term.root(), parameter_binding, state, bound_variables)
         }
         // The operation at its written `uint64` format, as the source wrote it.
         term if matches!(term.binary(), Some((MachineIntegerType::UInt64, ..))) => {
-            raise_kernel_term(
-                &comparison_operand_root(MachineIntegerType::UInt64, term),
-                parameter_binding,
-                state,
-                bound_variables,
-            )
+            raise_kernel_term(term.root(), parameter_binding, state, bound_variables)
         }
         term if let Some((MachineIntegerType::UInt64, bits)) = term.written_literal_bits() => {
             Some(SyntaxTerm::ProgramExpression(
@@ -9227,7 +9141,7 @@ fn synthesize_unsigned_wide_operand(
             bound_variables,
         ),
         term => {
-            let root = comparison_operand_root(MachineIntegerType::Int64, term);
+            let root = term.root().clone();
             match root.node() {
                 crate::kernel::KernelTermNode::Call { name, arguments } => raise_call(
                     name,
@@ -12417,7 +12331,6 @@ fn raise_integer_address_pointer(
             // A cast needs a C operand. A local assigned the call result
             // names the same word at the point where the local holds it.
             let key = match operand {
-                MachineOperandView::Old(term) => crate::kernel::RecordedInteger::from(term),
                 MachineOperandView::Shared(_) => {
                     crate::kernel::RecordedInteger::Leaf(operand.written_leaf()?)
                 }
@@ -12494,60 +12407,6 @@ fn raise_word_leaf(
     None
 }
 
-/// Refuse words with no declared or written format. The census records
-/// the remaining callers with a legacy input.
-#[cfg_attr(feature = "omt-census", track_caller)]
-fn raise_old_word(
-    format: Option<MachineIntegerType>,
-    term: &OldMachineTerm,
-    parameter_binding: ParameterBinding<'_>,
-    state: &ExecutionState,
-    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
-) -> Option<SyntaxTerm> {
-    crate::omt_census::count_call("raise_old_word");
-    if let Some(leaf) = raise_word_leaf(term.into(), bound_variables) {
-        return Some(leaf);
-    }
-    // A holding names the word next.
-    if let Some(held) = synthesize_bitvector_holding(
-        MachineOperandView::Old(term),
-        parameter_binding,
-        state,
-        |cell_state| raise_old_word(format, term, parameter_binding, cell_state, bound_variables),
-    ) {
-        return held;
-    }
-    match term {
-        OldMachineTerm::PureFunctionApplication { .. } => {
-            return raise_machine_word_call(
-                term.into(),
-                SynthesisInputs::new(parameter_binding, state, bound_variables),
-            );
-        }
-        OldMachineTerm::ClickFunctionApplication {
-            name, arguments, ..
-        } => {
-            return synthesize_surface_call(
-                name,
-                arguments,
-                parameter_binding,
-                state,
-                bound_variables,
-            );
-        }
-        _ => {}
-    }
-    let format = format.or_else(|| term.written_format_hint())?;
-    let root = crate::kernel::KernelTermImport::default().machine(format, term);
-    if matches!(
-        root.node(),
-        crate::kernel::KernelTermNode::WrittenMachine(_)
-    ) {
-        return None;
-    }
-    raise_kernel_term(&root, parameter_binding, state, bound_variables)
-}
-
 /// The holding that names a machine integer before its structure is
 /// spelled, in the old chain's order: a live local, the parameter it was
 /// passed as, a proof binder, a read event, a call step, a recorded call's
@@ -12593,13 +12452,6 @@ fn synthesize_bitvector_holding(
     }
     if let Some(results) = &state.step_results {
         let result = match term {
-            MachineOperandView::Old(term) => {
-                // TODO(M5-delete): U — a written call step is named only by
-                // its result variable.
-                term.written_variable().and_then(|variable| {
-                    state_call_result(results.keyed_by_variable(*variable), |_| true)
-                })
-            }
             MachineOperandView::Shared(root) => results
                 .step_holding_kernel_integer(root)
                 .map(call_step_result),
@@ -12864,7 +12716,6 @@ fn synthesize_local_aggregate_field(
     let cell = match (recorded, term) {
         (Some(cell), _) => cell,
         (None, MachineOperandView::Shared(_)) => term.written_read_point()?.1,
-        (None, _) => term.written_read_parts()?.1.clone(),
     };
     let (name, field, index) = state.locals().aggregate_element_at(&cell)?;
     let ExpressionOutcome::Value(value) = state.memory().load(&cell) else {

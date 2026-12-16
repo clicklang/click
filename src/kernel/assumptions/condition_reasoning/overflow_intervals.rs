@@ -36,9 +36,7 @@ impl PureFactContext {
         term: MachineOperandView<'_>,
         unsigned: bool,
     ) -> Option<(i64, i64)> {
-        let root = indexed_endpoint(MachineIntegerType::Int32, term);
-        self.checked_order_bounds
-            .interval_view(MachineOperandView::Shared(&root), unsigned)
+        self.checked_order_bounds.interval_view(term, unsigned)
     }
 
     pub(in crate::kernel) fn indexed_signed_wide_constant_interval_view(
@@ -298,9 +296,7 @@ impl PureFactContext {
         // Written operands and literal or variable roots keep their atomic
         // decision route without traversing a shared operand's children.
         let atomic = |operand: MachineOperandView<'_>| {
-            matches!(operand, MachineOperandView::Old(_))
-                || operand.written_literal_bits().is_some()
-                || operand.variable().is_some()
+            operand.written_literal_bits().is_some() || operand.variable().is_some()
         };
         if operands.into_iter().all(atomic) {
             // Atomic and written inputs retain the full decision pipeline,
@@ -712,7 +708,6 @@ impl PureFactContext {
         }
         let root = match value {
             MachineOperandView::Shared(root) => root.clone(),
-            MachineOperandView::Old(_) => KernelTerm::retained_machine_operand(source, value),
         };
         Some(
             SharedMachineIntegerTerm::from_shared(
@@ -760,10 +755,9 @@ impl PureFactContext {
         let mut premises = Vec::new();
         for operand in operands.into_iter().flatten() {
             self.widened_unsigned_interval(operand, |term, unsigned| {
-                let root = indexed_endpoint(MachineIntegerType::Int32, term);
                 let sources = self
                     .checked_order_bounds
-                    .interval_sources_view(MachineOperandView::Shared(&root), unsigned);
+                    .interval_sources_view(term, unsigned);
                 premises.extend(sources.into_iter().flatten());
             });
         }
@@ -924,25 +918,8 @@ impl PureFactContext {
     ) -> Option<(i64, i64)> {
         // A shared operand is a DAG entry point even when no outer decision
         // established a scope. Nested queries reuse this borrowed context id.
-        let _scope = matches!(term, MachineOperandView::Shared(_))
-            .then(|| PureFactContextIdScope::enter(self));
-        // Successful ranges and completed refusals depend only on the fact
-        // set and operand. Memoize both so successive shared prefixes do not
-        // revisit an overflowing subtree. Interrupted queries remain uncached.
-        // Shared queries use their syntax root, and written queries use a scalar key.
-        let key = ambient_assumptions_memo_id(self).map(|id| {
-            (
-                id,
-                match term {
-                    MachineOperandView::Old(term) => {
-                        SignedIntervalOperandKey::Written(NumericWordKey::written(term))
-                    }
-                    MachineOperandView::Shared(term) => {
-                        SignedIntervalOperandKey::Shared(term.clone())
-                    }
-                },
-            )
-        });
+        let _scope = PureFactContextIdScope::enter(self);
+        let key = ambient_assumptions_memo_id(self).map(|id| (id, term.root().clone()));
         if let Some(hit) = key
             .as_ref()
             .and_then(|key| SIGNED_INTERVAL_MEMO.with(|memo| memo.borrow().get(key).copied()))
@@ -975,20 +952,13 @@ impl PureFactContext {
         term: MachineOperandView<'_>,
     ) -> Option<(i64, i64)> {
         let (lower, upper) = self.signed_interval_view(term)?;
-        let root = indexed_endpoint(MachineIntegerType::Int32, term);
-        let indexed = MachineOperandView::Shared(&root);
         let (mut lower, mut upper) = self
             .checked_scalar_facts
-            .past_exclusions(indexed, lower, upper);
+            .past_exclusions(term, lower, upper);
         let excluded = |value: i64| {
             crate::instrumentation::record_deterministic_work(1);
             self.has_condition_fact(
                 match term {
-                    MachineOperandView::Old(_) => StoredConditionTerm::word32_compare_views(
-                        MachineIntegerType::Int32,
-                        CompareRelation::Equal,
-                        [term, MachineOperandView::Shared(&int32_word(value as i32))],
-                    ),
                     MachineOperandView::Shared(_) => {
                         crate::kernel::IntegerComparisonOperator::Equal.condition(
                             IntegerTerm::Machine(term.retain(MachineIntegerType::Int32)),
@@ -1022,9 +992,7 @@ impl PureFactContext {
         if lower != i64::from(i32::MIN) && upper != i64::from(i32::MAX) {
             return Some((lower, upper));
         }
-        let root = indexed_endpoint(MachineIntegerType::Int32, term);
-        let indexed = MachineOperandView::Shared(&root);
-        if let Some((lo, hi)) = self.checked_order_bounds.interval_with_strict_view(indexed) {
+        if let Some((lo, hi)) = self.checked_order_bounds.interval_with_strict_view(term) {
             lower = lower.max(lo);
             upper = upper.min(hi);
         }
@@ -1081,10 +1049,9 @@ impl PureFactContext {
             let (c, d) = self.signed_interval_view(right)?;
             return Some((a.min(c), b.max(d)));
         }
-        if (matches!(term, MachineOperandView::Old(_))
-            || term
-                .written_read_parts()
-                .is_some_and(|(_, _, kind)| kind.is_word32()))
+        if term
+            .written_read_parts()
+            .is_some_and(|(_, _, kind)| kind.is_word32())
             && let Some(resolved) = self.resolve_memory_load_operand(term)
             && let Some((lo, hi)) = self
                 .checked_order_bounds

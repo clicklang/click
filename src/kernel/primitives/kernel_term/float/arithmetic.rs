@@ -29,10 +29,6 @@ impl StoredFloatArithmetic {
             .get_or_init(|| ScalarStorageKey::float_arithmetic(self.format(), &self.key.0.node))
     }
 
-    pub(crate) fn root(&self) -> KernelTerm {
-        KernelTerm::from_node_key(self.key.clone())
-    }
-
     pub(crate) fn format(&self) -> KernelFloatType {
         let KernelType::Program(ty) = self.key.0.ty else {
             unreachable!("float operation")
@@ -263,7 +259,6 @@ impl<'a> FloatOperandView<'a> {
                 }
                 _ => return None,
             },
-            Self::Native(_, word) => MachineOperandView::Old(word),
         };
         // The selected branch may retain a literal with a different carrier.
         // Decode its spelling only after selecting the guard.
@@ -281,9 +276,6 @@ impl<'a> FloatOperandView<'a> {
                 Self::Shared(root) if root.ty() == &KernelType::Program(format.program_type()) => {
                     Self::selected_bits(root)
                 }
-                Self::Native(actual, OldMachineTerm::FloatArithmetic(op)) if actual == format => {
-                    Self::selected_bits(&op.root())
-                }
                 _ => None,
             };
         }
@@ -298,7 +290,6 @@ impl<'a> FloatOperandView<'a> {
         }
         match self {
             Self::Shared(root) => Self::selected_bits(root),
-            Self::Native(..) => self.leaf_constant_bits(),
         }
     }
 
@@ -393,12 +384,6 @@ impl<'a> FloatOperandView<'a> {
     fn arithmetic_node(self) -> Option<&'a KernelTermNode> {
         match self {
             Self::Shared(root) => Some(root.node()),
-            Self::Native(format, OldMachineTerm::FloatArithmetic(operation))
-                if operation.format() == format =>
-            {
-                Some(&operation.key.0.node)
-            }
-            _ => None,
         }
     }
     pub(crate) fn arithmetic_operands(self) -> Option<&'a [KernelTerm]> {
@@ -432,244 +417,6 @@ impl<'a> FloatOperandView<'a> {
     pub(crate) fn binary(self) -> Option<(FloatBinaryOperator, [Self; 2])> {
         let (operator, arguments) = self.binary_roots()?;
         Some((operator, arguments.map(Self::Shared)))
-    }
-}
-
-impl KernelTermImport {
-    pub(crate) fn float(&mut self, format: KernelFloatType, source: &OldMachineTerm) -> KernelTerm {
-        enum Task<'a> {
-            Enter(ProgramType, &'a OldMachineTerm),
-            Convert(KernelFloatType, ProgramType),
-            Argument(&'a PureFunctionArgument),
-            Call(KernelFloatType, &'a str, &'a [PureFunctionArgument]),
-            If(ProgramType, &'a StoredConditionTerm),
-            Match(
-                ProgramType,
-                &'a AlgebraicTerm,
-                &'a [AlgebraicBitvectorMatchArm],
-            ),
-        }
-        let mut pending = vec![Task::Enter(format.program_type(), source)];
-        let mut values = Vec::new();
-        while let Some(task) = pending.pop() {
-            crate::instrumentation::record_deterministic_work(1);
-            match task {
-                Task::Enter(ty, term) => {
-                    let Some(format) = KernelFloatType::from_program_type(ty) else {
-                        values.push(self.machine(
-                            MachineIntegerType::from_program_type(ty).expect("numeric source"),
-                            term,
-                        ));
-                        continue;
-                    };
-                    let view = FloatOperandView::Native(format, term);
-                    if let Some(operand) = view.conversion() {
-                        pending.push(Task::Convert(format, operand.source_type()));
-                        pending.push(Task::Enter(
-                            operand.source_type(),
-                            operand.native().expect("native conversion"),
-                        ));
-                    } else if let OldMachineTerm::If {
-                        condition,
-                        then_term,
-                        else_term,
-                    } = term
-                    {
-                        // A float selection is a typed conditional root.
-                        pending.push(Task::If(ty, condition));
-                        pending.push(Task::Enter(ty, else_term));
-                        pending.push(Task::Enter(ty, then_term));
-                    } else if let OldMachineTerm::AlgebraicMatch { scrutinee, arms } = term {
-                        pending.push(Task::Match(ty, scrutinee, arms));
-                        pending.extend(arms.iter().rev().map(|arm| Task::Enter(ty, &arm.body)));
-                    } else if let OldMachineTerm::FloatArithmetic(operation) = term
-                        && operation.format() == format
-                    {
-                        values.push(operation.root());
-                    } else if let OldMachineTerm::ClickFunctionApplication {
-                        name, arguments, ..
-                    } = term
-                    {
-                        pending.push(Task::Call(format, name, arguments));
-                        pending.extend(arguments.iter().rev().map(Task::Argument));
-                    } else {
-                        values.push(self.float_atom(format, term));
-                    }
-                }
-                Task::Argument(argument) => {
-                    if let PureFunctionArgument::Value(value) = argument
-                        && let Some(view) = FloatOperandView::from_value(value)
-                    {
-                        values.push(view.retained_operand());
-                    } else {
-                        values.push(self.argument(argument));
-                    }
-                }
-                Task::Match(ty, scrutinee, arms) => {
-                    let bodies = values.split_off(values.len() - arms.len());
-                    let matched = KernelMatch::from_scalar_arm_bodies(
-                        &mut KernelTermImport::for_exact_field_inputs(),
-                        ty,
-                        scrutinee,
-                        arms,
-                        bodies.into_iter(),
-                    );
-                    values.push(matched.into_term());
-                }
-                Task::Call(format, name, arguments) => {
-                    let roots = values.split_off(values.len() - arguments.len());
-                    values.push(KernelTerm::float_call(
-                        format,
-                        name.to_owned(),
-                        roots
-                            .into_iter()
-                            .zip(arguments)
-                            .map(|(root, original)| {
-                                let carrier = match original {
-                                    PureFunctionArgument::SharedMachine(value) => {
-                                        Some(value.clone())
-                                    }
-                                    _ => None,
-                                };
-                                (root, carrier)
-                            })
-                            .collect(),
-                    ));
-                }
-                Task::Convert(format, source) => {
-                    let operand = values.pop().expect("conversion operand");
-                    values.push(
-                        KernelTerm::float_convert(format, source, operand)
-                            .expect("imported conversion"),
-                    );
-                }
-                Task::If(ty, condition) => {
-                    let else_term = values.pop().expect("float else branch");
-                    let then_term = values.pop().expect("float then branch");
-                    values.push(KernelTerm::conditional_raw(
-                        KernelType::Program(ty),
-                        [self.stored_condition(condition), then_term, else_term],
-                    ));
-                }
-            }
-        }
-        values.pop().expect("float import root")
-    }
-}
-
-impl KernelTermExport {
-    #[cfg(test)]
-    #[cfg_attr(feature = "omt-census", track_caller)]
-    pub(in crate::kernel::primitives::kernel_term) fn float_machine(
-        source: &KernelTerm,
-    ) -> Result<OldMachineTerm, &'static str> {
-        let _conversion = crate::omt_census::enter("float_machine");
-        FLOAT_EXPORT_COUNT.with(|count| count.set(count.get() + 1));
-        enum Task<'a> {
-            Enter(&'a KernelTerm),
-            Convert(KernelFloatType, ProgramType),
-            Argument(&'a KernelTerm, &'a Option<SharedMachineIntegerTerm>),
-            Match(&'a KernelMatch),
-            Call(&'a KernelFloatCall),
-            If(&'a KernelTerm),
-        }
-        let mut pending = vec![Task::Enter(source)];
-        let mut values = Vec::new();
-        let mut arguments = Vec::new();
-        while let Some(task) = pending.pop() {
-            crate::instrumentation::record_deterministic_work(1);
-            match task {
-                Task::Enter(root) => {
-                    let Some(view) = FloatOperandView::from_shared(root) else {
-                        values.push(Self::machine(root)?);
-                        continue;
-                    };
-                    match root.node() {
-                        KernelTermNode::Match(matched) => {
-                            pending.push(Task::Match(matched));
-                            pending.extend(matched.arguments[1..].iter().rev().map(Task::Enter));
-                        }
-                        KernelTermNode::If { arguments } => {
-                            pending.push(Task::If(&arguments[0]));
-                            pending.push(Task::Enter(&arguments[2]));
-                            pending.push(Task::Enter(&arguments[1]));
-                        }
-                        KernelTermNode::FloatCall(call) => {
-                            pending.push(Task::Call(call));
-                            pending.extend(
-                                call.arguments
-                                    .iter()
-                                    .zip(&call.shared_machine_arguments)
-                                    .rev()
-                                    .map(|(root, carrier)| Task::Argument(root, carrier)),
-                            );
-                        }
-                        KernelTermNode::FloatConvert {
-                            source, operand, ..
-                        } => {
-                            pending.push(Task::Convert(view.format(), *source));
-                            pending.push(Task::Enter(operand));
-                        }
-                        KernelTermNode::FloatNegate { .. } | KernelTermNode::FloatBinary { .. } => {
-                            values.push(OldMachineTerm::FloatArithmetic(
-                                StoredFloatArithmetic::from_root(root),
-                            ));
-                        }
-                        KernelTermNode::ObservedArgument(_) | KernelTermNode::CallArgument(_) => {
-                            let producer = FloatOperandView::argument_root(root)
-                                .ok_or("unsupported float argument")?;
-                            pending.push(Task::Enter(producer));
-                        }
-                        _ => {
-                            values.push(root.float_written_atom().ok_or("unsupported float node")?)
-                        }
-                    }
-                }
-                Task::Match(matched) => {
-                    let bodies = values.split_off(values.len() - matched.arms.len());
-                    values.push(
-                        matched.export_scalar_arms(&mut Self::default(), bodies.into_iter())?,
-                    );
-                }
-                Task::Argument(root, carrier) => {
-                    if let Some(carrier) = carrier {
-                        arguments.push(PureFunctionArgument::from(carrier.clone()));
-                    } else {
-                        arguments.push(Self::default().argument(root)?);
-                    }
-                }
-                Task::Call(call) => {
-                    let arguments = arguments.split_off(arguments.len() - call.arguments.len());
-                    // A float call's format is its callee's declared result:
-                    // a float result is never read at another format.
-                    values.push(OldMachineTerm::ClickFunctionApplication {
-                        name: call.name.clone(),
-                        arguments,
-                        declared: crate::kernel::DeclaredResultType::declared(KernelType::Program(
-                            call.format.program_type(),
-                        )),
-                    });
-                }
-                Task::If(condition) => {
-                    let else_term = values.pop().expect("float else branch");
-                    let then_term = values.pop().expect("float then branch");
-                    values.push(OldMachineTerm::If {
-                        condition: StoredConditionTerm::from_root(condition.clone())
-                            .ok_or("float conditional guard")?,
-                        then_term: Box::new(then_term),
-                        else_term: Box::new(else_term),
-                    });
-                }
-                Task::Convert(format, source) => {
-                    let operand = values.pop().expect("conversion operand");
-                    values.push(OldMachineTerm::PureFunctionApplication {
-                        name: super::conversion::float_conversion_name(source, format),
-                        arguments: vec![operand],
-                    });
-                }
-            }
-        }
-        values.pop().ok_or("missing float export root")
     }
 }
 

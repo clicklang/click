@@ -188,9 +188,7 @@ fn shared_exact_order_walk_visits_dag_endpoints_once() {
                 );
             }
             for _ in 0..size {
-                let V::Shared(root) = last.operand_view() else {
-                    panic!("shared root")
-                };
+                let V::Shared(root) = last.operand_view();
                 let next = SharedMachineIntegerTerm::from_shared(
                     ty,
                     KernelTerm::machine_binary_shared(

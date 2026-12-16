@@ -1533,28 +1533,12 @@ impl Residues {
     /// How far a residue follows stated equalities and term structure.
     const DEPTH: u32 = 6;
 
-    fn address_key(term: V<'_>) -> Option<OperandKey> {
-        let (address, class) = term.integer_address_parts()?;
-        let format = MachineIntegerType::Int64;
-        let root = crate::kernel::KernelTerm::numeric_address_term(
-            format,
-            address.written().ok()?,
-            crate::kernel::AddressObjectClass::new(class.cloned()),
-        );
-        Some(OperandKey::for_format(format, V::Shared(&root)))
-    }
-
     /// An operand's key: its address observation's, or its 64-bit key.
     fn admission_key(&mut self, term: V<'_>) -> OperandKey {
         self.query_key(term)
     }
 
     fn query_key(&self, term: V<'_>) -> OperandKey {
-        if let V::Old(_) = term
-            && let Some(key) = Self::address_key(term)
-        {
-            return key;
-        }
         OperandKey::for_format(MachineIntegerType::Int64, term)
     }
 
@@ -1589,10 +1573,6 @@ impl Residues {
                     if edges.get(&target).is_none() {
                         let producer = match other {
                             V::Shared(root) => root.clone(),
-                            V::Old(_) => KernelTerm::retained_machine_operand(
-                                MachineIntegerType::Int64,
-                                other,
-                            ),
                         };
                         edges.insert(target, producer);
                         self.equal_to.insert(key, edges);

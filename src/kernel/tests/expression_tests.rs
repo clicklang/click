@@ -1305,9 +1305,7 @@ fn symbolic_float_cast_bounds_retain_the_operand_and_refute_nan() {
                 (actual_format, operator, right.literal_bits()),
                 (format, expected_op, Some(cutoff))
             );
-            let FloatOperandView::Shared(operand) = left else {
-                panic!("retained cast operand")
-            };
+            let FloatOperandView::Shared(operand) = left;
             assert_eq!(left.negate().unwrap().variable(), Some(variable));
             let nan = KernelTerm::float_classify(format, FloatClassification::Nan, operand.clone())
                 .unwrap();
@@ -1375,10 +1373,7 @@ fn float_cast_bounds_retain_each_read_declaration() {
                     panic!("positive cast bound");
                 };
                 let (_, _, [FloatOperandView::Shared(source), _]) =
-                    condition.operand_view().float_comparison().unwrap()
-                else {
-                    panic!("shared float source")
-                };
+                    condition.operand_view().float_comparison().unwrap();
                 let (at, cell, kind) = source.float_read_parts().expect("float read");
                 let AddressBase::AutomaticLocal { binding, .. } = &cell.base else {
                     panic!("local read")

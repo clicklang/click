@@ -390,8 +390,6 @@ pub(in crate::kernel) struct SeparatedRangeEvidence {
     pub(in crate::kernel) membership: AccessInRangeEvidence,
 }
 
-impl SeparatedRangeEvidence {}
-
 /// A complete mutable footprint and read selected from one live borrowed
 /// view/owner partition. The selected members are explicit certificate input;
 /// checking never rediscovers them among unrelated resources.
@@ -402,8 +400,6 @@ pub(in crate::kernel) struct BorrowPartitionRangeEvidence {
     pub(in crate::kernel) access_member: MemoryRange,
     pub(in crate::kernel) membership: AccessInRangeEvidence,
 }
-
-impl BorrowPartitionRangeEvidence {}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::kernel) enum PositiveTermEvidence {
@@ -450,8 +446,6 @@ impl PositiveTermEvidence {
             .then_some(Self::OneLowerBound(lower_bound))
     }
 }
-
-impl RangeDisjointFromPointerEvidence {}
 
 impl MemoryDagCell {
     pub(in crate::kernel) fn has_only_typed_hops(&self) -> bool {
@@ -849,8 +843,6 @@ fn range_structurally_covers_allocation(
     // written word.
     let same = |left: MachineOperandView<'_>, right: MachineOperandView<'_>| match (left, right) {
         (MachineOperandView::Shared(left), MachineOperandView::Shared(right)) => left == right,
-        (MachineOperandView::Old(left), MachineOperandView::Old(right)) => left == right,
-        _ => false,
     };
     let (start, end) = range.retained_bounds();
     // A wide byte range `[0, n)` covers an allocation of exactly `n` bytes,

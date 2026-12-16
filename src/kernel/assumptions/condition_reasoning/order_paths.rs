@@ -17,10 +17,7 @@ fn retained_folds_with_identical_outer_operands(
     right: MachineOperandView<'_>,
 ) -> bool {
     use crate::kernel::proof::fact_keys::machine_folds_alpha_equivalent;
-    matches!(
-        (left, right),
-        (MachineOperandView::Shared(_), _) | (_, MachineOperandView::Shared(_))
-    ) && machine_folds_alpha_equivalent(left, right, |left, right| {
+    machine_folds_alpha_equivalent(left, right, |left, right| {
         left.same_predicate_operand(right)
     }) == Some(true)
 }
@@ -282,24 +279,6 @@ impl PureFactContext {
         use crate::kernel::machine_integer::Relation;
         use crate::kernel::machine_integer::comparison::{ComparisonOperand, NativeComparisonView};
         use MachineOperandView as V;
-        if let (V::Old(a), V::Old(b)) = (left, right) {
-            let field = StoredConditionTerm::machine_compare(
-                format,
-                CompareRelation::Equal,
-                [
-                    crate::kernel::MachineOperandView::Old(a),
-                    crate::kernel::MachineOperandView::Old(b),
-                ],
-            );
-            return field.producer_view().constant().or_else(|| {
-                self.decide_machine_order_rules(
-                    field.producer_view(),
-                    format,
-                    CompareRelation::Equal,
-                    [left, right],
-                )
-            });
-        }
         if count_fold_split_matches(left, right, self)
             || count_fold_split_matches(right, left, self)
             || retained_folds_with_identical_outer_operands(left, right)
@@ -312,7 +291,6 @@ impl PureFactContext {
                 self.indexed_exact_int32_constant_view(V::Shared(child))
                     .map(|(value, _)| value as u32)
             })),
-            V::Old(_) => None,
         });
         let [left, right] = std::array::from_fn(|i| {
             normalized[i]
@@ -782,7 +760,6 @@ impl PureFactContext {
                 _ => false,
             };
         let same = match (left, right) {
-            (MachineOperandView::Old(left), MachineOperandView::Old(right)) => left == right,
             _ => {
                 Key::for_format(MachineIntegerType::Int32, left)
                     == Key::for_format(MachineIntegerType::Int32, right)
@@ -994,7 +971,6 @@ impl PureFactContext {
         use crate::kernel::assumptions::checked_scalar_facts::ScalarOperandKey as Key;
         let format = MachineIntegerType::UInt32;
         let same = match (lower, upper) {
-            (MachineOperandView::Old(lower), MachineOperandView::Old(upper)) => lower == upper,
             _ => {
                 Key::for_format(format, lower) == Key::for_format(format, upper)
                     || self.equality_graph.are_integer_equal(
@@ -1775,10 +1751,6 @@ impl PureFactContext {
         // Use the checking form of each endpoint for the indexed order query.
         let [lower, upper] = [left, right].map(|view| match view {
             V::Shared(root) => self.checking_word32_shared_root(root),
-            V::Old(_) => self
-                .simplify_machine_operand_under_assumptions(view, MachineIntegerType::Int32)
-                .producer()
-                .clone(),
         });
         if self.difference_graph_proves_order_views(V::Shared(&lower), V::Shared(&upper), strict) {
             return true;
@@ -3019,11 +2991,6 @@ impl PureFactContext {
                 record_implicit_consulted_premises(self, source);
                 return true;
             }
-            if matches!((a, b), (V::Old(_), V::Old(_)))
-                && self.exact_written_condition_value(&written) == Some(false)
-            {
-                return true;
-            }
             let observed = NativeComparisonView {
                 format,
                 relation: Relation::Equal,
@@ -3181,7 +3148,7 @@ impl PureFactContext {
                 (low_word(b)?, small(a)?)
             };
             let literal = literal64(format, constant);
-            if matches!(value, MachineOperandView::Old(_)) || value.written_literal().is_some() {
+            if value.written_literal().is_some() {
                 // A written or literal low word: fold a literal sum, and
                 // keep any other sum as one shared addition.
                 if constant == 0 {
@@ -3214,9 +3181,7 @@ impl PureFactContext {
                     return Some(inner.retain(format));
                 }
             }
-            let MachineOperandView::Shared(root) = value else {
-                unreachable!()
-            };
+            let MachineOperandView::Shared(root) = value;
             SharedMachineIntegerTerm::from_shared(
                 format,
                 KernelTerm::machine_binary_shared(

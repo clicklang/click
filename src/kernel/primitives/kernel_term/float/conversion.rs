@@ -1,49 +1,28 @@
 //! Float-producing numeric conversions. Construction and import/export are
 //! structural; the native producer owns constant normalization and obligations.
 use super::*;
-use crate::kernel::primitives::float_conversion::{
-    numeric_float_conversion_name, numeric_float_conversion_types,
-};
+use crate::kernel::primitives::float_conversion::numeric_float_conversion_name;
 
 // TODO(M5-delete): float/arithmetic.rs still schedules native operands in
 // KernelTermImport::float. Both import directions recognize the same signature.
-fn native_conversion(term: &OldMachineTerm) -> Option<(ProgramType, ProgramType, &OldMachineTerm)> {
-    let OldMachineTerm::PureFunctionApplication { name, arguments } = term else {
-        return None;
-    };
-    let [operand] = arguments.as_slice() else {
-        return None;
-    };
-    let (source, target) = numeric_float_conversion_types(name)?;
-    Some((source, target, operand))
-}
 
 #[derive(Clone, Copy)]
 pub(crate) enum FloatConversionOperand<'a> {
-    Native(ProgramType, &'a OldMachineTerm),
     Shared(&'a KernelTerm),
 }
 impl<'a> FloatConversionOperand<'a> {
     pub(crate) fn shared(self) -> Option<&'a KernelTerm> {
         match self {
             Self::Shared(root) => Some(root),
-            _ => None,
         }
     }
 
     pub(crate) fn source_type(self) -> ProgramType {
         match self {
-            Self::Native(source, _) => source,
             Self::Shared(root) => match root.ty() {
                 KernelType::Program(source) => *source,
                 _ => unreachable!("numeric conversion operand"),
             },
-        }
-    }
-    pub(crate) fn native(self) -> Option<&'a OldMachineTerm> {
-        match self {
-            Self::Native(_, value) => Some(value),
-            _ => None,
         }
     }
 }
@@ -66,31 +45,20 @@ impl<'a> FloatOperandView<'a> {
             return None;
         }
         match self.conversion()? {
-            FloatConversionOperand::Native(ty, operand) if ty == source.program_type() => {
-                Some(Self::Native(source, operand))
-            }
             FloatConversionOperand::Shared(root) => {
                 Some(Self::from_shared(root)?).filter(|operand| operand.format() == source)
             }
-            _ => None,
         }
     }
 
     /// A retained conversion's C name and source operand.
     pub(crate) fn written_conversion(self) -> Option<(String, &'a KernelTerm)> {
-        let Self::Shared(root) = self else {
-            return None;
-        };
+        let Self::Shared(root) = self;
         root.numeric_conversion_parts()
     }
 
     pub(crate) fn conversion(self) -> Option<FloatConversionOperand<'a>> {
         match self {
-            Self::Native(format, term) => {
-                let (source, target, operand) = native_conversion(term)?;
-                (target == format.program_type())
-                    .then_some(FloatConversionOperand::Native(source, operand))
-            }
             Self::Shared(root) => match root.node() {
                 KernelTermNode::FloatConvert { operand, .. } => {
                     Some(FloatConversionOperand::Shared(operand))
@@ -160,39 +128,6 @@ pub(super) fn float_conversion_name(source: ProgramType, target: KernelFloatType
         .to_owned()
 }
 
-impl KernelTermImport {
-    pub(crate) fn float_to_machine(
-        &mut self,
-        target: MachineIntegerType,
-        term: &OldMachineTerm,
-    ) -> Option<KernelTerm> {
-        let (source, destination, operand) = native_conversion(term)?;
-        MachineIntegerType::from_program_type(destination)?;
-        let format = KernelFloatType::from_program_type(source)?;
-        let operand = self.float(format, operand);
-        Some(
-            KernelTerm::numeric_float_convert(destination, source, operand)
-                .ok()?
-                .with_machine_observation_type(target),
-        )
-    }
-}
-
-impl KernelTermExport {
-    #[cfg(test)]
-    #[cfg_attr(feature = "omt-census", track_caller)]
-    pub(crate) fn float_to_machine(term: &KernelTerm) -> Result<OldMachineTerm, &'static str> {
-        let _conversion = crate::omt_census::enter("float_to_machine");
-        let (name, operand) = term
-            .numeric_conversion_parts()
-            .ok_or("float conversion root")?;
-        Ok(OldMachineTerm::PureFunctionApplication {
-            name,
-            arguments: vec![Self::float_machine(operand)?],
-        })
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -247,7 +182,7 @@ mod tests {
                     assert_eq!(operand, &input);
                     let exports = KernelTermExport::machine_export_count();
                     let (name, argument) = root.numeric_conversion_call().unwrap();
-                    let types = numeric_float_conversion_types(name).unwrap();
+                    let types = crate::kernel::primitives::float_conversion::numeric_float_conversion_types(name).unwrap();
                     assert_eq!(types, (source.program_type(), target.program_type()));
                     let restored =
                         KernelTerm::numeric_float_convert(types.1, types.0, argument.clone())

@@ -134,9 +134,7 @@ fn payload(root: View<'_>) -> Option<usize> {
 // the enclosing comparison checks it, while the descriptor retains the load
 // kind, state and address.
 fn read_identity(view: View<'_>) -> Option<crate::kernel::KernelTerm> {
-    let View::Shared(term) = view else {
-        return None;
-    };
+    let View::Shared(term) = view;
     view.read()
         .is_some()
         .then(|| term.with_machine_observation_type(MachineIntegerType::Int32))

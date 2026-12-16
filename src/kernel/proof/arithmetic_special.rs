@@ -727,8 +727,6 @@ pub(crate) fn signed_definedness_query(
     }
 }
 
-impl SpecialArithmeticNode {}
-
 fn pointer_sides(
     proposition: &Proposition,
 ) -> Option<(
@@ -2691,9 +2689,7 @@ pub(crate) fn signed_max_shift_signed_identity(goal: &Proposition) -> Option<Pro
     };
     let maximum = word_literal(signed, &signed.format().bounds().1)?;
     // A shift's operands are its retained children.
-    let MachineOperandView::Shared(count) = count else {
-        return None;
-    };
+    let MachineOperandView::Shared(count) = count;
     let count = count.clone();
     let signed_shift =
         KernelTerm::machine_binary_shared(signed, MachineBinaryOp::ShiftRight, [maximum, count]);
@@ -4745,7 +4741,6 @@ fn float_certificate_leaf(
             }
             _ => None,
         },
-        FloatOperandView::Native(..) => None,
     }
 }
 

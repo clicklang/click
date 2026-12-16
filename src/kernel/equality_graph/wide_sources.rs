@@ -379,7 +379,7 @@ impl WideEqualitySources {
             .operands
             .each_ref()
             .map(|operand| operand.operand_view());
-        let citations = WideCitation::directions(view.format, operands, source);
+        let citations = WideCitation::directions(operands, source);
         for (side, citation) in citations.into_iter().enumerate() {
             let mut neighbors = self.endpoints.get(&keys[side]).cloned().unwrap_or_default();
             neighbors.insert(&keys[1 - side], citation);

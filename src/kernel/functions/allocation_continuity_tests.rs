@@ -82,10 +82,7 @@ fn continuity_refuses_allocation_sizes_of_different_formats() {
         let (
             crate::kernel::MachineOperandView::Shared(actual),
             crate::kernel::MachineOperandView::Shared(expected),
-        ) = (actual, expected)
-        else {
-            panic!("retained allocation sizes")
-        };
+        ) = (actual, expected);
         assert_eq!(actual, expected);
     }
     let unequal = assumptions.clone().assume_condition_field(

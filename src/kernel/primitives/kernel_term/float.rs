@@ -127,7 +127,6 @@ impl KernelFloatType {
 /// explicit boundary until their operation slices migrate.
 #[derive(Clone, Copy)]
 pub(crate) enum FloatOperandView<'a> {
-    Native(KernelFloatType, &'a OldMachineTerm),
     Shared(&'a KernelTerm),
 }
 impl<'a> MachineOperandView<'a> {
@@ -141,9 +140,6 @@ impl<'a> MachineOperandView<'a> {
                 ) =>
             {
                 FloatOperandView::from_shared(root)
-            }
-            Self::Old(input @ OldMachineTerm::FloatArithmetic(operation)) => {
-                Some(FloatOperandView::Native(operation.format(), input))
             }
             _ => None,
         }
@@ -164,7 +160,6 @@ impl<'a> FloatOperandView<'a> {
 
     pub(crate) fn scalar_operand(self) -> Result<Self, MachineOperandView<'a>> {
         match self.producer() {
-            Self::Native(_, word) => Err(word.into()),
             Self::Shared(root) => match root.node() {
                 KernelTermNode::ImportedScalar(_) => Err(MachineOperandView::Shared(root)),
                 _ => Ok(Self::Shared(root)),
@@ -174,9 +169,6 @@ impl<'a> FloatOperandView<'a> {
 
     pub(in crate::kernel) fn retained_operand(self) -> KernelTerm {
         match self {
-            Self::Native(format, term) => {
-                KernelTermImport::for_exact_field_inputs().float(format, term)
-            }
             Self::Shared(root) => root.clone(),
         }
     }
@@ -196,7 +188,6 @@ impl<'a> FloatOperandView<'a> {
     }
     pub(crate) fn format(self) -> KernelFloatType {
         match self {
-            Self::Native(format, _) => format,
             Self::Shared(root) => {
                 let KernelType::Program(ty) = root.ty() else {
                     unreachable!("float view type");
@@ -211,15 +202,12 @@ impl<'a> FloatOperandView<'a> {
         } else {
             Self::from_value(root.written_program_argument()?)?
         };
-        let Self::Shared(root) = selected else {
-            unreachable!("stored float values have retained roots")
-        };
+        let Self::Shared(root) = selected;
         Some(root)
     }
 
     pub(crate) fn literal(self) -> Option<(MachineIntegerType, u128)> {
         match self {
-            Self::Native(_, word) => word.written_literal_bits(),
             Self::Shared(root) => match root.node() {
                 KernelTermNode::FloatLiteral { carrier, bits } => Some((*carrier, *bits)),
                 KernelTermNode::ImportedScalar(_) => {
@@ -242,7 +230,6 @@ impl<'a> FloatOperandView<'a> {
     }
     pub(crate) fn variable(self) -> Option<Variable> {
         match self {
-            Self::Native(_, word) => MachineOperandView::Old(word).variable().copied(),
             Self::Shared(root) => match root.node() {
                 KernelTermNode::Variable(variable) => Some(*variable),
                 KernelTermNode::ImportedScalar(_) => {
@@ -260,25 +247,6 @@ impl<'a> FloatOperandView<'a> {
     }
 }
 
-impl KernelTermImport {
-    fn float_atom(&mut self, format: KernelFloatType, term: &OldMachineTerm) -> KernelTerm {
-        crate::instrumentation::record_deterministic_work(1);
-        if let Some((point, pointer, kind)) = MachineOperandView::from(term).written_read_parts()
-            && kind == format.load_kind()
-        {
-            return KernelTerm::float_read(format, point.clone(), pointer.shared().clone());
-        }
-        let view = FloatOperandView::Native(format, term);
-        let ty = KernelType::Program(format.program_type());
-        if let Some((carrier, bits)) = view.literal() {
-            format.written_literal(carrier, bits)
-        } else if let Some(variable) = view.variable() {
-            KernelTerm::variable(ty, variable)
-        } else {
-            KernelTerm::imported_scalar(format.program_type(), term)
-        }
-    }
-}
 #[cfg(test)]
 thread_local! {
     static FLOAT_EXPORT_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -453,20 +421,4 @@ mod tests {
 #[cfg(test)]
 mod scaling_tests {
     include!("../../../scaling_tests/kernel/primitives/kernel_term/float.rs");
-}
-
-impl KernelTerm {
-    #[cfg(test)]
-    fn float_written_atom(&self) -> Option<OldMachineTerm> {
-        let format = FloatOperandView::from_shared(self)?.format();
-        match self.node() {
-            KernelTermNode::FloatLiteral { carrier, bits } => {
-                Some(OldMachineTerm::literal_word(*carrier, *bits))
-            }
-            KernelTermNode::ImportedScalar(input) => Some(input.source.export()),
-            KernelTermNode::Variable(variable) => Some(OldMachineTerm::var(*variable)),
-            KernelTermNode::FloatRead(read) => Some(read.written_scalar(format.load_kind())),
-            _ => None,
-        }
-    }
 }

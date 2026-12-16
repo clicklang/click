@@ -112,9 +112,12 @@ fn normalizes_context_free_reduced(goal: &Proposition) -> bool {
             condition.producer_view(),
         )
         .or_else(|| {
-            computation::machine_affine_equality(format, relation, operands, |operand| {
-                computation::canonical_affine_atom_key(format, operand)
-            })
+            computation::machine_affine_equality(
+                format,
+                relation,
+                operands,
+                computation::canonical_affine_atom_key,
+            )
         })
     {
         return value == *expected;
@@ -923,9 +926,6 @@ fn constant_comparison_subject(
             operand = child;
         }
         let identity = match operand {
-            MachineOperandView::Old(term) => {
-                SharedMachineIntegerTerm::intern(MachineIntegerType::Int32, term.clone())
-            }
             MachineOperandView::Shared(term) => SharedMachineIntegerTerm::observe_shared(
                 MachineIntegerType::Int32,
                 term.with_machine_observation_type(MachineIntegerType::Int32),
@@ -1814,7 +1814,6 @@ fn retained_comparison_equivalent(
                 retained = observation;
                 retained.operand_view()
             }
-            MachineOperandView::Old(_) => a,
         };
         let b = b.operand_view();
         // A variable is its name, and cannot have the syntax of a compound

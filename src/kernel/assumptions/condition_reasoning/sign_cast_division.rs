@@ -119,7 +119,6 @@ fn division_at_views(format: Ty, op: Op, operands: [View<'_>; 2]) -> ComparisonO
     let roots = [0, 1].map(|index| match (&literals[index], operands[index]) {
         (Some(literal), _) => literal.clone(),
         (None, View::Shared(root)) => root.with_machine_observation_type(format),
-        (None, operand) => KernelTerm::retained_machine_operand(format, operand),
     });
     observation(KernelTerm::machine_binary_shared(format, op, roots))
 }

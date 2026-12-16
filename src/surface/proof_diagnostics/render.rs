@@ -171,7 +171,6 @@ pub(in crate::surface) fn float_label_operand(
 ) -> MachineOperandView<'_> {
     use crate::kernel::FloatOperandView;
     match value.producer() {
-        FloatOperandView::Native(_, word) => MachineOperandView::Old(word),
         FloatOperandView::Shared(root) => MachineOperandView::Shared(root),
     }
 }
@@ -2822,7 +2821,6 @@ impl Renderer<'_> {
             MachineOperandView::Shared(root) => {
                 crate::surface::written_program_bool_root(root).unwrap_or(operand)
             }
-            other => other,
         }
     }
     fn binary_condition_bv(&mut self, [a, b]: [MachineOperandView<'_>; 2], label: &str) {
@@ -3092,9 +3090,7 @@ impl Renderer<'_> {
             Ok(view) => view,
             Err(input) => return self.bitvector_operand(input),
         };
-        let FloatOperandView::Shared(root) = operand else {
-            unreachable!("typed floating expression");
-        };
+        let FloatOperandView::Shared(root) = operand;
         if matches!(root.node(), Node::Match(_) | Node::If { .. }) {
             return self.bitvector_operand(MachineOperandView::Shared(root));
         }

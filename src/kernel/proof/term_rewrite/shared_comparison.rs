@@ -784,9 +784,7 @@ impl TermRewrite<'_> {
         // An unsized call never lends its result width to an argument.
         let root = match input {
             WrittenWordSlot::Leaf(leaf, ..) => {
-                let (_, MachineOperandView::Shared(root)) = leaf.argument() else {
-                    unreachable!("a retained leaf owns its root")
-                };
+                let (_, MachineOperandView::Shared(root)) = leaf.argument();
                 root.clone()
             }
             WrittenWordSlot::Read(read, _)
@@ -1018,12 +1016,8 @@ impl TermRewrite<'_> {
         {
             return None;
         }
-        let MachineOperandView::Shared(original) = original else {
-            unreachable!()
-        };
-        let MachineOperandView::Shared(rewritten) = rewritten else {
-            unreachable!()
-        };
+        let MachineOperandView::Shared(original) = original;
+        let MachineOperandView::Shared(rewritten) = rewritten;
         let (original_bounds, _) =
             shared_narrowed_cast_identity(original, original_source, source)?;
         let (bounds, carrier) = shared_narrowed_cast_identity(rewritten, rewritten_source, source)?;

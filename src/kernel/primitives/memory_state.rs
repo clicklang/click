@@ -31,7 +31,6 @@ enum HavocIdentityTask {
     Machine(KernelTerm),
     // TODO(M5-delete): X — untyped call children and float leaves can
     // still arrive as written inputs. Do not assign them a guessed width.
-    Written(OldMachineTerm),
     FloatArithmetic(StoredFloatArithmetic),
     Literal(MachineIntegerType, u128),
     SharedCondition(KernelTerm),
@@ -48,16 +47,11 @@ impl HavocIdentityTask {
             }
             MachineOperandView::Shared(root) => Self::Machine(root.clone()),
             // Untyped word-call arguments retain their own written shape.
-            MachineOperandView::Old(OldMachineTerm::FloatArithmetic(operation)) => {
-                Self::FloatArithmetic(operation.clone())
-            }
-            MachineOperandView::Old(word) => Self::Written(word.clone()),
         }
     }
 
     fn float(operand: FloatOperandView<'_>) -> Self {
         match operand.producer() {
-            FloatOperandView::Native(_, word) => Self::machine(MachineOperandView::Old(word)),
             FloatOperandView::Shared(root) => {
                 let producer = root.written_machine_producer();
                 match producer.node() {
@@ -575,14 +569,6 @@ fn write_havoc_identity(mut identity: String, mut tasks: Vec<HavocIdentityTask>)
                     &mut tasks,
                     &mut active_loads,
                     MachineOperandView::Shared(producer).written_input_view(),
-                );
-            }
-            HavocIdentityTask::Written(word) => {
-                push_havoc_machine(
-                    &mut identity,
-                    &mut tasks,
-                    &mut active_loads,
-                    MachineOperandView::Old(&word),
                 );
             }
             HavocIdentityTask::FloatArithmetic(operation) => {
@@ -2720,13 +2706,6 @@ pub(crate) enum RecordedInteger<'a> {
     Compound(RecordedCompound<'a>),
 }
 
-impl<'a> From<&'a OldMachineTerm> for RecordedInteger<'a> {
-    fn from(value: &'a OldMachineTerm) -> Self {
-        Self::from_operand(MachineOperandView::from(value))
-            .unwrap_or_else(|| Self::Compound(RecordedCompound(MachineOperandView::Old(value))))
-    }
-}
-
 impl<'a> RecordedInteger<'a> {
     fn from_operand(operand: MachineOperandView<'a>) -> Option<Self> {
         if let Some(application) = operand.counted_application() {
@@ -2739,9 +2718,6 @@ impl<'a> RecordedInteger<'a> {
             return Some(Self::Leaf(leaf));
         }
         match operand {
-            MachineOperandView::Old(OldMachineTerm::BoolCast { to, value }) => {
-                Some(Self::BoolCast(*to, value.clone()))
-            }
             MachineOperandView::Shared(root)
                 if let KernelTermNode::BoolCast {
                     destination,
@@ -2753,10 +2729,6 @@ impl<'a> RecordedInteger<'a> {
                     StoredConditionTerm::from_root(operand.clone())?,
                 ))
             }
-            MachineOperandView::Old(OldMachineTerm::MemoryLoad(read)) => {
-                Some(Self::Read(read.load_id(), read.kind()))
-            }
-            MachineOperandView::Old(_) => Some(Self::Compound(RecordedCompound(operand))),
             MachineOperandView::Shared(root)
                 if matches!(
                     root.ty(),
@@ -2976,7 +2948,8 @@ pub(crate) fn held_operand_fingerprint(operand: MachineOperandView<'_>) -> Optio
     use KernelTermNode as N;
     use std::hash::{DefaultHasher, Hash, Hasher};
     let mut hash = DefaultHasher::new();
-    if let MachineOperandView::Shared(root) = operand {
+    {
+        let MachineOperandView::Shared(root) = operand;
         if matches!(root.ty(), KernelType::Algebraic(_)) {
             let N::Variable(variable) = root.node() else {
                 return None;
@@ -2992,7 +2965,6 @@ pub(crate) fn held_operand_fingerprint(operand: MachineOperandView<'_>) -> Optio
         MachineOperandView::Shared(root) => {
             MachineOperandView::Shared(root.retained_observation_producer())
         }
-        MachineOperandView::Old(_) => operand,
     };
     if let Some(count) = producer.counted_application() {
         hash_held_count(count.payload_creation(), &mut hash);
@@ -3007,18 +2979,6 @@ pub(crate) fn held_operand_fingerprint(operand: MachineOperandView<'_>) -> Optio
                 }
                 _ => None,
             }
-        }
-        MachineOperandView::Old(_) => {
-            hash_held_atom(operand, &mut hash)?;
-            operand
-                .binary_roots()
-                .map(|(_, _, children)| children)
-                .or_else(|| {
-                    operand
-                        .float_operation()?
-                        .binary_roots()
-                        .map(|(_, children)| children)
-                })
         }
     };
     if let Some(children) = children {
@@ -3043,7 +3003,6 @@ pub(crate) fn value_holds_operand(value: &ExecutionValue, operand: MachineOperan
     match operand {
         // TODO(M5-delete): U — surface_synthesis's local aggregate field
         // spelling passes a written read word.
-        MachineOperandView::Old(term) => value.matches_written_integer(term),
         MachineOperandView::Shared(root) => match recorded_integer_of(operand) {
             Some(read @ RecordedInteger::Read(..)) => {
                 recorded_value_integer(value).is_some_and(|held| held == read)
@@ -3082,7 +3041,6 @@ fn recorded_program_integer(value: &ProgramValue) -> Option<RecordedInteger<'_>>
 /// recorded-local key.
 pub(crate) fn recorded_integer_of(operand: MachineOperandView<'_>) -> Option<RecordedInteger<'_>> {
     match operand {
-        MachineOperandView::Old(term) => Some(RecordedInteger::from(term)),
         MachineOperandView::Shared(_) => RecordedInteger::from_operand(operand).or_else(|| {
             let (load, kind) = operand.held_read_identity()?;
             Some(RecordedInteger::Read(load.id(), kind))
@@ -3258,9 +3216,6 @@ fn held_value_is_kernel_integer(held: &StoredExecutionValue, term: &KernelTerm) 
         held.native_payload()
             .and_then(recorded_integer_operand)
             .is_some_and(|operand| match operand {
-                MachineOperandView::Old(bits) => {
-                    KernelTermImport::default().machine(format, bits) == *term
-                }
                 MachineOperandView::Shared(root) => {
                     match (
                         RecordedInteger::from_operand(operand),
@@ -3547,6 +3502,7 @@ impl LocalEnvironment {
         })
     }
 
+    #[cfg(test)]
     /// The names, in name order, of the scalar objects whose recorded key is
     /// `recorded`: its bucket, each compared by its own recorded key.
     pub(crate) fn names_holding_recorded<'a, 't>(
@@ -14536,7 +14492,6 @@ mod local_variable_spelling_tests {
         }
         match recorded_integer_operand(value.native_payload()?)? {
             MachineOperandView::Shared(root) => Some(root),
-            MachineOperandView::Old(_) => None,
         }
     }
 

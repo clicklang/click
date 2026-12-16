@@ -1338,8 +1338,6 @@ impl Ord for AddressObjectClass {
 /// its declaration where the application is made, never from the format a
 /// context reads the result at. A payload, not an identity: one function
 /// declares one result type, so it never distinguishes two applications.
-/// Transitional on `OldMachineTerm::ClickFunctionApplication`; it goes when
-/// calls are interned as shared applications where they are made.
 #[derive(Clone, Debug, Default)]
 pub struct DeclaredResultType(Option<crate::kernel::KernelType>);
 
@@ -1386,236 +1384,7 @@ impl std::hash::Hash for DeclaredResultType {
     fn hash<H: std::hash::Hasher>(&self, _: &mut H) {}
 }
 
-#[derive(Clone, Eq, PartialEq, Hash, Ord, PartialOrd)]
-#[repr(isize)]
-pub enum OldMachineTerm {
-    /// A typed literal producer held in a native word slot. Its position
-    /// preserves the written scalar order and hash used by stored facts.
-    RetainedLiteral(SharedMachineLeaf),
-    RetainedVariable(RetainedMachineVariable),
-    /// The written operator format selects signed or unsigned division,
-    /// remainder and right shift. Each operand retains its typed producer,
-    /// including a shift count whose width differs from the result.
-    /// Field order keeps the historical word ordering by operator, then format.
-    RetainedBinary {
-        op: MachineBinaryOp,
-        format: MachineIntegerType,
-        left: kernel_term::StoredBinaryOperand,
-        right: kernel_term::StoredBinaryOperand,
-    },
-    /// The typed unary producer held by a native word field.
-    RetainedUnary(kernel_term::StoredMachineUnary),
-    If {
-        condition: StoredConditionTerm,
-        then_term: Box<OldMachineTerm>,
-        else_term: Box<OldMachineTerm>,
-    },
-    RangeFold {
-        start: Box<OldMachineTerm>,
-        end: Box<OldMachineTerm>,
-        initial: Box<OldMachineTerm>,
-        accumulator: Variable,
-        item: Variable,
-        body: Box<OldMachineTerm>,
-    },
-    /// An opaque application retained across one-step unfolding of a total
-    /// pure Click function at symbolic arguments.
-    PureFunctionApplication {
-        name: String,
-        arguments: Vec<OldMachineTerm>,
-    },
-    /// A Click function application remains a logical term until a checked
-    /// function-unfold step exposes its definition. Unlike the legacy
-    /// bitvector-only application above, Click arguments retain their source
-    /// sorts and state-indexed array references.
-    ClickFunctionApplication {
-        name: String,
-        arguments: Vec<PureFunctionArgument>,
-        /// Transitional: the callee's declared result type, carried until
-        /// the call is interned as a [`SharedPureApplication`]. It is not
-        /// part of the term's identity.
-        declared: DeclaredResultType,
-    },
-    /// Exhaustive elimination of an algebraic value. Unknown scrutinees stay
-    /// symbolic; a checked reduction selects an arm only after the scrutinee
-    /// is known to be a constructor.
-    AlgebraicMatch {
-        scrutinee: Box<AlgebraicTerm>,
-        arms: Vec<AlgebraicBitvectorMatchArm>,
-    },
-    /// The value a read of `LoadKind` at the pointer returns in the state.
-    /// Its identity is the interned [`Load`] its [`LoadCell`] holds, the
-    /// point's read key and the cell, and its kind (`design/loads.md`, step
-    /// 3a): the [`ReadPoint`] is the producer's selection, which consumers
-    /// branch on, and compares equal to every other. The kind is part of the
-    /// identity: two reads of one address that differ in width or, below
-    /// four bytes, in signedness return different values, so they are
-    /// different terms. See [`LoadKind`] and [`WrittenMachineRead`].
-    MemoryLoad(WrittenMachineRead),
-    /// The physical LP64 address bits of an object pointer. This numeric
-    /// observation carries no provenance or selected bounds. Complete C
-    /// integer copies retain that information separately in PointerInteger.
-    /// Checked tag identities can recover address bits, never pointer bounds.
-    /// The annotation retains the source object class for a later cast and
-    /// does not participate in equality, ordering, or hashing.
-    IntegerAddress(Box<Address>, AddressObjectClass),
-    IntegerToMachine {
-        value: SharedIntegerTerm,
-        destination: MachineIntegerType,
-    },
-    /// Integral conversion of `value`, read at `from`, to `to`, modulo the
-    /// destination width. One node for every conversion; `spelling` keeps
-    /// the constructor that wrote it, so a conversion spelled by a legacy
-    /// per-pair constructor stays a different term from the
-    /// [`MachineCastSpelling::Generic`] one of the same formats. A legacy
-    /// spelling fixes its formats ([`MachineCastSpelling::legacy_formats`]):
-    /// the low word ([`MachineCastSpelling::UInt32From64`]) reads its operand
-    /// as the 64 bits of a `uint64`, whatever the operand's signedness.
-    /// The spelling precedes the formats so the derived order of the conversions is the
-    /// order their per-pair variants had (`design/machine-integers.md`,
-    /// "Stage 3").
-    Cast {
-        spelling: MachineCastSpelling,
-        value: Box<OldMachineTerm>,
-        from: MachineIntegerType,
-        to: MachineIntegerType,
-    },
-    FloatArithmetic(kernel_term::StoredFloatArithmetic),
-    /// Rule C1 (`design/machine-integers.md`, Stage 5): the integer value of
-    /// the `Bool` `value` at the format `to`, `value as to`. It is 1 when
-    /// `value` holds and 0 otherwise, which lie in every format, so it owes
-    /// nothing and its word is 1 or 0 at every width. A specification `Bool`
-    /// travels in a `ProgramValue::Bool` as its cast to `uint8`, the byte a `bool`
-    /// cell holds. Its truth is `value`. This variant follows the preexisting
-    /// variants to preserve their relative order.
-    /// Its discriminant also keeps the following atomic memory keys aligned
-    /// with their existing cold hashes after retirement of the four float trees.
-    BoolCast {
-        to: MachineIntegerType,
-        value: StoredConditionTerm,
-    } = 17,
-    /// A typed leaf crossing an interface which still carries old machine syntax.
-    SharedLeaf(SharedMachineLeaf),
-    /// The element count, a `UInt64`, of the slice a slice-valued pure
-    /// application returns (`design/rust-slice-values.md`, step 2b-iii-b-ii):
-    /// `f(x).len()`. The slice's thin part is based on
-    /// `AddressBase::PureFunctionApplication` of the same application, so one
-    /// application names both components. It is keyed by the application's
-    /// identity and is never an integer application of the function's name,
-    /// which would be another function of that name. It follows the
-    /// preexisting variants, so their derived order is unchanged.
-    PureApplicationCount(SharedPureApplication),
-}
-
-/// The derived `Debug` spelling of every variant, except that a constant
-/// keeps the spelling of the per-format variant it had before decision G9
-/// (`Constant(7)`, `UInt32Constant(7)`, `Int64Constant(-1)`,
-/// `UInt64Constant(7)`, `MachineIntegerConstant(..)`): a diagnostic that
-/// prints a term with `{:?}` prints what it printed.
-impl std::fmt::Debug for OldMachineTerm {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::RetainedLiteral(leaf) | Self::SharedLeaf(leaf) => leaf.fmt(f),
-            Self::PureApplicationCount(application) => f
-                .debug_tuple("PureApplicationCount")
-                .field(application)
-                .finish(),
-            Self::RetainedVariable(leaf) => {
-                f.debug_tuple("Variable").field(leaf.variable()).finish()
-            }
-            Self::RetainedBinary {
-                op,
-                format,
-                left,
-                right,
-            } => f
-                .debug_struct("Binary")
-                .field("op", op)
-                .field("format", format)
-                .field("left", left)
-                .field("right", right)
-                .finish(),
-            Self::RetainedUnary(unary) => unary.fmt(f),
-            Self::If {
-                condition,
-                then_term,
-                else_term,
-            } => f
-                .debug_struct("If")
-                .field("condition", condition)
-                .field("then_term", then_term)
-                .field("else_term", else_term)
-                .finish(),
-            Self::RangeFold {
-                start,
-                end,
-                initial,
-                accumulator,
-                item,
-                body,
-            } => f
-                .debug_struct("RangeFold")
-                .field("start", start)
-                .field("end", end)
-                .field("initial", initial)
-                .field("accumulator", accumulator)
-                .field("item", item)
-                .field("body", body)
-                .finish(),
-            Self::PureFunctionApplication { name, arguments } => f
-                .debug_struct("PureFunctionApplication")
-                .field("name", name)
-                .field("arguments", arguments)
-                .finish(),
-            Self::ClickFunctionApplication {
-                name, arguments, ..
-            } => f
-                .debug_struct("ClickFunctionApplication")
-                .field("name", name)
-                .field("arguments", arguments)
-                .finish(),
-            Self::AlgebraicMatch { scrutinee, arms } => f
-                .debug_struct("AlgebraicMatch")
-                .field("scrutinee", scrutinee)
-                .field("arms", arms)
-                .finish(),
-            Self::MemoryLoad(read) => read.fmt_word(f),
-            Self::IntegerAddress(pointer, class) => f
-                .debug_tuple("IntegerAddress")
-                .field(pointer)
-                .field(class)
-                .finish(),
-            Self::IntegerToMachine { value, destination } => f
-                .debug_struct("IntegerToMachine")
-                .field("value", value)
-                .field("destination", destination)
-                .finish(),
-            // A conversion prints as the variant its spelling replaced.
-            Self::Cast {
-                spelling: MachineCastSpelling::Generic,
-                value,
-                from,
-                to,
-            } => f
-                .debug_struct("MachineIntegerCast")
-                .field("value", value)
-                .field("source", from)
-                .field("destination", to)
-                .finish(),
-            Self::Cast {
-                spelling, value, ..
-            } => f.debug_tuple(spelling.name()).field(value).finish(),
-            Self::FloatArithmetic(operation) => operation.fmt(f),
-            Self::BoolCast { to, value } => f
-                .debug_struct("BoolCast")
-                .field("to", to)
-                .field("value", value)
-                .finish(),
-        }
-    }
-}
-
-/// The operator of a machine binary term ([`OldMachineTerm::RetainedBinary`]).
+/// The operator of a machine binary term.
 /// Signedness comes from the term's format: `Divide`, `Remainder` and
 /// `ShiftRight` are signed (arithmetic) at a signed format and unsigned
 /// (logical) at an unsigned one.
@@ -1633,7 +1402,7 @@ pub enum MachineBinaryOp {
     BitwiseXor,
 }
 
-/// The operator of a machine unary term ([`OldMachineTerm::RetainedUnary`]).
+/// The operator of a machine unary term.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub enum MachineUnaryOp {
     BitwiseNot,
@@ -2097,9 +1866,8 @@ macro_rules! integer_c_value {
 }
 pub(crate) use integer_c_value;
 
-/// The constructor that spelled a [`OldMachineTerm::Cast`] (and a kernel
-/// `MachineCast`): the generic conversion, or one of the six legacy
-/// per-pair conversions, each with fixed formats. Part of a conversion's
+/// The encoding of a machine conversion. The generic conversion and the six
+/// per-pair conversions retain the written formats. Part of a conversion's
 /// identity, so the legacy and generic spellings of one pair of formats stay
 /// different terms, as they were different variants.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
@@ -2143,25 +1911,6 @@ impl MachineCastSpelling {
         }
     }
 }
-
-/// Match a cast by spelling and optionally bind its child.
-/// [`MachineCastSpelling::legacy_formats`] fixes the formats of each legacy spelling.
-macro_rules! cast_term {
-    ($spelling:ident, _ $(,)?) => {
-        $crate::kernel::OldMachineTerm::Cast {
-            spelling: $crate::kernel::MachineCastSpelling::$spelling,
-            ..
-        }
-    };
-    ($spelling:ident, $value:pat $(,)?) => {
-        $crate::kernel::OldMachineTerm::Cast {
-            spelling: $crate::kernel::MachineCastSpelling::$spelling,
-            value: $value,
-            ..
-        }
-    };
-}
-pub(crate) use cast_term;
 
 /// Matches the [`BitvectorUnaryOp`] of a legacy-spelled conversion:
 /// `cast_op!(UInt64FromInt64)`; build one with
@@ -4933,9 +4682,7 @@ pub enum AlgebraicTermNode {
         then_term: Box<AlgebraicTerm>,
         else_term: Box<AlgebraicTerm>,
     },
-    /// The value of an abstract type parameter that memory `memory` holds at
-    /// `pointer`, a generic struct's field: the algebraic counterpart of a
-    /// [`OldMachineTerm::MemoryLoad`].
+    /// The value of a generic struct field at the selected memory point.
     MemoryLoad {
         point: ProgramPoint,
         pointer: Box<Address>,
@@ -5253,15 +5000,6 @@ pub enum AlgebraicValue {
     Program(ProgramValue),
     Integer(IntegerTerm),
     Algebraic(AlgebraicTerm),
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
-pub struct AlgebraicBitvectorMatchArm {
-    pub variant: String,
-    pub bindings: Vec<AlgebraicValue>,
-    pub body: OldMachineTerm,
-    /// The written names of `bindings`, for printing only.
-    pub binding_names: BindingNames,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
@@ -8273,8 +8011,6 @@ pub struct VerifiedFunctionRule {
     pub(super) checked_callees: Option<Arc<BTreeSet<crate::kernel::termination::CallDependency>>>,
 }
 
-impl VerifiedFunctionRule {}
-
 /// A nominal, body-independent behavioral interface for an indirect call.
 ///
 /// Named contracts retain only their nominal name and this checked interface.
@@ -8676,8 +8412,6 @@ pub struct TerminationError {
     pub(super) function: Option<String>,
     pub(super) kind: TerminationErrorKind,
 }
-
-impl VerifiedFunctionTerminationRule {}
 
 /// Kernel-checked evidence that a checked proof discharged one proposition at
 /// one exact function outcome. Contract finalization finds this evidence by
@@ -17538,15 +17272,6 @@ pub struct PropositionDerivation {
     pub(super) rule: PropositionDerivationRule,
 }
 
-/// An order edge's endpoint as its producer handed it over: a written
-/// word's key, or a root. A root is keyed only where an endpoint is matched,
-/// so retaining an edge interns nothing.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(in crate::kernel) enum OrderStepEndpoint {
-    Written(super::assumptions::checked_scalar_facts::ScalarOperandKey),
-    Root(KernelTerm),
-}
-
 /// One exact signed-order edge retained by an atomic derivation.
 ///
 /// The edge is oriented from `lower` to `upper`; `strict` distinguishes `<`
@@ -17554,8 +17279,8 @@ pub(in crate::kernel) enum OrderStepEndpoint {
 /// instead of rediscovering it from an unordered premise set.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SignedOrderDerivationStep {
-    pub(super) lower: OrderStepEndpoint,
-    pub(super) upper: OrderStepEndpoint,
+    pub(super) lower: KernelTerm,
+    pub(super) upper: KernelTerm,
     pub(super) strict: bool,
     pub(super) premise: Proposition,
 }

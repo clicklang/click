@@ -633,9 +633,7 @@ fn a_bool_binder_takes_the_truth_of_its_instance() {
         flag,
         &cast(&instance),
     );
-    let MachineOperandView::Shared(root) = substituted.operand_view() else {
-        unreachable!("a typed word substitutes to a typed word")
-    };
+    let MachineOperandView::Shared(root) = substituted.operand_view();
     assert_eq!(root, &cast(&instance));
 }
 #[cfg(test)]

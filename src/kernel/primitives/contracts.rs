@@ -4183,11 +4183,7 @@ impl ExecutionValue {
             None if let Some(leaf) = operand.written_leaf() => {
                 KernelTerm::from_written_leaf(source, leaf)?
             }
-            None => KernelTerm::retained_machine_operand_in(
-                &mut KernelTermImport::for_exact_field_inputs(),
-                source,
-                operand,
-            ),
+            None => KernelTerm::retained_machine_operand(source, operand),
         };
         Some(KernelTerm::machine_cast_shared(encoding, source, T::UInt64, input).into())
     }
@@ -4204,20 +4200,6 @@ pub(crate) fn range_element_address(
 ) -> Address {
     let root = match word {
         MachineOperandView::Shared(root) => root,
-        MachineOperandView::Old(input) => {
-            return match kind {
-                RangeIndexKind::Int32 => base.offset_by_elements(
-                    crate::kernel::MachineOperandView::Old(input),
-                    element_width,
-                ),
-                RangeIndexKind::UInt64 => base.offset_by_typed_elements(
-                    crate::kernel::MachineOperandView::Old(input),
-                    element_width,
-                    true,
-                    true,
-                ),
-            };
-        }
     };
     let width = i64::from(element_width);
     let displacement = match kind {

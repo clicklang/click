@@ -107,7 +107,6 @@ fn condition_comparison_key(condition: &StoredConditionTerm, truth: bool) -> Opt
                 root.ty() == &crate::kernel::KernelType::Program(format.program_type())
                     && root.is_shared_machine_operand()
             }
-            MachineOperandView::Old(_) => true,
         })
     {
         // These operands are already at the comparison's width. A key only
@@ -961,12 +960,6 @@ impl PureFactContext {
         left: MachineOperandView<'_>,
         right: MachineOperandView<'_>,
     ) -> Option<bool> {
-        if let (MachineOperandView::Old(a), MachineOperandView::Old(b)) = (left, right) {
-            return self.exact_written_condition_value(&StoredConditionTerm::int32_equal(
-                a.clone(),
-                b.clone(),
-            ));
-        }
         let mut operands = [left, right].map(|operand| {
             if let Some(value) = operand.word32_constant() {
                 OperandKey::Constant(u128::from(value))

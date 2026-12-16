@@ -104,13 +104,6 @@ impl KernelMemoryRead {
         )
     }
 
-    /// Explicit output for callers that still return a native machine value.
-    #[cfg(test)]
-    #[track_caller]
-    pub(crate) fn written_scalar(&self, kind: LoadKind) -> OldMachineTerm {
-        self.written_read(kind).into_word()
-    }
-
     /// The operand of a read a rewrite selected in place of an owned read.
     /// A rewrite's selection is a read site: its load is interned as one,
     /// as naming the read does ([`Self::written_read`]), so the descriptor
@@ -177,20 +170,6 @@ impl KernelTermImport {
         self.machine_input_requires_export = true;
         crate::kernel::eval::registered_scalar_read_term(variable, format)
     }
-
-    pub(super) fn scalar_read(
-        &mut self,
-        format: MachineIntegerType,
-        value: &OldMachineTerm,
-    ) -> Option<KernelTerm> {
-        match value {
-            OldMachineTerm::MemoryLoad(read) => Some(KernelTerm::imported_read(format, read)),
-            OldMachineTerm::RetainedVariable(variable) => {
-                self.registered_variable_read(format, variable.variable())
-            }
-            _ => None,
-        }
-    }
 }
 
 impl KernelTerm {
@@ -232,6 +211,7 @@ impl KernelTerm {
         )
     }
 
+    #[cfg(test)]
     fn imported_read(format: MachineIntegerType, read: &WrittenMachineRead) -> Self {
         if format.format().bits() == 128
             && LoadKind::of_type(format.program_type()) == Some(read.kind())
@@ -243,6 +223,7 @@ impl KernelTerm {
         read.producer(format)
     }
 
+    #[cfg(test)]
     /// A compared read can outlive its producing memory arena. Preserve the
     /// existing load handle for consumers that request its written operand.
     pub(in crate::kernel::primitives) fn compared_read_operand(
@@ -477,7 +458,7 @@ impl KernelTerm {
     /// descriptor can be present before an output is requested.
     #[cfg(test)]
     pub(crate) fn has_exported_machine_leaf(&self) -> bool {
-        self.0.machine_leaf.has_export() || self.has_boxed_machine_output()
+        self.has_boxed_machine_output()
     }
 
     pub(crate) fn scalar_read_descriptor(

@@ -24,9 +24,8 @@ mod float;
 mod machine;
 mod written_binary;
 pub use written_binary::StoredBinaryOperand;
-mod written_unary;
-pub use written_unary::StoredMachineUnary;
 mod written_key;
+mod written_unary;
 mod written_word;
 pub(crate) use float::FloatOperandView;
 pub use float::{KernelFloatCall, KernelFloatType, RetainedFloat, StoredFloatArithmetic};
@@ -586,24 +585,12 @@ impl Hash for KernelObservedArgument {
 #[derive(Default)]
 struct MachineLeafCache(std::sync::OnceLock<MachineLeaf>);
 enum MachineLeaf {
-    #[cfg(test)]
-    Old(OldMachineTerm),
     Address(Address),
     Read(WrittenMachineRead),
     Application(SharedPureApplication),
     BooleanApplication(Arc<PureApplicationIdentity>),
 }
 impl MachineLeafCache {
-    #[cfg(test)]
-    fn get_or_init(&self, build: impl FnOnce() -> OldMachineTerm) -> &OldMachineTerm {
-        match self.0.get_or_init(|| MachineLeaf::Old(build())) {
-            MachineLeaf::Old(value) => value,
-            MachineLeaf::Application(application) => application.native_call(),
-            MachineLeaf::BooleanApplication(_) | MachineLeaf::Read(_) | MachineLeaf::Address(_) => {
-                unreachable!("written leaf")
-            }
-        }
-    }
     fn select_read(&self, build: impl FnOnce() -> WrittenMachineRead) -> &WrittenMachineRead {
         let MachineLeaf::Read(read) = self.0.get_or_init(|| MachineLeaf::Read(build())) else {
             unreachable!("an integer read holds a read descriptor")
@@ -611,10 +598,6 @@ impl MachineLeafCache {
         read
     }
 
-    #[cfg(test)]
-    fn has_export(&self) -> bool {
-        matches!(self.0.get(), Some(MachineLeaf::Old(_)))
-    }
     fn retain_application(&self, application: &SharedPureApplication) {
         crate::instrumentation::record_deterministic_work(1);
         self.0
@@ -2458,79 +2441,9 @@ impl KernelTerm {
         format: MachineIntegerType,
         operand: MachineOperandView<'_>,
     ) -> Self {
-        Self::retained_machine_operand_in(&mut KernelTermImport::default(), format, operand)
-    }
-
-    pub(in crate::kernel) fn retained_machine_operand_in(
-        import: &mut KernelTermImport,
-        format: MachineIntegerType,
-        operand: MachineOperandView<'_>,
-    ) -> Self {
         match operand {
             MachineOperandView::Shared(root) => root.with_machine_observation_type(format),
-            MachineOperandView::Old(OldMachineTerm::RetainedBinary {
-                format: operator_format,
-                op,
-                left,
-                right,
-            }) => {
-                let root = Self::from_stored_binary(format, *operator_format, *op, [left, right]);
-                import.retained_operator_input(&root, format)
-            }
-            MachineOperandView::Old(OldMachineTerm::RetainedUnary(unary)) => {
-                unary.root().with_machine_observation_type(format)
-            }
-            MachineOperandView::Old(_) if operand.cast().is_some() => {
-                let (encoding, source, destination, child) = operand.cast().unwrap();
-                Self::machine_cast_shared(
-                    encoding,
-                    source,
-                    destination,
-                    Self::retained_machine_operand_in(import, source, child),
-                )
-                .with_machine_observation_type(format)
-            }
-            MachineOperandView::Old(OldMachineTerm::If {
-                condition,
-                then_term,
-                else_term,
-            }) => Self::machine_if_shared(
-                format,
-                [
-                    condition.kernel_operand(),
-                    Self::retained_machine_operand_in(
-                        import,
-                        format,
-                        MachineOperandView::Old(then_term),
-                    ),
-                    Self::retained_machine_operand_in(
-                        import,
-                        format,
-                        MachineOperandView::Old(else_term),
-                    ),
-                ],
-            ),
-            MachineOperandView::Old(value) => import.retained_word(format, value),
         }
-    }
-
-    /// Import a complete operand for a numeric observation. Partial
-    /// arithmetic admission is a checker predicate, not a choice of syntax.
-    pub(crate) fn retained_native_machine_operand(
-        format: MachineIntegerType,
-        value: &OldMachineTerm,
-    ) -> Self {
-        KernelTermImport::default().retained_word(format, value)
-    }
-
-    /// Preserve the exact native operand for an output that must reproduce
-    /// its written syntax. Compound inputs can carry distinct declaration
-    /// metadata even when they compare equal.
-    pub(in crate::kernel) fn written_machine_operand(
-        format: MachineIntegerType,
-        value: &OldMachineTerm,
-    ) -> Self {
-        Self::owned_written_machine_operand(format, value.clone())
     }
 
     /// Retain a written operand at a new parent without resolving a named read.
@@ -2540,40 +2453,7 @@ impl KernelTerm {
     ) -> Self {
         match operand {
             MachineOperandView::Shared(root) => root.with_machine_observation_type(format),
-            MachineOperandView::Old(word) => Self::written_machine_operand(format, word),
         }
-    }
-
-    pub(in crate::kernel) fn owned_written_machine_operand(
-        format: MachineIntegerType,
-        value: OldMachineTerm,
-    ) -> Self {
-        if let OldMachineTerm::PureApplicationCount(application) = &value {
-            return Self::count_for_observation(format, application, false);
-        }
-        if let OldMachineTerm::RetainedBinary {
-            format: operator_format,
-            op,
-            left,
-            right,
-        } = &value
-        {
-            return Self::from_stored_binary(format, *operator_format, *op, [left, right]);
-        }
-        if let OldMachineTerm::RetainedUnary(unary) = &value {
-            return unary.root().with_machine_observation_type(format);
-        }
-        if let Some(root) = Self::from_written_machine_leaf(format, &value) {
-            return root;
-        }
-        if let OldMachineTerm::PureFunctionApplication { name, arguments } = value {
-            return Self::written_word_call(
-                format,
-                name,
-                arguments.into_iter().map(WrittenWordSlot::from),
-            );
-        }
-        Self::from_written_word_slot(format, value.into())
     }
 
     pub(in crate::kernel) fn written_mixed_call(
@@ -2739,10 +2619,6 @@ impl KernelTerm {
             ApplicationArgumentView::Descriptor(argument) => Self::native_argument_type(argument),
         };
         Self::intern(ty, KernelTermNode::CallArgument(slot))
-    }
-
-    fn imported_scalar(ty: ProgramType, value: &OldMachineTerm) -> Self {
-        Self::exact_scalar_input(ty, WrittenWordInput::new(value.clone()))
     }
 
     #[cfg(test)]

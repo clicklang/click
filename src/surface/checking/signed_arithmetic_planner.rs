@@ -1022,10 +1022,8 @@ fn int32_operands<'a>(term: Word<'a>, ops: &[Op]) -> Option<(Op, [Word<'a>; 2])>
 /// Preserve the selected root (including unsigned order operands).
 /// A comparison can also supply a word from a written predicate slot.
 fn node_root(term: Word<'_>) -> crate::kernel::KernelTerm {
-    if let Word::Shared(root) = term {
-        return root.clone();
-    }
-    crate::kernel::KernelTerm::retained_machine_operand(MachineIntegerType::Int32, term)
+    let Word::Shared(root) = term;
+    root.clone()
 }
 
 #[derive(Default)]

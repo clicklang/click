@@ -254,68 +254,7 @@ impl KernelMatch {
             .collect();
         Some(Self::new(KernelType::Integer, scrutinee, arms).expect("native Integer match types"))
     }
-    pub(crate) fn import_machine(
-        import: &mut KernelTermImport,
-        format: MachineIntegerType,
-        value: &OldMachineTerm,
-    ) -> Option<Self> {
-        if !matches!(value, OldMachineTerm::AlgebraicMatch { .. }) {
-            return None;
-        }
-        // Nested arms have the same result carrier. Import each match once,
-        // while non-match bodies retain their written leaf or expression.
-        let mut pending = vec![(value, false)];
-        let mut bodies = Vec::new();
-        while let Some((word, finish)) = pending.pop() {
-            let OldMachineTerm::AlgebraicMatch { scrutinee, arms } = word else {
-                bodies.push(KernelTerm::retained_machine_operand(format, word.into()));
-                continue;
-            };
-            if !finish {
-                pending.push((word, true));
-                pending.extend(arms.iter().rev().map(|arm| (&arm.body, false)));
-                continue;
-            }
-            let children = bodies.split_off(bodies.len() - arms.len());
-            let matched = Self::from_scalar_arm_bodies(
-                import,
-                format.program_type(),
-                scrutinee,
-                arms,
-                children.into_iter(),
-            );
-            if pending.is_empty() {
-                return Some(matched);
-            }
-            bodies.push(matched.into_term());
-        }
-        unreachable!("machine match root")
-    }
 
-    pub(super) fn from_scalar_arm_bodies(
-        import: &mut KernelTermImport,
-        ty: ProgramType,
-        scrutinee: &AlgebraicTerm,
-        arms: &[AlgebraicBitvectorMatchArm],
-        bodies: impl ExactSizeIterator<Item = KernelTerm>,
-    ) -> Self {
-        debug_assert_eq!(arms.len(), bodies.len());
-        let scrutinee = import.algebraic(scrutinee);
-        let arms = arms
-            .iter()
-            .zip(bodies)
-            .map(|(arm, body)| {
-                KernelMatchArm::import(
-                    import,
-                    &arm.variant,
-                    &arm.bindings,
-                    body,
-                    &arm.binding_names,
-                )
-            })
-            .collect();
-        Self::new(KernelType::Program(ty), scrutinee, arms).expect("written scalar match types")
-    }
     pub(crate) fn import_algebraic(
         import: &mut KernelTermImport,
         value: &AlgebraicTerm,
@@ -379,89 +318,10 @@ impl KernelMatch {
                 .collect::<Result<_, &'static str>>()?,
         })
     }
-    #[cfg(test)]
-    pub(crate) fn export_machine(
-        &self,
-        export: &mut KernelTermExport,
-    ) -> Result<OldMachineTerm, &'static str> {
-        let KernelType::Program(ty) = self.result_type else {
-            return Err("expected machine match");
-        };
-        let export_body = match ty {
-            ProgramType::Bool | ProgramType::Float32 | ProgramType::Float64 => {
-                |body: &KernelTerm| match KernelTermExport::default().argument(body)? {
-                    PureFunctionArgument::Value(ProgramValue::Bool(word)) => {
-                        KernelTermExport::condition_machine_operand(word.operand_root())
-                    }
-                    PureFunctionArgument::Value(ProgramValue::Float32(word)) => {
-                        KernelTermExport::float_machine(word.root())
-                    }
-                    PureFunctionArgument::Value(ProgramValue::Float64(word)) => {
-                        KernelTermExport::float_machine(word.root())
-                    }
-                    _ => Err("expected scalar match arm"),
-                }
-            }
-            ty if MachineIntegerType::from_program_type(ty).is_some() => KernelTermExport::machine,
-            _ => return Err("expected machine match"),
-        };
-        // A nested match contributes one completed word to its enclosing arm.
-        // Moving those words avoids cloning or recursing through boxed prefixes.
-        enum Task<'a> {
-            Match(&'a KernelMatch),
-            Body(&'a KernelTerm),
-            Finish(&'a KernelMatch),
-        }
-        let mut pending = vec![Task::Match(self)];
-        let mut bodies = Vec::new();
-        while let Some(task) = pending.pop() {
-            match task {
-                Task::Match(matched) => {
-                    pending.push(Task::Finish(matched));
-                    pending.extend(matched.arguments[1..].iter().rev().map(Task::Body));
-                }
-                Task::Body(body) => match body.node() {
-                    KernelTermNode::Match(nested) => pending.push(Task::Match(nested)),
-                    _ => bodies.push(export_body(body)?),
-                },
-                Task::Finish(matched) => {
-                    let words = bodies.split_off(bodies.len() - matched.arms.len());
-                    bodies.push(matched.export_scalar_arms(export, words.into_iter())?);
-                }
-            }
-        }
-        bodies.pop().ok_or("missing match output")
-    }
 
     #[cfg(test)]
     pub(in crate::kernel) fn scalar_output_count() -> usize {
         SCALAR_MATCH_OUTPUTS.with(std::cell::Cell::get)
-    }
-
-    #[cfg(test)]
-    pub(super) fn export_scalar_arms(
-        &self,
-        export: &mut KernelTermExport,
-        bodies: impl ExactSizeIterator<Item = OldMachineTerm>,
-    ) -> Result<OldMachineTerm, &'static str> {
-        SCALAR_MATCH_OUTPUTS.with(|count| count.set(count.get() + 1));
-        debug_assert_eq!(self.arms.len(), bodies.len());
-        Ok(OldMachineTerm::AlgebraicMatch {
-            scrutinee: self.export_scrutinee(export)?,
-            arms: self
-                .arms
-                .iter()
-                .zip(bodies)
-                .map(|(arm, body)| {
-                    Ok(AlgebraicBitvectorMatchArm {
-                        variant: arm.variant.clone(),
-                        bindings: arm.export_bindings(export)?,
-                        body,
-                        binding_names: arm.binding_names.clone(),
-                    })
-                })
-                .collect::<Result<_, &'static str>>()?,
-        })
     }
 }
 
@@ -689,10 +549,7 @@ mod tests {
                     assert_eq!(value.program_type(), program_type);
                     let (_, MachineOperandView::Shared(retained)) = value
                         .written_integer_operand()
-                        .expect("exact wide declaration")
-                    else {
-                        panic!("expected a retained wide declaration");
-                    };
+                        .expect("exact wide declaration");
                     assert_eq!(retained, binding);
                     assert_eq!(matched.arms[0].binding_names.get(0), Some("field"));
                     current = &matched.arguments[1];

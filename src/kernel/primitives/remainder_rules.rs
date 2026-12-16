@@ -81,21 +81,14 @@ fn same_division_guard_operand(
     left: crate::kernel::MachineOperandView<'_>,
     right: crate::kernel::MachineOperandView<'_>,
 ) -> bool {
-    use crate::kernel::{KernelTermImport, MachineOperandView as V};
+    use crate::kernel::MachineOperandView as V;
     if crate::kernel::machine_operand_syntax_cmp(left, right).is_eq() {
         return true;
     }
     match (left, right) {
-        (V::Old(a), V::Old(b)) => a == b,
         (V::Shared(a), V::Shared(b)) => {
             a.with_machine_observation_type(MachineIntegerType::Int32)
                 == b.with_machine_observation_type(MachineIntegerType::Int32)
-        }
-        (V::Shared(shared), V::Old(native)) | (V::Old(native), V::Shared(shared)) => {
-            KernelTermImport::default()
-                .machine_arithmetic(MachineIntegerType::Int32, native)
-                .as_ref()
-                == Some(&shared.with_machine_observation_type(MachineIntegerType::Int32))
         }
     }
 }

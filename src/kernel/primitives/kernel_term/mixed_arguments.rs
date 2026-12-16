@@ -527,10 +527,7 @@ fn selected_machine_call_values_keep_the_producer_during_typed_read_recording() 
     let selected = get_at(&point, &result_cell, ReadType::Integer(format)).unwrap();
     assert_eq!(selected.root(), Some(&descriptor));
     let (actual_format, MachineOperandView::Shared(root)) =
-        selected.value().written_machine().unwrap()
-    else {
-        panic!("retained producer");
-    };
+        selected.value().written_machine().unwrap();
     assert_eq!(actual_format, format);
     assert_eq!(
         Some(root),
