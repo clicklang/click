@@ -6056,7 +6056,7 @@ mod assert_spelling_tests {
 
         for facts in [Vec::new(), vec![a_nonzero]] {
             let fact_list = PureFactList::from_source(&facts);
-            let proof = Proof::for_fixed_state_frontier_of_list(
+            let proof = Proof::for_fixed_state_frontier(
                 crate::surface::ClaimId::test("disjunctive assert"),
                 0,
                 &fact_list,
