@@ -2550,8 +2550,8 @@ impl<'a> RecordedInteger<'a> {
                     StoredConditionTerm::from_root(operand.clone())?,
                 ))
             }
-            MachineOperandView::Old(OldMachineTerm::MemoryLoad(_, cell, kind)) => {
-                Some(Self::Read(cell.load().id(), *kind))
+            MachineOperandView::Old(OldMachineTerm::MemoryLoad(read)) => {
+                Some(Self::Read(read.load_id(), read.kind()))
             }
             MachineOperandView::Old(term) => Some(Self::Compound(term)),
             MachineOperandView::Shared(root)

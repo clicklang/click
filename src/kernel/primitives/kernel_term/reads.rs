@@ -144,18 +144,7 @@ impl KernelTermImport {
         value: &OldMachineTerm,
     ) -> Option<KernelTerm> {
         match value {
-            OldMachineTerm::MemoryLoad(_, cell, kind)
-                if format.format().bits() == 128
-                    && LoadKind::of_type(format.program_type()) == Some(*kind) =>
-            {
-                // Import preserves the selected descriptor across registry
-                // reset. UInt64 cast admission checks registration separately.
-                let read = WrittenMachineRead::from_word(value.clone()).ok()?;
-                Some(KernelTerm::from_owned_machine_read(format, read))
-            }
-            OldMachineTerm::MemoryLoad(point, address, kind) => {
-                KernelTerm::scalar_read_descriptor(format, point, address, *kind)
-            }
+            OldMachineTerm::MemoryLoad(read) => Some(KernelTerm::imported_read(format, read)),
             // Exact field carriers retain the producer's written name. A
             // registered name and its structural read have different native
             // reader scopes and must not share a selected output slot.
@@ -211,17 +200,27 @@ impl KernelTerm {
         )
     }
 
+    fn imported_read(format: MachineIntegerType, read: &WrittenMachineRead) -> Self {
+        if format.format().bits() == 128
+            && LoadKind::of_type(format.program_type()) == Some(read.kind())
+        {
+            // A wide read keeps its selected descriptor across registry reset.
+            // UInt64 cast admission checks registration separately.
+            return Self::from_owned_machine_read(format, read.clone());
+        }
+        read.producer(format)
+    }
+
     /// A compared read can outlive its producing memory arena. Preserve the
     /// existing load handle for consumers that request its written operand.
     pub(in crate::kernel::primitives) fn compared_read_operand(
         format: MachineIntegerType,
-        value: &OldMachineTerm,
+        read: &WrittenMachineRead,
     ) -> Self {
-        let root = KernelTermImport::for_exact_field_inputs().machine(format, value);
+        crate::instrumentation::record_deterministic_work(1);
+        let root = Self::imported_read(format, read);
         if matches!(root.node(), KernelTermNode::MemoryLoad { .. }) {
-            root.0.machine_leaf.select_read(|| {
-                WrittenMachineRead::from_word(value.clone()).expect("compared memory read")
-            });
+            root.0.machine_leaf.select_read(|| read.clone());
         }
         root
     }
@@ -403,12 +402,10 @@ impl KernelTerm {
                 _ => return None,
             }
         };
-        let OldMachineTerm::MemoryLoad(..) = word else {
+        let OldMachineTerm::MemoryLoad(read) = word else {
             return None;
         };
-        WrittenMachineRead::from_word(word.clone())
-            .ok()
-            .map(Cow::Owned)
+        Some(Cow::Borrowed(read))
     }
 
     /// An output read keeps its selected producer. A cold descriptor
@@ -515,13 +512,15 @@ mod tests {
         let (root, expected) = {
             let _session = VerificationSession::enter();
             let memory = crate::kernel::intern_memory(SymbolicMemory::new());
-            let read = OldMachineTerm::read_named(
+            let read = WrittenMachineRead::named(
                 ProgramPoint::at(&memory),
-                Address::symbolic(Variable(998895)),
+                Box::new(Address::symbolic(Variable(998895))),
                 LoadKind::UInt32,
             );
             let root = KernelTerm::compared_read_operand(MachineIntegerType::UInt32, &read);
-            let key = crate::kernel::execution_value::storage_keys::ScalarStorageKey::native(&read);
+            use crate::kernel::execution_value::storage_keys::{ScalarAtom, ScalarStorageKey};
+            let (load, kind) = read.identity();
+            let key = ScalarStorageKey::from_atom(ScalarAtom::Read(load, kind));
             (root, key)
         };
         let _session = VerificationSession::enter();
@@ -706,10 +705,10 @@ mod tests {
             )
             .unwrap();
             let output = KernelTermExport::machine(&root).unwrap();
-            let OldMachineTerm::MemoryLoad(_, address, _) = &output else {
+            let OldMachineTerm::MemoryLoad(read) = &output else {
                 panic!("read")
             };
-            let AddressBase::PureFunctionApplication(call) = &address.base else {
+            let AddressBase::PureFunctionApplication(call) = &read.address().base else {
                 panic!("call address")
             };
             assert_eq!(call.payload_id(), payload);

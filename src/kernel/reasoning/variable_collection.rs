@@ -4399,11 +4399,11 @@ impl WordVariables<'_, '_> {
                     self.written(&arm.body);
                 }
             }
-            OldMachineTerm::MemoryLoad(point, pointer, kind) => {
+            OldMachineTerm::MemoryLoad(read) => {
                 if let Self::Expression(out) = self {
-                    collect_machine_read_variables(point, pointer.address(), *kind, out);
+                    collect_machine_read_variables(read.point(), read.address(), read.kind(), out);
                 } else {
-                    self.address(pointer.address());
+                    self.address(read.address());
                 }
             }
             OldMachineTerm::IntegerAddress(pointer, _) => self.address(pointer),

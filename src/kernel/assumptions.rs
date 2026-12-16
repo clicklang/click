@@ -12057,14 +12057,12 @@ mod stated_requirement_tests {
             Variable(id),
             Sort::Bitvector32,
             Proposition::condition_is(
-                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                crate::kernel::StoredConditionTerm::written_machine_comparison_with_raw_reads(
                     MachineIntegerType::Int32,
                     CompareRelation::Equal,
                     [
-                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(id))),
-                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(
-                            id as u32,
-                        )),
+                        (&crate::kernel::test_terms::int32_var(Variable(id))).into(),
+                        (&KernelTerm::int32_literal(id as u32)).into(),
                     ],
                 ),
                 true,
@@ -12078,12 +12076,12 @@ mod stated_requirement_tests {
             Variable(var),
             Sort::Bitvector32,
             Proposition::condition_is(
-                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                crate::kernel::StoredConditionTerm::written_machine_comparison_with_raw_reads(
                     MachineIntegerType::Int32,
                     CompareRelation::Equal,
                     [
-                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(var))),
-                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(4)),
+                        (&crate::kernel::test_terms::int32_var(Variable(var))).into(),
+                        (&KernelTerm::int32_literal(4)).into(),
                     ],
                 ),
                 true,
@@ -14033,8 +14031,9 @@ mod execution_variable_ceiling_tests {
             MachineIntegerType::Int32,
             CompareRelation::Equal,
             [
-                crate::kernel::MachineOperandView::Old(&crate::kernel::OldMachineTerm::read_named(
-                    ProgramPoint::at(&(crate::kernel::intern_memory_ref(&memory))),
+                crate::kernel::MachineOperandView::Shared(&crate::kernel::test_terms::read_root(
+                    MachineIntegerType::Int32,
+                    ProgramPoint::at(&crate::kernel::intern_memory_ref(&memory)),
                     word(4),
                     crate::kernel::LoadKind::Int32,
                 )),
@@ -14051,14 +14050,12 @@ mod execution_variable_ceiling_tests {
         let context = context
             .assume_condition_field(fact.clone(), true)
             .assume_proposition(Proposition::condition_is(
-                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                crate::kernel::StoredConditionTerm::written_machine_comparison_with_raw_reads(
                     MachineIntegerType::Int32,
                     CompareRelation::Equal,
                     [
-                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(
-                            execution_variable(3),
-                        )),
-                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(1)),
+                        (&crate::kernel::test_terms::int32_var(execution_variable(3))).into(),
+                        (&KernelTerm::int32_literal(1)).into(),
                     ],
                 ),
                 true,
@@ -14631,9 +14628,9 @@ mod diagnostic_sample_tests {
     #[test]
     fn diagnostic_sample_retains_the_filed_comparison() {
         let _session = crate::kernel::VerificationSession::enter();
-        let condition = crate::kernel::StoredConditionTerm::signed_int32_at_least(
-            &OldMachineTerm::var(Variable(660_100)),
-            &OldMachineTerm::constant(5),
+        let condition = crate::kernel::StoredConditionTerm::signed_int32_at_least_views(
+            (&crate::kernel::test_terms::int32_variable(660_100)).into(),
+            (&KernelTerm::int32_literal(5)).into(),
         );
         let source = std::sync::Arc::new(condition_source(condition.clone(), false));
         let context = PureFactContext::new().assume_shared_proposition(source);
@@ -15087,9 +15084,9 @@ mod shared_load_atom_comparison_tests {
     #[test]
     fn admitted_comparisons_retain_the_producers_root_under_either_polarity() {
         let _session = crate::kernel::VerificationSession::enter();
-        let comparison = crate::kernel::StoredConditionTerm::signed_int32_at_least(
-            &OldMachineTerm::var(Variable(998_620)),
-            &OldMachineTerm::constant(3),
+        let comparison = crate::kernel::StoredConditionTerm::signed_int32_at_least_views(
+            (&crate::kernel::test_terms::int32_variable(998_620)).into(),
+            (&KernelTerm::int32_literal(3)).into(),
         );
         let positive = Proposition::condition_is(comparison.clone(), true);
         assert!(
@@ -15247,10 +15244,10 @@ mod shared_load_atom_comparison_tests {
                 let _session = crate::kernel::VerificationSession::enter();
                 let (left_load, right_load, a, b) = load_pair(ty);
                 let variable = |v| {
-                    if structural {
-                        crate::kernel::KernelTermImport::default()
-                            .machine_arithmetic(ty, &OldMachineTerm::var(v))
-                            .unwrap()
+                    if structural
+                        && let Some(read) = crate::kernel::eval::registered_scalar_read_term(&v, ty)
+                    {
+                        read
                     } else {
                         KernelTerm::variable(KernelType::Program(ty.program_type()), v)
                     }
@@ -15309,23 +15306,17 @@ mod shared_load_atom_comparison_tests {
                     !PureFactContext::new()
                         .stored_conditions_equal_modulo_proven_states(&left, &right)
                 );
-                let mixed = OldMachineTerm::written_binary(
+                let mixed = KernelTerm::machine_binary_shared(
                     ty,
                     MachineBinaryOp::Multiply,
-                    right_load.clone().into_word(),
-                    OldMachineTerm::var(Variable(990001)),
+                    [right_load.producer(ty), variable(Variable(990001))],
                 );
-                let mixed = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-                    ty,
-                    CompareRelation::LessEqual,
-                    [
-                        crate::kernel::MachineOperandView::Old(&mixed),
-                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::machine_constant(
-                            crate::kernel::MachineIntegerConstant::from_signed(ty.format(), 7)
-                                .unwrap(),
-                        )),
-                    ],
-                );
+                let mixed =
+                    crate::kernel::StoredConditionTerm::written_machine_comparison_with_raw_reads(
+                        ty,
+                        CompareRelation::LessEqual,
+                        [(&mixed).into(), (&KernelTerm::machine_word(ty, 7)).into()],
+                    );
                 assert!(
                     boolean_operands_equal_with_load_atoms(
                         left.producer_view(),
@@ -15436,19 +15427,20 @@ mod shared_load_atom_comparison_tests {
         use crate::kernel::machine_integer::{
             Operation, comparison::native_comparison_view, definedness::OverflowQueryView,
         };
-        let loaded_variable = before;
-        let left = OldMachineTerm::written_binary(
+        let left = KernelTerm::machine_binary_shared(
             MachineIntegerType::Int32,
             MachineBinaryOp::Multiply,
-            OldMachineTerm::var(loaded_variable),
-            OldMachineTerm::var(Variable(990002)),
+            [
+                crate::kernel::test_terms::int32_var(before),
+                crate::kernel::test_terms::int32_variable(990002),
+            ],
         );
-        let factor = OldMachineTerm::var(Variable(991010));
+        let factor = crate::kernel::test_terms::int32_variable(991010);
         let source = Proposition::condition_is(
             StoredConditionTerm::written_overflow(
                 MachineIntegerType::Int32,
                 OverflowOperation::Multiply,
-                [&left, &factor].map(MachineOperandView::Old),
+                [&left, &factor].map(MachineOperandView::Shared),
             ),
             false,
         );
@@ -15461,7 +15453,7 @@ mod shared_load_atom_comparison_tests {
             Operation::Multiply,
             [
                 view.operands[0].operand_view(),
-                MachineOperandView::Old(&factor),
+                MachineOperandView::Shared(&factor),
             ],
         )
         .unwrap();
@@ -15612,19 +15604,20 @@ mod shared_load_atom_comparison_tests {
                 (Operation::Multiply, OverflowOperation::Multiply),
             ] {
                 let _session = crate::kernel::VerificationSession::enter();
-                let native = OldMachineTerm::written_binary(
+                let variable =
+                    |id| KernelTerm::variable(KernelType::Program(ty.program_type()), Variable(id));
+                let root = KernelTerm::machine_binary_shared(
                     ty,
                     MachineBinaryOp::Multiply,
-                    OldMachineTerm::var(Variable(991001)),
-                    OldMachineTerm::var(Variable(991002)),
+                    [variable(991001), variable(991002)],
                 );
+                let right = variable(991003);
                 let source = |op, truth| {
                     Proposition::condition_is(
                         StoredConditionTerm::written_overflow(
                             ty,
                             op,
-                            [&native, &OldMachineTerm::var(Variable(991003))]
-                                .map(MachineOperandView::Old),
+                            [&root, &right].map(MachineOperandView::Shared),
                         ),
                         truth,
                     )
@@ -15640,14 +15633,6 @@ mod shared_load_atom_comparison_tests {
                     },
                     false,
                 )]);
-                let variable =
-                    |id| KernelTerm::variable(KernelType::Program(ty.program_type()), Variable(id));
-                let root = KernelTerm::machine_binary_shared(
-                    ty,
-                    MachineBinaryOp::Multiply,
-                    [variable(991001), variable(991002)],
-                );
-                let right = variable(991003);
                 let query = OverflowQueryView::from_operands(
                     ty,
                     operation,
@@ -15918,7 +15903,7 @@ mod pointer_index_walk_tests {
     }
 
     #[test]
-    fn pointer_index_reads_and_fingerprints_preserve_native_rules() {
+    fn pointer_index_reads_and_fingerprints_preserve_selected_states() {
         for ty in [
             MachineIntegerType::Int32,
             MachineIntegerType::Int64,
@@ -15938,24 +15923,32 @@ mod pointer_index_walk_tests {
             let mut fingerprints = Vec::new();
             let mut previous = None;
             for retained_state in [old, intern_memory(changed.clone())] {
-                let native = OldMachineTerm::written_binary(
+                let point = ProgramPoint::at(&retained_state);
+                let index = |read| {
+                    KernelTerm::machine_binary_shared(
+                        ty,
+                        MachineBinaryOp::Add,
+                        [
+                            crate::kernel::test_terms::machine_variable(ty, Variable(1007210)),
+                            read,
+                        ],
+                    )
+                };
+                let descriptor =
+                    KernelTerm::scalar_read_descriptor(ty, &point, &address, LoadKind::Int32)
+                        .expect("selected cell");
+                let root = index(descriptor);
+                let selected = index(crate::kernel::test_terms::read_root(
                     ty,
-                    MachineBinaryOp::Add,
-                    OldMachineTerm::var(Variable(1007210)),
-                    OldMachineTerm::read_named(
-                        ProgramPoint::at(&retained_state),
-                        address.clone(),
-                        LoadKind::Int32,
-                    ),
-                );
-                let root = KernelTermImport::default()
-                    .machine_arithmetic(ty, &native)
-                    .unwrap();
+                    point,
+                    address.clone(),
+                    LoadKind::Int32,
+                ));
                 let shared = offset(SharedMachineIntegerTerm::from_shared(ty, root).unwrap());
-                let legacy = offset(SharedMachineIntegerTerm::intern(ty, native.clone()));
+                let observed =
+                    offset(SharedMachineIntegerTerm::observe_shared(ty, selected.clone()).unwrap());
                 let before = KernelTermExport::machine_export_count();
-                let shared_old = shared.clone();
-                let shared_index = match shared_old.view() {
+                let shared_index = match shared.view() {
                     OffsetView::Int32Scaled { index, .. }
                     | OffsetView::Int64Scaled { index, .. } => index,
                     _ => unreachable!(),
@@ -15963,12 +15956,12 @@ mod pointer_index_walk_tests {
                 let shared_view = shared_index.operand_view();
                 assert_eq!(
                     memory_blind_operand_fingerprint(shared_view),
-                    memory_blind_operand_fingerprint(MachineOperandView::Old(&native)),
+                    memory_blind_operand_fingerprint(MachineOperandView::Shared(&selected)),
                 );
                 assert!(operands_equal_with_load_atoms(
                     ty,
                     shared_view,
-                    MachineOperandView::Old(&native),
+                    MachineOperandView::Shared(&selected),
                     &|a, b| a.same_predicate_operand(b),
                 ));
                 for current in [&memory, &changed] {
@@ -15990,7 +15983,7 @@ mod pointer_index_walk_tests {
                 let hash = memory_blind_pointer_fingerprint(&pointer(shared.clone()));
                 assert_eq!(
                     hash,
-                    memory_blind_pointer_fingerprint(&pointer(legacy.clone()))
+                    memory_blind_pointer_fingerprint(&pointer(observed.clone()))
                 );
                 fingerprints.push(hash);
                 let loads_match = |a: MachineOperandView<'_>, b: MachineOperandView<'_>| {
@@ -16004,11 +15997,11 @@ mod pointer_index_walk_tests {
                 if ty == MachineIntegerType::Int32 {
                     assert!(offsets_equal_with_load_atoms(
                         &shared,
-                        &legacy,
+                        &observed,
                         &loads_match
                     ));
                     assert!(offsets_equal_with_load_atoms(
-                        &legacy,
+                        &observed,
                         &shared,
                         &loads_match
                     ));

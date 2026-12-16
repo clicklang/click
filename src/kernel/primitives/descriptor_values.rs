@@ -2819,10 +2819,11 @@ impl StoredConditionTerm {
             return Self::written_machine_comparison(format, relation, operands);
         };
         let operands = [left, right].map(|word| match word {
-            OldMachineTerm::MemoryLoad(_, cell, _)
-                if relation == CompareRelation::Equal && cell.base.block_payload().is_none() =>
+            OldMachineTerm::MemoryLoad(read)
+                if relation == CompareRelation::Equal
+                    && read.address().base.block_payload().is_none() =>
             {
-                KernelTerm::compared_read_operand(format, word)
+                KernelTerm::compared_read_operand(format, read)
             }
             _ => Self::machine_predicate_operand(format, MachineOperandView::Old(word)),
         });
@@ -2841,11 +2842,10 @@ impl StoredConditionTerm {
         let operands = operands.map(|operand| match operand {
             // Read keys identify storage. A declaration-bearing address must also
             // reproduce the name and type selected by this operand's producer.
-            MachineOperandView::Old(OldMachineTerm::MemoryLoad(point, address, kind))
-                if address.base.block_payload().is_none() =>
+            MachineOperandView::Old(OldMachineTerm::MemoryLoad(read))
+                if read.address().base.block_payload().is_none() =>
             {
-                KernelTerm::scalar_read_descriptor(format, point, address, *kind)
-                    .unwrap_or_else(|| Self::machine_predicate_operand(format, operand))
+                read.producer(format)
             }
             _ => Self::machine_predicate_operand(format, operand),
         });
@@ -3024,14 +3024,6 @@ impl StoredConditionTerm {
 
     /// A signed count bound folds two literal words and keeps the written
     /// direction for exact fact lookup otherwise.
-    #[cfg(test)]
-    pub(in crate::kernel) fn signed_int32_at_least(
-        left: &OldMachineTerm,
-        right: &OldMachineTerm,
-    ) -> Self {
-        Self::signed_int32_at_least_views(left.into(), right.into())
-    }
-
     pub(in crate::kernel) fn signed_int32_at_least_views(
         left: MachineOperandView<'_>,
         right: MachineOperandView<'_>,

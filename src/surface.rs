@@ -9854,10 +9854,13 @@ fn recorded_float_read(
     {
         return Some((format, read.clone()));
     }
-    if let OldMachineTerm::MemoryLoad(point, address, kind) = operand.written_input()?
-        && *kind == format.load_kind()
+    if let OldMachineTerm::MemoryLoad(read) = operand.written_input()?
+        && read.kind() == format.load_kind()
     {
-        return Some((format, KernelMemoryRead::at(point.point().clone(), address)));
+        return Some((
+            format,
+            KernelMemoryRead::at(read.point().clone(), read.address()),
+        ));
     }
     None
 }

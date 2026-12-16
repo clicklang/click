@@ -3104,10 +3104,10 @@ fn bitvector_equality_atom_key(term: &OldMachineTerm) -> Option<BitvectorEqualit
         OldMachineTerm::ClickFunctionApplication {
             name, arguments, ..
         } => Some(click_function_atom_key(name, arguments)),
-        OldMachineTerm::MemoryLoad(point, pointer, kind) => Some(bitvector_read_atom_key(
-            point.point(),
-            pointer.address(),
-            *kind,
+        OldMachineTerm::MemoryLoad(read) => Some(bitvector_read_atom_key(
+            read.point(),
+            read.address(),
+            read.kind(),
         )),
         OldMachineTerm::PureApplicationCount(application) => Some(
             BitvectorEqualityAtomKey::PureApplicationCount(application.clone()),

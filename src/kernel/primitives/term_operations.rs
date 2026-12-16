@@ -200,10 +200,10 @@ impl StoredConditionTerm {
                 [MachineOperandView::Old(_), MachineOperandView::Old(_)]
             );
         let arguments = operands.map(|operand| match operand {
-            MachineOperandView::Old(word @ OldMachineTerm::MemoryLoad(_, cell, _))
-                if written_equality && cell.base.block_payload().is_none() =>
+            MachineOperandView::Old(OldMachineTerm::MemoryLoad(read))
+                if written_equality && read.address().base.block_payload().is_none() =>
             {
-                KernelTerm::compared_read_operand(format, word)
+                KernelTerm::compared_read_operand(format, read)
             }
             // Rule K1 gives a comparison one spelling for each 32-bit word.
             _ if let Some((MachineIntegerType::UInt32, bits)) = operand.written_literal_bits() => {

@@ -15,7 +15,7 @@ use num_traits::ToPrimitive;
 // Equality follows the load identity and kind. The selected point and spelling
 // stay on the read for consumers that inspect the producing occurrence.
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
-pub(crate) struct WrittenMachineRead {
+pub struct WrittenMachineRead {
     point: super::ReadPoint,
     cell: super::LoadCell,
     kind: super::LoadKind,
@@ -102,17 +102,30 @@ impl WrittenMachineRead {
         Some(Self { point, cell, kind })
     }
 
-    pub(crate) fn from_word(value: OldMachineTerm) -> Result<Self, OldMachineTerm> {
-        match value {
-            OldMachineTerm::MemoryLoad(point, cell, kind) => Ok(Self { point, cell, kind }),
-            other => Err(other),
-        }
+    pub(crate) fn kind(&self) -> super::LoadKind {
+        self.kind
+    }
+
+    pub(crate) fn address(&self) -> &super::Address {
+        self.cell.address()
+    }
+
+    pub(crate) fn point(&self) -> &super::ProgramPoint {
+        self.point.point()
+    }
+
+    pub(super) fn fmt_word(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("MemoryLoad")
+            .field(&self.point)
+            .field(&self.cell)
+            .field(&self.kind)
+            .finish()
     }
 
     pub(crate) fn written_read_parts(
         &self,
     ) -> (&super::ProgramPoint, &super::Address, super::LoadKind) {
-        (self.point.point(), self.cell.address(), self.kind)
+        (self.point(), self.address(), self.kind)
     }
 
     pub(in crate::kernel) fn is_registered(&self) -> bool {
@@ -168,7 +181,7 @@ impl WrittenMachineRead {
     }
 
     pub(crate) fn into_word(self) -> OldMachineTerm {
-        OldMachineTerm::MemoryLoad(self.point, self.cell, self.kind)
+        OldMachineTerm::MemoryLoad(self)
     }
 }
 

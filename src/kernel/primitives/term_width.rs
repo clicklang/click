@@ -346,7 +346,7 @@ fn written_width(term: &OldMachineTerm) -> WidthResult {
             Ok(None)
         }
         T::ClickFunctionApplication { .. } | T::AlgebraicMatch { .. } => Ok(None),
-        T::MemoryLoad(_, _, kind) => Ok(Some(CarrierWidth::of_load(*kind))),
+        T::MemoryLoad(read) => Ok(Some(CarrierWidth::of_load(read.kind()))),
         T::IntegerToMachine { destination, .. } => {
             Ok(Some(CarrierWidth::of_machine_type(*destination)))
         }
@@ -389,7 +389,7 @@ pub(crate) fn root_width(term: &OldMachineTerm) -> Option<CarrierWidth> {
         | T::PureFunctionApplication { .. }
         | T::ClickFunctionApplication { .. }
         | T::AlgebraicMatch { .. } => return None,
-        T::MemoryLoad(_, _, kind) => CarrierWidth::of_load(*kind),
+        T::MemoryLoad(read) => CarrierWidth::of_load(read.kind()),
         T::IntegerToMachine { destination, .. } => CarrierWidth::of_machine_type(*destination),
         T::BoolCast { to, .. } => CarrierWidth::of_machine_type(*to),
         T::Cast { spelling, to, .. } => CarrierWidth::of_machine_type(

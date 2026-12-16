@@ -503,7 +503,7 @@ impl OldMachineTerm {
                 Self::RetainedBinary { format, .. } => Some(*format),
                 Self::Cast { to, .. } => Some(*to),
                 Self::IntegerToMachine { destination, .. } => Some(*destination),
-                Self::MemoryLoad(_, _, kind) => kind.written_integer_format(),
+                Self::MemoryLoad(read) => read.kind().written_integer_format(),
                 Self::IntegerAddress(..) => Some(MachineIntegerType::UInt64),
                 Self::PureFunctionApplication { name, arguments }
                     if crate::kernel::layout_term_spelling(name, arguments.len()).is_some() =>
@@ -1262,9 +1262,7 @@ impl<'a> MachineOperandView<'a> {
     /// A cold address descriptor alone supplies no registered identity.
     pub(in crate::kernel) fn held_read_identity(self) -> Option<(Load, LoadKind)> {
         match self {
-            Self::Old(OldMachineTerm::MemoryLoad(_, cell, kind)) => {
-                Some((cell.load().clone(), *kind))
-            }
+            Self::Old(OldMachineTerm::MemoryLoad(read)) => Some(read.identity()),
             Self::Shared(root) => {
                 let read = root.owned_integer_read()?;
                 let (load, kind) = read.borrowed_identity();
@@ -1288,7 +1286,7 @@ impl<'a> MachineOperandView<'a> {
                 }
                 _ => None,
             },
-            Self::Old(OldMachineTerm::MemoryLoad(_, _, kind)) => Some(*kind),
+            Self::Old(OldMachineTerm::MemoryLoad(read)) => Some(read.kind()),
             Self::Old(_) => None,
         }
     }
@@ -1362,8 +1360,8 @@ impl<'a> MachineOperandView<'a> {
                     root.written_read_descriptor()
                 }
             }
-            Self::Old(OldMachineTerm::MemoryLoad(point, address, kind)) => {
-                Some((point.point(), address.address().clone(), *kind))
+            Self::Old(OldMachineTerm::MemoryLoad(read)) => {
+                Some((read.point(), read.address().clone(), read.kind()))
             }
             Self::Old(_) => None,
         }
@@ -1420,9 +1418,7 @@ impl<'a> MachineOperandView<'a> {
                 root.borrowed_read_descriptor()
                     .or_else(|| Self::Old(root.retained_non_call_input()?).read_point())
             }
-            Self::Old(OldMachineTerm::MemoryLoad(point, address, kind)) => {
-                Some((point.point(), address.address(), *kind))
-            }
+            Self::Old(OldMachineTerm::MemoryLoad(read)) => Some(read.written_read_parts()),
             Self::Old(_) => None,
         }
     }
@@ -1605,7 +1601,7 @@ impl<'a> MachineOperandView<'a> {
             return format;
         }
         let written = match self {
-            Self::Old(OldMachineTerm::MemoryLoad(_, _, kind)) => kind.written_integer_format(),
+            Self::Old(OldMachineTerm::MemoryLoad(read)) => read.kind().written_integer_format(),
             Self::Old(OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::SharedLeaf(_)) => {
                 self.written_literal_bits().map(|(written, _)| written)
             }

@@ -293,8 +293,9 @@ impl ExactLeaf {
 
     fn from_native(word: &OldMachineTerm) -> Option<Self> {
         match word {
-            OldMachineTerm::MemoryLoad(_, cell, kind) => {
-                Some(Self::Read(cell.load().clone(), *kind))
+            OldMachineTerm::MemoryLoad(read) => {
+                let (load, kind) = read.identity();
+                Some(Self::Read(load, kind))
             }
             OldMachineTerm::PureFunctionApplication { name, arguments } => {
                 ExactCallKey::from_native(name, arguments).map(Self::Call)
@@ -446,8 +447,9 @@ pub(super) fn owned_atom_from_native(
     mut word: &OldMachineTerm,
 ) -> Option<ExactWrittenKey<'static>> {
     use ExactWrittenKey as Key;
-    if let OldMachineTerm::MemoryLoad(_, cell, kind) = word {
-        return Some(Key::Read(cell.load().clone(), *kind));
+    if let OldMachineTerm::MemoryLoad(read) = word {
+        let (load, kind) = read.identity();
+        return Some(Key::Read(load, kind));
     }
     if let OldMachineTerm::ClickFunctionApplication {
         name, arguments, ..

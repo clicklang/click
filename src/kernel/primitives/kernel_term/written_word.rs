@@ -270,10 +270,7 @@ impl From<OldMachineTerm> for WrittenWordSlot {
                 arguments,
                 declared,
             } => Self::mixed_call(name, arguments, declared),
-            read @ OldMachineTerm::MemoryLoad(..) => Self::Read(
-                WrittenMachineRead::from_word(read).expect("matched read"),
-                OnceLock::new(),
-            ),
+            OldMachineTerm::MemoryLoad(read) => Self::Read(read, OnceLock::new()),
         }
     }
 }
@@ -1550,10 +1547,10 @@ mod tests {
                     panic!("written fold");
                 };
                 assert_eq!(*item, Variable(997558));
-                let OldMachineTerm::MemoryLoad(point, _, _) = start.as_ref() else {
+                let OldMachineTerm::MemoryLoad(read) = start.as_ref() else {
                     panic!("written bound read");
                 };
-                assert_eq!(point.is_exact_read(), exact);
+                assert_eq!(read.point().is_exact_read(), exact);
                 let OldMachineTerm::If { then_term, .. } = body.as_ref() else {
                     panic!("written choice");
                 };
