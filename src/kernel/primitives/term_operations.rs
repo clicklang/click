@@ -4135,15 +4135,23 @@ pub(crate) fn holds_by_format_range(proposition: &Proposition) -> bool {
     if condition.pointer_equality().is_some() {
         return false;
     }
+    // The comparison operates on i128. Keep rejecting unsigned formats
+    // whose upper endpoint cannot be represented there.
+    fn bounds(ty: MachineIntegerType) -> Option<(i128, i128)> {
+        let format = ty.format();
+        let mask = format.mask();
+        if format.is_signed() {
+            let upper = (mask >> 1) as i128;
+            Some((-upper - 1, upper))
+        } else {
+            Some((0, i128::try_from(mask).ok()?))
+        }
+    }
     // The range of a machine operand read at `format`.
     fn machine_range(
         term: MachineOperandView<'_>,
         format: MachineIntegerType,
     ) -> Option<(i128, i128)> {
-        let bounds = |ty: MachineIntegerType| {
-            let (lo, hi) = ty.format().bounds();
-            Some((i128::try_from(lo).ok()?, i128::try_from(hi).ok()?))
-        };
         match term.narrow_widening32_operand() {
             // A 32-bit comparison reads a widened narrow value as its source
             // value, except an `int8`/`int16` value read unsigned.
@@ -4203,26 +4211,19 @@ pub(crate) fn holds_by_format_range(proposition: &Proposition) -> bool {
             Op::Equal | Op::NotEqual => return false,
         };
         let range = |term: &SharedIntegerTerm| match term.node() {
-            crate::kernel::IntegerNode::Machine(machine) => machine
-                .operand_view()
-                .narrow_widening32_operand()
-                .map_or(machine.ty(), |(source, _)| source)
-                .format()
-                .bounds(),
-            _ => (num_bigint::BigInt::from(1), num_bigint::BigInt::from(0)),
+            crate::kernel::IntegerNode::Machine(machine) => bounds(
+                machine
+                    .operand_view()
+                    .narrow_widening32_operand()
+                    .map_or(machine.ty(), |(source, _)| source),
+            ),
+            _ => None,
         };
         let constant =
             |term: &SharedIntegerTerm| term.as_constant().and_then(|c| i128::try_from(c).ok());
-        let in_range = |(lo, hi): (num_bigint::BigInt, num_bigint::BigInt)| {
-            Some((i128::try_from(lo).ok()?, i128::try_from(hi).ok()?)).filter(|(lo, hi)| lo <= hi)
-        };
         match (constant(&left), constant(&right)) {
-            (None, Some(c)) => {
-                in_range(range(&left)).and_then(|range| decide(range, relation, c, false))
-            }
-            (Some(c), None) => {
-                in_range(range(&right)).and_then(|range| decide(range, relation, c, true))
-            }
+            (None, Some(c)) => range(&left).and_then(|range| decide(range, relation, c, false)),
+            (Some(c), None) => range(&right).and_then(|range| decide(range, relation, c, true)),
             _ => None,
         }
     } else {
