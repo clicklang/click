@@ -1,6 +1,23 @@
 use super::*;
 
 #[test]
+fn expansion_imports_theorem_names_but_not_module_prefixes() {
+    let source = "import click::rust::slice;\n";
+    let with_call = with_cited_library_imports(
+        source.to_owned(),
+        "requires slice::from_raw_parts(p, n).len() == n by { close(); }",
+        source,
+    );
+    assert_eq!(with_call, source);
+    let with_theorem = with_cited_library_imports(
+        source.to_owned(),
+        "apply(utf8::slice(p, n, lo, hi));",
+        source,
+    );
+    assert!(with_theorem.starts_with("import click::utf8;\n"));
+}
+
+#[test]
 fn revealed_null_comparisons_replay_as_pointer_comparisons() {
     for (ty, guard) in [
         ("int32*", "p == 0"),
