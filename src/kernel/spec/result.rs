@@ -1851,17 +1851,26 @@ mod condition_output_tests {
             IntegerTerm::constant_i64(7),
             IntegerTerm::from_machine(
                 MachineIntegerType::Int32,
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(10993726))),
+                crate::kernel::MachineOperandView::Shared(&crate::kernel::KernelTerm::variable(
+                    crate::kernel::KernelType::Program(MachineIntegerType::Int32.program_type()),
+                    Variable(10993726),
+                )),
             )
             .unwrap(),
             IntegerTerm::from_machine(
                 MachineIntegerType::UInt64,
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(10993727))),
+                crate::kernel::MachineOperandView::Shared(&crate::kernel::KernelTerm::variable(
+                    crate::kernel::KernelType::Program(MachineIntegerType::UInt64.program_type()),
+                    Variable(10993727),
+                )),
             )
             .unwrap(),
             IntegerTerm::from_machine(
                 MachineIntegerType::UInt128,
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(10993729))),
+                crate::kernel::MachineOperandView::Shared(&crate::kernel::KernelTerm::variable(
+                    crate::kernel::KernelType::Program(MachineIntegerType::UInt128.program_type()),
+                    Variable(10993729),
+                )),
             )
             .unwrap(),
             IntegerTerm::Add(

@@ -840,7 +840,7 @@ mod tests {
             match (left, right) {
                 (IntegerTerm::Machine(a), IntegerTerm::Machine(b)) => {
                     assert_eq!(a.ty(), b.ty());
-                    assert_eq!(a.structural_value(), b.structural_value());
+                    assert_eq!(a.written_producer(), b.written_producer());
                 }
                 (IntegerTerm::Add(a, b), IntegerTerm::Add(c, d))
                 | (IntegerTerm::Multiply(a, b), IntegerTerm::Multiply(c, d)) => {

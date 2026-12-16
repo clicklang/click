@@ -245,7 +245,7 @@ mod tests {
             algebraic_type: ty,
             node: AlgebraicTermNode::PureFunctionApplication {
                 name: "wrap_word".into(),
-                arguments: vec![PureFunctionArgument::SharedMachine(argument)],
+                arguments: vec![PureFunctionArgument::from(argument)],
             },
         };
         let root = KernelTermImport::default().algebraic(&source);
@@ -262,7 +262,7 @@ mod tests {
                 );
                 let application = SharedPureApplication::intern_declared(
                     "carrier_pointer".into(),
-                    vec![PureFunctionArgument::Value(ProgramValue::Pointer(
+                    vec![PureFunctionArgument::from(ProgramValue::Pointer(
                         pointer.with_declared_object_class(qualified.then_some(
                             crate::kernel::effective_type::CAccessClass::Scalar(
                                 crate::kernel::effective_type::CScalarClass::Int,
@@ -278,13 +278,13 @@ mod tests {
                     )
                     .unwrap()
                 } else {
-                    SharedMachineIntegerTerm::intern(format, application.native_call().clone())
+                    SharedMachineIntegerTerm::from_click_application(format, application.clone())
                 };
                 AlgebraicTerm {
                     algebraic_type: source.algebraic_type.clone(),
                     node: AlgebraicTermNode::PureFunctionApplication {
                         name: "wrap_word".into(),
-                        arguments: vec![PureFunctionArgument::SharedMachine(carrier)],
+                        arguments: vec![PureFunctionArgument::from(carrier)],
                     },
                 }
             });

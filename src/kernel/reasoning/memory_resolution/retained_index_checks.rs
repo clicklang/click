@@ -94,10 +94,12 @@ fn exact_index_constant_substitution_requires_its_selected_fact_and_fitting_prod
         )
     };
     let address = pointer(4);
-    let native_source = StoredConditionTerm::int32_equal(
-        value.structural_value().clone(),
-        roots::int32_literal(7).retained_machine_leaf().unwrap(),
-    );
+    let native_source = StoredConditionTerm::from_root(KernelTerm::boolean_comparison_raw(
+        ty,
+        CompareRelation::Equal,
+        [value.written_producer().clone(), roots::int32_literal(7)],
+    ))
+    .unwrap();
     let native_context = parent.clone().assume_condition_field(native_source, true);
     let false_context = parent.clone().assume_proposition(Proposition::condition_is(
         equality(&value, ty, &roots::int32_literal(7)),
