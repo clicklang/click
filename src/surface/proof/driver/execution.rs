@@ -1156,55 +1156,13 @@ fn check_execution_region_depth(mut node: &InternalProofNode, depth: usize) -> R
     if depth >= MAX_CHECKED_EXECUTION_REGION_DEPTH {
         return Err(Decline::RegionDepth);
     }
-    loop {
-        node = match node {
-            InternalProofNode::Done => return Ok(()),
-            InternalProofNode::Linear { continuation, .. }
-            | InternalProofNode::SwitchBranch { continuation, .. } => continuation,
-            InternalProofNode::Open {
-                body, continuation, ..
-            } => {
-                check_execution_region_depth(body, depth + 1)?;
-                continuation
-            }
-            InternalProofNode::Match {
-                arms, continuation, ..
-            } => {
-                for arm in arms {
-                    check_execution_region_depth(arm, depth + 1)?;
-                }
-                continuation
-            }
-            InternalProofNode::If {
-                then_branch,
-                else_branch,
-                continuation,
-                ..
-            }
-            | InternalProofNode::Cases {
-                then_branch,
-                else_branch,
-                continuation,
-                ..
-            }
-            | InternalProofNode::Branch {
-                then_branch,
-                else_branch,
-                continuation,
-                ..
-            }
-            | InternalProofNode::CallOutcomes {
-                returned_branch: then_branch,
-                threw_branch: else_branch,
-                continuation,
-                ..
-            } => {
-                check_execution_region_depth(then_branch, depth + 1)?;
-                check_execution_region_depth(else_branch, depth + 1)?;
-                continuation
-            }
-        };
+    while let Some(tail) = node.continuation() {
+        for child in node.nested_regions() {
+            check_execution_region_depth(child, depth + 1)?;
+        }
+        node = tail;
     }
+    Ok(())
 }
 
 fn checked_execution_region_is_empty(node: &InternalProofNode) -> bool {
@@ -1250,79 +1208,26 @@ fn note_dropped_execution_region(
                 );
             };
             match node {
-                InternalProofNode::Done => {}
-                InternalProofNode::Linear {
-                    tactics,
-                    continuation,
-                } => {
+                InternalProofNode::Done => continue,
+                InternalProofNode::Linear { tactics, .. } => {
                     for indexed in tactics {
-                        mark(
-                            indexed.source_index,
-                            source_tactic_count(std::slice::from_ref(&indexed.tactic)),
-                        );
+                        mark(indexed.source_index, source_tactic_width(&indexed.tactic));
                     }
-                    pending.push(continuation);
                 }
                 InternalProofNode::SwitchBranch {
                     source_index,
                     branch,
-                    continuation,
                     ..
-                } => {
-                    mark(*source_index, switch_branch_width(branch));
-                    pending.push(continuation);
-                }
-                InternalProofNode::Match {
-                    source_index,
-                    arms,
-                    continuation,
-                    ..
-                } => {
-                    mark(*source_index, 1);
-                    pending.extend(arms);
-                    pending.push(continuation);
-                }
-                InternalProofNode::Open {
-                    source_index,
-                    body,
-                    continuation,
-                    ..
-                } => {
-                    mark(*source_index, 1);
-                    pending.extend([body.as_ref(), continuation.as_ref()]);
-                }
-                InternalProofNode::Branch {
-                    source_index,
-                    then_branch: first,
-                    else_branch: second,
-                    continuation,
-                    ..
-                }
-                | InternalProofNode::If {
-                    source_index,
-                    then_branch: first,
-                    else_branch: second,
-                    continuation,
-                    ..
-                }
-                | InternalProofNode::Cases {
-                    source_index,
-                    then_branch: first,
-                    else_branch: second,
-                    continuation,
-                    ..
-                }
-                | InternalProofNode::CallOutcomes {
-                    source_index,
-                    returned_branch: first,
-                    threw_branch: second,
-                    continuation,
-                    ..
-                } => {
-                    mark(*source_index, 1);
-                    pending.extend([first.as_ref(), second.as_ref(), continuation.as_ref()]);
-                }
+                } => mark(*source_index, switch_branch_width(branch)),
+                InternalProofNode::Match { source_index, .. }
+                | InternalProofNode::Open { source_index, .. }
+                | InternalProofNode::Branch { source_index, .. }
+                | InternalProofNode::If { source_index, .. }
+                | InternalProofNode::Cases { source_index, .. }
+                | InternalProofNode::CallOutcomes { source_index, .. } => mark(*source_index, 1),
             }
+            pending.extend(node.nested_regions());
+            pending.extend(node.continuation().map(ProofContinuation::as_ref));
         }
         if let Some(capture) = expansion_capture {
             for index in dropped {

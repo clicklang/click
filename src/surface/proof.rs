@@ -277,70 +277,22 @@ mod certificate_tests {
     }
 
     fn linear_tactic_coordinates(node: &InternalProofNode) -> Vec<(usize, usize)> {
-        match node {
-            InternalProofNode::Match {
-                arms, continuation, ..
-            } => {
-                let mut coordinates = arms
-                    .iter()
-                    .flat_map(linear_tactic_coordinates)
-                    .collect::<Vec<_>>();
-                coordinates.extend(linear_tactic_coordinates(continuation));
-                coordinates
+        let mut coordinates = Vec::new();
+        let mut current = Some(node);
+        while let Some(node) = current {
+            if let InternalProofNode::Linear { tactics, .. } = node {
+                coordinates.extend(
+                    tactics
+                        .iter()
+                        .map(|tactic| (tactic.index, tactic.source_index)),
+                );
             }
-            // Switch arms are built only after resolving the C switch at the frontier.
-            InternalProofNode::SwitchBranch { continuation, .. } => {
-                linear_tactic_coordinates(continuation)
+            for child in node.nested_regions() {
+                coordinates.extend(linear_tactic_coordinates(child));
             }
-            InternalProofNode::Done => Vec::new(),
-            InternalProofNode::Linear {
-                tactics,
-                continuation,
-            } => {
-                let mut coordinates = tactics
-                    .iter()
-                    .map(|tactic| (tactic.index, tactic.source_index))
-                    .collect::<Vec<_>>();
-                coordinates.extend(linear_tactic_coordinates(continuation));
-                coordinates
-            }
-            InternalProofNode::Open {
-                body, continuation, ..
-            } => {
-                let mut coordinates = linear_tactic_coordinates(body);
-                coordinates.extend(linear_tactic_coordinates(continuation));
-                coordinates
-            }
-            InternalProofNode::If {
-                then_branch,
-                else_branch,
-                continuation,
-                ..
-            }
-            | InternalProofNode::Cases {
-                then_branch,
-                else_branch,
-                continuation,
-                ..
-            }
-            | InternalProofNode::Branch {
-                then_branch,
-                else_branch,
-                continuation,
-                ..
-            }
-            | InternalProofNode::CallOutcomes {
-                returned_branch: then_branch,
-                threw_branch: else_branch,
-                continuation,
-                ..
-            } => {
-                let mut coordinates = linear_tactic_coordinates(then_branch);
-                coordinates.extend(linear_tactic_coordinates(else_branch));
-                coordinates.extend(linear_tactic_coordinates(continuation));
-                coordinates
-            }
+            current = node.continuation().map(ProofContinuation::as_ref);
         }
+        coordinates
     }
 
     #[test]
@@ -1026,8 +978,44 @@ fn visit_proof_source_indices(node: &mut InternalProofNode, visit: &impl Fn(usiz
 
 impl InternalProofNode {
     fn effect(&self) -> ArmEffect {
-        let continuation = match self {
-            Self::Done => return ArmEffect::default(),
+        self.continuation()
+            .map_or_else(ArmEffect::default, |tail| tail.effect)
+    }
+
+    /// Child regions in source order, excluding the same-depth continuation.
+    /// Switch arms are built later, at the C switch frontier.
+    fn nested_regions(&self) -> impl Iterator<Item = &Self> {
+        let (arms, pair): (&[Self], _) = match self {
+            Self::Match { arms, .. } => (arms, None),
+            Self::Open { body, .. } => (std::slice::from_ref(body.as_ref()), None),
+            Self::If {
+                then_branch,
+                else_branch,
+                ..
+            }
+            | Self::Cases {
+                then_branch,
+                else_branch,
+                ..
+            }
+            | Self::Branch {
+                then_branch,
+                else_branch,
+                ..
+            }
+            | Self::CallOutcomes {
+                returned_branch: then_branch,
+                threw_branch: else_branch,
+                ..
+            } => (&[], Some([then_branch.as_ref(), else_branch.as_ref()])),
+            Self::Done | Self::Linear { .. } | Self::SwitchBranch { .. } => (&[], None),
+        };
+        arms.iter().chain(pair.into_iter().flatten())
+    }
+
+    fn continuation(&self) -> Option<&ProofContinuation> {
+        match self {
+            Self::Done => None,
             Self::Match { continuation, .. }
             | Self::Linear { continuation, .. }
             | Self::Open { continuation, .. }
@@ -1035,9 +1023,8 @@ impl InternalProofNode {
             | Self::Cases { continuation, .. }
             | Self::Branch { continuation, .. }
             | Self::SwitchBranch { continuation, .. }
-            | Self::CallOutcomes { continuation, .. } => continuation,
-        };
-        continuation.effect
+            | Self::CallOutcomes { continuation, .. } => Some(continuation),
+        }
     }
 
     /// The rest of the proof after this node, or `None` for `Done`.
@@ -1245,31 +1232,7 @@ fn link_proof_segments(mut segments: Vec<InternalProofNode>) -> InternalProofNod
             let effect = node.effect();
             effect.direct || effect.nested
         };
-        let nested = match &segment {
-            InternalProofNode::Match { arms, .. } => arms.iter().any(child_leaves),
-            InternalProofNode::If {
-                then_branch,
-                else_branch,
-                ..
-            }
-            | InternalProofNode::Cases {
-                then_branch,
-                else_branch,
-                ..
-            }
-            | InternalProofNode::Branch {
-                then_branch,
-                else_branch,
-                ..
-            }
-            | InternalProofNode::CallOutcomes {
-                returned_branch: then_branch,
-                threw_branch: else_branch,
-                ..
-            } => child_leaves(then_branch) || child_leaves(else_branch),
-            InternalProofNode::Open { body, .. } => child_leaves(body),
-            _ => false,
-        };
+        let nested = segment.nested_regions().any(child_leaves);
         let tail = segment
             .continuation_mut()
             .expect("every segment holds a continuation");
