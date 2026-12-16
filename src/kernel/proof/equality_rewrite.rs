@@ -5642,7 +5642,7 @@ mod tests {
             variable(free),
             roots::click_call(
                 "f",
-                vec![PureFunctionArgument::Value(roots::int32_value(variable(
+                vec![PureFunctionArgument::from(roots::int32_value(variable(
                     bound,
                 )))],
                 crate::kernel::DeclaredResultType::int32(),

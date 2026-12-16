@@ -4299,7 +4299,7 @@ mod tests {
         let declared = crate::kernel::DeclaredResultType::int32();
         let application = SharedPureApplication::intern_declared(
             "stored_click_call".into(),
-            vec![PureFunctionArgument::Value(
+            vec![PureFunctionArgument::from(
                 crate::kernel::test_terms::int32_variable_value(997_731),
             )],
             declared,
@@ -4342,7 +4342,7 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let application = SharedPureApplication::intern_carried(
             "binder_click_call".into(),
-            vec![PureFunctionArgument::Value(crate::kernel::int32(
+            vec![PureFunctionArgument::from(crate::kernel::int32(
                 crate::kernel::StoredMachineTerm::variable(
                     MachineIntegerType::Int32,
                     Variable::spec_fold_binder(0),
@@ -4568,7 +4568,7 @@ mod tests {
             let call = |value| {
                 SharedPureApplication::intern(
                     "float_argument".into(),
-                    vec![PureFunctionArgument::Value(value)],
+                    vec![PureFunctionArgument::from(value)],
                 )
             };
             let [first, second] = [exact_first, !exact_first].map(|exact| {
@@ -5461,13 +5461,13 @@ mod tests {
         let whole = IntegerTerm::PureFunctionApplication(SharedPureApplication::intern(
             "counted".to_string(),
             vec![
-                crate::kernel::PureFunctionArgument::Value(crate::kernel::int32(
+                crate::kernel::PureFunctionArgument::from(crate::kernel::int32(
                     crate::kernel::StoredMachineTerm::variable(
                         crate::kernel::MachineIntegerType::Int32,
                         start,
                     ),
                 )),
-                crate::kernel::PureFunctionArgument::Value(crate::kernel::int32(
+                crate::kernel::PureFunctionArgument::from(crate::kernel::int32(
                     crate::kernel::StoredMachineTerm::variable(
                         crate::kernel::MachineIntegerType::Int32,
                         end,
@@ -5881,9 +5881,7 @@ mod tests {
         };
         let build = || {
             let index = sum(912_001, 3);
-            let arguments = vec![PureFunctionArgument::Value(t::int32_variable_value(
-                912_002,
-            ))];
+            let arguments = vec![PureFunctionArgument::from(t::int32_variable_value(912_002))];
             let name = "stable_hash_call";
             let call = SharedPureApplication::intern(name.into(), arguments.clone());
             let observed = SharedMachineIntegerTerm::from_click_application(

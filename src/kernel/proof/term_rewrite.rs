@@ -9735,7 +9735,7 @@ mod tests {
         let application = SharedPureApplication::intern_fixture(
             "counted_bytes".into(),
             vec![
-                PureFunctionArgument::Value(ProgramValue::int32_variable(machine)),
+                PureFunctionArgument::from(ProgramValue::int32_variable(machine)),
                 PureFunctionArgument::Integer(IntegerTerm::Variable(integer).into()),
             ],
         );
@@ -9856,7 +9856,7 @@ mod tests {
         let declared = crate::kernel::DeclaredResultType::int32();
         let arguments = |number| {
             vec![
-                PureFunctionArgument::Value(ProgramValue::Int32(
+                PureFunctionArgument::from(ProgramValue::Int32(
                     RetainedInt32::from_match_root(word.clone()).unwrap(),
                 )),
                 PureFunctionArgument::Integer(IntegerTerm::constant_i64(number).into()),
@@ -11086,7 +11086,7 @@ mod tests {
             "observe".into(),
             vec![
                 PureFunctionArgument::Integer(IntegerTerm::var(bound_integer).into()),
-                PureFunctionArgument::Value(ProgramValue::int32_variable(bound_c)),
+                PureFunctionArgument::from(ProgramValue::int32_variable(bound_c)),
             ],
         ));
         let input = IntegerTerm::AlgebraicMatch {
@@ -11126,7 +11126,7 @@ mod tests {
             "observe".into(),
             vec![
                 PureFunctionArgument::Integer(IntegerTerm::var(field_integer).into()),
-                PureFunctionArgument::Value(ProgramValue::int32_variable(field_c)),
+                PureFunctionArgument::from(ProgramValue::int32_variable(field_c)),
             ],
         ));
         assert_eq!(output, expected);
@@ -12393,7 +12393,7 @@ mod tests {
         let condition = Variable(1_007_423);
         let arguments = vec![
             PureFunctionArgument::Integer(IntegerTerm::Variable(integer).into()),
-            PureFunctionArgument::Value(crate::kernel::test_terms::int32_variable_value(word.0)),
+            PureFunctionArgument::from(crate::kernel::test_terms::int32_variable_value(word.0)),
             PureFunctionArgument::from(ProgramValue::Pointer(Pointer::new(
                 block.clone(),
                 ProgramType::Int32Pointer,
@@ -12446,7 +12446,7 @@ mod tests {
                     pointer: pointer(&element),
                     element_type: ProgramType::Int32,
                 },
-                PureFunctionArgument::Value(pointer(&value)),
+                PureFunctionArgument::from(pointer(&value)),
             ],
             crate::kernel::DeclaredResultType::int32(),
         );
@@ -13406,13 +13406,13 @@ mod tests {
                 name: "mark".into(),
                 arguments: vec![
                     PureFunctionArgument::Integer(IntegerTerm::Variable(integer).into()),
-                    PureFunctionArgument::Value(pointer(&c)),
+                    PureFunctionArgument::from(pointer(&c)),
                     PureFunctionArgument::algebraic(marker_value.clone()),
                 ],
             },
         };
         let arguments = vec![
-            PureFunctionArgument::Value(pointer(&a)),
+            PureFunctionArgument::from(pointer(&a)),
             PureFunctionArgument::ArrayRef {
                 point: None,
                 pointer: pointer(&b),
@@ -13420,7 +13420,7 @@ mod tests {
             },
             PureFunctionArgument::algebraic(call),
             PureFunctionArgument::algebraic(marker_value),
-            PureFunctionArgument::Value(pointer(&a)),
+            PureFunctionArgument::from(pointer(&a)),
         ];
         let mut import = KernelTermImport::default();
         let roots = arguments
@@ -13604,7 +13604,7 @@ mod tests {
             vec![
                 PureFunctionArgument::Integer(IntegerTerm::var(integer_source).into()),
                 PureFunctionArgument::Integer(IntegerTerm::var(replacement).into()),
-                PureFunctionArgument::Value(ProgramValue::int32_variable(c_source)),
+                PureFunctionArgument::from(ProgramValue::int32_variable(c_source)),
                 PureFunctionArgument::algebraic(algebraic_from),
             ],
         ));
@@ -13626,7 +13626,7 @@ mod tests {
             &[
                 PureFunctionArgument::Integer(IntegerTerm::var(replacement).into()),
                 PureFunctionArgument::Integer(IntegerTerm::constant_i64(7).into()),
-                PureFunctionArgument::Value(ProgramValue::int32_variable(replacement)),
+                PureFunctionArgument::from(ProgramValue::int32_variable(replacement)),
                 PureFunctionArgument::algebraic(algebraic_to.clone()),
             ]
         );
@@ -15291,7 +15291,7 @@ mod pointer_integer_rewrite_tests {
         let call = |id| {
             t::click_call(
                 "compared_call",
-                vec![PureFunctionArgument::Value(t::int32_variable_value(id))],
+                vec![PureFunctionArgument::from(t::int32_variable_value(id))],
                 crate::kernel::DeclaredResultType::int32(),
             )
         };
@@ -15324,7 +15324,7 @@ mod pointer_integer_rewrite_tests {
         let call = |id| {
             let producer = SharedPureApplication::intern_carried(
                 "observed_call".into(),
-                vec![PureFunctionArgument::Value(t::int32_variable_value(id))],
+                vec![PureFunctionArgument::from(t::int32_variable_value(id))],
                 crate::kernel::DeclaredResultType::int32(),
             );
             KernelTermImport::click_call_root(format, &producer)

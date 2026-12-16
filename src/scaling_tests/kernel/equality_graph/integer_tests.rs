@@ -73,7 +73,7 @@ fn retained_call_argument_congruence_is_linear_cold_and_constant_warm() {
         let _session = crate::kernel::VerificationSession::enter();
         let leaf = click_call(
             "argument_leaf",
-            vec![PureFunctionArgument::Value(
+            vec![PureFunctionArgument::from(
                 crate::kernel::test_terms::uint64_variable_value(982821),
             )],
             crate::kernel::DeclaredResultType::int32(),

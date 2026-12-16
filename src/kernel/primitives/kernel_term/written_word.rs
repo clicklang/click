@@ -1363,7 +1363,7 @@ mod tests {
         let address = Address::symbolic(Variable(997_601));
         let count = SharedPureApplication::intern(
             "slice".into(),
-            vec![PureFunctionArgument::Value(crate::kernel::int32(
+            vec![PureFunctionArgument::from(crate::kernel::int32(
                 crate::kernel::StoredMachineTerm::variable(
                     crate::kernel::MachineIntegerType::Int32,
                     Variable(997_602),
@@ -1418,7 +1418,7 @@ mod tests {
             ),
         ];
         let arguments = vec![
-            PureFunctionArgument::Value(t::int32_value(t::int32_variable(997_608))),
+            PureFunctionArgument::from(t::int32_value(t::int32_variable(997_608))),
             PureFunctionArgument::from(
                 SharedMachineIntegerTerm::observe_shared(
                     Ty::UInt32,
@@ -1743,7 +1743,7 @@ mod tests {
                     point.clone().for_indexed_cell_read()
                 };
                 let args = vec![
-                    PureFunctionArgument::Value(ProgramValue::UInt32(
+                    PureFunctionArgument::from(ProgramValue::UInt32(
                         crate::kernel::RetainedUInt32::literal(7),
                     )),
                     PureFunctionArgument::ArrayRef {

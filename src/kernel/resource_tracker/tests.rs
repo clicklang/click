@@ -608,7 +608,7 @@ fn retained_boolean_dependencies_keep_read_order_and_opaque_calls() {
     );
     let application = crate::kernel::SharedPureApplication::intern(
         "opaque_dependency".into(),
-        vec![PureFunctionArgument::Value(int32_read_value(
+        vec![PureFunctionArgument::from(int32_read_value(
             ProgramPoint::at(&memory),
             at(block("local:f:i"), 0),
         ))],

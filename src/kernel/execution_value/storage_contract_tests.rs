@@ -35,7 +35,7 @@ fn boxed_float_call_keys_leave_the_legacy_word_cold() {
         let call = |operand| {
             SharedPureApplication::intern_fixture(
                 "boxed_float_storage_input".into(),
-                vec![PureFunctionArgument::Value(format.retain(operand))],
+                vec![PureFunctionArgument::from(format.retain(operand))],
             )
         };
         let written = call(producer);
@@ -63,7 +63,7 @@ fn typed_call_result_keys_keep_argument_carriers_without_a_written_call() {
     let id = Variable(998916);
     let application = crate::kernel::SharedPureApplication::intern_carried(
         name.into(),
-        vec![PureFunctionArgument::Value(int32_value(int32_var(id)))],
+        vec![PureFunctionArgument::from(int32_value(int32_var(id)))],
         DeclaredResultType::int32(),
     );
     let source = crate::kernel::KernelTermImport::click_call_root(
@@ -438,7 +438,7 @@ fn complete_pointer_words_keep_the_selected_numeric_read_and_native_hash() {
             assert_eq!(local.native_payload(), Some(word));
             let application = SharedPureApplication::intern_fixture(
                 "complete_pointer_argument".into(),
-                vec![PureFunctionArgument::Value(word.clone())],
+                vec![PureFunctionArgument::from(word.clone())],
             );
             let argument = application
                 .written_scalar_argument(0)
@@ -791,7 +791,7 @@ fn scalar_atom_keys_find_native_and_typed_entries_in_either_direction() {
         KernelTerm::thread_handle(ThreadHandleId(8)),
         KernelTerm::application_count(&SharedPureApplication::intern_fixture(
             "bytes_of".into(),
-            vec![PureFunctionArgument::Value(int32_literal_value(8))],
+            vec![PureFunctionArgument::from(int32_literal_value(8))],
         )),
     ]);
     for mismatched in [

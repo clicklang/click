@@ -7391,7 +7391,7 @@ fn count_argument_bound_variables_keep_both_nested_fold_binders() {
     let call = SharedPureApplication::intern_fixture(
         "rows".into(),
         vec![
-            PureFunctionArgument::Value(t::int32_value(first)),
+            PureFunctionArgument::from(t::int32_value(first)),
             PureFunctionArgument::from(t::int32_index(second)),
         ],
     );
@@ -9775,7 +9775,7 @@ mod integer_function_traversal_tests {
             IntegerTerm::PureFunctionApplication(SharedPureApplication::intern_fixture(
                 "observed".into(),
                 vec![
-                    PureFunctionArgument::Value(t::int32_value(&machine)),
+                    PureFunctionArgument::from(t::int32_value(&machine)),
                     PureFunctionArgument::Integer(
                         IntegerTerm::Machine(t::int32_index(machine)).into(),
                     ),
@@ -9865,7 +9865,7 @@ mod integer_match_substitution_scope_tests {
                 name: "bound_inner".into(),
                 arguments: vec![
                     PureFunctionArgument::algebraic(variable(996_481)),
-                    PureFunctionArgument::Value(crate::kernel::int32(
+                    PureFunctionArgument::from(crate::kernel::int32(
                         crate::kernel::StoredMachineTerm::variable(
                             crate::kernel::MachineIntegerType::Int32,
                             Variable(996_482),
@@ -10151,7 +10151,7 @@ mod integer_match_substitution_scope_tests {
         let declared = crate::kernel::DeclaredResultType::int32();
         for word in [matched, boxed.clone()] {
             let arguments = vec![
-                PureFunctionArgument::Value(t::int32_value(word)),
+                PureFunctionArgument::from(t::int32_value(word)),
                 PureFunctionArgument::Integer(IntegerTerm::constant_i64(13).into()),
             ];
             let application = SharedPureApplication::intern_carried(
@@ -10409,7 +10409,7 @@ mod integer_match_substitution_scope_tests {
         let z = Variable(9011);
         let body = IntegerTerm::PureFunctionApplication(SharedPureApplication::intern_fixture(
             "observe".into(),
-            vec![PureFunctionArgument::Value(ProgramValue::int32_variable(y))],
+            vec![PureFunctionArgument::from(ProgramValue::int32_variable(y))],
         ));
         let rewritten = substitute_bitvector_variable_in_integer(
             &symbolic_match(body, y),
@@ -10428,7 +10428,7 @@ mod integer_match_substitution_scope_tests {
         };
         assert_eq!(
             application.arguments(),
-            &[PureFunctionArgument::Value(ProgramValue::int32_variable(y))]
+            &[PureFunctionArgument::from(ProgramValue::int32_variable(y))]
         );
     }
 
@@ -10450,7 +10450,7 @@ mod integer_match_substitution_scope_tests {
         for carrier in carriers {
             let body = IntegerTerm::PureFunctionApplication(SharedPureApplication::intern_fixture(
                 "observe".into(),
-                vec![PureFunctionArgument::Value(ProgramValue::int32_variable(
+                vec![PureFunctionArgument::from(ProgramValue::int32_variable(
                     source,
                 ))],
             ));
@@ -10506,7 +10506,7 @@ mod integer_mixed_quantifier_tests {
             "opaque".into(),
             vec![
                 PureFunctionArgument::Integer(integer.into()),
-                PureFunctionArgument::Value(t::int32_value(machine)),
+                PureFunctionArgument::from(t::int32_value(machine)),
             ],
         ))
     }

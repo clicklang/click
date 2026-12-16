@@ -1413,7 +1413,7 @@ mod tests {
                     format,
                     &SharedPureApplication::intern_declared(
                         "exact_call".into(),
-                        vec![PureFunctionArgument::Value(
+                        vec![PureFunctionArgument::from(
                             crate::kernel::test_terms::int32_variable_value(id),
                         )],
                         DeclaredResultType::int32(),

@@ -857,7 +857,7 @@ fn rewrite_integer_application_endpoint_keeps_byte_state_and_ignores_its_content
                 "prefix".into(),
                 vec![
                     array.clone(),
-                    PureFunctionArgument::Value(roots::int32_value(endpoint)),
+                    PureFunctionArgument::from(roots::int32_value(endpoint)),
                 ],
             ))
         };

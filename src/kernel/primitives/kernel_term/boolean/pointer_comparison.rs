@@ -110,7 +110,7 @@ mod tests {
             Address::new(
                 AddressBase::PureFunctionApplication(SharedPureApplication::intern(
                     "raw_pointer_call".into(),
-                    vec![PureFunctionArgument::Value(
+                    vec![PureFunctionArgument::from(
                         crate::kernel::test_terms::int32_variable_value(999002),
                     )],
                 )),
@@ -244,7 +244,7 @@ mod tests {
         let roots = [CScalarClass::Int, CScalarClass::Char].map(|class| {
             let block = AddressBase::PureFunctionApplication(SharedPureApplication::intern(
                 "raw_pointer_metadata".into(),
-                vec![PureFunctionArgument::Value(
+                vec![PureFunctionArgument::from(
                     crate::kernel::test_terms::uint64_value(KernelTerm::numeric_address_term(
                         MachineIntegerType::UInt64,
                         &Address::symbolic(Variable(999020)),

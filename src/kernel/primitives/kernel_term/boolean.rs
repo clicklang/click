@@ -1374,7 +1374,7 @@ mod tests {
             .chain([StoredConditionTerm::from_written_call(
                 &SharedPureApplication::intern(
                     "predicate".into(),
-                    vec![PureFunctionArgument::Value(crate::kernel::int32(
+                    vec![PureFunctionArgument::from(crate::kernel::int32(
                         crate::kernel::StoredMachineTerm::variable(
                             crate::kernel::MachineIntegerType::Int32,
                             Variable(961_003),

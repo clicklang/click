@@ -13580,7 +13580,7 @@ mod structural_read_connective_tests {
                 PureFunctionArgument::Integer(
                     crate::kernel::IntegerTerm::var(Variable(989_038)).into(),
                 ),
-                PureFunctionArgument::Value(crate::kernel::test_terms::int32_literal_value(3)),
+                PureFunctionArgument::from(crate::kernel::test_terms::int32_literal_value(3)),
             ],
             crate::kernel::DeclaredResultType::int32(),
         );

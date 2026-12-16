@@ -691,7 +691,7 @@ fn fold_interval_resolves_a_named_bound_at_its_selected_site_without_export() {
         vec![
             array.clone(),
             PureFunctionArgument::from(start.clone()),
-            PureFunctionArgument::Value(int32_value(int32_var(name))),
+            PureFunctionArgument::from(int32_value(int32_var(name))),
         ],
     );
     let exports = crate::kernel::KernelTermExport::machine_export_count();

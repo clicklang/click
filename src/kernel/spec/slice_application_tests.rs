@@ -13,7 +13,7 @@ fn bytes() -> ProgramType {
 fn application(id: u64) -> SharedPureApplication {
     SharedPureApplication::intern(
         "bytes_of".into(),
-        vec![PureFunctionArgument::Value(roots::int32_variable_value(id))],
+        vec![PureFunctionArgument::from(roots::int32_variable_value(id))],
     )
 }
 

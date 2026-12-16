@@ -322,7 +322,7 @@ mod tests {
             let expected = input.operand_root().clone();
             let written = SharedPureApplication::intern(
                 "$integer-address".into(),
-                vec![PureFunctionArgument::Value(ProgramValue::UInt64(
+                vec![PureFunctionArgument::from(ProgramValue::UInt64(
                     input.clone(),
                 ))],
             );

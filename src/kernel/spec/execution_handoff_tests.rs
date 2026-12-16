@@ -949,17 +949,17 @@ fn mixed_call_assembly_preserves_typed_roots_without_exports() {
             roots::machine_literal(MachineIntegerType::UInt8, 2),
         )),
     ] {
-        let arguments = vec![SpecCallArgument::Native(PureFunctionArgument::Value(
+        let arguments = vec![SpecCallArgument::Native(PureFunctionArgument::from(
             value.clone(),
         ))];
         let operands = SpecCallArgument::call_operands(arguments.clone());
         assert_eq!(
             KernelTermExport::default().argument(&operands[0]).unwrap(),
-            PureFunctionArgument::Value(value.clone())
+            PureFunctionArgument::from(value.clone())
         );
         assert_eq!(
             call_arguments(arguments),
-            vec![PureFunctionArgument::Value(value)]
+            vec![PureFunctionArgument::from(value)]
         );
     }
 }

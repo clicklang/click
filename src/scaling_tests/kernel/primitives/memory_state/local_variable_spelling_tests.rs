@@ -34,7 +34,7 @@ fn names_holding_a_count_visit_only_its_written_application() {
     let call = |index| {
         SharedPureApplication::intern(
             "held_bytes".into(),
-            vec![PureFunctionArgument::Value(
+            vec![PureFunctionArgument::from(
                 crate::kernel::test_terms::int32_literal_value(index),
             )],
         )

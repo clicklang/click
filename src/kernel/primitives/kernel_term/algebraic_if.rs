@@ -29,7 +29,7 @@ mod tests {
         );
         let application = SharedPureApplication::intern(
             "algebraic_guard".into(),
-            vec![PureFunctionArgument::Value(crate::kernel::int32(
+            vec![PureFunctionArgument::from(crate::kernel::int32(
                 crate::kernel::StoredMachineTerm::variable(
                     crate::kernel::MachineIntegerType::Int32,
                     Variable(999723),

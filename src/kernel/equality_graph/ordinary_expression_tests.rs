@@ -315,7 +315,7 @@ fn all_integer_argument_types_follow_model_aliases_without_losing_tags() {
     let call = |arg| {
         click_call(
             "outer",
-            vec![PureFunctionArgument::Value(arg)],
+            vec![PureFunctionArgument::from(arg)],
             crate::kernel::DeclaredResultType::int32(),
         )
     };

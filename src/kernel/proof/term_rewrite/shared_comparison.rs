@@ -2490,7 +2490,7 @@ mod tests {
         let to: SharedIntegerTerm =
             IntegerTerm::PureFunctionApplication(SharedPureApplication::intern_fixture(
                 "opaque_argument".into(),
-                vec![PureFunctionArgument::Value(terms::uint64_value(
+                vec![PureFunctionArgument::from(terms::uint64_value(
                     terms::machine_read(
                         format,
                         ProgramPoint::at(&crate::kernel::intern_memory(SymbolicMemory::new())),
@@ -3476,7 +3476,7 @@ mod call_tests {
         };
         let application = SharedPureApplication::intern_fixture(
             "binder_call".into(),
-            vec![PureFunctionArgument::Value(int32_value(fold(
+            vec![PureFunctionArgument::from(int32_value(fold(
                 from.clone(),
                 accumulator,
             )))],

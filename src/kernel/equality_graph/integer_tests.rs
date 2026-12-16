@@ -549,7 +549,7 @@ fn cited_mathematical_guards_share_native_and_retained_call_observations() {
                     SharedMachineIntegerTerm::from_shared(M::UInt64, uint64_literal(7)).unwrap(),
                 )
             } else {
-                PureFunctionArgument::Value(ProgramValue::uint64_literal(7))
+                PureFunctionArgument::from(ProgramValue::uint64_literal(7))
             }],
             crate::kernel::DeclaredResultType::int32(),
         )
@@ -601,7 +601,7 @@ fn narrow_call_bounds_preserve_retained_argument_observation_identity() {
     let length = |name: &str| {
         click_call(
             name,
-            vec![PureFunctionArgument::Value(
+            vec![PureFunctionArgument::from(
                 crate::kernel::test_terms::uint64_variable_value(982811),
             )],
             crate::kernel::DeclaredResultType::int32(),

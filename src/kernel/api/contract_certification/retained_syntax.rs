@@ -2367,7 +2367,7 @@ mod tests {
         roots::written_mixed_call(
             MachineIntegerType::UInt64,
             "strict_leaf",
-            vec![A::Value(roots::int32_literal_value(value))],
+            vec![A::from(roots::int32_literal_value(value))],
             crate::kernel::DeclaredResultType::int32(),
         )
     }

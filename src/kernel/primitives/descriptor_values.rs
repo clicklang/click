@@ -573,7 +573,7 @@ fn typed_uint64_declaration_preserves_the_written_name_and_numeric_observation()
         assert_eq!(value.program_type(), ProgramType::UInt64);
         assert_eq!(single_variable_of_program_value(&value), Some(variable));
         assert_eq!(
-            PureFunctionArgument::Value(value).machine_identity(),
+            PureFunctionArgument::from(value).machine_identity(),
             Some(
                 SharedMachineIntegerTerm::observe_shared(format, declared.clone())
                     .expect("a declared machine variable")

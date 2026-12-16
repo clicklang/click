@@ -601,7 +601,7 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let call = SharedPureApplication::intern_fixture(
             "slice".into(),
-            vec![PureFunctionArgument::Value(crate::kernel::int32(
+            vec![PureFunctionArgument::from(crate::kernel::int32(
                 crate::kernel::StoredMachineTerm::variable(
                     crate::kernel::MachineIntegerType::Int32,
                     Variable(999985),

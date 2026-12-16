@@ -346,11 +346,11 @@ mod tests {
                                 name: "opaque".into(),
                                 arguments: vec![
                                     PureFunctionArgument::algebraic(variable(3)),
-                                    PureFunctionArgument::Value(symbolic_call_result(
+                                    PureFunctionArgument::from(symbolic_call_result(
                                         ProgramType::Int32Pointer,
                                         Variable(4),
                                     )),
-                                    PureFunctionArgument::Value(symbolic_call_result(
+                                    PureFunctionArgument::from(symbolic_call_result(
                                         ProgramType::Int32,
                                         Variable(5),
                                     )),

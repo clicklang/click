@@ -109,7 +109,7 @@ fn written_order_premises_select_retained_promoted_call_bounds() {
             let _session = crate::kernel::VerificationSession::enter();
             let call = roots::click_call(
                 "indexed_digit",
-                vec![PureFunctionArgument::Value(ProgramValue::UInt64(
+                vec![PureFunctionArgument::from(ProgramValue::UInt64(
                     crate::kernel::RetainedUInt64::literal(7),
                 ))],
                 crate::kernel::DeclaredResultType::int32(),

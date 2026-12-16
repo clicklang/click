@@ -9305,7 +9305,7 @@ mod retained_boolean_dependency_tests {
         );
         let call = crate::kernel::SharedPureApplication::intern(
             "opaque_memory_dependency".into(),
-            vec![PureFunctionArgument::Value(
+            vec![PureFunctionArgument::from(
                 crate::kernel::test_terms::int32_read_value(
                     ProgramPoint::at(&hidden),
                     Address::symbolic(Variable(970_010)),
@@ -9545,7 +9545,7 @@ mod common_boolean_transport_tests {
         let _session = crate::kernel::VerificationSession::enter();
         let application = crate::kernel::SharedPureApplication::intern(
             "slice_of".into(),
-            vec![crate::kernel::PureFunctionArgument::Value(
+            vec![crate::kernel::PureFunctionArgument::from(
                 crate::kernel::test_terms::int32_variable_value(972_020),
             )],
         );

@@ -1682,7 +1682,7 @@ mod word_call_tests {
         let handle = KernelTerm::thread_handle(ThreadHandleId(17));
         let slice = SharedPureApplication::intern_fixture(
             "slice".into(),
-            vec![PureFunctionArgument::Value(int32_value(&source_root))],
+            vec![PureFunctionArgument::from(int32_value(&source_root))],
         );
         let literal = KernelTerm::machine_word(MachineIntegerType::UInt32, 5);
         let words = [
@@ -1751,7 +1751,7 @@ mod word_call_tests {
         assert_eq!(application.declared().get(), slice.declared().get());
         assert_eq!(
             application.arguments(),
-            &[PureFunctionArgument::Value(int32_value(
+            &[PureFunctionArgument::from(int32_value(
                 literal.with_machine_observation_type(MachineIntegerType::Int32),
             ))]
         );

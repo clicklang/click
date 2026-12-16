@@ -279,7 +279,7 @@ fn a_slice_application_has_its_components() {
     };
     let application = SharedPureApplication::intern_fixture(
         "bytes_of".into(),
-        vec![PureFunctionArgument::Value(int32_variable_value(968_030))],
+        vec![PureFunctionArgument::from(int32_variable_value(968_030))],
     );
     let length = evaluated_value(&SpecExpression::SliceLength(Box::new(call.clone()))).unwrap();
     let Some(KernelTermNode::ApplicationCount(count)) = length.shared().map(KernelTerm::node)

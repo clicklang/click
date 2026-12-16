@@ -3778,7 +3778,7 @@ mod proposition_identity_tests {
             equal(
                 crate::kernel::test_terms::click_call(
                     "count",
-                    vec![crate::kernel::PureFunctionArgument::Value(
+                    vec![crate::kernel::PureFunctionArgument::from(
                         crate::kernel::test_terms::int32_variable_value(bound),
                     )],
                     crate::kernel::DeclaredResultType::int32(),
@@ -5109,9 +5109,9 @@ mod memory_state_alpha_tests {
         let _session = crate::kernel::VerificationSession::enter();
         let format = MachineIntegerType::Int64;
         let arguments = vec![
-            PureFunctionArgument::Value(ProgramValue::uint64_literal(17)),
+            PureFunctionArgument::from(ProgramValue::uint64_literal(17)),
             PureFunctionArgument::Integer(IntegerTerm::constant_i64(23).into()),
-            PureFunctionArgument::Value(ProgramValue::int64_literal(29)),
+            PureFunctionArgument::from(ProgramValue::int64_literal(29)),
             PureFunctionArgument::from(ProgramValue::Bool(crate::kernel::RetainedBool::cast(
                 MachineIntegerType::UInt8,
                 &StoredConditionTerm::constant(true),

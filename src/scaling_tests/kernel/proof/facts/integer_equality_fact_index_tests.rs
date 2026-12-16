@@ -566,7 +566,7 @@ fn retained_call_atom_keys_own_their_observation_identities() {
             .map(|index| {
                 SharedPureApplication::intern(
                     "unrelated_call_key".into(),
-                    vec![PureFunctionArgument::Value(
+                    vec![PureFunctionArgument::from(
                         crate::kernel::test_terms::int32_variable_value(998_800 + index),
                     )],
                 )
