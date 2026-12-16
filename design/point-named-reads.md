@@ -109,13 +109,10 @@ Read identity had no owner: integer read terms were built directly at 69
 non-test sites in 26 files, and the mixed-name census could attribute a read
 only to the first code that built a bare point for its memory, which is not
 always the code that built the read. The census now records the producer at
-the constructor. Every integer read term is now built by
-`OldMachineTerm::read_named(point, pointer, kind)`, or by
-`OldMachineTerm::memory_read(memory, ..)` for the legacy memory name.
-`build_support/read_construction.rs` holds other direct
-`OldMachineTerm::MemoryLoad(..)` constructions outside test code to zero, so the
-rule cannot erode. Both constructors take `#[track_caller]` in test builds:
-the census can name the producer exactly, and a change to how reads are named
+the constructor. `WrittenMachineRead::named(point, pointer, kind)` builds
+a named read. Its test build records the caller. `build_support/read_construction.rs`
+limits construction of `OldMachineTerm::MemoryLoad(..)` to the output in
+`WrittenMachineRead::into_word`. A change to how reads are named
 has one place to go. The other read representations
 (`AlgebraicTermNode::MemoryLoad`, `KernelTermNode::MemoryLoad`) get the same
 treatment when a slice reaches them.
@@ -241,7 +238,7 @@ split further.
    point, one call chain at a time: the caller passes the point it has, or the
    read site gets a decision about what point it has. A place is no part of a
    read's identity, so no proof changes. Ends with deleting
-   `ProgramPoint::unplaced` and `OldMachineTerm::memory_read`. Tests that use
+   `ProgramPoint::unplaced`. The memory-only word constructor is gone. Tests that use
    memory-only reads as fixtures for other features are converted to point
    reads.
 2. **Every use of a read's memory is visible.** Route every place that takes

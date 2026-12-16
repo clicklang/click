@@ -225,14 +225,13 @@ values, and no byte write can leave an old scalar value provable.
 
 ## Character reads of one-byte cells
 
-C11 6.5p7 lets any character type read an object's bytes. A byte has one
-name, its unsigned read (`OldMachineTerm::memory_read`): an `unsigned char`
-load of a `signed char` cell holding `t` reads `t mod 256`, a `signed char`
-load of an `unsigned char` cell holding `u` reads the two's-complement value
-of `u`'s eight bits, and a symbolic `signed char` read is the conversion of
-the byte's unsigned read rather than an unknown of its own. This is
-`ProgramType::read_cell` and `LoadKind::read_cell`, used by every execution and
-specification route that answers a load from a cell. It is what lets a
+C11 6.5p7 lets any character type read an object's bytes. A signed and
+an unsigned read of one byte share a load and have distinct kinds.
+The equality graph relates them by a sign cast. An `unsigned char` load
+of a `signed char` cell holding `t` reads `t mod 256`. A `signed char` load
+of an `unsigned char` cell holding `u` reads the two's-complement value
+of its eight bits. `ProgramType::read_cell` and `LoadKind::read_cell`
+apply this rule to stored values. It lets a
 user-space C string, whose plain `char` is signed, be read as `uint8` bytes by
 `strlen` and the C-string predicates
 (`mdtests/c_builtin_string_header_declares_strlen.md`,
@@ -250,7 +249,7 @@ places use that one rule: the constant classes (`constant_classes.rs`) settle
 the byte when its signed read's class is settled, a byte-read equality with a
 constant is decided from that class, and a checked `rewrite` by
 `int8(u) == k` substitutes `u` by `k mod 256`, which also rewrites every
-signed read of the byte because each contains `u`. Smart closure and its
+related signed read through the sign cast. Smart closure and its
 expansion therefore cite the same written premise
 (`mdtests/userspace_signed_char_fact_decides_the_unsigned_byte.md`,
 `mdtests/userspace_unsigned_byte_fact_crosses_a_signed_char_call.md`). A `k`

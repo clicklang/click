@@ -1004,18 +1004,23 @@ mod tests {
             ExecutionState, LoadKind, PureFunctionArgument, SharedPureApplication,
         };
         let _session = crate::kernel::VerificationSession::enter();
-        let argument =
-            PureFunctionArgument::SharedMachine(crate::kernel::SharedMachineIntegerTerm::intern(
-                MachineIntegerType::UInt16,
-                T::read_named(
-                    ExecutionState::new()
-                        .begin_function_entry_memory()
-                        .program_point()
-                        .for_exact_read(),
-                    crate::kernel::Address::symbolic(Variable(995_872)),
-                    LoadKind::UInt16,
-                ),
-            ));
+        let point = ExecutionState::new()
+            .begin_function_entry_memory()
+            .program_point()
+            .for_exact_read();
+        let read = crate::kernel::WrittenMachineRead::named(
+            point.clone(),
+            Box::new(crate::kernel::Address::symbolic(Variable(995_872))),
+            LoadKind::UInt16,
+        );
+        let selected = crate::kernel::SharedMachineIntegerTerm::registered_read_observation(
+            MachineIntegerType::UInt16,
+            &read,
+        );
+        let (site, address, kind) = selected.operand_view().written_read_point().unwrap();
+        assert!(site.written_read_key() == point.written_read_key());
+        assert_eq!((&address, kind), (read.address(), LoadKind::UInt16));
+        let argument = PureFunctionArgument::SharedMachine(selected);
         let application = SharedPureApplication::intern_fixture(
             "captured_registration".into(),
             vec![

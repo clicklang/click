@@ -560,9 +560,8 @@ In `src/kernel/`:
   the generic one of the same formats are different terms. A legacy
   kind fixes its formats (`MachineCastSpelling::legacy_formats`); the
   low word reads its operand as `uint64` bits whatever the operand's
-  signedness. Build one with the smart constructors
-  (`machine_integer_cast`, `int64_from_32`, `uint32_from_64`, ...),
-  `OldMachineTerm::legacy_cast` or `cast_node`; match a legacy kind
+  signedness. Use `KernelTerm::machine_cast_shared` for an unfolded cast with
+  a selected child. Match a legacy spelling
   with `cast_term!(Int64From32, value)` (`cast_op!` for its
   `BitvectorUnaryOp`) and the generic one with
   `Cast { spelling: Generic, .. }`. `Debug` prints the former variant names,

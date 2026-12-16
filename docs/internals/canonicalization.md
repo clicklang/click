@@ -22,11 +22,12 @@ gets a new value.
 
 ## Exact read descriptors and comparison identities
 
-Read construction and comparison identity selection have separate APIs:
+Read construction and comparison use separate APIs.
 
-- `OldMachineTerm::memory_read(memory, pointer, kind)` constructs the exact
-  descriptor. It retains the supplied memory state and performs no version
-  selection, stored-value lookup, or observation publication.
+- `WrittenMachineRead::named(point, pointer, kind)` preserves a selected read
+  point. For an unversioned point it chooses the read site for this cell and
+  kind, using the exact point if no site is available. It neither reads a
+  stored value nor publishes an observation.
 - `ScalarReadDescriptor` borrows that exact descriptor. The memory-load
   module's `select_comparison_identity` selects a
   `ScalarReadComparisonIdentity` by the existing assumption-free rules,

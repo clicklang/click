@@ -133,8 +133,8 @@ the load.
 
 This resolves an inconsistency in the current kinds. Today 8-, 16-, 32- and
 128-bit loads carry signedness in their `LoadKind`, so the `int8` and `uint8`
-loads of a byte are two terms (maintainer direction, 2026-10-30, stated at
-`OldMachineTerm::memory_read`), while signed and unsigned 64-bit loads share
+loads of a byte are two terms (maintainer direction, 2026-10-30),
+while signed and unsigned 64-bit loads share
 `Bits64`, one term with signedness at the use
 (`docs/concepts/memory-model.md`). Under this model every width is like
 `Bits64`: one load, decoded at each format. The 2026-10-30 direction's
@@ -172,12 +172,11 @@ at an abstract type, whose value the kernel treats as opaque.
   a memory-named load is expressible until the legacy walk goes. Interning is
   keyed by `(read_key, cell)`, never by the whole `ProgramPoint`, whose
   `IndexedWrite` selection holds a derivation.
-- **Integer and float values** are `decode<format>(load)`. Today that is
-  `OldMachineTerm::MemoryLoad(point, address, kind)`, built only by
-  `OldMachineTerm::read_named` and `OldMachineTerm::memory_read` (enforced by
-  `build_support/read_construction.rs`). Since step 3a-i its identity is the
-  interned load plus its kind, `MemoryLoad(ReadPoint, LoadCell, LoadKind)`;
-  step 3b makes the kind a format.
+- **Integer and float values** are `decode<format>(load)`.
+  `WrittenMachineRead::named` builds the selected point and address with
+  their interned load. Since step 3a-i the read identity is the load and
+  its kind. Step 3b makes the kind a format. See the construction checks in
+  `build_support/read_construction.rs`.
 - **Pointer values** have address base `AddressBase::Load(load)`, replacing
   `LoadedPointer(PointerLoadId)` and the side table. A pointer-side
   constructor gets the same ratchet.
@@ -322,10 +321,9 @@ is one PR, measured with the gate harnesses, the raise-lower audit and
      signedness in the key. Neutral: both harnesses pass, and the
      mixed-name census and legacy-walk counts stay flat. In two parts:
      - **3a-i, the representation.** *Implemented; one difference open.*
-       `MemoryLoad(point, cell, kind)`
-       holds a `ReadPoint`, the producer's selected point, and a `LoadCell`,
-       the producer's address with its `Load::at(point, address)`, both built
-       only by `read_operands` inside `OldMachineTerm::read_named`
+       `WrittenMachineRead` holds a `ReadPoint`, the producer's selected point,
+       and a `LoadCell`, the producer's address with its `Load::at(point, address)`.
+       `WrittenMachineRead::named` obtains both from `read_operands`
        (`src/kernel/primitives/load.rs`; the ratchet counts `MemoryLoad(..)`,
        `read_operands(..)` calls, `ReadPoint(..)` and `LoadCell { .. }`).
        Equality, hashing and ordering go by `(Load, kind)`: the `ReadPoint`
