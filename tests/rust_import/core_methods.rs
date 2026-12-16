@@ -57,6 +57,12 @@ fn smaller(a: u32, b: u32) -> u32 {
         .collect::<Vec<_>>()
         .join("\n");
     for (before, after, expected) in [
+        // The product of two u32 values can overflow.
+        (
+            "    ensures result == u32::checked_mul(a, b);\n",
+            "    ensures result == Option<u32>::Some(a * b);\n",
+            "product",
+        ),
         // A sum that fits is `Some`, never `None`.
         (
             "    have u32::checked_add(a, b) == Option<u32>::Some(a + b) by {\n",

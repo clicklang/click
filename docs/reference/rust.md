@@ -1154,7 +1154,7 @@ Vertical tab (11) is excluded.
 
 The importer recognizes `min` and `max` of `Ord` and the inherent
 `wrapping_add`, `wrapping_sub`, `wrapping_mul`, `saturating_add`,
-`saturating_sub`, `checked_add`, `checked_sub` and `abs_diff` of every
+`saturating_sub`, `checked_add`, `checked_mul`, `checked_sub` and `abs_diff` of every
 integer type, and `unsigned_abs` of a signed one, by the callee's identity and
 signature. A `checked_*` result is the library's `Option`. `o.unwrap_or(d)` of
 an `Option` of a scalar calls `Option::unwrap_or` the same way, whose contract

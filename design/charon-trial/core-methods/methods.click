@@ -47,6 +47,14 @@ fn clamp_add(a: u32, b: u32) -> u32 {
     }
 }
 
+fn product(a: u32, b: u32) -> Option<u32> {
+    ensures result == u32::checked_mul(a, b);
+    ensures to_integer(a) * to_integer(b) <= 4294967295 implies result == Option<u32>::Some(a * b);
+    ensures not (to_integer(a) * to_integer(b) <= 4294967295) implies result == Option<u32>::None;
+} by {
+    reveal(u32::checked_mul(a, b));
+}
+
 fn spend(a: u32, b: u32) -> u32 {
     requires b <= a;
     ensures result == a - b;
