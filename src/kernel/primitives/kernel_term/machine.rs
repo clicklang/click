@@ -1469,6 +1469,14 @@ impl KernelTermImport {
                 if let Some(root) = application.retained_compound_machine_argument(index) {
                     return root.clone();
                 }
+                // Pointer integers always need the complete argument. Keep the
+                // slot with its evidence without projecting a descriptor first.
+                if application
+                    .written_scalar_argument(index)
+                    .is_some_and(|producer| producer.is_pointer_integer())
+                {
+                    return KernelTerm::written_call_argument(application, index);
+                }
                 if self.exact_field_inputs {
                     if let Some(producer) = application.written_machine_argument(index) {
                         return producer.producer_root().expect("retained integer argument");

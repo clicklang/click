@@ -2654,6 +2654,29 @@ impl RetainedProgramValue {
 
     /// The native value this producer stores, borrowed without building a
     /// compatibility value.
+    /// Hash the argument field a captured scalar contributes to a mixed call.
+    /// Integer arguments share their storage key with shared observations.
+    pub(in crate::kernel) fn hash_scalar_argument(&self, state: &mut impl std::hash::Hasher) {
+        use std::hash::Hash;
+        match &self.0.value {
+            StoredProgramPayload::PointerInteger { word, .. } => {
+                // PureFunctionArgumentIdentity::Value, including pointer evidence.
+                0isize.hash(state);
+                word.hash_native(state);
+            }
+            StoredProgramPayload::Value(ExecutionValue::Native(value)) => {
+                PureFunctionArgument::Value(value.clone()).hash(state);
+            }
+            StoredProgramPayload::Value(ExecutionValue::Shared(root)) => {
+                if let Some(view) = FloatOperandView::from_shared(root) {
+                    PureFunctionArgument::Value(view.format().retain(root.clone())).hash(state);
+                } else {
+                    storage_keys::ArgumentKey::Program(self.storage_key().clone()).hash(state);
+                }
+            }
+        }
+    }
+
     pub(in crate::kernel) fn stored_native_value(&self) -> Option<&ProgramValue> {
         match &self.0.value {
             StoredProgramPayload::Value(ExecutionValue::Native(value)) => Some(value),

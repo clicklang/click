@@ -14,7 +14,7 @@ pub(super) const READ_RANK: isize = 9;
 const ADDRESS_RANK: isize = 10;
 const INTEGER_CONVERSION_RANK: isize = 11;
 const BOOL_CAST_RANK: isize = 17;
-const CAST_RANK: isize = 12;
+pub(super) const CAST_RANK: isize = 12;
 const APPLICATION_COUNT_RANK: isize = 19;
 const FLOAT_ARITHMETIC_RANK: isize = 13;
 
@@ -171,12 +171,36 @@ impl ExactMixedCallKey {
         })
     }
 
-    fn for_root(root: &KernelTerm) -> Option<PureFunctionArgument> {
-        if let Some(argument) = root
-            .written_argument()
-            .filter(|arg| Self::accepts_argument(arg))
+    pub(super) fn hash_argument_root(root: &KernelTerm, state: &mut impl Hasher) {
+        use crate::kernel::execution_value::storage_keys::ArgumentKey;
+        if let Some(scalar) = root.written_scalar_slot() {
+            scalar.hash_scalar_argument(state);
+        } else if let Some(argument) = root.written_argument() {
+            argument.hash(state);
+        } else if let KernelType::Program(ty) = root.ty()
+            && MachineIntegerType::from_program_type(*ty).is_some()
         {
-            return Some(argument.clone());
+            ArgumentKey::shared(root).hash(state);
+        } else if let Some(view) = FloatOperandView::from_shared(root) {
+            PureFunctionArgument::Value(view.format().retain(root.clone())).hash(state);
+        } else {
+            Self::for_root(root)
+                .expect("non-machine argument field")
+                .hash(state);
+        }
+    }
+
+    fn for_root(root: &KernelTerm) -> Option<PureFunctionArgument> {
+        // Complete pointer integers are outside this key. Leave their evidence
+        // on the slot for structural hashing, even at a UInt64 use site.
+        if root
+            .written_scalar_slot()
+            .is_some_and(|slot| slot.is_pointer_integer())
+        {
+            return None;
+        }
+        if let Some(argument) = root.written_argument() {
+            return Self::accepts_argument(argument).then(|| argument.clone());
         }
         if root.ty() == &KernelType::Program(ProgramType::UInt64) {
             return Some(PureFunctionArgument::Value(ProgramValue::UInt64(
@@ -767,6 +791,113 @@ mod tests {
     }
 
     #[test]
+    fn predicate_word_calls_keep_nested_cast_and_fold_hash_fields() {
+        use crate::kernel::{
+            MachineIntegerType::{Int32, UInt32},
+            test_terms as roots,
+        };
+        let _session = VerificationSession::enter();
+        let [acc, item] = [Variable(719_087), Variable(719_088)];
+        let fold = roots::int32_range_fold(
+            acc,
+            item,
+            [
+                roots::int32_literal(0),
+                roots::int32_literal(3),
+                roots::int32_literal(7),
+                roots::machine_variable(Int32, acc),
+            ],
+        );
+        let cast = KernelTerm::machine_cast_shared(
+            MachineCastSpelling::Generic,
+            Int32,
+            UInt32,
+            fold.clone(),
+        );
+        let call = roots::word_call(UInt32, "nested_word", vec![cast.clone()]);
+        let constant = |bits: u128| (0isize, Int32, bits);
+        let inner = (
+            5isize,
+            constant(0),
+            constant(3),
+            constant(7),
+            acc,
+            item,
+            (1isize, acc),
+        );
+        let outer = (12isize, MachineCastSpelling::Generic, inner, Int32, UInt32);
+        let before = KernelTermExport::machine_export_count();
+        for (root, fields) in [
+            (&cast, hash_writes(&outer)),
+            (&call, hash_writes(&(6isize, "nested_word", [outer]))),
+        ] {
+            let word = PredicateWord::from_operand(MachineOperandView::Shared(root));
+            assert_eq!(hash_writes(&word), fields);
+            assert!(!root.has_cached_machine_leaf());
+        }
+        assert!(!fold.has_cached_machine_leaf());
+        assert_eq!(KernelTermExport::machine_export_count(), before);
+    }
+
+    #[test]
+    fn predicate_mixed_hash_keeps_pointer_integer_evidence_without_projecting_slots() {
+        use crate::kernel::{PointerIntegerKind, PointerIntegerValue, test_terms as roots};
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let word = PureFunctionArgument::Value(ProgramValue::PointerInteger(PointerIntegerValue {
+            numeric: Box::new(ProgramValue::uint64_literal(17)),
+            pointer: Box::new(Pointer::new(
+                Address::symbolic(Variable(719_089)),
+                ProgramType::Int32Pointer,
+            )),
+            kind: PointerIntegerKind::unchanged_word(),
+        }));
+        let arguments = [
+            word,
+            PureFunctionArgument::Value(roots::int32_literal_value(21)),
+        ];
+        let name = "keeps_complete_pointer";
+        let application = SharedPureApplication::intern_fixture(name.into(), arguments.to_vec());
+        let root = KernelTermImport::for_exact_field_inputs().machine_call(format, &application);
+        let ordinary = KernelTermImport::default().machine_call(format, &application);
+        assert!(!application.has_written_scalar_argument_output(0));
+        assert!(
+            !application
+                .written_scalar_argument(0)
+                .unwrap()
+                .has_pointer_integer_output()
+        );
+        let written = roots::written_mixed_call(
+            format,
+            name,
+            arguments.to_vec(),
+            DeclaredResultType::int32(),
+        );
+        let before = KernelTermExport::machine_export_count();
+        let expected = hash_writes(&(7isize, name, arguments));
+        for input in [&root, &ordinary, &written] {
+            let predicate = PredicateWord::from_operand(MachineOperandView::Shared(input));
+            assert_eq!(hash_writes(&predicate), expected);
+            assert!(!input.has_cached_machine_leaf());
+        }
+        let call = written.node().written_word_mixed_call().unwrap();
+        assert!(!call.has_native_output());
+        assert!(call.parts().1.iter().all(|slot| matches!(slot,
+            ApplicationSlot::Scalar { producer, output } if output.get().is_none()
+                && !producer.has_pointer_integer_output())));
+        assert!(!application.has_native_call_output());
+        assert!(!application.has_written_scalar_argument_output(0));
+        assert!(!application.has_written_scalar_argument_output(1));
+        assert!(
+            !application
+                .written_scalar_argument(0)
+                .unwrap()
+                .has_pointer_integer_output()
+        );
+        assert_eq!(KernelTermExport::machine_export_count(), before);
+    }
+
+    #[test]
     fn retained_uint64_conditional_matches_written_order_and_hash() {
         let _session = VerificationSession::enter();
         let format = MachineIntegerType::UInt64;
@@ -784,6 +915,10 @@ mod tests {
             let fields = (4isize, &guard, (0isize, format, yes), (0isize, format, no));
             assert_eq!(hash_writes(&fields), hash_writes(value));
             let root = value.operand_root();
+            assert_eq!(
+                hash_writes(&fields),
+                hash_writes(&PredicateWord::Root(root))
+            );
             assert_eq!(root.ty(), &KernelType::Program(format.program_type()));
             assert_eq!(RetainedUInt64::from_exact_root(root).as_ref(), Some(value));
             assert!(!root.has_cached_native_argument());
