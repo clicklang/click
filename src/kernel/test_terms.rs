@@ -623,3 +623,22 @@ impl Int32Operand for StoredMachineTerm {
         self.producer_root().expect("a rooted int32 operand")
     }
 }
+
+#[derive(Default)]
+pub(crate) struct HashWrites(pub(crate) Vec<Vec<u8>>);
+
+impl std::hash::Hasher for HashWrites {
+    fn write(&mut self, bytes: &[u8]) {
+        self.0.push(bytes.to_vec());
+    }
+
+    fn finish(&self) -> u64 {
+        0
+    }
+}
+
+pub(crate) fn hash_writes(value: &impl std::hash::Hash) -> Vec<Vec<u8>> {
+    let mut writes = HashWrites::default();
+    value.hash(&mut writes);
+    writes.0
+}
