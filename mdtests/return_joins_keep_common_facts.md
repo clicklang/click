@@ -30,8 +30,10 @@ int by_if(int x) {
     }
     apply(true implies result == x);
     if result <= 5 {
+        finish();
         close();
     } else {
+        finish();
         close();
     }
 }

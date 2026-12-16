@@ -635,9 +635,11 @@ fn returned_unfold_witnesses_replay_in_their_written_scope() {
             close();
         }
         if x > 0 {
+            finish();
             fold(r);
             close();
         } else {
+            finish();
             fold(r);
             close();
         }
@@ -3070,6 +3072,7 @@ fn terminal_result_selector_precedes_internal_load_cases() {
     let sources = [("f.c", c)];
     let verified = verify_c_sources(source, &sources).unwrap();
     let expanded = expand_checked_grouped_claim(source, &verified, "f").unwrap();
+    assert_eq!(expanded.matches("finish();").count(), 2, "{expanded}");
     without_implicit_solve(|| verify_c_sources(&expanded, &sources)).unwrap();
 }
 
@@ -6135,11 +6138,17 @@ fn loop_initialize_after_proof_branch_expands_and_reverifies() {
 fn solve_in_a_nested_post_execution_match_arm_expands_and_reverifies() {
     let expanded = expand_mdtest_site_and_reverify(
         "mdtests/a_match_in_a_post_execution_if_arm_takes_each_paths_arm.md",
-        "Tri::One => { close(); }",
-        "Tri::One => { ".len(),
+        "Tri::One => { finish(); close(); }",
+        "Tri::One => { finish(); ".len(),
     );
-    assert!(expanded.contains("Tri::One => { close(); }"), "{expanded}");
-    assert!(expanded.contains("Tri::Zero => { close(); }"), "{expanded}");
+    assert!(
+        expanded.contains("Tri::One => { finish(); close(); }"),
+        "{expanded}"
+    );
+    assert!(
+        expanded.contains("Tri::Zero => { finish(); close(); }"),
+        "{expanded}"
+    );
 }
 
 /// A ranked loop with no invariant has nothing to initialize. Its expansion
@@ -11608,13 +11617,13 @@ fn source_expander_rewrites_a_have_body_tactic_in_a_post_execution_if_arm() {
         } by {\n\
         \x20   step_until(function.exit);\n\
         \x20   if x > 0 {\n\
-        \x20       close();\n\
+        \x20       finish(); close();\n\
         \x20   } else {\n\
         \x20       have x <= x by {\n\
         \x20           have x == x by close();\n\
         \x20           close();\n\
         \x20       }\n\
-        \x20       close();\n\
+        \x20       finish(); close();\n\
         \x20   }\n\
         }\n";
     assert_mixed_have_body_solve_expands(click_source, &[("identity.c", c_source)], 11, 13);
@@ -17733,7 +17742,7 @@ fn nested_callback_status_sources() -> (String, Vec<(String, String)>) {
 /// expansion test below stays independently bounded. The ordinary verification
 /// test asserts this inventory; update the groups when it changes.
 fn nested_callback_status_lift_site_groups() -> Vec<Vec<usize>> {
-    vec![vec![6, 7], vec![8, 10, 11], vec![13, 16]]
+    vec![vec![6, 7], vec![8, 10, 11], vec![14, 18]]
 }
 
 fn expand_nested_callback_lift_site(source: &str, c_sources: &[(&str, &str)], source_index: usize) {
@@ -17788,8 +17797,8 @@ fn nested_callback_status_cases_verify() {
         (8, "have"),
         (10, "have"),
         (11, "have"),
-        (13, "close"),
-        (16, "close"),
+        (14, "close"),
+        (18, "close"),
     ];
     assert_eq!(
         lift.iter()

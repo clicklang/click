@@ -28,7 +28,7 @@ int32 may_hit_either(int32 u) {
     ensures result >= 5;
 } by {
     step(); step(); step(); step(); step();
-    if &loc[0] == &loc[u] { close(); } else { close(); }
+    if &loc[0] == &loc[u] { finish(); close(); } else { finish(); close(); }
 }
 ```
 

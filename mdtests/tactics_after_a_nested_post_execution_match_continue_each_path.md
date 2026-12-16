@@ -1,7 +1,7 @@
-# A nested terminal match closes each return path in its own arm
+# A nested match proves constructor equations inside a finishing arm
 
-Each constructor arm proves its equation and finishes the current return
-proof. The enclosing proof `if` has its own else arm.
+Each constructor arm proves its equation. The enclosing proof `if`
+finishes both sides separately.
 
 ```c filename=tactics_after_a_nested_post_execution_match_continue_each_path.c
 int read(int* p) { return *p; }
@@ -24,12 +24,14 @@ int read(int* p) {
 } by {
     step_until(function.exit);
     if (result > 0) {
+        finish();
         match old(c.model) {
-            Tri::Zero => { have old(c.model) == Tri::Zero; close(); },
-            Tri::One => { have old(c.model) == Tri::One; close(); },
-            Tri::Other(value) => { have old(c.model) == Tri::Other(value); close(); },
+            Tri::Zero => { have old(c.model) == Tri::Zero; },
+            Tri::One => { have old(c.model) == Tri::One; },
+            Tri::Other(value) => { have old(c.model) == Tri::Other(value); },
         }
     } else {
+        finish();
         close();
     }
 }

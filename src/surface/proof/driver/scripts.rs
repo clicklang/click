@@ -1106,7 +1106,8 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     })?;
                     borrowed = true;
                 }
-                ProofTactic::CloseUnreachable if proof.facts().holds_false() => {
+                ProofTactic::CloseUnreachable => {
+                    proof.check_return_arm_contradiction()?;
                     proof = proof.driver().apply_step(ProofStep::CloseByFact)?;
                 }
                 ProofTactic::IntroBlock { binder, body } => {
@@ -1515,4 +1516,16 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
 #[cfg(test)]
 mod scaling_tests {
     include!("../../../scaling_tests/surface/proof/driver/scripts.rs");
+}
+
+impl Proof<'_> {
+    pub(in crate::surface::proof) fn check_return_arm_contradiction(
+        &self,
+    ) -> Result<(), ClickError> {
+        if self.facts().holds_false() {
+            Ok(())
+        } else {
+            Err(self.step_error("this joining arm has no goal for `close()`; use `finish()` to prove the contract here, or establish `false` to rule out the arm"))
+        }
+    }
 }

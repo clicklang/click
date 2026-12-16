@@ -188,11 +188,13 @@ enum PendingPostExecutionTactic<'a> {
     ),
     EndPropositionArm {
         choice: usize,
+        outer_joining: bool,
         bindings_before_arm: usize,
         finishes: bool,
     },
     EndMatchArm {
         choice: usize,
+        outer_joining: bool,
         outer_scope: PersistentBinderMap<SyntaxTerm>,
         outer_integers: Option<PersistentBinderMap<crate::kernel::SpecIntegerExpression>>,
         source_index: usize,
@@ -260,6 +262,7 @@ fn deferred_binding_scope_ends(tactics: &[ProofTactic]) -> BTreeMap<usize, usize
 /// Value binders checked during finalization survive until their source block ends.
 #[derive(Default)]
 struct DeferredOutcomeLocals {
+    joining_without_goal: bool,
     source: Option<PersistentBinderMap<SyntaxTerm>>,
     bindings: PersistentBinderMap<SyntaxTerm>,
     ends: BTreeMap<usize, Vec<String>>,
@@ -582,9 +585,11 @@ fn next_checked_post_execution_tactic<'a>(
             }
             PendingPostExecutionTactic::EndPropositionArm {
                 choice,
+                outer_joining,
                 bindings_before_arm,
                 finishes,
             } => {
+                locals.joining_without_goal = outer_joining;
                 let arm_end = SurfaceScopeEnd {
                     step_offset: surface_tactics.len(),
                     nested_choices: choices.len() - choice - 1,
@@ -596,12 +601,14 @@ fn next_checked_post_execution_tactic<'a>(
             }
             PendingPostExecutionTactic::EndMatchArm {
                 choice,
+                outer_joining,
                 outer_scope,
                 outer_integers,
                 source_index,
                 assertions,
                 finishes,
             } => {
+                locals.joining_without_goal = outer_joining;
                 locals.enter(proof, usize::MAX, Some(&outer_scope));
                 if let Some(integers) = outer_integers {
                     *proof = Some(required_outcome(proof)?.with_integer_local_scope(integers));
@@ -670,6 +677,7 @@ fn next_checked_post_execution_tactic<'a>(
             }
             pending.retain_mut(finish);
             pending.extend(arm);
+            locals.joining_without_goal = false;
             surface_tactics.push(ProofTactic::Finish);
             continue;
         }
@@ -726,6 +734,10 @@ fn next_checked_post_execution_tactic<'a>(
             if let Some(outer_scope) = restore_scope {
                 pending.push(PendingPostExecutionTactic::EndMatchArm {
                     choice: choices.len(),
+                    outer_joining: std::mem::replace(
+                        &mut locals.joining_without_goal,
+                        source.ensuring.is_none(),
+                    ),
                     outer_scope,
                     outer_integers: restore_integers,
                     source_index: deferred.source_index,
@@ -862,18 +874,33 @@ fn next_checked_post_execution_tactic<'a>(
             }
             _ => {
                 locals.enter(proof, deferred.source_index, scope.as_ref());
+                if locals.joining_without_goal {
+                    match &deferred.tactic {
+                        PostExecutionTactic::Leaf(ProofTactic::Close) => {
+                            required_outcome(proof)?.check_return_arm_contradiction()?;
+                        }
+                        PostExecutionTactic::Leaf(tactic) | PostExecutionTactic::Both(tactic)
+                            if SourceContext::admits_return_arm_step(tactic, true)
+                                && !SourceContext::admits_return_arm_step(tactic, false) =>
+                        {
+                            return Err(required_outcome(proof)?.step_error(
+                                "use `finish()` before proving the contract in a joining arm",
+                            ));
+                        }
+                        _ => {}
+                    }
+                }
                 return Ok(Some(deferred));
             }
         };
-        if routed_by_arm
-            && matches!(
-                &deferred.tactic,
-                PostExecutionTactic::If {
-                    execution_route: Some(_),
-                    ..
-                }
-            )
-        {
+        let terminal_route = matches!(
+            deferred.tactic,
+            PostExecutionTactic::If {
+                execution_route: Some(_),
+                ..
+            }
+        );
+        if routed_by_arm && terminal_route {
             pending.extend(arm.iter().rev().map(|tactic| {
                 PendingPostExecutionTactic::Tactic(tactic, child_depth, scope.clone())
             }));
@@ -887,8 +914,19 @@ fn next_checked_post_execution_tactic<'a>(
         ) {
             pending.push(PendingPostExecutionTactic::EndPropositionArm {
                 choice: choices.len(),
+                outer_joining: std::mem::replace(
+                    &mut locals.joining_without_goal,
+                    matches!(
+                        deferred.tactic,
+                        PostExecutionTactic::If {
+                            ensuring: None,
+                            execution_route: None,
+                            ..
+                        }
+                    ),
+                ),
                 bindings_before_arm: locals.checked_bindings,
-                finishes: false,
+                finishes: terminal_route,
             });
         }
         choices.push(SurfacePathChoice {
@@ -898,6 +936,12 @@ fn next_checked_post_execution_tactic<'a>(
             tactic_offset: surface_tactics.len(),
             scope_end: None,
         });
+        if terminal_route {
+            // Expansion uses a logical split to select the remaining proof
+            // of each terminal execution path. Each arm owns its contract
+            // suffix, including the closers added after resource restoration.
+            surface_tactics.push(ProofTactic::Finish);
+        }
         if let PostExecutionTactic::If {
             ensuring: Some(check),
             ..
@@ -6785,6 +6829,11 @@ pub(super) fn finish_ordered_proof<'a>(
             )
             && first != second
         {
+            // Each generated selector arm proves the whole remaining contract.
+            // There are no written choices whose offsets would need shifting.
+            for tactics in &mut surface_post_tactics_by_path {
+                tactics.insert(0, ProofTactic::Finish);
+            }
             for (choices, value) in surface_post_choices_by_path.iter_mut().zip([first, second]) {
                 choices.insert(
                     0,

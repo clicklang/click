@@ -19,8 +19,10 @@ theorem unsound(callback: int32 (*)(int32*, int32))
     ensures AlwaysSets(callback) by {
         unfold(Cell(cell)); step(Raw);
         if result != 0 {
+            finish();
             fold(Cell(cell)); close(); close();
         } else {
+            finish();
             fold(Cell(cell)); close(); close();
         }
     }

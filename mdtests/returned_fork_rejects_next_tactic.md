@@ -9,7 +9,7 @@ int32 id(int32 x) {
     ensures result == x;
 } by {
     step();
-    if x == 0 { close(); } else { close(); }
+    if x == 0 { finish(); close(); } else { finish(); close(); }
     have result == x;
 }
 ```
