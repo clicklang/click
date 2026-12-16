@@ -3,7 +3,7 @@ use super::*;
 use crate::kernel::assumptions::indexed_endpoint;
 use crate::kernel::{BitvectorEqualityDerivationStep, Proposition};
 use crate::kernel::{
-    CompareRelation, MachineIntegerType, MachineOperandView, SharedMachineIntegerTerm,
+    CompareRelation, KernelTerm, MachineIntegerType, MachineOperandView, SharedMachineIntegerTerm,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -294,9 +294,16 @@ impl EqualityGraph {
                 .contains(&(term.retain(MachineIntegerType::Int32), value as u32))
                 .then_some(value as u32);
         };
-        let literal = OldMachineTerm::constant(value as u32);
+        // Probe both written orders without interning a legacy query as a new
+        // scalar class. The literal is an Int32 spelling for either comparison.
+        let root = KernelTerm::written_machine_literal(
+            MachineIntegerType::Int32,
+            u128::from(value as u32),
+        );
+        let literal = MachineOperandView::Shared(&root);
+        let term = MachineOperandView::from(term);
         for format in [MachineIntegerType::Int32, MachineIntegerType::UInt32] {
-            for (left, right) in [(term, &literal), (&literal, term)] {
+            for (left, right) in [(term, literal), (literal, term)] {
                 crate::instrumentation::record_deterministic_work(1);
                 let query = StoredConditionTerm::machine_comparison_lookup(
                     format,

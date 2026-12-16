@@ -709,33 +709,56 @@ impl KernelTerm {
         let KernelTermNode::WrittenMachine(written) = self.node() else {
             return None;
         };
-        let result = written.format;
-        Some(match written.source.as_ref() {
-            WrittenWordInput::Word(slot) => slot.opened(result),
+        Some(KernelTermImport::for_exact_field_inputs().open_machine_input(written.format, self))
+    }
+}
+
+impl KernelTermImport {
+    /// Read one scalar input at its use site. Exact fields keep their
+    /// supplied slots. Ordinary observations select registered names and
+    /// retain a mixed call's application for later argument queries.
+    pub(in crate::kernel) fn open_machine_input(
+        &mut self,
+        result: MachineIntegerType,
+        term: &KernelTerm,
+    ) -> KernelTerm {
+        match term.node().written_word_input().expect("machine input") {
             WrittenWordInput::Call(call) => call.opened(result),
-        })
+            WrittenWordInput::Word(slot) => match slot {
+                WrittenWordSlot::Leaf(WrittenOperandLeaf::Variable(name), _)
+                    if let Some(read) = self.registered_variable_read(result, name.variable()) =>
+                {
+                    read
+                }
+                WrittenWordSlot::MixedCall(call) if !self.exact_field_inputs => {
+                    Self::click_call_root(result, &call.application())
+                }
+                _ => slot.opened(result),
+            },
+        }
     }
 }
 
 impl WrittenWordCall {
+    pub(super) fn typed(
+        &self,
+        result: MachineIntegerType,
+        import: &mut KernelTermImport,
+    ) -> Option<KernelTerm> {
+        KernelTerm::word_call_conversion(result, &self.name, &self.slots).or_else(|| {
+            import.machine_word_call(result, &self.name, MachineCallWords::Written(&self.slots))
+        })
+    }
+
+    // A call with a bare argument has no complete argument signature.
+    // Keep its selected slots, including the spelling of nested calls.
+    pub(super) fn retained(&self, result: MachineIntegerType) -> KernelTerm {
+        KernelTerm::from_written_word_input(result, WrittenWordInput::Call(self.retained_input()))
+    }
+
     fn opened(&self, result: MachineIntegerType) -> KernelTerm {
-        if let Some(conversion) = KernelTerm::word_call_conversion(result, &self.name, &self.slots)
-        {
-            return conversion;
-        }
-        // A call with a bare argument has no complete argument signature.
-        // Keep its selected slots, including the spelling of nested calls.
-        match KernelTermImport::for_exact_field_inputs().machine_word_call(
-            result,
-            &self.name,
-            MachineCallWords::Written(&self.slots),
-        ) {
-            Some(call) => call,
-            None => KernelTerm::from_written_word_input(
-                result,
-                WrittenWordInput::Call(self.retained_input()),
-            ),
-        }
+        self.typed(result, &mut KernelTermImport::for_exact_field_inputs())
+            .unwrap_or_else(|| self.retained(result))
     }
 }
 
@@ -964,7 +987,7 @@ impl KernelTermNode {
             .map(|key| ExactWrittenKey::Call(std::borrow::Cow::Borrowed(key)))
     }
 
-    fn written_word_call_input(&self) -> Option<&WrittenWordCall> {
+    pub(super) fn written_word_call_input(&self) -> Option<&WrittenWordCall> {
         match self.written_word_input()? {
             WrittenWordInput::Call(call) => Some(call),
             WrittenWordInput::Word(WrittenWordSlot::Call(call)) => Some(call),

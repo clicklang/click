@@ -164,6 +164,7 @@ impl KernelTermImport {
         result: MachineIntegerType,
         mode: WrittenOperatorImport,
     ) -> Option<KernelTerm> {
+        use WrittenWordSlot as Slot;
         use std::collections::HashMap;
         type Key = (u64, MachineIntegerType);
         let mut memo: HashMap<Key, KernelTerm> = HashMap::new();
@@ -224,11 +225,22 @@ impl KernelTermImport {
                 KernelTermNode::MachineLiteral(_) | KernelTermNode::ThreadHandle(_) => {
                     node.with_machine_observation_type(result)
                 }
-                KernelTermNode::Variable(name)
-                    if (mode == WrittenOperatorImport::Machine && self.exact_field_inputs)
-                        || !crate::kernel::eval::is_load_variable(name) =>
-                {
-                    node.with_machine_observation_type(result)
+                KernelTermNode::Variable(name) => {
+                    // Resolve a registered name only where a numeric import
+                    // would read its cell. Exact arithmetic cannot replace
+                    // a required read with the spelling of the variable.
+                    if !crate::kernel::eval::is_load_variable(name) {
+                        node.with_machine_observation_type(result)
+                    } else if mode == WrittenOperatorImport::Arithmetic {
+                        if crate::kernel::registered_load_kind_for_variable(name).is_some() {
+                            self.registered_variable_read(result, name)?
+                        } else {
+                            node.with_machine_observation_type(result)
+                        }
+                    } else {
+                        self.registered_variable_read(result, name)
+                            .unwrap_or_else(|| node.with_machine_observation_type(result))
+                    }
                 }
                 // A held read, a Click call's argument envelope and a guard
                 // keep their own selection. Only names inside the machine
@@ -251,7 +263,6 @@ impl KernelTermImport {
                 | KernelTermNode::Match(_)
                 | KernelTermNode::Fold(_)
                 | KernelTermNode::MachineWordCall { .. }
-                | KernelTermNode::IntegerAddress { .. }
                     if mode == WrittenOperatorImport::Machine && self.exact_field_inputs =>
                 {
                     node.with_machine_observation_type(result)
@@ -298,12 +309,58 @@ impl KernelTermImport {
                         ],
                     )
                 }
-                // Arithmetic import refuses an address observation; refuse
-                // it here without exporting the node to find that out.
-                KernelTermNode::IntegerAddress { .. }
-                    if mode == WrittenOperatorImport::Arithmetic =>
+                KernelTermNode::IntegerAddress { .. } => {
+                    if mode == WrittenOperatorImport::Arithmetic {
+                        return None;
+                    }
+                    node.with_machine_observation_type(result)
+                }
+                source if let Some(call) = source.written_word_call_input() => {
+                    match call.typed(result, self) {
+                        Some(typed) => typed,
+                        None if mode == WrittenOperatorImport::Arithmetic => return None,
+                        None => call.retained(result),
+                    }
+                }
+                source
+                    if let Some(slot) = source.written_word_slot()
+                        && !matches!(slot, Slot::Float(_) | Slot::Call(_)) =>
                 {
-                    return None;
+                    // Process retained operators and unsized variables with the
+                    // same worklist and load policy as direct operator children.
+                    let child = match slot {
+                        Slot::Produced(value) => Some(value.operand_root()),
+                        Slot::Compound(word) => Some(word.argument_root()),
+                        Slot::Leaf(WrittenOperandLeaf::Variable(name), _) => Some(name.root()),
+                        _ => None,
+                    };
+                    if let Some(child) = child {
+                        if !ready {
+                            stack.push((node, result, true));
+                            stack.push((child, result, false));
+                            continue;
+                        }
+                        memo[&(child.id(), result)].clone()
+                    } else {
+                        match slot {
+                            Slot::Address(..) if mode == WrittenOperatorImport::Arithmetic => {
+                                return None;
+                            }
+                            Slot::IntegerConversion(value, _, _)
+                                if mode == WrittenOperatorImport::Arithmetic
+                                    && value.root().has_opaque_observation_boundary() =>
+                            {
+                                return None;
+                            }
+                            Slot::MixedCall(call) if mode == WrittenOperatorImport::Machine => {
+                                self.machine_call(result, &call.application())
+                            }
+                            Slot::MixedCall(call) => {
+                                Self::click_call_root(result, &call.application())
+                            }
+                            _ => slot.opened(result),
+                        }
+                    }
                 }
                 _ => {
                     let output;
@@ -462,8 +519,19 @@ mod tests {
         )
         .written_operator()
         .unwrap();
+        let exports = KernelTermExport::machine_export_count();
         let numeric = KernelTermImport::default().machine(format, &word);
         let written = KernelTermImport::for_exact_field_inputs().machine(format, &word);
+        assert_eq!(
+            KernelTermImport::default().machine_arithmetic(format, &word),
+            Some(numeric.clone())
+        );
+        assert!(
+            KernelTermImport::for_exact_field_inputs()
+                .machine_arithmetic(format, &word)
+                .is_none()
+        );
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
         assert!(matches!(
             numeric.children()[0].node(),
             KernelTermNode::MemoryLoad { .. }
@@ -477,5 +545,208 @@ mod tests {
         let child = unary.parts().2;
         assert_eq!(MachineOperandView::Shared(child).variable(), Some(&name));
         assert!(!child.has_exported_machine_leaf());
+    }
+
+    #[test]
+    fn operator_word_calls_keep_unsized_arguments_and_resolve_sized_numeric_names() {
+        use crate::kernel::test_terms::{int32_literal, int32_var};
+        let _session = crate::kernel::VerificationSession::enter();
+        let point = ProgramPoint::starting_at(&SymbolicMemory::new());
+        let name = crate::kernel::eval::load_variable_for_cell_with_origin(
+            &point,
+            &Address::symbolic(Variable(1024928)),
+            LoadKind::Int32,
+            4,
+            &point,
+        );
+        let format = MachineIntegerType::Int64;
+        let call = |arg| {
+            KernelTerm::written_word_call(
+                format,
+                "width".into(),
+                [WrittenWordSlot::rewritten_argument(arg).unwrap()],
+            )
+        };
+        let variable = int32_var(name);
+        let bare = call(variable.clone());
+        let argument = crate::kernel::test_terms::int32_add(variable, int32_literal(2));
+        let sized = call(argument.clone());
+        let exports = KernelTermExport::machine_export_count();
+        let mut import = KernelTermImport::default();
+        assert!(
+            import
+                .import_written_operator(&bare, format, WrittenOperatorImport::Arithmetic)
+                .is_none()
+        );
+        assert_eq!(
+            import.import_written_operator(&bare, format, WrittenOperatorImport::Machine),
+            Some(bare.clone())
+        );
+        let exact = KernelTermImport::for_exact_field_inputs()
+            .import_written_operator(&sized, format, WrittenOperatorImport::Machine)
+            .unwrap();
+        assert_eq!(exact.children(), &[argument]);
+        let numeric = import
+            .import_written_operator(&sized, format, WrittenOperatorImport::Arithmetic)
+            .unwrap();
+        assert!(matches!(
+            numeric.children()[0].children()[0].node(),
+            KernelTermNode::MemoryLoad { .. }
+        ));
+        assert_eq!(
+            numeric.children()[0].ty(),
+            &KernelType::Program(ProgramType::Int32)
+        );
+        for input in [&bare, &sized] {
+            assert!(!input.node().written_call_has_native_output());
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
+    fn retained_cast_and_choice_import_resolve_only_numeric_load_names() {
+        use crate::kernel::test_terms::{int32_literal, int32_var};
+        use MachineIntegerType::{Int32, UInt32};
+        let _session = crate::kernel::VerificationSession::enter();
+        let point = ProgramPoint::starting_at(&SymbolicMemory::new());
+        let name = crate::kernel::eval::load_variable_for_cell_with_origin(
+            &point,
+            &Address::symbolic(Variable(1024926)),
+            LoadKind::Int32,
+            4,
+            &point,
+        );
+        let guard = StoredConditionTerm::variable(Variable(1024927));
+        let cast = KernelTerm::fixture_written_cast(Int32, UInt32, int32_var(name));
+        let choice = KernelTerm::fixture_written_choice(
+            Int32,
+            guard.clone(),
+            [int32_var(name), int32_literal(3)],
+        );
+        let exports = KernelTermExport::machine_export_count();
+        for (input, index) in [(&cast, 0), (&choice, 1)] {
+            let exact = KernelTermImport::for_exact_field_inputs()
+                .import_written_operator(input, UInt32, WrittenOperatorImport::Machine)
+                .unwrap();
+            let numeric = KernelTermImport::default()
+                .import_written_operator(input, UInt32, WrittenOperatorImport::Arithmetic)
+                .unwrap();
+            assert!(
+                matches!(exact.children()[index].node(), KernelTermNode::Variable(id) if *id == name)
+            );
+            assert!(matches!(
+                numeric.children()[index].node(),
+                KernelTermNode::MemoryLoad { .. }
+            ));
+            let ty = if index == 0 {
+                ProgramType::Int32
+            } else {
+                ProgramType::UInt32
+            };
+            assert_eq!(numeric.children()[index].ty(), &KernelType::Program(ty));
+            if index == 1 {
+                assert_eq!(numeric.children()[0], guard.kernel_operand());
+                assert_eq!(numeric.children()[2], exact.children()[2]);
+            }
+            assert!(!input.written_compound_has_native_output());
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
+    fn operator_import_borrows_exact_read_and_variable_slots_at_the_requested_width() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let point = ProgramPoint::starting_at(&SymbolicMemory::new()).for_exact_read();
+        let cell = Address::symbolic(Variable(1024925));
+        let name = crate::kernel::eval::load_variable_for_cell_with_origin(
+            &point,
+            &cell,
+            LoadKind::Int32,
+            4,
+            &point,
+        );
+        let format = MachineIntegerType::UInt32;
+        let spelling = crate::kernel::test_terms::int32_var(name);
+        let named = KernelTerm::owned_imported_scalar(
+            ProgramType::Int32,
+            WrittenWordSlot::rewritten_argument(spelling.clone()).unwrap(),
+        );
+        let selected = WrittenMachineRead::named(point, Box::new(cell), LoadKind::Int32);
+        let descriptor = selected.producer(format);
+        let read = KernelTerm::owned_imported_scalar(
+            ProgramType::Int32,
+            WrittenWordSlot::Read(selected, Default::default()),
+        );
+        let operator = KernelTerm::machine_binary_shared(
+            format,
+            MachineBinaryOp::Add,
+            [named.clone(), read.clone()],
+        );
+        let exports = KernelTermExport::machine_export_count();
+        let exact = KernelTermImport::for_exact_field_inputs()
+            .import_written_operator(&operator, format, WrittenOperatorImport::Machine)
+            .unwrap();
+        assert_eq!(
+            exact.children(),
+            &[
+                spelling.with_machine_observation_type(format),
+                descriptor.clone()
+            ]
+        );
+        for mode in [
+            WrittenOperatorImport::Machine,
+            WrittenOperatorImport::Arithmetic,
+            WrittenOperatorImport::Retained,
+        ] {
+            let numeric = KernelTermImport::default()
+                .import_written_operator(&operator, format, mode)
+                .unwrap();
+            assert!(matches!(
+                numeric.children()[0].node(),
+                KernelTermNode::MemoryLoad { .. }
+            ));
+            assert_eq!(numeric.children()[0].ty(), descriptor.ty());
+            assert_eq!(numeric.children()[1], descriptor);
+        }
+        let Some(WrittenWordSlot::Read(_, output)) = read.node().written_word_slot() else {
+            panic!("selected read");
+        };
+        assert!(output.get().is_none());
+        let Some(WrittenWordSlot::Leaf(_, output)) = named.node().written_word_slot() else {
+            panic!("written variable");
+        };
+        assert!(output.get().is_none());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
+    fn address_operator_keeps_its_source_but_is_not_an_arithmetic_input() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::UInt64;
+        let source = Address::symbolic(Variable(1024924));
+        let input = KernelTerm::numeric_address_term(format, &source, AddressObjectClass::NONE);
+        let root = KernelTerm::machine_binary_shared(
+            format,
+            MachineBinaryOp::BitwiseAnd,
+            [input.clone(), KernelTerm::machine_word(format, 7)],
+        );
+        let exports = KernelTermExport::machine_export_count();
+        for mode in [
+            WrittenOperatorImport::Machine,
+            WrittenOperatorImport::Retained,
+        ] {
+            let imported = KernelTermImport::default()
+                .import_written_operator(&root, format, mode)
+                .unwrap();
+            assert_eq!(imported, root);
+            assert_eq!(imported.children()[0], input);
+        }
+        assert!(
+            KernelTermImport::default()
+                .import_written_operator(&root, format, WrittenOperatorImport::Arithmetic)
+                .is_none()
+        );
+        assert!(!input.has_cached_machine_leaf());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 }

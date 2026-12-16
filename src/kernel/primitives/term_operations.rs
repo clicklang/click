@@ -515,19 +515,23 @@ impl OldMachineTerm {
         Self::RetainedLiteral(SharedMachineLeaf(root))
     }
 
-    pub fn constant(bits: u32) -> Self {
+    #[cfg(test)]
+    pub(crate) fn constant(bits: u32) -> Self {
         Self::literal_word(MachineIntegerType::Int32, bits.into())
     }
 
-    pub fn uint32_constant(bits: u32) -> Self {
+    #[cfg(test)]
+    pub(crate) fn uint32_constant(bits: u32) -> Self {
         Self::literal_word(MachineIntegerType::UInt32, bits.into())
     }
 
-    pub fn int64_constant(value: i64) -> Self {
+    #[cfg(test)]
+    pub(crate) fn int64_constant(value: i64) -> Self {
         Self::literal_word(MachineIntegerType::Int64, value as u64 as u128)
     }
 
-    pub fn uint64_constant(value: u64) -> Self {
+    #[cfg(test)]
+    pub(crate) fn uint64_constant(value: u64) -> Self {
         Self::literal_word(MachineIntegerType::UInt64, value.into())
     }
 
@@ -1944,10 +1948,6 @@ impl StoredConditionTerm {
     }
 
     pub(in crate::kernel) fn pointer_word_is_zero(word: MachineOperandView<'_>) -> Self {
-        if matches!(word, MachineOperandView::Old(_)) {
-            let zero = OldMachineTerm::uint64_constant(0);
-            return Self::word64_equal_views([word, MachineOperandView::Old(&zero)]);
-        }
         if let Some(address) = word
             .integer_address()
             .and_then(|address| address.written().ok())

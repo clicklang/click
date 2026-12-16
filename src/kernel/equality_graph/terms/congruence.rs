@@ -1353,10 +1353,7 @@ impl TermClasses {
                         let root = if root.is_shared_machine_operand() {
                             root
                         } else {
-                            super::super::machine_inputs::graph_root(
-                                &root,
-                                crate::kernel::KernelTerm::retained_native_machine_operand,
-                            )
+                            super::super::machine_inputs::retained_graph_root(&root)
                         };
                         values.push(self.intern_shared_machine(&root, width));
                         continue;
