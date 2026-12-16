@@ -5215,6 +5215,20 @@ pub fn substitute_int32_variable_in_proposition(
     substitute_bitvector_variable_in_proposition(proposition, variable, value.operand_root())
 }
 
+/// Speculative instantiation can run out of search work while walking a
+/// candidate's indexed reads. In that case discard the entire instance.
+pub(crate) fn try_instantiate_guided_candidate(
+    body: &Proposition,
+    variable: Variable,
+    value: &StoredMachineTerm,
+) -> Option<Proposition> {
+    crate::kernel::planning_api::try_substitute_bitvector_variable_in_proposition(
+        body,
+        variable,
+        value.operand_root(),
+    )
+}
+
 /// Planning evidence for certificate lowering: the guided instantiation
 /// values the atomic prover would try for one universally quantified int32
 /// fact against a target condition fact, plus every value of a
