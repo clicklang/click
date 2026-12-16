@@ -3879,14 +3879,14 @@ fn rounded_integer_float_endpoint(
     use crate::kernel::{MachineOperandView, equality_graph::MachineAtom};
     use num_traits::ToPrimitive;
 
-    let conversion = bound.operand.conversion()?;
-    let format = MachineIntegerType::from_program_type(conversion.source_type())?;
+    let (source, root) = bound.operand.conversion()?;
+    let format = MachineIntegerType::from_program_type(source)?;
     if format.format().bits() > 64 {
         return None;
     }
     let (minimum, maximum) = format.format().bounds();
     let (endpoint, strict) = if let Some(premise) = premise {
-        let operand = MachineOperandView::Shared(conversion.shared()?);
+        let operand = MachineOperandView::Shared(root);
         let Proposition::ConditionIs(condition, truth) = premise else {
             return None;
         };
@@ -3932,7 +3932,7 @@ fn rounded_integer_float_endpoint(
 pub(crate) fn is_rounded_integer_float_bound(goal: &Proposition) -> bool {
     float_bound(goal)
         .and_then(|bound| bound.operand.conversion())
-        .and_then(|conversion| MachineIntegerType::from_program_type(conversion.source_type()))
+        .and_then(|(source, _)| MachineIntegerType::from_program_type(source))
         .is_some_and(|format| format.format().bits() <= 64)
 }
 
@@ -4145,7 +4145,7 @@ fn float_finiteness_operand(goal: &Proposition) -> Option<FloatOperandView<'_>> 
 pub(crate) fn finite_integer_conversion(goal: &Proposition) -> bool {
     float_finiteness_operand(goal)
         .and_then(|operand| operand.conversion())
-        .and_then(|conversion| MachineIntegerType::from_program_type(conversion.source_type()))
+        .and_then(|(source, _)| MachineIntegerType::from_program_type(source))
         .is_some_and(|format| format.format().bits() <= 64)
 }
 

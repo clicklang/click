@@ -664,7 +664,7 @@ impl<'a> Operand<'a> {
                     pending.extend(children.map(Self::float));
                 } else if let Some(child) = value.negate() {
                     pending.push(Self::float(child));
-                } else if let Some(child) = value.conversion().and_then(|source| source.shared()) {
+                } else if let Some((_, child)) = value.conversion() {
                     pending.push(Self::numeric(child));
                 }
             }
@@ -819,13 +819,10 @@ fn bounded_term_equal(left: Operand<'_>, right: Operand<'_>) -> bool {
         }
         match (left, right) {
             (Operand::Float(a), Operand::Float(b)) => {
-                if let (Some(x), Some(y)) = (a.conversion(), b.conversion()) {
-                    if a.format() != b.format() || x.source_type() != y.source_type() {
+                if let (Some((source, x)), Some((other, y))) = (a.conversion(), b.conversion()) {
+                    if a.format() != b.format() || source != other {
                         return false;
                     }
-                    let (Some(x), Some(y)) = (x.shared(), y.shared()) else {
-                        return false;
-                    };
                     pending.push((Operand::numeric(x), Operand::numeric(y)));
                     continue;
                 }

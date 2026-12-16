@@ -1436,8 +1436,10 @@ impl TypedRoot {
 enum MachineIntegerOperand {
     Shared {
         root: TypedRoot,
-        native_source: OnceLock<MachineIntegerNativeSource>,
-        structural: OnceLock<MachineWordSpelling>,
+        // A numeric identity can have a distinct supplied spelling and
+        // a Click call can carry argument evidence outside its value key.
+        supplied_root: OnceLock<KernelTerm>,
+        application: OnceLock<SharedPureApplication>,
     },
     // The observation key can coincide while the typed producers spell different arguments.
     ExactShared {
@@ -1474,24 +1476,6 @@ impl WrittenObservation {
         }
     }
 }
-
-/// The observation may use the exact spelling supplied by its caller. When
-/// there is no such spelling, both native readers borrow the structural value.
-enum MachineIntegerNativeSource {
-    Written(MachineWordSpelling),
-    #[cfg(test)]
-    Structural,
-}
-
-enum MachineWordSpelling {
-    Supplied(KernelTerm),
-    // TODO(M5): a Click call keeps its supplied application beside its call
-    // root; this is a second form of the same value and goes with the
-    // remaining native readers.
-    Application(SharedPureApplication),
-}
-
-impl MachineWordSpelling {}
 
 impl Clone for SharedMachineIntegerTerm {
     fn clone(&self) -> Self {
@@ -1619,16 +1603,13 @@ impl SharedMachineIntegerTerm {
         };
         let source = {
             let MachineIntegerOperand::Shared {
-                root, structural, ..
+                root, application, ..
             } = &spelled.0.operand
             else {
                 return call;
             };
-            let spelling =
-                structural.get_or_init(|| MachineWordSpelling::Application(producer.clone()));
-            if matches!(spelling, MachineWordSpelling::Application(stored)
-                if stored.payload_id() == producer.payload_id())
-            {
+            let stored = application.get_or_init(|| producer.clone());
+            if stored.payload_id() == producer.payload_id() {
                 return call;
             }
             root.source.clone()
@@ -1648,8 +1629,8 @@ impl SharedMachineIntegerTerm {
         let spelled = node(MachineIntegerOperand::Shared {
             // The identity holds the root's erased key.
             root: TypedRoot::new(source, None),
-            native_source: OnceLock::new(),
-            structural: OnceLock::from(MachineWordSpelling::Application(producer)),
+            supplied_root: OnceLock::new(),
+            application: OnceLock::from(producer),
         });
         node(MachineIntegerOperand::ExactShared {
             producer: spelled,
@@ -1741,14 +1722,12 @@ impl SharedMachineIntegerTerm {
         if let Some(slot) = source.node().selected_call_input() {
             return Some(Self::with_exact_slot(identity, slot));
         }
-        if let MachineIntegerOperand::Shared { native_source, .. } = &identity.0.operand
-            && native_source.get().is_none()
+        if let MachineIntegerOperand::Shared { supplied_root, .. } = &identity.0.operand
+            && supplied_root.get().is_none()
             && let Some(slot) = source.node().written_word_slot()
         {
             let supplied = KernelTerm::from_written_word_slot(ty, slot.retained_input());
-            let _ = native_source.set(MachineIntegerNativeSource::Written(
-                MachineWordSpelling::Supplied(supplied),
-            ));
+            let _ = supplied_root.set(supplied);
         }
         Some(identity)
     }
@@ -2058,8 +2037,8 @@ impl SharedMachineIntegerTerm {
         Some(Self::intern_key(MachineIntegerKey { ty, source }, || {
             MachineIntegerOperand::Shared {
                 root: TypedRoot::new(root.clone(), erased),
-                native_source: OnceLock::new(),
-                structural: OnceLock::new(),
+                supplied_root: OnceLock::new(),
+                application: OnceLock::new(),
             }
         }))
     }
@@ -2093,8 +2072,8 @@ impl SharedMachineIntegerTerm {
             stored = Some(());
             MachineIntegerOperand::Shared {
                 root: TypedRoot::new(term.clone(), erased.clone()),
-                native_source: OnceLock::new(),
-                structural: OnceLock::new(),
+                supplied_root: OnceLock::new(),
+                application: OnceLock::new(),
             }
         });
         if stored.is_some() || identity.shared_operand() == Some(&term) {
@@ -2104,8 +2083,8 @@ impl SharedMachineIntegerTerm {
         let producer = Self::intern_key(MachineIntegerKey { ty, source }, || {
             MachineIntegerOperand::Shared {
                 root: TypedRoot::new(term, erased),
-                native_source: OnceLock::new(),
-                structural: OnceLock::new(),
+                supplied_root: OnceLock::new(),
+                application: OnceLock::new(),
             }
         });
         Self(Arc::new(SharedMachineIntegerNode {
@@ -2149,8 +2128,8 @@ impl SharedMachineIntegerTerm {
         Some(Self::intern_key(MachineIntegerKey { ty, source }, || {
             MachineIntegerOperand::Shared {
                 root: TypedRoot::new(term, erased),
-                native_source: OnceLock::new(),
-                structural: OnceLock::new(),
+                supplied_root: OnceLock::new(),
+                application: OnceLock::new(),
             }
         }))
     }
@@ -2208,11 +2187,10 @@ impl SharedMachineIntegerTerm {
                 producer.captured_machine_application()
             }
             MachineIntegerOperand::Shared {
-                root, structural, ..
-            } => match structural.get() {
-                Some(MachineWordSpelling::Application(producer)) => Some(producer),
-                _ => root.get(self.ty()).captured_machine_application(),
-            },
+                root, application, ..
+            } => application
+                .get()
+                .or_else(|| root.get(self.ty()).captured_machine_application()),
             _ => None,
         }
     }
@@ -2351,16 +2329,11 @@ impl SharedMachineIntegerTerm {
     pub fn ty(&self) -> MachineIntegerType {
         self.0.ty
     }
-    /// A native spelling supplied during import, independent of whether a
-    /// compatibility reader has since materialized the retained producer.
-    /// A structural read can recover a declaration supplied alongside a
-    /// numeric observation even if extra compatibility outputs were requested.
+    /// Keep the occurrence supplied at import even if a later reader
+    /// requests output for the same numeric observation.
     fn supplied_root(&self) -> Option<&KernelTerm> {
         let root = match &self.0.operand {
-            MachineIntegerOperand::Shared { native_source, .. } => match native_source.get()? {
-                MachineIntegerNativeSource::Written(MachineWordSpelling::Supplied(input)) => input,
-                _ => return None,
-            },
+            MachineIntegerOperand::Shared { supplied_root, .. } => supplied_root.get()?,
             MachineIntegerOperand::ExactShared { producer, .. } => return producer.supplied_root(),
             _ => return None,
         };
