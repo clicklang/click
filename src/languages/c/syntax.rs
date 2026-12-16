@@ -8525,24 +8525,10 @@ impl Parser {
                 self.variable_pointee_is_constant(name)
                     || (self.variable_is_constant(name)
                         && (self.incomplete_array_names.contains(name)
-                            || self.variable_types.get(name).is_some_and(|interface_type| {
-                                matches!(
-                                    interface_type,
-                                    InterfaceType::Int8Array(_)
-                                        | InterfaceType::Int16Array(_)
-                                        | InterfaceType::CharArray(_, _)
-                                        | InterfaceType::UInt8Array(_)
-                                        | InterfaceType::UInt16Array(_)
-                                        | InterfaceType::UInt32Array(_)
-                                        | InterfaceType::Int32Array(_)
-                                        | InterfaceType::Int128Array(_)
-                                        | InterfaceType::Int64Array(_, _)
-                                        | InterfaceType::UInt128Array(_)
-                                        | InterfaceType::UInt64Array(_, _)
-                                        | InterfaceType::Float32Array(_)
-                                        | InterfaceType::Float64Array(_)
-                                )
-                            })))
+                            || self
+                                .variable_types
+                                .get(name)
+                                .is_some_and(|ty| ty.is_non_pointer_array())))
             }
             CExpression::AddressOf(target) => self.expression_is_constant_lvalue(target),
             CExpression::PointerOffsetBytes { pointer, .. }
@@ -15094,24 +15080,10 @@ impl Parser {
                 if self.variable_struct_values.contains_key(name) {
                     return true;
                 }
-                let is_array = matches!(
-                    self.variable_types.get(name),
-                    Some(
-                        InterfaceType::Int8Array(_)
-                            | InterfaceType::Int16Array(_)
-                            | InterfaceType::Int32Array(_)
-                            | InterfaceType::CharArray(_, _)
-                            | InterfaceType::UInt8Array(_)
-                            | InterfaceType::UInt16Array(_)
-                            | InterfaceType::UInt32Array(_)
-                            | InterfaceType::Int128Array(_)
-                            | InterfaceType::Int64Array(_, _)
-                            | InterfaceType::UInt128Array(_)
-                            | InterfaceType::UInt64Array(_, _)
-                            | InterfaceType::Float32Array(_)
-                            | InterfaceType::Float64Array(_)
-                    )
-                );
+                let is_array = self
+                    .variable_types
+                    .get(name)
+                    .is_some_and(|ty| ty.is_non_pointer_array());
                 !is_array
                     && (self.address_taken_variables.contains(name)
                         || self.variable_has_static_storage(name))

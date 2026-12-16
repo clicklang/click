@@ -1636,22 +1636,8 @@ pub(super) fn is_c_type_keyword(name: &str) -> bool {
 pub(in crate::surface) fn algebraic_field_c_type_supported(interface_type: InterfaceType) -> bool {
     !matches!(
         interface_type,
-        InterfaceType::Void
-            | InterfaceType::FunctionPointer(_)
-            | InterfaceType::Int8Array(_)
-            | InterfaceType::Int16Array(_)
-            | InterfaceType::Int32Array(_)
-            | InterfaceType::CharArray(_, _)
-            | InterfaceType::UInt8Array(_)
-            | InterfaceType::UInt16Array(_)
-            | InterfaceType::UInt32Array(_)
-            | InterfaceType::Int128Array(_)
-            | InterfaceType::Int64Array(_, _)
-            | InterfaceType::UInt128Array(_)
-            | InterfaceType::UInt64Array(_, _)
-            | InterfaceType::Float32Array(_)
-            | InterfaceType::Float64Array(_)
-    )
+        InterfaceType::Void | InterfaceType::FunctionPointer(_)
+    ) && !interface_type.is_non_pointer_array()
 }
 
 struct ParsedParameterType {
