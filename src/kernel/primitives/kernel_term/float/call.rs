@@ -164,8 +164,10 @@ mod tests {
                             assert_eq!(selected, expected.producer());
                             assert!(!actual.has_boxed_operand());
                         }
-                        (None, PureFunctionArgument::Value(_)) => {
-                            let actual = KernelTermExport::default().argument(selected).unwrap();
+                        (None, PureFunctionArgument::Value(expected)) => {
+                            let actual = crate::kernel::ExecutionValue::Shared(selected.clone())
+                                .try_into_native()
+                                .unwrap();
                             assert_eq!(&actual, expected);
                             assert_eq!(format!("{actual:?}"), format!("{expected:?}"));
                         }

@@ -1390,14 +1390,19 @@ mod tests {
                 MachineIntegerType::UInt128,
             ] {
                 let root = KernelTerm::bool_cast(destination, condition.kernel_operand()).unwrap();
-                let source = PureFunctionArgument::Value(
-                    super::super::machine::wrap_root(destination, &root)
-                        .expect("Boolean conversion"),
-                );
-                let term = KernelTermImport::default().argument(&source);
+                let source = super::super::machine::wrap_root(destination, &root)
+                    .expect("Boolean conversion");
+                let term = KernelTermImport::default().program_value(&source);
                 assert!(matches!(term.node(), KernelTermNode::BoolCast { .. }));
                 assert_eq!(term.children()[0].ty(), &KernelType::Bool);
-                let restored = KernelTermExport::default().argument(&term).unwrap();
+                let argument = KernelTermExport::default().argument(&term).unwrap();
+                let PureFunctionArgument::SharedMachine(word) = &argument else {
+                    panic!("expected a shared Boolean conversion")
+                };
+                assert_eq!(word.ty(), destination);
+                assert_eq!(word.producer(), &term);
+                let restored = KernelTermExport::machine_program_value(destination, &term).unwrap();
+                assert_eq!(restored, source);
                 // Debug retains the comparison format that equality omits.
                 assert_eq!(format!("{restored:?}"), format!("{source:?}"));
             }

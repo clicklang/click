@@ -4053,83 +4053,100 @@ impl KernelTermExport {
         Ok(RetainedWord64::from_exact_root(term))
     }
 
+    /// Materialize the requested program result without constructing a pure
+    /// call argument. A complete pointer word keeps its pointer evidence.
+    #[cfg_attr(feature = "omt-census", track_caller)]
+    pub(in crate::kernel) fn machine_program_value(
+        format: MachineIntegerType,
+        term: &KernelTerm,
+    ) -> Result<ProgramValue, &'static str> {
+        debug_assert_eq!(term.ty(), &KernelType::Program(format.program_type()));
+        if format == MachineIntegerType::UInt64
+            && let Some(PureFunctionArgument::Value(value @ ProgramValue::PointerInteger(_))) =
+                term.written_argument()
+        {
+            let _conversion = crate::omt_census::enter("argument_pointer_word");
+            return Ok(value.clone());
+        }
+        let _conversion = crate::omt_census::enter("argument");
+        if format == MachineIntegerType::UInt64 {
+            return Self::retained_wide_output::<false>(term)?
+                .map(ProgramValue::UInt64)
+                .ok_or("unsupported written UInt64 argument");
+        }
+        if format == MachineIntegerType::Int64
+            && let Some(value) = Self::retained_wide_output::<true>(term)?
+        {
+            return Ok(ProgramValue::Int64(value));
+        }
+        if matches!(
+            format,
+            MachineIntegerType::Int32 | MachineIntegerType::UInt32
+        ) && let Some(PureFunctionArgument::Value(value)) = term.written_argument()
+        {
+            return Ok(value.clone());
+        }
+        if let Some(value) =
+            ProgramValue::from_word32_root(term).or_else(|| ProgramValue::from_wide_root(term))
+        {
+            return Ok(value);
+        }
+        match term.node() {
+            KernelTermNode::WrittenMachine(input) => machine::wrap_root(input.format(), term)
+                .ok_or("unsupported written machine argument"),
+            KernelTermNode::MachineLiteral(_)
+            | KernelTermNode::ThreadHandle(_)
+            | KernelTermNode::Variable(_) => {
+                machine::wrap_root(format, term).ok_or("unsupported written machine leaf")
+            }
+            KernelTermNode::ImportedScalar(input) => input
+                .machine_value()
+                .ok_or("unsupported imported scalar argument"),
+            KernelTermNode::MachineObservationInput { format, .. } => {
+                machine::wrap_root(*format, term).ok_or("unsupported written machine observation")
+            }
+            _ => {
+                if let Some(PureFunctionArgument::Value(value)) = term.written_argument() {
+                    return Ok(value.clone());
+                }
+                machine::wrap_root(format, term).ok_or("unsupported written machine output")
+            }
+        }
+    }
+
     #[cfg_attr(feature = "omt-census", track_caller)]
     pub(crate) fn argument(
         &mut self,
         term: &KernelTerm,
     ) -> Result<PureFunctionArgument, &'static str> {
-        // An already written complete pointer word (a boxed descriptor, or a
-        // slot of the call that supplied it) keeps its pointer record at this
-        // return boundary. Plain UInt64 admission still refuses it.
-        // TODO(M5): return the root once pointer words carry their record on
-        // the root; until then this written read has its own census label.
-        if term.ty() == &KernelType::Program(ProgramType::UInt64)
-            && let Some(argument @ PureFunctionArgument::Value(ProgramValue::PointerInteger(_))) =
-                term.written_argument()
+        if let KernelType::Program(ty) = term.ty()
+            && let Some(format) = MachineIntegerType::from_program_type(*ty)
         {
-            let _conversion = crate::omt_census::enter("argument_pointer_word");
-            return Ok(argument.clone());
+            // Boolean calls retain opaque words on their descriptors.
+            // Export the original carrier even when it has no call slot.
+            if let KernelTermNode::NativeDescriptor(descriptor) = term.node()
+                && let argument @ PureFunctionArgument::SharedMachine(_) = descriptor.0.as_ref()
+            {
+                return Ok(argument.clone());
+            }
+            if let Some(argument) = term.captured_machine_argument() {
+                return Ok(PureFunctionArgument::SharedMachine(argument.clone()));
+            }
+            // Keep the result admission checks (including UInt64 refusals)
+            // before selecting the argument's producer.
+            return Self::machine_program_value(format, term)
+                .map(PureFunctionArgument::from_program_value);
         }
-        // A float root's export only wraps the root (`Self::float`).
         let _conversion =
             crate::omt_census::enter_if(FloatOperandView::from_shared(term).is_none(), "argument");
-        if term.ty() == &KernelType::Program(ProgramType::UInt64) {
-            return Self::retained_wide_output::<false>(term)?
-                .map(ProgramValue::UInt64)
-                .map(PureFunctionArgument::Value)
-                .ok_or("unsupported written UInt64 argument");
-        }
-        if term.ty() == &KernelType::Program(ProgramType::Int64)
-            && let Some(value) = Self::retained_wide_output::<true>(term)?
-        {
-            return Ok(PureFunctionArgument::Value(ProgramValue::Int64(value)));
-        }
-        if matches!(
-            term.ty(),
-            KernelType::Program(ProgramType::Int32 | ProgramType::UInt32)
-        ) && let Some(argument) = term.written_argument()
-        {
-            return Ok(argument.clone());
-        }
-        if let Some(value) =
-            ProgramValue::from_word32_root(term).or_else(|| ProgramValue::from_wide_root(term))
-        {
-            return Ok(PureFunctionArgument::Value(value));
-        }
-        if let KernelTermNode::WrittenMachine(input) = term.node() {
-            return machine::wrap_root(input.format(), term)
-                .map(PureFunctionArgument::Value)
-                .ok_or("unsupported written machine argument");
-        }
         if let KernelTermNode::ObservedPointer(value) = term.node() {
             return self.argument(value.source());
-        }
-        if matches!(
-            term.node(),
-            KernelTermNode::MachineLiteral(_) | KernelTermNode::ThreadHandle(_)
-        ) || (matches!(term.node(), KernelTermNode::Variable(_)) && term.is_machine_variable())
-        {
-            let KernelType::Program(ty) = term.ty() else {
-                unreachable!("machine leaf type")
-            };
-            return machine::wrap_root(
-                MachineIntegerType::from_program_type(*ty).ok_or("machine leaf format")?,
-                term,
-            )
-            .map(PureFunctionArgument::Value)
-            .ok_or("unsupported written machine leaf");
         }
         if let Some(argument) = term.written_argument() {
             return Ok(argument.clone());
         }
         if FloatOperandView::from_shared(term).is_some() {
             return Self::float(term).map(PureFunctionArgument::Value);
-        }
-        if let KernelTermNode::ImportedScalar(input) = term.node() {
-            return input
-                .machine_value()
-                .map(PureFunctionArgument::Value)
-                .ok_or("unsupported imported scalar argument");
         }
         if let Some(word) = RetainedBool::from_match(term) {
             return Ok(PureFunctionArgument::Value(ProgramValue::Bool(word)));
@@ -4152,19 +4169,6 @@ impl KernelTermExport {
             return Ok(PureFunctionArgument::Integer(SharedIntegerTerm::from_root(
                 term.clone(),
             )));
-        }
-        if let KernelTermNode::MachineObservationInput { format, .. } = term.node() {
-            return machine::wrap_root(*format, term)
-                .map(PureFunctionArgument::Value)
-                .ok_or("unsupported written machine observation");
-        }
-        if let KernelType::Program(program_type) = term.ty()
-            && let Some(format) = MachineIntegerType::from_program_type(*program_type)
-        {
-            // The output keeps this root; nothing is exported.
-            return machine::wrap_root(format, term)
-                .map(PureFunctionArgument::Value)
-                .ok_or("unsupported written machine output");
         }
         if matches!(term.ty(), KernelType::Algebraic(_))
             && matches!(

@@ -5411,7 +5411,7 @@ impl<'a> TermRewrite<'a> {
                     .enumerate()
                     .map(|(index, argument)| match argument {
                         Argument::Keep => application.argument(index).clone(),
-                        Argument::Scalar(value) => PureFunctionArgument::Value(value),
+                        Argument::Scalar(value) => PureFunctionArgument::from_program_value(value),
                         Argument::Descriptor(argument) => argument,
                     })
                     .collect();
@@ -5539,7 +5539,9 @@ impl<'a> TermRewrite<'a> {
             // Callers requesting a written argument (including binder
             // renaming) require the original envelope. Only a slot rewrite
             // can carry a typed replacement and still emit a boxed value.
-            PureFunctionArgument::Value(v) => PureFunctionArgument::Value(self.value(v)),
+            PureFunctionArgument::Value(v) => {
+                PureFunctionArgument::rewritten_program_value(v, self.value(v))
+            }
             PureFunctionArgument::SharedMachine(v) => {
                 PureFunctionArgument::SharedMachine(self.index_bits(v))
             }
@@ -13815,12 +13817,11 @@ mod tests {
             result.argument(0),
             PureFunctionArgument::Value(ProgramValue::Int32(_))
         ));
-        let PureFunctionArgument::Value(ProgramValue::Int32(raw)) =
-            rewrite.argument(input.argument(0))
-        else {
-            panic!("explicit C argument")
+        let PureFunctionArgument::SharedMachine(raw) = rewrite.argument(input.argument(0)) else {
+            panic!("rewriting the explicit C argument selects the new producer")
         };
-        assert_eq!(raw.operand_root(), &to);
+        assert_eq!(raw.ty(), MachineIntegerType::Int32);
+        assert_eq!(raw.producer(), &to);
     }
 
     #[test]

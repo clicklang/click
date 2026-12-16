@@ -2056,26 +2056,7 @@ fn rewrite_atomic_proposition_by_exact_equality(
                                 PureFunctionArgument::Value(value) => {
                                     let next =
                                         rewrite_program_value(value, rewrite_pointer, scope)?;
-                                    if let Some((format, root)) = next.written_integer_root()
-                                        && value
-                                            .written_integer_root()
-                                            .is_some_and(|(_, old)| old != root)
-                                        && root.is_shared_machine_operand()
-                                        && !matches!(
-                                            root.node(),
-                                            KernelTermNode::IntegerAddress { .. }
-                                        )
-                                    {
-                                        PureFunctionArgument::SharedMachine(
-                                            SharedMachineIntegerTerm::from_shared(
-                                                format,
-                                                root.clone(),
-                                            )
-                                            .expect("admitted integer argument"),
-                                        )
-                                    } else {
-                                        PureFunctionArgument::Value(next)
-                                    }
+                                    PureFunctionArgument::rewritten_program_value(value, next)
                                 }
                                 PureFunctionArgument::Algebraic(value) => {
                                     PureFunctionArgument::algebraic(rewrite_algebraic(

@@ -366,12 +366,10 @@ mod tests {
             )
             .unwrap();
             if let KernelType::Program(ty) = &matched.result_type {
-                let PureFunctionArgument::Value(value) = crate::kernel::KernelTermExport::default()
-                    .argument(&matched.clone().into_term())
-                    .unwrap()
-                else {
-                    panic!("retained scalar match");
-                };
+                let value = crate::kernel::ExecutionValue::Shared(matched.clone().into_term())
+                    .try_into_native()
+                    .expect("retained scalar match");
+                assert_eq!(value.program_type(), *ty);
                 let source = KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(*ty)]);
                 let state = ExecutionState::new()
                     .with_local("payload", ProgramValue::Parameter(Box::new(source)));

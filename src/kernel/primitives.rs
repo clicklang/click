@@ -5814,6 +5814,32 @@ impl SharedMachineIntegerTerm {
 }
 
 impl PureFunctionArgument {
+    pub(in crate::kernel) fn from_program_value(value: ProgramValue) -> Self {
+        if let Some((format, root)) = value.shared_call_root()
+            && let Some(word) = SharedMachineIntegerTerm::from_shared(format, root.clone())
+            && word.producer() == root
+        {
+            return Self::SharedMachine(word);
+        }
+        Self::Value(value)
+    }
+
+    /// Rewriting a program argument must preserve an unchanged producer.
+    /// A changed machine can use its shared root when that root also keeps
+    /// the exact key and the selected read or address.
+    pub(in crate::kernel) fn rewritten_program_value(
+        original: &ProgramValue,
+        next: ProgramValue,
+    ) -> Self {
+        if let Some((format, root)) = next.written_integer_root()
+            && original.written_integer_root() == Some((format, root))
+        {
+            Self::Value(original.clone())
+        } else {
+            Self::from_program_value(next)
+        }
+    }
+
     /// An algebraic argument from its written form.
     pub fn algebraic(value: AlgebraicTerm) -> Self {
         Self::Algebraic(value.into())

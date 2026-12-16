@@ -698,6 +698,11 @@ impl ExecutionValue {
                 if let Some(value) = ProgramValue::from_wide_call_result(&term) {
                     return Ok(value);
                 }
+                if let KernelType::Program(ty) = term.ty()
+                    && let Some(format) = MachineIntegerType::from_program_type(*ty)
+                {
+                    return KernelTermExport::machine_program_value(format, &term);
+                }
                 let PureFunctionArgument::Value(value) =
                     KernelTermExport::default().argument(&term)?
                 else {

@@ -140,17 +140,11 @@ impl AlgebraicFieldResult {
         }
     }
     pub(super) fn into_native(self) -> AlgebraicValue {
-        match KernelTermExport::default()
+        let field = KernelTermExport::default()
             .argument(&self.into_kernel())
-            .expect("selected field output")
-        {
-            PureFunctionArgument::Value(value) => AlgebraicValue::Program(value),
-            PureFunctionArgument::Integer(value) => AlgebraicValue::Integer(value.as_ref().clone()),
-            PureFunctionArgument::Algebraic(value) => {
-                AlgebraicValue::Algebraic(value.into_old_form())
-            }
-            _ => unreachable!("constructor field"),
-        }
+            .expect("selected field output");
+        KernelTermExport::algebraic_field(field, "array reference in a constructor field")
+            .expect("selected constructor field")
     }
     pub(super) fn integer(&self) -> Option<IntegerResult> {
         (self.root().ty() == &KernelType::Integer)

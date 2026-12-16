@@ -933,17 +933,9 @@ pub(super) enum SpecCallArgument {
 }
 
 impl SpecCallArgument {
-    /// Keep the written producer until a consumer asks for its observation.
-    /// A registered name is still a name here, even when used as a fold bound.
     fn integer_argument(value: &ProgramValue) -> Option<Self> {
-        let (_, root) = value.written_integer_root()?;
-        match value {
-            ProgramValue::Int64(word) if !word.preserves_mixed_call_key() => return None,
-            ProgramValue::UInt64(word) if !word.preserves_mixed_call_key() => return None,
-            _ => {}
-        }
-        root.is_shared_machine_operand()
-            .then(|| Self::Shared(root.clone()))
+        let (_, root) = value.shared_call_root()?;
+        Some(Self::Shared(root.clone()))
     }
 
     pub(super) fn from_value(value: SpecValue) -> Self {
@@ -1179,11 +1171,12 @@ mod pointer_observation_tests {
         assert!(argument.pointer_result_descriptor().is_none());
         let (root, selected) = argument.into_typed_call_operand();
         assert_eq!(selected.unwrap().producer(), &root);
-        let PureFunctionArgument::Value(actual) =
-            KernelTermExport::default().argument(&root).unwrap()
-        else {
-            panic!("explicit numeric descriptor")
-        };
+        assert_eq!(
+            KernelTermExport::default().argument(&root).unwrap(),
+            PureFunctionArgument::Value(numeric.clone())
+        );
+        let actual =
+            KernelTermExport::machine_program_value(MachineIntegerType::UInt64, &root).unwrap();
         assert_eq!(actual, numeric);
         let other = SpecValue::Native(ProgramValue::UInt64(
             crate::kernel::RetainedUInt64::from_declared_variable(Variable(1024902))

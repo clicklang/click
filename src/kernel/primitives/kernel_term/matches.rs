@@ -45,14 +45,12 @@ fn export_value(
     export: &mut KernelTermExport,
     value: &KernelTerm,
 ) -> Result<AlgebraicValue, &'static str> {
-    match export.argument(value)? {
-        PureFunctionArgument::Value(value) => Ok(AlgebraicValue::Program(value)),
-        PureFunctionArgument::Integer(value) => Ok(AlgebraicValue::Integer(value.as_ref().clone())),
-        PureFunctionArgument::Algebraic(value) => {
-            Ok(AlgebraicValue::Algebraic(value.into_old_form()))
-        }
-        _ => Err("unsupported match field carrier"),
+    if let KernelType::Program(ty) = value.ty()
+        && let Some(format) = MachineIntegerType::from_program_type(*ty)
+    {
+        return KernelTermExport::machine_program_value(format, value).map(AlgebraicValue::Program);
     }
+    KernelTermExport::algebraic_field(export.argument(value)?, "unsupported match field carrier")
 }
 
 impl KernelTerm {

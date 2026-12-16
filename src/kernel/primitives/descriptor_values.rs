@@ -35,6 +35,23 @@ pub type RetainedInt128 = RetainedWord128<true>;
 pub type RetainedUInt128 = RetainedWord128<false>;
 
 impl ProgramValue {
+    /// A call takes the written producer, including the spelling of a
+    /// registered name. Wide results must also keep their pre-projection key.
+    pub(in crate::kernel) fn shared_call_root(&self) -> Option<(MachineIntegerType, &KernelTerm)> {
+        let (format, root) = self.written_integer_root()?;
+        if !root.is_shared_machine_operand()
+            || root.ty() != &KernelType::Program(format.program_type())
+        {
+            return None;
+        }
+        match self {
+            Self::Int64(word) if !word.preserves_mixed_call_key() => return None,
+            Self::UInt64(word) if !word.preserves_mixed_call_key() => return None,
+            _ => {}
+        }
+        Some((format, root))
+    }
+
     /// A call that has already produced a machine result keeps its declared
     /// root. The signed 64-bit descriptor also needs the exact argument key.
     /// Keep UInt64 on its stricter output path, including its refusal cases.

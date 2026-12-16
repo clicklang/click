@@ -409,7 +409,8 @@ fn check_call_argument(value: ProgramValue, expected: &KernelTerm) {
         std::slice::from_ref(expected)
     );
     let payload = call_arguments(vec![argument]).pop().unwrap();
-    for slot in [payload, stored.pure_call_argument()] {
+    let explicit = KernelTermExport::default().argument(expected).unwrap();
+    for slot in [payload, stored.pure_call_argument(), explicit] {
         let PureFunctionArgument::SharedMachine(word) = &slot else {
             panic!("expected a shared {format:?} argument");
         };
@@ -539,11 +540,11 @@ fn word64_mixed_spec_arguments_keep_exact_keys_through_selected_slots() {
         let imported = KernelTermImport::default().argument(&payload);
         assert_eq!(imported.id(), root.id());
         assert!(!call.has_native_output());
-        let PureFunctionArgument::Value(output) =
-            KernelTermExport::default().argument(&imported).unwrap()
-        else {
-            panic!("explicit mixed call output")
-        };
+        assert_eq!(
+            KernelTermExport::default().argument(&imported).unwrap(),
+            payload
+        );
+        let output = KernelTermExport::machine_program_value(format, &imported).unwrap();
         assert_eq!(output, selected);
         assert_eq!(fingerprint(&output), fingerprint(&selected));
         assert_ne!(selected, other);
@@ -596,11 +597,11 @@ fn word64_mixed_spec_arguments_keep_nested_signed_and_unsigned_keys() {
             keys.push(ArgumentKey::native(&argument));
             let projected = KernelTermImport::default().argument(&argument);
             assert_eq!(projected.id(), root.id());
-            let PureFunctionArgument::Value(output) =
-                KernelTermExport::default().argument(&projected).unwrap()
-            else {
-                panic!("nested wide output")
-            };
+            assert_eq!(
+                KernelTermExport::default().argument(&projected).unwrap(),
+                argument
+            );
+            let output = KernelTermExport::machine_program_value(outer, &projected).unwrap();
             assert_eq!(output, value);
             assert!(!inner_call.has_native_output());
             assert!(!outer_call.has_native_output());
@@ -623,12 +624,13 @@ fn word64_mixed_spec_arguments_check_the_selected_key_before_dropping_a_descript
         panic!("selected direct call");
     };
     assert_eq!(selected.producer().id(), direct.id());
-    let PureFunctionArgument::Value(output) = KernelTermExport::default()
-        .argument(selected.producer())
-        .unwrap()
-    else {
-        panic!("exact direct call output")
-    };
+    assert_eq!(
+        KernelTermExport::default()
+            .argument(selected.producer())
+            .unwrap(),
+        payload
+    );
+    let output = KernelTermExport::machine_program_value(format, selected.producer()).unwrap();
     assert_eq!(output, value);
     assert!(!selected.has_boxed_operand());
 
@@ -659,11 +661,11 @@ fn word64_mixed_spec_arguments_check_the_selected_key_before_dropping_a_descript
     assert_eq!(payload, PureFunctionArgument::Value(selected.clone()));
     let imported = KernelTermImport::default().argument(&payload);
     assert_eq!(imported.id(), root.id());
-    let PureFunctionArgument::Value(output) =
-        KernelTermExport::default().argument(&imported).unwrap()
-    else {
-        panic!("exact call with a selected read")
-    };
+    assert_eq!(
+        KernelTermExport::default().argument(&imported).unwrap(),
+        payload
+    );
+    let output = KernelTermExport::machine_program_value(format, &imported).unwrap();
     assert_eq!(output, selected);
     assert!(
         !root
