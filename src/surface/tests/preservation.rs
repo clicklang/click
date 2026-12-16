@@ -1895,14 +1895,11 @@ fn resource_scope_preservation_migrations_expand_and_replay() {
         let selected_claim = crate::surface::claim_labels::claim(&source, &sources, claim);
         let expanded = expand_c_claim_source_by_label(&source, &sources, &selected_claim).unwrap();
         assert!(!expanded.contains("transport("), "{fixture}: {expanded}");
-        without_implicit_solve_for_claim(
-            &crate::surface::claim_labels::claim_after_expansion(
-                &source,
-                &expanded,
-                &sources,
-                &selected_claim,
-            ),
-            || verify_c_sources(&expanded, &sources).map_err(|error| error.report()),
+        crate::surface::claim_labels::replay_expanded_claim(
+            &source,
+            &expanded,
+            &sources,
+            &selected_claim,
         )
         .unwrap();
     }

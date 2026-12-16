@@ -953,14 +953,11 @@ void use(struct root* root) {
         expanded.contains("have whole.model == old(cell.model) by"),
         "the expansion should read the unfolded child through the produced binder: {expanded}"
     );
-    crate::surface::proof::without_implicit_solve_for_claim(
-        &crate::surface::claim_labels::claim_after_expansion(
-            source,
-            &expanded,
-            &sources,
-            &selected_claim,
-        ),
-        || verify_c_sources(&expanded, &sources).map_err(|error| error.report()),
+    crate::surface::claim_labels::replay_expanded_claim(
+        source,
+        &expanded,
+        &sources,
+        &selected_claim,
     )
     .unwrap();
     assert!(
@@ -5607,14 +5604,11 @@ void copy(struct Packet* dst, struct Packet* src, int32* q) {
     let selected_claim =
         crate::surface::claim_labels::claim(proof, &sources, "owns src->payload.value;");
     let expanded = expand_c_claim_source_by_label(proof, &sources, &selected_claim).unwrap();
-    without_implicit_solve_for_claim(
-        &crate::surface::claim_labels::claim_after_expansion(
-            proof,
-            &expanded,
-            &sources,
-            &selected_claim,
-        ),
-        || verify_c_sources(&expanded, &sources).map_err(|error| error.report()),
+    crate::surface::claim_labels::replay_expanded_claim(
+        proof,
+        &expanded,
+        &sources,
+        &selected_claim,
     )
     .unwrap();
 
