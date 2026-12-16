@@ -1141,20 +1141,7 @@ impl LoadKind {
             ProgramType::UInt128 => Self::UInt128,
             ProgramType::Float32 => Self::Float32,
             ProgramType::Float64 => Self::Float64,
-            ProgramType::Void
-            | ProgramType::Int8Array(_)
-            | ProgramType::Int16Array(_)
-            | ProgramType::Int32Array(_)
-            | ProgramType::UInt8Array(_)
-            | ProgramType::UInt16Array(_)
-            | ProgramType::UInt32Array(_)
-            | ProgramType::Int128Array(_)
-            | ProgramType::Int64Array(_)
-            | ProgramType::UInt128Array(_)
-            | ProgramType::UInt64Array(_)
-            | ProgramType::Float32Array(_)
-            | ProgramType::Float64Array(_)
-            | ProgramType::PointerArray(_, _) => return None,
+            _ if value_type.array_elements().is_some() => return None,
             _ if value_type.is_pointer() => Self::Int32,
             _ => return None,
         })
@@ -4887,23 +4874,10 @@ impl ResourceFieldSchema {
                 return None;
             }
             let valid = match ty {
-                ResourceFieldType::Program(ty) => !matches!(
-                    ty,
-                    ProgramType::Void
-                        | ProgramType::FunctionPointer(_)
-                        | ProgramType::Int8Array(_)
-                        | ProgramType::Int16Array(_)
-                        | ProgramType::Int32Array(_)
-                        | ProgramType::UInt8Array(_)
-                        | ProgramType::UInt16Array(_)
-                        | ProgramType::UInt32Array(_)
-                        | ProgramType::Int128Array(_)
-                        | ProgramType::Int64Array(_)
-                        | ProgramType::UInt128Array(_)
-                        | ProgramType::UInt64Array(_)
-                        | ProgramType::Float32Array(_)
-                        | ProgramType::Float64Array(_)
-                ),
+                ResourceFieldType::Program(ty) => {
+                    !matches!(ty, ProgramType::Void | ProgramType::FunctionPointer(_))
+                        && !ty.is_non_pointer_array()
+                }
                 ResourceFieldType::Integer => true,
                 ResourceFieldType::Algebraic(ty) => ty.has_consistent_root_schema(),
             };
@@ -14320,6 +14294,44 @@ impl MutexIdentity {
 impl Resource {
     pub(crate) fn star(left: Self, right: Self) -> Self {
         Self::Star(super::resource_conjunction::intern(left, right))
+    }
+
+    pub(in crate::kernel) fn composite_or_token_matches(
+        &self,
+        other: &Self,
+        program_matches: impl Fn(&ProgramValue, &ProgramValue) -> bool,
+        other_matches: impl Fn(ResourceFieldValue<'_>, ResourceFieldValue<'_>) -> bool,
+    ) -> bool {
+        let (left, right) = match (self, other) {
+            (
+                Self::Composite {
+                    name: a,
+                    arguments: left,
+                },
+                Self::Composite {
+                    name: b,
+                    arguments: right,
+                },
+            )
+            | (
+                Self::Token {
+                    name: a,
+                    arguments: left,
+                },
+                Self::Token {
+                    name: b,
+                    arguments: right,
+                },
+            ) if a == b => (left, right),
+            _ => return false,
+        };
+        left.len() == right.len()
+            && left.iter().zip(right.iter()).all(|(a, b)| match (a, b) {
+                (ResourceFieldValue::Program(a), ResourceFieldValue::Program(b)) => {
+                    program_matches(a, b)
+                }
+                _ => other_matches(a, b),
+            })
     }
 
     /// The resource's name in a diagnostic, with no argument or address

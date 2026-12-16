@@ -766,19 +766,9 @@ fn reject_aggregate_parameter_storage_resource(
             }
             ProgramExpression::TypedLoad {
                 pointer,
-                value_type:
-                    ProgramType::Int32Array(_)
-                    | ProgramType::UInt32Array(_)
-                    | ProgramType::Int8Array(_)
-                    | ProgramType::UInt8Array(_)
-                    | ProgramType::Float32Array(_)
-                    | ProgramType::Float64Array(_)
-                    | ProgramType::Int128Array(_)
-                    | ProgramType::Int64Array(_)
-                    | ProgramType::UInt128Array(_)
-                    | ProgramType::UInt64Array(_),
+                value_type,
                 ..
-            } => root(pointer),
+            } if annotations::inline_array_element_type(*value_type).is_some() => root(pointer),
             _ => None,
         }
     }
@@ -1179,21 +1169,7 @@ fn check_segment_base_loadability(
     // An inline array field is addressed by a typed load of the array
     // itself. That reads no cell: the elements are the struct's own storage,
     // and the segment covers them directly.
-    if matches!(
-        value_type,
-        ProgramType::Int32Array(_)
-            | ProgramType::UInt8Array(_)
-            | ProgramType::Int8Array(_)
-            | ProgramType::Int16Array(_)
-            | ProgramType::UInt16Array(_)
-            | ProgramType::UInt32Array(_)
-            | ProgramType::Int128Array(_)
-            | ProgramType::Int64Array(_)
-            | ProgramType::UInt128Array(_)
-            | ProgramType::UInt64Array(_)
-            | ProgramType::Float32Array(_)
-            | ProgramType::Float64Array(_)
-    ) {
+    if value_type.is_non_pointer_array() {
         return Ok(());
     }
     let Ok(values) = parameter_values(parameter_binding) else {
@@ -3643,23 +3619,9 @@ pub(in crate::surface) fn declared_segment_observation_count(
 ) -> Option<u32> {
     segment.field_element_type()?;
     match &segment.base {
-        ProgramExpression::TypedLoad {
-            value_type:
-                ProgramType::Int8Array(count)
-                | ProgramType::UInt8Array(count)
-                | ProgramType::Int16Array(count)
-                | ProgramType::UInt16Array(count)
-                | ProgramType::Int32Array(count)
-                | ProgramType::UInt32Array(count)
-                | ProgramType::Int64Array(count)
-                | ProgramType::UInt64Array(count)
-                | ProgramType::Int128Array(count)
-                | ProgramType::UInt128Array(count)
-                | ProgramType::Float32Array(count)
-                | ProgramType::Float64Array(count)
-                | ProgramType::PointerArray(_, count),
-            ..
-        } => Some(*count),
+        ProgramExpression::TypedLoad { value_type, .. } => {
+            Some(value_type.array_elements().map_or(1, |(_, count)| count))
+        }
         _ => Some(1),
     }
 }

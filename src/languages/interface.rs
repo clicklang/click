@@ -2229,6 +2229,10 @@ impl ImportedParameter {
 }
 
 impl InterfaceType {
+    pub(crate) fn is_non_pointer_array(self) -> bool {
+        !matches!(self, Self::PointerArray(..)) && self.array_length().is_some()
+    }
+
     /// The length of an array type; `None` for any other type.
     pub fn array_length(self) -> Option<u32> {
         match self {

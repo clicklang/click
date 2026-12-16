@@ -1137,40 +1137,7 @@ pub(super) fn resources_equal_ignoring_memories(left: &Resource, right: &Resourc
                 )
                 && pointers_equal_ignoring_memories(left.base(), right.base())
         }
-        (
-            Resource::Composite {
-                name: left_name,
-                arguments: left_arguments,
-            },
-            Resource::Composite {
-                name: right_name,
-                arguments: right_arguments,
-            },
-        )
-        | (
-            Resource::Token {
-                name: left_name,
-                arguments: left_arguments,
-            },
-            Resource::Token {
-                name: right_name,
-                arguments: right_arguments,
-            },
-        ) => {
-            left_name == right_name
-                && left_arguments.len() == right_arguments.len()
-                && left_arguments
-                    .iter()
-                    .zip(right_arguments.iter())
-                    .all(|(left, right)| match (left, right) {
-                        (
-                            crate::kernel::ResourceFieldValue::Program(left),
-                            crate::kernel::ResourceFieldValue::Program(right),
-                        ) => values_match(left, right),
-                        _ => left == right,
-                    })
-        }
-        _ => false,
+        _ => left.composite_or_token_matches(right, values_match, |a, b| a == b),
     }
 }
 

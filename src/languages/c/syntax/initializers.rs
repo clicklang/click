@@ -17,25 +17,12 @@ impl Parser {
         compact: bool,
         constant: bool,
     ) -> Result<(Option<CZeroFill>, CStatement), CSyntaxError> {
-        let (length, element_type) = match interface_type {
-            InterfaceType::Int32Array(length) => (length, InterfaceType::Int32),
-            InterfaceType::CharArray(plain, length) => (length, InterfaceType::Char(plain)),
-            InterfaceType::UInt8Array(length) => (length, InterfaceType::UInt8),
-            InterfaceType::Int8Array(length) => (length, InterfaceType::Int8),
-            InterfaceType::Int16Array(length) => (length, InterfaceType::Int16),
-            InterfaceType::UInt16Array(length) => (length, InterfaceType::UInt16),
-            InterfaceType::UInt32Array(length) => (length, InterfaceType::UInt32),
-            InterfaceType::Int64Array(rank, length) => (length, InterfaceType::Int64(rank)),
-            InterfaceType::Int128Array(length) => (length, InterfaceType::Int128),
-            InterfaceType::UInt64Array(rank, length) => (length, InterfaceType::UInt64(rank)),
-            InterfaceType::UInt128Array(length) => (length, InterfaceType::UInt128),
-            InterfaceType::Float32Array(length) => (length, InterfaceType::Float32),
-            InterfaceType::Float64Array(length) => (length, InterfaceType::Float64),
-            InterfaceType::PointerArray(element, rank, length) => {
-                (length, pointer_array_element_type(element, rank))
-            }
-            _ => unreachable!("array initializer called for a scalar type"),
-        };
+        let length = interface_type
+            .array_length()
+            .expect("array initializer called for a scalar type");
+        let element_type = interface_type
+            .pointee_type()
+            .expect("array has an element type");
         let dimensions = array_shape
             .map(ToOwned::to_owned)
             .unwrap_or_else(|| vec![length]);

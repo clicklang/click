@@ -713,24 +713,8 @@ impl Parser {
             }
 
             let array_shape = (dimensions.len() > 1).then_some(dimensions);
-            let interface_type = match base_type.interface_type {
-                InterfaceType::Int32 => InterfaceType::Int32Array(element_count),
-                InterfaceType::UInt32 => InterfaceType::UInt32Array(element_count),
-                InterfaceType::Int64(rank) => InterfaceType::Int64Array(rank, element_count),
-                InterfaceType::Int128 => InterfaceType::Int128Array(element_count),
-                InterfaceType::UInt64(rank) => InterfaceType::UInt64Array(rank, element_count),
-                InterfaceType::UInt128 => InterfaceType::UInt128Array(element_count),
-                InterfaceType::Char(plain) => InterfaceType::CharArray(plain, element_count),
-                InterfaceType::UInt8 => InterfaceType::UInt8Array(element_count),
-                InterfaceType::Float32 => InterfaceType::Float32Array(element_count),
-                InterfaceType::Float64 => InterfaceType::Float64Array(element_count),
-                pointer => InterfaceType::PointerArray(
-                    pointer_array_element(pointer)
-                        .expect("validated pointer struct array element type"),
-                    pointer.long_rank().unwrap_or(LongRank::Long),
-                    element_count,
-                ),
-            };
+            let interface_type = array_type_for_element(base_type.interface_type, element_count)
+                .expect("validated struct array element type");
             (interface_type, array_shape)
         } else {
             (base_type.interface_type, None)
