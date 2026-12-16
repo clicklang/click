@@ -5217,41 +5217,12 @@ impl Parser {
                         )));
                     }
                     self.bind_contract_let_operand(&binding);
-                    // A let's value keeps the earlier lets it names as
-                    // bindings; each is lowered once where it is bound.
-                    let kind = match binding.kind {
-                        ContractLetBindingKind::Value(value) => {
-                            ContractLetBindingKind::Value(value)
-                        }
-                        ContractLetBindingKind::Where(condition) => {
-                            ContractLetBindingKind::Where(condition)
-                        }
-                        ContractLetBindingKind::Parameter => {
-                            return Err(self.error(
+                    if binding.kind == ContractLetBindingKind::Parameter {
+                        return Err(self.error(
                                 "`let name: type;` declares a value parameter of a function contract; a theorem takes its values as parameters",
                             ));
-                        }
-                    };
-                    contract_lets.push(ContractLetBinding { kind, ..binding });
-                    if matches!(
-                        contract_lets
-                            .last()
-                            .and_then(|binding| binding.click_type.as_ref()),
-                        Some(ClickType::Integer)
-                    ) {
-                        // The let is substituted into later clauses, so keep
-                        // its literal context active while those clauses are
-                        // parsed instead of losing the annotation first.
-                        self.integer_literal_context = true;
-                        self.names.insert(
-                            NameKind::IntegerLet,
-                            contract_lets
-                                .last()
-                                .expect("just pushed let binding")
-                                .name
-                                .clone(),
-                        );
                     }
+                    self.push_contract_let(&mut contract_lets, binding);
                 }
                 Some("requires") => {
                     let requirement = self.parse_requirement()?;
@@ -5891,38 +5862,7 @@ impl Parser {
                         }
                         continue;
                     }
-                    // A let's value keeps the earlier lets it names as
-                    // bindings; each is lowered once where it is bound.
-                    let kind = match binding.kind {
-                        ContractLetBindingKind::Value(value) => {
-                            ContractLetBindingKind::Value(value)
-                        }
-                        ContractLetBindingKind::Where(condition) => {
-                            ContractLetBindingKind::Where(condition)
-                        }
-                        ContractLetBindingKind::Parameter => {
-                            return Err(self.error(
-                                "`let name: type;` declares a value parameter only in a named contract",
-                            ));
-                        }
-                    };
-                    contract_lets.push(ContractLetBinding { kind, ..binding });
-                    if matches!(
-                        contract_lets
-                            .last()
-                            .and_then(|binding| binding.click_type.as_ref()),
-                        Some(ClickType::Integer)
-                    ) {
-                        self.integer_literal_context = true;
-                        self.names.insert(
-                            NameKind::IntegerLet,
-                            contract_lets
-                                .last()
-                                .expect("just pushed let binding")
-                                .name
-                                .clone(),
-                        );
-                    }
+                    self.push_contract_let(&mut contract_lets, binding);
                 }
                 Some("requires") => {
                     let requirement = self.parse_requirement()?;
@@ -6702,6 +6642,20 @@ impl Parser {
             witness_count,
             allocates_result,
         })
+    }
+
+    fn push_contract_let(
+        &mut self,
+        bindings: &mut Vec<ContractLetBinding>,
+        binding: ContractLetBinding,
+    ) {
+        // Keep the integer literal context active for clauses that use this binding.
+        if matches!(binding.click_type, Some(ClickType::Integer)) {
+            self.integer_literal_context = true;
+            self.names
+                .insert(NameKind::IntegerLet, binding.name.clone());
+        }
+        bindings.push(binding);
     }
 
     fn parse_contract_let_binding(&mut self) -> Result<ContractLetBinding, ClickError> {
