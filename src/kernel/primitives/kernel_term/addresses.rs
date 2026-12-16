@@ -428,9 +428,8 @@ impl SharedAddress {
         self.undisplaced_application()?.integer_address_word()
     }
 
-    // TODO(M5-delete): term_operations.rs still returns the native integer address.
-    pub(crate) fn integer_address_operand(&self) -> Option<&crate::kernel::RetainedProgramValue> {
-        self.undisplaced_application()?.integer_address_operand()
+    pub(crate) fn integer_address_root(&self) -> Option<&KernelTerm> {
+        self.undisplaced_application()?.integer_address_root()
     }
 
     fn from_parts(identity: BlockIdentity, base: AddressBase, offset: AddressOffset) -> Self {

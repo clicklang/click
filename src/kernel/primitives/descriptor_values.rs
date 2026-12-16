@@ -5005,14 +5005,7 @@ mod checked_uint64_constructor_tests {
         assert!(operand.written_read_point().is_none());
         assert!(!root.has_cached_native_argument());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
-        assert_eq!(
-            decoded
-                .shared()
-                .integer_address_operand()
-                .unwrap()
-                .written_operand_root(),
-            Some(&word)
-        );
+        assert_eq!(decoded.shared().integer_address_root(), Some(&word));
     }
 
     #[test]
@@ -5041,10 +5034,10 @@ mod checked_uint64_constructor_tests {
             assert_eq!(actual, Address::from_word_address(value));
             let slot = actual
                 .shared()
-                .integer_address_operand()
+                .integer_address_root()
                 .expect("numeric address");
-            assert_eq!(slot.written_operand_root(), Some(&root));
-            assert!(!slot.has_written_machine_output());
+            assert_eq!(slot, &root);
+            assert!(!slot.has_machine_leaf_output());
             assert_eq!(KernelTermExport::machine_export_count(), exports);
         }
         let value = RetainedUInt64::from_written_operator(zero).unwrap();

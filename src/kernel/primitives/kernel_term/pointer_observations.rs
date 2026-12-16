@@ -90,10 +90,7 @@ impl KernelTerm {
         let format = MachineIntegerType::UInt64;
         // The undisplaced integer-address application owns its UInt64
         // producer. A pointer-integer payload still carries provenance.
-        if let Some(slot) = address.shared().integer_address_operand()
-            && !slot.value().is_pointer_integer()
-            && let Some(root) = slot.written_operand_root()
-        {
+        if let Some(root) = address.shared().integer_address_root() {
             return root.clone();
         }
         Self::rewritten_integer_address(format, address, None)
@@ -248,6 +245,60 @@ mod tests {
     }
 
     #[test]
+    fn integer_address_roots_accept_exact_uint64_arguments_without_materializing_slots() {
+        use MachineIntegerType::{Int64, UInt64};
+        let _session = crate::kernel::VerificationSession::enter();
+        let name = "$integer-address";
+        let value = RetainedUInt64::literal(41);
+        let root = value.operand_root().clone();
+        let typed = |format, root| {
+            PureFunctionArgument::SharedMachine(
+                SharedMachineIntegerTerm::from_shared(format, root).unwrap(),
+            )
+        };
+        let argument = typed(UInt64, root.clone());
+        let shared = SharedPureApplication::intern(name.into(), vec![argument.clone()]);
+        let written = SharedPureApplication::intern(
+            name.into(),
+            vec![PureFunctionArgument::Value(ProgramValue::UInt64(value))],
+        );
+        let slot = written.written_machine_argument(0).unwrap();
+        let exports = KernelTermExport::machine_export_count();
+        assert_eq!(shared, written);
+        for call in [&shared, &written] {
+            assert_eq!(call.integer_address_root(), Some(&root));
+            let address = Address::new(
+                AddressBase::PureFunctionApplication(call.clone()),
+                AddressOffset::constant(0),
+            );
+            assert_eq!(KernelTerm::integer_pointer_word(&address), root);
+            assert!(
+                address
+                    .offset_by_bytes(1)
+                    .shared()
+                    .integer_address_root()
+                    .is_none()
+            );
+            assert!(!call.has_native_call_output());
+            assert!(!call.has_written_scalar_argument_output(0));
+        }
+        assert!(!slot.has_written_machine_output());
+        assert!(!root.has_machine_leaf_output());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        for call in [
+            SharedPureApplication::intern("other".into(), vec![argument.clone()]),
+            SharedPureApplication::intern(name.into(), vec![]),
+            SharedPureApplication::intern(name.into(), vec![argument.clone(), argument]),
+            SharedPureApplication::intern(
+                name.into(),
+                vec![typed(Int64, KernelTerm::machine_word(Int64, 41))],
+            ),
+        ] {
+            assert!(call.integer_address_root().is_none());
+        }
+    }
+
+    #[test]
     fn integer_address_observation_recovers_the_word_and_keeps_explicit_object_casts() {
         use crate::kernel::effective_type::{CAccessClass, CScalarClass};
         let _session = crate::kernel::VerificationSession::enter();
@@ -266,17 +317,32 @@ mod tests {
             point.for_indexed_cell_read(),
         ] {
             let read = KernelMemoryRead::at(at.clone(), &cell).written_read(LoadKind::Bits64);
-            let address =
-                Address::from_registered_word_address(RetainedUInt64::from_read(read).unwrap());
-            let slot = address.shared().integer_address_operand().unwrap();
+            let input = RetainedUInt64::from_read(read).unwrap();
+            let expected = input.operand_root().clone();
+            let written = SharedPureApplication::intern(
+                "$integer-address".into(),
+                vec![PureFunctionArgument::Value(ProgramValue::UInt64(
+                    input.clone(),
+                ))],
+            );
+            let address = Address::from_registered_word_address(input);
+            let AddressBase::PureFunctionApplication(application) = &address.base else {
+                panic!("a selected read is a numeric address");
+            };
+            assert_eq!(application, &written);
+            assert!(matches!(application.descriptor_argument(0),
+                Some(PureFunctionArgument::SharedMachine(word)) if word.producer() == &expected
+            ));
+            let slot = address.shared().integer_address_root().unwrap();
+            assert_eq!(slot, &expected);
             let exports = KernelTermExport::machine_export_count();
             let root = KernelTerm::integer_pointer_word(&address);
-            assert_eq!(Some(&root), slot.written_operand_root());
+            assert_eq!(&root, slot);
             assert_eq!(
                 MachineOperandView::Shared(&root).written_read_parts(),
                 Some((&at, &cell, LoadKind::Bits64))
             );
-            assert!(!slot.has_written_machine_output());
+            assert!(!slot.has_machine_leaf_output());
             assert_eq!(KernelTermExport::machine_export_count(), exports);
         }
 

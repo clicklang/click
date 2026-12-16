@@ -239,14 +239,12 @@ impl KernelTerm {
         addresses: [&SharedAddress; 2],
     ) -> KernelTerm {
         let words = addresses.map(|address| {
-            if let Some(slot) = address.integer_address_operand() {
-                if let Some((_, read)) = slot.written_machine_read() {
+            if let Some(root) = address.integer_address_root() {
+                if let Some(read) = root.owned_integer_read() {
                     crate::instrumentation::record_deterministic_work(1);
                     return read.producer(format);
                 }
-                if let Some(root) = slot.producer_root() {
-                    return root.with_machine_observation_type(format);
-                }
+                return root.with_machine_observation_type(format);
             }
             if address.is_null() {
                 Self::machine_word(MachineIntegerType::UInt64, 0)
@@ -427,11 +425,11 @@ mod tests {
             )
         });
         let addresses = addresses.each_ref().map(Address::shared);
-        let operands = addresses.map(|address| address.integer_address_operand().unwrap());
+        let operands = addresses.map(|address| address.integer_address_root().unwrap());
         assert!(
             operands
                 .iter()
-                .all(|operand| !operand.has_written_machine_output())
+                .all(|operand| !operand.has_machine_leaf_output())
         );
         for format in [MachineIntegerType::Int64, MachineIntegerType::UInt64] {
             let expected_words = reads.each_ref().map(|read| {
@@ -449,7 +447,7 @@ mod tests {
             assert!(
                 operands
                     .iter()
-                    .all(|operand| !operand.has_written_machine_output())
+                    .all(|operand| !operand.has_machine_leaf_output())
             );
             assert_eq!(KernelTermExport::machine_export_count(), exports);
         }
@@ -468,7 +466,7 @@ mod tests {
             ],
         );
         let address = Address::from_integer_address(MachineOperandView::Shared(&offset)).unwrap();
-        let slot = address.shared().integer_address_operand().unwrap();
+        let slot = address.shared().integer_address_root().unwrap();
         let null = Address::null();
         let exports = KernelTermExport::machine_export_count();
         for format in [MachineIntegerType::Int64, MachineIntegerType::UInt64] {
@@ -483,7 +481,7 @@ mod tests {
                 KernelTerm::integer_address_equality(format, [address.shared(), null.shared()]),
                 expected,
             );
-            assert!(!slot.has_written_machine_output());
+            assert!(!slot.has_machine_leaf_output());
             assert_eq!(KernelTermExport::machine_export_count(), exports);
         }
     }

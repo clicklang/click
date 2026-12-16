@@ -5,8 +5,7 @@ use crate::kernel::execution_value::storage_keys::ScalarAtom;
 use crate::kernel::{BitvectorUnaryOp, MachineCastSpelling};
 use crate::kernel::{CompareRelation, MachineIntegerType, MachineOperandView};
 use crate::kernel::{
-    ExecutionFactSource, ExecutionValue, KernelTermNode, KernelType, RetainedProgramValue,
-    StoredMemoryValue,
+    ExecutionFactSource, ExecutionValue, KernelTermNode, KernelType, StoredMemoryValue,
 };
 
 use std::collections::BTreeSet;
@@ -7057,9 +7056,9 @@ fn transport_framed_atomic_pointer(
             assumptions,
         )?)
     } else if let AddressBase::PureFunctionApplication(application) = &pointer.base
-        && let Some((MachineIntegerType::UInt64, read)) = application
-            .integer_address_operand()
-            .and_then(RetainedProgramValue::written_machine_read)
+        && let Some(read) = application
+            .integer_address_root()
+            .and_then(KernelTerm::owned_integer_read)
     {
         let read = transport_framed_read(&read, after, assumptions)?;
         Address::from_registered_word_address(RetainedUInt64::from_read(read).ok()?)
@@ -7616,30 +7615,31 @@ mod opaque_pointer_frame_tests {
         let AddressBase::PureFunctionApplication(source) = &address.base else {
             panic!("expected reconstructed address");
         };
-        let source = source
-            .integer_address_operand()
-            .expect("reconstructed word");
-        assert!(!source.has_written_machine_output());
+        let source = source.integer_address_root().expect("reconstructed word");
+        assert!(!source.has_machine_leaf_output());
         let exports = crate::kernel::KernelTermExport::machine_export_count();
         let transported = transport_framed_atomic_pointer(&address, &point, None)
             .expect("the observed cell is unchanged");
         let AddressBase::PureFunctionApplication(operand) = &transported.base else {
             panic!("expected reconstructed address");
         };
-        let operand = operand.integer_address_operand().expect("transported word");
-        let (format, selected) = operand
-            .written_machine_read()
+        let operand = operand.integer_address_root().expect("transported word");
+        let selected = operand
+            .owned_integer_read()
             .expect("transport preserves the read");
         let (selected_point, selected_cell, selected_kind) = selected.written_read_parts();
-        assert_eq!(format, MachineIntegerType::UInt64);
+        assert_eq!(
+            operand.ty(),
+            &crate::kernel::KernelType::Program(crate::kernel::ProgramType::UInt64)
+        );
         let expected_point = point
             .point_for_read(&cell, kind)
             .unwrap_or_else(|| point.clone());
         assert!(selected_point.written_read_key() == expected_point.written_read_key());
         assert_eq!((selected_cell, selected_kind), (&cell, kind));
         assert_eq!(selected.identity(), read.identity());
-        assert!(!source.has_written_machine_output());
-        assert!(!operand.has_written_machine_output());
+        assert!(!source.has_machine_leaf_output());
+        assert!(!operand.has_machine_leaf_output());
         assert_eq!(
             crate::kernel::KernelTermExport::machine_export_count(),
             exports
@@ -9695,7 +9695,7 @@ fn reconstructed_pointer_dependencies_keep_selected_reads_cold_and_ordered() {
         panic!("expected reconstructed address");
     };
     let operand = application
-        .integer_address_operand()
+        .integer_address_root()
         .expect("written address word");
     let null = Address::null();
     let conditions = [
@@ -9705,7 +9705,7 @@ fn reconstructed_pointer_dependencies_keep_selected_reads_cold_and_ordered() {
             &Pointer::new(null, ProgramType::Int32Pointer),
         ),
     ];
-    assert!(!operand.has_written_machine_output());
+    assert!(!operand.has_machine_leaf_output());
     let exports = crate::kernel::KernelTermExport::machine_export_count();
     let expected = [first, second];
     for condition in conditions {
@@ -9713,7 +9713,7 @@ fn reconstructed_pointer_dependencies_keep_selected_reads_cold_and_ordered() {
         collect_condition_operand_read_points(condition.producer_view(), &mut actual);
         assert_eq!(actual, expected);
     }
-    assert!(!operand.has_written_machine_output());
+    assert!(!operand.has_machine_leaf_output());
     assert_eq!(
         crate::kernel::KernelTermExport::machine_export_count(),
         exports

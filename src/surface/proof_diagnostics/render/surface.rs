@@ -3538,7 +3538,14 @@ impl Printer<'_> {
     ) -> Option<Spelled> {
         let (word, target_type, pointee_struct) =
             crate::surface::diagnostics::integer_pointer_cast(pointer)?;
-        let word = self.stored_cvalue(word, depth + 1)?;
+        if let Err(elided) = self.enter(depth + 1) {
+            return elided;
+        }
+        let word = self.machine_cvalue(
+            MachineIntegerType::UInt64,
+            MachineOperandView::Shared(word).written_input_view(),
+            depth + 2,
+        )?;
         let target = crate::surface::diagnostics::cast_target_spelling(
             target_type,
             pointee_struct.as_deref(),
