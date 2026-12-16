@@ -139,8 +139,7 @@ pub(crate) fn uint64_entry_read_bound_forms(
     crate::kernel::eval::record_read_access_width(&point, address, kind, 8);
     let read =
         crate::kernel::WrittenMachineRead::named(point.clone(), Box::new(address.clone()), kind);
-    let written =
-        StoredMachineTerm::from_written_word(MachineIntegerType::UInt64, read.into_word());
+    let written = StoredMachineTerm::from_uint64_read(read);
     let descriptor =
         KernelTerm::scalar_read_descriptor(MachineIntegerType::UInt64, &point, address, kind)
             .expect("uint64 read descriptor");
@@ -247,13 +246,6 @@ pub(crate) fn scale_int32(value: KernelTerm, byte_width: i64) -> crate::kernel::
         Some(value) => crate::kernel::AddressOffset::constant(i64::from(value as i32) * byte_width),
         None => crate::kernel::AddressOffset::int32_scaled(index, byte_width),
     }
-}
-
-/// The compatibility word of a root, for the remaining kernel APIs that
-/// accept only `OldMachineTerm`. Each call site marks one such dependency;
-/// delete it when the API takes the root.
-pub(crate) fn old_word(root: &KernelTerm) -> crate::kernel::OldMachineTerm {
-    stored(root.clone()).old_form().clone()
 }
 
 fn int32_literal_bits(root: &KernelTerm) -> Option<u32> {
@@ -436,19 +428,6 @@ impl Int32Operand for &KernelTerm {
     }
 }
 
-impl Int32Operand for crate::kernel::OldMachineTerm {
-    fn into_int32_value(self) -> ProgramValue {
-        ProgramValue::Int32(RetainedInt32::from_written_word(self))
-    }
-
-    fn into_int32_root(self) -> KernelTerm {
-        KernelTerm::retained_machine_operand(
-            MachineIntegerType::Int32,
-            crate::kernel::MachineOperandView::Old(&self),
-        )
-    }
-}
-
 /// The unfolded `int32` index node `value * byte_width`.
 pub(crate) fn scaled_int32_node(
     value: KernelTerm,
@@ -617,50 +596,26 @@ pub(crate) fn wide_range(
 }
 
 /// A wide test operand: a root, or a word a remaining fixture still spells.
-pub(crate) trait WideTestOperand {
-    fn into_wide_root(self, format: MachineIntegerType) -> KernelTerm;
-}
-
-impl WideTestOperand for KernelTerm {
-    fn into_wide_root(self, format: MachineIntegerType) -> KernelTerm {
-        self.with_machine_observation_type(format)
-    }
-}
-
-impl WideTestOperand for crate::kernel::OldMachineTerm {
-    fn into_wide_root(self, format: MachineIntegerType) -> KernelTerm {
-        old_root(format, &self)
-    }
-}
-
 /// Test construction of retained wide words from roots.
 pub(crate) trait FromTestRoot: Sized {
-    fn from_test_root(root: impl WideTestOperand) -> Self;
+    fn from_test_root(root: KernelTerm) -> Self;
 }
 
 impl<const SIGNED: bool> FromTestRoot for crate::kernel::RetainedWord64<SIGNED> {
-    fn from_test_root(root: impl WideTestOperand) -> Self {
+    fn from_test_root(root: KernelTerm) -> Self {
         let format = if SIGNED {
             MachineIntegerType::Int64
         } else {
             MachineIntegerType::UInt64
         };
-        Self::from_exact_root(&root.into_wide_root(format)).expect("a retained wide producer")
+        Self::from_exact_root(&root.with_machine_observation_type(format))
+            .expect("a retained wide producer")
     }
 }
 
 /// The `int32` root of an operand view, as a kernel query over roots reads it.
 pub(crate) fn int32_operand_root(operand: crate::kernel::MachineOperandView<'_>) -> KernelTerm {
     KernelTerm::retained_machine_operand(MachineIntegerType::Int32, operand)
-}
-
-/// The root at `format` of a compatibility word a remaining kernel API or
-/// fixture still produces. Each call site marks one such dependency.
-pub(crate) fn old_root(
-    format: MachineIntegerType,
-    word: &crate::kernel::OldMachineTerm,
-) -> KernelTerm {
-    KernelTerm::retained_machine_operand(format, crate::kernel::MachineOperandView::Old(word))
 }
 
 impl Int32Operand for StoredMachineTerm {

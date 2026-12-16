@@ -1613,7 +1613,9 @@ fn enum_projection_keeps_exact_and_fact_selected_scalar_fields() {
     let state = ExecutionState::new().begin_function_entry_memory();
     let point = state.program_point().for_exact_read();
     let cell = Address::symbolic(Variable(999_763));
-    let word = OldMachineTerm::read_named(point.clone(), cell.clone(), LoadKind::Int32);
+    let read =
+        crate::kernel::KernelMemoryRead::at(point.clone(), &cell).written_read(LoadKind::Int32);
+    let word = KernelTerm::from_owned_machine_read(MachineIntegerType::Int32, read.clone());
     let witnessed = maybe_constructor(Some(crate::kernel::int32(word.clone())));
     let construct = |field| {
         crate::kernel::KernelConstructor {
@@ -1623,7 +1625,10 @@ fn enum_projection_keeps_exact_and_fact_selected_scalar_fields() {
         }
         .into_term()
     };
-    let direct_field = KernelTerm::owned_imported_scalar(ProgramType::Int32, word.clone());
+    let direct_field = KernelTerm::owned_imported_scalar(
+        ProgramType::Int32,
+        crate::kernel::primitives::WrittenWordSlot::Read(read, Default::default()),
+    );
     let KernelTermNode::ImportedScalar(input) = direct_field.node() else {
         panic!("owned scalar field");
     };

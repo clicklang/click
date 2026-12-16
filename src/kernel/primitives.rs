@@ -10448,12 +10448,7 @@ impl AllocationSize {
     /// The `allocation` token's byte-count argument: an `int32` or a `uint64`.
     pub(crate) fn token_value(&self) -> Option<ProgramValue> {
         match self.kind {
-            AllocationSizeKind::Int32 => self
-                .bytes
-                .producer_root()
-                .as_ref()
-                .and_then(ProgramValue::from_word32_root)
-                .or_else(|| Some(crate::kernel::int32(self.bytes.old_form().clone()))),
+            AllocationSizeKind::Int32 => Some(crate::kernel::int32(self.bytes.clone())),
             AllocationSizeKind::UInt64 => {
                 RetainedUInt64::from_stored(&self.bytes).map(ProgramValue::UInt64)
             }

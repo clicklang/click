@@ -7,19 +7,11 @@ use crate::kernel::test_terms::*;
 
 #[test]
 fn pointer_expressions_refuse_retained_scalar_matches_without_export() {
-    use crate::kernel::{KernelMatch, KernelTermExport};
-
+    use crate::kernel::{KernelMatch, KernelTermExport, KernelTermImport};
     let _session = crate::kernel::VerificationSession::enter();
-    let written = OldMachineTerm::AlgebraicMatch {
-        scrutinee: Box::new(KernelMatch::test_scrutinee(vec![])),
-        arms: vec![crate::kernel::AlgebraicBitvectorMatchArm {
-            variant: "Arm".into(),
-            bindings: vec![],
-            binding_names: Default::default(),
-            body: old_word(&int32_literal(3)),
-        }],
-    };
-    let root = KernelTerm::retained_machine_operand(MachineIntegerType::Int32, (&written).into());
+    let scrutinee = KernelTermImport::default().algebraic(&KernelMatch::test_scrutinee(vec![]));
+    let root =
+        KernelMatch::test_arm(scrutinee, vec![], Default::default(), int32_literal(3)).into_term();
     let operand = || {
         Box::new(ProgramExpression::value(
             crate::kernel::ExecutionValue::Shared(root.clone()),
@@ -339,12 +331,12 @@ fn wide_to_int_narrowing_checks_signed_and_unsigned_boundaries() {
                 (MachineIntegerType::UInt64, CompareRelation::LessEqual)
             );
             assert_eq!(
-                left.written_predicate_operand().as_ref(),
-                &old_word(&uint64_literal(value)),
+                left.written_literal_bits(),
+                Some((format, u128::from(value)))
             );
             assert_eq!(
-                right.written_predicate_operand().as_ref(),
-                &old_word(&uint64_literal(i32::MAX as u64)),
+                right.written_literal_bits(),
+                Some((format, i32::MAX as u128))
             );
             assert_eq!(obligation.context(), Some("int32 narrowing upper bound"));
         }
@@ -787,17 +779,10 @@ fn float_classification_keeps_symbolic_match_arms_unexported() {
 
     let _session = crate::kernel::VerificationSession::enter();
     for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
-        let word = OldMachineTerm::AlgebraicMatch {
-            scrutinee: Box::new(KernelMatch::test_scrutinee(vec![])),
-            arms: vec![crate::kernel::AlgebraicBitvectorMatchArm {
-                variant: "Arm".into(),
-                bindings: vec![],
-                binding_names: Default::default(),
-                body: old_word(&int32_var(Variable(997_181))),
-            }],
-        };
         let ty = format.program_type();
-        let root = KernelTermImport::default().float(format, &word);
+        let scrutinee = KernelTermImport::default().algebraic(&KernelMatch::test_scrutinee(vec![]));
+        let body = KernelTerm::variable(KernelType::Program(ty), Variable(997_181));
+        let root = KernelMatch::test_arm(scrutinee, vec![], Default::default(), body).into_term();
         let mut state = ExecutionState::new();
         state.locals.set_retained_typed_with_all_qualifiers(
             "value",
@@ -1163,6 +1148,20 @@ fn mixed_floating_arithmetic_promotes_to_the_wider_or_present_float_type() {
 
 #[test]
 fn symbolic_float_conversions_remain_typed_and_float_to_integer_is_guarded() {
+    fn check_conversion(root: &KernelTerm, from: ProgramType, to: ProgramType) {
+        let crate::kernel::KernelTermNode::FloatConvert {
+            source,
+            destination,
+            operand,
+        } = root.node()
+        else {
+            panic!("expected a typed numeric conversion")
+        };
+        assert_eq!((*source, *destination), (from, to));
+        assert_eq!(operand.ty(), &KernelType::Program(from));
+        assert_eq!(root.ty(), &KernelType::Program(to));
+    }
+
     let f32_variable = Variable(903);
     let f64_variable = Variable(904);
     let integer_variable = Variable(905);
@@ -1192,13 +1191,10 @@ fn symbolic_float_conversions_remain_typed_and_float_to_integer_is_guarded() {
     else {
         panic!("symbolic integer-to-float conversion should produce a double");
     };
-    let ProgramValue::Float64(term) = stored_outcome_value.old_form() else {
-        panic!("symbolic integer-to-float conversion should produce a double");
+    let Some(FloatOperandView::Shared(term)) = stored_outcome_value.value().float() else {
+        panic!("symbolic integer-to-float conversion should retain its producer");
     };
-    assert!(matches!(
-        term.old_form(),
-        OldMachineTerm::PureFunctionApplication { .. }
-    ));
+    check_conversion(term, ProgramType::Int32, ProgramType::Float64);
 
     let theorem = prove_program_expression_evaluation(
         state.clone(),
@@ -1215,13 +1211,10 @@ fn symbolic_float_conversions_remain_typed_and_float_to_integer_is_guarded() {
     else {
         panic!("symbolic float widening conversion should produce a double");
     };
-    let ProgramValue::Float64(term) = stored_outcome_value.old_form() else {
-        panic!("symbolic float widening conversion should produce a double");
+    let Some(FloatOperandView::Shared(term)) = stored_outcome_value.value().float() else {
+        panic!("symbolic float widening should retain its producer");
     };
-    assert!(matches!(
-        term.old_form(),
-        OldMachineTerm::PureFunctionApplication { .. }
-    ));
+    check_conversion(term, ProgramType::Float32, ProgramType::Float64);
 
     let paths = evaluate_program_expression_paths(
         &state,
@@ -1234,12 +1227,14 @@ fn symbolic_float_conversions_remain_typed_and_float_to_integer_is_guarded() {
     )
     .expect("symbolic float-to-integer conversion should retain its guard");
     assert_eq!(paths.len(), 1);
-    assert!(matches!(
-        paths[0].outcome,
-        ExpressionOutcome::Value(ProgramValue::Int32(ref word))
-            if matches!(word.export_written_word(), Some(OldMachineTerm::PureFunctionApplication { .. }))
-    ));
-    // The ordered range bounds establish finiteness as well as representability.
+    let ExpressionOutcome::Value(ProgramValue::Int32(word)) = &paths[0].outcome else {
+        panic!("symbolic float-to-integer conversion should produce an int32")
+    };
+    check_conversion(
+        word.operand_root(),
+        ProgramType::Float64,
+        ProgramType::Int32,
+    );
     assert_eq!(paths[0].obligations.len(), 2);
     assert!(
         paths[0]
@@ -1370,16 +1365,12 @@ fn float_cast_bounds_retain_each_read_declaration() {
                 else {
                     panic!("shared float source")
                 };
-                let Some(OldMachineTerm::MemoryLoad(at, cell, kind)) =
-                    FloatOperandView::Shared(source).written_operand()
-                else {
-                    panic!("float read")
-                };
+                let (at, cell, kind) = source.float_read_parts().expect("float read");
                 let AddressBase::AutomaticLocal { binding, .. } = &cell.base else {
                     panic!("local read")
                 };
                 assert_eq!(at.read_version_id(), point.read_version_id());
-                assert_eq!(*kind, format.load_kind());
+                assert_eq!(kind, format.load_kind());
                 assert_eq!(binding.spelling(), Some(name));
                 assert_eq!(binding.program_type(), Some(ty));
             }
@@ -2097,35 +2088,23 @@ fn spec_pointer_equality_lowers_to_a_pure_fact() {
 
 #[test]
 fn finite_float_context_proves_reflexive_comparisons() {
-    let value = int32_var(Variable(22_102));
-    let finite = crate::kernel::KernelFloatType::Float64
-        .classification(old_word(&value.clone()), FloatClassification::Finite);
+    let root = KernelTerm::variable(KernelType::Program(ProgramType::Float64), Variable(22_102));
+    let value = FloatOperandView::Shared(&root);
+    let finite =
+        StoredConditionTerm::from_root(value.evaluated_classification(FloatClassification::Finite))
+            .unwrap();
     let assumptions = PureFactContext::new().assume_condition_field(finite, true);
-
-    assert_eq!(
-        assumptions.decide_boolean_operand(
-            crate::kernel::KernelFloatType::Float64
-                .comparison(
-                    old_word(&value.clone()),
-                    old_word(&value.clone()),
-                    ComparisonOperator::Equal,
-                )
-                .producer_view()
-        ),
-        Some(true)
-    );
-    assert_eq!(
-        assumptions.decide_boolean_operand(
-            crate::kernel::KernelFloatType::Float64
-                .comparison(
-                    old_word(&value.clone()),
-                    old_word(&value),
-                    ComparisonOperator::NotEqual,
-                )
-                .producer_view()
-        ),
-        Some(false)
-    );
+    for (op, expected) in [
+        (ComparisonOperator::Equal, true),
+        (ComparisonOperator::NotEqual, false),
+    ] {
+        let test =
+            StoredConditionTerm::from_root(value.program_comparison(op, value).unwrap()).unwrap();
+        assert_eq!(
+            assumptions.decide_boolean_operand(test.producer_view()),
+            Some(expected)
+        );
+    }
 }
 
 #[test]
@@ -2133,26 +2112,31 @@ fn finite_structural_float_read_proves_reflexive_comparison() {
     let _session = crate::kernel::VerificationSession::enter();
     let memory = crate::kernel::intern_memory(SymbolicMemory::new());
     let pointer = Address::symbolic(Variable(22_103));
-    let value = crate::kernel::eval::scalar_read_for_exact_cell(
-        &memory,
+    let format = KernelFloatType::Float64;
+    let selected = crate::kernel::eval::select_exact_scalar_cell(
+        &ProgramPoint::unplaced(&memory),
         &pointer,
-        crate::kernel::LoadKind::Float64,
+        format.load_kind(),
         8,
     );
-    let finite = crate::kernel::KernelFloatType::Float64
-        .classification(value.clone(), FloatClassification::Finite);
+    let (point, address) = selected.parts();
+    let root = KernelTerm::float_read(format, point.clone(), address.clone());
+    let value = FloatOperandView::Shared(&root);
+    let finite =
+        StoredConditionTerm::from_root(value.evaluated_classification(FloatClassification::Finite))
+            .unwrap();
     let assumptions = PureFactContext::new().assume_condition_field(finite.clone(), true);
     assert_eq!(
         assumptions.decide_boolean_operand(finite.producer_view()),
         Some(true),
         "held finiteness"
     );
+    let comparison = value
+        .program_comparison(ComparisonOperator::Equal, value)
+        .unwrap();
+    let equality = StoredConditionTerm::from_root(comparison).unwrap();
     assert_eq!(
-        assumptions.decide_boolean_operand(
-            crate::kernel::KernelFloatType::Float64
-                .comparison(value.clone(), value, ComparisonOperator::Equal,)
-                .producer_view()
-        ),
+        assumptions.decide_boolean_operand(equality.producer_view()),
         Some(true)
     );
 }
@@ -2896,7 +2880,7 @@ fn pointer_addition_rejects_an_int32_index_beyond_the_object() {
 fn uint64_pointer_index_bounds_use_the_full_value() {
     let index = int32_var(Variable(93_815));
     let offset = crate::kernel::test_terms::scaled_int64_root(index.clone(), 1, true);
-    assert_eq!(shared_written_byte_offset(&offset.clone()), None);
+    assert!(crate::kernel::reasoning::shared_byte_offset_from_pointer_offset(&offset).is_none());
 
     let base = Address::new("bytes".into(), AddressOffset::constant(0));
     let mut state = ExecutionState::new()
@@ -5256,32 +5240,4 @@ fn unsigned_division_reports_its_domain_even_when_already_known() {
             );
         }
     }
-}
-
-/// TODO(M5-delete): C — these assertions compare written words.
-#[allow(dead_code)]
-fn shared_written_index(
-    offset: &crate::kernel::AddressOffset,
-    width: u32,
-) -> Option<crate::kernel::OldMachineTerm> {
-    crate::kernel::reasoning::shared_element_index_from_offset(offset, width)
-        .map(|index| index.structural_value().clone())
-}
-
-#[allow(dead_code)]
-fn shared_written_index_with_facts(
-    offset: &crate::kernel::AddressOffset,
-    width: u32,
-    facts: &crate::kernel::PureFactContext,
-) -> Option<crate::kernel::OldMachineTerm> {
-    crate::kernel::reasoning::shared_element_index_from_offset_with_facts(offset, width, facts)
-        .map(|index| index.structural_value().clone())
-}
-
-#[allow(dead_code)]
-fn shared_written_byte_offset(
-    offset: &crate::kernel::AddressOffset,
-) -> Option<crate::kernel::OldMachineTerm> {
-    crate::kernel::reasoning::shared_byte_offset_from_pointer_offset(offset)
-        .map(|index| index.structural_value().clone())
 }

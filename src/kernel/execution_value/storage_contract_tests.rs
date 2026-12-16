@@ -1,5 +1,6 @@
 use super::*;
 use crate::kernel::VerificationSession;
+use crate::kernel::primitives::WrittenWordSlot;
 use crate::kernel::test_terms::*;
 use std::hash::{Hash, Hasher};
 
@@ -83,13 +84,13 @@ fn captured_machine_call_keys_leave_each_complete_written_output_cold() {
                 application.payload_id()
             );
             let key = storage_keys::ProgramStorageKey::for_value(&ExecutionValue::from(root));
-            let expected = storage_keys::ProgramStorageKey::native(&int32_value(
-                OldMachineTerm::ClickFunctionApplication {
-                    name: "stored_capture".into(),
-                    arguments,
-                    declared: crate::kernel::DeclaredResultType::int32(),
-                },
-            ));
+            let expected = ProgramValue::machine_call(
+                MachineIntegerType::Int32,
+                "stored_capture".into(),
+                arguments,
+            )
+            .unwrap();
+            let expected = storage_keys::ProgramStorageKey::native(&expected);
             assert_eq!(key.cmp(&expected), std::cmp::Ordering::Equal);
             assert_eq!(hash(&key), hash(&expected));
             let (output, work) =
@@ -1137,7 +1138,7 @@ fn equal_memory_keys_keep_each_branch_read_and_address_declaration() {
 fn storing_imported_exact_reads_reuses_the_selected_load_without_export() {
     use crate::kernel::eval::{
         capture_load_variable_registry, read_observation_at, restore_load_variable_registry,
-        scalar_read_for_exact_cell_at,
+        select_exact_scalar_cell,
     };
 
     let _session = VerificationSession::enter();
@@ -1148,19 +1149,22 @@ fn storing_imported_exact_reads_reuses_the_selected_load_without_export() {
     let kind = LoadKind::Bits64;
     let empty = capture_load_variable_registry();
     let empty_loads = crate::kernel::interned_load_contents();
-    let first = scalar_read_for_exact_cell_at(&point, &source, kind, 8);
-    let second = scalar_read_for_exact_cell_at(&point, &destination, kind, 8);
+    let first = select_exact_scalar_cell(&point, &source, kind, 8).written_read(kind);
+    let second = select_exact_scalar_cell(&point, &destination, kind, 8).written_read(kind);
     let registered = capture_load_variable_registry();
     let registered_loads = crate::kernel::interned_load_contents();
     assert_ne!(registered_loads, empty_loads);
 
     let expected_first = StoredMemoryValue::from(ProgramValue::UInt64(
-        crate::kernel::RetainedUInt64::from_test_root(first.clone()),
+        crate::kernel::RetainedUInt64::from_read(first.clone()).unwrap(),
     ));
     let expected_second = StoredMemoryValue::from(ProgramValue::UInt64(
-        crate::kernel::RetainedUInt64::from_test_root(second),
+        crate::kernel::RetainedUInt64::from_read(second).unwrap(),
     ));
-    let root = KernelTerm::owned_imported_scalar(ProgramType::UInt64, first);
+    let root = KernelTerm::owned_imported_scalar(
+        ProgramType::UInt64,
+        WrittenWordSlot::Read(first, Default::default()),
+    );
     let KernelTermNode::ImportedScalar(input) = root.node() else {
         panic!("exact imported read");
     };
@@ -1237,7 +1241,7 @@ fn storing_imported_exact_reads_reuses_the_selected_load_without_export() {
 
 #[test]
 fn indexed_store_version_checks_keep_its_written_read_cold() {
-    use crate::kernel::eval::scalar_read_for_exact_cell_at;
+    use crate::kernel::eval::select_exact_scalar_cell;
 
     let _session = VerificationSession::enter();
     let destination = SymbolicMemory::local_pointer("indexed_store_read");
@@ -1247,8 +1251,11 @@ fn indexed_store_version_checks_keep_its_written_read_cold() {
     let point = state.program_point().for_exact_read();
     let source = Address::symbolic(Variable(997_091));
     let kind = LoadKind::of_type(ProgramType::UInt64).unwrap();
-    let word = scalar_read_for_exact_cell_at(&point, &source, kind, 8);
-    let root = KernelTerm::owned_imported_scalar(ProgramType::UInt64, word);
+    let word = select_exact_scalar_cell(&point, &source, kind, 8).written_read(kind);
+    let root = KernelTerm::owned_imported_scalar(
+        ProgramType::UInt64,
+        WrittenWordSlot::Read(word, Default::default()),
+    );
     let memory = state
         .memory()
         .clone()
@@ -1281,7 +1288,7 @@ fn indexed_store_version_checks_keep_its_written_read_cold() {
 
 #[test]
 fn canonical_read_chain_keeps_the_stored_exact_uint64_producer_cold() {
-    use crate::kernel::eval::{read_observation_at, scalar_read_for_exact_cell_at};
+    use crate::kernel::eval::{read_observation_at, select_exact_scalar_cell};
 
     let _session = VerificationSession::enter();
     let destination = SymbolicMemory::local_pointer("canonical_indexed_store");
@@ -1291,8 +1298,11 @@ fn canonical_read_chain_keeps_the_stored_exact_uint64_producer_cold() {
     let selected = state.program_point().for_exact_read();
     let source = Address::symbolic(Variable(997_110));
     let kind = LoadKind::of_type(ProgramType::UInt64).unwrap();
-    let witness = scalar_read_for_exact_cell_at(&selected, &source, kind, 8);
-    let root = KernelTerm::owned_imported_scalar(ProgramType::UInt64, witness.clone());
+    let witness = select_exact_scalar_cell(&selected, &source, kind, 8).written_read(kind);
+    let root = KernelTerm::owned_imported_scalar(
+        ProgramType::UInt64,
+        WrittenWordSlot::Read(witness, Default::default()),
+    );
     let memory = state
         .memory()
         .clone()
@@ -1344,7 +1354,7 @@ fn canonical_read_chain_keeps_the_stored_exact_uint64_producer_cold() {
 fn canonical_slice_count_keeps_its_own_checked_read_after_registry_restore() {
     use crate::kernel::eval::{
         capture_load_variable_registry, observed_scalar_read_width, read_observation_at,
-        restore_load_variable_registry, scalar_read_for_exact_cell_at, select_exact_scalar_cell,
+        restore_load_variable_registry, select_exact_scalar_cell,
     };
     use crate::kernel::memory_history::{
         atomic_canonicalization_keeps_owned_read, clear_canonical_form_caches,
@@ -1375,8 +1385,11 @@ fn canonical_slice_count_keeps_its_own_checked_read_after_registry_restore() {
         )
         .begin_function_entry_memory();
     let point = state.program_point().for_exact_read();
-    let source = scalar_read_for_exact_cell_at(&point, &slice_cell, kind, bytes);
-    let count = KernelTerm::owned_imported_scalar(ProgramType::UInt64, source);
+    let source = select_exact_scalar_cell(&point, &slice_cell, kind, bytes).written_read(kind);
+    let count = KernelTerm::owned_imported_scalar(
+        ProgramType::UInt64,
+        WrittenWordSlot::Read(source, Default::default()),
+    );
     let KernelTermNode::ImportedScalar(input) = count.node() else {
         panic!("exact imported count");
     };
@@ -1484,7 +1497,7 @@ fn check_wide_union_read_canonicalization(
     source_carrier: MachineIntegerType,
     destination: ProgramType,
 ) {
-    use crate::kernel::eval::{read_observation_at, scalar_read_for_exact_cell_at};
+    use crate::kernel::eval::{read_observation_at, select_exact_scalar_cell};
     use crate::kernel::memory_history::{
         atomic_canonicalization_keeps_owned_read, atomic_canonicalization_term_visits,
         canonical_memory_deep, reset_atomic_canonicalization_term_visits,
@@ -1498,16 +1511,22 @@ fn check_wide_union_read_canonicalization(
         .with_memory(SymbolicMemory::new().with_block(intermediate.base.clone(), 8))
         .begin_function_entry_memory();
     let selected = initial.program_point().for_exact_read();
-    let source_word = scalar_read_for_exact_cell_at(&selected, &source, kind, 8);
-    let expected_read = WrittenMachineRead::from_word(source_word.clone()).unwrap();
+    let source_word = select_exact_scalar_cell(&selected, &source, kind, 8).written_read(kind);
     let initial_memory = initial.memory().clone().store_retained(
         intermediate.clone(),
-        KernelTerm::owned_imported_scalar(source_carrier.program_type(), source_word.clone())
-            .into(),
+        KernelTerm::owned_imported_scalar(
+            source_carrier.program_type(),
+            WrittenWordSlot::Read(source_word.clone(), Default::default()),
+        )
+        .into(),
     );
     let state = initial.with_memory(initial_memory);
-    let input = scalar_read_for_exact_cell_at(&state.program_point(), &intermediate, kind, 8);
-    let root = KernelTerm::owned_imported_scalar(destination, input);
+    let input =
+        select_exact_scalar_cell(&state.program_point(), &intermediate, kind, 8).written_read(kind);
+    let root = KernelTerm::owned_imported_scalar(
+        destination,
+        WrittenWordSlot::Read(input, Default::default()),
+    );
     let input = root.held_written_machine_read().expect("exact read");
     let make_union = |name, observed| {
         let cell = SymbolicMemory::local_pointer(name);
@@ -1536,16 +1555,16 @@ fn check_wide_union_read_canonicalization(
         let (point, address, read_kind) = read.written_read_parts();
         assert!(point.written_read_key() == selected.written_read_key());
         assert_eq!((address, read_kind), (&source, kind));
-        assert_eq!(read.identity(), expected_read.identity());
+        assert_eq!(read.identity(), source_word.identity());
         assert_eq!(read_observation_at(read.written_read_parts()).bytes, 8);
         assert_eq!(actual.program_type(), destination);
         assert_eq!(actual.is_observed(), index == 1);
         let expected = match destination {
             ProgramType::UInt64 => ProgramValue::UInt64(
-                crate::kernel::RetainedUInt64::from_test_root(source_word.clone()),
+                crate::kernel::RetainedUInt64::from_read(source_word.clone()).unwrap(),
             ),
             ProgramType::Int64 => ProgramValue::Int64(
-                crate::kernel::RetainedInt64::from_test_root(source_word.clone()),
+                crate::kernel::RetainedInt64::from_read(source_word.clone()).unwrap(),
             ),
             _ => unreachable!("64-bit union view"),
         };
@@ -1655,7 +1674,6 @@ fn stored_reads_keep_the_selected_point_when_their_keys_agree() {
 
 #[test]
 fn word_call_storage_borrows_unsized_arguments_and_their_exact_read_points() {
-    use crate::kernel::primitives::WrittenWordSlot;
     let _session = VerificationSession::enter();
     let variable = Variable(998895);
     let point = ExecutionState::new()
@@ -3088,7 +3106,6 @@ fn a_fact_about_a_written_word_call_applies_to_the_stored_call() {
 
     let _session = VerificationSession::enter();
     let format = MachineIntegerType::UInt64;
-    use crate::kernel::primitives::WrittenWordSlot;
     let sized = KernelTerm::machine_word(MachineIntegerType::UInt32, 5)
         .with_machine_observation_type(format);
     let unsized_argument = int32_var(Variable(997_811));

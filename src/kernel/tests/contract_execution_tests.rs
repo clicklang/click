@@ -2308,13 +2308,10 @@ fn exceptional_direct_rule_boundary_excludes_resource_transitions() {
 #[test]
 fn bool_cast_range_is_rule_c1_of_the_cast() {
     let flag = crate::kernel::StoredConditionTerm::variable(Variable(1));
-    let cast = OldMachineTerm::bool_cast_stored(MachineIntegerType::Int32, flag.clone());
+    let cast = KernelTerm::bool_cast(MachineIntegerType::Int32, flag.kernel_operand()).unwrap();
     let equals = |constant| {
         Proposition::condition_is(
-            root_condition::int32_equal(
-                old_root(MachineIntegerType::Int32, &cast),
-                int32_literal(constant),
-            ),
+            root_condition::int32_equal(cast.clone(), int32_literal(constant)),
             true,
         )
     };
@@ -2327,7 +2324,7 @@ fn bool_cast_range_is_rule_c1_of_the_cast() {
     // An integer that is a cast states its own range; a constant, a bare
     // word and a value that is not a cast state nothing.
     assert_eq!(
-        program_bool_cast_range_facts(&int32_value(cast.clone())),
+        program_bool_cast_range_facts(&int32_value(cast)),
         Some(facts.clone())
     );
     assert_eq!(program_bool_cast_range_facts(&bool_value(5)), None);
@@ -4240,26 +4237,24 @@ fn path_exists_at_program_point(
         Sort::Algebraic(ty.clone()),
         Proposition::condition_is(
             root_condition::int32_equal(
-                old_root(
+                KernelTerm::written_mixed_call(
                     MachineIntegerType::Int32,
-                    &OldMachineTerm::ClickFunctionApplication {
-                        name: "walk".into(),
-                        arguments: vec![
-                            PureFunctionArgument::ArrayRef {
-                                point: Some(crate::kernel::ProgramPoint::of_memory(&memory)),
-                                pointer: ProgramValue::pointer(Address::new(
-                                    "graph".into(),
-                                    AddressOffset::constant(0),
-                                )),
-                                element_type: ProgramType::Int32,
-                            },
-                            PureFunctionArgument::algebraic(AlgebraicTerm {
-                                algebraic_type: ty.clone(),
-                                node: AlgebraicTermNode::Variable(Variable(argument)),
-                            }),
-                        ],
-                        declared: crate::kernel::DeclaredResultType::int32(),
-                    },
+                    "walk".into(),
+                    vec![
+                        PureFunctionArgument::ArrayRef {
+                            point: Some(crate::kernel::ProgramPoint::of_memory(&memory)),
+                            pointer: ProgramValue::pointer(Address::new(
+                                "graph".into(),
+                                AddressOffset::constant(0),
+                            )),
+                            element_type: ProgramType::Int32,
+                        },
+                        PureFunctionArgument::algebraic(AlgebraicTerm {
+                            algebraic_type: ty.clone(),
+                            node: AlgebraicTermNode::Variable(Variable(argument)),
+                        }),
+                    ],
+                    crate::kernel::DeclaredResultType::int32(),
                 ),
                 int32_literal(target),
             ),

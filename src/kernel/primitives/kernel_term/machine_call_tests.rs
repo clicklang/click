@@ -12,11 +12,11 @@ fn widened_exact_mixed_call_roots() -> [KernelTerm; 2] {
         point.for_indexed_cell_read(),
     ]
     .map(|at| {
-        let call = SharedMachineIntegerTerm::intern(
+        let call = SharedMachineIntegerTerm::from_click_application(
             MachineIntegerType::Int32,
-            OldMachineTerm::ClickFunctionApplication {
-                name: "fingerprinted_array_element".into(),
-                arguments: vec![
+            SharedPureApplication::intern_carried(
+                "fingerprinted_array_element".into(),
+                vec![
                     PureFunctionArgument::Integer(IntegerTerm::constant_i64(4).into()),
                     PureFunctionArgument::ArrayRef {
                         point: Some(at),
@@ -27,8 +27,8 @@ fn widened_exact_mixed_call_roots() -> [KernelTerm; 2] {
                         element_type: ProgramType::Int32,
                     },
                 ],
-                declared: crate::kernel::DeclaredResultType::int32(),
-            },
+                crate::kernel::DeclaredResultType::int32(),
+            ),
         );
         call.cast_operand(MachineIntegerType::Int64)
             .shared_operand()
@@ -89,11 +89,11 @@ fn cast_of_equal_mixed_calls_keeps_each_written_array_read() {
     let point = ProgramPoint::starting_at(&SymbolicMemory::new());
     let address = Address::symbolic(Variable(995_804));
     let make = |at| {
-        SharedMachineIntegerTerm::intern(
+        SharedMachineIntegerTerm::from_click_application(
             format,
-            OldMachineTerm::ClickFunctionApplication {
-                name: "cast_observed_array_element".into(),
-                arguments: vec![
+            SharedPureApplication::intern_carried(
+                "cast_observed_array_element".into(),
+                vec![
                     PureFunctionArgument::Integer(IntegerTerm::constant_i64(4).into()),
                     PureFunctionArgument::ArrayRef {
                         point: Some(at),
@@ -104,8 +104,8 @@ fn cast_of_equal_mixed_calls_keeps_each_written_array_read() {
                         element_type: ProgramType::Int32,
                     },
                 ],
-                declared: crate::kernel::DeclaredResultType::int32(),
-            },
+                crate::kernel::DeclaredResultType::int32(),
+            ),
         )
     };
     let points = [
@@ -629,10 +629,9 @@ fn call_argument_fingerprints_do_not_depend_on_producer_addresses() {
 #[test]
 fn exact_imports_and_native_descriptors_hash_creation_order_not_addresses() {
     let build = || {
-        let import = KernelTerm::owned_imported_scalar(
-            ProgramType::Int32,
-            old_word(&int32_var(Variable(995_808))),
-        );
+        let slot = WrittenWordSlot::rewritten_argument(int32_var(Variable(995_808))).unwrap();
+        let import =
+            KernelTerm::exact_scalar_input(ProgramType::Int32, WrittenWordInput::Word(slot));
         let descriptor = KernelTerm::native_descriptor(PureFunctionArgument::Integer(
             IntegerTerm::constant_i64(7).into(),
         ));
@@ -669,8 +668,10 @@ fn held_count_fingerprints_follow_creation_order_not_addresses() {
                 IntegerTerm::constant_i64(3).into(),
             )],
         );
-        let count = OldMachineTerm::PureApplicationCount(application.clone());
-        let fingerprint = crate::kernel::primitives::memory_state::held_term_fingerprint(&count);
+        let count = KernelTerm::application_count(&application);
+        let fingerprint =
+            crate::kernel::primitives::memory_state::held_kernel_term_fingerprint(&count)
+                .expect("count fingerprint");
         (application, fingerprint)
     };
     let first = {
@@ -1052,13 +1053,13 @@ fn calls_differing_only_in_declared_object_class_share_one_identity_and_keep_eac
             ProgramType::Int32Pointer,
         )
         .with_declared_object_class(class);
-        SharedMachineIntegerTerm::intern(
+        SharedMachineIntegerTerm::from_click_application(
             MachineIntegerType::Int32,
-            OldMachineTerm::ClickFunctionApplication {
-                name: "classed_pointer_call".into(),
-                arguments: vec![PureFunctionArgument::Value(ProgramValue::Pointer(pointer))],
-                declared: crate::kernel::DeclaredResultType::int32(),
-            },
+            SharedPureApplication::intern_carried(
+                "classed_pointer_call".into(),
+                vec![PureFunctionArgument::Value(ProgramValue::Pointer(pointer))],
+                crate::kernel::DeclaredResultType::int32(),
+            ),
         )
     });
     // Declaration metadata is payload, not identity, as in native equality.
@@ -1089,25 +1090,24 @@ fn an_unsized_argument_call_imports_to_its_one_written_call_root() {
 
     let _session = crate::kernel::VerificationSession::enter();
     let format = MachineIntegerType::UInt64;
-    let call = OldMachineTerm::PureFunctionApplication {
-        name: "opaque_word".into(),
-        arguments: vec![old_word(&int32_var(Variable(997_812)))],
-    };
-    let first = KernelTermImport::default().machine(format, &call);
-    let second = KernelTermImport::default().machine(format, &call);
+    let variable = Variable(997_812);
+    let slot = || WrittenWordSlot::rewritten_argument(int32_var(variable)).unwrap();
+    let exports = KernelTermExport::machine_export_count();
+    let build =
+        || KernelTerm::rebuilt_machine_word_call(format, "opaque_word".into(), vec![slot()]);
+    let first = build();
+    let second = build();
+    let call = KernelTerm::written_word_call(format, "opaque_word".into(), [slot()]);
     assert_eq!(first, second);
-    assert_eq!(
-        first,
-        KernelTerm::owned_written_machine_operand(format, call.clone())
-    );
+    assert_eq!(first, call);
+    let (_, args) = view(&first).word_call().unwrap();
+    let (carrier, child) = args.argument(0).unwrap();
+    assert_eq!(carrier, None);
+    assert_eq!(child.variable(), Some(&variable));
     let seven = KernelTerm::machine_word(format, 7);
     let mut graph = EqualityGraph::default();
-    graph.add_uint64_equality(
-        MachineOperandView::Old(&call),
-        MachineOperandView::Shared(&seven),
-    );
-    assert!(graph.are_uint64_equal(
-        MachineOperandView::Shared(&first),
-        MachineOperandView::Shared(&seven)
-    ));
+    graph.add_uint64_equality(view(&call), view(&seven));
+    assert!(graph.are_uint64_equal(view(&first), view(&seven)));
+    assert!(!first.node().written_call_has_native_output());
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
 }

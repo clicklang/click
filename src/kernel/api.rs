@@ -160,9 +160,8 @@ impl MachineWordInput for KernelTerm {
     }
 }
 
-// TODO(M5-delete): the one bridge for callers that still hold written words,
-// read at `int32` as the removed `From<OldMachineTerm>` read them. Delete it
-// when the last such caller passes a root.
+// TODO(M5-delete): remove with the remaining written test inputs.
+#[cfg(test)]
 impl MachineWordInput for OldMachineTerm {
     fn into_stored_word(self) -> StoredMachineTerm {
         StoredMachineTerm::from_written_word(MachineIntegerType::Int32, self)

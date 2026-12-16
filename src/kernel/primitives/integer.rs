@@ -1548,7 +1548,10 @@ impl SharedMachineIntegerTerm {
         Some(Self::from_click_application(ty, producer))
     }
 
-    fn from_click_application(ty: MachineIntegerType, producer: SharedPureApplication) -> Self {
+    pub(super) fn from_click_application(
+        ty: MachineIntegerType,
+        producer: SharedPureApplication,
+    ) -> Self {
         let root = KernelTermImport::click_call_root(ty, &producer);
         let call = Self::from_shared(ty, root).expect("a Click call root is a shared operand");
         let spelled = match &call.0.operand {

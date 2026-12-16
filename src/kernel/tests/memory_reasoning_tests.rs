@@ -380,8 +380,9 @@ fn element_index_and_count_support_nonlegacy_widths() {
         let index_term = int32_var(Variable(93_600 + u64::from(element_width)));
         let offset = scaled_int32_node(index_term.clone(), i64::from(element_width));
         assert_eq!(
-            shared_written_index(&offset.clone(), element_width),
-            Some(old_word(&index_term))
+            crate::kernel::reasoning::shared_element_index_from_offset(&offset, element_width)
+                .map(|index| index.producer().clone()),
+            Some(index_term)
         );
         assert_eq!(
             crate::kernel::reasoning::element_count_from_byte_operand(
@@ -404,22 +405,18 @@ fn a_sixty_four_bit_index_is_an_element_index_only_where_it_is_pinned() {
     let wide = scaled_int64_node(value.clone(), 8, false);
     let narrow = scaled_int32_node(value.clone(), 8);
     let empty = PureFactContext::new();
-    // The 32-bit index of the same width still answers, with and without facts.
-    assert_eq!(
-        shared_written_index(&narrow.clone(), 8),
-        Some(old_word(&value.clone()))
-    );
-    assert_eq!(
-        shared_written_index_with_facts(&narrow.clone(), 8, &empty),
-        Some(old_word(&value.clone()))
-    );
-    // The 64-bit one does not, and nothing but a fact can make it.
-    assert_eq!(shared_written_index(&wide.clone(), 8), None);
-    assert_eq!(
-        shared_written_index_with_facts(&wide.clone(), 8, &empty),
-        None
-    );
-
+    let index = |offset: &AddressOffset| {
+        crate::kernel::reasoning::shared_element_index_from_offset(offset, 8)
+            .map(|index| index.producer().clone())
+    };
+    let with_facts = |offset: &AddressOffset, facts: &PureFactContext| {
+        crate::kernel::reasoning::shared_element_index_from_offset_with_facts(offset, 8, facts)
+            .map(|index| index.producer().clone())
+    };
+    assert_eq!(index(&narrow), Some(value.clone()));
+    assert_eq!(with_facts(&narrow, &empty), Some(value.clone()));
+    assert_eq!(index(&wide), None);
+    assert_eq!(with_facts(&wide, &empty), None);
     let pinned = |constant: KernelTerm| {
         PureFactContext::new().assume_condition_field(
             crate::kernel::StoredConditionTerm::written_machine_comparison(
@@ -431,28 +428,15 @@ fn a_sixty_four_bit_index_is_an_element_index_only_where_it_is_pinned() {
         )
     };
     // Pinned to a number an `int32` holds, that number *is* the index.
-    assert_eq!(
-        shared_written_index_with_facts(&wide.clone(), 8, &pinned(int64_literal(1)),),
-        Some(old_word(&int32_literal(1)))
-    );
-    assert_eq!(
-        shared_written_index_with_facts(&wide.clone(), 8, &pinned(int64_literal(-2)),),
-        Some(old_word(&int32_literal((-2i32) as u32)))
-    );
-    // Pinned outside it, there is no 32-bit index to answer with: element
-    // `2^32 + 1` is not element `1`.
-    assert_eq!(
-        shared_written_index_with_facts(&wide.clone(), 8, &pinned(int64_literal(4_294_967_297)),),
-        None
-    );
-    assert_eq!(
-        shared_written_index_with_facts(
-            &wide.clone(),
-            8,
-            &pinned(int64_literal(i64::from(i32::MAX) + 1)),
-        ),
-        None
-    );
+    for constant in [1i32, -2] {
+        assert_eq!(
+            with_facts(&wide, &pinned(int64_literal(i64::from(constant)))),
+            Some(int32_literal(constant as u32))
+        );
+    }
+    for constant in [4_294_967_297i64, i64::from(i32::MAX) + 1] {
+        assert_eq!(with_facts(&wide, &pinned(int64_literal(constant))), None);
+    }
 }
 
 /// Exact wide strides retain native index comparisons in both branches.
@@ -2413,10 +2397,7 @@ fn integer_array_fold(
         item,
         IntegerTerm::add(
             IntegerTerm::var(accumulator),
-            IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
-                MachineIntegerType::Int32,
-                old_word(&load),
-            )),
+            IntegerTerm::Machine(shared_machine(MachineIntegerType::Int32, load)),
         ),
     )
 }
@@ -6796,32 +6777,4 @@ fn constant_byte_containment_checks_the_complete_child_span() {
             "{goal:?}",
         );
     }
-}
-
-/// TODO(M5-delete): C — these assertions compare written words.
-#[allow(dead_code)]
-fn shared_written_index(
-    offset: &crate::kernel::AddressOffset,
-    width: u32,
-) -> Option<crate::kernel::OldMachineTerm> {
-    crate::kernel::reasoning::shared_element_index_from_offset(offset, width)
-        .map(|index| index.structural_value().clone())
-}
-
-#[allow(dead_code)]
-fn shared_written_index_with_facts(
-    offset: &crate::kernel::AddressOffset,
-    width: u32,
-    facts: &crate::kernel::PureFactContext,
-) -> Option<crate::kernel::OldMachineTerm> {
-    crate::kernel::reasoning::shared_element_index_from_offset_with_facts(offset, width, facts)
-        .map(|index| index.structural_value().clone())
-}
-
-#[allow(dead_code)]
-fn shared_written_byte_offset(
-    offset: &crate::kernel::AddressOffset,
-) -> Option<crate::kernel::OldMachineTerm> {
-    crate::kernel::reasoning::shared_byte_offset_from_pointer_offset(offset)
-        .map(|index| index.structural_value().clone())
 }

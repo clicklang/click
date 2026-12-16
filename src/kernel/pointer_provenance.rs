@@ -364,11 +364,14 @@ mod tests {
     fn pointer_value_equality_combines_with_a_scalar_offset_equality() {
         let a = value(830_001);
         let b = value(830_002);
-        let offset = OldMachineTerm::var(Variable(830_003));
+        let offset = crate::kernel::test_terms::int32_var(Variable(830_003));
         let facts = [
             equality(&a, &b),
             Proposition::condition_is(
-                StoredConditionTerm::int32_equal(offset.clone(), 0u32.into()),
+                crate::kernel::test_terms::root_condition::int32_equal(
+                    offset.clone(),
+                    crate::kernel::test_terms::int32_literal(0),
+                ),
                 true,
             ),
         ];
@@ -376,7 +379,7 @@ mod tests {
             c.assume_proposition(f.clone())
         });
         let displaced = a.clone().with_address(a.address().offset_by_typed_elements(
-            crate::kernel::MachineOperandView::Old(&offset),
+            crate::kernel::MachineOperandView::Shared(&offset),
             4,
             false,
             false,
