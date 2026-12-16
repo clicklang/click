@@ -68,6 +68,10 @@ impl WrittenWordCall {
     #[cfg(test)]
     pub(crate) fn has_native_output(&self) -> bool {
         self.exported.get().is_some()
+            || self
+                .argument
+                .get()
+                .is_some_and(KernelTerm::has_boxed_machine_output)
     }
 
     fn argument_root(&self) -> &KernelTerm {
@@ -167,6 +171,10 @@ impl WrittenMixedCall {
     #[cfg(test)]
     pub(crate) fn has_native_output(&self) -> bool {
         self.exported.get().is_some()
+            || self
+                .argument
+                .get()
+                .is_some_and(KernelTerm::has_boxed_machine_output)
     }
 
     fn argument_root(&self) -> &KernelTerm {

@@ -473,11 +473,11 @@ impl KernelTerm {
         self.0.machine_leaf.0.get().is_some()
     }
 
-    /// True for written output and test comparison pairs. A retained read
-    /// or call stores the producer descriptor directly.
+    /// A boxed program argument is an output. A retained read or call
+    /// descriptor can be present before an output is requested.
     #[cfg(test)]
     pub(crate) fn has_exported_machine_leaf(&self) -> bool {
-        self.0.machine_leaf.has_export()
+        self.0.machine_leaf.has_export() || self.has_boxed_machine_output()
     }
 
     pub(crate) fn scalar_read_descriptor(

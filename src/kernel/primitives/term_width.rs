@@ -457,6 +457,17 @@ pub(crate) fn value_width_mismatch(value: &ProgramValue) -> Option<WidthMismatch
     expect_operand(value_site(value), expected, operand).err()
 }
 
+pub(in crate::kernel) fn retained_float_width_mismatch(
+    format: KernelFloatType,
+    root: &KernelTerm,
+) -> Option<WidthMismatch> {
+    let (site, expected) = match format {
+        KernelFloatType::Float32 => ("ProgramValue::Float32", CarrierWidth::Bits32),
+        KernelFloatType::Float64 => ("ProgramValue::Float64", CarrierWidth::Bits64),
+    };
+    expect_operand(site, expected, MachineOperandView::Shared(root)).err()
+}
+
 /// Check retained arithmetic without naming any read. The outer option
 /// indicates whether the borrowed walk handled every operand.
 pub(in crate::kernel) fn retained_word64_width_mismatch(

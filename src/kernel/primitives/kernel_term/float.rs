@@ -288,6 +288,11 @@ thread_local! {
 }
 impl KernelTermExport {
     #[cfg(test)]
+    pub(in crate::kernel) fn record_float_output() {
+        FLOAT_EXPORT_COUNT.with(|count| count.set(count.get() + 1));
+    }
+
+    #[cfg(test)]
     pub(crate) fn float_export_count() -> usize {
         FLOAT_EXPORT_COUNT.with(std::cell::Cell::get)
     }

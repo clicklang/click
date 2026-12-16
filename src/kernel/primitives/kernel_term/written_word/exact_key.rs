@@ -74,6 +74,23 @@ impl ExactMixedCallKey {
                     Some(argument.clone())
                 }
                 ApplicationArgumentView::Scalar(producer) if !producer.is_pointer_integer() => {
+                    // A selected read has its own point and kind. Reuse the
+                    // slot's read even when it has no arithmetic leaf spelling.
+                    if let Some((format, read)) = producer.written_machine_read() {
+                        return Some(PureFunctionArgument::SharedMachine(
+                            SharedMachineIntegerTerm::registered_read_observation(format, &read),
+                        ));
+                    }
+                    // Wide slots keep the supplied descriptor, including the
+                    // producer of a nested call. Read it without opening output.
+                    if let Some((format, root)) = producer
+                        .stored_native_value()
+                        .and_then(ProgramValue::written_integer_root)
+                        && let Some(word) =
+                            SharedMachineIntegerTerm::from_shared(format, root.clone())
+                    {
+                        return Some(PureFunctionArgument::SharedMachine(word));
+                    }
                     if let Some(word) = producer.retained_uint64_payload() {
                         return Some(PureFunctionArgument::Value(ProgramValue::UInt64(word)));
                     }
@@ -1227,6 +1244,72 @@ mod tests {
         let written = ExactMixedCallKey::for_written_arguments("lookup", &expected).unwrap();
         assert_eq!(key, written);
         assert_eq!(writes, hash_writes(&written));
+    }
+
+    #[test]
+    fn mixed_call_keys_preserve_the_selected_read_in_every_machine_slot() {
+        use crate::kernel::{ExecutionState, test_terms as roots};
+
+        let _session = VerificationSession::enter();
+        let state = ExecutionState::new().begin_function_entry_memory();
+        let point = state.program_point();
+        let exports = KernelTermExport::machine_export_count();
+        let formats = [
+            MachineIntegerType::Int8,
+            MachineIntegerType::UInt8,
+            MachineIntegerType::Int16,
+            MachineIntegerType::UInt16,
+            MachineIntegerType::Int32,
+            MachineIntegerType::UInt32,
+            MachineIntegerType::Int64,
+            MachineIntegerType::UInt64,
+            MachineIntegerType::Int128,
+            MachineIntegerType::UInt128,
+        ];
+        for format in formats {
+            let mut keys = Vec::new();
+            for variable in [Variable(1_099_397), Variable(1_099_398)] {
+                let kind = LoadKind::of_type(format.program_type()).unwrap();
+                let read = roots::read_root(
+                    format,
+                    point.clone().for_exact_read(),
+                    Address::symbolic(variable),
+                    kind,
+                );
+                let argument =
+                    PureFunctionArgument::Value(roots::machine_value(format, read.clone()));
+                let expected =
+                    ExactWrittenKey::mixed_call("read_key", std::slice::from_ref(&argument))
+                        .unwrap();
+                let value = ProgramValue::machine_call(
+                    MachineIntegerType::UInt64,
+                    "read_key".into(),
+                    vec![argument],
+                )
+                .unwrap();
+                let (_, root) = value.written_integer_root().unwrap();
+                let call = root.node().written_word_mixed_call().unwrap();
+                let actual = root.exact_written_scalar_atom().expect("selected read key");
+                assert_eq!(actual, expected, "{format:?}");
+                assert_eq!(hash_writes(&actual), hash_writes(&expected), "{format:?}");
+                let ExactWrittenKey::MixedCall(key) = &actual else {
+                    panic!("mixed key")
+                };
+                let [PureFunctionArgument::SharedMachine(word)] = key.arguments.as_ref() else {
+                    panic!("shared read argument for {format:?}");
+                };
+                assert_eq!(word.ty(), format);
+                let original = read.owned_integer_read().unwrap();
+                let retained = word.producer().borrowed_read_descriptor().unwrap();
+                assert_eq!(retained, original.written_read_parts());
+                assert!(!call.has_native_output());
+                assert!(!read.has_exported_machine_leaf());
+                keys.push(actual);
+            }
+            assert_ne!(keys[0], keys[1]);
+            assert!(!keys[0].cmp(&keys[1]).is_eq());
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]

@@ -554,6 +554,63 @@ fn word64_mixed_spec_arguments_keep_exact_keys_through_selected_slots() {
 }
 
 #[test]
+fn word64_mixed_spec_arguments_keep_nested_signed_and_unsigned_keys() {
+    use crate::kernel::execution_value::storage_keys::ArgumentKey;
+    use std::hash::{DefaultHasher, Hash, Hasher};
+
+    let _session = VerificationSession::enter();
+    let exports = KernelTermExport::machine_export_count();
+    let formats = [MachineIntegerType::Int64, MachineIntegerType::UInt64];
+    for outer in formats {
+        let mut keys = Vec::new();
+        for inner in formats {
+            let input = ProgramValue::machine_call(
+                inner,
+                "nested_input".into(),
+                vec![PureFunctionArgument::Value(roots::int32_literal_value(17))],
+            )
+            .unwrap();
+            let (_, input_root) = input.written_integer_root().unwrap();
+            let inner_call = input_root.node().written_word_mixed_call().unwrap();
+            let value = ProgramValue::machine_call(
+                outer,
+                "nested_result".into(),
+                vec![
+                    PureFunctionArgument::Integer(IntegerTerm::constant_i64(3).into()),
+                    PureFunctionArgument::Value(input.clone()),
+                ],
+            )
+            .unwrap();
+            let (_, root) = value.written_integer_root().unwrap();
+            let outer_call = root.node().written_word_mixed_call().unwrap();
+            check_call_argument(value.clone(), root);
+            let argument = StoredProgramValue::from(value.clone()).pure_call_argument();
+            let expected = PureFunctionArgument::Value(value.clone());
+            assert_eq!(argument, expected);
+            let hash = |arg: &PureFunctionArgument| {
+                let mut state = DefaultHasher::new();
+                arg.hash(&mut state);
+                state.finish()
+            };
+            assert_eq!(hash(&argument), hash(&expected));
+            keys.push(ArgumentKey::native(&argument));
+            let projected = KernelTermImport::default().argument(&argument);
+            assert_eq!(projected.id(), root.id());
+            let PureFunctionArgument::Value(output) =
+                KernelTermExport::default().argument(&projected).unwrap()
+            else {
+                panic!("nested wide output")
+            };
+            assert_eq!(output, value);
+            assert!(!inner_call.has_native_output());
+            assert!(!outer_call.has_native_output());
+        }
+        assert_ne!(keys[0], keys[1], "nested carrier signedness");
+    }
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+}
+
+#[test]
 fn word64_mixed_spec_arguments_check_the_selected_key_before_dropping_a_descriptor() {
     let _session = VerificationSession::enter();
     let format = MachineIntegerType::Int64;
@@ -575,8 +632,8 @@ fn word64_mixed_spec_arguments_check_the_selected_key_before_dropping_a_descript
     assert_eq!(output, value);
     assert!(!selected.has_boxed_operand());
 
-    // A selected load in the slot has no arithmetic leaf spelling. The
-    // original descriptor must survive when the root cannot supply that key.
+    // A selected load has no arithmetic leaf spelling. Its own read
+    // descriptor is sufficient to reconstruct the exact argument key.
     let point = ExecutionState::new()
         .begin_function_entry_memory()
         .program_point();
@@ -596,9 +653,18 @@ fn word64_mixed_spec_arguments_check_the_selected_key_before_dropping_a_descript
     )
     .unwrap();
     let (_, root) = selected.written_integer_root().unwrap();
+    check_call_argument(selected.clone(), root);
     let arg = SpecCallArgument::from_value(SpecValue::Native(selected.clone()));
     let payload = call_arguments(vec![arg]).pop().unwrap();
-    assert!(matches!(payload, PureFunctionArgument::Value(ref actual) if actual == &selected));
+    assert_eq!(payload, PureFunctionArgument::Value(selected.clone()));
+    let imported = KernelTermImport::default().argument(&payload);
+    assert_eq!(imported.id(), root.id());
+    let PureFunctionArgument::Value(output) =
+        KernelTermExport::default().argument(&imported).unwrap()
+    else {
+        panic!("exact call with a selected read")
+    };
+    assert_eq!(output, selected);
     assert!(
         !root
             .node()

@@ -2733,7 +2733,7 @@ fn literal_completion_key(outcome: &FunctionOutcome) -> Option<(bool, Completion
                 CompletionLiteral::Word(input.carrier(), format, bits)
             }
             KernelTermNode::NativeDescriptor(_) | KernelTermNode::ObservedArgument(_) => {
-                native_literal_completion_key(root.program_value_native_compat()?)?
+                native_literal_completion_key(root.program_value_output()?.as_ref())?
             }
             _ => return None,
         }

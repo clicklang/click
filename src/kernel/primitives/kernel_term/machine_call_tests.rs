@@ -564,12 +564,11 @@ fn common_call_numeric_identity_preserves_supplied_arguments_at_every_width() {
         MachineIntegerType::Int128,
         MachineIntegerType::UInt128,
     ] {
-        let application = SharedPureApplication::intern_fixture(
-            "numeric_call".into(),
-            vec![PureFunctionArgument::Value(ProgramValue::UInt32(
-                retained_uint32(uint32_var(Variable(995820))),
-            ))],
-        );
+        let expected = PureFunctionArgument::Value(ProgramValue::UInt32(retained_uint32(
+            uint32_var(Variable(995820)),
+        )));
+        let application =
+            SharedPureApplication::intern_fixture("numeric_call".into(), vec![expected.clone()]);
         let root = KernelTermImport::default().machine_call(format, &application);
         let exports = KernelTermExport::machine_export_count();
         let observed = SharedMachineIntegerTerm::observe_shared(format, root.clone()).unwrap();
@@ -578,9 +577,11 @@ fn common_call_numeric_identity_preserves_supplied_arguments_at_every_width() {
         assert_eq!(observed, supplied);
         assert_eq!(observed.ty(), format);
         assert_eq!(observed.shared_operand(), Some(&root));
+        assert_eq!(application.arity(), 1);
+        assert_eq!(application.argument(0), &expected);
         assert_eq!(
             selected_call_arguments(&root, application.name()),
-            application.arguments()
+            [expected]
         );
         assert!(!application.has_native_call_output());
         assert_eq!(KernelTermExport::machine_export_count(), exports);

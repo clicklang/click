@@ -36,13 +36,16 @@ fn float_width_checks_preserve_malformed_literal_and_operation_diagnostics() {
         let literal = format.written_literal(carrier, 1);
         let operation = KernelTerm::float_negate(format, literal.clone()).unwrap();
         for (site, root) in [(value_site, &literal), (operator_site, &operation)] {
+            let mismatch = WidthMismatch {
+                site,
+                expected,
+                found,
+            };
+            let stored = crate::kernel::StoredMemoryValue::from(format.retain(root.clone()));
+            assert_eq!(stored.store_width_mismatch(), Some(mismatch.to_string()));
             assert_eq!(
                 value_width_mismatch(&format.retain(root.clone())),
-                Some(WidthMismatch {
-                    site,
-                    expected,
-                    found
-                })
+                Some(mismatch)
             );
             assert!(!root.has_cached_machine_leaf());
         }

@@ -1318,6 +1318,13 @@ fn canonicalize_stored_count(count: &KernelTerm) -> KernelTerm {
     }
 }
 
+fn canonicalize_stored_float(value: &StoredMemoryValue) -> Option<StoredMemoryValue> {
+    KernelFloatType::from_program_type(value.program_type())?;
+    let float = value.value().float().expect("stored floating cell");
+    let root = structural_root(&float.retained_operand());
+    Some(StoredMemoryValue::from(ExecutionValue::from(root)).with_observed(value.is_observed()))
+}
+
 fn canonical_memory_deep_uncached(memory: &SymbolicMemory) -> SymbolicMemory {
     let mut canonical = memory.clone();
     // A stored read is an immutable value, just as its former reserved name
@@ -1382,7 +1389,9 @@ fn canonical_memory_deep_uncached(memory: &SymbolicMemory) -> SymbolicMemory {
                 // pointer key can canonicalize independently of its value.
                 return (key, value.clone());
             }
-            (key, value.with_native_value(map_value(value.native())))
+            let mapped = canonicalize_stored_float(value)
+                .unwrap_or_else(|| value.with_native_value(map_value(value.native())));
+            (key, mapped)
         },
         |_| None,
         |run| {
@@ -1422,7 +1431,9 @@ fn canonical_memory_deep_uncached(memory: &SymbolicMemory) -> SymbolicMemory {
                 .insert((key, *program_type), value);
             continue;
         }
-        if let Some(value) = canonicalize_stored_wide_read(value) {
+        if let Some(value) =
+            canonicalize_stored_wide_read(value).or_else(|| canonicalize_stored_float(value))
+        {
             std::sync::Arc::make_mut(&mut canonical.union_cells)
                 .insert((key, *program_type), value);
             continue;
@@ -8562,21 +8573,23 @@ mod canonical_numeric_run_tests {
                 )
             };
             let root = branch(&converted);
-            let memory = SymbolicMemory::new()
+            let mut memory = SymbolicMemory::new()
                 .with_block("canonical-float", 8)
                 .store(cell.clone(), format.retain(root.clone()));
+            let key = (cell.clone(), format.program_type());
+            std::sync::Arc::make_mut(&mut memory.union_cells)
+                .insert(key.clone(), StoredMemoryValue::observed(root.clone()));
             let canonical = canonical_memory_deep(&memory);
-            let stored = canonical.cells.get(&cell).unwrap();
+            let stored = canonical.cells.get_retained(&cell).unwrap();
+            let union = canonical.union_cells.get(&key).unwrap();
             let literal = format.literal_from_bits(match format {
                 KernelFloatType::Float32 => u64::from(8f32.to_bits()),
                 KernelFloatType::Float64 => 8f64.to_bits(),
             });
-            assert_eq!(
-                FloatOperandView::from_value(&stored)
-                    .unwrap()
-                    .retained_operand(),
-                branch(&literal)
-            );
+            let expected = branch(&literal);
+            assert_eq!(stored.shared(), Some(&expected));
+            assert!(union.is_observed());
+            assert_eq!(union.value().shared(), Some(&expected));
             let opaque = |arg| {
                 KernelTerm::opaque_float_call(
                     format,

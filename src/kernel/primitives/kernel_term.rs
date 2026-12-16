@@ -637,6 +637,8 @@ struct TermData {
     integer_identity: OnceLock<Arc<IntegerIdentity>>,
     integer_reading: OnceLock<Option<SharedIntegerTerm>>,
     machine_leaf: MachineLeafCache,
+    #[cfg(test)]
+    boxed_machine_output: OnceLock<()>,
     integer_output: OnceLock<Box<IntegerTerm>>,
     argument_leaf: std::sync::OnceLock<Box<PureFunctionArgument>>,
 }
@@ -1563,6 +1565,8 @@ impl Interner {
             integer_identity: Default::default(),
             integer_reading: Default::default(),
             machine_leaf: Default::default(),
+            #[cfg(test)]
+            boxed_machine_output: Default::default(),
             argument_leaf: Default::default(),
             integer_output: Default::default(),
         });
@@ -1623,8 +1627,10 @@ impl KernelTerm {
     /// Selected native program-value output for stored argument/state readers.
     /// Reuse the existing root-owned compatibility slot; cloning or retaining
     /// the stored value never requests this reading.
+    /// Borrow an existing descriptor or return a fresh program value to its owner.
     #[cfg_attr(feature = "omt-census", track_caller)]
-    pub(crate) fn program_value_native_compat(&self) -> Option<&ProgramValue> {
+    pub(crate) fn program_value_output(&self) -> Option<std::borrow::Cow<'_, ProgramValue>> {
+        use std::borrow::Cow;
         if self.is_machine_variable()
             || matches!(
                 self.node(),
@@ -1635,61 +1641,43 @@ impl KernelTerm {
             return None;
         }
         if let Some(PureFunctionArgument::Value(value)) = self.written_argument() {
-            return Some(value);
+            return Some(Cow::Borrowed(value));
         }
         if let Some(value) = self
             .old_pointer_value()
             .or_else(|| self.old_boolean_value())
         {
-            return Some(value);
+            return Some(Cow::Borrowed(value));
         }
         // Outside a closure, so the census names this view's caller.
         if let Some(value) = self.algebraic_native_value() {
-            return Some(value);
+            return Some(Cow::Borrowed(value));
         }
-        // Retained floats own their producer. Storing one on that producer
-        // would create a cycle. Borrow a selected argument above, or let
-        // the caller keep the root.
-        if FloatOperandView::from_shared(self).is_some() {
+        // The enclosing descriptor handles floats and unsigned 64-bit values directly.
+        if FloatOperandView::from_shared(self).is_some()
+            || !matches!(self.ty(), KernelType::Program(ty) if *ty != ProgramType::UInt64)
+        {
             return None;
         }
-        // A retained UInt64 result can own this very root. Its enclosing
-        // descriptor may cache the value, but a root cannot own that cache.
-        if !matches!(self.ty(), KernelType::Program(ty) if *ty != ProgramType::UInt64) {
-            return None;
-        }
-        let cached = &self.0.argument_leaf;
-        let argument = if let Some(argument) = cached.get() {
-            argument
-        } else {
-            let _conversion = crate::omt_census::enter("program_value_native_compat");
-            let value = match self.node() {
-                KernelTermNode::MachineLiteral(_) | KernelTermNode::Variable(_)
-                    if let KernelType::Program(ty) = self.ty()
-                        && let Some(carrier) = MachineIntegerType::from_program_type(*ty) =>
-                {
-                    machine::wrap_root(carrier, self)?
-                }
-                KernelTermNode::MachineBinary { .. } | KernelTermNode::MachineUnary { .. }
-                    if self.0.key.0.known_machine_output
-                        && let KernelType::Program(ty) = self.ty()
-                        && let Some(format) = MachineIntegerType::from_program_type(*ty) =>
-                {
-                    machine::wrap_root(format, self)?
-                }
-                KernelTermNode::MachineObservationInput { format, .. } => {
-                    machine::wrap_root(*format, self)?
-                }
-                KernelTermNode::ImportedScalar(input) => input.machine_value()?,
-                KernelTermNode::WrittenMachine(input) => machine::wrap_root(input.format(), self)?,
-                _ => crate::kernel::ExecutionValue::Shared(self.clone()).into_native(),
-            };
-            cached.get_or_init(|| Box::new(PureFunctionArgument::Value(value)))
+        // A retained number can own this very root. Return it to the caller
+        // so that only the enclosing value can cache it.
+        let _conversion = crate::omt_census::enter("program_value_native_compat");
+        let value = match self.node() {
+            KernelTermNode::MachineBinary { .. } | KernelTermNode::MachineUnary { .. }
+                if self.0.key.0.known_machine_output
+                    && let KernelType::Program(ty) = self.ty()
+                    && let Some(format) = MachineIntegerType::from_program_type(*ty) =>
+            {
+                machine::wrap_root(format, self)?
+            }
+            KernelTermNode::MachineObservationInput { format, .. } => {
+                machine::wrap_root(*format, self)?
+            }
+            KernelTermNode::ImportedScalar(input) => input.machine_value()?,
+            KernelTermNode::WrittenMachine(input) => machine::wrap_root(input.format(), self)?,
+            _ => crate::kernel::ExecutionValue::Shared(self.clone()).into_native(),
         };
-        let PureFunctionArgument::Value(value) = argument.as_ref() else {
-            unreachable!("program value output cache")
-        };
-        Some(value)
+        Some(Cow::Owned(value))
     }
 
     /// Borrow the selected native Integer output from the existing root slot.
@@ -1782,6 +1770,17 @@ impl KernelTerm {
 
     pub(super) fn integer_reading(&self) -> &OnceLock<Option<SharedIntegerTerm>> {
         &self.0.integer_reading
+    }
+
+    #[cfg(test)]
+    pub(in crate::kernel) fn record_boxed_machine_output(&self) {
+        KernelTermExport::record_machine_output();
+        let _ = self.0.boxed_machine_output.set(());
+    }
+
+    #[cfg(test)]
+    pub(in crate::kernel) fn has_boxed_machine_output(&self) -> bool {
+        self.0.boxed_machine_output.get().is_some()
     }
 
     #[cfg(test)]

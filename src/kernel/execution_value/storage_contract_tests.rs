@@ -3093,6 +3093,67 @@ fn narrow_store_comparison_keeps_distinct_versions_and_held_reads() {
     }
 }
 
+#[test]
+fn shared_machine_arguments_keep_the_program_carrier_order_and_hash_fields() {
+    use crate::kernel::execution_value::storage_keys::ArgumentKey;
+    use std::collections::hash_map::DefaultHasher;
+
+    let _session = VerificationSession::enter();
+    let address = Address::symbolic(Variable(998_985));
+    let mut values = vec![
+        machine_literal_value(MachineIntegerType::UInt64, 23).complete_word(address.clone()),
+        ProgramValue::Void,
+        ProgramValue::bool_constant(false),
+        ProgramValue::bool_constant(true),
+        crate::kernel::float32(crate::kernel::FloatWord::uint32_bits(0x8000_0000)),
+        crate::kernel::float64(crate::kernel::FloatWord::uint64_bits(0x7ff8_0000_0000_0001)),
+        ProgramValue::Pointer(Pointer::new(address, ProgramType::Int32Pointer)),
+    ];
+    for format in [
+        MachineIntegerType::Int8,
+        MachineIntegerType::UInt8,
+        MachineIntegerType::Int16,
+        MachineIntegerType::UInt16,
+        MachineIntegerType::Int32,
+        MachineIntegerType::UInt32,
+        MachineIntegerType::Int64,
+        MachineIntegerType::UInt64,
+        MachineIntegerType::Int128,
+        MachineIntegerType::UInt128,
+    ] {
+        values.push(machine_literal_value(format, 23));
+        values.push(format.symbolic_value(Variable(998_986)));
+    }
+    let exports = KernelTermExport::machine_export_count();
+    let integer = PureFunctionArgument::Integer(IntegerTerm::constant_i64(23).into());
+    let arguments: Vec<_> = values
+        .iter()
+        .map(|value| {
+            let (argument, expected_hash) =
+                if let Some((format, root)) = value.written_integer_root() {
+                    let word = SharedMachineIntegerTerm::from_shared(format, root.clone()).unwrap();
+                    let expected = ArgumentKey::Program(ProgramStorageKey::native(value));
+                    (PureFunctionArgument::SharedMachine(word), hash(&expected))
+                } else {
+                    let mut state = DefaultHasher::new();
+                    0isize.hash(&mut state);
+                    value.hash(&mut state);
+                    (PureFunctionArgument::Value(value.clone()), state.finish())
+                };
+            assert_eq!(hash(&argument), expected_hash, "{value:?}");
+            assert!(argument < integer);
+            argument
+        })
+        .collect();
+    for (left, a) in values.iter().zip(&arguments) {
+        for (right, b) in values.iter().zip(&arguments) {
+            assert_eq!(a == b, left == right, "{left:?} vs {right:?}");
+            assert_eq!(a.cmp(b), left.cmp(right), "{left:?} vs {right:?}");
+        }
+    }
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+}
+
 /// At every machine format, a word is one argument whether written as a
 /// `Value` or as a `SharedMachine`: equal, hashed alike, and placed alike
 /// among the other arguments, so the order stays total. A call over either

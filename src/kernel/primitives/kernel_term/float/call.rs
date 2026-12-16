@@ -82,7 +82,7 @@ mod tests {
         assert_eq!(first.root().id(), opaque.id());
         assert_eq!(second.root().id(), nested.id());
         for argument in [&opaque, &nested] {
-            assert!(argument.program_value_native_compat().is_none());
+            assert!(argument.program_value_output().is_none());
             assert!(!argument.has_cached_native_argument());
             assert!(!argument.has_cached_machine_leaf());
         }

@@ -1817,6 +1817,11 @@ impl KernelTermExport {
     }
 
     #[cfg(test)]
+    pub(super) fn record_machine_output() {
+        MACHINE_EXPORT_COUNT.with(|count| count.set(count.get() + 1));
+    }
+
+    #[cfg(test)]
     pub(crate) fn machine_export_count() -> usize {
         MACHINE_EXPORT_COUNT.with(std::cell::Cell::get)
     }
@@ -1827,7 +1832,7 @@ impl KernelTermExport {
         let _conversion = crate::omt_census::enter("machine");
         use KernelTermNode as Node;
         use OldMachineTerm as Old;
-        MACHINE_EXPORT_COUNT.with(|count| count.set(count.get() + 1));
+        Self::record_machine_output();
         crate::instrumentation::record_deterministic_work(1);
         Ok(match term.node() {
             Node::FloatConvert { .. } => Self::float_to_machine(term)?,
