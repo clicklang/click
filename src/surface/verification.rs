@@ -1864,11 +1864,7 @@ impl ProgramVerificationSession {
     ) -> Result<Vec<VerifiedProgramTheorem>, ClickError> {
         let _kernel_tables = self.ensure_kernel_state_retained()?;
         instrumentation::with_default_tactic_limits(|| {
-            let c_sources = self
-                .c_sources
-                .iter()
-                .map(|(name, source)| (name.as_str(), source.as_str()))
-                .collect::<Vec<_>>();
+            let c_sources = crate::source::source_refs(&self.c_sources);
             let sources = ProgramSourceContext::bundle(&c_sources);
             self.verify_at_with_context(click_source, &sources, line, column)
         })
@@ -1887,11 +1883,7 @@ impl ProgramVerificationSession {
         })?;
         instrumentation::with_default_tactic_limits(|| {
             let project = baseline_project.with_entry_source(click_source.to_string());
-            let c_sources = self
-                .c_sources
-                .iter()
-                .map(|(name, source)| (name.as_str(), source.as_str()))
-                .collect::<Vec<_>>();
+            let c_sources = crate::source::source_refs(&self.c_sources);
             let sources = if let Some(import) = self.prepared_program_import.as_ref() {
                 ProgramSourceContext::program(import)?.with_click_project(&project)
             } else if let Some(imports) = self.prepared_imports.as_ref() {
@@ -9346,11 +9338,7 @@ mod retained_caller_tests {
         let fixture =
             crate::cli::parse_mdtest(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
         let click = fixture.click_source.unwrap();
-        let sources = fixture
-            .c_sources
-            .iter()
-            .map(|(name, source)| (name.as_str(), source.as_str()))
-            .collect::<Vec<_>>();
+        let sources = crate::source::source_refs(&fixture.c_sources);
         let (session, _) = ProgramVerificationSession::new(&click, &sources).unwrap();
         let position =
             expansion::position_at_offset(&click, click.find("ensures result == 16").unwrap());
@@ -9377,11 +9365,7 @@ mod retained_caller_tests {
         let fixture =
             crate::cli::parse_mdtest(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
         let click = fixture.click_source.unwrap();
-        let sources = fixture
-            .c_sources
-            .iter()
-            .map(|(name, source)| (name.as_str(), source.as_str()))
-            .collect::<Vec<_>>();
+        let sources = crate::source::source_refs(&fixture.c_sources);
         let position =
             expansion::position_at_offset(&click, click.find("ensures result == 16").unwrap());
         verify_c_sources(&click, &sources).unwrap();

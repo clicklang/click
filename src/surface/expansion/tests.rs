@@ -211,11 +211,7 @@ fn c_builtin_constant_p_expands_using_its_source_region() {
     let fixture = crate::cli::parse_mdtest(std::path::Path::new(name), &mdtest_markdown(name))
         .expect("read the builtin's proof fixture");
     let source = fixture.click_source.as_deref().unwrap();
-    let sources = fixture
-        .c_sources
-        .iter()
-        .map(|(name, text)| (name.as_str(), text.as_str()))
-        .collect::<Vec<_>>();
+    let sources = crate::cli::source_refs(&fixture.c_sources);
     let expanded = expand_c_claim_source_by_label(
         source,
         &sources,
@@ -245,11 +241,7 @@ fn a_struct_local_array_member_element_expands_through_its_member() {
     let fixture = crate::cli::parse_mdtest(std::path::Path::new(name), &mdtest_markdown(name))
         .expect("read the member element fixture");
     let source = fixture.click_source.as_deref().unwrap();
-    let sources = fixture
-        .c_sources
-        .iter()
-        .map(|(name, text)| (name.as_str(), text.as_str()))
-        .collect::<Vec<_>>();
+    let sources = crate::cli::source_refs(&fixture.c_sources);
     let claim = crate::surface::claim_labels::claim(source, &sources, "ensures result <= 5000u32;");
     let expanded = expand_c_claim_source_by_label(source, &sources, &claim).unwrap();
     assert!(
@@ -273,11 +265,7 @@ fn a_load_address_case_expands_as_the_address_comparison() {
     let fixture = crate::cli::parse_mdtest(std::path::Path::new(name), &mdtest_markdown(name))
         .expect("read the unplaced store fixture");
     let source = fixture.click_source.as_deref().unwrap();
-    let sources = fixture
-        .c_sources
-        .iter()
-        .map(|(name, text)| (name.as_str(), text.as_str()))
-        .collect::<Vec<_>>();
+    let sources = crate::cli::source_refs(&fixture.c_sources);
     let claim =
         crate::surface::claim_labels::claim(source, &sources, "ensures result >= 5;\n} ‸by {");
     let expanded = expand_c_claim_source_by_label(source, &sources, &claim).unwrap();
@@ -620,11 +608,7 @@ fn callback_refinement_preserves_generated_address_obligations() {
     )
     .unwrap();
     let source = fixture.click_source.as_deref().unwrap();
-    let sources = fixture
-        .c_sources
-        .iter()
-        .map(|(name, source)| (name.as_str(), source.as_str()))
-        .collect::<Vec<_>>();
+    let sources = crate::cli::source_refs(&fixture.c_sources);
     verify_c_sources(source, &sources).unwrap_or_else(|error| panic!("{}", error.message()));
     let incompatible = source.replacen(
         "ensures node->left == old(node->left);",
@@ -650,11 +634,7 @@ fn aggregate_leaf_resources_retain_enclosing_subobject_bounds() {
     let fixture =
         crate::cli::parse_mdtest(path, &mdtest_markdown("struct_aggregate_resources.md")).unwrap();
     let source = fixture.click_source.as_deref().unwrap();
-    let sources = fixture
-        .c_sources
-        .iter()
-        .map(|(name, source)| (name.as_str(), source.as_str()))
-        .collect::<Vec<_>>();
+    let sources = crate::cli::source_refs(&fixture.c_sources);
     verify_c_sources_functions(source, &sources, ["read_inner".to_string()])
         .unwrap_or_else(|error| panic!("{}", error.message()));
     let changed =
@@ -686,11 +666,7 @@ fn retained_caller_expansion_preserves_declared_object_return_evidence() {
     )
     .unwrap();
     let source = fixture.click_source.as_deref().unwrap();
-    let sources = fixture
-        .c_sources
-        .iter()
-        .map(|(name, source)| (name.as_str(), source.as_str()))
-        .collect::<Vec<_>>();
+    let sources = crate::cli::source_refs(&fixture.c_sources);
     let (session, verified) = ProgramVerificationSession::new(source, &sources).unwrap();
     let claim = crate::surface::claim_labels::claim(
         source,
@@ -719,11 +695,7 @@ fn grouped_expansion_keeps_postexecution_closers_in_source_order() {
     )
     .unwrap();
     let source = fixture.click_source.as_deref().unwrap();
-    let sources = fixture
-        .c_sources
-        .iter()
-        .map(|(name, source)| (name.as_str(), source.as_str()))
-        .collect::<Vec<_>>();
+    let sources = crate::cli::source_refs(&fixture.c_sources);
     let (_session, verified) = ProgramVerificationSession::new(source, &sources).unwrap();
     let expanded = expand_verified_function_claim_source_by_label(
         source,
@@ -5252,11 +5224,7 @@ fn solve_expands_loop_exit_projection_without_extract() {
         .join("mdtests/authority_loop_exit_disjunction_ignores_a_closed_guard.md");
     let fixture = crate::cli::read_mdtest(&path).unwrap();
     let source = fixture.click_source.as_deref().unwrap();
-    let sources = fixture
-        .c_sources
-        .iter()
-        .map(|(name, source)| (name.as_str(), source.as_str()))
-        .collect::<Vec<_>>();
+    let sources = crate::cli::source_refs(&fixture.c_sources);
     verify_c_sources(source, &sources).unwrap();
     let selected_claim = crate::surface::claim_labels::claim(source, &sources, "decreases 0;");
     let expanded = expand_c_claim_source_by_label(source, &sources, &selected_claim).unwrap();
@@ -5684,11 +5652,7 @@ fn every_claim_name_selects_its_claim() {
         let fixture = crate::cli::parse_mdtest(std::path::Path::new(name), &mdtest_markdown(name))
             .expect("read the fixture");
         let source = fixture.click_source.as_deref().unwrap();
-        let c_sources = fixture
-            .c_sources
-            .iter()
-            .map(|(name, text)| (name.as_str(), text.as_str()))
-            .collect::<Vec<_>>();
+        let c_sources = crate::cli::source_refs(&fixture.c_sources);
         let inputs = ProgramInputs::Bundle(c_sources);
         let context = ProgramSourceContext::of(&inputs).unwrap();
         let file = parse_source_with_program_layouts_context(source, &context).unwrap();
@@ -5746,11 +5710,7 @@ fn implicit_covering_proofs_have_source_position_regions() {
         let fixture = crate::cli::parse_mdtest(std::path::Path::new(name), &mdtest_markdown(name))
             .expect("read the fixture");
         let source = fixture.click_source.as_deref().unwrap();
-        let c_sources = fixture
-            .c_sources
-            .iter()
-            .map(|(name, text)| (name.as_str(), text.as_str()))
-            .collect::<Vec<_>>();
+        let c_sources = crate::cli::source_refs(&fixture.c_sources);
         let inputs = ProgramInputs::Bundle(c_sources);
         let context = ProgramSourceContext::of(&inputs).unwrap();
         let file = parse_source_with_program_layouts_context(source, &context).unwrap();

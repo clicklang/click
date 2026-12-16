@@ -1251,11 +1251,7 @@ fn negative_mdtest_failures_include_structured_proof_context() {
         let source = std::fs::read_to_string(&path).unwrap();
         let fixture = crate::cli::parse_mdtest(&path, &source).unwrap();
         let click = fixture.click_source.as_deref().unwrap();
-        let sources = fixture
-            .c_sources
-            .iter()
-            .map(|(name, source)| (name.as_str(), source.as_str()))
-            .collect::<Vec<_>>();
+        let sources = crate::cli::source_refs(&fixture.c_sources);
         let error = verify_c_sources(click, &sources).expect_err(name);
         let message = error.message();
         if name == "resource_summary_requires_returned_write" {
@@ -2140,11 +2136,7 @@ fn folded_child_loop_fixture() -> crate::cli::MdTest {
 #[ignore = "nightly: 1.0s in the parallel gate"]
 fn folded_child_loop_field_refusal_names_the_fold_and_a_verified_remedy() {
     let fixture = folded_child_loop_fixture();
-    let sources = fixture
-        .c_sources
-        .iter()
-        .map(|(name, source)| (name.as_str(), source.as_str()))
-        .collect::<Vec<_>>();
+    let sources = crate::cli::source_refs(&fixture.c_sources);
     let error = verify_c_sources(fixture.click_source.as_deref().unwrap(), &sources).unwrap_err();
     assert!(
         error
@@ -2370,11 +2362,7 @@ fn callback_script_tails_report_missing_authority_and_complete_valid_steps() {
             // Three lowered operations per callback and the implicit void return.
             source = source.replace("step_until(function.exit);", &"step(); ".repeat(10));
         }
-        let sources = fixture
-            .c_sources
-            .iter()
-            .map(|(name, source)| (name.as_str(), source.as_str()))
-            .collect::<Vec<_>>();
+        let sources = crate::cli::source_refs(&fixture.c_sources);
         let result = verify_c_sources(&source, &sources);
         if let Some(expected) = expected {
             let error = result.expect_err("missing callback authority must be refused");
@@ -2461,10 +2449,7 @@ fn callback_script_tails_complete_or_report_a_bounded_failure() {
                 .collect();
             (source, c_sources)
         };
-        let sources = c_sources
-            .iter()
-            .map(|(name, source)| (name.as_str(), source.as_str()))
-            .collect::<Vec<_>>();
+        let sources = crate::cli::source_refs(&c_sources);
         let result = verify_c_sources(&source, &sources);
         if fixture_name.ends_with("owns.md") {
             let verified =
@@ -4124,11 +4109,7 @@ fn a_failed_retain_names_the_population_count_requirement() {
             .join(name);
         let markdown = std::fs::read_to_string(&path).unwrap();
         let fixture = crate::cli::parse_mdtest(&path, &markdown).unwrap();
-        let sources = fixture
-            .c_sources
-            .iter()
-            .map(|(name, source)| (name.as_str(), source.as_str()))
-            .collect::<Vec<_>>();
+        let sources = crate::cli::source_refs(&fixture.c_sources);
         let error = verify_c_sources(fixture.click_source.as_deref().unwrap(), &sources)
             .expect_err("the caller does not establish the helper's stricter count bound");
         let (report, _) = error.concise_report_parts();
@@ -4657,11 +4638,7 @@ fn a_static_struct_field_goal_reads_back_with_a_dot() {
     )
     .unwrap();
     let source = fixture.click_source.as_deref().unwrap();
-    let inputs = fixture
-        .c_sources
-        .iter()
-        .map(|(name, body)| (name.as_str(), body.as_str()))
-        .collect::<Vec<_>>();
+    let inputs = crate::cli::source_refs(&fixture.c_sources);
     let written = r#"ensures result == "static_fields.c"::static(0).b;"#;
     assert!(source.contains(written), "{source}");
     let false_claim = source.replace(written, r#"ensures "static_fields.c"::static(0).b == 6;"#);
@@ -4687,11 +4664,7 @@ fn an_open_callback_obligation_through_a_static_object_reads_back() {
     )
     .unwrap();
     let source = fixture.click_source.as_deref().unwrap();
-    let inputs = fixture
-        .c_sources
-        .iter()
-        .map(|(name, body)| (name.as_str(), body.as_str()))
-        .collect::<Vec<_>>();
+    let inputs = crate::cli::source_refs(&fixture.c_sources);
     let step = "    apply(propagate_contract());\n    apply(copy_contract());\n    have Propagate(suite.propagate) by close();\n    have Copy(suite.copy) by close();\n    fold(callbacks_storage(&suite));\n    step();\n";
     assert!(source.contains(step), "{source}");
     let with_entries = |propagate: &str, copy: &str| {
@@ -5032,10 +5005,7 @@ fn fold_refusal_names_an_owner_read_through_a_match_binder() {
     let (source, sources) = super::expansion_tests::mdtest_sources(
         "mdtests/a_fold_refusal_names_an_owner_read_through_a_match_binder.md",
     );
-    let sources = sources
-        .iter()
-        .map(|(name, text)| (name.as_str(), text.as_str()))
-        .collect::<Vec<_>>();
+    let sources = crate::cli::source_refs(&sources);
     let report = verify_c_sources(&source, &sources)
         .unwrap_err()
         .concise_report();

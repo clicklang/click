@@ -1242,11 +1242,7 @@ fn linear_execute_checks_the_branch_arm_refusal_program() {
         linear, source,
         "the control must replace the explicit branch"
     );
-    let sources = mdtest
-        .c_sources
-        .iter()
-        .map(|(name, source)| (name.as_str(), source.as_str()))
-        .collect::<Vec<_>>();
+    let sources = crate::cli::source_refs(&mdtest.c_sources);
     verify_c_sources(&linear, &sources)
         .expect("the implicit tail may follow the same C arms into their continuation");
 }
@@ -2474,11 +2470,7 @@ fn a_read_retained_across_a_call_through_a_loop_alias_keeps_its_name() {
     )
     .unwrap();
     let click = mdtest.click_source.as_deref().unwrap();
-    let sources = mdtest
-        .c_sources
-        .iter()
-        .map(|(name, source)| (name.as_str(), source.as_str()))
-        .collect::<Vec<_>>();
+    let sources = crate::cli::source_refs(&mdtest.c_sources);
     let duplicates = crate::kernel::duplicate_read_names::capture(|| {
         verify_c_sources(click, &sources).unwrap();
     });
@@ -2527,10 +2519,7 @@ fn every_mdtest_names_each_read_once() {
         let crate::cli::VerificationInput::Bundle(sources) = &inputs else {
             continue;
         };
-        let sources = sources
-            .iter()
-            .map(|(file, source)| (file.as_str(), source.as_str()))
-            .collect::<Vec<_>>();
+        let sources = crate::cli::source_refs(&sources);
         let project = crate::cli::read_mdtest_project_if_needed(&path, click, &inputs)
             .ok()
             .flatten();

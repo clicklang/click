@@ -186,11 +186,7 @@ fn authority_borrowed_member_handoff_expands_every_smart_site() {
     )
     .unwrap();
     let source = fixture.click_source.as_deref().unwrap();
-    let c = fixture
-        .c_sources
-        .iter()
-        .map(|(name, source)| (name.as_str(), source.as_str()))
-        .collect::<Vec<_>>();
+    let c = crate::cli::source_refs(&fixture.c_sources);
     let project = ClickProject::new(
         "handoff.click",
         [ClickModuleSource::new("handoff.click", source, [])],
@@ -277,11 +273,7 @@ fn authority_nonterminal_detach_keeps_folded_named_output_once() {
     )
     .unwrap();
     let source = fixture.click_source.as_deref().unwrap();
-    let c = fixture
-        .c_sources
-        .iter()
-        .map(|(name, source)| (name.as_str(), source.as_str()))
-        .collect::<Vec<_>>();
+    let c = crate::cli::source_refs(&fixture.c_sources);
     let project_for = |source: &str| {
         ClickProject::new(
             "nonterminal.click",

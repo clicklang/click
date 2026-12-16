@@ -642,11 +642,7 @@ fn expanded_loop_claims_preserve_the_audit_work_bound() {
         let markdown = std::fs::read_to_string(&path).unwrap();
         let input = crate::cli::parse_mdtest(&path, &markdown).unwrap();
         let source = input.click_source.as_deref().unwrap();
-        let sources = input
-            .c_sources
-            .iter()
-            .map(|(name, source)| (name.as_str(), source.as_str()))
-            .collect::<Vec<_>>();
+        let sources = crate::cli::source_refs(&input.c_sources);
         let selected = crate::surface::claim_labels::claim(source, &sources, claim);
         let expanded =
             crate::surface::expand_c_claim_source_by_label(source, &sources, &selected).unwrap();
@@ -1761,10 +1757,7 @@ fn simple_unrelated_functions_have_a_deterministic_scaling_control() {
         .into_iter()
         .map(|size| {
             let (c_sources, click_source) = unrelated_identity_project(size);
-            let source_refs = c_sources
-                .iter()
-                .map(|(name, source)| (name.as_str(), source.as_str()))
-                .collect::<Vec<_>>();
+            let source_refs = crate::cli::source_refs(&c_sources);
             let (verified, sample) =
                 scaling_sample(size, || verify_c_sources(&click_source, &source_refs));
             let verified = verified.unwrap_or_else(|error| {
@@ -6218,11 +6211,7 @@ fn the_back_edge_without_the_explicit_transport_costs_a_small_multiple() {
         "import \"unmarked_count_lemmas.click\";",
         include_str!("../../../../mdtests/unmarked_count_lemmas.click"),
     );
-    let c_sources = mdtest
-        .c_sources
-        .iter()
-        .map(|(name, source)| (name.as_str(), source.as_str()))
-        .collect::<Vec<_>>();
+    let c_sources = crate::cli::source_refs(&mdtest.c_sources);
     // The per-element proof of next[cur]'s bound uses the loop-entry fact
     // and preservation, so dropping this block changes only the back edge.
     let bound_restoration = concat!(
@@ -8900,11 +8889,7 @@ fn callback_parsing_and_explicit_steps_scale_with_written_calls() {
         .join("mdtests/rb_augment_callbacks_helper_owns.md");
     let fixture = crate::cli::read_mdtest(&path).unwrap();
     let click = fixture.click_source.unwrap();
-    let baseline_sources = fixture
-        .c_sources
-        .iter()
-        .map(|(name, source)| (name.as_str(), source.as_str()))
-        .collect::<Vec<_>>();
+    let baseline_sources = crate::cli::source_refs(&fixture.c_sources);
     verify_c_sources(&click, &baseline_sources).unwrap();
     let samples = [1, 2, 4, 8].map(|count| {
         let statements = "    augment->propagate(parent, 0);\n".repeat(count);
@@ -8918,10 +8903,7 @@ fn callback_parsing_and_explicit_steps_scale_with_written_calls() {
                 )
             })
             .collect::<Vec<_>>();
-        let sources = sources
-            .iter()
-            .map(|(name, source)| (name.as_str(), source.as_str()))
-            .collect::<Vec<_>>();
+        let sources = crate::cli::source_refs(&sources);
         let source = click.replace(
             "step_until(function.exit);",
             &"step(); ".repeat(3 * (count + 2) + 1),
@@ -11172,11 +11154,7 @@ fn post_return_function_equations_scale_with_explicit_unfolds() {
     )
     .unwrap();
     let source = fixture.click_source.as_deref().unwrap();
-    let sources = fixture
-        .c_sources
-        .iter()
-        .map(|(name, text)| (name.as_str(), text.as_str()))
-        .collect::<Vec<_>>();
+    let sources = crate::cli::source_refs(&fixture.c_sources);
     // Pay the one-time standard-library setup before sampling the proof.
     verify_c_sources(source, &sources).unwrap();
     let samples = [4, 8, 16, 32].map(|size| {

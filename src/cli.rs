@@ -1320,14 +1320,7 @@ fn load_click_module(
     Ok(())
 }
 
-/// Borrows owned `(name, source)` pairs as the `&str` pairs the verification
-/// entry points accept.
-pub fn source_refs(sources: &[(String, String)]) -> Vec<(&str, &str)> {
-    sources
-        .iter()
-        .map(|(name, source)| (name.as_str(), source.as_str()))
-        .collect()
-}
+pub use crate::source::source_refs;
 
 /// Quotes one argument for a POSIX-shell command printed for the user.
 ///

@@ -228,11 +228,7 @@ mod tests {
             include_str!("../../../mdtests/a_hidden_record_is_shown_beside_its_resource.md"),
         )
         .unwrap();
-        let sources = fixture
-            .c_sources
-            .iter()
-            .map(|(name, source)| (name.as_str(), source.as_str()))
-            .collect::<Vec<_>>();
+        let sources = crate::cli::source_refs(&fixture.c_sources);
         let lines = capture(|| {
             let error = crate::surface::verify_c_sources(
                 fixture.click_source.as_deref().unwrap(),
