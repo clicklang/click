@@ -6763,7 +6763,7 @@ pub(in crate::kernel) fn selected_float_input(term: &KernelTerm) -> KernelTerm {
     if let crate::kernel::KernelTermNode::Variable(variable) = term.node() {
         return match registered_load_read_for_variable(variable) {
             Some(read) => WrittenWordSlot::Read(read, std::sync::OnceLock::new())
-                .into_numeric_operand(format.program_type()),
+                .numeric_operand(format.program_type()),
             None => term.clone(),
         };
     }

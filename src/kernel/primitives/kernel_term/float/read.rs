@@ -110,8 +110,8 @@ mod tests {
             Box::new(pointer.clone()),
             LoadKind::Int32,
         );
-        let root = WrittenWordSlot::Read(read, Default::default())
-            .into_numeric_operand(ProgramType::Float32);
+        let root =
+            WrittenWordSlot::Read(read, Default::default()).numeric_operand(ProgramType::Float32);
         assert!(matches!(root.node(), KernelTermNode::ImportedScalar(_)));
         assert!(root.float_read_parts().is_none());
         let slot = root.node().written_word_slot().unwrap();

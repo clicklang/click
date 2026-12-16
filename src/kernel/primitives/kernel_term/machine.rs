@@ -1309,6 +1309,9 @@ impl KernelTermImport {
         }
         let arguments = (0..words.len())
             .map(|index| {
+                if let Some(slot) = words.retained_word_slot(index) {
+                    return slot.arithmetic_call_argument();
+                }
                 let (format, operand) = words.argument(index)?;
                 match operand {
                     MachineOperandView::Shared(root) => {

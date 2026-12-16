@@ -353,7 +353,7 @@ mod tests {
                 WrittenWordSlot::rewritten_argument(KernelTerm::int32_literal(v)).unwrap()
             });
             let root = WrittenWordSlot::untyped_call(name.into(), arguments)
-                .into_numeric_operand(ProgramType::Float32);
+                .numeric_operand(ProgramType::Float32);
             assert!(matches!(root.node(), KernelTermNode::ImportedScalar(_)));
             assert!(FloatOperandView::Shared(&root).conversion().is_none());
             let (actual, slots) = root.node().written_word_slots().unwrap();

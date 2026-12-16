@@ -48,14 +48,14 @@ impl MatchKey {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct WrittenMatchDeclaration {
     pub(in crate::kernel) variant: String,
     pub(in crate::kernel) bindings: Vec<WrittenMatchBinding>,
     binding_names: BindingNames,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) enum WrittenMatchBinding {
     Program(RetainedProgramValue),
     Integer(StoredIntegerTerm),
@@ -141,7 +141,168 @@ impl WrittenMatchBinding {
     }
 }
 
+impl WrittenWordSlot {
+    // The caller supplies the input type. Written conversions, choices and
+    // matches may alternate arbitrarily, so all three use the same work list.
+    pub(in crate::kernel) fn numeric_operand(&self, ty: ProgramType) -> KernelTerm {
+        use crate::kernel::primitives::float_conversion::numeric_float_conversion_types;
+        use WrittenCompoundPart as Part;
+        enum Task<'a> {
+            Input(ProgramType, &'a WrittenWordSlot),
+            Convert(ProgramType, ProgramType),
+            Choice(ProgramType, &'a StoredConditionTerm),
+            Match(
+                ProgramType,
+                &'a StoredAlgebraicTerm,
+                &'a [WrittenMatchDeclaration],
+            ),
+            Ready(KernelTerm),
+        }
+        let mut pending = vec![Task::Input(ty, self)];
+        let mut values: Vec<KernelTerm> = Vec::new();
+        while let Some(task) = pending.pop() {
+            crate::instrumentation::record_deterministic_work(1);
+            let mut child = || values.pop().expect("numeric operand");
+            let root = match task {
+                Task::Ready(root) => root,
+                Task::Convert(source, target) => {
+                    KernelTerm::numeric_float_convert(target, source, child())
+                        .expect("conversion signature")
+                }
+                Task::Choice(ty, guard) => KernelTerm::conditional_raw(
+                    KernelType::Program(ty),
+                    [guard.kernel_operand(), child(), child()],
+                ),
+                Task::Match(ty, scrutinee, arms) => {
+                    WrittenCompound::numeric_match(ty, scrutinee, arms, child)
+                }
+                Task::Input(ty, Self::Call(call)) => {
+                    if let [argument] = call.slots.as_ref()
+                        && let Some((source, target)) = numeric_float_conversion_types(&call.name)
+                        && target == ty
+                    {
+                        pending.push(Task::Convert(source, target));
+                        pending.push(Task::Input(source, argument));
+                        continue;
+                    }
+                    let input = WrittenWordInput::Call(call.retained_input());
+                    if let Some(machine) = MachineIntegerType::from_program_type(ty) {
+                        KernelTerm::from_written_word_input(machine, input)
+                    } else {
+                        KernelTerm::exact_scalar_input(ty, input)
+                    }
+                }
+                Task::Input(ty, slot) => {
+                    if let Some(machine) = MachineIntegerType::from_program_type(ty) {
+                        slot.opened(machine)
+                    } else {
+                        let format =
+                            KernelFloatType::from_program_type(ty).expect("numeric source");
+                        if let Self::Compound(word) = slot
+                            && matches!(word.parts.first(), Some(Part::Choice(_) | Part::Match(..)))
+                        {
+                            // Prefix order makes the leftmost result the next one popped.
+                            let mut parts = word.parts.iter();
+                            while let Some(part) = parts.next() {
+                                crate::instrumentation::record_deterministic_work(1);
+                                pending.push(match part {
+                                    Part::Choice(guard) => Task::Choice(ty, guard),
+                                    Part::Match(scrutinee, arms) => {
+                                        Task::Match(ty, scrutinee, arms)
+                                    }
+                                    Part::Atom(atom) => Task::Ready(
+                                        Self::Leaf(atom.clone(), OnceLock::new())
+                                            .float_input(format),
+                                    ),
+                                    Part::Leaf(slot) => Task::Input(ty, slot),
+                                    Part::Cast(..) | Part::Fold(..) => Task::Ready(
+                                        WrittenCompound::opaque_float_branch(ty, part, &mut parts),
+                                    ),
+                                });
+                            }
+                            continue;
+                        }
+                        slot.float_input(format)
+                    }
+                }
+            };
+            values.push(root);
+        }
+        debug_assert_eq!(values.len(), 1);
+        values.pop().expect("numeric root")
+    }
+}
+
 impl WrittenCompound {
+    fn numeric_match(
+        ty: ProgramType,
+        scrutinee: &StoredAlgebraicTerm,
+        declarations: &[WrittenMatchDeclaration],
+        mut child: impl FnMut() -> KernelTerm,
+    ) -> KernelTerm {
+        let mut import = KernelTermImport::for_exact_field_inputs();
+        let arms = declarations
+            .iter()
+            .map(|declaration| {
+                let arm = KernelMatchArm {
+                    variant: declaration.variant.clone(),
+                    bindings: declaration
+                        .bindings
+                        .iter()
+                        .map(|binding| binding.operand(&mut import))
+                        .collect(),
+                    binding_names: declaration.binding_names.clone(),
+                };
+                (arm, child())
+            })
+            .collect();
+        KernelMatch::new(KernelType::Program(ty), scrutinee.kernel_operand(), arms)
+            .expect("numeric match operands")
+            .into_term()
+    }
+
+    // Integer casts and folds inside a floating branch stay opaque. Keep the
+    // entire subtree as one input, with no interpretation of its children.
+    fn opaque_float_branch<'a>(
+        ty: ProgramType,
+        first: &'a WrittenCompoundPart,
+        parts: &mut std::slice::Iter<'a, WrittenCompoundPart>,
+    ) -> KernelTerm {
+        use WrittenCompoundPart as Part;
+        let mut remaining = 1;
+        let mut subtree = Vec::new();
+        for part in std::iter::once(first).chain(parts) {
+            crate::instrumentation::record_deterministic_work(1);
+            remaining -= 1;
+            subtree.push(match part {
+                Part::Cast(encoding, source, target) => {
+                    remaining += 1;
+                    Part::Cast(*encoding, *source, *target)
+                }
+                Part::Choice(guard) => {
+                    remaining += 2;
+                    Part::Choice(guard.clone())
+                }
+                Part::Fold(accumulator, item) => {
+                    remaining += 4;
+                    Part::Fold(*accumulator, *item)
+                }
+                Part::Match(scrutinee, arms) => {
+                    remaining += arms.len();
+                    Part::Match(scrutinee.clone(), arms.clone())
+                }
+                Part::Atom(atom) => Part::Atom(atom.clone()),
+                Part::Leaf(slot) => Part::Leaf(slot.retained_input()),
+            });
+            if remaining == 0 {
+                break;
+            }
+        }
+        debug_assert_eq!(remaining, 0);
+        let slot = WrittenWordSlot::Compound(Arc::new(Self::from_parts(subtree)));
+        KernelTerm::exact_scalar_input(ty, WrittenWordInput::Word(slot))
+    }
+
     pub(super) fn new(word: OldMachineTerm) -> Self {
         use OldMachineTerm as Old;
         use WrittenCompoundPart as Part;
@@ -326,29 +487,7 @@ impl WrittenCompound {
                 .into_term()
                 .with_machine_observation_type(format),
                 Part::Match(scrutinee, declarations) => {
-                    let mut import = KernelTermImport::for_exact_field_inputs();
-                    let arms = declarations
-                        .iter()
-                        .map(|declaration| {
-                            let arm = KernelMatchArm {
-                                variant: declaration.variant.clone(),
-                                bindings: declaration
-                                    .bindings
-                                    .iter()
-                                    .map(|binding| binding.operand(&mut import))
-                                    .collect(),
-                                binding_names: declaration.binding_names.clone(),
-                            };
-                            (arm, child())
-                        })
-                        .collect();
-                    KernelMatch::new(
-                        KernelType::Program(format.program_type()),
-                        scrutinee.kernel_operand(),
-                        arms,
-                    )
-                    .expect("machine match operands")
-                    .into_term()
+                    Self::numeric_match(format.program_type(), scrutinee, declarations, child)
                 }
                 Part::Atom(atom) => {
                     let (_, MachineOperandView::Shared(root)) = atom.argument() else {
@@ -507,6 +646,87 @@ impl KernelTerm {
 mod tests {
     use super::*;
     use crate::kernel::test_terms::{int32_literal, int32_variable};
+
+    #[test]
+    fn float_conversion_opens_choices_and_matches_but_keeps_integer_branches_opaque() {
+        use MachineIntegerType::{Int32, UInt64};
+        use WrittenCompoundPart as Part;
+        let _session = crate::kernel::VerificationSession::enter();
+        let guard = StoredConditionTerm::variable(Variable(997666));
+        let declaration = WrittenMatchDeclaration {
+            variant: "Arm".into(),
+            bindings: vec![],
+            binding_names: BindingNames::default(),
+        };
+        let atom = |root: KernelTerm| Part::Atom(root.written_operand_leaf().unwrap());
+        let parts = vec![
+            Part::Choice(guard.clone()),
+            Part::Match(
+                KernelMatch::test_scrutinee(vec![]).into(),
+                Box::new([declaration]),
+            ),
+            Part::Leaf(WrittenWordSlot::untyped_call(
+                "c_int32_to_float32".into(),
+                [WrittenWordSlot::rewritten_argument(int32_variable(997667)).unwrap()],
+            )),
+            Part::Cast(MachineCastSpelling::Generic, Int32, UInt64),
+            Part::Choice(guard.clone()),
+            atom(int32_literal(7)),
+            atom(int32_literal(9)),
+        ];
+        let word = Arc::new(WrittenCompound::from_parts(parts));
+        let call = KernelTerm::written_word_call(
+            Int32,
+            "c_float32_to_int32".into(),
+            [WrittenWordSlot::Compound(word.clone())],
+        );
+        let before = (
+            KernelTermExport::machine_export_count(),
+            KernelTermExport::float_export_count(),
+        );
+        let opened = call.opened_written_machine().unwrap();
+        let KernelTermNode::FloatConvert { operand, .. } = opened.node() else {
+            panic!("conversion")
+        };
+        let KernelTermNode::If { arguments } = operand.node() else {
+            panic!("conditional operand")
+        };
+        assert_eq!(arguments[0], guard.kernel_operand());
+        let KernelTermNode::Match(matched) = arguments[1].node() else {
+            panic!("match in true arm")
+        };
+        assert_eq!(matched.arms[0].variant, "Arm");
+        assert_eq!(
+            matched.arguments[1],
+            KernelTerm::numeric_float_convert(
+                ProgramType::Float32,
+                ProgramType::Int32,
+                int32_variable(997667)
+            )
+            .unwrap()
+        );
+        let Some(WrittenWordSlot::Compound(other)) = arguments[2].node().written_word_slot() else {
+            panic!("opaque cast in false arm")
+        };
+        assert!(matches!(
+            other.parts(),
+            [
+                Part::Cast(_, Int32, UInt64),
+                Part::Choice(_),
+                Part::Atom(_),
+                Part::Atom(_)
+            ]
+        ));
+        assert!(!word.has_native_output() && !other.has_native_output());
+        assert!(!call.node().written_call_has_native_output());
+        assert_eq!(
+            (
+                KernelTermExport::machine_export_count(),
+                KernelTermExport::float_export_count()
+            ),
+            before
+        );
+    }
 
     #[test]
     fn a_compound_opens_match_declarations_fold_bounds_and_cast_sources_in_order() {

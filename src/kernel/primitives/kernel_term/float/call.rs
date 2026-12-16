@@ -133,7 +133,7 @@ mod tests {
                     expected.clone(),
                     declared.clone(),
                 )
-                .into_numeric_operand(format.program_type());
+                .numeric_operand(format.program_type());
                 let (name, children) = FloatOperandView::Shared(&root).call().unwrap();
                 assert_eq!(name, "float_result");
                 assert_eq!(children.len(), 2);
