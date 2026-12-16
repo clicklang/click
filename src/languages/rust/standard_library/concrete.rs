@@ -1,7 +1,10 @@
 //! Concrete Rust methods have one source of truth for their signature and
 //! contract. Read only the Rust signature here. Click parses the body with
 //! the caller's types in scope, just for the methods that caller imports.
-use super::super::{names, schema::Type};
+use super::super::{
+    names,
+    schema::{Enum, Type, Variant},
+};
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
@@ -10,6 +13,33 @@ pub(in crate::languages::rust) struct Method<'a> {
     pub parameters: Vec<(String, Type)>,
     pub result: Type,
     pub contract: &'a str,
+}
+
+/// Rust's opaque ParseIntError is distinguished by its IntErrorKind.
+/// Import its bundled unit variants as a named payload of Result.
+pub(in crate::languages::rust) fn parse_int_error() -> Enum {
+    let source = include_str!("../../../../library/rust/num.interface.click");
+    let decl =
+        syn::parse_str::<syn::ItemEnum>(source.trim().strip_prefix("spec ").expect("spec enum"))
+            .expect("bundled Rust error enum");
+    let variants = decl
+        .variants
+        .into_iter()
+        .map(|v| {
+            assert!(matches!(v.fields, syn::Fields::Unit) && v.discriminant.is_none());
+            Variant {
+                name: v.ident.to_string(),
+                fields: vec![],
+                field_names: vec![],
+            }
+        })
+        .collect();
+    Enum {
+        name: decl.ident.to_string(),
+        generic: None,
+        arguments: vec![],
+        variants,
+    }
 }
 
 fn scalar(name: &str) -> Option<Type> {
@@ -60,6 +90,24 @@ fn concrete_type(ty: &syn::Type) -> Option<Type> {
             };
             (args.args.len() == 1).then(|| Type::Enum {
                 name: names::option_type_name(argument),
+            })
+        }
+        syn::Type::Path(path)
+            if path.path.segments.len() == 1 && path.path.segments[0].ident == "Result" =>
+        {
+            let syn::PathArguments::AngleBracketed(args) = &path.path.segments[0].arguments else {
+                return None;
+            };
+            let mut args = args.args.iter();
+            let (Some(syn::GenericArgument::Type(ok)), Some(syn::GenericArgument::Type(err)), None) =
+                (args.next(), args.next(), args.next())
+            else {
+                return None;
+            };
+            let ok = concrete_type(ok)?.scalar_name()?;
+            let err = simple(err)?;
+            (err == "ParseIntError").then(|| Type::Enum {
+                name: names::result_type_name(ok, &err),
             })
         }
         _ => scalar(&simple(ty)?),

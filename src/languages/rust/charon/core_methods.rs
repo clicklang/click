@@ -97,7 +97,11 @@ impl Adapter<'_> {
             return Ok(None);
         };
         let parameters = &declaration.parameters;
-        let pattern = owner == "str" && !callee.generics.types.is_empty();
+        let parse = owner == "str" && method == "parse";
+        if parse && !self.u32_from_str(callee, pointer) {
+            return Err(unsupported("str::parse requires core FromStr for u32"));
+        }
+        let pattern = !parse && owner == "str" && !callee.generics.types.is_empty();
         if pattern
             && (!self.shared_str_pattern(callee, pointer)
                 || !matches!(parameters.as_slice(), [_, (_, Type::StrSlice)]))
@@ -113,7 +117,7 @@ impl Adapter<'_> {
             || callee.signature.abi != a::Abi::Rust
             || call.safety == a::CallSafety::Unsafe
             || !pointer.generics.const_generics.is_empty()
-            || (inherent && !pattern && !pointer.generics.types.is_empty())
+            || (inherent && !parse && !pattern && !pointer.generics.types.is_empty())
             || call.args.len() != parameters.len()
             || callee.signature.inputs.len() != parameters.len()
             || parameters.iter().enumerate().any(|(i, (_, expected))| {
@@ -122,7 +126,9 @@ impl Adapter<'_> {
                     && self.signature_type(&callee.signature.inputs[i]).as_ref() != Ok(expected))
                     || self.signature_type(call.args[i].ty()).as_ref() != Ok(expected)
             })
-            || (inherent && self.signature_type(&callee.signature.output)? != declaration.result)
+            || (inherent
+                && !parse
+                && self.signature_type(&callee.signature.output)? != declaration.result)
             || self.signature_type(&call.dest.ty)? != declaration.result
         {
             return Err(unsupported(&format!(

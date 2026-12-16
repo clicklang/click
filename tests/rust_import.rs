@@ -4908,6 +4908,49 @@ fn check_str_pattern(source: &str, sidecar: &str) {
 
 #[test]
 #[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: verify integer parsing and reject unsupported parse targets"]
+fn charon_str_parse_u32() {
+    let other = Project::new(
+        "pub fn wide(s: &str) -> Result<u64, std::num::ParseIntError> { s.parse::<u64>() }",
+    );
+    let error = other.refresh().unwrap_err();
+    assert!(
+        error.contains("str::parse requires core FromStr for u32"),
+        "{error}"
+    );
+
+    let p = Project::new(
+        r#"pub fn number(s: &str) -> Result<u32, std::num::ParseIntError> { s.parse::<u32>() }
+pub fn fallback(s: &str) -> u32 { match s.parse::<u32>() { Ok(n) => n, Err(_) => 7 } }"#,
+    );
+    let sidecar = r#"import click::rust::str;
+verifying "borrow.rs";
+fn number(s: &str) -> Result<u32, ParseIntError> {
+    ensures str::valid_u32(s) implies (match result { Result::Ok(n) => true, Result::Err(e) => false });
+    ensures str::valid_u32(s) implies (match result { Result::Ok(n) => to_integer(n), Result::Err(e) => 0 }) == str::u32_value(s);
+    ensures not str::valid_u32(s) implies (match result { Result::Ok(n) => false, Result::Err(e) => true });
+}
+fn fallback(s: &str) -> u32 {
+    ensures str::valid_u32(s) implies to_integer(result) == str::u32_value(s);
+    ensures not str::valid_u32(s) implies result == 7u32;
+}"#;
+    fs::write(p.root.join("borrow.click"), sidecar).unwrap();
+    p.refresh().unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(sidecar, &prepared)
+        .unwrap_or_else(|error| panic!("{error:?}"));
+    let wrong = sidecar.replace("result == 7u32", "result == 8u32");
+    assert_ne!(wrong, sidecar);
+    let error = verify_rust_function(&wrong, &prepared, "fallback").unwrap_err();
+    assert_eq!(
+        error.kind(),
+        click::surface::ClickErrorKind::Proof,
+        "{error}"
+    );
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: verify the exact borrowed remainder of strip_prefix"]
 fn charon_str_strip_prefix() {
     let p = Project::new(

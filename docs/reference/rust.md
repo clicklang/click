@@ -1454,6 +1454,15 @@ This is a reported Rust core assumption. The pure specification cast
 Rust's `s.is_ascii()` tests [`utf8::ascii`](library/index.md#utf8ascii)
 over the same bytes. An empty string passes this test.
 
+Rust's `s.parse::<u32>()` returns `Result<u32, ParseIntError>`. It accepts
+an optional ASCII `+` followed by one or more ASCII decimal digits, including
+leading zeros. Empty input, a lone sign, whitespace, minus signs, non-digits
+and overflow give `Err`. The contract leaves the error kind unspecified.
+[`str::valid_u32(s)`](library/index.md#strvalid_u32) describes success and
+[`str::u32_value(s)`](library/index.md#stru32_value) gives the mathematical
+value on success. The importer checks the core `FromStr` implementation
+for `u32`. Other parse targets are unsupported.
+
 Rust's `s.trim_ascii()` returns a borrowed substring with all leading and
 trailing [ASCII whitespace](library/index.md#bytesascii_whitespace) removed.
 For example, `"  café au lait\t"` becomes `"café au lait"`. Vertical tabs

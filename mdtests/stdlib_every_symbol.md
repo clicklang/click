@@ -8,6 +8,8 @@ remain complete.
 The shared UTF-8 operations `utf8::continuation`, `utf8::multibyte`, `utf8::valid_range`, `utf8::valid`, `utf8::ascii`, `utf8::boundary`, `utf8::ascii_valid`, `utf8::empty`, `utf8::endpoints`, `utf8::cover`, `utf8::single`, `utf8::interior`, `utf8::ascii_boundaries`, `utf8::slice`, `utf8::concat` are exercised in
 [utf8_ranges.md](utf8_ranges.md).
 
+The Rust import test `charon_str_parse_u32` checks `Result<u32, ParseIntError>`.
+
 [ASCII trimming](ascii_trim.md) checks `bytes::ascii_trim` and `str::trimmed_ascii`.
 
 The C `strcmp` contract is exercised in [strcmp_content.md](strcmp_content.md).
@@ -986,6 +988,33 @@ theorem docs_use_ends_with(s: Str, p: Str) {
     ensures str::len(p) <= str::len(s) by {
         reveal(str::ends_with(s, p));
         reveal(bytes::ends_with(str::as_ptr(s), str::len(s), str::as_ptr(p), str::len(p)));
+        close();
+    }
+}
+
+theorem lone_plus_is_not_a_number(s: Str) {
+    requires str::len(s) == 1u64;
+    requires str::as_ptr(s)[0u64] == 43u8;
+    ensures str::valid_u32(s) implies false by {
+        intro() {
+            reveal(str::valid_u32(s));
+            reveal(str::u32_start(s));
+            have str::u32_start(s) == 1u64;
+            have str::len(s) - str::u32_start(s) == 0u64;
+            reveal(bytes::valid_decimal_u32(str::as_ptr(s) + str::u32_start(s), str::len(s) - str::u32_start(s)));
+            close();
+        }
+    }
+}
+
+theorem plus_skips_one_byte(s: Str) {
+    requires str::len(s) == 2u64;
+    requires str::as_ptr(s)[0u64] == 43u8;
+    ensures str::u32_value(s) == bytes::decimal_value(str::as_ptr(s) + 1u64, str::len(s) - 1u64) by {
+        reveal(str::u32_value(s));
+        reveal(str::u32_start(s));
+        have str::len(s) > 0u64;
+        have str::u32_start(s) == 1u64;
         close();
     }
 }

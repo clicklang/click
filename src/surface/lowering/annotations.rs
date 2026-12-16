@@ -6500,6 +6500,13 @@ impl AnnotationLowerer<'_> {
                                 SpecExpression::Cast(Box::new(array_ref.pointer), pointer_type);
                         }
                         array_ref.element_type = *view;
+                    } else if matches!(array_ref.pointer, SpecExpression::PointerOffset { .. })
+                        && let Some(pointer_type) = array_ref.element_type.pointer_to()
+                    {
+                        // Byte offsets carry no pointee type. Restore the array's
+                        // element type when binding the predicate parameter.
+                        array_ref.pointer =
+                            SpecExpression::Cast(Box::new(array_ref.pointer), pointer_type);
                     }
                     // A bare read of the parameter is the array's pointer.
                     predicate_environment
