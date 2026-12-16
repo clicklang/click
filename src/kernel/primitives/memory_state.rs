@@ -504,16 +504,19 @@ fn push_havoc_machine(
             [Task::Pointer(pointer.clone())],
         );
     } else {
-        // TODO(M5-delete): X — mixed calls, matches and Integer conversions
-        // still use the exact hash of their written payload.
         use std::hash::{DefaultHasher, Hash, Hasher};
         let mut hasher = DefaultHasher::new();
-        let word = operand.written_predicate_operand();
-        match word.as_ref() {
-            OldMachineTerm::ClickFunctionApplication { .. }
-            | OldMachineTerm::AlgebraicMatch { .. }
-            | OldMachineTerm::IntegerToMachine { .. } => word.hash(&mut hasher),
-            _ => unreachable!("missing havoc identity for machine producer"),
+        let producer = operand.written_producer();
+        if producer.is_click_function_call() || producer.integer_conversion().is_some() {
+            PredicateWord::from_operand(producer).hash(&mut hasher);
+        } else {
+            // TODO(M5-delete): X — the havoc encoding hashes each match arm
+            // structurally. Predicate matches instead use scalar storage keys.
+            let word = operand.written_predicate_operand();
+            match word.as_ref() {
+                OldMachineTerm::AlgebraicMatch { .. } => word.hash(&mut hasher),
+                _ => unreachable!("missing havoc identity for machine producer"),
+            }
         }
         let _ = write!(identity, "click:{:x};", hasher.finish());
     }
@@ -766,6 +769,50 @@ mod call_havoc_local_retention_tests {
             );
             assert!(!root.has_cached_native_argument());
         }
+    }
+
+    #[test]
+    fn havoc_hashes_captured_calls_and_integer_conversions_without_word_output() {
+        use crate::kernel::test_terms as roots;
+        use std::hash::{DefaultHasher, Hash, Hasher};
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let name = "havoc_call";
+        let argument = PureFunctionArgument::SharedMachine(
+            SharedMachineIntegerTerm::from_shared(format, roots::int32_literal(7)).unwrap(),
+        );
+        let application =
+            SharedPureApplication::intern_fixture(name.into(), vec![argument.clone()]);
+        let call = KernelTermImport::for_exact_field_inputs().machine_call(format, &application);
+        let integer: SharedIntegerTerm = IntegerTerm::constant_i64(87).into();
+        let conversion = KernelTerm::integer_to_machine(format, integer.root().clone()).unwrap();
+        let before = KernelTermExport::machine_export_count();
+        let check = |root: &KernelTerm, fields: DefaultHasher| {
+            let key = write_havoc_identity(
+                String::new(),
+                vec![HavocIdentityTask::Machine(root.clone())],
+            );
+            assert_eq!(key, format!("click:{:x};", fields.finish()));
+            assert!(!root.has_exported_machine_leaf());
+        };
+        let mut fields = DefaultHasher::new();
+        7isize.hash(&mut fields);
+        name.hash(&mut fields);
+        [argument].hash(&mut fields);
+        check(&call, fields);
+        assert_eq!(
+            call.captured_machine_application().unwrap().payload_id(),
+            application.payload_id()
+        );
+        assert!(!application.has_native_call_output());
+
+        let mut fields = DefaultHasher::new();
+        11isize.hash(&mut fields);
+        integer.hash(&mut fields);
+        format.hash(&mut fields);
+        check(&conversion, fields);
+        assert_eq!(KernelTermExport::machine_export_count(), before);
     }
 
     #[test]
@@ -2759,36 +2806,48 @@ enum HeldMachineShape {
     FloatArithmetic,
 }
 
-fn held_term_atom(term: &OldMachineTerm, hasher: &mut impl std::hash::Hasher) {
+// Only the head contributes here. A load's point and a count's creation
+// are handled separately when the operand itself is indexed.
+fn hash_held_atom(operand: MachineOperandView<'_>, hash: &mut impl Hasher) -> Option<()> {
     use std::hash::Hash;
-    if matches!(term, OldMachineTerm::PureApplicationCount(_)) {
-        "application count".hash(hasher);
-        return;
+    if let Some(leaf) = operand.written_leaf() {
+        leaf.hash(hash);
+        return Some(());
     }
-    if let Some(leaf) = MachineOperandView::Old(term).written_leaf() {
-        leaf.hash(hasher);
-        return;
-    }
-    let shape = match term {
-        OldMachineTerm::RetainedBinary { format, op, .. } => HeldMachineShape::Binary(*format, *op),
-        OldMachineTerm::RetainedUnary(unary) => {
-            let (format, op, _) = unary.parts();
-            HeldMachineShape::Unary(format, op)
-        }
-        OldMachineTerm::Cast { spelling, .. } => HeldMachineShape::Cast(*spelling),
-        OldMachineTerm::BoolCast { .. } => HeldMachineShape::BoolCast,
-        OldMachineTerm::IntegerToMachine { .. } => HeldMachineShape::IntegerToMachine,
-        OldMachineTerm::PureFunctionApplication { .. } => HeldMachineShape::WordCall,
-        OldMachineTerm::ClickFunctionApplication { .. } => HeldMachineShape::Call,
-        OldMachineTerm::If { .. } => HeldMachineShape::Conditional,
-        OldMachineTerm::MemoryLoad(..) => HeldMachineShape::Read,
-        OldMachineTerm::IntegerAddress(..) => HeldMachineShape::Address,
-        OldMachineTerm::RangeFold { .. } => HeldMachineShape::Fold,
-        OldMachineTerm::AlgebraicMatch { .. } => HeldMachineShape::Match,
-        OldMachineTerm::FloatArithmetic(_) => HeldMachineShape::FloatArithmetic,
-        _ => unreachable!("count and leaves handled above"),
+    let shape = if let Some((format, op, _)) = operand.binary_roots() {
+        HeldMachineShape::Binary(format, op)
+    } else if let Some((format, op, _)) = operand.unary() {
+        HeldMachineShape::Unary(format, op)
+    } else if let Some((spelling, ..)) = operand.cast() {
+        HeldMachineShape::Cast(spelling)
+    } else if operand.boolean_conversion().is_some() {
+        HeldMachineShape::BoolCast
+    } else if operand.integer_conversion().is_some() {
+        HeldMachineShape::IntegerToMachine
+    } else if operand.conditional_view().is_some() {
+        HeldMachineShape::Conditional
+    } else if operand.integer_address().is_some() {
+        HeldMachineShape::Address
+    } else if operand.is_match() {
+        HeldMachineShape::Match
+    } else if operand.fold().is_some() {
+        HeldMachineShape::Fold
+    } else if operand.float_operation().is_some() {
+        HeldMachineShape::FloatArithmetic
+    } else if operand.counted_application().is_some() {
+        "application count".hash(hash);
+        return Some(());
+    } else if operand.is_click_function_call() {
+        HeldMachineShape::Call
+    } else if operand.word_call().is_some() {
+        HeldMachineShape::WordCall
+    } else if operand.written_read_parts().is_some() {
+        HeldMachineShape::Read
+    } else {
+        return None;
     };
-    shape.hash(hasher);
+    shape.hash(hash);
+    Some(())
 }
 
 pub(crate) fn held_read_fingerprint() -> u64 {
@@ -2821,14 +2880,64 @@ fn held_load_key_hash((load, kind): (&Load, LoadKind)) -> Option<u64> {
     held_read_key_hash(load.point(), load.cell().shared(), kind)
 }
 
-/// The holding fingerprint of a machine operand in either form: the key a
-/// local, a call step and a recorded cell holding it are indexed under. A
-/// shared root is keyed from its own node, without exporting it.
+/// Local names, call steps and recorded cells use the same shallow key.
+/// Only an immediate binary includes the heads of its two arguments.
+/// Full identity is checked within each bucket.
 pub(crate) fn held_operand_fingerprint(operand: MachineOperandView<'_>) -> Option<u64> {
-    match operand {
-        MachineOperandView::Old(term) => Some(held_term_fingerprint(term)),
-        MachineOperandView::Shared(root) => held_kernel_term_fingerprint(root),
+    use KernelTermNode as N;
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hash = DefaultHasher::new();
+    if let MachineOperandView::Shared(root) = operand {
+        if matches!(root.ty(), KernelType::Algebraic(_)) {
+            let N::Variable(variable) = root.node() else {
+                return None;
+            };
+            ("algebraic", variable).hash(&mut hash);
+            return Some(hash.finish());
+        }
+        if hash_held_call(root, &mut hash) {
+            return Some(hash.finish());
+        }
     }
+    let producer = match operand {
+        MachineOperandView::Shared(root) => {
+            MachineOperandView::Shared(root.retained_observation_producer())
+        }
+        MachineOperandView::Old(_) => operand,
+    };
+    if let Some(count) = producer.counted_application() {
+        hash_held_count(count.payload_creation(), &mut hash);
+        return Some(hash.finish());
+    }
+    let children = match operand {
+        MachineOperandView::Shared(root) => {
+            held_kernel_term_atom(root, &mut hash)?;
+            match root.node() {
+                N::MachineBinary { arguments, .. } | N::FloatBinary { arguments, .. } => {
+                    Some(arguments.each_ref())
+                }
+                _ => None,
+            }
+        }
+        MachineOperandView::Old(_) => {
+            hash_held_atom(operand, &mut hash)?;
+            operand
+                .binary_roots()
+                .map(|(_, _, children)| children)
+                .or_else(|| {
+                    operand
+                        .float_operation()?
+                        .binary_roots()
+                        .map(|(_, children)| children)
+                })
+        }
+    };
+    if let Some(children) = children {
+        for child in children {
+            held_kernel_term_atom(child, &mut hash)?;
+        }
+    }
+    Some(hash.finish())
 }
 
 /// The read identity of an operand being raised, when it is a read.
@@ -2890,37 +2999,6 @@ pub(crate) fn recorded_integer_of(operand: MachineOperandView<'_>) -> Option<Rec
             Some(RecordedInteger::Read(load.id(), kind))
         }),
     }
-}
-
-/// A constant-time fingerprint of a term: its root's variant and, for a
-/// variable, constant or opaque handle, its payload, and for a format-carrying operator its
-/// format and operator, and the same of a binary node's two
-/// operands. A top-level count uses its written application identity.
-/// A lookup compares the candidates in its fingerprint bucket.
-// TODO(M5-delete): B — execution_value and descriptor_values key written
-// words by this; it goes with their written storage keys.
-pub(crate) fn held_term_fingerprint(term: &OldMachineTerm) -> u64 {
-    use std::hash::Hasher;
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    if let Some(application) = MachineOperandView::Old(term).counted_application() {
-        hash_held_count(application.payload_creation(), &mut hasher);
-        return hasher.finish();
-    }
-    held_term_atom(term, &mut hasher);
-    if let OldMachineTerm::RetainedBinary { left, right, .. } = term {
-        for operand in [left, right] {
-            held_kernel_term_atom(operand.root(), &mut hasher)
-                .expect("a stored binary operand has a machine head");
-        }
-    } else if let OldMachineTerm::FloatArithmetic(operation) = term
-        && operation.operator().is_some()
-    {
-        for operand in operation.operands() {
-            held_kernel_term_atom(operand, &mut hasher)
-                .expect("a stored floating operand has a machine head");
-        }
-    }
-    hasher.finish()
 }
 
 fn hash_held_call(term: &KernelTerm, hash: &mut impl Hasher) -> bool {
@@ -3019,40 +3097,18 @@ fn held_kernel_term_atom(mut term: &KernelTerm, hash: &mut impl Hasher) -> Optio
         };
         crate::instrumentation::record_deterministic_work(1);
     }
-    if let Some(leaf) = MachineOperandView::Shared(term).written_leaf() {
-        leaf.hash(hash);
-        return Some(());
-    }
-    if matches!(
-        term.integer_read_form(),
-        Some(crate::kernel::IntegerReadForm::Slot(..))
-    ) {
-        HeldMachineShape::Read.hash(hash);
-        return Some(());
-    }
     let shape = match term.node() {
-        N::MachineBinary {
-            format, operator, ..
-        } => HeldMachineShape::Binary(*format, *operator),
-        N::MachineUnary {
-            format, operator, ..
-        } => HeldMachineShape::Unary(*format, *operator),
-        N::MachineCast { encoding, .. } => HeldMachineShape::Cast(*encoding),
-        N::BoolCast { .. } => HeldMachineShape::BoolCast,
-        N::IntegerToMachine { .. } => HeldMachineShape::IntegerToMachine,
-        N::If { .. } => HeldMachineShape::Conditional,
-        N::Match(_) => HeldMachineShape::Match,
         N::FloatConvert { .. } => HeldMachineShape::WordCall,
         N::FloatCall(_) => HeldMachineShape::Call,
-        N::FloatNegate { .. } | N::FloatBinary { .. } => HeldMachineShape::FloatArithmetic,
         N::MemoryLoad { .. } | N::FloatRead(_) => HeldMachineShape::Read,
-        N::IntegerAddress { .. } => HeldMachineShape::Address,
-        N::Fold(_) => HeldMachineShape::Fold,
-        N::ApplicationCount(_) => {
-            "application count".hash(hash);
-            return Some(());
+        _ if matches!(
+            term.integer_read_form(),
+            Some(crate::kernel::IntegerReadForm::Slot(..))
+        ) =>
+        {
+            HeldMachineShape::Read
         }
-        _ => return None,
+        _ => return hash_held_atom(MachineOperandView::Shared(term), hash),
     };
     shape.hash(hash);
     Some(())
@@ -3089,9 +3145,6 @@ fn same_read_up_to_written_point(held: &KernelTerm, term: &KernelTerm) -> bool {
     }
 }
 
-/// The existing local-name index key, read from common roots and their two
-/// immediate binary children. Hash their written shapes directly without
-/// constructing operands to obtain a native variant tag.
 /// Whether the held value `held` is the machine integer `term`: the exact
 /// match a local or a call step's result holding `term` passes after its
 /// fingerprint bucket selected it.
@@ -3134,32 +3187,7 @@ fn held_value_is_kernel_integer(held: &StoredExecutionValue, term: &KernelTerm) 
 }
 
 pub(in crate::kernel) fn held_kernel_term_fingerprint(term: &KernelTerm) -> Option<u64> {
-    use std::hash::{Hash, Hasher};
-    if matches!(term.ty(), KernelType::Algebraic(_)) {
-        let KernelTermNode::Variable(variable) = term.node() else {
-            return None;
-        };
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        ("algebraic", variable).hash(&mut hasher);
-        return Some(hasher.finish());
-    }
-    let mut hash = std::collections::hash_map::DefaultHasher::new();
-    if hash_held_call(term, &mut hash) {
-        return Some(hash.finish());
-    }
-    let producer = term.retained_observation_producer();
-    if let Some(application) = MachineOperandView::Shared(producer).counted_application() {
-        hash_held_count(application.payload_creation(), &mut hash);
-        return Some(hash.finish());
-    }
-    held_kernel_term_atom(term, &mut hash)?;
-    if let KernelTermNode::MachineBinary { arguments, .. }
-    | KernelTermNode::FloatBinary { arguments, .. } = term.node()
-    {
-        held_kernel_term_atom(&arguments[0], &mut hash)?;
-        held_kernel_term_atom(&arguments[1], &mut hash)?;
-    }
-    Some(hash.finish())
+    held_operand_fingerprint(MachineOperandView::Shared(term))
 }
 
 /// A concrete cell's held-integer fingerprint, as the recorded-cell index
@@ -14296,6 +14324,37 @@ mod local_variable_spelling_tests {
     }
 
     #[test]
+    fn held_operator_keys_stop_after_the_two_immediate_children() {
+        use crate::kernel::{MachineCastSpelling, test_terms as t};
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let guard = StoredConditionTerm::variable(Variable(971_034));
+        let mut child = t::int32_variable(971_035);
+        let mut expected = DefaultHasher::new();
+        HeldMachineShape::Binary(format, MachineBinaryOp::Add).hash(&mut expected);
+        HeldMachineShape::Cast(MachineCastSpelling::Generic).hash(&mut expected);
+        HeldMachineShape::Conditional.hash(&mut expected);
+        let exports = KernelTermExport::machine_export_count();
+        for _ in 0..64 {
+            let wide = t::machine_cast(format, MachineIntegerType::Int64, child.clone());
+            let cast = t::machine_cast(MachineIntegerType::Int64, format, wide);
+            let choice = KernelTerm::machine_if_shared(
+                format,
+                [guard.kernel_operand(), child, cast.clone()],
+            );
+            child = t::int32_add(cast, choice);
+            let (key, work) = crate::instrumentation::measure_deterministic_work(|| {
+                held_kernel_term_fingerprint(&child)
+            });
+            assert_eq!(key, Some(expected.finish()));
+            assert_eq!(work, 0);
+            assert!(!child.has_cached_machine_leaf());
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
     fn held_binary_heads_keep_matches_and_numeric_conversions_in_the_same_bucket() {
         use crate::kernel::{KernelMatch, WrittenWordSlot, test_terms};
         use std::hash::{DefaultHasher, Hash, Hasher};
@@ -14327,7 +14386,10 @@ mod local_variable_spelling_tests {
         for child in [matched.clone(), matched.opened_written_machine().unwrap()] {
             let root = KernelTerm::machine_binary_shared(format, op, [child, conversion.clone()]);
             let written = root.written_operator().unwrap();
-            assert_eq!(held_term_fingerprint(&written), expected.finish());
+            assert_eq!(
+                held_operand_fingerprint((&written).into()),
+                Some(expected.finish())
+            );
             assert_eq!(held_kernel_term_fingerprint(&root), Some(expected.finish()));
         }
         assert!(!matched.written_compound_has_native_output());
