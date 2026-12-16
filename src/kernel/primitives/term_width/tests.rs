@@ -198,6 +198,73 @@ fn nested_word_arguments_check_their_own_widths_without_opening_the_call() {
 }
 
 #[test]
+fn compound_widths_report_the_source_and_collect_selected_variable_widths_without_export() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let cast = KernelTerm::fixture_written_cast(Ty::UInt64, Ty::Int32, int32_literal(1));
+    let choice = KernelTerm::fixture_written_choice(
+        Ty::Int32,
+        StoredConditionTerm::variable(Variable(1_048_152)),
+        [int32_literal(1), uint64_literal(2)],
+    );
+    let id = Variable(1_048_153);
+    let variable = machine_variable(Ty::Int32, id);
+    let converted = KernelTerm::fixture_written_cast(Ty::Int32, Ty::UInt64, variable.clone());
+    let selected = KernelTerm::fixture_written_choice(
+        Ty::UInt64,
+        StoredConditionTerm::variable(Variable(1_048_154)),
+        [variable, uint64_literal(2)],
+    );
+    let exports = KernelTermExport::machine_export_count();
+    assert_eq!(
+        MachineOperandView::Shared(&cast).root_width(),
+        Some(CarrierWidth::Bits32)
+    );
+    assert_eq!(MachineOperandView::Shared(&choice).root_width(), None);
+    assert_eq!(
+        MachineOperandView::Shared(&converted).root_width(),
+        Some(CarrierWidth::Bits64)
+    );
+    assert_eq!(MachineOperandView::Shared(&selected).root_width(), None);
+    for (input, site, expected, found) in [
+        (
+            &cast,
+            "MachineIntegerCast operand",
+            CarrierWidth::Bits64,
+            CarrierWidth::Bits32,
+        ),
+        (
+            &choice,
+            "If arms",
+            CarrierWidth::Bits32,
+            CarrierWidth::Bits64,
+        ),
+    ] {
+        assert_eq!(
+            width(input),
+            Err(WidthMismatch {
+                site,
+                expected,
+                found
+            })
+        );
+    }
+    for (input, expected) in [
+        (&converted, CarrierWidth::Bits32),
+        (&selected, CarrierWidth::Bits64),
+    ] {
+        assert_eq!(width(input), Ok(Some(CarrierWidth::Bits64)));
+        assert_eq!(
+            collect_condition_variable_widths(|| width(input).err()),
+            Ok(vec![(id, expected)])
+        );
+    }
+    for input in [cast, choice, converted, selected] {
+        assert!(!input.written_compound_has_native_output());
+    }
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+}
+
+#[test]
 fn a_comparison_takes_operands_of_the_width_it_names() {
     use crate::kernel::test_terms::{int32_literal, int64_literal, machine_variable};
     let wide = int64_literal(1);
