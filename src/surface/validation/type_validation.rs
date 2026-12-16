@@ -4346,69 +4346,8 @@ fn validate_pointer_cast_operands(
 }
 
 fn interface_type_from_program_type(target_type: &ProgramType) -> Option<InterfaceType> {
-    match target_type {
-        ProgramType::Parameter(name) => Some(InterfaceType::Parameter(*name)),
-        ProgramType::ParameterPointer(name) => Some(InterfaceType::ParameterPointer(*name)),
-        ProgramType::Int128 => Some(InterfaceType::Int128),
-        ProgramType::UInt128 => Some(InterfaceType::UInt128),
-
-        ProgramType::Bool => Some(InterfaceType::Bool),
-        ProgramType::Int8 => Some(InterfaceType::Int8),
-        ProgramType::Int16 => Some(InterfaceType::Int16),
-        ProgramType::Int32 => Some(InterfaceType::Int32),
-        ProgramType::UInt8 => Some(InterfaceType::UInt8),
-        ProgramType::UInt16 => Some(InterfaceType::UInt16),
-        ProgramType::UInt32 => Some(InterfaceType::UInt32),
-        ProgramType::Int32Pointer => Some(InterfaceType::Int32Pointer),
-        ProgramType::UInt8Pointer => Some(InterfaceType::UInt8Pointer),
-        ProgramType::Int32PointerPointer => Some(InterfaceType::Int32PointerPointer),
-        ProgramType::UInt8PointerPointer => Some(InterfaceType::UInt8PointerPointer),
-        ProgramType::FunctionPointer(signature) => Some(InterfaceType::FunctionPointer(*signature)),
-        ProgramType::Void | ProgramType::Int32Array(_) | ProgramType::UInt8Array(_) => None,
-        ProgramType::SlicePointer(element) => Some(InterfaceType::Slice(*element)),
-        ProgramType::Int64 => Some(InterfaceType::Int64(LongRank::Long)),
-        ProgramType::UInt64 => Some(InterfaceType::UInt64(LongRank::Long)),
-        ProgramType::Float32 => Some(InterfaceType::Float32),
-        ProgramType::Float64 => Some(InterfaceType::Float64),
-        ProgramType::VoidPointer => Some(InterfaceType::VoidPointer),
-        ProgramType::VoidPointerPointer => Some(InterfaceType::VoidPointerPointer),
-        ProgramType::Pointer => Some(InterfaceType::Pointer),
-        ProgramType::Int8Pointer => Some(InterfaceType::Int8Pointer),
-        ProgramType::Int16Pointer => Some(InterfaceType::Int16Pointer),
-        ProgramType::UInt16Pointer => Some(InterfaceType::UInt16Pointer),
-        ProgramType::UInt32Pointer => Some(InterfaceType::UInt32Pointer),
-        ProgramType::Int64Pointer => Some(InterfaceType::Int64Pointer(LongRank::Long)),
-        ProgramType::Int128Pointer => Some(InterfaceType::Int128Pointer),
-        ProgramType::UInt64Pointer => Some(InterfaceType::UInt64Pointer(LongRank::Long)),
-        ProgramType::UInt128Pointer => Some(InterfaceType::UInt128Pointer),
-        ProgramType::Int8PointerPointer => Some(InterfaceType::Int8PointerPointer),
-        ProgramType::Int16PointerPointer => Some(InterfaceType::Int16PointerPointer),
-        ProgramType::UInt16PointerPointer => Some(InterfaceType::UInt16PointerPointer),
-        ProgramType::UInt32PointerPointer => Some(InterfaceType::UInt32PointerPointer),
-        ProgramType::Int64PointerPointer => {
-            Some(InterfaceType::Int64PointerPointer(LongRank::Long))
-        }
-        ProgramType::Int128PointerPointer => Some(InterfaceType::Int128PointerPointer),
-        ProgramType::UInt64PointerPointer => {
-            Some(InterfaceType::UInt64PointerPointer(LongRank::Long))
-        }
-        ProgramType::UInt128PointerPointer => Some(InterfaceType::UInt128PointerPointer),
-        ProgramType::Float32Pointer => Some(InterfaceType::Float32Pointer),
-        ProgramType::Float64Pointer => Some(InterfaceType::Float64Pointer),
-        ProgramType::Float32PointerPointer => Some(InterfaceType::Float32PointerPointer),
-        ProgramType::Float64PointerPointer => Some(InterfaceType::Float64PointerPointer),
-        ProgramType::Int8Array(_) => None,
-        ProgramType::Int16Array(_)
-        | ProgramType::UInt16Array(_)
-        | ProgramType::UInt32Array(_)
-        | ProgramType::Int128Array(_)
-        | ProgramType::Int64Array(_)
-        | ProgramType::UInt128Array(_)
-        | ProgramType::UInt64Array(_)
-        | ProgramType::Float32Array(_)
-        | ProgramType::Float64Array(_)
-        | ProgramType::PointerArray(_, _) => None,
-    }
+    (*target_type != ProgramType::Void && target_type.array_element_type().is_none())
+        .then(|| generics::interface_type_from_program_type(*target_type))
 }
 
 pub(in crate::surface) fn infer_program_expression_type(
@@ -4569,70 +4508,8 @@ pub(in crate::surface) fn infer_program_expression_type(
         ProgramExpression::Load(pointer) => {
             infer_program_expression_type(pointer, variables).and_then(pointer_element_type)
         }
-        ProgramExpression::TypedLoad { value_type, .. } => Some(match value_type {
-            ProgramType::Parameter(name) => InterfaceType::Parameter(*name),
-            ProgramType::ParameterPointer(name) => InterfaceType::ParameterPointer(*name),
-            ProgramType::Void => return None,
-            ProgramType::Bool => InterfaceType::Bool,
-            ProgramType::VoidPointer => InterfaceType::VoidPointer,
-            ProgramType::VoidPointerPointer => InterfaceType::VoidPointerPointer,
-            ProgramType::Pointer => InterfaceType::Pointer,
-            ProgramType::Int8 => InterfaceType::Int8,
-            ProgramType::Int16 => InterfaceType::Int16,
-            ProgramType::Int32 => InterfaceType::Int32,
-            ProgramType::UInt8 => InterfaceType::UInt8,
-            ProgramType::UInt16 => InterfaceType::UInt16,
-            ProgramType::UInt32 => InterfaceType::UInt32,
-            ProgramType::Int64 => InterfaceType::Int64(LongRank::Long),
-            ProgramType::UInt64 => InterfaceType::UInt64(LongRank::Long),
-            ProgramType::Int128 => InterfaceType::Int128,
-            ProgramType::UInt128 => InterfaceType::UInt128,
-            ProgramType::Float32 => InterfaceType::Float32,
-            ProgramType::Float64 => InterfaceType::Float64,
-            ProgramType::Int32Pointer => InterfaceType::Int32Pointer,
-            ProgramType::UInt8Pointer => InterfaceType::UInt8Pointer,
-            ProgramType::Int8Pointer => InterfaceType::Int8Pointer,
-            ProgramType::Int16Pointer => InterfaceType::Int16Pointer,
-            ProgramType::UInt16Pointer => InterfaceType::UInt16Pointer,
-            ProgramType::UInt32Pointer => InterfaceType::UInt32Pointer,
-            ProgramType::Int64Pointer => InterfaceType::Int64Pointer(LongRank::Long),
-            ProgramType::Int128Pointer => InterfaceType::Int128Pointer,
-            ProgramType::UInt64Pointer => InterfaceType::UInt64Pointer(LongRank::Long),
-            ProgramType::UInt128Pointer => InterfaceType::UInt128Pointer,
-            ProgramType::Int8PointerPointer => InterfaceType::Int8PointerPointer,
-            ProgramType::Int16PointerPointer => InterfaceType::Int16PointerPointer,
-            ProgramType::UInt16PointerPointer => InterfaceType::UInt16PointerPointer,
-            ProgramType::Int32PointerPointer => InterfaceType::Int32PointerPointer,
-            ProgramType::UInt8PointerPointer => InterfaceType::UInt8PointerPointer,
-            ProgramType::UInt32PointerPointer => InterfaceType::UInt32PointerPointer,
-            ProgramType::Int64PointerPointer => InterfaceType::Int64PointerPointer(LongRank::Long),
-            ProgramType::Int128PointerPointer => InterfaceType::Int128PointerPointer,
-            ProgramType::UInt64PointerPointer => {
-                InterfaceType::UInt64PointerPointer(LongRank::Long)
-            }
-            ProgramType::UInt128PointerPointer => InterfaceType::UInt128PointerPointer,
-            ProgramType::Float32Pointer => InterfaceType::Float32Pointer,
-            ProgramType::Float64Pointer => InterfaceType::Float64Pointer,
-            ProgramType::Float32PointerPointer => InterfaceType::Float32PointerPointer,
-            ProgramType::Float64PointerPointer => InterfaceType::Float64PointerPointer,
-            ProgramType::FunctionPointer(signature) => InterfaceType::FunctionPointer(*signature),
-            ProgramType::Int32Array(length) => InterfaceType::Int32Array(*length),
-            ProgramType::UInt8Array(length) => InterfaceType::UInt8Array(*length),
-            ProgramType::Int8Array(length) => InterfaceType::Int8Array(*length),
-            ProgramType::Int16Array(length) => InterfaceType::Int16Array(*length),
-            ProgramType::UInt16Array(length) => InterfaceType::UInt16Array(*length),
-            ProgramType::UInt32Array(length) => InterfaceType::UInt32Array(*length),
-            ProgramType::Int64Array(length) => InterfaceType::Int64Array(LongRank::Long, *length),
-            ProgramType::Int128Array(length) => InterfaceType::Int128Array(*length),
-            ProgramType::UInt64Array(length) => InterfaceType::UInt64Array(LongRank::Long, *length),
-            ProgramType::UInt128Array(length) => InterfaceType::UInt128Array(*length),
-            ProgramType::Float32Array(length) => InterfaceType::Float32Array(*length),
-            ProgramType::Float64Array(length) => InterfaceType::Float64Array(*length),
-            ProgramType::PointerArray(element, length) => {
-                InterfaceType::PointerArray(*element, LongRank::Long, *length)
-            }
-            ProgramType::SlicePointer(element) => InterfaceType::Slice(*element),
-        }),
+        ProgramExpression::TypedLoad { value_type, .. } => (*value_type != ProgramType::Void)
+            .then(|| generics::interface_type_from_program_type(*value_type)),
         ProgramExpression::Index(base, _) => {
             infer_program_expression_type(base, variables).and_then(pointer_element_type)
         }
