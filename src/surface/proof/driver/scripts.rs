@@ -61,6 +61,24 @@ struct Partition {
 }
 
 impl ReturnJoinFacts {
+    // Walk the incoming delta, never the inherited context.
+    pub(in crate::surface::proof) fn join(self, next: Self) -> Result<Self, ClickError> {
+        let (Some(current), Some(mut delta)) = (self.0, next.0) else {
+            return Ok(Self::default());
+        };
+        crate::instrumentation::record_deterministic_work(delta.len());
+        delta.retain(|key, spelling| {
+            let Some(previous) = current.get(key) else {
+                return false;
+            };
+            if previous.is_some() {
+                *spelling = previous.clone();
+            }
+            true
+        });
+        Ok(Self(Some(delta)))
+    }
+
     pub(in crate::surface::proof) fn include(
         &mut self,
         entry: &Proof<'_>,
@@ -1255,38 +1273,49 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                         proof.split_focused_if(proof_if.condition.clone())?;
                     let marker = split_proof.checkpoint();
                     let mut entered = split_proof.clone();
-                    let mut common_facts = ReturnJoinFacts::default();
+                    use crate::surface::proof::driver::branching::{ArmResult, interpret_arms};
                     let negated = SyntaxProposition::Not(Box::new(proof_if.condition.clone()));
-                    for (arm, (name, body, condition)) in [
-                        ("then", &proof_if.then_tactics, &proof_if.condition),
-                        ("else", &proof_if.else_tactics, &negated),
-                    ]
-                    .into_iter()
-                    .enumerate()
-                    {
-                        let locations = (0..body.len())
-                            .map(|slot| sites[index].in_arm(arm, name, slot))
-                            .collect::<Vec<_>>();
-                        entered = entered
-                            .focus_branch(ids[arm])?
-                            .restore_branch_local_scope_from(&split_proof)
-                            .driver()
-                            .run_proposition_arm(
-                                body,
-                                &locations,
-                                implicit_tail,
-                                interface.as_ref(),
-                                common.as_deref_mut().map(|common| ReturnedArm {
-                                    common,
-                                    root: &proof,
-                                    assumption: Some(condition),
-                                }),
-                                &mut partition,
-                            )?;
-                        if !entered.focused_discharged() {
-                            common_facts.include_with_case(&proof, &entered, Some(condition))?;
-                        }
-                    }
+                    let result = interpret_arms(
+                        [
+                            ("then", &proof_if.then_tactics, &proof_if.condition),
+                            ("else", &proof_if.else_tactics, &negated),
+                        ]
+                        .into_iter()
+                        .enumerate(),
+                        |(arm, (name, body, condition))| {
+                            let locations = (0..body.len())
+                                .map(|slot| sites[index].in_arm(arm, name, slot))
+                                .collect::<Vec<_>>();
+                            entered = entered
+                                .focus_branch(ids[arm])?
+                                .restore_branch_local_scope_from(&split_proof)
+                                .driver()
+                                .run_proposition_arm(
+                                    body,
+                                    &locations,
+                                    implicit_tail,
+                                    interface.as_ref(),
+                                    common.as_deref_mut().map(|common| ReturnedArm {
+                                        common,
+                                        root: &proof,
+                                        assumption: Some(condition),
+                                    }),
+                                    &mut partition,
+                                )?;
+                            let mut facts = ReturnJoinFacts::default();
+                            let result = if entered.focused_discharged() {
+                                ArmResult::continuing(facts, ()).finish()
+                            } else if entered.facts().holds_false() {
+                                ArmResult::continuing(facts, ()).refute()
+                            } else {
+                                facts.include_with_case(&proof, &entered, Some(condition))?;
+                                ArmResult::continuing(facts, ())
+                            };
+                            Ok(result)
+                        },
+                        ReturnJoinFacts::join,
+                    )?;
+                    let common_facts = result.continuation.unwrap_or_default();
                     proof = entered
                         .join_proposition_branch(
                             &proof,

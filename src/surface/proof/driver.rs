@@ -6,6 +6,8 @@
 //! helper visibility while moving orchestration off the Proof interface.
 use super::proof_object::{Proof, ProofScope};
 
+pub(in crate::surface::proof) mod branching;
+
 pub(in crate::surface) struct ProofDriver<'p, P> {
     pub(in crate::surface::proof) proof: &'p P,
 }

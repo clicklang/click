@@ -14213,7 +14213,8 @@ fn terminal_execution_branch_retains_distinct_outcomes_as_a_logical_if() {
                     else_tactics: Default::default(),
                 },
             })
-            .unwrap();
+            .unwrap()
+            .evidence;
         assert!(did_fork);
         let forked_execution = forked.execution().unwrap();
         let forked_paths = forked_execution.core.frontier.execution().unwrap().paths();

@@ -18,10 +18,7 @@ pub(in crate::surface::proof) enum Decline {
     Shape,
     /// The structural driver reached this tactic, named with its execution
     /// index, and could not place what its arms or continuation hold there.
-    Unplaced {
-        tactic: &'static str,
-        index: usize,
-    },
+    Unplaced { tactic: &'static str, index: usize },
     /// A C branch arm completed a loop-rule path instead of falling through.
     LoopArmTransfer,
     /// The arm that continues past a split, a `branch` or a proof `if` whose
@@ -37,7 +34,6 @@ pub(in crate::surface::proof) enum Decline {
     /// A terminal model match has a written continuation.
     TerminalMatchContinuation(usize),
     /// A terminal proposition split has a written continuation.
-    TerminalIfContinuation(usize),
     TerminalCasesContinuation(usize),
 }
 
@@ -640,12 +636,14 @@ fn defer_post_execution_case_split<'a>(
             expansion_capture,
         );
     }
-    let has_finishing_arm = [then_branch, else_branch]
-        .into_iter()
-        .any(|arm| arm.effect().direct);
+    let cases_finish = disjunction
+        && [then_branch, else_branch]
+            .into_iter()
+            .any(|arm| arm.effect().direct);
     // A nested logical split on a fixed outcome can leave both a
     // discharged case and an open claim. Keep it on that claim's proof.
-    if !has_finishing_arm
+    if disjunction
+        && !cases_finish
         && return_fact_assertions(ensuring).is_some()
         && (then_branch.effect().nested || else_branch.effect().nested)
         && let (Some(left), Some(right)) = (
@@ -653,21 +651,12 @@ fn defer_post_execution_case_split<'a>(
             lower_return_script(else_branch, ensuring.is_some(), true),
         )
     {
-        let tactic = if disjunction {
-            ProofTactic::Cases(ProofCases::from_binary_with_ensuring(
-                condition,
-                ensuring.map(<[_]>::to_vec),
-                left,
-                right,
-            ))
-        } else {
-            ProofTactic::If(ProofIf {
-                condition: condition.clone(),
-                ensuring: ensuring.map(<[_]>::to_vec),
-                then_tactics: left,
-                else_tactics: right,
-            })
-        };
+        let tactic = ProofTactic::Cases(ProofCases::from_binary_with_ensuring(
+            condition,
+            ensuring.map(<[_]>::to_vec),
+            left,
+            right,
+        ));
         return Ok(Ok(proof.defer_post_execution_source_tactic(
             index,
             source_index,
@@ -693,7 +682,7 @@ fn defer_post_execution_case_split<'a>(
         }
     }
     if disjunction
-        && !has_finishing_arm
+        && !cases_finish
         && let Some(assertions) = ensuring
     {
         let join = return_cases_fact_join(condition, Some(assertions), then_branch, else_branch)
@@ -723,21 +712,6 @@ fn defer_post_execution_case_split<'a>(
         bindings,
         false
     )));
-    let nested = then_tactics
-        .iter()
-        .chain(else_tactics.iter())
-        .any(|tactic| {
-            matches!(
-                tactic.tactic,
-                PostExecutionTactic::If { .. } | PostExecutionTactic::Match { .. }
-            )
-        });
-    let explicit_cursor = !disjunction
-        && deferred_post_execution_if_is_explicit_path_cursor(
-            condition,
-            &then_tactics,
-            &else_tactics,
-        );
     let tactic = PostExecutionTactic::If {
         condition: condition.clone(),
         disjunction,
@@ -754,15 +728,14 @@ fn defer_post_execution_case_split<'a>(
         source_index,
         tactic,
     };
-    let needs_split = !deferred.reads_deferred_binding
-        && (nested
-            || !explicit_cursor
-                && !proof.post_execution_if_is_path_decided(condition, disjunction)?);
-    let split = needs_split.then(|| proof.driver().split_outcome_paths(&deferred));
+    // A recorded decision still enters an arm. Let the partitioner follow
+    // that edge so a nested exit has the same owner as an undecided split.
+    let split =
+        (!deferred.reads_deferred_binding).then(|| proof.driver().split_outcome_paths(&deferred));
     let mut terminal = false;
     let needs_join = deferred.reads_deferred_binding
         || match &split {
-            Some(Ok((_, forked))) => *forked,
+            Some(Ok(result)) => result.evidence.1,
             Some(Err(OutcomeSplitFailure::Partition(_) | OutcomeSplitFailure::Condition(_))) => {
                 !disjunction
             }
@@ -784,13 +757,19 @@ fn defer_post_execution_case_split<'a>(
     }
     if let Some(split) = split {
         match split {
-            Ok((split, forked)) => {
-                if forked && !has_finishing_arm && ensuring.is_some() {
+            Ok(result) => {
+                let (split, forked) = result.evidence;
+                let private = if disjunction {
+                    cases_finish
+                } else {
+                    result.departures.finished
+                };
+                if forked && !private && ensuring.is_some() {
                     return Err(split
                         .at_source_tactic(source_index)
                         .attach_step_diagnostic(post_execution_if_forks_the_proof()));
                 }
-                terminal = forked && !has_finishing_arm;
+                terminal = (!disjunction && result.continuation.is_none()) || (forked && !private);
                 proof = split;
             }
             Err(OutcomeSplitFailure::Obligation(error)) => return Err(error),
@@ -811,7 +790,7 @@ fn defer_post_execution_case_split<'a>(
         expansion_capture,
     )?;
     Ok(Ok(
-        if terminal || (then_branch.effect().direct && else_branch.effect().direct) {
+        if terminal || (disjunction && then_branch.effect().direct && else_branch.effect().direct) {
             scheduled.finish_execution_split(if disjunction { "cases" } else { "if" })?
         } else {
             scheduled
@@ -1017,7 +996,8 @@ fn defer_post_execution_match<'a>(
         proof
     } else {
         match proof.driver().split_outcome_paths(&deferred) {
-            Ok((split, forked)) => {
+            Ok(result) => {
+                let (split, forked) = result.evidence;
                 // A match that selects one constructor per checked outcome
                 // can continue on those same outcomes. A newly forked cursor
                 // cannot run a shared continuation on each of its copies.
@@ -1056,14 +1036,6 @@ pub(in crate::surface::proof) fn terminal_match_continuation_error() -> ClickErr
         "this `match` has no shared continuation. Put the remaining tactics inside the arms or establish a common interface with `ensuring`",
     )
     .with_failed_tactic("match")
-    .with_proof_refusal(ProofRefusal::Tactic)
-}
-
-pub(in crate::surface::proof) fn terminal_if_continuation_error() -> ClickError {
-    ClickError::new(
-        "this `if` has no shared continuation. Put the remaining tactics inside the arms or establish a common interface with `ensuring`",
-    )
-    .with_failed_tactic("if")
     .with_proof_refusal(ProofRefusal::Tactic)
 }
 
@@ -1658,17 +1630,15 @@ fn deferred_region_with_bindings(
                     node = continuation;
                     continue;
                 }
-                let has_finishing_arm = [then_branch.as_ref(), else_branch.as_ref()]
-                    .into_iter()
-                    .any(|arm| arm.effect().direct);
-                if !in_open_scope && !has_finishing_arm && ensuring.is_none() {
-                    terminal = Some(Decline::TerminalIfContinuation(*source_index));
-                }
+                let local_join = in_open_scope
+                    && ![then_branch.as_ref(), else_branch.as_ref()]
+                        .into_iter()
+                        .any(|arm| arm.effect().direct);
                 let tactic = PostExecutionTactic::If {
                     condition: condition.clone(),
                     disjunction: false,
                     execution_route: None,
-                    local_join: in_open_scope && !has_finishing_arm,
+                    local_join,
                     ensuring: DeferredPostExecutionTactic::interface_check(
                         ensuring.as_deref(),
                         *index,
@@ -1872,10 +1842,6 @@ fn post_execution_open(
     )
     .map(|open| open.tactic)
     .map_err(|reason| match reason {
-        Decline::TerminalIfContinuation(site) => proof
-            .clone()
-            .at_source_tactic(site)
-            .attach_step_diagnostic(terminal_if_continuation_error()),
         Decline::TerminalCasesContinuation(site) => proof
             .clone()
             .at_source_tactic(site)
@@ -1926,36 +1892,6 @@ fn deferred_post_execution_match(
         source_index,
         tactic,
     })
-}
-
-fn deferred_post_execution_if_is_explicit_path_cursor(
-    condition: &SyntaxProposition,
-    then_tactics: &[DeferredPostExecutionTactic],
-    else_tactics: &[DeferredPostExecutionTactic],
-) -> bool {
-    fn explicit_tree(tactics: &[DeferredPostExecutionTactic], depth: usize) -> bool {
-        depth < MAX_CHECKED_EXECUTION_REGION_DEPTH
-            && tactics.iter().all(|deferred| match &deferred.tactic {
-                PostExecutionTactic::Solve
-                | PostExecutionTactic::ImplicitSolve
-                | PostExecutionTactic::Match { .. } => false,
-                PostExecutionTactic::Open { body, .. } => explicit_tree(body, depth + 1),
-                PostExecutionTactic::If {
-                    condition,
-                    then_tactics,
-                    else_tactics,
-                    ..
-                } => {
-                    proof_case_is_stable_program_point_condition(condition)
-                        && explicit_tree(then_tactics, depth + 1)
-                        && explicit_tree(else_tactics, depth + 1)
-                }
-                _ => true,
-            })
-    }
-    proof_case_is_stable_program_point_condition(condition)
-        && explicit_tree(then_tactics, 0)
-        && explicit_tree(else_tactics, 0)
 }
 
 /// Both frontiers apply facts and theorems on the current proof. The
@@ -3559,12 +3495,7 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a>(
         check_verification_deadline()?;
         if proof.is_at_function_exit() && !matches!(node, InternalProofNode::Done) {
             let tactics = deferred_post_execution_region(node).map_err(|reason| {
-                if let Decline::TerminalIfContinuation(site) = reason {
-                    proof
-                        .clone()
-                        .at_source_tactic(site)
-                        .attach_step_diagnostic(terminal_if_continuation_error())
-                } else if let Decline::TerminalCasesContinuation(site) = reason {
+                if let Decline::TerminalCasesContinuation(site) = reason {
                     proof
                         .clone()
                         .at_source_tactic(site)
@@ -3875,9 +3806,6 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a>(
                                             "the checked execution region nesting limit is {MAX_CHECKED_EXECUTION_REGION_DEPTH}",
                                         ))
                                         .with_kind(ClickErrorKind::Unsupported),
-                                    Err(Decline::TerminalIfContinuation(site)) => proof.clone()
-                                        .at_source_tactic(site)
-                                        .attach_step_diagnostic(terminal_if_continuation_error()),
                                     Err(Decline::TerminalCasesContinuation(site)) => proof.clone()
                                         .at_source_tactic(site)
                                         .attach_step_diagnostic(terminal_cases_continuation_error()),
@@ -5094,8 +5022,7 @@ fn advance_prepared_execution_match<'a>(
             .expect("returned match")
             .presentation
             .deferred_value_bindings;
-        let empty = Arc::new(Vec::new());
-        let mut deferred = vec![empty; arms.len()];
+        let mut deferred = vec![Arc::new(Vec::new()); arms.len()];
         for index in live {
             deferred[index] = driven!(Ok::<_, ClickError>(deferred_region_with_bindings(
                 &arms[index],
