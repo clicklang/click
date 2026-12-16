@@ -3496,7 +3496,7 @@ mod tests {
             let slot = KernelTerm::written_call_argument(&application, 0);
             assert_eq!(input, *payload.operand_root());
             assert_eq!(prepared, input);
-            assert!(slot.written_machine_input().is_none());
+            assert!(matches!(slot.node(), KernelTermNode::CallArgument(_)));
             let (_, held) = slot
                 .written_machine_slot()
                 .unwrap()
@@ -3559,7 +3559,7 @@ mod tests {
         for _ in 0..64 {
             let literal = root.machine_literal().expect("UInt64 literal slot");
             assert_eq!(literal.unsigned64(), Some(u64::MAX));
-            assert!(root.written_machine_input().is_none());
+            assert!(matches!(root.node(), KernelTermNode::CallArgument(_)));
             assert!(!app.has_written_scalar_argument_output(0));
         }
         assert!(matches!(

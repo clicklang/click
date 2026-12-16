@@ -778,15 +778,11 @@ mod tests {
         let values = roots
             .each_ref()
             .map(|root| RetainedUInt64::from_exact_root(root).expect("conditional"));
-        let words = [(7, 13), (13, 7)].map(|(yes, no)| OldMachineTerm::If {
-            condition: guard.clone(),
-            then_term: Box::new(OldMachineTerm::uint64_constant(yes)),
-            else_term: Box::new(OldMachineTerm::uint64_constant(no)),
-        });
+        assert_eq!(values[0].cmp(&values[1]), Ordering::Less);
         assert_ne!(values[0], values[1]);
-        assert_eq!(values[0].cmp(&values[1]), words[0].cmp(&words[1]));
-        for (word, value) in words.iter().zip(&values) {
-            assert_eq!(hash_writes(word), hash_writes(value));
+        for ((yes, no), value) in [(7u128, 13u128), (13, 7)].into_iter().zip(&values) {
+            let fields = (4isize, &guard, (0isize, format, yes), (0isize, format, no));
+            assert_eq!(hash_writes(&fields), hash_writes(value));
             let root = value.operand_root();
             assert_eq!(root.ty(), &KernelType::Program(format.program_type()));
             assert_eq!(RetainedUInt64::from_exact_root(root).as_ref(), Some(value));
@@ -801,18 +797,9 @@ mod tests {
         let format = MachineIntegerType::UInt64;
         let scrutinee =
             KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(ProgramType::UInt64)]);
-        let make_word = |variable| OldMachineTerm::AlgebraicMatch {
-            scrutinee: Box::new(scrutinee.clone()),
-            arms: vec![AlgebraicBitvectorMatchArm {
-                variant: "Arm".into(),
-                bindings: vec![AlgebraicValue::Program(format.symbolic_value(variable))],
-                body: OldMachineTerm::var(variable),
-                binding_names: Default::default(),
-            }],
-        };
-        let words = [make_word(Variable(719_016)), make_word(Variable(719_017))];
+        let ids = [Variable(719_016), Variable(719_017)];
         let exports = KernelTermExport::machine_export_count();
-        let values = [Variable(719_016), Variable(719_017)].map(|id| {
+        let values = ids.map(|id| {
             let variable = crate::kernel::test_terms::uint64_var(id);
             let root = KernelMatch::test_arm(
                 KernelTermImport::default().algebraic(&scrutinee),
@@ -824,9 +811,11 @@ mod tests {
             RetainedUInt64::from_exact_root(&root).expect("bound match")
         });
         assert_ne!(values[0], values[1]);
-        assert_eq!(values[0].cmp(&values[1]), words[0].cmp(&words[1]));
-        for (word, value) in words.iter().zip(&values) {
-            assert_eq!(hash_writes(word), hash_writes(value));
+        assert_eq!(values[0].cmp(&values[1]), Ordering::Less);
+        for (id, value) in ids.into_iter().zip(&values) {
+            let bindings = [AlgebraicValue::Program(format.symbolic_value(id))];
+            let arms = [("Arm", bindings, (1isize, id))];
+            assert_eq!(hash_writes(&(8isize, &scrutinee, arms)), hash_writes(value));
             let root = value.operand_root();
             assert_eq!(root.ty(), &KernelType::Program(format.program_type()));
             assert_eq!(RetainedUInt64::from_exact_root(root).as_ref(), Some(value));
@@ -852,27 +841,31 @@ mod tests {
             .clone()
             .map(|read| RetainedUInt64::from_read(read).expect("registered UInt64"));
         let roots = values.each_ref().map(RetainedUInt64::operand_root);
-        let words = reads.map(WrittenMachineRead::into_word);
         let others = [
-            OldMachineTerm::uint64_constant(3),
-            OldMachineTerm::var(Variable(997_573)),
+            crate::kernel::test_terms::uint64_literal(3),
+            crate::kernel::test_terms::uint64_var(Variable(997_573)),
         ];
         let exports = KernelTermExport::machine_export_count();
-        for (word, root) in words.iter().zip(&roots) {
+        let loads = reads.each_ref().map(|read| read.borrowed_identity().0);
+        for (load, root) in loads.iter().zip(roots) {
             assert!(matches!(root.node(), KernelTermNode::MemoryLoad { .. }));
             let predicate = PredicateWord::Root(root);
-            assert_eq!(hash_writes(word), hash_writes(&predicate));
-            for (right, other_root) in words.iter().zip(&roots) {
+            assert_eq!(
+                hash_writes(&(9isize, load, LoadKind::Bits64)),
+                hash_writes(&predicate)
+            );
+            for (right, other_root) in loads.iter().zip(roots) {
                 assert_eq!(
                     predicate.cmp(&PredicateWord::Root(other_root)),
-                    word.cmp(right)
+                    load.cmp(right)
                 );
             }
             for other in &others {
                 assert_eq!(
-                    predicate.cmp(&PredicateWord::Native(other)),
-                    word.cmp(other)
+                    predicate.cmp(&PredicateWord::Root(other)),
+                    Ordering::Greater
                 );
+                assert_eq!(PredicateWord::Root(other).cmp(&predicate), Ordering::Less);
             }
         }
         assert_eq!(KernelTermExport::machine_export_count(), exports);
@@ -882,89 +875,114 @@ mod tests {
     }
 
     #[test]
-    fn written_predicate_cast_and_read_keys_match_legacy_and_keep_producers_cold() {
+    fn written_predicate_cast_and_read_keys_keep_field_order_and_producers_cold() {
+        use crate::kernel::test_terms::{int32_literal, int32_variable};
+        use MachineIntegerType::{Int32, Int64, UInt32};
+        use WrittenCompoundPart::{Atom, Cast, Leaf};
         let _session = VerificationSession::enter();
-        let literal = OldMachineTerm::constant(17);
-        let OldMachineTerm::RetainedLiteral(leaf) = &literal else {
-            panic!("retained literal");
-        };
-        let point = ExecutionState::new()
+        let point = crate::kernel::ExecutionState::new()
             .begin_function_entry_memory()
             .program_point();
-        let cell = Address::symbolic(Variable(997_552));
-        let read = |point, cell, kind| OldMachineTerm::read_named(point, cell, kind);
-        let cast = |spelling, value| OldMachineTerm::Cast {
-            spelling,
-            value: Box::new(value),
-            from: MachineIntegerType::Int32,
-            to: MachineIntegerType::Int64,
+        let first = Address::symbolic(Variable(997_552));
+        let second = Address::symbolic(Variable(997_553));
+        let read = |at, cell: &Address, kind| {
+            WrittenWordSlot::Read(
+                WrittenMachineRead::named(at, Box::new(cell.clone()), kind),
+                Default::default(),
+            )
+        };
+        let exact = || read(point.clone().for_exact_read(), &first, LoadKind::Int32);
+        let indexed = || {
+            read(
+                point.clone().for_indexed_cell_read(),
+                &first,
+                LoadKind::Int32,
+            )
         };
         let generic = MachineCastSpelling::Generic;
-        let words = [
-            cast(generic, literal.clone()),
-            cast(generic, OldMachineTerm::SharedLeaf(leaf.clone())),
-            cast(
-                generic,
-                read(
+        let extension = MachineCastSpelling::Int64From32;
+        let literal = || {
+            Atom(WrittenOperandLeaf::Literal(SharedMachineLeaf(
+                int32_literal(17),
+            )))
+        };
+        let shared = Atom(WrittenOperandLeaf::Shared(SharedMachineLeaf(
+            int32_literal(17),
+        )));
+        let cast = |parts| {
+            KernelTerm::from_written_word_slot(
+                Int64,
+                WrittenWordSlot::Compound(Arc::new(WrittenCompound::from_parts(parts))),
+            )
+        };
+        let head = || Cast(generic, Int32, Int64);
+        let operands = [
+            cast(vec![head(), literal()]),
+            cast(vec![head(), shared]),
+            cast(vec![head(), Leaf(exact())]),
+            cast(vec![head(), Leaf(indexed())]),
+            cast(vec![
+                head(),
+                Leaf(read(
                     point.clone().for_exact_read(),
-                    cell.clone(),
-                    LoadKind::Int32,
-                ),
-            ),
-            cast(
-                generic,
-                read(
-                    point.clone().for_indexed_cell_read(),
-                    cell.clone(),
-                    LoadKind::Int32,
-                ),
-            ),
-            cast(
-                generic,
-                read(point.clone().for_exact_read(), cell, LoadKind::UInt32),
-            ),
-            cast(
-                generic,
-                read(
+                    &first,
+                    LoadKind::UInt32,
+                )),
+            ]),
+            cast(vec![
+                head(),
+                Leaf(read(
                     point.clone().for_exact_read(),
-                    Address::symbolic(Variable(997_553)),
+                    &second,
                     LoadKind::Int32,
-                ),
-            ),
-            cast(MachineCastSpelling::Int64From32, literal),
-            cast(
-                generic,
-                cast(generic, OldMachineTerm::var(Variable(997_554))),
-            ),
-            OldMachineTerm::Cast {
-                spelling: generic,
-                value: Box::new(OldMachineTerm::constant(17)),
-                from: MachineIntegerType::UInt32,
-                to: MachineIntegerType::Int64,
-            },
-            read(
-                point.clone().for_exact_read(),
-                Address::symbolic(Variable(997_552)),
-                LoadKind::Int32,
-            ),
-            read(
-                point.for_indexed_cell_read(),
-                Address::symbolic(Variable(997_552)),
-                LoadKind::Int32,
-            ),
+                )),
+            ]),
+            cast(vec![Cast(extension, Int32, Int64), literal()]),
+            cast(vec![
+                head(),
+                head(),
+                Atom(int32_variable(997_554).written_operand_leaf().unwrap()),
+            ]),
+            cast(vec![Cast(generic, UInt32, Int64), literal()]),
+            KernelTerm::from_written_word_slot(Int64, exact()),
+            KernelTerm::from_written_word_slot(Int64, indexed()),
         ];
-        let operands = words.clone().map(|word| {
-            let format = MachineIntegerType::Int64;
-            KernelTerm::owned_written_machine_operand(format, word)
-        });
         let predicates = operands.each_ref().map(PredicateWord::Root);
-        let native_leaves = [
-            OldMachineTerm::constant(1),
-            OldMachineTerm::var(Variable(997_556)),
-            KernelTerm::thread_handle(ThreadHandleId(71))
-                .retained_machine_leaf()
-                .unwrap(),
+        let leaves = [
+            int32_literal(1),
+            int32_variable(997_556),
+            KernelTerm::thread_handle(ThreadHandleId(71)),
         ];
+        let selected = (
+            9isize,
+            Load::at(point.clone().for_exact_read(), &first),
+            LoadKind::Int32,
+        );
+        let unsigned = (9isize, selected.1.clone(), LoadKind::UInt32);
+        let other = (
+            9isize,
+            Load::at(point.clone().for_exact_read(), &second),
+            LoadKind::Int32,
+        );
+        let literal_fields = (0isize, Int32, 17u128);
+        let shared_fields = (18isize, Int32, 17u128);
+        let inner = (12isize, generic, (1isize, Variable(997_554)), Int32, Int64);
+        let fields = [
+            hash_writes(&(12isize, generic, literal_fields, Int32, Int64)),
+            hash_writes(&(12isize, generic, shared_fields, Int32, Int64)),
+            hash_writes(&(12isize, generic, &selected, Int32, Int64)),
+            hash_writes(&(12isize, generic, &selected, Int32, Int64)),
+            hash_writes(&(12isize, generic, &unsigned, Int32, Int64)),
+            hash_writes(&(12isize, generic, &other, Int32, Int64)),
+            hash_writes(&(12isize, extension, literal_fields, Int32, Int64)),
+            hash_writes(&(12isize, generic, inner, Int32, Int64)),
+            hash_writes(&(12isize, generic, literal_fields, UInt32, Int64)),
+            hash_writes(&selected),
+            hash_writes(&selected),
+        ];
+        // Reads precede casts. Casts compare spelling, then the operand
+        // (literal, read, nested cast, shared leaf), then format pairs.
+        let order = [1, 7, 3, 3, 4, 5, 8, 6, 2, 0, 0];
         let keys = operands.each_ref().map(|root| {
             ExactWrittenKey::from_slot(root.node().written_word_slot().unwrap()).unwrap()
         });
@@ -980,20 +998,20 @@ mod tests {
         assert_eq!(keys[2], keys[3]);
         assert_ne!(keys[2], keys[4]);
         assert_ne!(keys[2], keys[5]);
-        for ((left, left_key), predicate) in words.iter().zip(&keys).zip(predicates) {
-            assert_eq!(hash_writes(left), hash_writes(&predicate));
-            assert_eq!(hash_writes(left), hash_writes(left_key));
-            for leaf in &native_leaves {
-                assert_eq!(predicate.cmp(&PredicateWord::Native(leaf)), left.cmp(leaf));
-                assert_eq!(PredicateWord::Native(leaf).cmp(&predicate), leaf.cmp(left));
+        for (i, predicate) in predicates.iter().enumerate() {
+            assert_eq!(hash_writes(predicate), fields[i], "predicate {i}");
+            assert_eq!(hash_writes(&keys[i]), fields[i], "key {i}");
+            for (leaf, rank) in leaves.iter().zip([0isize, 1, 18]) {
+                let leaf = PredicateWord::Root(leaf);
+                let outer = if i < 9 { 12isize } else { 9 };
+                assert_eq!(predicate.cmp(&leaf), outer.cmp(&rank));
+                assert_eq!(leaf.cmp(predicate), rank.cmp(&outer));
             }
-            for ((right, right_key), other_predicate) in words.iter().zip(&keys).zip(predicates) {
-                let expected = left.cmp(right);
-                assert_eq!(predicate.cmp(&other_predicate), expected);
-                assert_eq!(predicate.cmp(&PredicateWord::Native(right)), expected);
-                assert_eq!(PredicateWord::Native(left).cmp(&other_predicate), expected);
-                assert_eq!(left == right, left_key == right_key);
-                assert_eq!(left.cmp(right), left_key.cmp(right_key));
+            for (j, other) in predicates.iter().enumerate() {
+                let expected = order[i].cmp(&order[j]);
+                assert_eq!(predicate.cmp(other), expected, "predicate {i} against {j}");
+                assert_eq!(keys[i] == keys[j], expected.is_eq());
+                assert_eq!(keys[i].cmp(&keys[j]), expected, "key {i} against {j}");
             }
         }
         for (root, exact) in [(&operands[2], true), (&operands[3], false)] {
@@ -1148,56 +1166,85 @@ mod tests {
     }
 
     #[test]
-    fn ordered_call_key_matches_native_and_preserves_selected_unsized_slots() {
+    fn ordered_call_key_hashes_each_field_and_preserves_selected_unsized_slots() {
         let _session = VerificationSession::enter();
         let state = crate::kernel::ExecutionState::new().begin_function_entry_memory();
         let point = state.program_point();
         let address = Address::symbolic(Variable(997_691));
         let format = MachineIntegerType::UInt64;
         let kind = LoadKind::of_type(format.program_type()).unwrap();
-        let signed = OldMachineTerm::constant(7);
-        let unsigned = OldMachineTerm::uint32_constant(7);
-        let leaf = OldMachineTerm::var(Variable(997_692));
-        let call = |name: &str, arguments| OldMachineTerm::PureFunctionApplication {
-            name: name.into(),
-            arguments,
+        let variable = Variable(997_692);
+        let leaf = crate::kernel::test_terms::uint64_var(variable);
+        let slot = |root| WrittenWordSlot::rewritten_argument(root).unwrap();
+        let signed = || slot(KernelTerm::int32_literal(7));
+        let unsigned = || slot(KernelTerm::machine_word(MachineIntegerType::UInt32, 7));
+        let nested = |args| WrittenWordSlot::untyped_call("g".into(), args);
+        let read = |at| {
+            WrittenWordSlot::Read(
+                WrittenMachineRead::named(at, Box::new(address.clone()), kind),
+                Default::default(),
+            )
         };
-        let exact =
-            OldMachineTerm::read_named(point.clone().for_exact_read(), address.clone(), kind);
-        let indexed = OldMachineTerm::read_named(point.for_indexed_cell_read(), address, kind);
-        let words = [
-            call("f", vec![]),
-            call("f", vec![call("g", vec![exact]), signed.clone()]),
-            call("f", vec![call("g", vec![indexed]), signed.clone()]),
-            call("f", vec![call("g", vec![]), unsigned.clone()]),
-            call("f", vec![call("g", vec![leaf.clone()])]),
-            call("f", vec![call("g", vec![leaf.clone()]), unsigned.clone()]),
-            call("f", vec![unsigned, call("g", vec![leaf.clone()])]),
-            call("g", vec![signed.clone()]),
-            call(
-                "h",
-                vec![OldMachineTerm::Cast {
-                    spelling: MachineCastSpelling::Generic,
-                    value: Box::new(signed),
-                    from: MachineIntegerType::Int32,
-                    to: format,
-                }],
-            ),
-        ];
-        let mut roots = words
-            .each_ref()
-            .map(|word| KernelTerm::owned_written_machine_operand(format, word.clone()));
+        let named = || nested(vec![slot(leaf.clone())]);
+        let outer = |name: &str, args| KernelTerm::written_word_call(format, name.into(), args);
         let cast = KernelTerm::machine_cast_shared(
             MachineCastSpelling::Generic,
             MachineIntegerType::Int32,
             format,
             KernelTerm::int32_literal(7),
         );
-        roots[8] = KernelTerm::written_word_call(
-            format,
-            "h".into(),
-            [StoredMachineTerm::from_root(cast).unwrap().into()],
+        let roots = [
+            outer("f", vec![]),
+            outer(
+                "f",
+                vec![nested(vec![read(point.clone().for_exact_read())]), signed()],
+            ),
+            outer(
+                "f",
+                vec![
+                    nested(vec![read(point.clone().for_indexed_cell_read())]),
+                    signed(),
+                ],
+            ),
+            outer("f", vec![nested(vec![]), unsigned()]),
+            outer("f", vec![named()]),
+            outer("f", vec![named(), unsigned()]),
+            outer("f", vec![unsigned(), named()]),
+            outer("g", vec![signed()]),
+            outer(
+                "h",
+                vec![StoredMachineTerm::from_root(cast).unwrap().into()],
+            ),
+        ];
+        let signed = (0isize, MachineIntegerType::Int32, 7u128);
+        let unsigned = (0isize, MachineIntegerType::UInt32, 7u128);
+        let header = |name: &'static str, arity: usize| (6isize, name, arity);
+        let selected = (
+            header("g", 1),
+            (9isize, Load::at(point.for_exact_read(), &address), kind),
         );
+        let named = (header("g", 1), (1isize, variable));
+        let cast = (
+            12isize,
+            MachineCastSpelling::Generic,
+            signed,
+            MachineIntegerType::Int32,
+            format,
+        );
+        let fields = [
+            hash_writes(&header("f", 0)),
+            hash_writes(&(header("f", 2), &selected, signed)),
+            hash_writes(&(header("f", 2), &selected, signed)),
+            hash_writes(&(header("f", 2), header("g", 0), unsigned)),
+            hash_writes(&(header("f", 1), named)),
+            hash_writes(&(header("f", 2), named, unsigned)),
+            hash_writes(&(header("f", 2), unsigned, named)),
+            hash_writes(&(header("g", 1), signed)),
+            hash_writes(&(header("h", 1), cast)),
+        ];
+        // Empty argument lists precede extensions. A literal sorts before
+        // a nested call, and a variable before a read within that call.
+        let order = [0, 5, 5, 2, 3, 4, 1, 6, 7];
         let admitted = roots
             .each_ref()
             .map(|root| RetainedUInt64::from_written_call(root.clone()).unwrap());
@@ -1207,20 +1254,24 @@ mod tests {
                 CompareRelation::LessThan,
                 [
                     MachineOperandView::Shared(root),
-                    MachineOperandView::from(&leaf),
+                    MachineOperandView::Shared(&leaf),
                 ],
             )
         };
         let exports = KernelTermExport::machine_export_count();
-        for (i, (root, word)) in roots.iter().zip(&words).enumerate() {
+        for (i, root) in roots.iter().enumerate() {
             let key = root.node().exact_written_call_key().unwrap();
-            assert_eq!(hash_writes(word), hash_writes(&key));
-            assert_eq!(hash_writes(word), hash_writes(&admitted[i]));
-            for (j, other) in words.iter().enumerate() {
-                let expected = word.cmp(other);
-                assert_eq!(admitted[i].cmp(&admitted[j]), expected);
+            assert_eq!(fields[i], hash_writes(&key));
+            assert_eq!(fields[i], hash_writes(&admitted[i]));
+            for (j, other) in roots.iter().enumerate() {
+                let expected = order[i].cmp(&order[j]);
                 assert_eq!(
-                    PredicateWord::Root(root).cmp(&PredicateWord::Native(other)),
+                    admitted[i].cmp(&admitted[j]),
+                    expected,
+                    "call {i} against {j}"
+                );
+                assert_eq!(
+                    PredicateWord::Root(root).cmp(&PredicateWord::Root(other)),
                     expected
                 );
             }
@@ -1256,7 +1307,7 @@ mod tests {
                 CompareRelation::LessThan,
                 [
                     MachineOperandView::Shared(&roots[2]),
-                    MachineOperandView::from(&leaf)
+                    MachineOperandView::Shared(&leaf)
                 ],
             )(&stored),
             Ordering::Equal
@@ -1275,7 +1326,7 @@ mod tests {
             ProgramValue::UInt64(admitted[1].clone())
         );
         assert_eq!(KernelTermExport::machine_export_count(), exports);
-        assert_eq!(hash_writes(&words[1]), hash_writes(&admitted[1]));
+        assert_eq!(fields[1], hash_writes(&admitted[1]));
         assert_eq!(stored, same_predicate(&roots[2]));
     }
 

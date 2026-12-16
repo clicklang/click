@@ -417,14 +417,6 @@ impl KernelTerm {
     }
 
     /// Borrow a machine operand inside a generic scalar or argument descriptor.
-    pub(crate) fn written_machine_input(&self) -> Option<&OldMachineTerm> {
-        let KernelTermNode::ImportedScalar(input) = self.node() else {
-            return None;
-        };
-        MachineIntegerType::from_program_type(input.carrier())?;
-        Some(input.value())
-    }
-
     pub(crate) fn machine_if_shared(format: MachineIntegerType, arguments: [Self; 3]) -> Self {
         debug_assert_eq!(arguments[0].ty(), &KernelType::Bool);
         Self::conditional_raw(KernelType::Program(format.program_type()), arguments)
@@ -1252,12 +1244,25 @@ impl KernelTermImport {
         if crate::kernel::primitives::float_conversion::numeric_float_conversion_types(name)
             .is_some()
         {
-            return None;
+            let MachineCallWords::Shared([argument]) = words else {
+                return None;
+            };
+            let slot = WrittenWordSlot::rewritten_argument(argument.clone())?;
+            return KernelTerm::word_call_conversion(result, name, &[slot]);
         }
         let arguments = (0..words.len())
             .map(|index| {
-                if let Some(slot) = words.retained_word_slot(index) {
-                    let argument = slot.arithmetic_call_argument()?;
+                let typed = match words {
+                    MachineCallWords::Shared(roots) => {
+                        crate::instrumentation::record_deterministic_work(1);
+                        Some(roots[index].arithmetic_call_argument()?)
+                    }
+                    MachineCallWords::Written(slots) => {
+                        Some(slots[index].arithmetic_call_argument()?)
+                    }
+                    MachineCallWords::Native(_) => None,
+                };
+                if let Some(argument) = typed {
                     // A typed argument keeps its written width. A numeric import
                     // can still resolve registered names inside its arithmetic.
                     if !self.exact_field_inputs
@@ -1887,10 +1892,14 @@ impl KernelTermExport {
             },
             Node::MachineObservationInput { observation, .. } => observation.value().clone(),
             Node::WrittenMachine(value) => value.value().clone(),
-            Node::ImportedScalar(_) | Node::ObservedArgument(_) | Node::CallArgument(_) => term
-                .written_machine_input()
-                .ok_or("expected a machine integer payload")?
-                .clone(),
+            Node::ImportedScalar(input)
+                if MachineIntegerType::from_program_type(input.carrier()).is_some() =>
+            {
+                input.value().clone()
+            }
+            Node::ImportedScalar(_) | Node::ObservedArgument(_) | Node::CallArgument(_) => {
+                return Err("expected a machine integer payload");
+            }
             _ => return Err("expected a machine kernel term"),
         })
     }

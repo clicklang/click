@@ -1016,18 +1016,17 @@ impl ScalarStorageKey {
             KernelTermNode::ImportedScalar(input) => {
                 return input.stored_word_key();
             }
-            _ => {
-                if float.is_some() {
-                    return FloatOperandView::argument_root(root)
-                        .expect("float argument producer")
-                        .scalar_storage_key();
-                }
-                if let Some(value) = root.retained_machine_input() {
-                    return Self::native(value);
-                }
-                // Selected shapes without a key projection keep their written order.
-                return Self::native(&KernelTermExport::machine(root).expect("machine key"));
+            KernelTermNode::MachineObservationInput { observation, .. }
+                if let Some(application) = observation.captured_machine_application() =>
+            {
+                return Self::captured_call(application);
             }
+            _ if float.is_some() => {
+                return FloatOperandView::argument_root(root)
+                    .expect("float argument producer")
+                    .scalar_storage_key();
+            }
+            _ => unreachable!("scalar storage needs a selected producer"),
         })
     }
 }
@@ -1467,24 +1466,22 @@ pub(super) fn for_root(source: &KernelTerm) -> ScalarStorageKey {
                 MemoCharge::hit(&charge);
                 continue;
             }
-            if let KernelTermNode::MachineObservationInput { .. } = root.node() {
-                let producer = root.retained_observation_producer();
-                if matches!(
-                    producer.node(),
-                    KernelTermNode::Fold(_)
-                        | KernelTermNode::ApplicationCount(_)
-                        | KernelTermNode::MemoryLoad { .. }
-                        | KernelTermNode::IntegerAddress { .. }
-                ) {
-                    let entry = keys.borrow().get(&producer.id()).cloned();
-                    if let Some(entry) = entry {
-                        MemoCharge::hit(&entry.1);
-                        keys.borrow_mut().insert(root.id(), entry);
-                    } else {
-                        pending.extend([(root, true), (producer, false)]);
-                    }
-                    continue;
+            // Preserve a supplied spelling even when the arithmetic identity
+            // also has a canonical producer. Captured applications and word
+            // calls supply their own selected argument slots below.
+            if let KernelTermNode::MachineObservationInput { observation, .. } = root.node()
+                && observation.written_call_parts().is_none()
+                && observation.captured_machine_application().is_none()
+            {
+                let producer = observation.written_producer();
+                let entry = keys.borrow().get(&producer.id()).cloned();
+                if let Some(entry) = entry {
+                    MemoCharge::hit(&entry.1);
+                    keys.borrow_mut().insert(root.id(), entry);
+                } else {
+                    pending.extend([(root, true), (producer, false)]);
                 }
+                continue;
             }
             let children = scalar_key_children(root);
             if !finish && !children.is_empty() {
