@@ -35,23 +35,7 @@ pub(in crate::kernel) fn initialized_input_range_fact(
     };
     // Aggregate descriptors may include padding or several differently typed
     // fields. They do not denote an array of one complete scalar cell type.
-    let scalar = value_type.is_pointer()
-        || matches!(
-            value_type,
-            ProgramType::Bool
-                | ProgramType::Int8
-                | ProgramType::UInt8
-                | ProgramType::Int16
-                | ProgramType::UInt16
-                | ProgramType::Int32
-                | ProgramType::UInt32
-                | ProgramType::Int64
-                | ProgramType::UInt64
-                | ProgramType::Int128
-                | ProgramType::UInt128
-                | ProgramType::Float32
-                | ProgramType::Float64
-        );
+    let scalar = value_type.is_pointer() || value_type.is_bool_or_numeric();
     if !scalar
         || value_type.byte_width() != range.element_width()
         || segment

@@ -3409,25 +3409,7 @@ pub(in crate::surface) fn pure_function_parameter_scalar_type(
 fn pure_function_scalar_type(click_type: &ClickType) -> Option<ProgramType> {
     let interface_type = click_type.interface_type()?;
     let target_type = interface_type.to_kernel_type();
-    if !matches!(
-        target_type,
-        ProgramType::Bool
-            | ProgramType::Int8
-            | ProgramType::Int16
-            | ProgramType::Int32
-            | ProgramType::UInt8
-            | ProgramType::UInt16
-            | ProgramType::UInt32
-            | ProgramType::Int64
-            | ProgramType::UInt64
-            | ProgramType::Int128
-            | ProgramType::UInt128
-            | ProgramType::Float32
-            | ProgramType::Float64
-    ) {
-        return None;
-    }
-    Some(target_type)
+    target_type.is_bool_or_numeric().then_some(target_type)
 }
 
 pub(in crate::surface) fn pure_function_result_scalar_type(

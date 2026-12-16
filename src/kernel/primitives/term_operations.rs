@@ -2289,6 +2289,11 @@ impl ProgramType {
             && (self.is_bool_or_numeric_up_to_64_bits() || matches!(self, Self::Parameter(_)))
     }
 
+    pub(crate) fn is_bool_or_numeric(self) -> bool {
+        matches!(self, Self::Bool | Self::Float32 | Self::Float64)
+            || MachineIntegerType::from_program_type(self).is_some()
+    }
+
     pub fn is_pointer(self) -> bool {
         self.pointee_type().is_some()
             || matches!(
