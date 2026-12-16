@@ -1636,37 +1636,6 @@ impl PureMatchPlan {
 }
 
 impl<'a> Proof<'a> {
-    /// Borrow this arm's outcome for a local resource proof. Only a
-    /// contradiction may escape it, never the changed resource state.
-    pub(in crate::surface::proof) fn check_constructor_refutation(
-        &self,
-        check: impl FnOnce(Self) -> Result<Self, ClickError>,
-    ) -> Result<Self, ClickError> {
-        let data = self
-            .focused_outcome_data()
-            .ok_or_else(|| self.step_error("resource refutation requires a returned outcome"))?;
-        let goal = self
-            .focused_obligation()
-            .expect("open constructor goal")
-            .clone();
-        let local = self
-            .state
-            .replace_focused_obligation(Obligation::FunctionOutcome(OutcomeObligation::new(
-                0,
-                data.clone(),
-            )))
-            .map_err(|_| self.step_error("constructor arm is no longer open"))?;
-        let checked = check(self.with_kernel_state(local))?;
-        if !checked.facts().holds_false() {
-            return Err(checked.step_error("the constructor is still possible after this proof"));
-        }
-        let restored = checked
-            .state
-            .replace_focused_obligation(goal)
-            .map_err(|_| self.step_error("constructor arm lost its enclosing goal"))?;
-        Ok(checked.with_kernel_state(restored))
-    }
-
     pub(in crate::surface::proof) fn prepare_pure_match(
         &self,
         source: &Arc<ProofMatch>,

@@ -223,6 +223,11 @@ fn lower_return_script(
     explicit: bool,
     claim: bool,
 ) -> Option<Vec<ProofTactic>> {
+    if let InternalProofNode::Linear { tactics, .. } = body
+        && resource_refutation(body)
+    {
+        return Some(tactics.iter().map(|step| step.tactic.clone()).collect());
+    }
     let mut script = Vec::new();
     loop {
         body = match body {
@@ -409,19 +414,6 @@ fn resource_refutation(body: &InternalProofNode) -> bool {
     })
 }
 
-fn returned_match_script(
-    body: &InternalProofNode,
-    explicit: bool,
-    claim: bool,
-) -> Option<Vec<ProofTactic>> {
-    if let InternalProofNode::Linear { tactics, .. } = body
-        && resource_refutation(body)
-    {
-        return Some(tactics.iter().map(|step| step.tactic.clone()).collect());
-    }
-    lower_return_script(body, explicit, claim)
-}
-
 fn return_match_fact_join(
     source: &ProofMatch,
     arms: &[InternalProofNode],
@@ -430,7 +422,7 @@ fn return_match_fact_join(
     let mut split = source.clone();
     split.ensuring = None;
     for (arm, body) in split.arms.iter_mut().zip(arms) {
-        arm.tactics = returned_match_script(body, source.ensuring.is_some(), false)?;
+        arm.tactics = return_proposition_script(body, source.ensuring.is_some())?;
     }
     Some(return_fact_join(
         ProofTactic::Match(Arc::new(split)),
@@ -947,7 +939,7 @@ fn defer_post_execution_match<'a>(
         && return_fact_assertions(proof_match.ensuring.as_deref()).is_some()
         && let Some(scripts) = arms
             .iter()
-            .map(|body| returned_match_script(body, true, true))
+            .map(|body| lower_return_script(body, true, true))
             .collect::<Option<Vec<_>>>()
     {
         let mut split = (**proof_match).clone();
