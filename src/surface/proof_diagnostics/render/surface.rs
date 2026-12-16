@@ -1667,7 +1667,6 @@ impl Printer<'_> {
         }
     }
 
-    /// An operand of a float operation keeps a literal's type and exact bits.
     fn float_arithmetic(
         &mut self,
         view: crate::kernel::FloatOperandView<'_>,
@@ -1694,6 +1693,7 @@ impl Printer<'_> {
         Some(binary_spelling(operator.program_symbol(), left, right))
     }
 
+    /// An operand of a float operation keeps a literal's type and exact bits.
     fn float_child(
         &mut self,
         view: crate::kernel::FloatOperandView<'_>,

@@ -116,7 +116,7 @@ claimed and the text says only what it can see.
 
 The same registry is what lets a refusal print `v1000002` as `c.rank`, and the
 entry model as `old(c.rank)`, in the one place terms are printed
-(`describe_bitvector_with_context` and `proof_diagnostics::render`). The
+(`describe_machine_operand` and `proof_diagnostics::render`). The
 instance's own name comes from the surface, which registers it where it resolves
 a field access and where a verified function declares its binders; a name only
 half known prints nothing, because a half-printed field would look like source
@@ -609,10 +609,12 @@ read's kind's question, below.
 
 A load term is a value, and what a read returns depends on more than its
 address: a byte of `0xFF` is `-1` read as `int8` and `255` read as `uint8`, and
-an `int32` read at the same address returns all four bytes. A
-`OldMachineTerm::MemoryLoad` therefore carries a `LoadKind`
-(`src/kernel/primitives.rs`) beside its state and address: `UInt8`,
-`Int16`, `UInt16`, `Int32`, `UInt32`, `Bits64`, `Float32` or `Float64`.
+an `int32` read at the same address returns all four bytes.
+`KernelTermNode::MemoryLoad` carries a `LoadKind` beside its point and
+address. The integer kinds are `Int8`, `UInt8`, `Int16`, `UInt16`, `Int32`,
+`UInt32`, `Bits64`, `Int128` and `UInt128`. A `KernelTermNode::FloatRead`
+records the selected point and address in a `KernelMemoryRead`. Its result
+type determines the `Float32` or `Float64` decoding.
 Four- and eight-byte integer reads keep their bit pattern in the term;
 two-byte reads hold the extended value, which signedness changes. A 32-bit
 read keeps its signedness in its kind and is its own load, and both 32-bit
@@ -627,9 +629,9 @@ signed or unsigned. A value of an algebraic type held in memory
 (`AlgebraicTermNode::MemoryLoad`) is no integer read: walkers and load-atom
 comparisons reach it through a stand-in decoded at its own type,
 `LoadKind::Algebraic(T)` (`AlgebraicTermNode::memory_load_carrier`), which
-equals no C scalar read of its cell. A pointer read is an `Int32` read, because Click names a
-pointer value by the four-byte word at its address, as a materialized
-pointer field's cells hold it.
+equals no C scalar read of its cell. `KernelTermNode::PointerRead` retains
+the pointer type and its selected load. The `SliceCount` kind decodes the
+metadata of a slice from the whole slice cell.
 
 **Signed and unsigned byte reads.** The `Int8` and `UInt8` reads of a
 single byte share an interned load. Their kinds distinguish the two terms.

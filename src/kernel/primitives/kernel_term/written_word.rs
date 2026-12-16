@@ -1152,7 +1152,6 @@ mod tests {
         }
     }
 
-    /// Each slot opens to exactly the root its written word imports to.
     #[test]
     fn rewritten_float_slots_keep_literal_carriers_and_selected_call_inputs() {
         use crate::kernel::test_terms as roots;

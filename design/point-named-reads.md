@@ -110,10 +110,11 @@ non-test sites in 26 files, and the mixed-name census could attribute a read
 only to the first code that built a bare point for its memory, which is not
 always the code that built the read. The census now records the producer at
 the constructor. `WrittenMachineRead::named(point, pointer, kind)` builds
-a named read. Its test build records the caller. `build_support/read_construction.rs`
-limits construction of `OldMachineTerm::MemoryLoad(..)` to the output in
-`WrittenMachineRead::into_word`. A change to how reads are named
-has one place to go. The other read representations
+a named read. Its test build records the caller. The build check in
+`build_support/read_construction.rs` tracks direct construction of read
+operands. A producer names a read through `read_operands`. Reconstructing
+a retained descriptor through `exported_read_operands` gives the same point
+and address without claiming a second read site. The other read representations
 (`AlgebraicTermNode::MemoryLoad`, `KernelTermNode::MemoryLoad`) get the same
 treatment when a slice reaches them.
 
@@ -300,7 +301,7 @@ split further.
      `alpha_pointer_load_with_bindings`,
      `alpha_pure_function_argument_key_with_bindings`,
      `alpha_bitvector_key_with_bindings`, `alpha_proposition_key_with_bindings`;
-     `kernel/proof/facts.rs`: `bitvector_equality_atom_key`;
+     `bitvector_read_atom_key` in `kernel/proof/facts.rs`,
      `kernel/proof/arithmetic_special.rs`: `bounded_term_hashes`;
      `kernel/proof/term_rewrite.rs`: `record_read`,
      `comparison_read_batch_with_algebraic`, `same_payload`;

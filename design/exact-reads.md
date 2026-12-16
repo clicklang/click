@@ -93,8 +93,9 @@ meaning depend on how the text was produced. `exact` composes instead:
 - `exact(place)` lowers the place's address as usual. It then builds the read
   at the exact memory of the state in scope, with the same constructor
   evaluation uses for that state, and does not call the version walk.
-- For an integer cell this is `OldMachineTerm::MemoryLoad(ProgramPoint::unplaced(state),
-  address, kind)`. Lowering skips `canonical_scalar_read`.
+- For an integer cell, use the exact point of the current state, the
+  address of the cell and its load kind. The integer producer keeps that
+  point even if an ordinary read could select an earlier version.
 - For a pointer cell this is `Address::loaded_value(state.unchanged_bytes_source(), address)`.
   An exact pointer read is named by the state's unchanged-bytes source, as
   `Pointer::from_read` already names provenance: a step that changes only

@@ -317,11 +317,12 @@ pure-call raising consume the shared tree through `raise_kernel_term`. The exist
 checker still receives `IntegerTerm` through a lossless, memoized export;
 other producers enter through the memoized import. Neither bridge reads facts
 or simplifies terms. These are migration boundaries, not a second semantics.
-Machine-integer arguments now import into typed shared literal, variable,
-binary, complement and explicit-cast nodes. The result type and operator
-format are distinct: a `uint32` result may contain a sign-free `int32` word
-operation. Literal payload tags survive exactly. Export builds the explicit
-boxed checker output once, without cloning every intermediate subtree.
+
+Machine-integer arguments carry a typed producer. The operator and result can
+have different formats. For example, a `uint32` result may contain a sign-free
+`int32` word operation. Literal payload tags survive exactly. A consumer that
+needs the original input borrows the selected producer. Converting a result
+to a program value retains the root.
 Ordinary specification evaluation constructs shared nodes directly for
 same-format 32/64-bit signed and unsigned addition, subtraction, multiplication,
 division, remainder and shifts over already available values. Children stay
@@ -334,12 +335,10 @@ itself does not fold. A mixed-format or deferred operand retains the legacy
 evaluator, and one rejected preparation disables further attempts inside that
 selected tree.
 
-Integer conditionals now retain their condition and branches as common children.
-Raising visits common machine arithmetic, casts, observations, Boolean
-comparisons/conditionals and Integer conditionals directly. Unmigrated payloads
-still cross explicit legacy boundaries; native result carriers, folds, full
-pointer/algebraic payloads and consolidation of general lowering remain open.
-See the live inventories in `roadmap/kernel-term-split.md`.
+Integer conditionals retain their condition and branches as common children.
+Raising visits machine arithmetic, casts, observations, Boolean comparisons
+and conditionals, and Integer conditionals directly. A pointer integer
+retains its pointer evidence and numeric projection together.
 One same-format `int32`/`int64` addition, subtraction or multiplication over
 two available values also constructs a shared node, accompanied by the existing
 ordinary-proposition range obligation. Literal evaluation and held-resource
@@ -350,33 +349,25 @@ type. This root-type rule never walks the operand or folds the machine value.
 Conjoining domain conditions then drops literal truths only; symbolic conditions go to ordinary obligation discharge,
 without invoking the proof checker while building the domain. Nested signed expressions
 retain the legacy evaluator while obligation producers and checker views migrate.
-`IntegerTerm::Machine` now stores an arithmetic operand as a `KernelTerm`
-handle when its leaves are literals or variables and its nodes are machine
-unary/binary operations. Observation interning keys this fragment by format and
-child identity. The old boxed entry point imports the same identities and
-retains its supplied boxed input. Imports are reused within one verification;
-session-scoped bookkeeping prevents earlier warm caches from changing later
-verification work. Its arithmetic importer stops at conversion/opaque leaves
-without traversing them. Neither Integer bridging nor root value-reading
-materializes operands created directly from shared nodes. The old
-`value()` boundary materializes one boxed tree lazily. Conversions and opaque
-payloads retain exact legacy storage until their checker views migrate; cached
-eligibility depends only on immediate children, never facts. This storage step
-does not yet permit nested signed production: consumers that request every
-prefix through `value()` would still expand those prefixes repeatedly. Other partial operators also remain on
-legacy producers with separate obligations. C execution has not migrated. Shifts use the
-same shared binary nodes: lowering has already converted a count to the
-left operand's carrier width, and the bridge preserves that explicit conversion
-without reinterpreting it from the result's signedness. Widening Surface forms explicitly retain the source `int32`/`uint32`
+
+`IntegerTerm::Machine` retains a `SharedMachineIntegerTerm`. Its arithmetic
+identity records the interpretation format. The selected input supplies the
+spelling needed for a round trip. For example, two observations can denote
+the same address while the original producers record different object classes.
+Arithmetic import stops at opaque leaves. It never needs to expand them to
+recover the producer. Reusing an observation across sessions must preserve
+the work charged to each verification.
+
+A shift retains the explicit conversion of its count to the left operand's
+carrier width. The result's signedness does not change that conversion.
+Widening Surface forms explicitly retain the source `int32`/`uint32`
 interpretation: zero-extending signed `x` prints as `(x as uint32) as uint64`,
 so lowering cannot replace zero extension with sign extension. Pointer-carrying
 integers retain their complete metadata, even though their C type is numeric.
 The six specialized 32/64-bit extensions and low-word conversions also use
-shared cast nodes. A transitional encoding tag distinguishes their exact
-legacy constructors from a generic cast with the same formats; import/export
-never silently normalizes one into another. Low-word extraction interprets
-its operand as unsigned bits, independent of the source C signedness.
-Machine raising currently uses one exact export to the existing raiser.
+shared cast nodes. An encoding tag distinguishes their syntax from a generic
+cast with the same formats. Low-word extraction interprets its operand as
+unsigned bits independent of the source C signedness.
 Integer bridge shortcuts are memoized per verification session (and reset when
 restoring a reusable session), while the shared term identities remain stable.
 Retaining a converted term across runs must not change a later run's deterministic
@@ -652,7 +643,7 @@ Lowering never folds a comparison of two literals.
   `address(p) == address(p)` retains its `int64` address-word comparison.
   Lowering and the producers whose results must match a lowered goal
   (`close()`) build the pointer equality with
-  `OldConditionTerm::logical_pointer_equal`. A pointer equality raises as
+  `StoredConditionTerm::logical_pointer_equal`. A pointer equality raises as
   contract `p == q`, which lowers back to it; the weaker
   `address(p) == address(q)` is the address-word equality a C comparison
   states (`design/pointer-subobject-bounds.md`, Phase B). A `AddressEqual`

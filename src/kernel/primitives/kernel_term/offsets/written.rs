@@ -333,7 +333,7 @@ impl AddressOffset {
         Some(Self::constant(displacement))
     }
 
-    /// Maps scaled index values without changing the offset expression.
+    /// Borrow the indices of every scaled term in the offset.
     pub(crate) fn scaled_operands(&self) -> Vec<&SharedMachineIntegerTerm> {
         let mut values = Vec::new();
         let mut pending = vec![self];

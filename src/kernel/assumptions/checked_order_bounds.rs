@@ -58,8 +58,8 @@ impl CheckedOrderBounds {
         MachineAtom::from_numeric_operand(MachineIntegerType::Int32, term)
     }
 
-    /// A written endpoint may still name its read indirectly. Shared
-    /// endpoints already have their selected key.
+    /// Index the selected endpoints together with the condition supporting
+    /// each bound.
     fn adjust_word_endpoints(
         &mut self,
         kind: usize,

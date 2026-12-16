@@ -23,8 +23,7 @@ fn low_word(value: KernelTerm) -> KernelTerm {
     )
 }
 
-/// The legacy input is already an explicit tree. Read its prefix tokens once;
-/// subsequent claim operations retain only a structural handle.
+/// The same root may have distinct signed and native arithmetic keys.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 enum Reading {
     Signed,

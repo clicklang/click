@@ -823,12 +823,12 @@ impl SharedPureApplication {
         Self::intern_identity(name, application_argument_keys(arguments))
     }
 
-    /// Keep the selected scalar producers when a written call becomes an application.
     #[cfg(test)]
     pub(in crate::kernel) fn slot_fixture(name: String, slots: &[ApplicationSlot]) -> Self {
         Self::from_written_slots(name, slots, crate::kernel::DeclaredResultType::int32())
     }
 
+    /// Keep the selected scalar producers when a written call becomes an application.
     pub(in crate::kernel::primitives) fn from_written_slots(
         name: String,
         slots: &[ApplicationSlot],
@@ -1502,8 +1502,8 @@ impl fmt::Debug for SharedMachineIntegerTerm {
     }
 }
 
-// Retained observations have exact, format-tagged identities. Hashing or
-// comparing a lookup key must not request the boxed operand.
+// Retained observations have exact, format-tagged identities. Lookups use
+// the saved identity and fingerprint without walking the producer.
 impl PartialEq for SharedMachineIntegerTerm {
     fn eq(&self, other: &Self) -> bool {
         self.id() == other.id()

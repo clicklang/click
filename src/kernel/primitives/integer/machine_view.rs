@@ -1474,7 +1474,6 @@ impl<'a> MachineOperandView<'a> {
             .is_some_and(|(format, _)| matches!(format.format().bits(), 32 | 64))
     }
 
-    /// The literal at this root, keeping its written width and signedness.
     pub(in crate::kernel) fn constant_at(
         self,
         format: MachineIntegerType,
@@ -1485,6 +1484,7 @@ impl<'a> MachineOperandView<'a> {
         literal.constant_at(format)
     }
 
+    /// The literal at this root, keeping its written width and signedness.
     pub(crate) fn written_literal(self) -> Option<KernelMachineLiteral> {
         if let Self::Shared(root) = self
             && let KernelTermNode::MachineLiteral(literal) = root.node()

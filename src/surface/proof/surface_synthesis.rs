@@ -2014,7 +2014,6 @@ fn synthesize_surface_value_in_scope(
     }
 }
 
-/// A float value raises only as a match over its retained root.
 pub(in crate::surface) fn synthesize_surface_proposition_with_bound_variable_names(
     proposition: &Proposition,
     parameter_binding: ParameterBinding<'_>,
@@ -2494,8 +2493,8 @@ fn is_descriptor_read(term: &crate::kernel::KernelTerm) -> bool {
     term.written_read_descriptor().is_some()
 }
 
-/// A comparison operand's root at the comparison's format: the retained
-/// root itself, or the import of a supplied written word.
+/// For a narrow segment, try the pointer read's own selector before
+/// using a current field that could select a later state.
 fn synthesize_viewable_segment(
     base: &Address,
     bytes: MachineOperandView<'_>,

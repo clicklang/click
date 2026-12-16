@@ -211,8 +211,6 @@ pub(in crate::kernel::equality_graph) enum ConditionKind {
 }
 
 impl TermClasses {
-    /// Walk mixed-width machine applications once. In particular, a nested
-    /// pure call does not recursively canonicalize every enclosing subtree.
     // This interner runs under the graph mutex. Select memory versions
     // before locking, since a cell-version walk can re-enter the graph.
     // Raw reads here retain their own state.
@@ -668,8 +666,6 @@ impl TermClasses {
         node
     }
 
-    /// The class of a retained machine word: its shared operand, or its
-    /// written term where it has none.
     fn algebraic_root_class(
         &self,
         key: &crate::kernel::execution_value::storage_keys::AlgebraicStorageKey,
@@ -3263,8 +3259,6 @@ mod root_bool_call_tests {
         vec![machine, pointer, array]
     }
 
-    /// A Boolean call read from its root gets the class of its exported
-    /// application, in either interning order, and exports no argument.
     #[test]
     fn boolean_argument_uses_the_byte_class_with_its_own_tag() {
         use crate::kernel::{RetainedBool, VerificationSession};
@@ -3288,6 +3282,8 @@ mod root_bool_call_tests {
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
+    /// A Boolean call read from its root gets the class of its exported
+    /// application, in either interning order, and exports no argument.
     #[test]
     fn root_bool_calls_share_their_exported_application_class() {
         for root_first in [false, true] {

@@ -521,7 +521,7 @@ pub fn program_function_outcomes_definitionally_equal(
     }
 }
 
-/// The equality graph compares the bit pattern of a floating return value.
+/// Memory resolution compares like-format float results by their bits.
 fn retained_values_equal_for_memory_resolution(
     left: &crate::kernel::ExecutionValue,
     right: &crate::kernel::ExecutionValue,

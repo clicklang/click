@@ -155,8 +155,8 @@ what lowering reads. They are Syntax with extras mixed in:
   `SurfaceTerm::ProgramExpression(ProgramExpression)`, with 42 variants of its
   own. An operation therefore has two spellings, such as `SurfaceTerm::Subtract`
   and `ProgramExpression::Subtract`, which lowering treats differently, and
-  Surface holds kernel values (`ProgramExpression::Value` carries
-  `OldMachineTerm`s; `Field` and `CUnary` keep a `lowered` kernel form).
+  Surface holds kernel values. `ProgramExpression::Value` carries a
+  `StoredProgramValue`. `Field` and `CUnary` keep a `lowered` kernel form.
   `ProgramExpression` serves C, C++ and Rust alike; names such as `QualifiedC`
   and comments calling it a C fragment date from when Click verified only C.
 - Inference runs twice. Validation (`src/surface/validation/`) infers types to
@@ -239,7 +239,7 @@ pub enum ComparisonKind {
 }
 
 pub enum ArithmeticKind {
-    Machine(MachineIntegerType), // OldMachineTerm::Binary at a format
+    Machine(MachineIntegerType), // KernelTermNode::MachineBinary at a format
     Integer,                     // IntegerTerm::Add, Subtract, ...
 }
 
@@ -263,7 +263,7 @@ to the same term, which Surface-to-Kernel's many-to-one direction allows.
   operand inspection, no caller-dependent path.
 - **Raise** copies the kind from the kernel term: `KernelTermNode::BoolCompare
   { format, .. }` gives `Machine(format)`, `IntegerEqual` gives `Integer`,
-  `OldMachineTerm::Binary { format, .. }` gives `Machine(format)`, an
+  `KernelTermNode::MachineBinary { format, .. }` gives `Machine(format)`, an
   `IntegerTerm` operation gives `Integer`.
 - **Print** writes `to_integer(...)` or a cast exactly where the kind differs
   from what elaborating the bare text would infer. It asks the one function
