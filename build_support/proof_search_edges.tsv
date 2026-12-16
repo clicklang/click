@@ -524,6 +524,7 @@ src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure_after_direct_with_surfaces_and_function_unfold	try_finite_forall_enumeration	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure_after_direct_with_surfaces_and_function_unfold	try_flat_solve_conjunction	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure_after_direct_with_surfaces_and_function_unfold	try_function_unfold_solve_closure	1
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure_after_direct_with_surfaces_and_function_unfold	try_range_fold_append_closure	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure_after_direct_with_surfaces_and_function_unfold	try_goal_conditional_closure	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure_after_direct_with_surfaces_and_function_unfold	try_ground_recursion_closure	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure_after_direct_with_surfaces_and_function_unfold	try_guarded_consequent_closure	1
@@ -1043,6 +1044,8 @@ src/surface/proof/driver/steps.rs	driver	ProofDriver::apply_cited_planned_theore
 src/surface/proof/driver/steps.rs	driver	ProofDriver::apply_planned_theorem_step	driver	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_reveal_function_for_goal	driver	2
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_rewrite_revealed_equation	driver	1
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_range_fold_append_closure	driver	1
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_range_fold_append_closure	try_direct_logical_closure	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_reveal_function_for_goal	try_rewrite_revealed_equation	2
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_function_unfold_solve_closure	try_reveal_function_for_goal	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_constructor_evaluation_closure	try_reveal_function_for_goal	1

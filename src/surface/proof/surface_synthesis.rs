@@ -2393,7 +2393,7 @@ pub(super) fn written_binder_name_is_free(
 /// writes it: unsuffixed, with the type lowering infers from its context
 /// (an array index, or a comparison with a machine operand that has no
 /// arithmetic spine).
-fn unsuffixed_int32_literal(expression: &SyntaxTerm) -> Option<SyntaxTerm> {
+pub(in crate::surface::proof) fn unsuffixed_int32_literal(expression: &SyntaxTerm) -> Option<SyntaxTerm> {
     let SyntaxTerm::ProgramExpression(ProgramExpression::Value(value)) = expression else {
         return None;
     };

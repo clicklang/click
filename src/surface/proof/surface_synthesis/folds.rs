@@ -233,7 +233,18 @@ fn raise_parts<T>(
             );
             recurse(body)?
         };
-        let (start, end, bounds) = if index == KernelFoldIndex::Integer {
+        // An Integer range is typed by its endpoints. Only a range of two
+        // literals, which would elaborate at `int32`, binds them at
+        // `Integer` first; any other endpoint already fixes the type.
+        let literal = |term: &SyntaxTerm| match term {
+            SyntaxTerm::IntegerLiteral(_) => true,
+            SyntaxTerm::Negate(inner) => matches!(**inner, SyntaxTerm::IntegerLiteral(_)),
+            _ => false,
+        };
+        let (start, end, bounds) = if index == KernelFoldIndex::Integer
+            && literal(&start)
+            && literal(&end)
+        {
             let start_name = marker();
             let end_name = marker();
             (

@@ -6459,6 +6459,11 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         {
             return Ok(Some(unfolded));
         }
+        if let Some(appended) =
+            crate::kernel::search::ProofSearch::try_range_fold_append_closure(search_input)?
+        {
+            return Ok(Some(appended));
+        }
         // A Special fact such as `aligned(p + i, 8)` is not generally a
         // solve-derivation: the kernel's pointer rule consumes a matching
         // alignment/relation fact directly. Use the selected pairs when
@@ -7432,6 +7437,40 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             }
         }
         Ok(Self::try_rewrite_revealed_equation(&revealed)?.or(Some(revealed)))
+    }
+
+    /// A goal over an Integer fold `(s..n + 1).fold(init, step)` closes
+    /// through the append law at `s..n`, `fold(s..n + 1) ==
+    /// step(fold(s..n), n)` given `s <= n`. The fold is the one in the goal,
+    /// whatever function elaborated to it, so a goal stated through a
+    /// function and one stated as its fold behave alike.
+    pub(in crate::surface::proof) fn try_range_fold_append_closure(
+        proof: &Proof<'a>,
+    ) -> Result<Option<Proof<'a>>, ClickError> {
+        #[cfg(test)]
+        crate::kernel::search::record_discovery("try_range_fold_append_closure");
+        let Some(goal) = proof.goal_spelling() else {
+            return Ok(None);
+        };
+        let mut predecessors = Vec::new();
+        appended_range_fold_predecessors(&goal, &mut predecessors);
+        for predecessor in predecessors {
+            let Some(applied) = attempt::candidate_outcome(proof.driver().apply_step(
+                ProofStep::ApplyTheorem(TheoremApplication {
+                    name: "integer_range_fold_append".into(),
+                    arguments: vec![predecessor],
+                }),
+            ))?
+            else {
+                continue;
+            };
+            if let Some(closed) =
+                crate::kernel::search::ProofSearch::try_direct_logical_closure(&applied)?
+            {
+                return Ok(Some(closed));
+            }
+        }
+        Ok(None)
     }
 
     fn try_rewrite_revealed_equation(proof: &Proof<'a>) -> Result<Option<Proof<'a>>, ClickError> {
@@ -16058,4 +16097,67 @@ fn is_struct_value_type(search_input: &Proof<'_>, name: &str) -> bool {
         .algebraic_type_definitions
         .get(name)
         .is_some_and(|definition| definition.struct_value().is_some())
+}
+
+/// The fold over `s..n` for each Integer fold over `s..n + 1` in `goal`'s
+/// comparisons and arithmetic, the argument of its append law.
+fn appended_range_fold_predecessors(goal: &SyntaxProposition, found: &mut Vec<SyntaxTerm>) {
+    fn term(value: &SyntaxTerm, found: &mut Vec<SyntaxTerm>) {
+        match value {
+            SyntaxTerm::RangeFold {
+                start,
+                end,
+                initial,
+                accumulator,
+                item,
+                body,
+            } => {
+                // A computed machine endpoint is raised at the index's
+                // type, `(n + 1) as int32`; its `n` already is.
+                let successor = match end.as_ref() {
+                    SyntaxTerm::CUnary {
+                        op: crate::surface::CUnaryOp::Cast(_),
+                        operand,
+                    } => operand.as_ref(),
+                    end => end,
+                };
+                if let SyntaxTerm::Add(predecessor, one) = successor
+                    && matches!(
+                        crate::surface::proof::surface_synthesis::unsuffixed_int32_literal(one)
+                            .as_ref()
+                            .unwrap_or(one),
+                        SyntaxTerm::IntegerLiteral(text) if text == "1"
+                    )
+                {
+                    found.push(SyntaxTerm::RangeFold {
+                        start: start.clone(),
+                        end: predecessor.clone(),
+                        initial: initial.clone(),
+                        accumulator: accumulator.clone(),
+                        item: item.clone(),
+                        body: body.clone(),
+                    });
+                }
+            }
+            SyntaxTerm::IntegerContext(inner) | SyntaxTerm::Negate(inner) => term(inner, found),
+            SyntaxTerm::Add(left, right)
+            | SyntaxTerm::Subtract(left, right)
+            | SyntaxTerm::Multiply(left, right) => {
+                term(left, found);
+                term(right, found);
+            }
+            _ => {}
+        }
+    }
+    match goal {
+        SyntaxProposition::Comparison { left, right, .. } => {
+            term(left, found);
+            term(right, found);
+        }
+        SyntaxProposition::And(left, right) => {
+            appended_range_fold_predecessors(left, found);
+            appended_range_fold_predecessors(right, found);
+        }
+        _ => {}
+    }
 }
