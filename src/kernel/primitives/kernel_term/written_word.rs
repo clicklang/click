@@ -929,6 +929,7 @@ mod tests {
     #[test]
     fn written_machine_slots_open_to_the_root_their_written_word_imports() {
         use crate::kernel::effective_type::{CAccessClass, CScalarClass};
+        use crate::kernel::test_terms as t;
         use MachineIntegerType as Ty;
 
         let _session = crate::kernel::VerificationSession::enter();
@@ -999,10 +1000,9 @@ mod tests {
             ),
             (
                 "binary",
-                OldMachineTerm::add(
-                    OldMachineTerm::var(Variable(997_606)),
-                    OldMachineTerm::constant(1),
-                ),
+                t::int32_add(t::int32_variable(997_606), t::int32_literal(1))
+                    .written_operator()
+                    .unwrap(),
             ),
             (
                 "compound",
@@ -1022,13 +1022,14 @@ mod tests {
                                 Variable(997_608),
                             ),
                         )),
-                        PureFunctionArgument::SharedMachine(SharedMachineIntegerTerm::intern(
-                            Ty::UInt32,
-                            OldMachineTerm::add(
-                                OldMachineTerm::var(Variable(997_609)),
-                                OldMachineTerm::constant(2),
-                            ),
-                        )),
+                        PureFunctionArgument::SharedMachine(
+                            SharedMachineIntegerTerm::observe_shared(
+                                Ty::UInt32,
+                                t::int32_add(t::int32_variable(997_609), t::int32_literal(2))
+                                    .with_machine_observation_type(Ty::UInt32),
+                            )
+                            .unwrap(),
+                        ),
                     ],
                     declared: crate::kernel::DeclaredResultType::int32(),
                 },

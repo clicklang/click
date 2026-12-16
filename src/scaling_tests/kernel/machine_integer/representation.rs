@@ -15,7 +15,7 @@ fn mixed_operation_construction_does_not_walk_shared_operand_dags() {
                 );
             }
             let shared = SharedMachineIntegerTerm::from_shared(ty, root.clone()).unwrap();
-            let native = SharedMachineIntegerTerm::intern(ty, opaque());
+            let native = opaque(ty);
             let (left, right) = if reverse {
                 (&native, &shared)
             } else {

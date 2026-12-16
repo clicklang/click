@@ -780,23 +780,35 @@ mod tests {
         }
     }
 
+    fn numeric_match(format: MachineIntegerType, body: KernelTerm) -> KernelMatch {
+        let mut import = KernelTermImport::default();
+        let scrutinee = import.algebraic(&scrutinee());
+        let arm = KernelMatchArm::import(
+            &mut import,
+            "Box",
+            &binding(),
+            body.with_machine_observation_type(format),
+            &names(),
+        );
+        KernelMatch::new(
+            KernelType::Program(format.program_type()),
+            scrutinee,
+            vec![arm],
+        )
+        .unwrap()
+    }
+
     #[test]
     fn numeric_match_roots_preserve_observation_identity_and_typed_arms() {
+        use crate::kernel::test_terms as t;
         let _session = crate::kernel::VerificationSession::enter();
-        let native = OldMachineTerm::AlgebraicMatch {
-            scrutinee: Box::new(scrutinee()),
-            arms: vec![AlgebraicBitvectorMatchArm {
-                variant: "Box".into(),
-                bindings: binding(),
-                binding_names: names(),
-                body: OldMachineTerm::add(
-                    OldMachineTerm::var(Variable(991981)),
-                    OldMachineTerm::constant(1),
-                ),
-            }],
-        };
+        let body = t::int32_add(t::int32_variable(991981), t::int32_literal(1));
         for format in [MachineIntegerType::Int32, MachineIntegerType::UInt64] {
-            let a = KernelTermImport::default().machine(format, &native);
+            let matched = numeric_match(format, body.clone());
+            let native = matched
+                .export_machine(&mut KernelTermExport::default())
+                .unwrap();
+            let a = matched.into_term();
             let b = KernelTermImport::default().machine(format, &native);
             assert!(matches!(a.node(), KernelTermNode::Match(_)));
             let exports = KernelTermExport::machine_export_count();
@@ -821,7 +833,7 @@ mod tests {
                 SharedMachineIntegerTerm::intern(other, native.clone())
             );
             assert_eq!(KernelTermExport::machine_export_count(), exports);
-            assert_eq!(KernelTermExport::machine(&a).unwrap(), native);
+            assert_eq!(KernelTermExport::machine(&b).unwrap(), native);
         }
     }
 
@@ -829,31 +841,26 @@ mod tests {
     fn numeric_match_arms_retain_boolean_casts_in_arithmetic_storage() {
         let _session = crate::kernel::VerificationSession::enter();
         for format in [MachineIntegerType::Int32, MachineIntegerType::UInt64] {
-            let cast = OldMachineTerm::bool_cast_stored(
+            let cast = KernelTerm::bool_cast(
                 format,
-                crate::kernel::StoredConditionTerm::variable(Variable(991982)),
+                KernelTerm::variable(KernelType::Bool, Variable(991982)),
+            )
+            .unwrap();
+            let sum = crate::kernel::test_terms::int32_add(
+                cast.with_machine_observation_type(MachineIntegerType::Int32),
+                crate::kernel::test_terms::int32_literal(1),
             );
-            for body in [
-                cast.clone(),
-                OldMachineTerm::add(cast, OldMachineTerm::constant(1)),
-            ] {
-                let native = OldMachineTerm::AlgebraicMatch {
-                    scrutinee: Box::new(scrutinee()),
-                    arms: vec![AlgebraicBitvectorMatchArm {
-                        variant: "Box".into(),
-                        bindings: binding(),
-                        binding_names: names(),
-                        body,
-                    }],
-                };
-                let root = KernelTermImport::default().machine(format, &native);
+            for body in [cast, sum] {
+                let matched = numeric_match(format, body);
+                let root = matched.into_term();
+                let exports = KernelTermExport::machine_export_count();
                 let observed = SharedMachineIntegerTerm::observe_shared(format, root.clone())
                     .expect("opaque arm leaves fit arithmetic storage");
-                assert_eq!(
-                    observed,
-                    SharedMachineIntegerTerm::intern(format, native.clone())
-                );
-                assert_eq!(KernelTermExport::machine(&root).unwrap(), native);
+                assert_eq!(KernelTermExport::machine_export_count(), exports);
+                let written = KernelTermExport::machine(&root).unwrap();
+                let imported = KernelTermImport::default().machine(format, &written);
+                assert!(crate::kernel::shared_machine_syntax_equal(&root, &imported));
+                assert_eq!(observed, SharedMachineIntegerTerm::intern(format, written));
             }
         }
     }
@@ -861,20 +868,15 @@ mod tests {
     #[test]
     fn numeric_match_imports_share_opaque_body_observation_identity() {
         let _session = crate::kernel::VerificationSession::enter();
-        let native = OldMachineTerm::AlgebraicMatch {
-            scrutinee: Box::new(scrutinee()),
-            arms: vec![AlgebraicBitvectorMatchArm {
-                variant: "Box".into(),
-                bindings: binding(),
-                binding_names: names(),
-                body: OldMachineTerm::ClickFunctionApplication {
-                    name: "opaque_body".into(),
-                    arguments: vec![],
-                    declared: crate::kernel::DeclaredResultType::int32(),
-                },
-            }],
-        };
         let format = MachineIntegerType::Int32;
+        let call = crate::kernel::test_terms::click_call(
+            "opaque_body",
+            vec![],
+            crate::kernel::DeclaredResultType::int32(),
+        );
+        let native = numeric_match(format, call)
+            .export_machine(&mut KernelTermExport::default())
+            .unwrap();
         let root = KernelTermImport::default().machine(format, &native);
         let exports = KernelTermExport::machine_export_count();
         let observed = SharedMachineIntegerTerm::observe_shared(format, root).unwrap();
@@ -908,16 +910,11 @@ mod tests {
         assert_eq!(common.export_integer(&mut export).unwrap(), integer);
         assert!(common.export_machine(&mut export).is_err());
         for format in [MachineIntegerType::Int32, MachineIntegerType::UInt64] {
-            let native = OldMachineTerm::AlgebraicMatch {
-                scrutinee: Box::new(scrutinee()),
-                arms: vec![AlgebraicBitvectorMatchArm {
-                    variant: "Box".into(),
-                    bindings: binding(),
-                    body: OldMachineTerm::constant(7),
-                    binding_names: names(),
-                }],
-            };
+            let native = numeric_match(format, crate::kernel::test_terms::int32_literal(7))
+                .export_machine(&mut export)
+                .unwrap();
             let common = KernelMatch::import_machine(&mut import, format, &native).unwrap();
+            assert_eq!(common.arms[0].binding_names.get(0), Some("field"));
             assert_eq!(
                 common.arguments[1].ty(),
                 &KernelType::Program(format.program_type())

@@ -353,13 +353,16 @@ mod mixed_observation_tests {
     use super::*;
     use crate::kernel::*;
 
-    fn opaque() -> OldMachineTerm {
-        // Conditionals now have common nodes; an unmigrated call exercises
-        // the native operand side of this mixed-boundary regression.
-        OldMachineTerm::PureFunctionApplication {
-            name: "mixed_observation_opaque".into(),
-            arguments: vec![OldMachineTerm::var(Variable(1007001))],
-        }
+    fn opaque_root(ty: MachineIntegerType) -> KernelTerm {
+        // The argument is a bare variable with no written width. A produced
+        // Int32 slot would give the observation a different identity.
+        let variable = WrittenWordSlot::rewritten_argument(test_terms::int32_variable(1007001))
+            .expect("unsized variable");
+        KernelTerm::written_word_call(ty, "mixed_observation_opaque".into(), [variable])
+    }
+
+    fn opaque(ty: MachineIntegerType) -> SharedMachineIntegerTerm {
+        test_terms::selected_word_call(ty, &opaque_root(ty))
     }
 
     fn assert_opaque(child: MachineOperandView<'_>) {
@@ -389,7 +392,7 @@ mod mixed_observation_tests {
             T::UInt64,
         ] {
             let format = if ty == T::UInt32 { T::Int32 } else { ty };
-            let opaque = SharedMachineIntegerTerm::intern(ty, opaque());
+            let opaque = opaque(ty);
             assert!(opaque.shared_operand().is_none());
             let sum = t::binary(
                 ty,
@@ -443,11 +446,14 @@ mod mixed_observation_tests {
                 KernelTerm::variable(KernelType::Program(ty.program_type()), Variable(1007005)),
             )
             .unwrap();
-            let native = SharedMachineIntegerTerm::intern(ty, opaque());
+            let root = opaque_root(ty);
+            assert!(SharedMachineIntegerTerm::from_selected_word_call(ty, &root).is_none());
+            let call = SharedMachineIntegerTerm::from_shared(ty, root).unwrap();
+            assert_opaque(call.operand_view());
             let exports = KernelTermExport::machine_export_count();
             for op in Operation::ALL {
-                assert!(operation_observation(ty, op, &shared, &native).is_none());
-                assert!(operation_observation(ty, op, &native, &shared).is_none());
+                assert!(operation_observation(ty, op, &shared, &call).is_none());
+                assert!(operation_observation(ty, op, &call, &shared).is_none());
             }
             assert_eq!(KernelTermExport::machine_export_count(), exports);
         }
@@ -457,7 +463,7 @@ mod mixed_observation_tests {
     fn two_opaque_operands_keep_the_unsigned_observation_and_signed_operator() {
         let _session = VerificationSession::enter();
         let ty = MachineIntegerType::UInt32;
-        let operand = SharedMachineIntegerTerm::intern(ty, opaque());
+        let operand = opaque(ty);
         assert!(operand.shared_operand().is_none());
         let exports = KernelTermExport::machine_export_count();
         let producer = operand.producer();
@@ -488,7 +494,7 @@ mod mixed_observation_tests {
     fn checked_and_written_casts_borrow_the_opaque_call_without_output() {
         use MachineIntegerType as T;
         let _session = VerificationSession::enter();
-        let call = SharedMachineIntegerTerm::intern(T::Int32, opaque());
+        let call = opaque(T::Int32);
         let exports = KernelTermExport::machine_export_count();
         for (to, spelling) in [
             (T::Int16, MachineCastSpelling::Generic),
@@ -524,14 +530,14 @@ mod mixed_observation_tests {
             KernelTerm::machine_binary_shared(ty, MachineBinaryOp::Add, [x.clone(), x]),
         )
         .unwrap();
-        for native in [
-            opaque(),
-            OldMachineTerm::add(opaque(), OldMachineTerm::var(Variable(1007011))),
-        ] {
-            let legacy = SharedMachineIntegerTerm::intern(ty, native);
+        let call = opaque(ty);
+        let sum =
+            test_terms::int32_add(call.producer().clone(), test_terms::int32_variable(1007011));
+        let compound = SharedMachineIntegerTerm::observe_shared(ty, sum).unwrap();
+        for operand in [call, compound] {
             let exact = Operation::Add.exact(
                 IntegerTerm::Machine(shared.clone()),
-                IntegerTerm::Machine(legacy),
+                IntegerTerm::Machine(operand),
             );
             let exports = KernelTermExport::machine_export_count();
             use super::super::identity;
