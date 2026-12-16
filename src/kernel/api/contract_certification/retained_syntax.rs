@@ -1841,7 +1841,8 @@ mod tests {
                         expected
                     );
                 }
-                assert!(!input.has_cached_exact_read_word());
+                assert!(!input.has_cached_exact_read_argument());
+                assert!(!mismatched.has_exported_machine_leaf());
                 for (at, address, written_kind, expected) in [
                     (selected, cell.clone(), kind, true),
                     (other, cell.clone(), kind, false),

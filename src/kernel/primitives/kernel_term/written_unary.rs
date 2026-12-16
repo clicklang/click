@@ -505,7 +505,7 @@ impl KernelTermImport {
                     let child = match slot {
                         Slot::Produced(value) => Some(value.operand_root()),
                         Slot::Compound(word) => Some(word.argument_root()),
-                        Slot::Leaf(WrittenOperandLeaf::Variable(name), _) => Some(name.root()),
+                        Slot::Leaf(WrittenOperandLeaf::Variable(name), ..) => Some(name.root()),
                         _ => None,
                     };
                     if let Some(child) = child {

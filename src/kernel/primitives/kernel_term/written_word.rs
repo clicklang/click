@@ -24,7 +24,9 @@ pub(super) enum WrittenWordInput {
 pub(crate) struct WrittenWordCall {
     name: String,
     slots: Arc<[WrittenWordSlot]>,
-    native: OnceLock<OldMachineTerm>,
+    argument: OnceLock<KernelTerm>,
+    #[cfg(test)]
+    exported: OnceLock<()>,
     exact_key: OnceLock<Option<exact_call::ExactCallKey>>,
 }
 
@@ -33,7 +35,9 @@ impl WrittenWordCall {
         Self {
             name,
             slots: slots.into_iter().collect(),
-            native: OnceLock::new(),
+            argument: OnceLock::new(),
+            #[cfg(test)]
+            exported: OnceLock::new(),
             exact_key: OnceLock::new(),
         }
     }
@@ -44,7 +48,9 @@ impl WrittenWordCall {
         Self {
             name: self.name.clone(),
             slots: self.slots.clone(),
-            native: OnceLock::new(),
+            argument: OnceLock::new(),
+            #[cfg(test)]
+            exported: OnceLock::new(),
             exact_key: OnceLock::new(),
         }
     }
@@ -61,15 +67,30 @@ impl WrittenWordCall {
 
     #[cfg(test)]
     pub(crate) fn has_native_output(&self) -> bool {
-        self.native.get().is_some()
+        self.exported.get().is_some()
     }
 
-    fn word(&self) -> &OldMachineTerm {
-        self.native
-            .get_or_init(|| OldMachineTerm::PureFunctionApplication {
-                name: self.name.clone(),
-                arguments: self.slots.iter().map(|slot| slot.word().clone()).collect(),
-            })
+    fn argument_root(&self) -> &KernelTerm {
+        self.argument.get_or_init(|| {
+            // Use the same local carrier as an unsized compound. The
+            // enclosing call still sees no declared argument width.
+            let carrier =
+                if crate::kernel::layout_term_spelling(&self.name, self.slots.len()).is_some() {
+                    ProgramType::UInt64
+                } else {
+                    ProgramType::Int32
+                };
+            KernelTerm::exact_scalar_input(carrier, WrittenWordInput::Call(self.retained_input()))
+        })
+    }
+
+    fn export(&self) -> OldMachineTerm {
+        #[cfg(test)]
+        let _ = self.exported.set(());
+        OldMachineTerm::PureFunctionApplication {
+            name: self.name.clone(),
+            arguments: self.slots.iter().map(WrittenWordSlot::word).collect(),
+        }
     }
 }
 
@@ -77,21 +98,23 @@ impl WrittenWordCall {
 #[derive(Debug)]
 pub(crate) struct WrittenMixedCall {
     name: String,
-    slots: Box<[ApplicationSlot]>,
+    slots: Arc<[ApplicationSlot]>,
     /// The callee's declared result type, kept from the written call.
     declared: crate::kernel::DeclaredResultType,
-    native: OnceLock<OldMachineTerm>,
+    argument: OnceLock<KernelTerm>,
+    #[cfg(test)]
+    exported: OnceLock<()>,
 }
 
 impl WrittenMixedCall {
     fn new(
         name: String,
-        slots: Box<[ApplicationSlot]>,
+        slots: Arc<[ApplicationSlot]>,
         declared: crate::kernel::DeclaredResultType,
     ) -> Self {
         // Build each algebraic argument's key now, so the leaf's key
         // compares keys and never builds one while hashed.
-        for slot in &slots {
+        for slot in slots.iter() {
             if let ApplicationSlot::Input(PureFunctionArgument::Algebraic(argument)) = slot {
                 argument.storage_key();
             }
@@ -100,7 +123,9 @@ impl WrittenMixedCall {
             name,
             slots,
             declared,
-            native: OnceLock::new(),
+            argument: OnceLock::new(),
+            #[cfg(test)]
+            exported: OnceLock::new(),
         }
     }
 
@@ -141,22 +166,49 @@ impl WrittenMixedCall {
 
     #[cfg(test)]
     pub(crate) fn has_native_output(&self) -> bool {
-        self.native.get().is_some()
+        self.exported.get().is_some()
     }
 
-    fn word(&self) -> &OldMachineTerm {
-        self.native.get_or_init(|| {
-            crate::instrumentation::record_deterministic_work(self.slots.len() + 1);
-            OldMachineTerm::ClickFunctionApplication {
+    fn argument_root(&self) -> &KernelTerm {
+        self.argument.get_or_init(|| {
+            let carrier = match self.declared.get() {
+                Some(KernelType::Program(ty))
+                    if MachineIntegerType::from_program_type(*ty).is_some() =>
+                {
+                    *ty
+                }
+                _ => ProgramType::Int32,
+            };
+            // Share the original slots. Recovering the call from its
+            // arithmetic identity can select a different declaration.
+            let retained = Self {
                 name: self.name.clone(),
-                arguments: self
-                    .slots
-                    .iter()
-                    .map(|slot| slot.written().clone())
-                    .collect(),
+                slots: self.slots.clone(),
                 declared: self.declared.clone(),
-            }
+                argument: OnceLock::new(),
+                #[cfg(test)]
+                exported: OnceLock::new(),
+            };
+            KernelTerm::exact_scalar_input(
+                carrier,
+                WrittenWordInput::Word(WrittenWordSlot::MixedCall(retained)),
+            )
         })
+    }
+
+    fn export(&self) -> OldMachineTerm {
+        #[cfg(test)]
+        let _ = self.exported.set(());
+        crate::instrumentation::record_deterministic_work(self.slots.len() + 1);
+        OldMachineTerm::ClickFunctionApplication {
+            name: self.name.clone(),
+            arguments: self
+                .slots
+                .iter()
+                .map(|slot| slot.written().clone())
+                .collect(),
+            declared: self.declared.clone(),
+        }
     }
 }
 
@@ -178,10 +230,10 @@ impl WrittenWordInput {
     }
 
     /// Only a caller that requests the whole legacy word needs this output.
-    pub(super) fn value(&self) -> &OldMachineTerm {
+    pub(super) fn export(&self) -> OldMachineTerm {
         match self {
-            Self::Word(slot) => slot.written(),
-            Self::Call(call) => call.word(),
+            Self::Word(slot) => slot.export(),
+            Self::Call(call) => call.export(),
         }
     }
 }
@@ -192,14 +244,11 @@ pub(crate) enum WrittenWordSlot {
     Produced(StoredMachineTerm),
     Call(WrittenWordCall),
     MixedCall(WrittenMixedCall),
-    Leaf(WrittenOperandLeaf, OnceLock<OldMachineTerm>),
-    Read(WrittenMachineRead, OnceLock<OldMachineTerm>),
-    Address(Box<Address>, AddressObjectClass, OnceLock<OldMachineTerm>),
-    IntegerConversion(
-        SharedIntegerTerm,
-        MachineIntegerType,
-        OnceLock<OldMachineTerm>,
-    ),
+    // Keep the projection check in tests without storing an exported word.
+    Leaf(WrittenOperandLeaf, #[cfg(test)] OnceLock<()>),
+    Read(WrittenMachineRead, OnceLock<KernelTerm>),
+    Address(Box<Address>, AddressObjectClass, OnceLock<KernelTerm>),
+    IntegerConversion(SharedIntegerTerm, MachineIntegerType, OnceLock<KernelTerm>),
     /// A floating argument keeps its own width, including when a rewrite
     /// selects an atom in place of an arithmetic operation.
     Float(KernelTerm),
@@ -207,7 +256,7 @@ pub(crate) enum WrittenWordSlot {
     BoolCast(
         MachineIntegerType,
         StoredConditionTerm,
-        OnceLock<OldMachineTerm>,
+        OnceLock<KernelTerm>,
     ),
 }
 
@@ -221,14 +270,12 @@ impl From<OldMachineTerm> for WrittenWordSlot {
     fn from(word: OldMachineTerm) -> Self {
         match word {
             OldMachineTerm::RetainedVariable(variable) => {
-                Self::Leaf(WrittenOperandLeaf::Variable(variable), OnceLock::new())
+                Self::leaf_slot(WrittenOperandLeaf::Variable(variable))
             }
             OldMachineTerm::RetainedLiteral(leaf) => {
-                Self::Leaf(WrittenOperandLeaf::Literal(leaf), OnceLock::new())
+                Self::leaf_slot(WrittenOperandLeaf::Literal(leaf))
             }
-            OldMachineTerm::SharedLeaf(leaf) => {
-                Self::Leaf(WrittenOperandLeaf::Shared(leaf), OnceLock::new())
-            }
+            OldMachineTerm::SharedLeaf(leaf) => Self::leaf_slot(WrittenOperandLeaf::Shared(leaf)),
             OldMachineTerm::PureApplicationCount(call) => Self::Produced(
                 StoredMachineTerm::from_root(KernelTerm::application_count(&call)).expect("count"),
             ),
@@ -353,6 +400,14 @@ impl WrittenWordSlot {
 }
 
 impl WrittenWordSlot {
+    pub(super) fn leaf_slot(leaf: WrittenOperandLeaf) -> Self {
+        Self::Leaf(
+            leaf,
+            #[cfg(test)]
+            OnceLock::new(),
+        )
+    }
+
     pub(in crate::kernel) fn mixed_call(
         name: String,
         arguments: impl IntoIterator<Item = PureFunctionArgument>,
@@ -372,7 +427,7 @@ impl WrittenWordSlot {
             Self::Produced(value) => Some(value.operand_root()),
             Self::Compound(value) => Some(value.argument_root()),
             Self::Float(root) => Some(root),
-            Self::Leaf(leaf, _) => {
+            Self::Leaf(leaf, ..) => {
                 let (_, MachineOperandView::Shared(root)) = leaf.argument() else {
                     unreachable!("retained leaf")
                 };
@@ -417,7 +472,7 @@ impl WrittenWordSlot {
     /// variable still has no written width, even if it has a typed root.
     pub(in crate::kernel) fn rewritten_argument(root: KernelTerm) -> Option<Self> {
         if let Some(leaf) = root.written_operand_leaf() {
-            return Some(Self::Leaf(leaf, OnceLock::new()));
+            return Some(Self::leaf_slot(leaf));
         }
         match root.node() {
             KernelTermNode::BoolCast {
@@ -472,7 +527,11 @@ impl WrittenWordSlot {
         crate::instrumentation::record_deterministic_work(1);
         match self {
             Self::Produced(producer) => (Some(producer.format()), producer.operand_view()),
-            Self::Leaf(leaf, _) => leaf.argument(),
+            Self::Leaf(leaf, ..) => leaf.argument(),
+            Self::IntegerConversion(_, format, root) | Self::BoolCast(format, _, root) => (
+                Some(*format),
+                MachineOperandView::Shared(root.get_or_init(|| self.opened(*format))),
+            ),
             Self::Compound(operation) => {
                 // A cast declares its result. A fold, match or choice can still
                 // use a typed root for inspection without declaring a slot width.
@@ -482,30 +541,72 @@ impl WrittenWordSlot {
                 };
                 (width, MachineOperandView::Shared(operation.argument_root()))
             }
-            Self::Float(root) if self.is_float_arithmetic() => {
+            Self::Float(root) => {
+                let FloatOperandView::Shared(producer) = FloatOperandView::Shared(root).producer()
+                else {
+                    unreachable!("retained floating argument")
+                };
+                if let Some(slot) = producer.node().written_word_slot() {
+                    return slot.argument();
+                }
+                let width = match producer.node() {
+                    KernelTermNode::FloatLiteral { carrier, .. } => Some(*carrier),
+                    _ => None,
+                };
+                (width, MachineOperandView::Shared(producer))
+            }
+            // Neither a read nor an address declares a slot width. For a
+            // read, keep the selected site even if it predates versioning.
+            Self::Read(read, held) => {
+                let root = held.get_or_init(|| {
+                    let carrier = match read.kind() {
+                        LoadKind::Float32 => ProgramType::Float32,
+                        LoadKind::Float64 => ProgramType::Float64,
+                        LoadKind::Algebraic(_) => ProgramType::Int32,
+                        kind => kind
+                            .written_integer_format()
+                            .expect("integer load")
+                            .program_type(),
+                    };
+                    KernelTerm::exact_scalar_input(
+                        carrier,
+                        WrittenWordInput::Word(self.retained_input()),
+                    )
+                });
                 (None, MachineOperandView::Shared(root))
             }
-            _ => MachineOperandView::from(self.written()).word_argument(),
+            Self::Address(address, class, held) => {
+                let root = held.get_or_init(|| {
+                    KernelTerm::numeric_address_term(
+                        MachineIntegerType::UInt64,
+                        address,
+                        class.clone(),
+                    )
+                });
+                (None, MachineOperandView::Shared(root))
+            }
+            Self::Call(call) => (None, MachineOperandView::Shared(call.argument_root())),
+            Self::MixedCall(call) => (None, MachineOperandView::Shared(call.argument_root())),
         }
-    }
-
-    pub(in crate::kernel) fn is_float_arithmetic(&self) -> bool {
-        matches!(self, Self::Float(root)
-            if matches!(root.node(), KernelTermNode::FloatBinary { .. } | KernelTermNode::FloatNegate { .. }))
     }
 
     /// At a bit observation the entire floating expression is an atom.
     /// Its branches and arguments still belong to their floating carriers.
     pub(in crate::kernel) fn is_float_expression(&self) -> bool {
-        self.is_float_arithmetic()
-            || matches!(self, Self::Float(root)
-            if matches!(root.node(), KernelTermNode::FloatConvert { .. }
-              | KernelTermNode::FloatCall(_) | KernelTermNode::If { .. } | KernelTermNode::Match(_)))
+        matches!(self, Self::Float(root) if matches!(
+            root.node(),
+            KernelTermNode::FloatBinary { .. }
+            | KernelTermNode::FloatNegate { .. }
+            | KernelTermNode::FloatConvert { .. }
+            | KernelTermNode::FloatCall(_)
+            | KernelTermNode::If { .. }
+            | KernelTermNode::Match(_)
+        ))
     }
 
     pub(in crate::kernel) fn written_leaf(&self) -> Option<WrittenMachineLeaf> {
         match self {
-            Self::Leaf(leaf, _) => Some(leaf.leaf()),
+            Self::Leaf(leaf, ..) => Some(leaf.leaf()),
             Self::Produced(producer) => producer.operand_view().written_leaf(),
             Self::Float(root) => match root.node() {
                 KernelTermNode::Variable(name) => Some(WrittenMachineLeaf::Variable(*name)),
@@ -548,33 +649,37 @@ impl WrittenWordSlot {
         }
     }
 
-    pub(crate) fn word(&self) -> &OldMachineTerm {
+    fn word(&self) -> OldMachineTerm {
         crate::instrumentation::record_deterministic_work(1);
-        self.written()
+        self.export()
     }
 
-    pub(in crate::kernel) fn written(&self) -> &OldMachineTerm {
+    fn export(&self) -> OldMachineTerm {
         match self {
-            Self::Produced(producer) => producer.old_form(),
-            Self::Call(call) => call.word(),
-            Self::MixedCall(call) => call.word(),
-            Self::Leaf(leaf, word) => word.get_or_init(|| leaf.word()),
-            Self::Read(read, word) => word.get_or_init(|| read.clone().into_word()),
-            Self::Address(address, class, word) => {
-                word.get_or_init(|| OldMachineTerm::IntegerAddress(address.clone(), class.clone()))
+            Self::Produced(producer) => producer.export_word(),
+            Self::Call(call) => call.export(),
+            Self::MixedCall(call) => call.export(),
+            Self::Leaf(leaf, ..) => {
+                #[cfg(test)]
+                if let Self::Leaf(_, requested) = self {
+                    let _ = requested.set(());
+                }
+                leaf.word()
             }
-            Self::IntegerConversion(value, destination, word) => {
-                word.get_or_init(|| OldMachineTerm::IntegerToMachine {
-                    value: value.clone(),
-                    destination: *destination,
-                })
+            Self::Read(read, _) => read.clone().into_word(),
+            Self::Address(address, class, _) => {
+                OldMachineTerm::IntegerAddress(address.clone(), class.clone())
             }
-            Self::Float(root) => root.float_written_word().expect("floating argument"),
-            Self::Compound(operation) => operation.word(),
-            Self::BoolCast(to, value, word) => word.get_or_init(|| OldMachineTerm::BoolCast {
+            Self::IntegerConversion(value, destination, _) => OldMachineTerm::IntegerToMachine {
+                value: value.clone(),
+                destination: *destination,
+            },
+            Self::Float(root) => KernelTermExport::float_machine(root).expect("floating argument"),
+            Self::Compound(operation) => operation.word().clone(),
+            Self::BoolCast(to, value, _) => OldMachineTerm::BoolCast {
                 to: *to,
                 value: value.clone(),
-            }),
+            },
         }
     }
 }
@@ -647,7 +752,7 @@ impl KernelTerm {
                         Slot::Produced(producer) => producer.operand_root().clone(),
                         Slot::Compound(compound) => compound.argument_root().clone(),
                         Slot::Address(..) => slot.opened(MachineIntegerType::UInt64),
-                        Slot::Leaf(WrittenOperandLeaf::Variable(_), _) => {
+                        Slot::Leaf(WrittenOperandLeaf::Variable(_), ..) => {
                             slot.opened(MachineIntegerType::Int32)
                         }
                         Slot::Float(root) => root.clone(),
@@ -726,7 +831,7 @@ impl WrittenWordSlot {
                     ),
                 )
             }
-            Self::Leaf(leaf, _) => Self::Leaf(leaf.clone(), OnceLock::new()),
+            Self::Leaf(leaf, ..) => Self::leaf_slot(leaf.clone()),
             Self::Read(read, _) => Self::Read(read.clone(), OnceLock::new()),
             Self::Address(address, class, _) => {
                 Self::Address(address.clone(), class.clone(), OnceLock::new())
@@ -768,7 +873,7 @@ impl KernelTermImport {
         match term.node().written_word_input().expect("machine input") {
             WrittenWordInput::Call(call) => call.opened(result),
             WrittenWordInput::Word(slot) => match slot {
-                WrittenWordSlot::Leaf(WrittenOperandLeaf::Variable(name), _)
+                WrittenWordSlot::Leaf(WrittenOperandLeaf::Variable(name), ..)
                     if let Some(read) = self.registered_variable_read(result, name.variable()) =>
                 {
                     read
@@ -829,7 +934,7 @@ impl WrittenWordSlot {
     pub(super) fn arithmetic_call_argument(&self) -> Option<KernelTerm> {
         crate::instrumentation::record_deterministic_work(1);
         let root = match self {
-            Self::Leaf(leaf, _) => {
+            Self::Leaf(leaf, ..) => {
                 let (format, MachineOperandView::Shared(root)) = leaf.argument() else {
                     unreachable!("retained leaf")
                 };
@@ -859,10 +964,11 @@ impl WrittenWordSlot {
             Self::Produced(producer) => producer
                 .operand_root()
                 .with_machine_observation_type(result),
-            Self::Leaf(WrittenOperandLeaf::Literal(leaf) | WrittenOperandLeaf::Shared(leaf), _) => {
-                leaf.root().with_machine_observation_type(result)
-            }
-            Self::Leaf(WrittenOperandLeaf::Variable(variable), _) => {
+            Self::Leaf(
+                WrittenOperandLeaf::Literal(leaf) | WrittenOperandLeaf::Shared(leaf),
+                ..,
+            ) => leaf.root().with_machine_observation_type(result),
+            Self::Leaf(WrittenOperandLeaf::Variable(variable), ..) => {
                 KernelTerm::intern(carrier, KernelTermNode::Variable(*variable.variable()))
             }
             Self::BoolCast(destination, guard, _) => KernelTerm::intern(
@@ -978,13 +1084,13 @@ impl KernelTermNode {
 
     #[cfg(test)]
     pub(crate) fn written_boolean_cast_has_native_output(&self) -> bool {
-        matches!(self.written_word_slot(), Some(WrittenWordSlot::BoolCast(_, _, native)) if native.get().is_some())
+        matches!(self.written_word_slot(), Some(WrittenWordSlot::BoolCast(_, _, held)) if held.get().is_some_and(KernelTerm::has_exported_machine_leaf))
     }
 
     #[cfg(test)]
     pub(crate) fn written_call_has_native_output(&self) -> bool {
         if let Self::MachineObservationInput { observation, .. } = self {
-            return matches!(observation.written_call_slot(), Some(WrittenWordSlot::Call(call)) if call.native.get().is_some());
+            return matches!(observation.written_call_slot(), Some(WrittenWordSlot::Call(call)) if call.has_native_output());
         }
         self.written_word_call_input()
             .is_some_and(WrittenWordCall::has_native_output)
@@ -1095,6 +1201,66 @@ mod tests {
 
     /// Each slot opens to exactly the root its written word imports to.
     #[test]
+    fn rewritten_float_slots_keep_literal_carriers_and_selected_call_inputs() {
+        use crate::kernel::test_terms as roots;
+        let _session = crate::kernel::VerificationSession::enter();
+        let integer = roots::int32_variable(998317);
+        let guard = KernelTerm::variable(KernelType::Bool, Variable(998318));
+        let exports = KernelTermExport::machine_export_count();
+        let floats = KernelTermExport::float_export_count();
+        for (format, carrier, name) in [
+            (
+                KernelFloatType::Float32,
+                MachineIntegerType::UInt32,
+                "c_int32_to_float32",
+            ),
+            (
+                KernelFloatType::Float64,
+                MachineIntegerType::UInt64,
+                "c_int32_to_float64",
+            ),
+        ] {
+            let literal = format.written_literal(carrier, 0x8000_0001);
+            let conversion =
+                KernelTerm::float_convert(format, ProgramType::Int32, integer.clone()).unwrap();
+            let choice = KernelTerm::conditional_raw(
+                literal.ty().clone(),
+                [guard.clone(), literal.clone(), conversion.clone()],
+            );
+            let called =
+                KernelTerm::float_call(format, "float_input".into(), vec![(choice.clone(), None)]);
+            let inputs = [&literal, &conversion, &choice, &called];
+            let root = KernelTerm::written_word_call(
+                MachineIntegerType::Int16,
+                "float_slots".into(),
+                inputs.map(|input| WrittenWordSlot::Float(input.clone())),
+            );
+            let (_, words) = MachineOperandView::Shared(&root).word_call().unwrap();
+            for (i, expected) in inputs.into_iter().enumerate() {
+                let (declared, argument) = words.argument(i).unwrap();
+                assert_eq!(declared, (i == 0).then_some(carrier));
+                assert!(
+                    matches!(argument, MachineOperandView::Shared(selected) if selected == expected)
+                );
+                assert!(!expected.has_cached_machine_leaf());
+            }
+            assert_eq!(
+                words.get(0).unwrap().written_literal_bits(),
+                Some((carrier, 0x8000_0001))
+            );
+            let (callee, arguments) = words.get(1).unwrap().word_call().unwrap();
+            assert_eq!(callee, name);
+            assert!(
+                matches!(arguments.get(0),Some(MachineOperandView::Shared(child)) if child == &integer)
+            );
+            assert!(words.get(2).unwrap().conditional_view().is_some());
+            assert!(!root.node().written_call_has_native_output());
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert_eq!(KernelTermExport::float_export_count(), floats);
+    }
+
+    #[test]
     fn opening_word_calls_preserves_widths_and_unsized_arguments_without_native_output() {
         use crate::kernel::test_terms::{int32_variable, uint64_literal};
         use MachineIntegerType as T;
@@ -1189,8 +1355,7 @@ mod tests {
         let guard = StoredConditionTerm::variable(Variable(997_605));
         let value = t::int32_variable(997_607).with_machine_observation_type(Ty::UInt32);
         let cast = MachineCastSpelling::UInt64From32;
-        let atom =
-            |root: &KernelTerm| Slot::Leaf(root.written_operand_leaf().unwrap(), OnceLock::new());
+        let atom = |root: &KernelTerm| Slot::leaf_slot(root.written_operand_leaf().unwrap());
         let literal = t::uint64_literal(17);
         let variable = t::int32_variable(997_603);
         let count = KernelTerm::application_count(&count);
@@ -1246,6 +1411,17 @@ mod tests {
         for format in [Ty::Int32, Ty::UInt8, Ty::Int64, Ty::UInt64, Ty::Int128] {
             let input = |slot| KernelTerm::from_written_word_slot(format, slot);
             for (name, slot, producer) in &inputs {
+                if let Slot::IntegerConversion(_, destination, held)
+                | Slot::BoolCast(destination, _, held) = slot
+                {
+                    let (Some(width), MachineOperandView::Shared(operand)) = slot.argument() else {
+                        panic!("typed conversion argument")
+                    };
+                    assert_eq!(width, *destination);
+                    assert_eq!(operand, producer);
+                    assert!(std::ptr::eq(held.get().unwrap(), operand));
+                    assert!(!operand.has_cached_machine_leaf());
+                }
                 let root = input(slot.retained_input());
                 let opened = root.opened_written_machine().expect("written machine word");
                 assert_eq!(
@@ -1264,7 +1440,16 @@ mod tests {
             ] {
                 let cell = KernelMemoryRead::at(site, &address);
                 let read = cell.written_read(kind);
-                let root = input(Slot::Read(read.clone(), OnceLock::new()));
+                let slot = Slot::Read(read.clone(), OnceLock::new());
+                let (None, MachineOperandView::Shared(argument)) = slot.argument() else {
+                    panic!("unsized read argument")
+                };
+                assert_eq!(
+                    MachineOperandView::Shared(argument).written_read_parts(),
+                    Some(read.written_read_parts())
+                );
+                assert!(!argument.has_exported_machine_leaf());
+                let root = input(slot.retained_input());
                 let opened = root.opened_written_machine().unwrap();
                 if format == Ty::Int128 && kind == LoadKind::Int128 {
                     let Some(Slot::Read(selected, output)) = opened.node().written_word_slot()
@@ -1287,12 +1472,21 @@ mod tests {
             }
             if matches!(format, Ty::Int64 | Ty::UInt64) {
                 let class = Some(CAccessClass::Scalar(CScalarClass::Int));
+                let slot = Slot::Address(
+                    Box::new(address.clone()),
+                    AddressObjectClass::new(class.clone()),
+                    OnceLock::new(),
+                );
+                let (None, MachineOperandView::Shared(argument)) = slot.argument() else {
+                    panic!("unsized address argument")
+                };
                 assert_eq!(
-                    input(Slot::Address(
-                        Box::new(address.clone()),
-                        AddressObjectClass::new(class.clone()),
-                        OnceLock::new()
-                    )),
+                    *argument,
+                    KernelTerm::rewritten_integer_address(Ty::UInt64, &address, class.clone())
+                );
+                assert!(!argument.has_exported_machine_leaf());
+                assert_eq!(
+                    input(slot),
                     KernelTerm::rewritten_integer_address(format, &address, class),
                 );
             }
@@ -1385,9 +1579,9 @@ mod tests {
         // A literal carried by Shared has the same numeric storage key,
         // but its discriminant is different from a written literal.
         let ranks = [0isize, 18, 1, 0, 18, 0];
-        let slots = leaves.map(|leaf| WrittenWordSlot::Leaf(leaf, OnceLock::new()));
+        let slots = leaves.map(|leaf| WrittenWordSlot::leaf_slot(leaf));
         let keys = slots.each_ref().map(|slot| {
-            let WrittenWordSlot::Leaf(leaf, _) = slot else {
+            let WrittenWordSlot::Leaf(leaf, ..) = slot else {
                 panic!("written leaf");
             };
             leaf
@@ -1448,7 +1642,7 @@ mod tests {
             let inner = WrittenWordSlot::untyped_call(
                 "inner".into(),
                 [
-                    WrittenWordSlot::Leaf(leaf, OnceLock::new()),
+                    WrittenWordSlot::leaf_slot(leaf),
                     WrittenWordSlot::Compound(Arc::new(cast)),
                 ],
             );
@@ -1472,6 +1666,20 @@ mod tests {
             let ("outer", [WrittenWordSlot::Call(inner)]) = outer.parts() else {
                 panic!("inner")
             };
+            let (None, operand) = outer.parts().1[0].argument() else {
+                panic!("unsized call")
+            };
+            let ("inner", children) = operand.word_call().unwrap() else {
+                panic!("inner arguments")
+            };
+            assert_eq!(children.len(), inner.parts().1.len());
+            assert!(std::ptr::eq(
+                children.retained_word_slot(0).unwrap(),
+                &inner.parts().1[0]
+            ));
+            assert!(
+                matches!(operand, MachineOperandView::Shared(root) if !root.has_cached_machine_leaf())
+            );
             let (
                 "inner",
                 [
@@ -1545,8 +1753,21 @@ mod tests {
                 let [WrittenWordSlot::MixedCall(call)] = slots else {
                     panic!("retained mixed call");
                 };
-                assert!(call.native.get().is_none());
-                let selected = call.argument(1, &mut KernelTermImport::default());
+                assert!(!call.has_native_output());
+                let (None, MachineOperandView::Shared(argument)) = slots[0].argument() else {
+                    panic!("unsized mixed input")
+                };
+                let inner = argument
+                    .node()
+                    .written_word_mixed_call()
+                    .expect("selected call");
+                assert!(std::ptr::eq(call.parts().1, inner.parts().1));
+                assert_eq!(inner.declared.get(), call.declared.get());
+                let (name, args) = MachineOperandView::Shared(argument).mixed_call().unwrap();
+                assert_eq!(name, "inner");
+                assert_eq!(args.len(), call.arity());
+                assert!(!call.has_native_output() && !inner.has_native_output());
+                let selected = inner.argument(1, &mut KernelTermImport::default());
                 let KernelTermNode::ArrayReference {
                     point: Some(selected_point),
                     pointer: selected_pointer,
@@ -2157,7 +2378,7 @@ mod tests {
             .with_machine_observation_type(carrier);
         let leaf = root.written_operand_leaf().unwrap();
         let stored = StoredMachineTerm::from_root(root.clone()).unwrap();
-        let raw_slot = WrittenWordSlot::Leaf(leaf.clone(), OnceLock::new());
+        let raw_slot = WrittenWordSlot::leaf_slot(leaf.clone());
         let produced_slot = WrittenWordSlot::from(stored);
         for ((format, child), expected) in [
             (leaf.argument(), written),

@@ -1326,7 +1326,7 @@ fn collect_written_word_carriers(slot: &WrittenWordSlot, variables: &mut Carrier
                 collect_pointer_carriers(address, variables);
             }
         }
-        WrittenWordSlot::Leaf(leaf, _) => collect_written_leaf_carriers(leaf, variables),
+        WrittenWordSlot::Leaf(leaf, ..) => collect_written_leaf_carriers(leaf, variables),
         WrittenWordSlot::Float(root) => {
             collect_numeric_carriers(std::slice::from_ref(root), variables)
         }

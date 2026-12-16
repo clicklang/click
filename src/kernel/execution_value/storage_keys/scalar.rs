@@ -336,7 +336,7 @@ impl ScalarStorageKey {
                 });
                 Self::new(ScalarShape::Call(name.into(), keys.collect()))
             }
-            WrittenWordSlot::Leaf(leaf, _) => Self::written_leaf(leaf.leaf()),
+            WrittenWordSlot::Leaf(leaf, ..) => Self::written_leaf(leaf.leaf()),
             WrittenWordSlot::Read(read, _) => {
                 let (load, kind) = read.identity();
                 Self::from_atom(ScalarAtom::Read(load, kind))

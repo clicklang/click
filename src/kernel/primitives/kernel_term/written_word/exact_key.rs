@@ -530,7 +530,7 @@ pub(super) fn owned_atom_from_native(
 }
 pub(super) fn owned_atom_from_slot(slot: &WrittenWordSlot) -> Option<ExactWrittenKey<'static>> {
     match slot {
-        WrittenWordSlot::Leaf(leaf, _) => Some(ExactWrittenKey::Word(leaf.clone())),
+        WrittenWordSlot::Leaf(leaf, ..) => Some(ExactWrittenKey::Word(leaf.clone())),
         WrittenWordSlot::MixedCall(call) => {
             ExactMixedCallKey::for_slots(call).map(ExactWrittenKey::MixedCall)
         }

@@ -897,7 +897,7 @@ impl<const SIGNED: bool> RetainedWord64<SIGNED> {
         {
             return Self::from_read(read.clone()).ok();
         }
-        if let Some(WrittenWordSlot::Leaf(WrittenOperandLeaf::Variable(variable), _)) =
+        if let Some(WrittenWordSlot::Leaf(WrittenOperandLeaf::Variable(variable), ..)) =
             root.node().written_word_slot()
             && crate::kernel::is_load_variable(variable.variable())
         {
@@ -1474,10 +1474,22 @@ impl StoredMachineTerm {
         key
     }
 
-    pub(crate) fn old_form(&self) -> &OldMachineTerm {
-        self.0
-            .legacy_retained_word()
-            .expect("written retained machine descriptor")
+    // TODO(M5-delete): the remaining written call output needs an owned word for
+    // each argument. Keep every stored value free of that output.
+    pub(in crate::kernel) fn export_word(&self) -> OldMachineTerm {
+        #[cfg(test)]
+        self.0.record_written_machine_output();
+        let root = self.operand_root();
+        match root.node() {
+            KernelTermNode::MachineBinary { .. } | KernelTermNode::MachineUnary { .. }
+                if self.root().is_some() =>
+            {
+                root.written_operator().expect("retained machine operation")
+            }
+            _ => {
+                KernelTermExport::condition_machine_operand(root).expect("retained machine operand")
+            }
+        }
     }
 }
 impl std::fmt::Debug for StoredMachineTerm {

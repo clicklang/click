@@ -448,7 +448,7 @@ fn a_bool_constant_is_the_byte_zero_or_one() {
     // A narrow value's constant is native: a 32-bit word in an 8- or 16-bit
     // value, a `Bool` among them, is a width mismatch, whatever its bits.
     let c = |ty, bits| {
-        let crate::kernel::WrittenWordSlot::Leaf(leaf, _) =
+        let crate::kernel::WrittenWordSlot::Leaf(leaf, ..) =
             crate::kernel::WrittenWordSlot::rewritten_argument(int32_literal(bits)).unwrap()
         else {
             unreachable!()

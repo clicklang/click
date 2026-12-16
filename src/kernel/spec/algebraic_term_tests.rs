@@ -1698,7 +1698,8 @@ fn enum_projection_keeps_exact_and_fact_selected_scalar_fields() {
         assert!(read.written_read_key() == point.written_read_key());
         assert_eq!((address, kind), (cell.clone(), LoadKind::Int32));
     }
-    assert!(!input.has_cached_exact_read_word());
+    assert!(!input.has_cached_exact_read_argument());
+    assert!(!direct_field.has_exported_machine_leaf());
     assert!(!direct_field.has_cached_native_argument());
     assert!(!field.has_cached_native_argument());
     assert!(!slot.has_written_machine_output());

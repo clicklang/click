@@ -217,9 +217,7 @@ impl StoredConditionTerm {
     pub(crate) fn export_float_predicate(&self) -> Self {
         let root = self.root().expect("stored float predicate");
         for operand in root.children() {
-            FloatOperandView::Shared(operand)
-                .written_operand()
-                .expect("exported float operand");
+            KernelTermExport::float_machine(operand).expect("exported float operand");
         }
         KernelTermExport::stored_condition(root).expect("stored float predicate")
     }
@@ -464,13 +462,6 @@ impl<'a> FloatCondition<FloatOperandView<'a>> {
 }
 
 impl<'a> FloatOperandView<'a> {
-    pub(crate) fn written_operand(self) -> Option<&'a OldMachineTerm> {
-        match self {
-            Self::Native(_, word) => Some(word),
-            Self::Shared(root) => root.float_written_word(),
-        }
-    }
-
     pub(in crate::kernel) fn written_storage_key(self) -> crate::kernel::ScalarStorageKey {
         match self {
             Self::Shared(root) => root.scalar_storage_key(),

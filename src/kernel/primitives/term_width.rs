@@ -861,9 +861,9 @@ fn slot_width(slot: &crate::kernel::WrittenWordSlot) -> WidthResult {
     match slot {
         Slot::Produced(value) => term_width(value.operand_view()),
         Slot::Call(call) => call_width(call.parts().1),
-        Slot::MixedCall(_) | Slot::Address(..) | Slot::Leaf(Leaf::Variable(_), _) => Ok(None),
-        Slot::Leaf(Leaf::Shared(_), _) => Ok(Some(CarrierWidth::Bits64)),
-        Slot::Leaf(Leaf::Literal(leaf), _) => {
+        Slot::MixedCall(_) | Slot::Address(..) | Slot::Leaf(Leaf::Variable(_), ..) => Ok(None),
+        Slot::Leaf(Leaf::Shared(_), ..) => Ok(Some(CarrierWidth::Bits64)),
+        Slot::Leaf(Leaf::Literal(leaf), ..) => {
             Ok(Some(CarrierWidth::of_machine_type(leaf.literal_bits().0)))
         }
         Slot::Read(read, _) => Ok(Some(CarrierWidth::of_load(read.borrowed_identity().1))),

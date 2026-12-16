@@ -2032,7 +2032,8 @@ pub(crate) struct RetainedProgramValue(std::sync::Arc<RetainedProgramData>);
 #[derive(Debug)]
 struct RetainedProgramData {
     word_output: std::sync::OnceLock<Box<ProgramValue>>,
-    legacy_word64_output: std::sync::OnceLock<Option<Box<OldMachineTerm>>>,
+    #[cfg(test)]
+    written_machine_output: std::sync::OnceLock<()>,
     value: StoredProgramPayload,
     key: std::sync::OnceLock<ProgramStorageKey>,
 }
@@ -2444,7 +2445,8 @@ impl RetainedProgramValue {
     fn from_payload(value: StoredProgramPayload) -> Self {
         Self(std::sync::Arc::new(RetainedProgramData {
             word_output: Default::default(),
-            legacy_word64_output: Default::default(),
+            #[cfg(test)]
+            written_machine_output: Default::default(),
             value,
             key: Default::default(),
         }))
@@ -2686,10 +2688,12 @@ impl RetainedProgramValue {
 
     #[cfg(test)]
     pub(crate) fn has_written_machine_output(&self) -> bool {
-        self.0
-            .legacy_word64_output
-            .get()
-            .is_some_and(Option::is_some)
+        self.0.written_machine_output.get().is_some()
+    }
+
+    #[cfg(test)]
+    pub(in crate::kernel) fn record_written_machine_output(&self) {
+        let _ = self.0.written_machine_output.set(());
     }
 
     pub(in crate::kernel) fn written_machine_leaf(&self) -> Option<WrittenMachineLeaf> {
@@ -2717,29 +2721,6 @@ impl RetainedProgramValue {
     /// Explicit compatibility output from a selected retained integer descriptor.
     /// The cache belongs to the boundary, outside the typed producer DAG.
     // TODO(M5-delete): remove with `StoredMachineTerm::old_form`.
-    pub(in crate::kernel) fn legacy_retained_word(&self) -> Option<&OldMachineTerm> {
-        MachineIntegerType::from_program_type(self.program_type())?;
-        self.0
-            .legacy_word64_output
-            .get_or_init(|| {
-                let word = match &self.0.value {
-                    StoredProgramPayload::Value(ExecutionValue::Native(native)) => {
-                        KernelTermExport::condition_machine_operand(retained_operand_root(native)?)
-                            .ok()
-                    }
-                    StoredProgramPayload::Value(ExecutionValue::Shared(root))
-                        if !self.value().is_pointer_integer() =>
-                    {
-                        root.written_operator()
-                            .or_else(|| KernelTermExport::condition_machine_operand(root).ok())
-                    }
-                    _ => None,
-                };
-                word.map(Box::new)
-            })
-            .as_deref()
-    }
-
     #[cfg_attr(feature = "omt-census", track_caller)]
     pub(crate) fn old_form(&self) -> &ProgramValue {
         self.value().stored_native(&self.0.word_output)

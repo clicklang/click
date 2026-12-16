@@ -961,6 +961,15 @@ impl<'a> MachineOperandView<'a> {
                 KernelTermNode::MachineWordCall { name, arguments } => {
                     Some((name, MachineCallWords::Shared(arguments)))
                 }
+                KernelTermNode::FloatConvert { .. }
+                    if FloatOperandView::from_shared(root).is_some() =>
+                {
+                    let (name, operand) = root.numeric_conversion_call()?;
+                    Some((
+                        name,
+                        MachineCallWords::Shared(std::slice::from_ref(operand)),
+                    ))
+                }
                 KernelTermNode::MachineObservationInput { observation, .. }
                     if let Some((name, slots)) = observation.written_call_parts() =>
                 {
@@ -1574,7 +1583,7 @@ impl<'a> MachineOperandView<'a> {
                 node => match node.written_word_slot()? {
                     WrittenWordSlot::Leaf(
                         crate::kernel::execution_value::WrittenOperandLeaf::Variable(variable),
-                        _,
+                        ..,
                     ) => Some(variable.variable()),
                     _ => None,
                 },
@@ -1751,7 +1760,7 @@ impl<'a> MachineOperandView<'a> {
             Self::Shared(root)
                 if let Some(WrittenWordSlot::Leaf(
                     crate::kernel::execution_value::WrittenOperandLeaf::Literal(leaf),
-                    _,
+                    ..,
                 )) = root.node().written_word_slot() =>
             {
                 crate::instrumentation::record_deterministic_work(1);

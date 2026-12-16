@@ -70,7 +70,7 @@ impl<'a> SlotKey<'a> {
             WrittenWordSlot::Produced(producer) => Self::Produced(producer),
             WrittenWordSlot::Call(call) => Self::Call(call),
             WrittenWordSlot::MixedCall(call) => Self::MixedCall(call),
-            WrittenWordSlot::Leaf(leaf, _) => Self::Leaf(leaf),
+            WrittenWordSlot::Leaf(leaf, ..) => Self::Leaf(leaf),
             WrittenWordSlot::Read(read, _) => Self::Read(read),
             WrittenWordSlot::Address(address, class, _) => Self::Address(address, class),
             WrittenWordSlot::IntegerConversion(value, format, _) => {

@@ -772,7 +772,7 @@ impl TermRewrite<'_> {
         }
         // An unsized call never lends its result width to an argument.
         let root = match input {
-            WrittenWordSlot::Leaf(leaf, _) => {
+            WrittenWordSlot::Leaf(leaf, ..) => {
                 let (_, MachineOperandView::Shared(root)) = leaf.argument() else {
                     unreachable!("a retained leaf owns its root")
                 };
