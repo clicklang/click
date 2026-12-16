@@ -9119,10 +9119,8 @@ mod tests {
         );
         let target = Address::symbolic(Variable(1_043_203));
         let written = ProgramValue::PointerInteger(PointerIntegerValue {
-            numeric: Box::new(ProgramValue::UInt64(
-                crate::kernel::RetainedUInt64::from_test_word(OldMachineTerm::integer_address(
-                    target.clone(),
-                )),
+            numeric: Box::new(crate::kernel::test_terms::uint64_value(
+                crate::kernel::test_terms::integer_address(&target),
             )),
             pointer: Box::new(Pointer::new(target, ProgramType::Int32Pointer)),
             kind: PointerIntegerKind::Exact,
@@ -11636,10 +11634,8 @@ mod tests {
         let pointer = Pointer::new(target.clone(), ProgramType::Int32Pointer)
             .with_bounds(Some(SubobjectBounds::constant(target.clone(), 4)));
         let stored = ProgramValue::PointerInteger(PointerIntegerValue {
-            numeric: Box::new(ProgramValue::UInt64(
-                crate::kernel::RetainedUInt64::from_test_word(OldMachineTerm::integer_address(
-                    target,
-                )),
+            numeric: Box::new(crate::kernel::test_terms::uint64_value(
+                crate::kernel::test_terms::integer_address(&target),
             )),
             pointer: Box::new(pointer.clone()),
             kind: PointerIntegerKind::Exact,
@@ -11687,10 +11683,8 @@ mod tests {
         let pointer = Pointer::new(target.clone(), ProgramType::Int32Pointer)
             .with_bounds(Some(SubobjectBounds::constant(target.clone(), 4)));
         let stored = ProgramValue::PointerInteger(PointerIntegerValue {
-            numeric: Box::new(ProgramValue::UInt64(
-                crate::kernel::RetainedUInt64::from_test_word(OldMachineTerm::integer_address(
-                    target,
-                )),
+            numeric: Box::new(crate::kernel::test_terms::uint64_value(
+                crate::kernel::test_terms::integer_address(&target),
             )),
             pointer: Box::new(pointer.clone()),
             kind: PointerIntegerKind::Exact,

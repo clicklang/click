@@ -1154,12 +1154,12 @@ mod pointer_observation_tests {
             Address::symbolic(Variable(1024900)),
             ProgramType::Int32Pointer,
         );
-        let numeric = ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
-            OldMachineTerm::object_pointer_address(
-                pointer.address().clone(),
+        let numeric =
+            crate::kernel::test_terms::uint64_value(KernelTerm::rewritten_integer_address(
+                MachineIntegerType::UInt64,
+                pointer.address(),
                 pointer.object_class(),
-            ),
-        ));
+            ));
         let value = ProgramValue::PointerInteger(PointerIntegerValue {
             numeric: Box::new(numeric.clone()),
             pointer: Box::new(pointer),
