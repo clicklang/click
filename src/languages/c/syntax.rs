@@ -9348,29 +9348,30 @@ impl Parser {
             .collect())
     }
 
+    fn consume_ident(&mut self, spelling: &str) -> bool {
+        if self.peek_ident() != Some(spelling) {
+            return false;
+        }
+        self.position += 1;
+        true
+    }
+
+    fn parse_function_modifiers(&mut self) -> (bool, bool, bool) {
+        let is_extern = self.consume_ident("extern");
+        let is_static = self.consume_ident("static");
+        let is_inline = self.peek_inline_specifier();
+        if is_inline {
+            self.position += 1;
+        }
+        (is_extern, is_static, is_inline)
+    }
+
     fn parse_translation_unit(mut self) -> Result<CTranslationUnit, CSyntaxError> {
         self.parse_declarations()?;
         let mut functions = Vec::new();
         while self.peek().is_some() {
             self.checkpoint()?;
-            let is_extern = if self.peek_ident() == Some("extern") {
-                self.position += 1;
-                true
-            } else {
-                false
-            };
-            let is_static = if self.peek_ident() == Some("static") {
-                self.position += 1;
-                true
-            } else {
-                false
-            };
-            let is_inline = if self.peek_inline_specifier() {
-                self.position += 1;
-                true
-            } else {
-                false
-            };
+            let (is_extern, is_static, is_inline) = self.parse_function_modifiers();
             let (has_always_inline_attribute, prefix_weak, prefix_returns_twice, prefix_opaque) =
                 self.consume_function_attributes()?;
             if is_inline && !is_static {
@@ -9471,24 +9472,7 @@ impl Parser {
         self.header_mode = true;
         self.parse_declarations()?;
         while self.peek().is_some() {
-            let is_extern = if self.peek_ident() == Some("extern") {
-                self.position += 1;
-                true
-            } else {
-                false
-            };
-            let is_static = if self.peek_ident() == Some("static") {
-                self.position += 1;
-                true
-            } else {
-                false
-            };
-            let is_inline = if self.peek_inline_specifier() {
-                self.position += 1;
-                true
-            } else {
-                false
-            };
+            let (is_extern, is_static, is_inline) = self.parse_function_modifiers();
             let (has_always_inline_attribute, prefix_weak, prefix_returns_twice, prefix_opaque) =
                 self.consume_function_attributes()?;
             if is_inline && !is_static {
@@ -10749,18 +10733,8 @@ impl Parser {
         allow_long_double_layout: bool,
         allow_opaque_declaration: bool,
     ) -> Result<ParsedType, CSyntaxError> {
-        let is_constant = if self.peek_ident() == Some("const") {
-            self.position += 1;
-            true
-        } else {
-            false
-        };
-        let is_volatile = if self.peek_ident() == Some("volatile") {
-            self.position += 1;
-            true
-        } else {
-            false
-        };
+        let is_constant = self.consume_ident("const");
+        let is_volatile = self.consume_ident("volatile");
         let function_alias = self
             .peek_ident()
             .is_some_and(|name| matches!(self.typedefs.get(name), Some(CTypeAlias::Function(_))));
