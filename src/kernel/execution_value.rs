@@ -1806,7 +1806,7 @@ mod tests {
         let native_argument = call(PureFunctionArgument::Value(ProgramValue::UInt32(
             retained_uint32(argument.clone()),
         )));
-        let shared_argument = call(PureFunctionArgument::SharedMachine(shared_machine(
+        let shared_argument = call(PureFunctionArgument::from(shared_machine(
             MachineIntegerType::UInt32,
             argument,
         )));

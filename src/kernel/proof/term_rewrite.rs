@@ -2737,7 +2737,7 @@ fn exhausted_sequence(term: &SequenceTerm) -> SequenceTerm {
 
 fn exhausted_machine_argument(ty: MachineIntegerType) -> PureFunctionArgument {
     let root = KernelTerm::written_machine_literal(ty, 0);
-    PureFunctionArgument::SharedMachine(
+    PureFunctionArgument::from(
         SharedMachineIntegerTerm::from_shared(ty, root).expect("a literal of the argument type"),
     )
 }
@@ -2746,7 +2746,7 @@ fn exhausted_program_argument(value: &ProgramValue) -> PureFunctionArgument {
     if let Some((ty, _)) = value.numeric_value().written_integer_root() {
         return exhausted_machine_argument(ty);
     }
-    PureFunctionArgument::Value(exhausted_program_value(value))
+    PureFunctionArgument::from(exhausted_program_value(value))
 }
 
 fn exhausted_argument(argument: &PureFunctionArgument) -> PureFunctionArgument {
@@ -5416,7 +5416,7 @@ impl<'a> TermRewrite<'a> {
                     .enumerate()
                     .map(|(index, argument)| match argument {
                         Argument::Keep => application.argument(index).clone(),
-                        Argument::Scalar(value) => PureFunctionArgument::from_program_value(value),
+                        Argument::Scalar(value) => PureFunctionArgument::from(value),
                         Argument::Descriptor(argument) => argument,
                     })
                     .collect();
@@ -5548,7 +5548,7 @@ impl<'a> TermRewrite<'a> {
                 PureFunctionArgument::rewritten_program_value(v, self.value(v))
             }
             PureFunctionArgument::SharedMachine(v) => {
-                PureFunctionArgument::SharedMachine(self.index_bits(v))
+                PureFunctionArgument::from(self.index_bits(v))
             }
             PureFunctionArgument::Integer(v) => {
                 PureFunctionArgument::Integer(self.integer_shared(v).into())
@@ -9103,7 +9103,7 @@ impl<'a> TermRewrite<'a> {
                         // observation from a boxed argument of the same type.
                         let argument = if let Some(machine) = carrier {
                             let rewritten = self.index_bits(machine);
-                            let argument = PureFunctionArgument::SharedMachine(rewritten.clone());
+                            let argument = PureFunctionArgument::from(rewritten.clone());
                             (
                                 KernelTermImport::default().argument(&argument),
                                 Some(rewritten),
@@ -9873,7 +9873,7 @@ mod tests {
         use crate::kernel::execution_value::storage_keys::ScalarAtom;
         use crate::kernel::primitives::ApplicationArgumentView;
         let argument = |id| {
-            PureFunctionArgument::SharedMachine(
+            PureFunctionArgument::from(
                 SharedMachineIntegerTerm::from_shared(
                     format,
                     crate::kernel::test_terms::int32_variable(id),
@@ -12196,7 +12196,7 @@ mod tests {
                     .map(|read| {
                         if descriptor_only {
                             // Both descriptors select the same observation identity.
-                            PureFunctionArgument::SharedMachine(
+                            PureFunctionArgument::from(
                                 SharedMachineIntegerTerm::registered_read_observation(format, read),
                             )
                         } else {
@@ -12359,11 +12359,11 @@ mod tests {
         let arguments = vec![
             PureFunctionArgument::Integer(IntegerTerm::Variable(integer).into()),
             PureFunctionArgument::Value(crate::kernel::test_terms::int32_variable_value(word.0)),
-            PureFunctionArgument::Value(ProgramValue::Pointer(Pointer::new(
+            PureFunctionArgument::from(ProgramValue::Pointer(Pointer::new(
                 block.clone(),
                 ProgramType::Int32Pointer,
             ))),
-            PureFunctionArgument::Value(ProgramValue::of_stored_bool(
+            PureFunctionArgument::from(ProgramValue::of_stored_bool(
                 StoredConditionTerm::variable(condition),
             )),
             PureFunctionArgument::Integer(IntegerTerm::Variable(integer).into()),
@@ -12498,7 +12498,7 @@ mod tests {
             "observed_carrier_call".into(),
             vec![
                 PureFunctionArgument::Integer(IntegerTerm::var(integer).into()),
-                PureFunctionArgument::Value(ProgramValue::Pointer(Pointer::new(
+                PureFunctionArgument::from(ProgramValue::Pointer(Pointer::new(
                     value.clone(),
                     ProgramType::Int32Pointer,
                 ))),
@@ -13296,7 +13296,7 @@ mod tests {
             ),
             (
                 "call result",
-                call(PureFunctionArgument::SharedMachine(
+                call(PureFunctionArgument::from(
                     SharedMachineIntegerTerm::from_shared(format, word).unwrap(),
                 )),
             ),
@@ -13768,7 +13768,7 @@ mod tests {
                     PureFunctionArgument::Value(t::int32_value(root)),
                     PureFunctionArgument::Value(KernelFloatType::Float32.retain(nan.clone())),
                     PureFunctionArgument::Value(t::int32_value(&read)),
-                    PureFunctionArgument::SharedMachine(t::int32_index(root.clone())),
+                    PureFunctionArgument::from(t::int32_index(root.clone())),
                 ],
             )
         };
@@ -13870,7 +13870,7 @@ mod tests {
             let word = SharedMachineIntegerTerm::from_shared(format, root.clone()).unwrap();
             for output in [
                 exhausted_program_argument(&value),
-                exhausted_argument(&PureFunctionArgument::SharedMachine(word)),
+                exhausted_argument(&PureFunctionArgument::from(word)),
             ] {
                 let PureFunctionArgument::SharedMachine(zero) = output else {
                     panic!("machine argument");

@@ -10431,9 +10431,8 @@ mod float_diagnostic_tests {
             [roots::int32_literal(3), roots::int32_literal(7)],
         );
         let word = SharedMachineIntegerTerm::from_shared(format, sum.clone()).unwrap();
-        let argument = KernelTerm::observed_written_argument_for_test(
-            PureFunctionArgument::SharedMachine(word),
-        );
+        let argument =
+            KernelTerm::observed_written_argument_for_test(PureFunctionArgument::from(word));
         let before = KernelTermExport::machine_export_count();
         for term in [&argument, &sum] {
             assert_eq!(

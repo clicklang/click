@@ -4204,7 +4204,7 @@ mod tests {
             let root = crate::kernel::test_terms::machine_literal(written, bits)
                 .with_machine_observation_type(carrier);
             let word = SharedMachineIntegerTerm::from_shared(carrier, root).unwrap();
-            let shared = PureFunctionArgument::SharedMachine(word.clone());
+            let shared = PureFunctionArgument::from(word.clone());
             let native =
                 PureFunctionArgument::Value(crate::kernel::test_terms::machine_literal_value(
                     carrier,

@@ -7935,9 +7935,7 @@ pub fn integer_range_fold_predecessor_application(
             let node = crate::kernel::proof::equality_rewrite::rebuild_normalized_machine_node(
                 &node, &operands,
             )?;
-            PureFunctionArgument::SharedMachine(SharedMachineIntegerTerm::from_shared(
-                format, node,
-            )?)
+            PureFunctionArgument::from(SharedMachineIntegerTerm::from_shared(format, node)?)
         }
         PureFunctionArgument::Value(ProgramValue::Int32(endpoint)) => {
             let previous = KernelTerm::machine_binary_folded(
@@ -7948,7 +7946,7 @@ pub fn integer_range_fold_predecessor_application(
                     MachineOperandView::Shared(&KernelTerm::int32_literal(1)),
                 ],
             );
-            PureFunctionArgument::SharedMachine(SharedMachineIntegerTerm::from_shared(
+            PureFunctionArgument::from(SharedMachineIntegerTerm::from_shared(
                 MachineIntegerType::Int32,
                 previous,
             )?)
@@ -7959,7 +7957,7 @@ pub fn integer_range_fold_predecessor_application(
                 .clone()
                 .operator_binary(MachineBinaryOp::Subtract, one)
                 .ok()?;
-            PureFunctionArgument::SharedMachine(SharedMachineIntegerTerm::from_shared(
+            PureFunctionArgument::from(SharedMachineIntegerTerm::from_shared(
                 MachineIntegerType::UInt64,
                 previous.into_operator_root(),
             )?)
@@ -8000,11 +7998,11 @@ fn fold_predecessors_keep_the_written_machine_producer_for_both_argument_forms()
     ] {
         for endpoint in [
             PureFunctionArgument::Value(boxed),
-            PureFunctionArgument::SharedMachine(
+            PureFunctionArgument::from(
                 SharedMachineIntegerTerm::from_shared(format, root).unwrap(),
             ),
         ] {
-            let other = PureFunctionArgument::Value(ProgramValue::bool_constant(true));
+            let other = PureFunctionArgument::from(ProgramValue::bool_constant(true));
             let whole = IntegerTerm::PureFunctionApplication(SharedPureApplication::intern(
                 "prefix".into(),
                 vec![other.clone(), endpoint],

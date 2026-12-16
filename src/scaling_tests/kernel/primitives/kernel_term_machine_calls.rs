@@ -52,7 +52,7 @@ fn machine_call_roots_retain_growing_shared_arguments_without_exports() {
                 );
                 let application = SharedPureApplication::intern_fixture(
                     "f".into(),
-                    vec![PureFunctionArgument::SharedMachine(
+                    vec![PureFunctionArgument::from(
                         SharedMachineIntegerTerm::from_shared(format, operand.clone()).unwrap(),
                     )],
                 );
@@ -124,7 +124,7 @@ fn common_call_import_keeps_growing_shared_arguments_without_exporting() {
                 let argument = SharedMachineIntegerTerm::from_shared(format, root).unwrap();
                 let application = SharedPureApplication::intern_carried(
                     "imported_call".into(),
-                    vec![PureFunctionArgument::SharedMachine(argument)],
+                    vec![PureFunctionArgument::from(argument)],
                     crate::kernel::DeclaredResultType::int32(),
                 );
                 root = KernelTermImport::default().machine_call(format, &application);
@@ -239,7 +239,7 @@ fn opaque_call_slots_scale_with_argument_count() {
                 })
                 .collect::<Vec<_>>();
             let argument =
-                PureFunctionArgument::Value(crate::kernel::test_terms::bool_literal_value(
+                PureFunctionArgument::from(crate::kernel::test_terms::bool_literal_value(
                     crate::kernel::MachineIntegerType::UInt8,
                     2,
                 ));
@@ -482,7 +482,7 @@ fn click_application(name: &str, arity: u64, base: u64) -> SharedPureApplication
                 KernelType::Program(ProgramType::Int32),
                 Variable(base + index),
             );
-            PureFunctionArgument::SharedMachine(
+            PureFunctionArgument::from(
                 SharedMachineIntegerTerm::from_shared(format, variable).unwrap(),
             )
         })

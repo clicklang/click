@@ -252,9 +252,7 @@ mod tests {
         let value = RetainedUInt64::literal(41);
         let root = value.operand_root().clone();
         let typed = |format, root| {
-            PureFunctionArgument::SharedMachine(
-                SharedMachineIntegerTerm::from_shared(format, root).unwrap(),
-            )
+            PureFunctionArgument::from(SharedMachineIntegerTerm::from_shared(format, root).unwrap())
         };
         let argument = typed(UInt64, root.clone());
         let shared = SharedPureApplication::intern(name.into(), vec![argument.clone()]);

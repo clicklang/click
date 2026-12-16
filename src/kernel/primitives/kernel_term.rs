@@ -2912,7 +2912,7 @@ impl KernelTermImport {
     /// words and other descriptors still need the current import context.
     pub(in crate::kernel) fn program_value(&mut self, value: &ProgramValue) -> KernelTerm {
         self.structural_program_value(value).unwrap_or_else(|| {
-            KernelTerm::native_descriptor(PureFunctionArgument::Value(value.clone()))
+            KernelTerm::native_descriptor(PureFunctionArgument::from(value.clone()))
         })
     }
 
@@ -3547,7 +3547,7 @@ mod tests {
             );
             let observation = SharedMachineIntegerTerm::from_retained_input(result, &call).unwrap();
             let producer = observation.producer().clone();
-            let argument = PureFunctionArgument::SharedMachine(observation);
+            let argument = PureFunctionArgument::from(observation);
             let exports = KernelTermExport::machine_export_count();
             for mut import in [
                 KernelTermImport::default(),
@@ -4036,10 +4036,9 @@ mod tests {
             "the declared class is auxiliary, not pointer identity"
         );
         let mut import = KernelTermImport::default();
-        let plain = import.argument(&PureFunctionArgument::Value(ProgramValue::Pointer(pointer)));
-        let qualified = import.argument(&PureFunctionArgument::Value(ProgramValue::Pointer(
-            constant,
-        )));
+        let plain = import.argument(&PureFunctionArgument::from(ProgramValue::Pointer(pointer)));
+        let qualified =
+            import.argument(&PureFunctionArgument::from(ProgramValue::Pointer(constant)));
         let PureFunctionArgument::Value(ProgramValue::Pointer(restored)) =
             KernelTermExport::default().argument(&qualified).unwrap()
         else {
@@ -4062,8 +4061,8 @@ mod tests {
             .clone()
             .with_bounds(Some(SubobjectBounds::constant(base, 4)));
         let mut import = KernelTermImport::default();
-        let root = PureFunctionArgument::Value(ProgramValue::Pointer(root));
-        let member = PureFunctionArgument::Value(ProgramValue::Pointer(member));
+        let root = PureFunctionArgument::from(ProgramValue::Pointer(root));
+        let member = PureFunctionArgument::from(ProgramValue::Pointer(member));
         let root_term = import.argument(&root);
         let member_term = import.argument(&member);
         assert_ne!(root_term, member_term);
@@ -4251,12 +4250,11 @@ impl KernelTermExport {
                 return Ok(argument.clone());
             }
             if let Some(argument) = term.captured_machine_argument() {
-                return Ok(PureFunctionArgument::SharedMachine(argument.clone()));
+                return Ok(PureFunctionArgument::from(argument.clone()));
             }
             // Keep the result admission checks (including UInt64 refusals)
             // before selecting the argument's producer.
-            return Self::machine_program_value(format, term)
-                .map(PureFunctionArgument::from_program_value);
+            return Self::machine_program_value(format, term).map(PureFunctionArgument::from);
         }
         let _conversion =
             crate::omt_census::enter_if(FloatOperandView::from_shared(term).is_none(), "argument");
@@ -4267,13 +4265,13 @@ impl KernelTermExport {
             return Ok(argument.clone());
         }
         if FloatOperandView::from_shared(term).is_some() {
-            return Self::float(term).map(PureFunctionArgument::Value);
+            return Self::float(term).map(PureFunctionArgument::from);
         }
         if let Some(word) = RetainedBool::from_match(term) {
-            return Ok(PureFunctionArgument::Value(ProgramValue::Bool(word)));
+            return Ok(PureFunctionArgument::from(ProgramValue::Bool(word)));
         }
         if let Some(value) = term.boolean_value() {
-            return Ok(PureFunctionArgument::Value(value));
+            return Ok(PureFunctionArgument::from(value));
         }
         // A typed variable is already a complete native leaf descriptor.
         // Reading it does not invoke an expression-tree exporter.
@@ -4318,10 +4316,10 @@ impl KernelTermExport {
             | KernelTermNode::PointerArithmetic { value, .. }
             | KernelTermNode::PointerCall { value, .. }
             | KernelTermNode::Pointer(value) => {
-                PureFunctionArgument::Value(ProgramValue::Pointer(value.export()?))
+                PureFunctionArgument::from(ProgramValue::Pointer(value.export()?))
             }
             KernelTermNode::ArrayReference { .. } => term.old_pointer_argument().unwrap().clone(),
-            KernelTermNode::ProgramParameter { operand } => PureFunctionArgument::Value(
+            KernelTermNode::ProgramParameter { operand } => PureFunctionArgument::from(
                 ProgramValue::Parameter(Box::new(self.algebraic(operand)?)),
             ),
             _ => return Err("kernel term sort has not migrated to the checker bridge"),

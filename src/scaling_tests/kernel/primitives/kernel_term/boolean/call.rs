@@ -16,7 +16,7 @@ fn boolean_calls_keep_shared_arguments_across_selected_native_readings() {
         }
         let application = SharedPureApplication::intern(
             "boolean_shared_argument".into(),
-            vec![PureFunctionArgument::SharedMachine(
+            vec![PureFunctionArgument::from(
                 SharedMachineIntegerTerm::from_shared(MachineIntegerType::Int32, operand.clone())
                     .unwrap(),
             )],

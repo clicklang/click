@@ -278,10 +278,7 @@ mod tests {
         let word = roots::int32_var(Variable(999674));
         let arguments = [
             PureFunctionArgument::Value(roots::int32_value(word.clone())),
-            PureFunctionArgument::SharedMachine(roots::shared_machine(
-                MachineIntegerType::Int32,
-                word,
-            )),
+            PureFunctionArgument::from(roots::shared_machine(MachineIntegerType::Int32, word)),
         ];
         let conditions = arguments.map(|arg| {
             let mut model =

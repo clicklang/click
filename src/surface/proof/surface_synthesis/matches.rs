@@ -275,7 +275,7 @@ mod tests {
         for (ty, value) in [
             (
                 AlgebraicValueType::Program(ProgramType::Bool),
-                PureFunctionArgument::Value(ProgramValue::of_stored_bool(
+                PureFunctionArgument::from(ProgramValue::of_stored_bool(
                     crate::kernel::StoredConditionTerm::variable(variable),
                 )),
             ),
@@ -284,15 +284,15 @@ mod tests {
                     name: "Payload".into(),
                     arguments: vec![],
                 },
-                PureFunctionArgument::Value(ProgramValue::Parameter(Box::new(algebraic.clone()))),
+                PureFunctionArgument::from(ProgramValue::Parameter(Box::new(algebraic.clone()))),
             ),
             (
                 AlgebraicValueType::Program(ProgramType::Float32),
-                PureFunctionArgument::Value(crate::kernel::float32(variable)),
+                PureFunctionArgument::from(crate::kernel::float32(variable)),
             ),
             (
                 AlgebraicValueType::Program(ProgramType::Float64),
-                PureFunctionArgument::Value(crate::kernel::float64(variable)),
+                PureFunctionArgument::from(crate::kernel::float64(variable)),
             ),
             (
                 AlgebraicValueType::Program(ProgramType::Int32),

@@ -1190,7 +1190,7 @@ mod tests {
                     PureFunctionArgument::Integer(fold.into()),
                     PureFunctionArgument::algebraic(nested),
                     PureFunctionArgument::Value(ProgramValue::int32_variable(Variable(999715))),
-                    PureFunctionArgument::SharedMachine(crate::kernel::test_terms::shared_machine(
+                    PureFunctionArgument::from(crate::kernel::test_terms::shared_machine(
                         MachineIntegerType::Int32,
                         crate::kernel::test_terms::int32_var(Variable(999716)),
                     )),
@@ -1893,7 +1893,7 @@ mod float_call_tests {
             PureFunctionArgument::Integer(IntegerTerm::Variable(Variable(1008205)).into()),
             PureFunctionArgument::Value(crate::kernel::test_terms::int32_variable_value(1008206)),
             PureFunctionArgument::Value(Float64.retain(inner)),
-            PureFunctionArgument::Value(ProgramValue::bool_variable(Variable(1008208))),
+            PureFunctionArgument::from(ProgramValue::bool_variable(Variable(1008208))),
         ];
         let mut import = crate::kernel::KernelTermImport::default();
         let root = KernelTerm::float_call(
@@ -1975,7 +1975,7 @@ mod mixed_argument_tests {
                 name: "mixed_variables".into(),
                 arguments: vec![
                     PureFunctionArgument::Integer(IntegerTerm::Variable(Variable(1008510)).into()),
-                    PureFunctionArgument::Value(crate::kernel::float64(Variable(1008511))),
+                    PureFunctionArgument::from(crate::kernel::float64(Variable(1008511))),
                 ],
             },
         };
@@ -1985,7 +1985,7 @@ mod mixed_argument_tests {
         ));
         let arguments = [
             PureFunctionArgument::algebraic(value.clone()),
-            PureFunctionArgument::Value(ProgramValue::Parameter(Box::new(value))),
+            PureFunctionArgument::from(ProgramValue::Parameter(Box::new(value))),
             PureFunctionArgument::Value(pointer.clone()),
             PureFunctionArgument::ArrayRef {
                 point: Some(crate::kernel::ProgramPoint::of_memory(
@@ -1994,7 +1994,7 @@ mod mixed_argument_tests {
                 pointer,
                 element_type: ProgramType::Int32,
             },
-            PureFunctionArgument::Value(ProgramValue::of_stored_bool(
+            PureFunctionArgument::from(ProgramValue::of_stored_bool(
                 StoredConditionTerm::from_written_call(&SharedPureApplication::intern(
                     "bool_variables".into(),
                     vec![PureFunctionArgument::Integer(

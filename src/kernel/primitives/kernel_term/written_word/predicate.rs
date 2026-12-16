@@ -780,7 +780,7 @@ mod keyed_rank_tests {
         let _session = crate::kernel::VerificationSession::enter();
         let name = "captured_predicate";
         let captured_argument = |n| {
-            PureFunctionArgument::SharedMachine(
+            PureFunctionArgument::from(
                 SharedMachineIntegerTerm::from_shared(Int32, roots::int32_literal(n)).unwrap(),
             )
         };

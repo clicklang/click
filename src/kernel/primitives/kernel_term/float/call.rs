@@ -99,7 +99,7 @@ mod tests {
             let integer = int32_add(int32_variable(1008200), int32_literal(1));
             let arguments = [
                 PureFunctionArgument::Value(int32_value(integer.clone())),
-                PureFunctionArgument::SharedMachine(
+                PureFunctionArgument::from(
                     SharedMachineIntegerTerm::from_shared(MachineIntegerType::Int32, integer)
                         .unwrap(),
                 ),

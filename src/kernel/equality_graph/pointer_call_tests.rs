@@ -11,10 +11,10 @@ fn word(id: u64) -> KernelTerm {
     crate::kernel::test_terms::int32_var(Variable(id))
 }
 fn argument(id: u64) -> PureFunctionArgument {
-    PureFunctionArgument::SharedMachine(crate::kernel::test_terms::int32_index(word(id)))
+    PureFunctionArgument::from(crate::kernel::test_terms::int32_index(word(id)))
 }
 fn pointer_argument(p: Address) -> PureFunctionArgument {
-    PureFunctionArgument::Value(ProgramValue::Pointer(Pointer::new(
+    PureFunctionArgument::from(ProgramValue::Pointer(Pointer::new(
         p,
         ProgramType::Int32Pointer,
     )))
@@ -103,7 +103,7 @@ fn pointer_calls_keep_sorts_order_states_and_noninjectivity() {
         &call("typed", vec![argument(33)]),
         &call(
             "typed",
-            vec![PureFunctionArgument::SharedMachine(
+            vec![PureFunctionArgument::from(
                 crate::kernel::test_terms::shared_machine(
                     crate::kernel::MachineIntegerType::UInt32,
                     crate::kernel::test_terms::uint32_var(Variable(33))

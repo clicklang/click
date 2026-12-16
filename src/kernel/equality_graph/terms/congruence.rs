@@ -657,7 +657,7 @@ impl TermClasses {
             .with_address(crate::kernel::Address::null())
             .with_provenance(crate::kernel::Address::null())
             .with_root_bounds();
-        let head = self.opaque_argument(&A::Value(ProgramValue::Pointer(metadata)));
+        let head = self.opaque_argument(&A::from(ProgramValue::Pointer(metadata)));
         let node = self.intern_node(Node::Apply(head, root));
         let node = self.intern_node(Node::Apply(node, bounds));
         let mut node = self.intern_node(Node::Apply(node, address));
@@ -1617,7 +1617,7 @@ impl TermClasses {
                         values.push(self.intern_pointer_argument(pointer));
                         continue;
                     } else {
-                        values.push(self.opaque_argument(&A::Value(value.clone())));
+                        values.push(self.opaque_argument(&A::from(value.clone())));
                         continue;
                     }
                 }
@@ -2142,9 +2142,10 @@ impl TermClasses {
         }
         let node = self.intern_node(Node::OpaqueArgument(SharedPureApplication::intern(
             "<pointer-bounds-origin>".into(),
-            vec![A::Value(ProgramValue::Pointer(
-                crate::kernel::Pointer::new(origin.clone(), ProgramType::VoidPointer),
-            ))],
+            vec![A::from(ProgramValue::Pointer(crate::kernel::Pointer::new(
+                origin.clone(),
+                ProgramType::VoidPointer,
+            )))],
         )));
         self.bounds_origin_nodes.insert(origin, node);
         node
@@ -2270,7 +2271,7 @@ impl TermClasses {
             self.read_provenance_nodes.insert(origin, node);
             return node;
         }
-        self.opaque_argument(&A::Value(ProgramValue::Pointer(
+        self.opaque_argument(&A::from(ProgramValue::Pointer(
             crate::kernel::Pointer::new(origin.clone(), ProgramType::VoidPointer),
         )))
     }
@@ -3450,7 +3451,7 @@ mod root_bool_call_tests {
             name: "grow".into(),
             arguments: vec![
                 PureFunctionArgument::algebraic(variable(base)),
-                PureFunctionArgument::SharedMachine(
+                PureFunctionArgument::from(
                     SharedMachineIntegerTerm::observe_shared(
                         MachineIntegerType::Int32,
                         int32_variable(base + 1),

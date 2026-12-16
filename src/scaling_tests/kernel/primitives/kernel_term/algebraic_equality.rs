@@ -100,22 +100,22 @@ fn exact_call_carrier_equality_and_hash_are_constant_in_carrier_depth_once_keyed
             };
             let mut carrier = exact(SharedPureApplication::intern_fixture(
                 "carrier_pointer".into(),
-                vec![PureFunctionArgument::Value(ProgramValue::Pointer(pointer))],
+                vec![PureFunctionArgument::from(ProgramValue::Pointer(pointer))],
             ));
             for _ in 0..size {
                 carrier = exact(SharedPureApplication::intern_fixture(
                     "step".into(),
-                    vec![PureFunctionArgument::SharedMachine(carrier)],
+                    vec![PureFunctionArgument::from(carrier)],
                 ));
             }
             let root = KernelTermImport::default().algebraic(&AlgebraicTerm {
                 algebraic_type: ty.clone(),
                 node: AlgebraicTermNode::PureFunctionApplication {
                     name: "wrap_word".into(),
-                    arguments: vec![PureFunctionArgument::SharedMachine(carrier.clone())],
+                    arguments: vec![PureFunctionArgument::from(carrier.clone())],
                 },
             });
-            (root, PureFunctionArgument::SharedMachine(carrier))
+            (root, PureFunctionArgument::from(carrier))
         });
         let [(left, left_argument), (right, right_argument)] = pairs;
         let roots = [left, right];

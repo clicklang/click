@@ -21,8 +21,8 @@ fn mixed_call_arguments_import_structurally_and_keep_exact_native_forms() {
     );
     let arguments = vec![
         PureFunctionArgument::algebraic(algebraic.clone()),
-        PureFunctionArgument::Value(ProgramValue::Parameter(Box::new(algebraic))),
-        PureFunctionArgument::Value(ProgramValue::Pointer(pointer.clone())),
+        PureFunctionArgument::from(ProgramValue::Parameter(Box::new(algebraic))),
+        PureFunctionArgument::from(ProgramValue::Pointer(pointer.clone())),
         PureFunctionArgument::ArrayRef {
             point: Some(crate::kernel::ProgramPoint::of_memory(
                 &SymbolicMemory::new(),
@@ -30,11 +30,11 @@ fn mixed_call_arguments_import_structurally_and_keep_exact_native_forms() {
             pointer: ProgramValue::Pointer(pointer),
             element_type: ProgramType::Int32,
         },
-        PureFunctionArgument::Value(ProgramValue::bool_constant(true)),
-        PureFunctionArgument::Value(ProgramValue::Bool(
+        PureFunctionArgument::from(ProgramValue::bool_constant(true)),
+        PureFunctionArgument::from(ProgramValue::Bool(
             crate::kernel::RetainedBool::byte_variable(Variable(1008505)),
         )),
-        PureFunctionArgument::Value(ProgramValue::of_stored_bool(
+        PureFunctionArgument::from(ProgramValue::of_stored_bool(
             StoredConditionTerm::from_root(KernelTerm::fixture_call(
                 KernelType::Bool,
                 "mixed_bool".into(),
@@ -42,7 +42,7 @@ fn mixed_call_arguments_import_structurally_and_keep_exact_native_forms() {
             ))
             .unwrap(),
         )),
-        PureFunctionArgument::Value(crate::kernel::float64(KernelTerm::float_call(
+        PureFunctionArgument::from(crate::kernel::float64(KernelTerm::float_call(
             KernelFloatType::Float64,
             "mixed_float".into(),
             vec![(
@@ -167,7 +167,7 @@ fn noncanonical_boolean_carriers_keep_exact_native_payloads() {
 fn prepared_call_children_reuse_the_producer_only_in_the_current_session() {
     let application = SharedPureApplication::intern_fixture(
         "session_pointer_argument".into(),
-        vec![PureFunctionArgument::Value(ProgramValue::Pointer(
+        vec![PureFunctionArgument::from(ProgramValue::Pointer(
             Pointer::new(
                 Address::symbolic(Variable(1008515)),
                 ProgramType::Int32Pointer,
@@ -209,7 +209,7 @@ fn prepared_call_children_do_not_cross_threads_with_equal_session_generations() 
     let _session = crate::kernel::VerificationSession::enter();
     let application = SharedPureApplication::intern_fixture(
         "thread_pointer_argument".into(),
-        vec![PureFunctionArgument::Value(ProgramValue::Pointer(
+        vec![PureFunctionArgument::from(ProgramValue::Pointer(
             Pointer::new(
                 Address::symbolic(Variable(1008517)),
                 ProgramType::Int32Pointer,
@@ -246,7 +246,7 @@ fn prepared_call_children_do_not_cross_threads_with_equal_session_generations() 
 #[test]
 fn opaque_call_children_borrow_their_producers_exact_argument_slot() {
     let _session = crate::kernel::VerificationSession::enter();
-    let argument = PureFunctionArgument::Value(crate::kernel::test_terms::bool_literal_value(
+    let argument = PureFunctionArgument::from(crate::kernel::test_terms::bool_literal_value(
         crate::kernel::MachineIntegerType::UInt8,
         2,
     ));
@@ -331,7 +331,7 @@ fn a_null_array_argument_is_formed_at_no_state() {
 #[test]
 fn opaque_call_observation_borrows_the_written_argument_slot() {
     let _session = crate::kernel::VerificationSession::enter();
-    let native = PureFunctionArgument::Value(crate::kernel::test_terms::bool_literal_value(
+    let native = PureFunctionArgument::from(crate::kernel::test_terms::bool_literal_value(
         crate::kernel::MachineIntegerType::UInt8,
         2,
     ));
@@ -609,7 +609,7 @@ fn exact_call_import_types_pointer_integer_slots_without_materializing_them() {
     use crate::kernel::PointerIntegerValue;
 
     let _session = crate::kernel::VerificationSession::enter();
-    let word = PureFunctionArgument::Value(ProgramValue::PointerInteger(PointerIntegerValue {
+    let word = PureFunctionArgument::from(ProgramValue::PointerInteger(PointerIntegerValue {
         numeric: Box::new(ProgramValue::uint64_literal(17)),
         pointer: Box::new(Pointer::new(
             Address::symbolic(Variable(1_008_580)),

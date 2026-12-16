@@ -545,7 +545,7 @@ fn cited_mathematical_guards_share_native_and_retained_call_observations() {
         click_call(
             name,
             vec![if shared {
-                PureFunctionArgument::SharedMachine(
+                PureFunctionArgument::from(
                     SharedMachineIntegerTerm::from_shared(M::UInt64, uint64_literal(7)).unwrap(),
                 )
             } else {
@@ -620,7 +620,7 @@ fn narrow_call_bounds_preserve_retained_argument_observation_identity() {
     let bound = |index| {
         let digit = click_call(
             "decimal_digit",
-            vec![PureFunctionArgument::SharedMachine(index)],
+            vec![PureFunctionArgument::from(index)],
             crate::kernel::DeclaredResultType::int32(),
         );
         crate::kernel::StoredConditionTerm::machine_compare(

@@ -187,9 +187,10 @@ mod storage_tests {
         let a = AlgebraicValue::Program(call(PureFunctionArgument::Value(roots::uint32_value(
             word.clone(),
         ))));
-        let b = AlgebraicValue::Program(call(PureFunctionArgument::SharedMachine(
-            roots::shared_machine(MachineIntegerType::UInt32, word),
-        )));
+        let b = AlgebraicValue::Program(call(PureFunctionArgument::from(roots::shared_machine(
+            MachineIntegerType::UInt32,
+            word,
+        ))));
         assert_eq!(a, b);
         let stored_a = AlgebraicFieldResult::from_native(a.clone());
         let stored_b = AlgebraicFieldResult::from_native(b.clone());
@@ -206,7 +207,7 @@ mod storage_tests {
         let call = roots::written_mixed_call(
             ty,
             "nested_field_input",
-            vec![PureFunctionArgument::SharedMachine(roots::shared_machine(
+            vec![PureFunctionArgument::from(roots::shared_machine(
                 ty,
                 roots::uint32_var(Variable(1012151)),
             ))],

@@ -308,7 +308,7 @@ fn rewrite_history_keys_share_call_carriers_and_keep_state_authority() {
             for _ in 0..depth {
                 let application = SharedPureApplication::intern_fixture(
                     "nested_length".into(),
-                    vec![PureFunctionArgument::SharedMachine(
+                    vec![PureFunctionArgument::from(
                         SharedMachineIntegerTerm::from_shared(format, root).unwrap(),
                     )],
                 );

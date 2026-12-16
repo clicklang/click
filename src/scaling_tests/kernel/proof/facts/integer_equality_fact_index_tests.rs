@@ -558,7 +558,7 @@ fn retained_call_atom_keys_own_their_observation_identities() {
             Vec::new(),
             crate::kernel::DeclaredResultType::int32(),
         );
-        let arguments = [PureFunctionArgument::SharedMachine(
+        let arguments = [PureFunctionArgument::from(
             SharedMachineIntegerTerm::from_shared(format, root).unwrap(),
         )];
         let original = click_function_atom_key("outer_call", &arguments);
@@ -596,7 +596,7 @@ fn exact_call_lookup_retains_shared_argument_prefixes() {
         }
         let inner = click_call(
             "inner_retained_call",
-            vec![PureFunctionArgument::SharedMachine(
+            vec![PureFunctionArgument::from(
                 SharedMachineIntegerTerm::from_shared(format, root).unwrap(),
             )],
             crate::kernel::DeclaredResultType::int32(),
@@ -613,7 +613,7 @@ fn exact_call_lookup_retains_shared_argument_prefixes() {
             Proposition::condition_is(root_condition::int32_equal(term, int32_literal(0)), true)
         };
         let source = fact(call(PureFunctionArgument::Value(int32_value(inner))));
-        let requested = fact(call(PureFunctionArgument::SharedMachine(retained)));
+        let requested = fact(call(PureFunctionArgument::from(retained)));
         // A fact over either word argument form is the same fact.
         assert_eq!(source, requested);
         let facts = PureFactStore::from_ordered(&[source]);

@@ -130,7 +130,7 @@ fn fold_nonnull_fact_uses_an_exact_composite_pointer_alias() {
     let parent_fact = |pointer: &Address, value: u32| {
         let application = t::click_call(
             "parent_is",
-            vec![PureFunctionArgument::Value(ProgramValue::typed_pointer(
+            vec![PureFunctionArgument::from(ProgramValue::typed_pointer(
                 pointer.clone(),
                 ProgramType::Int32Pointer,
             ))],

@@ -77,7 +77,7 @@ impl ExactMixedCallKey {
                     // A selected read has its own point and kind. Reuse the
                     // slot's read even when it has no arithmetic leaf spelling.
                     if let Some((format, read)) = producer.written_machine_read() {
-                        return Some(PureFunctionArgument::SharedMachine(
+                        return Some(PureFunctionArgument::from(
                             SharedMachineIntegerTerm::registered_read_observation(format, &read),
                         ));
                     }
@@ -89,12 +89,10 @@ impl ExactMixedCallKey {
                         && let Some(word) =
                             SharedMachineIntegerTerm::from_shared(format, root.clone())
                     {
-                        return Some(PureFunctionArgument::SharedMachine(word));
+                        return Some(PureFunctionArgument::from(word));
                     }
                     if let Some(word) = producer.retained_uint64_payload() {
-                        return Some(PureFunctionArgument::from_program_value(
-                            ProgramValue::UInt64(word),
-                        ));
+                        return Some(PureFunctionArgument::from(ProgramValue::UInt64(word)));
                     }
                     // The boxed machine producer retains its written root,
                     // so reading an admitted leaf need not open slot output.
@@ -118,10 +116,10 @@ impl ExactMixedCallKey {
             .zip(&call.shared_machine_arguments)
             .map(|(root, carrier)| {
                 if let Some(carrier) = carrier {
-                    return Some(PureFunctionArgument::SharedMachine(carrier.clone()));
+                    return Some(PureFunctionArgument::from(carrier.clone()));
                 }
                 if let Some(view) = FloatOperandView::from_shared(root) {
-                    return Some(PureFunctionArgument::Value(
+                    return Some(PureFunctionArgument::from(
                         view.format().retain(root.clone()),
                     ));
                 }
@@ -129,7 +127,7 @@ impl ExactMixedCallKey {
                     && let Some(format) = MachineIntegerType::from_program_type(*ty)
                 {
                     return crate::kernel::wrap_machine_root(format, root)
-                        .map(PureFunctionArgument::from_program_value);
+                        .map(PureFunctionArgument::from);
                 }
                 Self::for_root(root)
             })
@@ -232,15 +230,15 @@ impl ExactMixedCallKey {
             return Self::accepts_argument(argument).then(|| argument.clone());
         }
         if root.ty() == &KernelType::Program(ProgramType::UInt64) {
-            return Some(PureFunctionArgument::from_program_value(
-                ProgramValue::UInt64(RetainedUInt64::from_exact_root(root)?),
-            ));
+            return Some(PureFunctionArgument::from(ProgramValue::UInt64(
+                RetainedUInt64::from_exact_root(root)?,
+            )));
         }
         if let Some(value) = root.boolean_value() {
-            return Some(PureFunctionArgument::Value(value));
+            return Some(PureFunctionArgument::from(value));
         }
         if let Some(pointer) = root.pointer_payload() {
-            return Some(PureFunctionArgument::Value(ProgramValue::Pointer(
+            return Some(PureFunctionArgument::from(ProgramValue::Pointer(
                 pointer.export().ok()?,
             )));
         }
@@ -259,7 +257,7 @@ impl ExactMixedCallKey {
         if let KernelTermNode::ProgramParameter { operand } = root.node()
             && matches!(operand.node(), KernelTermNode::Variable(_))
         {
-            return Some(PureFunctionArgument::Value(
+            return Some(PureFunctionArgument::from(
                 operand.algebraic_native_value()?.clone(),
             ));
         }
@@ -272,7 +270,7 @@ impl ExactMixedCallKey {
                 | KernelTermNode::ImportedScalar(_) => {}
                 _ => return None,
             }
-            return Some(PureFunctionArgument::Value(
+            return Some(PureFunctionArgument::from(
                 view.format().retain(root.clone()),
             ));
         }
@@ -289,8 +287,7 @@ impl ExactMixedCallKey {
                 }
                 _ => return None,
             }
-            return crate::kernel::wrap_machine_root(format, root)
-                .map(PureFunctionArgument::from_program_value);
+            return crate::kernel::wrap_machine_root(format, root).map(PureFunctionArgument::from);
         }
         if root.ty() == &KernelType::Integer {
             return Some(PureFunctionArgument::Integer(SharedIntegerTerm::from_root(
@@ -874,7 +871,7 @@ mod tests {
         use crate::kernel::{PointerIntegerKind, PointerIntegerValue, test_terms as roots};
         let _session = VerificationSession::enter();
         let format = MachineIntegerType::Int32;
-        let word = PureFunctionArgument::Value(ProgramValue::PointerInteger(PointerIntegerValue {
+        let word = PureFunctionArgument::from(ProgramValue::PointerInteger(PointerIntegerValue {
             numeric: Box::new(ProgramValue::uint64_literal(17)),
             pointer: Box::new(Pointer::new(
                 Address::symbolic(Variable(719_089)),

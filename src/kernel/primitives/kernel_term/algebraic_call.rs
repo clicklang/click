@@ -53,10 +53,7 @@ mod tests {
         );
         let arguments = [
             PureFunctionArgument::Value(roots::int32_value(word.clone())),
-            PureFunctionArgument::SharedMachine(roots::shared_machine(
-                MachineIntegerType::Int32,
-                word,
-            )),
+            PureFunctionArgument::from(roots::shared_machine(MachineIntegerType::Int32, word)),
         ];
         assert_eq!(arguments[0], arguments[1]);
         let sources = arguments.map(|arg| AlgebraicTerm {
@@ -65,7 +62,7 @@ mod tests {
                 name: "algebraic_argument_forms".into(),
                 arguments: vec![
                     arg,
-                    PureFunctionArgument::Value(ProgramValue::Pointer(pointer.clone())),
+                    PureFunctionArgument::from(ProgramValue::Pointer(pointer.clone())),
                 ],
             },
         });
@@ -94,7 +91,7 @@ mod tests {
                 algebraic_type: ty.clone(),
                 node: AlgebraicTermNode::PureFunctionApplication {
                     name: "parameter_call".into(),
-                    arguments: vec![PureFunctionArgument::Value(ProgramValue::Parameter(
+                    arguments: vec![PureFunctionArgument::from(ProgramValue::Parameter(
                         Box::new(parameter),
                     ))],
                 },
@@ -266,7 +263,7 @@ mod tests {
                 KernelMatchArm {
                     variant: "Arm".into(),
                     bindings: vec![KernelTermImport::default().argument(
-                        &PureFunctionArgument::Value(ProgramValue::Pointer(Pointer::new(
+                        &PureFunctionArgument::from(ProgramValue::Pointer(Pointer::new(
                             Address::symbolic(Variable(999704)),
                             ProgramType::Int32Pointer,
                         ))),

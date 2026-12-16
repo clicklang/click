@@ -61,7 +61,7 @@ fn call_payload_selection_skips_fold_syntax() {
 
     let call = click_call(
         "written_call",
-        vec![PureFunctionArgument::Value(ProgramValue::Void)],
+        vec![PureFunctionArgument::from(ProgramValue::Void)],
         crate::kernel::DeclaredResultType::int32(),
     );
     let call_root = call.with_machine_observation_type(format);

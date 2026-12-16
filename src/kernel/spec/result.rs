@@ -989,7 +989,7 @@ impl SpecCallArgument {
                         .expect("program parameter argument");
                 }
                 if FloatOperandView::from_shared(&value).is_some() {
-                    return PureFunctionArgument::Value(
+                    return PureFunctionArgument::from(
                         KernelTermExport::float(&value).expect("selected float argument boundary"),
                     );
                 }
@@ -1004,14 +1004,14 @@ impl SpecCallArgument {
                     return descriptor.clone();
                 }
                 if let Some(value) = value.boolean_value() {
-                    return PureFunctionArgument::Value(value);
+                    return PureFunctionArgument::from(value);
                 }
                 let KernelType::Program(ty) = value.ty() else {
                     unreachable!("machine argument");
                 };
                 let format =
                     MachineIntegerType::from_program_type(*ty).expect("machine argument type");
-                PureFunctionArgument::SharedMachine(
+                PureFunctionArgument::from(
                     SharedMachineIntegerTerm::from_shared(format, value)
                         .expect("retained pure-call argument"),
                 )
@@ -1037,7 +1037,7 @@ impl crate::kernel::StoredProgramValue {
         if self.value().written_machine().is_some() {
             return SpecCallArgument::from_value(self.value().clone()).into_payload();
         }
-        PureFunctionArgument::Value(self.value().clone().into_native())
+        PureFunctionArgument::from(self.value().clone().into_native())
     }
 }
 

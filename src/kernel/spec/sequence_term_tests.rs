@@ -128,7 +128,7 @@ fn sequence_native_identity_order_hash_and_debug_are_unchanged() {
         call(PureFunctionArgument::Value(ProgramValue::UInt32(
             roots::retained_uint32(word.clone()),
         ))),
-        call(PureFunctionArgument::SharedMachine(roots::shared_machine(
+        call(PureFunctionArgument::from(roots::shared_machine(
             MachineIntegerType::UInt32,
             word,
         ))),

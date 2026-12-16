@@ -899,7 +899,7 @@ mod conditional_tests {
         let calls = [false, true].map(|constant| {
             IntegerTerm::PureFunctionApplication(SharedPureApplication::intern(
                 "retained_if_arm".into(),
-                vec![PureFunctionArgument::Value(ProgramValue::Pointer(
+                vec![PureFunctionArgument::from(ProgramValue::Pointer(
                     pointer
                         .clone()
                         .with_declared_object_class(constant.then_some(

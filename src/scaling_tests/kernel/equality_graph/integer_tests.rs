@@ -100,7 +100,7 @@ fn retained_call_argument_congruence_is_linear_cold_and_constant_warm() {
                     ),
                     crate::kernel::MachineOperandView::Shared(&click_call(
                         "argument_digit",
-                        vec![PureFunctionArgument::SharedMachine(argument)],
+                        vec![PureFunctionArgument::from(argument)],
                         crate::kernel::DeclaredResultType::int32(),
                     )),
                 ],

@@ -706,7 +706,7 @@ mod tests {
         .into_term();
         let source_application = SharedPureApplication::intern_fixture(
             "written_float_argument".into(),
-            vec![PureFunctionArgument::Value(crate::kernel::float32(
+            vec![PureFunctionArgument::from(crate::kernel::float32(
                 retained_float.clone(),
             ))],
         );
@@ -735,13 +735,13 @@ mod tests {
             roots::click_call(
                 "with_guard",
                 vec![
-                    PureFunctionArgument::Value(ProgramValue::Bool(
+                    PureFunctionArgument::from(ProgramValue::Bool(
                         crate::kernel::RetainedBool::cast(
                             to,
                             &StoredConditionTerm::from_written_call(&guard),
                         ),
                     )),
-                    PureFunctionArgument::Value(crate::kernel::float32(retained_float.clone())),
+                    PureFunctionArgument::from(crate::kernel::float32(retained_float.clone())),
                     PureFunctionArgument::Integer(number.clone()),
                 ],
                 crate::kernel::DeclaredResultType::int32(),
@@ -845,7 +845,7 @@ mod tests {
             name,
             vec![
                 PureFunctionArgument::algebraic(payload(3)),
-                PureFunctionArgument::Value(ProgramValue::Pointer(pointer.clone())),
+                PureFunctionArgument::from(ProgramValue::Pointer(pointer.clone())),
                 PureFunctionArgument::ArrayRef {
                     point: Some(first.clone()),
                     pointer: ProgramValue::Pointer(pointer.clone()),
@@ -894,7 +894,7 @@ mod tests {
             let pointer = Pointer::new(Address::symbolic(Variable(id)), ProgramType::Int32Pointer);
             let application = SharedPureApplication::intern_fixture(
                 "bool_source".into(),
-                vec![PureFunctionArgument::Value(ProgramValue::Pointer(pointer))],
+                vec![PureFunctionArgument::from(ProgramValue::Pointer(pointer))],
             );
             KernelTerm::bool_cast(
                 MachineIntegerType::Int32,
@@ -994,7 +994,7 @@ mod tests {
                 assert_eq!(KernelTermExport::machine_export_count(), exports);
                 assert_eq!(root == source, expected);
                 let source = SharedMachineIntegerTerm::observe_call_root(ty, root.clone()).unwrap();
-                let argument = PureFunctionArgument::SharedMachine(source.clone());
+                let argument = PureFunctionArgument::from(source.clone());
                 let imported = KernelTermImport::for_exact_field_inputs().argument(&argument);
                 assert_eq!(imported, root);
                 assert_eq!(matcher.matches(ty, &imported), Some(expected));
