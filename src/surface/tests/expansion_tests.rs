@@ -4275,10 +4275,7 @@ fn arithmetic_using_is_input_only_and_not_serializable_evidence() {
 fn source_backed_call_requirement_expands_and_reverifies() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("mdtests/call_precondition_disjunction_is_an_obligation.md");
-    let source = std::fs::read_to_string(&path)
-        .unwrap_or_else(|error| panic!("failed to read `{}`: {error}", path.display()));
-    let mdtest = crate::cli::parse_mdtest(&path, &source)
-        .unwrap_or_else(|error| panic!("failed to parse `{}`: {error}", path.display()));
+    let mdtest = read_fixture(&path);
     let click_source = r#"
 verifying "either.c";
 
@@ -4381,10 +4378,7 @@ fn reordered_cstr_requirement_expands_without_planning_and_reverifies() {
 
 fn assert_quantified_range_call_requirement_expands_and_deletion_rejects(fixture: &str) {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(fixture);
-    let source = std::fs::read_to_string(&path)
-        .unwrap_or_else(|error| panic!("failed to read `{}`: {error}", path.display()));
-    let mdtest = crate::cli::parse_mdtest(&path, &source)
-        .unwrap_or_else(|error| panic!("failed to parse `{}`: {error}", path.display()));
+    let mdtest = read_fixture(&path);
     let click_source = mdtest
         .click_source
         .as_deref()
@@ -4441,10 +4435,7 @@ fn exists_loadable_range_call_requirement_expands_and_deletion_rejects() {
 fn nested_null_check_chain_expands_and_reverifies() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("mdtests/nested_null_check_chain_expands.md");
-    let source = std::fs::read_to_string(&path)
-        .unwrap_or_else(|error| panic!("failed to read `{}`: {error}", path.display()));
-    let mdtest = crate::cli::parse_mdtest(&path, &source)
-        .unwrap_or_else(|error| panic!("failed to parse `{}`: {error}", path.display()));
+    let mdtest = read_fixture(&path);
     let click_source = mdtest
         .click_source
         .as_deref()
@@ -4484,12 +4475,17 @@ fn descriptor_backing_range_loop_survives_all_proof_modes() {
     verify_c_sources(&expanded, &sources).unwrap();
 }
 
+#[track_caller]
+fn read_fixture(path: &std::path::Path) -> crate::cli::MdTest {
+    let source = std::fs::read_to_string(path)
+        .unwrap_or_else(|error| panic!("failed to read `{}`: {error}", path.display()));
+    crate::cli::parse_mdtest(path, &source)
+        .unwrap_or_else(|error| panic!("failed to parse `{}`: {error}", path.display()))
+}
+
 pub(super) fn mdtest_sources(relative: &str) -> (String, Vec<(String, String)>) {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(relative);
-    let source = std::fs::read_to_string(&path)
-        .unwrap_or_else(|error| panic!("failed to read `{}`: {error}", path.display()));
-    let mdtest = crate::cli::parse_mdtest(&path, &source)
-        .unwrap_or_else(|error| panic!("failed to parse `{}`: {error}", path.display()));
+    let mdtest = read_fixture(&path);
     let click_source = mdtest
         .click_source
         .clone()
@@ -6008,10 +6004,7 @@ fn expansion_reverifies_terminal_cases_past_the_old_nesting_bound() {
 fn symbolic_branch_direct_call_requirement_expands_and_checks_its_known_arm() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("mdtests/c_named_function_contract_source_refusal_in_symbolic_branch.md");
-    let source = std::fs::read_to_string(&path)
-        .unwrap_or_else(|error| panic!("failed to read `{}`: {error}", path.display()));
-    let mdtest = crate::cli::parse_mdtest(&path, &source)
-        .unwrap_or_else(|error| panic!("failed to parse `{}`: {error}", path.display()));
+    let mdtest = read_fixture(&path);
     let click_source = mdtest
         .click_source
         .as_deref()
@@ -6043,10 +6036,7 @@ fn symbolic_branch_direct_call_requirement_expands_and_checks_its_known_arm() {
 fn integer_sum_range_fold_expands_and_reverifies() {
     let path =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("mdtests/integer_sum_range_fold.md");
-    let source = std::fs::read_to_string(&path)
-        .unwrap_or_else(|error| panic!("failed to read `{}`: {error}", path.display()));
-    let mdtest = crate::cli::parse_mdtest(&path, &source)
-        .unwrap_or_else(|error| panic!("failed to parse `{}`: {error}", path.display()));
+    let mdtest = read_fixture(&path);
     let click_source = mdtest
         .click_source
         .as_deref()
@@ -9655,10 +9645,7 @@ fn symbolic_max_outcomes_retain_selected_branch_order_paths() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("mdtests")
         .join("max_symbolic.md");
-    let source = std::fs::read_to_string(&path)
-        .unwrap_or_else(|error| panic!("failed to read `{}`: {error}", path.display()));
-    let mdtest = crate::cli::parse_mdtest(&path, &source)
-        .unwrap_or_else(|error| panic!("failed to parse `{}`: {error}", path.display()));
+    let mdtest = read_fixture(&path);
     let click_source = mdtest
         .click_source
         .as_deref()
@@ -9683,10 +9670,7 @@ fn outcome_arithmetic_normalization_retains_selected_equality_paths() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("mdtests")
         .join("later_loop_preserve.md");
-    let source = std::fs::read_to_string(&path)
-        .unwrap_or_else(|error| panic!("failed to read `{}`: {error}", path.display()));
-    let mdtest = crate::cli::parse_mdtest(&path, &source)
-        .unwrap_or_else(|error| panic!("failed to parse `{}`: {error}", path.display()));
+    let mdtest = read_fixture(&path);
     let click_source = mdtest
         .click_source
         .as_deref()
@@ -9715,10 +9699,7 @@ fn outcome_quantified_cells_retain_selected_instantiations() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("mdtests")
         .join("fill3_array_loop.md");
-    let source = std::fs::read_to_string(&path)
-        .unwrap_or_else(|error| panic!("failed to read `{}`: {error}", path.display()));
-    let mdtest = crate::cli::parse_mdtest(&path, &source)
-        .unwrap_or_else(|error| panic!("failed to parse `{}`: {error}", path.display()));
+    let mdtest = read_fixture(&path);
     let click_source = mdtest
         .click_source
         .as_deref()
@@ -17640,10 +17621,7 @@ fn assert_bound_universal_fixture_has_no_outcome_fallbacks(filename: &str, funct
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("mdtests")
         .join(filename);
-    let source = std::fs::read_to_string(&path)
-        .unwrap_or_else(|error| panic!("failed to read `{}`: {error}", path.display()));
-    let mdtest = crate::cli::parse_mdtest(&path, &source)
-        .unwrap_or_else(|error| panic!("failed to parse `{}`: {error}", path.display()));
+    let mdtest = read_fixture(&path);
     let click_source = mdtest
         .click_source
         .as_deref()
@@ -17833,10 +17811,7 @@ fn state_and_post_call_transport_fixtures_have_no_outcome_fallbacks() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("mdtests")
             .join(filename);
-        let source = std::fs::read_to_string(&path)
-            .unwrap_or_else(|error| panic!("failed to read `{}`: {error}", path.display()));
-        let mdtest = crate::cli::parse_mdtest(&path, &source)
-            .unwrap_or_else(|error| panic!("failed to parse `{}`: {error}", path.display()));
+        let mdtest = read_fixture(&path);
         let click_source = mdtest
             .click_source
             .as_deref()
@@ -17883,10 +17858,7 @@ fn a_stated_separation_is_load_bearing() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("mdtests")
         .join("a_separated_array_argument_survives_a_global_store.md");
-    let source = std::fs::read_to_string(&path)
-        .unwrap_or_else(|error| panic!("failed to read `{}`: {error}", path.display()));
-    let mdtest = crate::cli::parse_mdtest(&path, &source)
-        .unwrap_or_else(|error| panic!("failed to parse `{}`: {error}", path.display()));
+    let mdtest = read_fixture(&path);
     let click_source = mdtest
         .click_source
         .as_deref()
@@ -18279,10 +18251,7 @@ fn negative_outcome_diagnostic_manifests_have_no_fallbacks() {
                 continue;
             }
             let path = mdtests.join(filename);
-            let source = std::fs::read_to_string(&path)
-                .unwrap_or_else(|error| panic!("failed to read `{}`: {error}", path.display()));
-            let mdtest = crate::cli::parse_mdtest(&path, &source)
-                .unwrap_or_else(|error| panic!("failed to parse `{}`: {error}", path.display()));
+            let mdtest = read_fixture(&path);
             let click_source = mdtest
                 .click_source
                 .as_deref()
@@ -18331,10 +18300,7 @@ fn branch_continuation_claims_expand_unchanged_and_audit_clean() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("mdtests")
             .join(filename);
-        let source = std::fs::read_to_string(&path)
-            .unwrap_or_else(|error| panic!("failed to read `{}`: {error}", path.display()));
-        let mdtest = crate::cli::parse_mdtest(&path, &source)
-            .unwrap_or_else(|error| panic!("failed to parse `{}`: {error}", path.display()));
+        let mdtest = read_fixture(&path);
         let click_source = mdtest
             .click_source
             .as_deref()
@@ -20642,10 +20608,7 @@ fn loop_preservation_case_before_step_expands_in_place() {
 fn loop_preservation_if_retains_its_enclosing_match_binding() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("mdtests/loop_preserve_if_reads_match_binding.md");
-    let source = std::fs::read_to_string(&path)
-        .unwrap_or_else(|error| panic!("failed to read `{}`: {error}", path.display()));
-    let mdtest = crate::cli::parse_mdtest(&path, &source)
-        .unwrap_or_else(|error| panic!("failed to parse `{}`: {error}", path.display()));
+    let mdtest = read_fixture(&path);
     let click_source = mdtest
         .click_source
         .as_deref()
@@ -21559,10 +21522,7 @@ fn a_consumed_arm_instance_equation_is_cited_at_entry_after_its_unfold() {
     // must print.
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("mdtests/consumed_arm_equation_expands_at_entry.md");
-    let source = std::fs::read_to_string(&path)
-        .unwrap_or_else(|error| panic!("failed to read `{}`: {error}", path.display()));
-    let mdtest = crate::cli::parse_mdtest(&path, &source)
-        .unwrap_or_else(|error| panic!("failed to parse `{}`: {error}", path.display()));
+    let mdtest = read_fixture(&path);
     let click_source = mdtest
         .click_source
         .as_deref()
@@ -21682,10 +21642,7 @@ fn an_unfold_bound_scalar_field_expands_and_reverifies() {
     // explicit steps that keep the binding pattern and verify on their own.
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("mdtests/resource_unfold_binds_scalar_field.md");
-    let source = std::fs::read_to_string(&path)
-        .unwrap_or_else(|error| panic!("failed to read `{}`: {error}", path.display()));
-    let mdtest = crate::cli::parse_mdtest(&path, &source)
-        .unwrap_or_else(|error| panic!("failed to parse `{}`: {error}", path.display()));
+    let mdtest = read_fixture(&path);
     let click_source = mdtest
         .click_source
         .as_deref()
@@ -21779,10 +21736,7 @@ fn a_decided_branch_in_a_loop_body_expands_and_reverifies() {
     // refuted arm and the expanded claim does not verify.
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("mdtests/loop_preserve_decided_branch_expands.md");
-    let source = std::fs::read_to_string(&path)
-        .unwrap_or_else(|error| panic!("failed to read `{}`: {error}", path.display()));
-    let mdtest = crate::cli::parse_mdtest(&path, &source)
-        .unwrap_or_else(|error| panic!("failed to parse `{}`: {error}", path.display()));
+    let mdtest = read_fixture(&path);
     let click_source = mdtest
         .click_source
         .as_deref()
@@ -22016,10 +21970,7 @@ fn retained_int32_subtraction_expands_with_ordinary_bounds() {
 /// survive expansion as written.
 fn expand_iterated_ownership_claim(fixture: &str, claim: &str, kept: &[&str]) {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(fixture);
-    let source = std::fs::read_to_string(&path)
-        .unwrap_or_else(|error| panic!("failed to read `{}`: {error}", path.display()));
-    let mdtest = crate::cli::parse_mdtest(&path, &source)
-        .unwrap_or_else(|error| panic!("failed to parse `{}`: {error}", path.display()));
+    let mdtest = read_fixture(&path);
     let click_source = mdtest
         .click_source
         .as_deref()
