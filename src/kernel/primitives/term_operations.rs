@@ -2284,6 +2284,11 @@ impl ProgramType {
             || self.is_integer_up_to_64_bits()
     }
 
+    pub(in crate::kernel) fn can_reuse_shared_value_as(self, target: Self) -> bool {
+        self == target
+            && (self.is_bool_or_numeric_up_to_64_bits() || matches!(self, Self::Parameter(_)))
+    }
+
     pub fn is_pointer(self) -> bool {
         self.pointee_type().is_some()
             || matches!(
