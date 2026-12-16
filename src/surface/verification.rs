@@ -7490,35 +7490,27 @@ fn resource_clause_to_resource_spec_with_metadata(
                 )
                 .map_err(|error| ClickError::new(error.to_string()));
             }
-            if name == "mutex_guard" {
+            if name == "mutex_guard" || name == "mutex_live" {
                 let [crate::kernel::SpecExpression::ProgramExpression(mutex)] =
                     arguments.as_slice()
                 else {
-                    return Err(ClickError::new("mutex_guard expects one mutex pointer"));
+                    return Err(ClickError::new(format!("{name} expects one mutex pointer")));
                 };
-                return ResourceSpec::new(
+                let mutex = Box::new(mutex.clone());
+                let state_source = argument_state_sources[0];
+                let term = if name == "mutex_guard" {
                     crate::kernel::ResourceTerm::MutexGuard {
-                        mutex: Box::new(mutex.clone()),
-                        state_source: argument_state_sources[0],
-                    },
-                    access,
-                    crate::kernel::ResourceQuantity::One,
-                    role,
-                    retained_state,
-                )
-                .map_err(|error| ClickError::new(error.to_string()));
-            }
-            if name == "mutex_live" {
-                let [crate::kernel::SpecExpression::ProgramExpression(mutex)] =
-                    arguments.as_slice()
-                else {
-                    return Err(ClickError::new("mutex_live expects one mutex pointer"));
+                        mutex,
+                        state_source,
+                    }
+                } else {
+                    crate::kernel::ResourceTerm::MutexLive {
+                        mutex,
+                        state_source,
+                    }
                 };
                 return ResourceSpec::new(
-                    crate::kernel::ResourceTerm::MutexLive {
-                        mutex: Box::new(mutex.clone()),
-                        state_source: argument_state_sources[0],
-                    },
+                    term,
                     access,
                     crate::kernel::ResourceQuantity::One,
                     role,
