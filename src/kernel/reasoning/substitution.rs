@@ -1955,8 +1955,8 @@ fn substitute_machine_operand<S: VariableSubstitution + ?Sized>(
     value: &SharedMachineIntegerTerm,
     substitution: &S,
 ) -> SharedMachineIntegerTerm {
-    let root = value.producer_root();
-    let Some(next) = substitute_machine_root(&root, substitution, &mut Default::default()) else {
+    let root = value.producer();
+    let Some(next) = substitute_machine_root(root, substitution, &mut Default::default()) else {
         let error = if crate::instrumentation::deadline_exceeded_with_work(0) {
             IntegerPureSubstitutionError::WorkLimitExceeded
         } else {
@@ -1982,7 +1982,31 @@ fn walk_pure_function_argument<S: VariableSubstitution + ?Sized>(
         PureFunctionArgument::SharedMachine(value) => {
             PureFunctionArgument::SharedMachine(substitute_machine_operand(value, s))
         }
-        PureFunctionArgument::Value(value) => PureFunctionArgument::Value(s.program_value(value)),
+        PureFunctionArgument::Value(value) => {
+            // The boxed integer walk already substitutes the stored root. It
+            // also checks carrier admission and substitutes only the address
+            // of a registered word32 read, never its name.
+            let next = s.program_value(value);
+            if let Some((format, root)) = next.written_integer_root() {
+                if value.written_integer_root() == Some((format, root)) {
+                    return argument.clone();
+                }
+                // A wide mixed call has a separate written key. Projected
+                // addresses still need the descriptor for structural import.
+                let needs_descriptor = format.format().bits() == 64
+                    && (matches!(
+                        root.node(),
+                        KernelTermNode::Call { .. } | KernelTermNode::IntegerAddress { .. }
+                    ) || root.node().written_word_mixed_call().is_some());
+                if !needs_descriptor
+                    && let Some(word) = SharedMachineIntegerTerm::from_shared(format, root.clone())
+                    && word.producer() == root
+                {
+                    return PureFunctionArgument::SharedMachine(word);
+                }
+            }
+            PureFunctionArgument::Value(next)
+        }
         PureFunctionArgument::Algebraic(value) => {
             PureFunctionArgument::algebraic(s.algebraic_term(value))
         }
@@ -9549,6 +9573,48 @@ mod integer_function_traversal_tests {
     use super::*;
 
     #[test]
+    fn substituted_argument_keeps_the_written_carrier_and_the_unchanged_producer() {
+        use crate::kernel::{KernelTermExport, test_terms as t};
+        let _session = crate::kernel::VerificationSession::enter();
+        let x = Variable(821);
+        let replacement = t::int32_literal(u32::MAX);
+        let substitution = BitvectorSubstitution::from_operand(x, &replacement);
+        for (original, expected) in [
+            (t::int32_var(x), t::int32_literal(u32::MAX)),
+            (
+                KernelTerm::variable(KernelType::Program(ProgramType::UInt32), x),
+                KernelTerm::written_machine_literal(
+                    MachineIntegerType::UInt32,
+                    u128::from(u32::MAX),
+                ),
+            ),
+        ] {
+            let input =
+                PureFunctionArgument::Value(ProgramValue::from_word32_root(&original).unwrap());
+            let expected_value =
+                PureFunctionArgument::Value(ProgramValue::from_word32_root(&expected).unwrap());
+            let exports = KernelTermExport::machine_export_count();
+            let result = walk_pure_function_argument(&input, &substitution);
+            assert_eq!(result, expected_value);
+            let PureFunctionArgument::SharedMachine(word) = &result else {
+                panic!("typed replacement")
+            };
+            assert_eq!(word.producer().id(), expected.id());
+            assert_eq!(
+                &KernelType::Program(word.ty().program_type()),
+                original.ty()
+            );
+            let PureFunctionArgument::Value(same) =
+                walk_pure_function_argument(&expected_value, &substitution)
+            else {
+                panic!("unchanged carrier")
+            };
+            assert_eq!(same.written_integer_root().unwrap().1.id(), expected.id());
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+        }
+    }
+
+    #[test]
     fn integer_applications_rewrite_program_and_nested_integer_arguments() {
         let from = Variable(817);
         use crate::kernel::test_terms as t;
@@ -10059,6 +10125,32 @@ mod integer_match_substitution_scope_tests {
         assert!(![x, y, free].contains(&fresh));
         assert_eq!(rewritten.arguments[1], body(y, fresh));
         assert_eq!(arm.binding_names.get(0), Some("payload"));
+        let substitute_argument = |word: &StoredMachineTerm| {
+            let value = crate::kernel::RetainedInt32::from_match_root(word.root().unwrap().clone())
+                .unwrap();
+            walk_pure_function_argument(
+                &PureFunctionArgument::Value(ProgramValue::Int32(value)),
+                &BitvectorSubstitution::from_operand(x, &int32_var(y)),
+            )
+        };
+        let PureFunctionArgument::Value(same) = substitute_argument(&shadowed) else {
+            panic!("shadowed argument")
+        };
+        assert_eq!(
+            same.written_integer_root().unwrap().1,
+            shadowed.root().unwrap()
+        );
+        let PureFunctionArgument::SharedMachine(next) = substitute_argument(&capturing) else {
+            panic!("substituted argument")
+        };
+        let KernelTermNode::Match(next) = next.producer().node() else {
+            panic!("retained match")
+        };
+        let binder = *MachineOperandView::Shared(&next.arms[0].bindings[0])
+            .variable()
+            .unwrap();
+        assert!(![x, y, free].contains(&binder));
+        assert_eq!(next.arguments[1], body(y, binder));
         assert_eq!(KernelMatch::scalar_output_count(), outputs);
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
