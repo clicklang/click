@@ -1323,35 +1323,34 @@ pub(in crate::kernel::primitives) fn wrap_read(
 }
 
 impl KernelTermImport {
-    /// Old bitvector calls carry no signature. Only import a generic call
+    /// Written bitvector calls carry no signature. Only import a generic call
     /// structurally when every operand supplies its own machine format.
     /// In particular, a bare variable does not inherit the result format.
-    fn machine_word_call(
+    pub(in crate::kernel::primitives) fn machine_word_call(
         &mut self,
         result: MachineIntegerType,
         name: &str,
-        words: &[OldMachineTerm],
+        words: MachineCallWords<'_>,
     ) -> Option<KernelTerm> {
         if crate::kernel::primitives::float_conversion::numeric_float_conversion_types(name)
             .is_some()
         {
             return None;
         }
-        let arguments = words
-            .iter()
-            .map(|word| {
-                let (format, operand) = MachineOperandView::Old(word).word_argument();
-                if let MachineOperandView::Shared(root) = operand {
-                    return Some(root.with_machine_observation_type(format?));
+        let arguments = (0..words.len())
+            .map(|index| {
+                let (format, operand) = words.argument(index)?;
+                match operand {
+                    MachineOperandView::Shared(root) => {
+                        Some(root.with_machine_observation_type(format?))
+                    }
+                    MachineOperandView::Old(OldMachineTerm::PureApplicationCount(application)) => {
+                        Some(KernelTerm::application_count(application))
+                    }
+                    MachineOperandView::Old(word) => self
+                        .machine_arithmetic(format?, word)
+                        .filter(|argument| !argument.has_machine_conversions()),
                 }
-                if let OldMachineTerm::PureApplicationCount(application) = word {
-                    return Some(KernelTerm::application_count(application));
-                }
-                let format = format?;
-                // Certification of opaque pointer indices distinguishes unsupported
-                // conversions, including those nested inside a word argument.
-                self.machine_arithmetic(format, word)
-                    .filter(|argument| !argument.has_machine_conversions())
             })
             .collect::<Option<_>>()?;
         Some(KernelTerm::machine_word_call(
@@ -1384,7 +1383,7 @@ impl KernelTermImport {
         }
         let node = match term {
             Old::PureFunctionApplication { name, arguments } => {
-                return self.machine_word_call(result, name, arguments);
+                return self.machine_word_call(result, name, MachineCallWords::Native(arguments));
             }
             Old::ClickFunctionApplication { .. } => return Some(self.retained_word(result, term)),
             Old::AlgebraicMatch { .. } => {
@@ -1599,7 +1598,7 @@ impl KernelTermImport {
                 // C evaluation builds call arguments from typed values. Such a
                 // call is its written call root, the root storage holds for it.
                 return self
-                    .machine_word_call(result, name, arguments)
+                    .machine_word_call(result, name, MachineCallWords::Native(arguments))
                     .unwrap_or_else(|| {
                         KernelTerm::written_word_call(
                             result,

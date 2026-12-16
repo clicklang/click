@@ -1733,18 +1733,14 @@ impl SharedMachineIntegerTerm {
         if root.ty() != &KernelType::Program(ty.program_type()) {
             return None;
         }
-        let identity = Self::call_with_unsized_argument(ty, root)?;
+        let identity = Self::written_call_identity(ty, root)?;
         Some(Self::with_written_observation(
             identity,
             WrittenObservation::Root(root.clone()),
         ))
     }
 
-    fn call_with_unsized_argument(ty: MachineIntegerType, root: &KernelTerm) -> Option<Self> {
-        let word32 = matches!(ty, MachineIntegerType::Int32 | MachineIntegerType::UInt32);
-        if !word32 && !crate::kernel::eval::is_narrow_format(ty) {
-            return None;
-        }
+    fn written_call_identity(ty: MachineIntegerType, root: &KernelTerm) -> Option<Self> {
         let (name, slots) = root.node().written_word_slots()?;
         use crate::kernel::WrittenCompoundPart as Part;
 
@@ -1754,6 +1750,12 @@ impl SharedMachineIntegerTerm {
         {
             return None;
         }
+        if ty.format().bits() == 128 {
+            return None;
+        }
+        let word32 = matches!(ty, MachineIntegerType::Int32 | MachineIntegerType::UInt32);
+        let mut all_leaves = true;
+        let mut has_variable = false;
         // The arithmetic importer requires a format on every written argument.
         // Matches, folds and choices have no such format. Their scalar keys
         // already retain the branches and binders, even when the call cannot
@@ -1761,6 +1763,17 @@ impl SharedMachineIntegerTerm {
         let mut read_or_call = false;
         for slot in slots {
             crate::instrumentation::record_deterministic_work(1);
+            if let WrittenWordSlot::Leaf(leaf, _) = slot {
+                has_variable |= matches!(
+                    leaf,
+                    crate::kernel::execution_value::WrittenOperandLeaf::Variable(_)
+                );
+                continue;
+            }
+            all_leaves = false;
+            if !word32 && !crate::kernel::eval::is_narrow_format(ty) {
+                return None;
+            }
             match slot {
                 WrittenWordSlot::Produced(value)
                     if matches!(
@@ -1784,6 +1797,17 @@ impl SharedMachineIntegerTerm {
                 WrittenWordSlot::Call(_) if word32 => read_or_call = true,
                 _ => {}
             }
+        }
+        // Size leaves from the written operands, never from the result or
+        // from a later observation. A bare variable keeps the call opaque.
+        if all_leaves {
+            if has_variable {
+                return Some(Self::word_call_identity(ty, root));
+            }
+            let call = KernelTermImport::default()
+                .machine_word_call(ty, name, MachineCallWords::Written(slots))
+                .expect("sized word call leaves");
+            return Self::from_shared(ty, call);
         }
         if !read_or_call {
             return None;
