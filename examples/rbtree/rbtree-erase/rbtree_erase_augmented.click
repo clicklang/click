@@ -2226,7 +2226,10 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                                         rewrite(color_bit(Color::Black), (1 as int32));
                                                                     }
                                                                     have (address(mp) | 1) == address(mp) + ((address(mp) | 1) & 1) by {
-                                                                        deduce(aligned(mp, 8));
+                                                                        rewrite(((address(mp) | 1) & 1), 1);
+                                                                        have (address(mp) & 1u64) == 0u64 by deduce(aligned(mp, 8));
+                                                                        apply(click::integer::uint64_or_disjoint(address(mp), 1u64));
+                                                                        close();
                                                                     }
                                                                     have child2->__rb_parent_color == address(mp) + (child2->__rb_parent_color & 1) by {
                                                                         rewrite(child2->__rb_parent_color, (address(mp) | 1)); close();

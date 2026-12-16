@@ -34,6 +34,7 @@ int32 count_down(int32 n, int32* p) {
             match c.model ensuring { fact n > 0; } {
                 Choice::First => {},
                 Choice::Second => {
+                    have n == 1 or n != 1;
                     cases {
                         n == 1 => { finish(); step(); }
                         n != 1 => { finish(); step(); }
