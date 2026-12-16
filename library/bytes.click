@@ -138,3 +138,19 @@ predicate ends_with(data: uint8[], len: uint64, pattern: uint8[], n: uint64) {
 predicate ascii_digit(b: uint8) {
     48u8 <= b and b <= 57u8
 }
+
+function decimal_value(data: uint8[], end: uint64) -> Integer {
+    (0u64..end).fold(0, |acc, k| {
+        acc * 10 + (to_integer(data[k]) - 48)
+    })
+}
+
+predicate decimal_u32_prefix(data: uint8[], n: uint64) {
+    (forall (k: uint64) {
+        k < n implies bytes::ascii_digit(data[k]) and bytes::decimal_value(data, k + 1u64) <= 4294967295
+    })
+}
+
+predicate valid_decimal_u32(data: uint8[], n: uint64) {
+    n != 0u64 and bytes::decimal_u32_prefix(data, n)
+}

@@ -5250,6 +5250,50 @@ predicate all_equal(bytes: uint8[], lo: uint64, hi: uint64, value: uint8) {
 
 **Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate. Use `reveal(bytes::all_equal(args))` when a proof needs the predicate body.
 
+### `bytes::decimal_value`
+
+```click
+function decimal_value(data: uint8[], end: uint64) -> Integer {
+    (0u64..end).fold(0, |acc, k| {
+        acc * 10 + (to_integer(data[k]) - 48)
+    })
+}
+```
+
+Accumulate the first `end` bytes as decimal digits in an unbounded integer.
+The empty prefix has value zero. This function computes a value even for
+non-digits, so check validity separately.
+
+**Verified use:** [Rust decimal parser](https://github.com/clicklang/click/blob/master/examples/rust-parse-u32/parse.click).
+
+### `bytes::decimal_u32_prefix`
+
+```click
+predicate decimal_u32_prefix(data: uint8[], n: uint64) {
+    (forall (k: uint64) {
+        k < n implies bytes::ascii_digit(data[k]) and bytes::decimal_value(data, k + 1u64) <= 4294967295
+    })
+}
+```
+
+Every byte is an ASCII digit and the value after each digit fits in a
+32-bit unsigned integer. The empty prefix qualifies.
+
+**Verified use:** [Rust decimal parser](https://github.com/clicklang/click/blob/master/examples/rust-parse-u32/parse.click).
+
+### `bytes::valid_decimal_u32`
+
+```click
+predicate valid_decimal_u32(data: uint8[], n: uint64) {
+    n != 0u64 and bytes::decimal_u32_prefix(data, n)
+}
+```
+
+A nonempty decimal numeral that fits in a 32-bit unsigned integer.
+Leading zeros are allowed. Signs, whitespace and non-ASCII digits fail.
+
+**Verified use:** [Rust decimal parser](https://github.com/clicklang/click/blob/master/examples/rust-parse-u32/parse.click).
+
 ### `bytes::ascii_digit`
 
 ```click

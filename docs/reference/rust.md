@@ -1147,6 +1147,11 @@ a sidecar writes the same function after importing its module: after
 For a byte `b`, `b.is_ascii_digit()` tests [`bytes::ascii_digit`](library/index.md#bytesascii_digit),
 the inclusive range 48 through 57.
 
+The [decimal parser](https://github.com/clicklang/click/blob/master/examples/rust-parse-u32/parse.click)
+combines this test with `checked_mul`, `checked_add` and `?`. It verifies
+both outcomes against [`bytes::valid_decimal_u32`](library/index.md#bytesvalid_decimal_u32)
+and the exact value against [`bytes::decimal_value`](library/index.md#bytesdecimal_value).
+
 For a byte `b`, `b.is_ascii_whitespace()` reads a shared reference and tests
 [`bytes::ascii_whitespace`](library/index.md#bytesascii_whitespace).
 This includes tab, line feed, form feed, carriage return and space.

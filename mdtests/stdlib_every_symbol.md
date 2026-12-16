@@ -1002,6 +1002,21 @@ predicate docs_use_bytes_all_equal(bytes: uint8[], lo: uint64, hi: uint64, value
     bytes::all_equal(bytes, lo, hi, value)
 }
 
+theorem empty_decimal_input(data: uint8[]) {
+    ensures bytes::decimal_value(data, 0u64) == 0 by {
+        reveal(bytes::decimal_value(data, 0u64));
+        close();
+    }
+    ensures bytes::decimal_u32_prefix(data, 0u64) by {
+        reveal(bytes::decimal_u32_prefix(data, 0u64));
+        close();
+    }
+    ensures not bytes::valid_decimal_u32(data, 0u64) by {
+        reveal(bytes::valid_decimal_u32(data, 0u64));
+        if bytes::valid_decimal_u32(data, 0u64) { close(); } else { close(); }
+    }
+}
+
 theorem ascii_digits() {
     ensures not bytes::ascii_digit(47u8) by { reveal(bytes::ascii_digit(47u8)); if bytes::ascii_digit(47u8) { close(); } else { close(); } }
     ensures bytes::ascii_digit(48u8) by { reveal(bytes::ascii_digit(48u8)); close(); }
