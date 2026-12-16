@@ -5250,6 +5250,18 @@ predicate all_equal(bytes: uint8[], lo: uint64, hi: uint64, value: uint8) {
 
 **Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate. Use `reveal(bytes::all_equal(args))` when a proof needs the predicate body.
 
+### `bytes::ascii_digit`
+
+```click
+predicate ascii_digit(b: uint8) {
+    48u8 <= b and b <= 57u8
+}
+```
+
+The byte encodes an ASCII decimal digit from `0` through `9`.
+
+**Verified use:** `mdtests/stdlib_every_symbol.md`.
+
 ### `bytes::ascii_whitespace`
 
 ```click
@@ -10308,6 +10320,16 @@ read. Arithmetic methods state their results with the specification function of 
 path in [`click::rust::i8` through `click::rust::usize`](#clickrusti8-through-clickrustusize);
 the `extern`'s own path, `u32::min`, names the program's function, never the
 library function ([core library methods](../rust.md#core-library-methods)).
+
+### ASCII digits
+
+```click
+fn u8::is_ascii_digit(b: &u8) -> bool { views *b; ensures result implies click::bytes::ascii_digit(*b); ensures not result implies not click::bytes::ascii_digit(*b); }
+```
+
+The method reads the receiver and tests [`bytes::ascii_digit`](#bytesascii_digit).
+
+**Verified use:** [`tests/rust_import.rs`](https://github.com/clicklang/click/blob/master/tests/rust_import.rs) checks both outcomes in `charon_byte_ascii_digit`.
 
 ### ASCII whitespace
 

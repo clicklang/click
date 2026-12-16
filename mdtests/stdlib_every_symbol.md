@@ -1002,6 +1002,13 @@ predicate docs_use_bytes_all_equal(bytes: uint8[], lo: uint64, hi: uint64, value
     bytes::all_equal(bytes, lo, hi, value)
 }
 
+theorem ascii_digits() {
+    ensures not bytes::ascii_digit(47u8) by { reveal(bytes::ascii_digit(47u8)); if bytes::ascii_digit(47u8) { close(); } else { close(); } }
+    ensures bytes::ascii_digit(48u8) by { reveal(bytes::ascii_digit(48u8)); close(); }
+    ensures bytes::ascii_digit(57u8) by { reveal(bytes::ascii_digit(57u8)); close(); }
+    ensures not bytes::ascii_digit(58u8) by { reveal(bytes::ascii_digit(58u8)); if bytes::ascii_digit(58u8) { close(); } else { close(); } }
+}
+
 theorem ascii_spaces() {
     ensures bytes::ascii_whitespace(9u8) by { reveal(bytes::ascii_whitespace(9u8)); close(); }
     ensures bytes::ascii_whitespace(10u8) by { reveal(bytes::ascii_whitespace(10u8)); close(); }

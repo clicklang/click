@@ -242,8 +242,10 @@ mod tests {
         }
         // Byte classification uses the shared bytes predicate, not a
         // specification exported by every integer type.
-        let whitespace = super::super::names::qualified_name(["u8", "is_ascii_whitespace"]);
-        expected.insert(concrete::lookup(&whitespace).unwrap().contract);
+        for method in ["is_ascii_whitespace", "is_ascii_digit"] {
+            let name = super::super::names::qualified_name(["u8", method]);
+            expected.insert(concrete::lookup(&name).unwrap().contract);
+        }
         let declared = INTEGER_LIBRARY
             .lines()
             .filter(|line| line.starts_with("fn "))

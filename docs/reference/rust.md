@@ -1144,6 +1144,9 @@ a sidecar writes the same function after importing its module: after
 `import click::rust::u32;`, `fn smaller(a: u32, b: u32) -> u32` calling
 `a.min(b)` verifies `ensures result == u32::min(a, b);`.
 
+For a byte `b`, `b.is_ascii_digit()` tests [`bytes::ascii_digit`](library/index.md#bytesascii_digit),
+the inclusive range 48 through 57.
+
 For a byte `b`, `b.is_ascii_whitespace()` reads a shared reference and tests
 [`bytes::ascii_whitespace`](library/index.md#bytesascii_whitespace).
 This includes tab, line feed, form feed, carriage return and space.

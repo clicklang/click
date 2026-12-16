@@ -134,3 +134,7 @@ predicate starts_with(data: uint8[], len: uint64, pattern: uint8[], n: uint64) {
 predicate ends_with(data: uint8[], len: uint64, pattern: uint8[], n: uint64) {
     n <= len and bytes::equal(data, len - n, pattern, 0u64, n)
 }
+
+predicate ascii_digit(b: uint8) {
+    48u8 <= b and b <= 57u8
+}
