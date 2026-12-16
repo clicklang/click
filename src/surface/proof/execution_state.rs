@@ -506,7 +506,7 @@ pub(super) fn resume_deferred_tactic_expansion_capture(
     Ok(())
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub(super) struct SurfacePathChoice {
     pub(super) occurrence: usize,
     pub(super) selector: SurfacePathSelector,
@@ -517,7 +517,7 @@ pub(super) struct SurfacePathChoice {
 
 /// The checked lexical scope ends before the source continuation. Both offsets
 /// refer to the same path, including cases nested inside this scope.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub(super) struct SurfaceScopeEnd {
     pub(super) step_offset: usize,
     pub(super) nested_choices: usize,
@@ -526,8 +526,11 @@ pub(super) struct SurfaceScopeEnd {
     pub(super) finishes: bool,
 }
 
+type JoinedArmBody = (Vec<ProofStep>, Vec<SurfacePathChoice>);
+
 #[derive(Clone, PartialEq)]
 pub(super) enum SurfacePathSelector {
+    Joined(Arc<Vec<JoinedArmBody>>),
     Proposition(SyntaxProposition),
     IfEnsuring(SyntaxProposition, Arc<[ProofAssertion]>),
     /// The arm of a `cases` split on this disjunction: `true` is its left
@@ -1589,6 +1592,69 @@ fn synthesize_surface_cursors(paths: Vec<SurfacePathCursor<'_>>) -> Result<Vec<P
     if paths.is_empty() {
         return Ok(Vec::new());
     }
+    // A joined cursor owns one suffix. Expand its retained arm bodies
+    // beside the private paths, then emit the suffix exactly once.
+    if let Some((index, joined, bodies)) = paths.iter().enumerate().find_map(|(i, path)| {
+        let choice = path.choices().first()?;
+        let SurfacePathSelector::Joined(bodies) = &choice.selector else {
+            return None;
+        };
+        Some((i, choice, bodies))
+    }) {
+        let tail = paths[index];
+        let prefix = tail
+            .steps
+            .get(tail.step..joined.tactic_offset)
+            .ok_or("invalid join offset")?;
+
+        let arms = bodies
+            .iter()
+            .map(|(steps, choices)| {
+                let mut choices = choices.clone();
+                for choice in &mut choices {
+                    choice.tactic_offset += prefix.len();
+                    if let Some(end) = &mut choice.scope_end {
+                        end.step_offset += prefix.len();
+                    }
+                }
+                ([prefix, steps.as_slice()].concat(), choices)
+            })
+            .collect::<Vec<_>>();
+        // A later split can give several cursors the same completed
+        // join. Factor out that join before synthesizing its successors.
+        let mut tails = Vec::new();
+        let mut cursors = Vec::new();
+        for mut path in paths {
+            if let Some(first) = path.choices().first()
+                && matches!(first.selector, SurfacePathSelector::Joined(_))
+                && first.occurrence == joined.occurrence
+            {
+                if first.selector != joined.selector
+                    || path.steps.get(path.step..first.tactic_offset) != Some(prefix)
+                {
+                    return Err("inconsistent evidence for a shared outcome join".into());
+                }
+                path.step = first.tactic_offset;
+                path.choice += 1;
+                tails.push(path);
+            } else {
+                cursors.push(path);
+            }
+        }
+        for (steps, choices) in &arms {
+            cursors.push(SurfacePathCursor {
+                steps,
+                choices,
+                step: 0,
+                choice: 0,
+                terminal_choices: None,
+                boolean_return: None,
+            });
+        }
+        let mut result = synthesize_surface_cursors(cursors)?;
+        result.extend(synthesize_surface_cursors(tails)?);
+        return Ok(result);
+    }
     // Retain the splits that bind names used by the arm's tactics.
     if paths.len() == 1
         && !paths[0].choices().iter().any(|choice| {
@@ -1597,7 +1663,8 @@ fn synthesize_surface_cursors(paths: Vec<SurfacePathCursor<'_>>) -> Result<Vec<P
                 .is_some_and(|end| end.binds_locals || end.finishes)
                 || matches!(
                     &choice.selector,
-                    SurfacePathSelector::MatchArm(..)
+                    SurfacePathSelector::Joined(..)
+                        | SurfacePathSelector::MatchArm(..)
                         | SurfacePathSelector::IfEnsuring(..)
                         | SurfacePathSelector::Disjunction(_, Some(_))
                         | SurfacePathSelector::Open(..)
@@ -1832,7 +1899,8 @@ fn synthesize_surface_cursors(paths: Vec<SurfacePathCursor<'_>>) -> Result<Vec<P
         SurfacePathSelector::CallOutcome => {
             return Err("call paths require the retained frontier outcomes arms".to_string());
         }
-        SurfacePathSelector::MatchArm(..)
+        SurfacePathSelector::Joined(..)
+        | SurfacePathSelector::MatchArm(..)
         | SurfacePathSelector::IfEnsuring(..)
         | SurfacePathSelector::Disjunction(_, Some(_))
         | SurfacePathSelector::Open(..) => {

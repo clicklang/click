@@ -586,6 +586,113 @@ fn check_selected_return_arm_interface<'a>(
     Ok(consumed)
 }
 
+/// Run a continuing alternative only as far as the join. Each guard is
+/// re-entered on the fixed outcome before checking the written arm.
+fn check_return_route<'a>(
+    root: Proof<'a>,
+    step: &DeferredPostExecutionTactic,
+    route: &mut std::slice::Iter<'_, bool>,
+    body: &mut Vec<ProofStep>,
+    choices: &mut Vec<SurfacePathChoice>,
+) -> Result<Proof<'a>, ClickError> {
+    let PostExecutionTactic::If {
+        condition,
+        then_tactics,
+        else_tactics,
+        ensuring,
+        ..
+    } = &step.tactic
+    else {
+        let marker = root.checkpoint();
+        let checked = check_return_step(root, &step.tactic, step.tactic_index, step.source_index)?;
+        body.extend_from_slice(checked.certificate_since(&marker)?.steps());
+        return Ok(checked);
+    };
+    let value = *route
+        .next()
+        .ok_or_else(|| root.step_error("missing outcome join edge"))?;
+    let mut arms = root
+        .return_split_arms(condition, false, 2)?
+        .ok_or_else(|| root.step_error("missing outcome join partition"))?;
+    let mut arm = arms.swap_remove(usize::from(!value));
+    let assertions = ensuring.as_ref().and_then(|check| match &check.tactic {
+        PostExecutionTactic::Ensuring(assertions) => Some(assertions.clone()),
+        _ => None,
+    });
+    let selector = match &assertions {
+        Some(assertions) => SurfacePathSelector::IfEnsuring(condition.clone(), assertions.clone()),
+        None => SurfacePathSelector::Proposition(condition.clone()),
+    };
+    let slot = choices.len();
+    choices.push(SurfacePathChoice {
+        occurrence: step.source_index,
+        selector,
+        value,
+        tactic_offset: body.len(),
+        scope_end: None,
+    });
+    let steps = if value { then_tactics } else { else_tactics };
+    for child in steps.iter() {
+        arm = check_return_route(
+            arm.at_source_tactic(child.source_index),
+            child,
+            route,
+            body,
+            choices,
+        )?;
+    }
+    arm.check_return_restoration(&root, "if")?;
+    if let Some(assertions) = assertions {
+        arm = arm.check_sole_arm_interface(&assertions)?;
+    }
+    choices[slot].scope_end = Some(SurfaceScopeEnd {
+        step_offset: body.len(),
+        nested_choices: choices.len() - slot - 1,
+        binds_locals: false,
+        finishes: false,
+    });
+    Ok(arm)
+}
+
+fn check_joined_return<'a>(
+    root: &Proof<'a>,
+    step: &DeferredPostExecutionTactic,
+    routes: &[Vec<bool>],
+    choices: &mut Vec<SurfacePathChoice>,
+    offset: usize,
+) -> Result<Proof<'a>, ClickError> {
+    use super::smart_closures::ReturnJoinFacts;
+    use crate::surface::proof::driver::branching::{ArmResult, interpret_arms};
+    let checked = interpret_arms(
+        routes,
+        |route| {
+            let mut facts = ReturnJoinFacts::default();
+            let mut path = (Vec::new(), Vec::new());
+            let mut edges = route.iter();
+            let end = check_return_route(root.clone(), step, &mut edges, &mut path.0, &mut path.1)?;
+            if edges.next().is_some() {
+                return Err(root.step_error("unused outcome join edge"));
+            }
+            facts.include(root, &end)?;
+            let arm = ArmResult::continuing(facts, path);
+            Ok(if end.facts().holds_false() {
+                arm.refute()
+            } else {
+                arm
+            })
+        },
+        ReturnJoinFacts::join,
+    )?;
+    choices.push(SurfacePathChoice {
+        occurrence: step.source_index,
+        selector: SurfacePathSelector::Joined(Arc::new(checked.evidence)),
+        value: true,
+        tactic_offset: offset,
+        scope_end: None,
+    });
+    root.publish_restored_return_facts(checked.continuation.unwrap_or_default().into_common())
+}
+
 /// Visit one leaf at a time so each control node sees the checked facts left
 /// by all preceding leaves. `call_depth` follows nested `outcomes` arms only;
 /// sibling controls in the continuation keep their enclosing depth.
@@ -856,6 +963,16 @@ fn next_checked_post_execution_tactic<'a>(
                     PostExecutionTactic::Ensuring(assertions) => Some(assertions.clone()),
                     _ => None,
                 });
+                if let Some(routes) = scoped.joined_outcome_routes(deferred.source_index) {
+                    *proof = Some(check_joined_return(
+                        &scoped,
+                        deferred,
+                        &routes,
+                        choices,
+                        surface_tactics.len(),
+                    )?);
+                    continue;
+                }
                 if *local_join {
                     *proof = Some(checked_return_join(
                         scoped,
@@ -1118,10 +1235,12 @@ fn append_post_execution_paths_by_surface_leaf(
 
 fn outcome_paths_require_scopes(choices: &[Vec<SurfacePathChoice>]) -> bool {
     choices.iter().flatten().any(|choice| {
-        matches!(choice.selector, SurfacePathSelector::Open(..))
-            || choice
-                .scope_end
-                .is_some_and(|end| end.binds_locals || end.finishes)
+        matches!(
+            choice.selector,
+            SurfacePathSelector::Open(..) | SurfacePathSelector::Joined(..)
+        ) || choice
+            .scope_end
+            .is_some_and(|end| end.binds_locals || end.finishes)
     })
 }
 

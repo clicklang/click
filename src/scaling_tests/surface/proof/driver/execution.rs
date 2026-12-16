@@ -226,3 +226,50 @@ int32 id(int32 x) {
         .count();
     assert_eq!(count, 1);
 }
+
+/// Each level contributes a private finish and another survivor of the
+/// same return. Count actual interpretations, independent of serialization.
+#[test]
+fn returned_partial_joins_run_the_shared_suffix_once() {
+    for (size, sequential) in [(1, false), (4, false), (8, false), (2, true), (3, true)] {
+        let mut nested = String::new();
+        for n in 1..=size {
+            let arm = format!("if y == {n} {{ finish(); close(); close(); }} else {{}}");
+            nested = if sequential {
+                format!("if x == {n} {{ {arm} }} else {{}} {nested}")
+            } else {
+                format!("if x == {n} {{ {arm} }} else {{ {nested} }}")
+            };
+        }
+        let source = format!(
+            r#"verifying "id.c";
+            int32 id(int32 x, int32 y) {{
+                requires x > 0;
+                ensures result == x;
+                ensures result > 0;
+            }} by {{
+                step();
+                {nested}
+                have result == x by close();
+                close();
+                close();
+            }}"#
+        );
+        let (result, events) = crate::instrumentation::collect(|| {
+            crate::surface::verify_c_sources(
+                &source,
+                &[("id.c", "int id(int x, int y) { return x; }")],
+            )
+        });
+        result.unwrap_or_else(|error| panic!("size {size}: {}", error.report()));
+        let visits = events
+            .iter()
+            .filter(|event| {
+                matches!(event,
+                    VerificationEvent::TacticFinished { tactic, .. } if tactic.tactic_name == "have"
+                )
+            })
+            .count();
+        assert_eq!(visits, 1, "shared have ran more than once at size {size}");
+    }
+}

@@ -171,7 +171,16 @@ type OutcomeMatchPartition<'f> = dyn Fn(
     ) -> Result<super::match_cases::OutcomeMatchCases, ClickError>
     + 'f;
 
+#[derive(Clone, Copy, PartialEq)]
+enum OutcomeVisit {
+    JoinRoot,
+    Continuing,
+    Departed,
+}
+
 struct OutcomePartitioner<'a> {
+    /// Capture the root only when reached through a linear prefix.
+    join_root: Option<usize>,
     nodes: &'a [OutcomeNode<'a>],
     lower: &'a dyn Fn(
         &SyntaxProposition,
@@ -186,7 +195,7 @@ struct OutcomePartitioner<'a> {
         &OutcomeEvidence,
         OutcomeBindings<'_>,
     ) -> Result<(Proposition, ProofCertificate, Vec<Proposition>), ClickError>,
-    emit: &'a mut dyn FnMut(&[Proposition], OutcomeEvidence),
+    emit: &'a mut dyn FnMut(&[Proposition], OutcomeEvidence, OutcomeVisit),
 }
 
 /// Partitions one path at a deferred `match`: the path's scrutinee value
@@ -315,7 +324,12 @@ fn partition_outcome_cases(
         let finish =
             next.is_some_and(|index| matches!(partitioner.nodes[index], OutcomeNode::Finish));
         if next.is_none() || finish {
-            (partitioner.emit)(facts, outcome_evidence);
+            let visit = if finish || query.holds_false() {
+                OutcomeVisit::Departed
+            } else {
+                OutcomeVisit::Continuing
+            };
+            (partitioner.emit)(facts, outcome_evidence, visit);
             let leaf = ArmResult::continuing((), OutcomeEvidenceFork::Keep);
             return Ok(if query.holds_false() {
                 leaf.refute()
@@ -363,6 +377,11 @@ fn partition_outcome_cases(
             query = query.with_kernel_checked_fact(fact);
         }
     };
+    // A prefix of checked haves belongs to every successor. Save its
+    // facts and certificates before the first case contributes a guard.
+    if partitioner.join_root.take() == Some(index) {
+        (partitioner.emit)(facts, outcome_evidence.clone(), OutcomeVisit::JoinRoot);
+    }
     let authority = &authority;
     let query = &query;
     let node = match &partitioner.nodes[index] {
@@ -2620,6 +2639,18 @@ impl<'a> Proof<'a> {
             })
     }
 
+    /// The alternatives sharing this outcome at a completed logical join.
+    pub(in crate::surface::proof) fn joined_outcome_routes(
+        &self,
+        site: usize,
+    ) -> Option<Arc<Vec<Vec<bool>>>> {
+        self.focused_outcome_data()?
+            .branch_decisions
+            .joined
+            .get(&site)
+            .cloned()
+    }
+
     /// The arm the `match` deferred at `occurrence` took on the focused
     /// outcome path, and that arm's field bindings.
     pub(in crate::surface::proof) fn checked_outcome_match_arm(
@@ -2988,6 +3019,7 @@ mod outcome_case_tests {
             let root = PureFactStore::default();
             partition_outcome_cases(
                 &mut OutcomePartitioner {
+                    join_root: None,
                     nodes: &nodes,
                     lower: &|condition, _, _| {
                         visits.set(visits.get() + 1);
@@ -3003,7 +3035,7 @@ mod outcome_case_tests {
                     prove: &|_, _, _, _, _| {
                         unreachable!("the graph has no proposition obligations")
                     },
-                    emit: &mut |_, _| leaves += 1,
+                    emit: &mut |_, _, _| leaves += 1,
                 },
                 Some(0),
                 &root,
