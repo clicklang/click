@@ -2393,7 +2393,9 @@ pub(super) fn written_binder_name_is_free(
 /// writes it: unsuffixed, with the type lowering infers from its context
 /// (an array index, or a comparison with a machine operand that has no
 /// arithmetic spine).
-pub(in crate::surface::proof) fn unsuffixed_int32_literal(expression: &SyntaxTerm) -> Option<SyntaxTerm> {
+pub(in crate::surface::proof) fn unsuffixed_int32_literal(
+    expression: &SyntaxTerm,
+) -> Option<SyntaxTerm> {
     let SyntaxTerm::ProgramExpression(ProgramExpression::Value(value)) = expression else {
         return None;
     };
@@ -5892,6 +5894,16 @@ fn raise_call_argument(
     term: &crate::kernel::KernelTerm,
     inputs: SynthesisInputs<'_>,
 ) -> Option<SyntaxTerm> {
+    // A literal argument is the unsuffixed number the parameter's type
+    // reads, as source writes it.
+    raise_call_argument_value(term, inputs)
+        .map(|raised| unsuffixed_int32_literal(&raised).unwrap_or(raised))
+}
+
+fn raise_call_argument_value(
+    term: &crate::kernel::KernelTerm,
+    inputs: SynthesisInputs<'_>,
+) -> Option<SyntaxTerm> {
     use crate::kernel::KernelTermNode as Node;
     match term.node() {
         Node::ObservedPointer(value) => raise_call_argument(value.source(), inputs),
@@ -5985,12 +5997,7 @@ fn raise_call(
         name: generic_instance_source_name(name).into(),
         arguments: arguments
             .iter()
-            .map(|argument| {
-                // A literal argument is the unsuffixed number the
-                // parameter's type reads, as source writes it.
-                raise_call_argument(argument, inputs)
-                    .map(|raised| unsuffixed_int32_literal(&raised).unwrap_or(raised))
-            })
+            .map(|argument| raise_call_argument(argument, inputs))
             .collect::<Option<Vec<_>>>()?,
     })
 }
@@ -12059,9 +12066,8 @@ fn synthesize_population_entry_count(
                 )
             })
             .collect::<Option<Vec<_>>>()?;
-        return Some(entry_value(
-            state,
-            SyntaxTerm::ResourceCount(Box::new(ResourceClause::Declared {
+        return Some(SyntaxTerm::Old(Box::new(SyntaxTerm::ResourceCount(
+            Box::new(ResourceClause::Declared {
                 type_schema: None,
                 resource_type_arguments: Vec::new(),
                 resource_arguments: Vec::new(),
@@ -12070,8 +12076,8 @@ fn synthesize_population_entry_count(
                 name: entry.family.to_string(),
                 arguments,
                 parameter_types: Vec::new(),
-            })),
-        ));
+            }),
+        ))));
     }
     let population = state.population_with_entry_count(variable)?;
     let anchor = population.arguments().only_pointer()?;
@@ -12109,22 +12115,7 @@ fn synthesize_population_entry_count(
             })
         });
     }
-    Some(entry_value(state, count))
-}
-
-/// A value read at function entry: `old(value)`, or `value` itself when
-/// `state` is the function's entry state, where source writes no `old`.
-fn entry_value(state: &ExecutionState, value: SyntaxTerm) -> SyntaxTerm {
-    let at_entry = SYNTHESIS_ENTRY_STATE.with(|slot| {
-        slot.borrow()
-            .as_ref()
-            .is_some_and(|entry| entry.program_point() == state.program_point())
-    });
-    if at_entry {
-        value
-    } else {
-        SyntaxTerm::Old(Box::new(value))
-    }
+    Some(SyntaxTerm::Old(Box::new(count)))
 }
 
 fn synthesize_call_capture(
@@ -12797,7 +12788,9 @@ fn synthesize_legacy_call_argument(
             | ProgramValue::UInt128(_)),
         ) => {
             let (_, word) = value.written_integer_operand()?;
-            raise_written_word(word, parameter_binding, state, bound_variables)?
+            let raised = raise_written_word(word, parameter_binding, state, bound_variables)?;
+            // As `raise_call`: an `int32` literal argument is written bare.
+            unsuffixed_int32_literal(&raised).unwrap_or(raised)
         }
         crate::kernel::PureFunctionArgument::SharedMachine(value) => raise_old_word(
             Some(MachineIntegerType::of_format(value.ty().format())),

@@ -42,7 +42,11 @@ fn exact_zero_count_member(goal: &SyntaxProposition) -> Option<&ResourceClause> 
             {
                 &arguments[0]
             }
-            SyntaxTerm::IntegerContext(inner) => inner,
+            SyntaxTerm::IntegerContext(inner) => operand(inner),
+            // A count raised at a state whose population is the entry's is
+            // spelled `old(count(..))`; the theorem's conclusion lowers to
+            // the same kernel count when nothing changed it since entry.
+            SyntaxTerm::Old(inner) => operand(inner),
             _ => term,
         }
     }

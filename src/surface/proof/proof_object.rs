@@ -1481,9 +1481,8 @@ pub(super) struct OutcomeEvidence {
 type Obligation = KernelBranchObligation<PropositionPresentation, Arc<OutcomeProofData>>;
 
 type KernelProofHandle = KernelProofObject<ProofLocals, Obligation, ExecutionProofState>;
-type GoalSpellingState = std::sync::Weak<
-    crate::kernel::proof::ProofState<ProofLocals, Obligation, ExecutionProofState>,
->;
+type GoalSpellingState =
+    std::sync::Weak<crate::kernel::proof::ProofState<ProofLocals, Obligation, ExecutionProofState>>;
 
 thread_local! {
     /// The last goal spelling raised, for [`Proof::goal_spelling`], with the
@@ -3585,12 +3584,14 @@ impl<'a> Proof<'a> {
     pub(in crate::surface::proof) fn goal_spelling(&self) -> Option<SyntaxProposition> {
         let smart = crate::instrumentation::smart_tactic_active();
         let remembered = GOAL_SPELLING.with(|memo| {
-            memo.borrow().as_ref().and_then(|(state, branch, mode, spelling)| {
-                (self.state.has_state(state)
-                    && *branch == self.state.focused_branch()
-                    && *mode == smart)
-                    .then(|| spelling.clone())
-            })
+            memo.borrow()
+                .as_ref()
+                .and_then(|(state, branch, mode, spelling)| {
+                    (self.state.has_state(state)
+                        && *branch == self.state.focused_branch()
+                        && *mode == smart)
+                        .then(|| spelling.clone())
+                })
         });
         if let Some(spelling) = remembered {
             return spelling;

@@ -44,18 +44,23 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             }
             _ => return Ok(None),
         };
-        let Some(ProgramExpression::Index(base, index)) =
-            contract_expression_as_program_expression(current)
-        else {
-            return Ok(None);
+        // The read is `p[i]`, or a typed load `load<T>(p)`, the cell `p[0]`.
+        let (base, start) = match contract_expression_as_program_expression(current) {
+            Some(ProgramExpression::Index(base, index)) => {
+                (*base, SyntaxTerm::ProgramExpression(*index))
+            }
+            Some(ProgramExpression::TypedLoad { pointer, .. }) => {
+                (*pointer, SyntaxTerm::IntegerLiteral("0".into()))
+            }
+            _ => return Ok(None),
         };
         let Some(view) = search_input.premise_fixed_state_view() else {
             return Ok(None);
         };
         let records = view.fixed_state.recorded_states;
         let kept = ResourceSubject::SavedMemory {
-            base: SyntaxTerm::ProgramExpression(*base),
-            start: SyntaxTerm::ProgramExpression(*index),
+            base: SyntaxTerm::ProgramExpression(base),
+            start,
             end: None,
         };
         let have = |proposition, step| ProofStep::Have {

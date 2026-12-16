@@ -15245,10 +15245,7 @@ mod wide_written_holdings {
         let cell = argument_cell();
         let state = entry_with("wide-unheld");
         let (_, root) = wide_read(&state, &cell);
-        assert_eq!(
-            raise_at(&root, &state).as_deref(),
-            Some("value[0]")
-        );
+        assert_eq!(raise_at(&root, &state).as_deref(), Some("value[0]"));
     }
 }
 

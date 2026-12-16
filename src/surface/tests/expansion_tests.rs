@@ -12845,7 +12845,15 @@ fn post_execution_solve_expands_a_mirrored_increment_lower_bound_alike() {
         assert!(!expanded.contains("derive using"), "{expanded}");
         verify_c_sources(&expanded, &[("increment_above.c", c_source)])
             .expect("expanded increment lower bound should check");
-        expanded.replace(goal, "GOAL")
+        // The two goals are distinct kernel comparisons, each spelled as it
+        // raises; the certificate takes one route through the same laws.
+        expanded
+            .match_indices("apply(")
+            .map(|(offset, _)| {
+                let law = &expanded[offset + "apply(".len()..];
+                law[..law.find('(').unwrap_or(law.len())].to_string()
+            })
+            .collect::<Vec<_>>()
     };
     assert_eq!(expand("result >= lower"), expand("lower <= result"));
 }
