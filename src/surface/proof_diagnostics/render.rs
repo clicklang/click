@@ -8,8 +8,8 @@
 use crate::kernel::{
     Address, AddressOffset, AlgebraicTerm, AlgebraicTermNode, AlgebraicValue, AlgebraicValueType,
     ApplicationArgumentView, ExecutionState, ExpressionOutcome, IntegerRangeFoldIndex, IntegerTerm,
-    OldMachineTerm, ProgramValue, Proposition, PureFunctionArgument, Resource, Sort,
-    SpecCaptureRefusal, StoredConditionTerm, SymbolicMemory, Term, Variable,
+    ProgramValue, Proposition, PureFunctionArgument, Resource, Sort, SpecCaptureRefusal,
+    StoredConditionTerm, SymbolicMemory, Term, Variable,
 };
 use crate::kernel::{
     BitvectorComparisonOp, BooleanOperandView, MachineCastSpelling, MachineOperandView,
@@ -3075,18 +3075,9 @@ impl Renderer<'_> {
     }
 
     fn observed_word(&mut self, value: &crate::kernel::SharedMachineIntegerTerm) {
-        let operand = value
-            .retained_written_operand()
-            .map(MachineOperandView::from)
-            .unwrap_or_else(|| value.operand_view());
-        self.bitvector_operand(operand);
+        self.bitvector_operand(MachineOperandView::Shared(value.producer()));
     }
 
-    fn bitvector(&mut self, v: &OldMachineTerm) {
-        self.bitvector_operand(v.into());
-    }
-
-    /// A float value: its format and its retained root.
     fn float_value(&mut self, operand: crate::kernel::FloatOperandView<'_>) {
         self.push(match operand.format() {
             crate::kernel::KernelFloatType::Float32 => "float32(",
@@ -3099,23 +3090,15 @@ impl Renderer<'_> {
     /// A float operand, spelled from its retained root.
     fn float_operand(&mut self, operand: crate::kernel::FloatOperandView<'_>) {
         use crate::kernel::{FloatOperandView, KernelTermNode as Node};
-        let root = match operand {
-            // Transitional: a native payload is its supplied word.
-            FloatOperandView::Native(_, word) => return self.bitvector(word),
-            FloatOperandView::Shared(root) => root,
+        let operand = match operand.scalar_operand() {
+            Ok(view) => view,
+            Err(input) => return self.bitvector_operand(input),
         };
-        match root.node() {
-            // Transitional: an imported scalar is its supplied word.
-            Node::ImportedScalar(input) => return self.bitvector(input.value()),
-            // Transitional: an argument is its selected producer's word.
-            Node::ObservedArgument(_) | Node::CallArgument(_) => {
-                return self.bitvector(operand.written_operand().expect("float argument"));
-            }
-            // Transitional: no retained float match is spelled yet.
-            Node::Match(_) => {
-                return self.bitvector(operand.written_operand().expect("float match"));
-            }
-            _ => {}
+        let FloatOperandView::Shared(root) = operand else {
+            unreachable!("typed floating expression");
+        };
+        if matches!(root.node(), Node::Match(_) | Node::If { .. }) {
+            return self.bitvector_operand(MachineOperandView::Shared(root));
         }
         if self.truncated || !self.visit() || self.depth >= MAX_DEPTH {
             self.truncated = true;
@@ -3217,6 +3200,13 @@ impl Renderer<'_> {
     }
 
     fn bitvector_operand(&mut self, operand: MachineOperandView<'_>) {
+        use crate::kernel::{FloatOperandView, KernelTermNode as Node};
+        if let MachineOperandView::Shared(root) = operand
+            && !matches!(root.node(), Node::Match(_) | Node::If { .. })
+            && let Some(float) = FloatOperandView::from_shared(root)
+        {
+            return self.float_operand(float);
+        }
         if self.truncated || !self.visit() || self.depth >= MAX_DEPTH {
             self.truncated = true;
             return;
@@ -3382,31 +3372,35 @@ impl Renderer<'_> {
             self.depth -= 1;
             return;
         }
-        let Ok(written) = operand.try_written_predicate_operand() else {
+        if let MachineOperandView::Shared(root) = operand
+            && let Node::Call { name, arguments } = root.node()
+        {
+            self.push(crate::surface::lambdas::callback_source_name(name).unwrap_or(name));
+            self.push("(");
+            for (index, argument) in arguments.iter().enumerate() {
+                if self.truncated {
+                    break;
+                }
+                if index != 0 {
+                    self.push(", ");
+                }
+                if argument.is_shared_machine_operand()
+                    || FloatOperandView::from_shared(argument).is_some()
+                {
+                    self.kernel_argument(argument);
+                } else if let Ok(descriptor) = argument.boolean_call_argument_descriptor() {
+                    self.pure_argument(&descriptor);
+                } else {
+                    self.push("bitvector(<bounded opaque operation>)");
+                }
+            }
+            self.push(")");
+        } else {
             self.push("bitvector(<bounded opaque operation>)");
-            self.depth -= 1;
-            return;
-        };
-        let v = written.as_ref();
-        match v {
-            OldMachineTerm::RangeFold { .. } => self.bitvector_operand(MachineOperandView::Old(v)),
-            OldMachineTerm::ClickFunctionApplication {
-                name, arguments, ..
-            } => {
-                self.push(crate::surface::lambdas::callback_source_name(name).unwrap_or(name));
-                self.push("(");
-                self.pure_arguments(arguments.iter().map(ApplicationArgumentView::Descriptor));
-                self.push(")");
-            }
-            OldMachineTerm::IntegerAddress(pointer, _) => {
-                self.push("address(");
-                self.pointer(pointer);
-                self.push(")");
-            }
-            _ => self.push("bitvector(<bounded opaque operation>)"),
         }
         self.depth -= 1;
     }
+
     fn machine_leaf(&mut self, leaf: WrittenMachineLeaf) {
         match leaf {
             WrittenMachineLeaf::Literal(
@@ -4734,6 +4728,39 @@ mod tests {
     }
 
     #[test]
+    fn machine_diagnostics_render_typed_arguments_without_exporting_the_call() {
+        use crate::kernel::{
+            KernelTerm, KernelTermExport, KernelType, ProgramType, VerificationSession,
+        };
+        let _session = VerificationSession::enter();
+        let argument = crate::kernel::test_terms::int32_add(
+            crate::kernel::test_terms::int32_var(Variable(30408)),
+            crate::kernel::test_terms::int32_literal(7),
+        );
+        let root = KernelTerm::fixture_call(
+            KernelType::Program(ProgramType::Int32),
+            "from_value".into(),
+            vec![argument.clone()],
+        );
+        let exports = KernelTermExport::machine_export_count();
+        let mut labels = MemoryStateLabels::ambient();
+        let mut renderer = Renderer {
+            output: String::new(),
+            nodes: 0,
+            depth: 0,
+            truncated: false,
+            labels: &mut labels,
+            bound_names: Vec::new(),
+            trace_facts: false,
+        };
+        renderer.bitvector_operand(MachineOperandView::Shared(&root));
+        assert_eq!(renderer.output, "from_value(int32((value A+7)))");
+        assert_eq!(renderer.depth, 0);
+        assert!(!root.has_cached_machine_leaf() && !argument.has_cached_native_argument());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
     fn a_machine_count_observation_prints_the_written_call_arguments_without_boxing() {
         use crate::kernel::{
             KernelTerm, KernelTermExport, PureFunctionArgument, SharedMachineIntegerTerm,
@@ -5139,7 +5166,7 @@ pub(in crate::surface) mod float_value_tests {
     use super::*;
     use crate::kernel::{
         AddressBase, AddressOffset, ExecutionState, FloatBinaryOperator, KernelFloatType,
-        KernelTerm, KernelTermExport, KernelType, LoadKind, OldMachineTerm, ProgramType,
+        KernelTerm, KernelTermExport, KernelType, LoadKind, ProgramType,
     };
 
     /// One value of each retained float shape, and a float imported from a
@@ -5217,14 +5244,9 @@ pub(in crate::surface) mod float_value_tests {
                 ));
             }
         }
-        // TODO(M5-delete): Surface cannot call KernelTerm::opaque_float_replacement.
-        // This case renders imported integer syntax under a float envelope.
-        let opaque = OldMachineTerm::add(
-            OldMachineTerm::var(Variable(985_905)),
-            OldMachineTerm::constant(1),
-        );
-        let imported = crate::kernel::KernelTermImport::default()
-            .float(crate::kernel::KernelFloatType::Float32, &opaque);
+        use crate::kernel::test_terms::{int32_add, int32_literal, int32_var, opaque_float_input};
+        let opaque = int32_add(int32_var(Variable(985_905)), int32_literal(1));
+        let imported = opaque_float_input(KernelFloatType::Float32, &opaque);
         assert!(matches!(
             imported.node(),
             crate::kernel::KernelTermNode::ImportedScalar(_)
