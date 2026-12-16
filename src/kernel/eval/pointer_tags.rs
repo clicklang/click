@@ -437,9 +437,7 @@ fn form_of(
     used: &mut UsedFacts,
     through_facts: bool,
 ) -> Result<Option<TaggedAddress>, Refuted> {
-    let MachineOperandView::Shared(root) = term else {
-        return form_of_uncached(term, assumptions, undecided, used, through_facts);
-    };
+    let MachineOperandView::Shared(root) = term;
     if !matches!(undecided, Undecided::Reject) {
         return form_of_uncached(term, assumptions, undecided, used, through_facts);
     }
@@ -780,7 +778,6 @@ pub(in crate::kernel) fn tag_bound(term: MachineOperandView<'_>) -> Option<u64> 
                 Task::Read(term) => {
                     let key = match term {
                         MachineOperandView::Shared(term) => Some(term.id()),
-                        MachineOperandView::Old(_) => None,
                     };
                     if let Some(key) = key
                         && let Some(bound) = cache.get(&key)

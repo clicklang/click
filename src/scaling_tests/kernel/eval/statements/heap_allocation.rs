@@ -275,9 +275,7 @@ fn symbolic_wide_allocation_keeps_its_registered_read_when_scaled() {
         panic!("expected the selected count multiplied by the element width");
     };
     assert_eq!(count.written_read_parts(), Some(read.written_read_parts()));
-    let MachineOperandView::Shared(root) = count else {
-        panic!("expected a retained count");
-    };
+    let MachineOperandView::Shared(root) = count;
     assert_eq!(
         root.held_written_machine_read()
             .unwrap()

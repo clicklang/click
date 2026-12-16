@@ -108,7 +108,6 @@ fn converted(source: Ty, destination: Ty, operand: View<'_>) -> ComparisonOperan
 fn unsigned64_wrapper(operand: View<'_>) -> ComparisonOperand {
     let root = match operand {
         View::Shared(root) => root.with_machine_observation_type(Ty::Int64),
-        View::Old(_) => crate::kernel::KernelTerm::retained_machine_operand(Ty::Int64, operand),
     };
     ComparisonOperand::Observation(
         crate::kernel::SharedMachineIntegerTerm::from_shared(

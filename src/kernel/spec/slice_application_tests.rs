@@ -138,9 +138,7 @@ fn count_observations_keep_each_producers_argument_descriptor() {
         assert_eq!(values[0], values[1]);
         for (observed, root) in values.iter().zip(&roots) {
             assert_eq!(observed.shared_operand(), Some(root));
-            let MachineOperandView::Shared(written) = observed.operand_view() else {
-                panic!("typed count observation");
-            };
+            let MachineOperandView::Shared(written) = observed.operand_view();
             assert_eq!(written, root);
         }
         for (application, root) in [first, second].into_iter().zip(roots) {

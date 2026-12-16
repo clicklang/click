@@ -14,27 +14,6 @@ pub(super) struct Arm<Body = AlphaMachineKey> {
     body: Body,
 }
 
-pub(super) fn machine<const ALLOW_LOADS: bool>(
-    scrutinee: &AlgebraicTerm,
-    arms: &[crate::kernel::AlgebraicBitvectorMatchArm],
-    bindings: &mut AlphaBindings,
-    next_binder: &mut usize,
-) -> Option<AlphaBitvectorKey> {
-    machine_arms::<ALLOW_LOADS, _>(
-        scrutinee,
-        arms.iter().map(|arm| {
-            (
-                arm.variant.as_str(),
-                arm.bindings.as_slice(),
-                crate::kernel::MachineOperandView::Old(&arm.body),
-            )
-        }),
-        written_declaration,
-        bindings,
-        next_binder,
-    )
-}
-
 /// The key of an algebraic-valued match: its scrutinee in the outer scope and
 /// each arm's body under that arm's binders.
 pub(super) fn algebraic<const ALLOW_LOADS: bool>(

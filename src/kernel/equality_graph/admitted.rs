@@ -20,13 +20,11 @@ pub(in crate::kernel) struct WideCitation {
 
 impl WideCitation {
     pub(super) fn directions(
-        format: MachineIntegerType,
         operands: [MachineOperandView<'_>; 2],
         source: &Proposition,
     ) -> [Self; 2] {
-        let [left, right] = operands.map(|operand| {
-            StoredMachineTerm::from_operand(format, operand).expect("machine operand")
-        });
+        let [left, right] = operands
+            .map(|operand| StoredMachineTerm::from_operand(operand).expect("machine operand"));
         let source = std::sync::Arc::new(source.clone());
         [
             Self {
@@ -230,7 +228,7 @@ impl InputData {
             ],
             |bucket| pointer_alias_endpoints.contains_key(bucket),
         );
-        let citations = WideCitation::directions(MachineIntegerType::Int64, operands, source);
+        let citations = WideCitation::directions(operands, source);
         for (side, (address, citation)) in addresses.into_iter().zip(citations).enumerate() {
             let key = &keys[side];
             let mut neighbors = self

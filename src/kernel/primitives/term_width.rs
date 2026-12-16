@@ -326,110 +326,6 @@ fn unify(
     }
 }
 
-/// Compatibility inputs still occur under written and imported scalar roots.
-fn written_width(term: &OldMachineTerm) -> WidthResult {
-    use OldMachineTerm as T;
-    note_width_read();
-    use CarrierWidth::Bits64;
-    match term {
-        // A slice application's count is a `usize`.
-        T::SharedLeaf(_) | T::PureApplicationCount(_) => Ok(Some(Bits64)),
-        T::RetainedLiteral(leaf) => Ok(Some(CarrierWidth::of_machine_type(leaf.literal_bits().0))),
-
-        T::RetainedVariable(_) | T::IntegerAddress(_, _) => Ok(None),
-        T::RetainedBinary { .. } | T::RetainedUnary(_) => {
-            operator_width(MachineOperandView::Old(term))
-        }
-        T::If {
-            condition,
-            then_term,
-            else_term,
-        } => choice_width(
-            condition.producer_view(),
-            [then_term.as_ref(), else_term.as_ref()].map(MachineOperandView::Old),
-        ),
-        T::RangeFold {
-            start,
-            end,
-            initial,
-            body,
-            ..
-        } => fold_width(
-            [
-                start.as_ref(),
-                end.as_ref(),
-                initial.as_ref(),
-                body.as_ref(),
-            ]
-            .map(MachineOperandView::Old),
-        ),
-        T::PureFunctionApplication { arguments, .. } => {
-            for argument in arguments {
-                written_width(argument)?;
-            }
-            Ok(None)
-        }
-        T::ClickFunctionApplication { .. } | T::AlgebraicMatch { .. } => Ok(None),
-        T::MemoryLoad(read) => Ok(Some(CarrierWidth::of_load(read.kind()))),
-        T::IntegerToMachine { destination, .. } => {
-            Ok(Some(CarrierWidth::of_machine_type(*destination)))
-        }
-        // Rule C1: the cast's carrier is its format's; its operand is a
-        // condition, whose own widths are checked.
-        T::BoolCast { to, value } => {
-            stored_condition_width_mismatch(value).map_or(Ok(()), Err)?;
-            Ok(Some(CarrierWidth::of_machine_type(*to)))
-        }
-        T::Cast {
-            spelling,
-            value,
-            from,
-            to,
-        } => cast_width(*spelling, *from, *to, MachineOperandView::Old(value)),
-        T::FloatArithmetic(operation) => {
-            float_operation_width(operation.format(), operation.operands())
-        }
-    }
-}
-
-/// The carrier width a term's root node fixes, read from that node alone:
-/// a constant by its shape, an operator or cast by its format or
-/// destination, a load by its kind. `None` where the root does not fix it (a
-/// variable, an application, an `If` or a fold, whose width lives in their
-/// operands). O(1): unlike [`term_width`], it checks no operand, so a hot
-/// path may call it once per interned node.
-pub(crate) fn root_width(term: &OldMachineTerm) -> Option<CarrierWidth> {
-    use OldMachineTerm as T;
-    note_width_read();
-    use CarrierWidth::{Bits32, Bits64};
-    Some(match term {
-        T::SharedLeaf(_) | T::PureApplicationCount(_) => Bits64,
-        T::RetainedLiteral(leaf) => CarrierWidth::of_machine_type(leaf.literal_bits().0),
-
-        T::RetainedVariable(_)
-        | T::IntegerAddress(_, _)
-        | T::If { .. }
-        | T::RangeFold { .. }
-        | T::PureFunctionApplication { .. }
-        | T::ClickFunctionApplication { .. }
-        | T::AlgebraicMatch { .. } => return None,
-        T::MemoryLoad(read) => CarrierWidth::of_load(read.kind()),
-        T::IntegerToMachine { destination, .. } => CarrierWidth::of_machine_type(*destination),
-        T::BoolCast { to, .. } => CarrierWidth::of_machine_type(*to),
-        T::Cast { spelling, to, .. } => CarrierWidth::of_machine_type(
-            spelling
-                .legacy_formats()
-                .map_or(*to, |(_, destination)| destination),
-        ),
-        T::RetainedBinary { format, .. } => CarrierWidth::native(*format),
-        T::RetainedUnary(unary) => CarrierWidth::native(unary.parts().0),
-        T::FloatArithmetic(operation) => match operation.format() {
-            crate::kernel::KernelFloatType::Float32 => Bits32,
-            crate::kernel::KernelFloatType::Float64 => Bits64,
-        },
-    })
-}
-
 /// Where a `ProgramValue`'s term disagrees with its tag or with itself.
 pub(crate) fn value_width_mismatch(value: &ProgramValue) -> Option<WidthMismatch> {
     let expected = CarrierWidth::of_value(value)?;
@@ -725,7 +621,6 @@ fn float_operation_width(format: KernelFloatType, operands: &[KernelTerm]) -> Wi
 /// first place its widths disagree.
 pub(crate) fn term_width(operand: MachineOperandView<'_>) -> WidthResult {
     let root = match operand {
-        MachineOperandView::Old(term) => return written_width(term),
         MachineOperandView::Shared(root) => root,
     };
     match root.node() {

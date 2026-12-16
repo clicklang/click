@@ -12,9 +12,9 @@ use super::{Relation, identity, representation};
 use crate::kernel::test_terms as terms;
 use crate::kernel::{
     BooleanOperandView, CompareRelation, IntegerComparisonOperator, IntegerNode, IntegerTerm,
-    KernelIntegerOperator, KernelTerm, KernelTermImport, KernelTermNode, MachineIntegerType,
-    MachineOperandView, Proposition, SharedIntegerTerm, SharedMachineIntegerTerm,
-    StoredConditionTerm, StoredMachineTerm,
+    KernelIntegerOperator, KernelTerm, KernelTermNode, MachineIntegerType, MachineOperandView,
+    Proposition, SharedIntegerTerm, SharedMachineIntegerTerm, StoredConditionTerm,
+    StoredMachineTerm,
 };
 
 /// A written comparison for structural matching. Unlike checking views, this
@@ -302,28 +302,9 @@ pub(in crate::kernel) fn stored_logical_comparison(
     operands: [crate::kernel::MachineOperandView<'_>; 2],
     in_conditional: bool,
 ) -> crate::kernel::StoredConditionTerm {
-    use crate::kernel::{CompareRelation, MachineOperandView};
     if let Some(arguments) =
         retained_comparison_operands(format, relation, operands, in_conditional)
     {
-        return retained_compare(format, relation, arguments);
-    }
-    if format.format().bits() == 64
-        && relation == CompareRelation::Equal
-        && let [
-            MachineOperandView::Old(left),
-            MachineOperandView::Old(right),
-        ] = operands
-    {
-        // A logical equality keeps identical operands as a proposition. The
-        // executable comparison is also allowed to fold reflexivity.
-        if left != right
-            && let Some(condition) = StoredConditionTerm::reduced_word64_equality(operands)
-        {
-            return condition;
-        }
-        let mut import = KernelTermImport::for_exact_field_inputs();
-        let arguments = [left, right].map(|word| import.machine(MachineIntegerType::Int64, word));
         return retained_compare(format, relation, arguments);
     }
     condition_for_operand_views_in(format, relation, operands, true)
@@ -444,9 +425,6 @@ fn direct_comparison_input(
     }
     match operand {
         MachineOperandView::Shared(root) => root.with_machine_observation_type(format),
-        MachineOperandView::Old(word) => {
-            KernelTermImport::for_exact_field_inputs().machine(format, word)
-        }
     }
 }
 
@@ -507,7 +485,6 @@ fn pointer_address_operand(operand: MachineOperandView<'_>) -> Option<&crate::ke
             };
             Some(address.written().expect("address observation"))
         }
-        MachineOperandView::Old(_) => operand.written_integer_address(),
     }
 }
 
@@ -800,7 +777,7 @@ fn condition_for_operand_views_in(
     }
     let observation = comparison_observation(format, relation);
     let atoms = operands.map(|operand| comparison_atom(observation, operand));
-    let direct = [0, 1].map(|index| matches!(operands[index], V::Old(_)) || atoms[index].is_some());
+    let direct = atoms.each_ref().map(Option::is_some);
     let operands = [0, 1].map(|index| {
         atoms[index]
             .as_ref()
@@ -809,7 +786,6 @@ fn condition_for_operand_views_in(
     });
     let choices = operands.map(|operand| match operand {
         V::Shared(root) => conditional_atom(root),
-        _ => None,
     });
     if choices.iter().any(Option::is_some)
         && (0..2).all(|index| choices[index].is_some() || direct[index])
@@ -906,7 +882,6 @@ pub(in crate::kernel) fn observation_reading(
     if (0..2).all(|i| {
         atoms[i].is_some()
             || match operands[i] {
-                V::Old(_) => true,
                 V::Shared(root) => is_promotion_atom(root),
             }
     }) {
@@ -936,9 +911,7 @@ fn comparison_atom(
     operand: MachineOperandView<'_>,
 ) -> Option<KernelTerm> {
     use crate::kernel::KernelTermNode as N;
-    let MachineOperandView::Shared(root) = operand else {
-        return None;
-    };
+    let MachineOperandView::Shared(root) = operand;
     match root.node() {
         N::MachineLiteral(_)
         | N::Variable(_)
@@ -1022,7 +995,6 @@ fn observation_comparison(
             return Some(IntegerTerm::constant(constant.to_integer()));
         }
         Some(IntegerTerm::Machine(match operand {
-            V::Old(value) => SharedMachineIntegerTerm::intern(format, value.clone()),
             V::Shared(root) => SharedMachineIntegerTerm::observe_shared_same_width(format, root)
                 .or_else(|| {
                     SharedMachineIntegerTerm::observe_shared(
@@ -1121,10 +1093,6 @@ impl ComparisonOperand {
     ) -> Self {
         match operand {
             MachineOperandView::Shared(_) => Self::Observation(operand.retain(format)),
-            MachineOperandView::Old(_) => Self::Stored(
-                StoredMachineTerm::from_operand(format, operand)
-                    .expect("written comparison operand"),
-            ),
         }
     }
 
@@ -1164,7 +1132,7 @@ impl NativeComparisonView {
     /// A shared reading of the existing 32-bit additive cancellation rule.
     /// Only the selected roots and at most four child identities are inspected.
     pub(crate) fn cancelled_equality(&self) -> Option<NativeComparisonView> {
-        use crate::kernel::{KernelTermImport, MachineBinaryOp, MachineOperandView as V};
+        use crate::kernel::{MachineBinaryOp, MachineOperandView as V};
         if self.format.format().bits() != 32
             || !matches!(self.relation, Relation::Equal | Relation::NotEqual)
         {
@@ -1179,15 +1147,8 @@ impl NativeComparisonView {
                 format.format().bits() == 32 && *operation == MachineBinaryOp::Add
             })
         }
-        let same = |format, a: V<'_>, b: V<'_>| match (a, b) {
+        let same = |a: V<'_>, b: V<'_>| match (a, b) {
             (V::Shared(a), V::Shared(b)) => a == b,
-            (V::Old(a), V::Old(b)) => a == b,
-            (V::Shared(a), V::Old(b)) | (V::Old(b), V::Shared(a)) => {
-                KernelTermImport::default()
-                    .machine_arithmetic(format, b)
-                    .as_ref()
-                    == Some(a)
-            }
         };
         let owned = |view| ComparisonOperand::retain(self.format, view);
         let result = |a, b| NativeComparisonView {
@@ -1204,7 +1165,7 @@ impl NativeComparisonView {
                 ((b, a), (c, d)),
                 ((b, a), (d, c)),
             ] {
-                if same(lf, kept, matched) {
+                if same(kept, matched) {
                     return Some(result(owned(other), owned(remainder)));
                 }
             }
@@ -1212,7 +1173,7 @@ impl NativeComparisonView {
         for (side, partner, reverse) in [(left, right, false), (right, left, true)] {
             if let Some((format, _, [a, b])) = sum(side) {
                 for (kept, other) in [(a, b), (b, a)] {
-                    if same(format, kept, partner) {
+                    if same(kept, partner) {
                         let zero = ComparisonOperand::literal_at(format, &0.into())
                             .expect("zero fits the operand format");
                         return Some(if reverse {
@@ -2545,14 +2506,12 @@ mod borrowed_comparison_tests {
                 };
                 for (operand, expected) in view.operands.iter().zip(written) {
                     assert_eq!(operand.operand_view().variable(), expected.variable());
-                    if let (
-                        MachineOperandView::Shared(actual),
-                        MachineOperandView::Shared(original),
-                    ) = (operand.operand_view(), expected)
                     {
+                        let (
+                            MachineOperandView::Shared(actual),
+                            MachineOperandView::Shared(original),
+                        ) = (operand.operand_view(), expected);
                         assert_eq!(actual.id(), original.id());
-                    } else {
-                        assert_eq!(format.format().bits(), 32);
                     }
                 }
             }

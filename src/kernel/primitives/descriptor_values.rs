@@ -1345,16 +1345,8 @@ impl StoredMachineTerm {
 
     /// Store the selected producer at its declared type. Only an untyped
     /// written input needs the carrier supplied by its caller.
-    pub(crate) fn from_operand(
-        written_format: MachineIntegerType,
-        operand: MachineOperandView<'_>,
-    ) -> Option<Self> {
-        match operand {
-            MachineOperandView::Shared(root) => Self::from_root(root.clone()),
-            MachineOperandView::Old(word) => Self::from_root(
-                crate::kernel::execution_value::machine_word_root(written_format, word),
-            ),
-        }
+    pub(crate) fn from_operand(operand: MachineOperandView<'_>) -> Option<Self> {
+        Self::from_root(operand.root().clone())
     }
 
     /// Hand a stored operand to execution without constructing a program-value DTO.
@@ -1492,21 +1484,6 @@ impl StoredMachineTerm {
     }
 
     // TODO(M5-delete): parity tests for written calls still export their arguments.
-    #[cfg(test)]
-    pub(in crate::kernel) fn export_word(&self) -> OldMachineTerm {
-        self.0.record_written_machine_output();
-        let root = self.operand_root();
-        match root.node() {
-            KernelTermNode::MachineBinary { .. } | KernelTermNode::MachineUnary { .. }
-                if self.root().is_some() =>
-            {
-                root.written_operator().expect("retained machine operation")
-            }
-            _ => {
-                KernelTermExport::condition_machine_operand(root).expect("retained machine operand")
-            }
-        }
-    }
 }
 impl std::fmt::Debug for StoredMachineTerm {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -1839,13 +1816,8 @@ mod tests {
                 KernelTermNode::Fold(_) | KernelTermNode::Match(_)
             ));
             let before = KernelTermExport::machine_export_count();
-            // A shared producer carries its own type, even when the caller's
-            // carrier for an untyped word would have been int32.
-            let result = StoredMachineTerm::from_operand(
-                MachineIntegerType::Int32,
-                MachineOperandView::Shared(&root),
-            )
-            .unwrap();
+            let result =
+                StoredMachineTerm::from_operand(MachineOperandView::Shared(&root)).unwrap();
             assert_eq!(result.format(), format);
             assert!(
                 matches!(result.operand_view(), MachineOperandView::Shared(view) if view == &root)
@@ -2529,14 +2501,12 @@ impl<'a> MachineOperandView<'a> {
     /// the argument carriers of nested calls.
     pub(crate) fn written_scalar_key(self) -> crate::kernel::ScalarStorageKey {
         match self {
-            Self::Old(word) => crate::kernel::ScalarStorageKey::native(word),
             Self::Shared(root) => root.scalar_storage_key(),
         }
     }
 
     pub(crate) fn same_predicate_operand(self, other: Self) -> bool {
         match (self, other) {
-            (Self::Old(a), Self::Old(b)) => a == b,
             (Self::Shared(a), Self::Shared(b)) if a == b => true,
             _ => self.written_scalar_key() == other.written_scalar_key(),
         }
@@ -2751,11 +2721,7 @@ impl StoredConditionTerm {
         op: OverflowOperation,
         operands: [MachineOperandView<'_>; 2],
     ) -> KernelTerm {
-        KernelTerm::boolean_overflow_raw(
-            format,
-            op,
-            Self::machine_predicate_operands(format, operands),
-        )
+        KernelTerm::boolean_overflow_raw(format, op, Self::machine_predicate_operands(operands))
     }
 
     /// Written pairs carry the original read spelling. Equality also retains
@@ -2765,25 +2731,7 @@ impl StoredConditionTerm {
         relation: CompareRelation,
         operands: [MachineOperandView<'_>; 2],
     ) -> Self {
-        let [
-            MachineOperandView::Old(left),
-            MachineOperandView::Old(right),
-        ] = operands
-        else {
-            return Self::written_machine_comparison(format, relation, operands);
-        };
-        let operands = [left, right].map(|word| match word {
-            OldMachineTerm::MemoryLoad(read)
-                if relation == CompareRelation::Equal
-                    && read.address().base.block_payload().is_none() =>
-            {
-                KernelTerm::compared_read_operand(format, read)
-            }
-            _ => Self::machine_predicate_operand(format, MachineOperandView::Old(word)),
-        });
-        Self(KernelTerm::boolean_comparison_raw(
-            format, relation, operands,
-        ))
+        Self::written_machine_comparison(format, relation, operands)
     }
 
     /// Keep the predicate and both written operands without evaluating them
@@ -2793,16 +2741,7 @@ impl StoredConditionTerm {
         relation: CompareRelation,
         operands: [MachineOperandView<'_>; 2],
     ) -> Self {
-        let operands = operands.map(|operand| match operand {
-            // Read keys identify storage. A declaration-bearing address must also
-            // reproduce the name and type selected by this operand's producer.
-            MachineOperandView::Old(OldMachineTerm::MemoryLoad(read))
-                if read.address().base.block_payload().is_none() =>
-            {
-                read.producer(format)
-            }
-            _ => Self::machine_predicate_operand(format, operand),
-        });
+        let operands = Self::machine_predicate_operands(operands);
         Self(KernelTerm::boolean_comparison_raw(
             format, relation, operands,
         ))
@@ -2840,10 +2779,6 @@ impl StoredConditionTerm {
         operands: [MachineOperandView<'_>; 2],
     ) -> Self {
         match operands {
-            [MachineOperandView::Old(_), MachineOperandView::Old(_)] => {
-                crate::instrumentation::record_deterministic_work(1);
-                Self::written_machine_comparison_with_raw_reads(format, relation, operands)
-            }
             _ => Self::written_machine_comparison(format, relation, operands),
         }
     }
@@ -2857,27 +2792,12 @@ impl StoredConditionTerm {
         Self(KernelTerm::boolean_comparison_raw(
             format,
             relation,
-            Self::machine_predicate_operands(format, operands),
+            Self::machine_predicate_operands(operands),
         ))
     }
 
-    fn machine_predicate_operands(
-        format: MachineIntegerType,
-        operands: [MachineOperandView<'_>; 2],
-    ) -> [KernelTerm; 2] {
-        operands.map(|operand| Self::machine_predicate_operand(format, operand))
-    }
-
-    fn machine_predicate_operand(
-        format: MachineIntegerType,
-        operand: MachineOperandView<'_>,
-    ) -> KernelTerm {
-        match operand {
-            MachineOperandView::Shared(root) => root.clone(),
-            MachineOperandView::Old(written) => {
-                KernelTermImport::for_exact_field_inputs().machine(format, written)
-            }
-        }
+    fn machine_predicate_operands(operands: [MachineOperandView<'_>; 2]) -> [KernelTerm; 2] {
+        operands.map(|operand| operand.root().clone())
     }
 
     pub(crate) fn machine_overflows(
@@ -2902,7 +2822,7 @@ impl StoredConditionTerm {
         Self(KernelTerm::boolean_overflow(
             format,
             op,
-            Self::machine_predicate_operands(format, operands),
+            Self::machine_predicate_operands(operands),
         ))
     }
 
@@ -2983,10 +2903,8 @@ impl StoredConditionTerm {
         right: MachineOperandView<'_>,
     ) -> Self {
         let format = MachineIntegerType::Int32;
-        let mut import = KernelTermImport::for_exact_field_inputs();
         let operands = [left, right].map(|operand| match operand {
             MachineOperandView::Shared(root) => root.clone(),
-            MachineOperandView::Old(word) => import.machine(format, word),
         });
         Self::from_root(KernelTerm::boolean_comparison(
             format,
@@ -3284,6 +3202,7 @@ impl std::fmt::Debug for StoredConditionTerm {
     }
 }
 impl StoredConditionTerm {
+    #[cfg(test)]
     /// Compare this borrowed machine query with a stored fact key in index order.
     pub(in crate::kernel) fn machine_comparison_lookup<'a>(
         format: MachineIntegerType,
@@ -4846,10 +4765,7 @@ fn retained_uint64_program_value_loans_the_same_read_to_modular_casts() {
     let input =
         crate::kernel::eval::symbolic_load_value(&point, &address, ProgramType::UInt64).unwrap();
     let exports = KernelTermExport::machine_export_count();
-    let (carrier, MachineOperandView::Shared(root)) = input.written_integer_operand().unwrap()
-    else {
-        panic!("the public field lends its admitted read");
-    };
+    let (carrier, MachineOperandView::Shared(root)) = input.written_integer_operand().unwrap();
     assert_eq!(carrier, MachineIntegerType::UInt64);
     let read = root
         .owned_integer_read()

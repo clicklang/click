@@ -61,10 +61,7 @@ fn exact_producer_fingerprints_do_not_depend_on_allocation_addresses() {
     let producer = |root: &KernelTerm| {
         let (_, _, _, MachineOperandView::Shared(operand)) = MachineOperandView::Shared(root)
             .cast()
-            .expect("retained cast")
-        else {
-            panic!("retained cast operand");
-        };
+            .expect("retained cast");
         // A Click call operand is its call root, read under its own spelling.
         assert!(
             matches!(operand.node(), KernelTermNode::Call { .. }),
@@ -134,10 +131,7 @@ fn cast_of_equal_mixed_calls_keeps_each_written_array_read() {
     assert_eq!(numeric[0], numeric[1]);
     for ((call, cast), point) in calls.iter().zip(&casts).zip(&points) {
         let (_, from, to, MachineOperandView::Shared(operand)) =
-            cast.operand_view().cast().unwrap()
-        else {
-            panic!("retained cast");
-        };
+            cast.operand_view().cast().unwrap();
         assert_eq!((from, to), (format, destination));
         // A Click call operand is its call root, read under its own spelling.
         assert!(
@@ -177,10 +171,7 @@ fn cast_of_equal_mixed_calls_keeps_each_written_array_read() {
         let (_, _, _, MachineOperandView::Shared(call)) =
             MachineOperandView::Shared(cast.written_producer())
                 .cast()
-                .unwrap()
-        else {
-            panic!("written widening cast")
-        };
+                .unwrap();
         let arguments = selected_call_arguments(call, "cast_observed_array_element");
         let PureFunctionArgument::ArrayRef {
             point: Some(selected),

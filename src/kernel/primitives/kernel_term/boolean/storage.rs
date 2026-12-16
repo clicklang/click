@@ -166,18 +166,6 @@ impl RetainedBool {
         self.root.bool_word_truth()
     }
 
-    pub(in crate::kernel) fn matches_written(&self, word: &OldMachineTerm) -> bool {
-        if let Some((format, condition)) = self.cast_operand()
-            && let OldMachineTerm::BoolCast { to, value } = word
-        {
-            return format == *to
-                && StoredConditionTerm::from_root(condition.clone()).expect("Boolean cast")
-                    == *value;
-        }
-        self.operand_view()
-            .same_predicate_operand(MachineOperandView::Old(word))
-    }
-
     pub(in crate::kernel) fn written_key(
         &self,
     ) -> crate::kernel::execution_value::storage_keys::BooleanStorageKey {
@@ -245,10 +233,6 @@ impl StoredConditionTerm {
                 MachineOperandView::Shared(root) => matches!(
                     root.node(),
                     KernelTermNode::MachineLiteral(_) | KernelTermNode::Variable(_)
-                ),
-                MachineOperandView::Old(word) => matches!(
-                    word,
-                    OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::RetainedVariable(_)
                 ),
             };
             plain_written_atom

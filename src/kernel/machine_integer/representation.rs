@@ -13,7 +13,7 @@
 //! is the representation gap `design/machine-integers.md` Stage 3 removes;
 //! the test matrix names each one.
 
-use super::{Operation, Relation};
+use super::Operation;
 use crate::kernel::MachineBinaryOp;
 use crate::kernel::MachineIntegerType;
 use crate::kernel::{BooleanOperandView, CompareRelation, MachineOperandView};
@@ -153,29 +153,9 @@ pub(crate) fn is_ring_operation(value: crate::kernel::MachineOperandView<'_>) ->
     .any(|ty| view_operation(ty, value).is_some())
 }
 
-/// The native comparison `left REL right` at `ty`, with the truth it is
-/// filed at (`!=` is a false equality), built by the folding constructor
-/// (`crate::kernel::StoredConditionTerm::machine_compare`). A narrow comparison is native at its
-/// own format.
-pub(crate) fn comparison(
-    ty: MachineIntegerType,
-    relation: Relation,
-    operands: [MachineOperandView<'_>; 2],
-) -> (crate::kernel::StoredConditionTerm, bool) {
-    let compare = match relation {
-        Relation::Less => CompareRelation::LessThan,
-        Relation::LessEqual => CompareRelation::LessEqual,
-        Relation::Equal | Relation::NotEqual => CompareRelation::Equal,
-    };
-    (
-        crate::kernel::StoredConditionTerm::machine_compare(ty, compare, operands),
-        relation != Relation::NotEqual,
-    )
-}
-
 /// Whether an Integer comparison of exact observations of `ty` is spelled
 /// as its native comparison. Every format has the native node
-/// ([`comparison`]) and reads back from it; a 128-bit comparison keeps its
+/// and reads back from it; a 128-bit comparison keeps its
 /// Integer form, because the kernel's order reasoning (the difference
 /// graph, interval bounds) has no 128-bit nodes and decides it as Integers.
 pub(crate) fn spells_comparison_natively(ty: MachineIntegerType) -> bool {

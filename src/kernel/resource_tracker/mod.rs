@@ -1273,7 +1273,8 @@ fn collect_operand_reads(
     let mut pending = vec![root];
     let mut seen = std::collections::HashSet::new();
     while let Some(view) = pending.pop() {
-        if let V::Shared(node) = view {
+        {
+            let V::Shared(node) = view;
             if !seen.insert(node.id()) {
                 continue;
             }

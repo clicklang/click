@@ -921,8 +921,8 @@ impl PureFactContext {
                 if side.variable() != Some(&var) {
                     continue;
                 }
-                let other = StoredMachineTerm::from_operand(format, other)
-                    .expect("machine equality operand");
+                let other =
+                    StoredMachineTerm::from_operand(other).expect("machine equality operand");
                 let zero = KernelTerm::written_machine_literal(format, 0);
                 if substitute_bitvector_variable_in_word(&other, var, &zero) == other {
                     witnesses.push(other);
@@ -2679,11 +2679,6 @@ impl PureFactContext {
         // Already-native callers retain the historical direct-condition
         // constructor spellings. This boundary never exports a shared query.
         match (lower, upper) {
-            (MachineOperandView::Old(lower), MachineOperandView::Old(upper)) => self
-                .exact_direct_order_step(lower, upper, strict)
-                .map(|step| OrderDerivationStep {
-                    premise: step.premise,
-                }),
             _ => None,
         }
     }
@@ -3433,8 +3428,7 @@ impl PureFactContext {
                 }
                 if pattern.variable() == Some(&bound) {
                     let selected =
-                        StoredMachineTerm::from_operand(MachineIntegerType::Int32, target)
-                            .expect("guided machine operand");
+                        StoredMachineTerm::from_operand(target).expect("guided machine operand");
                     candidates.insert(selected);
                     continue;
                 }
@@ -3942,7 +3936,6 @@ impl PureFactContext {
         fn is_atom(view: V<'_>) -> bool {
             use crate::kernel::KernelTermNode as Node;
             match view {
-                V::Old(_) => view.binary().is_none() && view.unary().is_none(),
                 V::Shared(root) => {
                     matches!(
                         root.node(),
@@ -5832,8 +5825,6 @@ mod atomic_memo_determinism_tests {
 fn same_operand(left: MachineOperandView<'_>, right: MachineOperandView<'_>) -> bool {
     match (left, right) {
         (MachineOperandView::Shared(left), MachineOperandView::Shared(right)) => left == right,
-        (MachineOperandView::Old(left), MachineOperandView::Old(right)) => left == right,
-        _ => false,
     }
 }
 

@@ -2959,11 +2959,6 @@ fn diagnostic_index_root(view: MachineOperandView<'_>) -> IndexRoot {
     match view {
         MachineOperandView::Shared(root) => root.clone(),
         // TODO(M5-delete): a supplied written word goes with `MachineOperandView::Old`.
-        MachineOperandView::Old(word) => crate::kernel::KernelTermImport::default().machine(
-            word.written_format_hint()
-                .unwrap_or(MachineIntegerType::Int32),
-            word,
-        ),
     }
 }
 
@@ -5643,11 +5638,7 @@ fn describe_source_cell_of_width(
                 } else {
                     CellIndex::Unnamed
                 };
-                let term = StoredMachineTerm::from_operand(
-                    crate::kernel::MachineIntegerType::Int32,
-                    index,
-                )
-                .expect("machine address index");
+                let term = StoredMachineTerm::from_operand(index).expect("machine address index");
                 (
                     SourceCell {
                         object: parameter.name().to_string(),
@@ -6776,7 +6767,7 @@ fn describe_machine_word(
         }
     }
     let word = written;
-    if matches!(word, MachineOperandView::Old(_)) || word.variable().is_some() {
+    if word.variable().is_some() {
         return describe_machine_operand(word, names);
     }
     let describe = |child| describe_machine_word(child, format, names);
@@ -10079,9 +10070,7 @@ fn describe_retained_float_read(
     operand: crate::kernel::FloatOperandView<'_>,
     binding: ParameterBinding<'_>,
 ) -> Option<String> {
-    let crate::kernel::FloatOperandView::Shared(root) = operand else {
-        return None;
-    };
+    let crate::kernel::FloatOperandView::Shared(root) = operand;
     let crate::kernel::KernelTermNode::FloatRead(read) = root.node() else {
         return None;
     };
@@ -10131,7 +10120,8 @@ fn describe_float_diagnostic_operand(
     if let Some(read) = describe_retained_float_read(operand, binding) {
         return read;
     }
-    if let FloatOperandView::Shared(root) = operand {
+    {
+        let FloatOperandView::Shared(root) = operand;
         if let Some((name, arguments)) = operand.call() {
             // Each argument is spelled from its retained term, as the
             // call's other operands are.
@@ -10805,9 +10795,7 @@ mod wide_pointer_description_tests {
             let exports = KernelTermExport::machine_export_count();
             assert!(with_diagnostic_offset_index(&offset, 8, |_| ()).is_none());
             let selected = with_diagnostic_offset_index(&offset, 4, |view| {
-                let MachineOperandView::Shared(root) = view else {
-                    panic!("captured index")
-                };
+                let MachineOperandView::Shared(root) = view;
                 root.clone()
             })
             .unwrap();

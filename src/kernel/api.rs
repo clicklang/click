@@ -7159,9 +7159,6 @@ fn checked_int32_reassociated_add_domain_as_written(
         // Written inputs use the ordinary folding rules. A retained guard
         // cites the original addition with its two selected producers.
         let sum = match [a, b] {
-            words @ [View::Old(_), View::Old(_)] => {
-                KernelTerm::machine_binary_folded(ty, MachineBinaryOp::Add, words)
-            }
             operands => KernelTerm::machine_binary_shared(
                 ty,
                 MachineBinaryOp::Add,

@@ -246,7 +246,6 @@ fn exact_control(view: crate::kernel::MachineOperandView<'_>) -> MemoryErasedBit
             root.with_machine_observation_type(format),
         )
         .expect("control observation"),
-        V::Old(word) => SharedMachineIntegerTerm::intern(format, word.clone()),
     }))
 }
 
@@ -292,7 +291,8 @@ pub(super) fn operand(view: crate::kernel::MachineOperandView<'_>) -> MemoryEras
                 continue;
             }
         };
-        if let V::Shared(root) = view {
+        {
+            let V::Shared(root) = view;
             if let Some(key) = get(root) {
                 values.push(key);
                 continue;
@@ -300,7 +300,8 @@ pub(super) fn operand(view: crate::kernel::MachineOperandView<'_>) -> MemoryEras
             pending.push(Task::Remember(root.id()));
         }
         crate::instrumentation::record_deterministic_work(1);
-        if let V::Shared(root) = view {
+        {
+            let V::Shared(root) = view;
             let producer = root.retained_observation_producer();
             if root != producer {
                 pending.push(Task::Enter(V::Shared(producer)));
@@ -378,20 +379,6 @@ pub(super) fn operand(view: crate::kernel::MachineOperandView<'_>) -> MemoryEras
                 }
                 _ => {}
             }
-        } else if let Some((_, address, kind)) = view.written_read_parts() {
-            values.push(intern(Node::Load(
-                Box::new(memory_erased_address_key(address)),
-                kind,
-            )));
-            continue;
-        } else if let Some(address) = view.written_integer_address() {
-            values.push(intern(Node::Address(Box::new(memory_erased_address_key(
-                address,
-            )))));
-            continue;
-        } else if let Some(operation) = view.float_operation() {
-            values.push(float(operation));
-            continue;
         }
         if let Some(leaf) = view.written_leaf() {
             values.push(leaf_key(leaf));

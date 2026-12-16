@@ -5,10 +5,7 @@ use crate::kernel::MachineOperandView as View;
 #[derive(Clone, Copy)]
 pub(super) struct Word<'a>(pub(super) View<'a>);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(super) enum Key {
-    Native(usize),
-    Shared(u64),
-}
+pub(super) struct Key(u64);
 pub(super) enum Node<'a> {
     IntegerAddress(&'a Address),
     Binary {
@@ -21,10 +18,7 @@ pub(super) enum Node<'a> {
 }
 impl<'a> Word<'a> {
     pub(super) fn key(self) -> Key {
-        match self.0 {
-            View::Old(value) => Key::Native(value as *const _ as usize),
-            View::Shared(root) => Key::Shared(root.id()),
-        }
+        Key(self.0.root().id())
     }
     pub(super) fn node(self) -> Node<'a> {
         if let Some((format, op, [left, right])) = self.0.binary() {

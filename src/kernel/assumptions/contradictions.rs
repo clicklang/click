@@ -332,18 +332,8 @@ impl Contradictions {
 
     /// An endpoint and its key name one value, so they share a class.
     fn register(&mut self, endpoint: V<'_>) -> Key {
-        // A variable has no sum to normalize. Project it directly at the
-        // index width so its original signedness needs no extra observation.
-        // Registered names still have to select their read first.
-        if let V::Old(_) = endpoint
-            && let Some(variable) = endpoint.variable()
-            && crate::kernel::eval::registered_load_kind_for_variable(variable).is_none()
-        {
-            return Key::new(endpoint);
-        }
-        let root = super::indexed_endpoint(MachineIntegerType::Int32, endpoint);
-        let graph_key = Key::new(V::Shared(&root));
-        let key = self.endpoints.key(&root);
+        let graph_key = Key::new(endpoint);
+        let key = self.endpoints.key(endpoint.root());
         if graph_key == key {
             return key;
         }

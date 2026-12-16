@@ -2051,9 +2051,7 @@ impl PureFactContext {
             let a = self.bitvector64_identity_base_view(left);
             let b = self.bitvector64_identity_base_view(right);
             let same_root = |a, b| match (a, b) {
-                (MachineOperandView::Old(a), MachineOperandView::Old(b)) => std::ptr::eq(a, b),
                 (MachineOperandView::Shared(a), MachineOperandView::Shared(b)) => a == b,
-                _ => false,
             };
             if (!same_root(a, left) || !same_root(b, right))
                 && let Some(answer) =
@@ -2129,29 +2127,16 @@ impl PureFactContext {
         right: MachineOperandView<'_>,
     ) -> Option<bool> {
         use crate::kernel::machine_integer::comparison::{ComparisonOperand, NativeComparisonView};
-        if matches!(
-            (left, right),
-            (MachineOperandView::Old(_), MachineOperandView::Old(_))
-        ) {
-            let (condition, truth) = crate::kernel::machine_integer::representation::comparison(
+        self.decide_boolean_operand(
+            NativeComparisonView {
                 format,
                 relation,
-                [left, right],
-            );
-            self.decide_boolean_operand(condition.producer_view())
-                .map(|answer| answer == truth)
-        } else {
-            self.decide_boolean_operand(
-                NativeComparisonView {
-                    format,
-                    relation,
-                    operands: [left, right]
-                        .map(|operand| ComparisonOperand::Observation(operand.retain(format))),
-                }
-                .integer_condition()
-                .operand_view(),
-            )
-        }
+                operands: [left, right]
+                    .map(|operand| ComparisonOperand::Observation(operand.retain(format))),
+            }
+            .integer_condition()
+            .operand_view(),
+        )
     }
 
     pub(super) fn has_written_operand_comparison(
@@ -2197,28 +2182,16 @@ impl PureFactContext {
         right: MachineOperandView<'_>,
     ) -> bool {
         use crate::kernel::machine_integer::comparison::{ComparisonOperand, NativeComparisonView};
-        if matches!(
-            (left, right),
-            (MachineOperandView::Old(_), MachineOperandView::Old(_))
-        ) {
-            let (condition, truth) = crate::kernel::machine_integer::representation::comparison(
-                format,
-                relation,
-                [left, right],
-            );
-            self.has_condition_fact(condition, truth)
-        } else {
-            let view = NativeComparisonView {
-                format,
-                relation,
-                operands: [left, right]
-                    .map(|operand| ComparisonOperand::Observation(operand.retain(format))),
-            };
-            let Proposition::ConditionIs(condition, truth) = view.integer_proposition() else {
-                unreachable!()
-            };
-            self.has_condition_fact(condition.clone(), truth)
-        }
+        let view = NativeComparisonView {
+            format,
+            relation,
+            operands: [left, right]
+                .map(|operand| ComparisonOperand::Observation(operand.retain(format))),
+        };
+        let Proposition::ConditionIs(condition, truth) = view.integer_proposition() else {
+            unreachable!()
+        };
+        self.has_condition_fact(condition.clone(), truth)
     }
 
     /// Strip bit-preserving conversions and signed additive identities by
@@ -2807,7 +2780,6 @@ fn retained_overflow_word_key(operand: MachineOperandView<'_>) -> Option<Numeric
     use crate::kernel::KernelTermNode as Node;
 
     let root = match operand {
-        MachineOperandView::Old(word) => return Some(NumericWordKey::written(word)),
         MachineOperandView::Shared(root) => root,
     };
     match root.node() {
@@ -3055,10 +3027,7 @@ fn retained_overflow_lookup_and_replay_preserve_ordered_call_slots() {
     );
     for field in &fields {
         let (_, _, [MachineOperandView::Shared(root), _]) =
-            field.producer_view().overflow().unwrap()
-        else {
-            panic!("expected an ordered call producer");
-        };
+            field.producer_view().overflow().unwrap();
         assert!(!root.node().written_call_has_native_output());
     }
     let [field, reversed, alternate] = &fields;
@@ -3079,9 +3048,7 @@ fn retained_overflow_lookup_and_replay_preserve_ordered_call_slots() {
             .with_inserted(admitted.clone(), truth);
         let view = field.producer_view();
         let (_, _, operands) = view.overflow().unwrap();
-        let MachineOperandView::Shared(call) = operands[0] else {
-            panic!("expected the retained ordered call");
-        };
+        let MachineOperandView::Shared(call) = operands[0];
         if truth {
             assert!(!call.node().written_call_has_native_output());
         }
@@ -3145,10 +3112,7 @@ fn retained_overflow_lookup_and_replay_preserve_ordered_call_slots() {
     }
     for field in &fields {
         let (_, _, [MachineOperandView::Shared(root), _]) =
-            field.producer_view().overflow().unwrap()
-        else {
-            panic!("expected an ordered call producer");
-        };
+            field.producer_view().overflow().unwrap();
         assert!(!root.node().written_call_has_native_output());
     }
 }

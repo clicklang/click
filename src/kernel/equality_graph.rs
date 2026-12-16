@@ -137,18 +137,13 @@ fn byte_product_offsets(
     i64,
 )> {
     use crate::kernel::machine_integer::{Operation, representation};
-    use crate::kernel::{
-        IntegerTerm, KernelTermImport, MachineOperandView, SharedMachineIntegerTerm,
-    };
+    use crate::kernel::{IntegerTerm, MachineOperandView, SharedMachineIntegerTerm};
     let ty = MachineIntegerType::Int32;
     // Read the outer factors first. In particular, a no-overflow fact for
     // (x * K) * 1 says nothing about overflow in the inner multiplication.
     let (index, stride) = terms::byte_product_stride(operands)?;
     let [left, right] = operands.map(|operand| {
         let root = match operand {
-            MachineOperandView::Old(term) => {
-                KernelTermImport::default().machine_arithmetic(ty, term)?
-            }
             MachineOperandView::Shared(root) => root.with_machine_observation_type(ty),
         };
         SharedMachineIntegerTerm::from_shared(ty, root)
@@ -199,7 +194,6 @@ impl MachineAtom {
         value: crate::kernel::MachineOperandView<'_>,
     ) -> Self {
         match value {
-            crate::kernel::MachineOperandView::Old(_) => Self::from_operand(ty, value),
             crate::kernel::MachineOperandView::Shared(root) => Self(
                 crate::kernel::SharedMachineIntegerTerm::observe_shared_same_width(ty, root)
                     .or_else(|| {
@@ -1888,7 +1882,6 @@ impl EqualityGraph {
                 None => {}
             }
             Some(match operand {
-                MachineOperandView::Old(_) => Work::Machine(operand),
                 MachineOperandView::Shared(term) => Work::SharedMachine(term),
             })
         }
@@ -2118,10 +2111,7 @@ impl EqualityGraph {
                     | ProgramValue::Int128(_)
                     | ProgramValue::UInt128(_)) => {
                         let (_, MachineOperandView::Shared(root)) =
-                            value.written_integer_operand().expect("wide integer")
-                        else {
-                            unreachable!("retained wide integer");
-                        };
+                            value.written_integer_operand().expect("wide integer");
                         pending.push(Work::SharedMachine(root));
                     }
                     ProgramValue::Int64(word) => {
@@ -3958,9 +3948,7 @@ impl EqualityGraph {
 
 fn same_graph_operand([left, right]: [MachineOperandView<'_>; 2]) -> bool {
     match (left, right) {
-        (MachineOperandView::Old(a), MachineOperandView::Old(b)) => a == b,
         (MachineOperandView::Shared(a), MachineOperandView::Shared(b)) => a == b,
-        _ => false,
     }
 }
 
@@ -4010,7 +3998,6 @@ fn select_graph_read(point: &ProgramPoint, address: &Address, kind: LoadKind) ->
 fn selected_graph_input(format: MachineIntegerType, operand: MachineOperandView<'_>) -> KernelTerm {
     use crate::kernel::{KernelTermImport, WrittenWordSlot};
     let read = match operand {
-        MachineOperandView::Old(OldMachineTerm::MemoryLoad(read)) => Some(read),
         MachineOperandView::Shared(root)
             if let Some(WrittenWordSlot::Read(read, _)) = root.node().written_word_slot() =>
         {
@@ -4045,10 +4032,6 @@ fn selected_graph_input(format: MachineIntegerType, operand: MachineOperandView<
     }
     let mut import = KernelTermImport::for_exact_field_inputs();
     let root = match operand {
-        MachineOperandView::Old(word @ OldMachineTerm::FloatArithmetic(_)) => {
-            return KernelTerm::written_machine_operand(format, word);
-        }
-        MachineOperandView::Old(word) => import.machine(format, word),
         MachineOperandView::Shared(root) => import.open_machine_input(format, root),
     };
     if root.plain_word_depth().is_some() || operand.float_operation().is_some() {
@@ -4083,7 +4066,6 @@ fn selected_graph_operand(
     cited: &mut Option<KernelTerm>,
 ) -> KernelTerm {
     let root = match operand {
-        MachineOperandView::Old(_) => return selected_graph_input(format, operand),
         MachineOperandView::Shared(root) => root,
     };
     if !root.is_shared_machine_operand() {

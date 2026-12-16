@@ -333,10 +333,8 @@ impl std::fmt::Debug for Load {
     }
 }
 
-/// The point the producer of an integer or float read selected
-/// (`OldMachineTerm::MemoryLoad`'s first field). Consumers branch on its
-/// selection kind (entry, exact, indexed write); it is no part of the term's
-/// identity, which its [`LoadCell`] holds, so it compares equal to every
+/// The producer selects the read point and its kind (entry, exact or indexed).
+/// The [`LoadCell`] holds the read identity, so this point compares equal to every
 /// other read point, as [`super::AddressObjectClass`] does.
 ///
 /// Built only beside its [`LoadCell`], by [`read_operands`].
@@ -399,8 +397,7 @@ impl std::fmt::Debug for ReadPoint {
     }
 }
 
-/// The cell of an integer or float read (`OldMachineTerm::MemoryLoad`'s second
-/// field): the address as the producer spelled it, and the interned [`Load`]
+/// An integer or float read carries its written address and the interned [`Load`]
 /// of that address at the producer's point. The load is the term's identity
 /// (`design/loads.md`, step 3a): equality, hashing and ordering compare its
 /// id, never the address, which the load's identity already holds.

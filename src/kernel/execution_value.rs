@@ -150,9 +150,7 @@ impl LoadKind {
         if stored.is_pointer_integer() {
             return None;
         }
-        let (source, MachineOperandView::Shared(operand)) = stored.written_machine()? else {
-            return None;
-        };
+        let (source, MachineOperandView::Shared(operand)) = stored.written_machine()?;
         if stored.program_type() != source.program_type() || source.format().bits() > 64 {
             return None;
         }
@@ -420,33 +418,6 @@ impl ExecutionValue {
                 left == right
             }
             _ => ProgramStorageKey::for_value(self) == ProgramStorageKey::for_value(other),
-        }
-    }
-
-    /// Whether this execution result has the exact integer spelling named by
-    /// the frontend, including the numeric part of a pointer-sized integer.
-    // TODO(M5-delete): the comparison for callers holding an old word
-    // (`value_holds_operand`'s Old view, the call-output read in
-    // `eval::expression`, and tests); dies with them.
-    pub(crate) fn matches_written_integer(&self, term: &OldMachineTerm) -> bool {
-        match self {
-            Self::Native(value) => match value.numeric_value() {
-                ProgramValue::Bool(word) => word.matches_written(term),
-                value => value.written_integer_root().is_some_and(|(_, root)| {
-                    Self::Shared(root.clone()).matches_written_integer(term)
-                }),
-            },
-            Self::Shared(_) if self.program_type() == ProgramType::Bool => {
-                ProgramStorageKey::for_value(self)
-                    == ProgramStorageKey::Boolean(storage_keys::BooleanStorageKey::native(term))
-            }
-            Self::Shared(_)
-                if MachineIntegerType::from_program_type(self.program_type()).is_some() =>
-            {
-                matches!(ProgramStorageKey::for_value(self), ProgramStorageKey::Scalar(_, key)
-                    if key == storage_keys::ScalarStorageKey::native(term))
-            }
-            Self::Shared(_) => false,
         }
     }
 
@@ -2103,8 +2074,6 @@ pub(crate) struct RetainedProgramValue(std::sync::Arc<RetainedProgramData>);
 #[derive(Debug)]
 struct RetainedProgramData {
     word_output: std::sync::OnceLock<Box<ProgramValue>>,
-    #[cfg(test)]
-    written_machine_output: std::sync::OnceLock<()>,
     value: StoredProgramPayload,
     key: std::sync::OnceLock<ProgramStorageKey>,
 }
@@ -2233,14 +2202,6 @@ pub(crate) enum WrittenOperandLeaf {
 impl WrittenOperandLeaf {
     // TODO(M5-delete): import of a written leaf word for the still-old
     // ingress paths (descriptor admission, exact keys, written slots).
-    pub(in crate::kernel) fn from_word(word: &OldMachineTerm) -> Option<Self> {
-        Some(match word {
-            OldMachineTerm::RetainedVariable(variable) => Self::Variable(variable.clone()),
-            OldMachineTerm::RetainedLiteral(leaf) => Self::Literal(leaf.clone()),
-            OldMachineTerm::SharedLeaf(leaf) => Self::Shared(leaf.clone()),
-            _ => return None,
-        })
-    }
 
     pub(in crate::kernel) fn leaf(&self) -> WrittenMachineLeaf {
         match self {
@@ -2261,14 +2222,6 @@ impl WrittenOperandLeaf {
 
     // TODO(M5-delete): the export behind `WrittenWordSlot::written` and the
     // written compound's word output; dies with those old-word outputs.
-    #[cfg(test)]
-    pub(in crate::kernel) fn word(&self) -> OldMachineTerm {
-        match self {
-            Self::Variable(variable) => OldMachineTerm::RetainedVariable(variable.clone()),
-            Self::Literal(leaf) => OldMachineTerm::RetainedLiteral(leaf.clone()),
-            Self::Shared(leaf) => OldMachineTerm::SharedLeaf(leaf.clone()),
-        }
-    }
 }
 
 /// The registered program value a written read reads at `carrier`.
@@ -2517,8 +2470,6 @@ impl RetainedProgramValue {
     fn from_payload(value: StoredProgramPayload) -> Self {
         Self(std::sync::Arc::new(RetainedProgramData {
             word_output: Default::default(),
-            #[cfg(test)]
-            written_machine_output: Default::default(),
             value,
             key: Default::default(),
         }))
@@ -2760,17 +2711,10 @@ impl RetainedProgramValue {
 
     #[cfg(test)]
     pub(crate) fn has_written_machine_output(&self) -> bool {
-        self.0.written_machine_output.get().is_some()
-            || self
-                .0
-                .word_output
-                .get()
-                .is_some_and(|value| value.written_integer_root().is_some())
-    }
-
-    #[cfg(test)]
-    pub(in crate::kernel) fn record_written_machine_output(&self) {
-        let _ = self.0.written_machine_output.set(());
+        self.0
+            .word_output
+            .get()
+            .is_some_and(|value| value.written_integer_root().is_some())
     }
 
     pub(in crate::kernel) fn written_machine_leaf(&self) -> Option<WrittenMachineLeaf> {
@@ -3023,124 +2967,4 @@ mod owned_integer_tests {
             );
         }
     }
-}
-
-/// A stored word or a written operator input keeps its producer. A
-/// declaration stays a name even when it also names a registered load.
-pub(in crate::kernel) fn machine_word_root(
-    carrier: MachineIntegerType,
-    word: &OldMachineTerm,
-) -> KernelTerm {
-    let root = match word {
-        OldMachineTerm::RetainedLiteral(leaf) | OldMachineTerm::SharedLeaf(leaf) => {
-            leaf.root().clone()
-        }
-        OldMachineTerm::RetainedVariable(variable) => variable.root().clone(),
-        OldMachineTerm::RetainedBinary {
-            format,
-            op,
-            left,
-            right,
-        } => KernelTerm::from_stored_binary(carrier, *format, *op, [left, right]),
-        OldMachineTerm::RetainedUnary(unary) => unary.root(),
-        OldMachineTerm::If {
-            condition,
-            then_term,
-            else_term,
-        } => {
-            let condition = condition.kernel_operand();
-            let [yes, no] = [then_term, else_term].map(|word| machine_word_root(carrier, word));
-            KernelTerm::machine_if_shared(carrier, [condition, yes, no])
-        }
-        OldMachineTerm::RangeFold {
-            start,
-            end,
-            initial,
-            accumulator,
-            item,
-            body,
-        } => {
-            // Fold declarations retain literal spellings and registered names.
-            let words = [start, end, initial, body]
-                .map(|input| KernelTerm::written_machine_operand(MachineIntegerType::Int32, input));
-            KernelFold::new(
-                crate::kernel::KernelFoldIndex::Int32,
-                *accumulator,
-                *item,
-                words,
-            )
-            .expect("int32 fold inputs")
-            .into_term()
-        }
-        OldMachineTerm::PureApplicationCount(application) => {
-            KernelTerm::application_count(application)
-        }
-        OldMachineTerm::MemoryLoad(..)
-        | OldMachineTerm::AlgebraicMatch { .. }
-        | OldMachineTerm::ClickFunctionApplication { .. } => {
-            KernelTermImport::default().machine(carrier, word)
-        }
-        OldMachineTerm::IntegerToMachine { value, destination } => {
-            KernelTerm::integer_to_machine(*destination, value.root().clone())
-                .expect("Integer conversion operand")
-        }
-        OldMachineTerm::IntegerAddress(address, class) => {
-            KernelTerm::shared_pointer_address_observation(
-                carrier,
-                address.shared().clone(),
-                class.clone(),
-            )
-        }
-        mut word @ OldMachineTerm::Cast { .. } => {
-            // Cast chains can be deep. Keep the spelling of every conversion
-            // and the source format at which its child was written.
-            let mut casts = Vec::new();
-            let mut observed = carrier;
-            while let OldMachineTerm::Cast {
-                spelling,
-                value,
-                from,
-                to,
-            } = word
-            {
-                casts.push((*spelling, *from, *to, observed));
-                word = value;
-                observed = *from;
-            }
-            let mut root = machine_word_root(observed, word);
-            for (spelling, from, to, observed) in casts.into_iter().rev() {
-                root = KernelTerm::machine_cast_shared(spelling, from, to, root)
-                    .with_machine_observation_type(observed);
-            }
-            return root;
-        }
-        OldMachineTerm::BoolCast { to, value } => {
-            KernelTerm::bool_cast(*to, value.kernel_operand()).expect("Bool operand")
-        }
-        call @ OldMachineTerm::PureFunctionApplication { name, arguments }
-            if arguments.len() == 1
-                && crate::kernel::primitives::float_conversion::numeric_float_conversion_types(
-                    name,
-                )
-                .is_some_and(|(source, destination)| {
-                    KernelFloatType::from_program_type(source).is_some()
-                        && MachineIntegerType::from_program_type(destination).is_some()
-                }) =>
-        {
-            KernelTermImport::default()
-                .float_to_machine(carrier, call)
-                .expect("numeric float conversion to a machine word")
-        }
-        // An opaque word call is its written call root, which the equality
-        // graph identifies with a fact over the same written call, whatever
-        // its arguments' formats.
-        OldMachineTerm::PureFunctionApplication { .. } => {
-            KernelTerm::written_machine_operand(carrier, word)
-        }
-        OldMachineTerm::FloatArithmetic(operation) => KernelTerm::from_written_word_slot(
-            carrier,
-            crate::kernel::WrittenWordSlot::Float(operation.root()),
-        ),
-    };
-    root.with_machine_observation_type(carrier)
 }

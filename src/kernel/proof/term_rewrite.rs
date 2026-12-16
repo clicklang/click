@@ -545,9 +545,7 @@ pub(in crate::kernel) fn bool_cast_root(condition: &StoredConditionTerm) -> Kern
 
 /// The root of a C `Bool` value.
 fn bool_root(term: &crate::kernel::RetainedBool) -> KernelTerm {
-    let MachineOperandView::Shared(root) = term.operand_view() else {
-        unreachable!("a Bool value is stored as its root")
-    };
+    let MachineOperandView::Shared(root) = term.operand_view();
     root.clone()
 }
 
@@ -5702,9 +5700,7 @@ impl<'a> TermRewrite<'a> {
             }
             ProgramValue::Void => ProgramValue::Void,
             ProgramValue::Bool(word) => {
-                let MachineOperandView::Shared(root) = word.operand_view() else {
-                    unreachable!("a retained Boolean word has a root")
-                };
+                let MachineOperandView::Shared(root) = word.operand_view();
                 match self.shared_machine_operand(root) {
                     Some(rewritten) if rewritten != *root && self.refusal().is_none() => {
                         ProgramValue::Bool(word.rewritten(rewritten))
@@ -5727,10 +5723,7 @@ impl<'a> TermRewrite<'a> {
             | ProgramValue::UInt128(_)) => {
                 let (format, MachineOperandView::Shared(root)) = value
                     .written_integer_operand()
-                    .expect("wide integer operand")
-                else {
-                    unreachable!("retained wide integer")
-                };
+                    .expect("wide integer operand");
                 self.rewritten_machine_value(format, root)
                     .unwrap_or_else(|| v.clone())
             }
@@ -8236,7 +8229,6 @@ impl<'a> TermRewrite<'a> {
         // TODO(M5-delete): X — an overflow operand is always a root.
         let roots = operands.map(|operand| match operand {
             MachineOperandView::Shared(root) => root.clone(),
-            MachineOperandView::Old(word) => KernelTermImport::default().machine(format, word),
         });
         let [Some(left), Some(right)] = roots
             .each_ref()
@@ -15081,10 +15073,7 @@ mod pointer_integer_rewrite_tests {
         let [
             MachineOperandView::Shared(left),
             MachineOperandView::Shared(right),
-        ] = operands
-        else {
-            panic!("expected the retained ordered operands");
-        };
+        ] = operands;
         assert_eq!(left, &replacement);
         assert_eq!(right.id(), sibling.operand_root().id());
     }
@@ -15123,10 +15112,7 @@ mod pointer_integer_rewrite_tests {
             assert!(rewrite.replaced_anything());
             assert_eq!(rewrite.refusal(), None);
             let (actual, MachineOperandView::Shared(root)) =
-                rewritten.written_integer_operand().unwrap()
-            else {
-                panic!("expected a retained byte root");
-            };
+                rewritten.written_integer_operand().unwrap();
             assert_eq!(actual, format);
             assert_eq!(
                 MachineOperandView::Shared(root).written_literal_bits(),
@@ -15179,10 +15165,7 @@ mod pointer_integer_rewrite_tests {
             let [
                 MachineOperandView::Shared(left),
                 MachineOperandView::Shared(right),
-            ] = operands
-            else {
-                panic!("expected the retained ordered operands");
-            };
+            ] = operands;
             assert_eq!((left, right), (&replacement, &end));
         }
     }
@@ -15878,10 +15861,7 @@ mod comparison_read_batch_tests {
             panic!("expected a symbolic typed comparison");
         };
         let (_, _, [MachineOperandView::Shared(left), right]) =
-            result.producer_view().comparison().unwrap()
-        else {
-            panic!("expected retained comparison operands");
-        };
+            result.producer_view().comparison().unwrap();
         let KernelTermNode::Match(updated) = left.node() else {
             panic!("the unknown constructor still has its arm");
         };

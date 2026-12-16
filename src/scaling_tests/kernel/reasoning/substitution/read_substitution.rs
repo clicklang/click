@@ -114,10 +114,7 @@ fn rewrite_scaled_read(depth: usize, unrelated: usize) -> usize {
             panic!("shared arithmetic lost");
         };
         let (MachineOperandView::Shared(left_root), MachineOperandView::Shared(right_root)) =
-            (left, right)
-        else {
-            panic!("shared operands lost");
-        };
+            (left, right);
         assert_eq!(left_root, right_root);
         output = left;
     }
@@ -130,9 +127,7 @@ fn rewrite_scaled_read(depth: usize, unrelated: usize) -> usize {
         Some(8)
     );
     assert!(!read.has_cached_machine_leaf());
-    let MachineOperandView::Shared(output) = output else {
-        panic!("retained read lost");
-    };
+    let MachineOperandView::Shared(output) = output;
     assert!(!output.has_cached_machine_leaf());
 
     let unchanged = substitute_bitvector_variable_in_pointer(&rewritten, binder, &replacement);

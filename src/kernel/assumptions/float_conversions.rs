@@ -24,32 +24,12 @@ pub(super) fn machine_conversion(
                 FloatOperandView::from_shared(operand)?,
             ))
         }
-        MachineOperandView::Old(OldMachineTerm::PureFunctionApplication { name, arguments }) => {
-            let [operand] = arguments.as_slice() else {
-                return None;
-            };
-            let (source, destination) =
-                crate::kernel::primitives::float_conversion::numeric_float_conversion_types(name)?;
-            MachineIntegerType::from_program_type(destination)?;
-            Some((
-                source,
-                destination,
-                FloatOperandView::Native(KernelFloatType::from_program_type(source)?, operand),
-            ))
-        }
-        _ => None,
     }
 }
 
 pub(super) fn fingerprint(root: FloatOperandView<'_>, policy: OperandFingerprintPolicy) -> u64 {
     let key = |value: FloatOperandView<'_>, policy| match value {
         FloatOperandView::Shared(root) => (policy, true, root.id(), value.format()),
-        FloatOperandView::Native(format, value) => (
-            policy,
-            false,
-            value as *const OldMachineTerm as usize as u64,
-            format,
-        ),
     };
     let mut values = std::collections::HashMap::new();
     let mut pending = vec![(root, policy, false)];
@@ -70,23 +50,11 @@ pub(super) fn fingerprint(root: FloatOperandView<'_>, policy: OperandFingerprint
         let children = if let Some(conversion) = value.conversion() {
             0u8.hash(&mut hash);
             conversion.source_type().hash(&mut hash);
-            if let Some(format) = KernelFloatType::from_program_type(conversion.source_type()) {
-                vec![match conversion.shared() {
-                    Some(root) => FloatOperandView::Shared(root),
-                    None => FloatOperandView::Native(
-                        format,
-                        conversion.native().expect("native conversion"),
-                    ),
-                }]
+            let root = conversion.shared().expect("selected conversion operand");
+            if KernelFloatType::from_program_type(conversion.source_type()).is_some() {
+                vec![FloatOperandView::Shared(root)]
             } else {
-                let operand = match conversion.shared() {
-                    Some(root) => MachineOperandView::Shared(root),
-                    None => {
-                        MachineOperandView::Old(conversion.native().expect("native conversion"))
-                    }
-                };
-                // Follow the selected producer before reading the integer
-                // shape. Its scalar key already includes binders and guards.
+                let operand = MachineOperandView::Shared(root);
                 operand_fingerprint(operand.written_producer(), policy).hash(&mut hash);
                 Vec::new()
             }
@@ -108,26 +76,6 @@ pub(super) fn fingerprint(root: FloatOperandView<'_>, policy: OperandFingerprint
             4u8.hash(&mut hash);
             let mut children = Vec::new();
             match value {
-                FloatOperandView::Native(
-                    _,
-                    OldMachineTerm::ClickFunctionApplication {
-                        name, arguments, ..
-                    },
-                ) => {
-                    name.hash(&mut hash);
-                    arguments.len().hash(&mut hash);
-                    for argument in arguments {
-                        if let PureFunctionArgument::Value(value) = argument
-                            && let Some(view) = FloatOperandView::from_value(value)
-                        {
-                            1u8.hash(&mut hash);
-                            children.push(view);
-                        } else {
-                            0u8.hash(&mut hash);
-                            argument.hash(&mut hash);
-                        }
-                    }
-                }
                 FloatOperandView::Shared(root) => {
                     let KernelTermNode::FloatCall(call) = root.node() else {
                         unreachable!("float call");
@@ -155,7 +103,6 @@ pub(super) fn fingerprint(root: FloatOperandView<'_>, policy: OperandFingerprint
                         }
                     }
                 }
-                _ => unreachable!("float call"),
             }
             children
         } else {
@@ -188,7 +135,8 @@ pub(super) fn fingerprint(root: FloatOperandView<'_>, policy: OperandFingerprint
         }
         let hash = hash.finish();
         values.insert(key(value, policy), hash);
-        if let FloatOperandView::Shared(root) = value {
+        {
+            let FloatOperandView::Shared(root) = value;
             OPERAND_FINGERPRINTS.with(|memo| memo.borrow_mut().insert((policy, root.id()), hash));
         }
     }

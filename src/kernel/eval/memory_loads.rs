@@ -4577,18 +4577,11 @@ fn read_over_write_replacement(
     operand: MachineOperandView<'_>,
     kind: LoadKind,
 ) -> Option<StoredMachineTerm> {
-    // Untyped bit patterns use the unsigned carrier of the load. An
-    // already typed replacement keeps its own signedness and producer.
-    let format = match kind.byte_width() {
-        1 => MachineIntegerType::UInt8,
-        2 => MachineIntegerType::UInt16,
-        4 => MachineIntegerType::UInt32,
-        8 => MachineIntegerType::UInt64,
-        16 => MachineIntegerType::UInt128,
-        _ => return None,
-    };
+    if !matches!(kind.byte_width(), 1 | 2 | 4 | 8 | 16) {
+        return None;
+    }
     Some(
-        StoredMachineTerm::from_operand(format, operand)
+        StoredMachineTerm::from_operand(operand)
             .expect("a selected stored operand is a machine word"),
     )
 }
@@ -6056,8 +6049,6 @@ pub(crate) fn written_read_operand(operand: MachineOperandView<'_>) -> Option<Wr
         return registered_load_read_for_variable(variable);
     }
     match operand {
-        MachineOperandView::Old(OldMachineTerm::MemoryLoad(read)) => Some(read.clone()),
-        MachineOperandView::Old(_) => None,
         MachineOperandView::Shared(root) => match root.node() {
             KernelTermNode::FloatRead(read) => {
                 let format = FloatOperandView::from_shared(root)?.format();
@@ -6697,9 +6688,7 @@ pub(in crate::kernel) fn selected_float_input(term: &KernelTerm) -> KernelTerm {
 fn canonical_float_condition(view: BooleanOperandView<'_>) -> Option<StoredConditionTerm> {
     let predicate = view.float_predicate()?;
     let root = predicate.try_rewrite(|operand| {
-        let FloatOperandView::Shared(root) = operand else {
-            unreachable!("a stored floating predicate retains its operands")
-        };
+        let FloatOperandView::Shared(root) = operand;
         Some(canonical_root_uncached(root))
     })?;
     StoredConditionTerm::from_root(root)
@@ -6779,16 +6768,8 @@ pub(crate) fn canonical_condition_fact(fact: &Proposition) -> Proposition {
 
 /// Retain a selected producer at its own type. The carrier gives an
 /// untyped written input the observation used by the calling index.
-pub(in crate::kernel) fn canonical_machine_operand(
-    format: MachineIntegerType,
-    operand: MachineOperandView<'_>,
-) -> KernelTerm {
-    match operand {
-        MachineOperandView::Shared(root) => canonical_root(root),
-        MachineOperandView::Old(word) => {
-            canonical_root(&KernelTerm::written_machine_operand(format, word))
-        }
-    }
+pub(in crate::kernel) fn canonical_machine_operand(operand: MachineOperandView<'_>) -> KernelTerm {
+    canonical_root(operand.root())
 }
 
 /// Compare the signed addends of a successor claim. A registered variable
@@ -6809,8 +6790,7 @@ pub(in crate::kernel) fn same_canonical_int32(
     if !operand_mentions_a_memory_load(left) && !operand_mentions_a_memory_load(right) {
         return false;
     }
-    let [left, right] =
-        [left, right].map(|v| canonical_machine_operand(MachineIntegerType::Int32, v));
+    let [left, right] = [left, right].map(|v| canonical_machine_operand(v));
     MachineOperandView::Shared(&left).same_predicate_operand(MachineOperandView::Shared(&right))
 }
 
@@ -6836,9 +6816,7 @@ pub(in crate::kernel) fn operand_mentions_a_memory_load(
     operand: crate::kernel::MachineOperandView<'_>,
 ) -> bool {
     use crate::kernel::MachineOperandView as V;
-    let V::Shared(root) = operand else {
-        return written_operands_may_read(operand);
-    };
+    let V::Shared(root) = operand;
     if let Some(may_read) = written_machine_leaf_may_read(root) {
         return may_read;
     }
@@ -6997,65 +6975,9 @@ fn shared_float_mentions_a_memory_load(root: &KernelTerm) -> bool {
     false
 }
 
-// Visit the written branches in source order. A match contributes its arm bodies,
-// while an opaque application, fold or integer conversion can always depend on a read.
-fn written_operands_may_read(operand: MachineOperandView<'_>) -> bool {
-    let mut pending = vec![operand];
-    while let Some(word) = pending.pop() {
-        if matches!(word, MachineOperandView::Shared(_)) {
-            if operand_mentions_a_memory_load(word) {
-                return true;
-            }
-        } else if word.written_leaf().is_some() {
-            continue;
-        } else if let Some(address) = word.written_integer_address() {
-            if offset_mentions_a_memory_load(&address.offset) {
-                return true;
-            }
-        } else if let Some((_, _, [left, right])) = word.binary() {
-            pending.extend([right, left]);
-        } else if let Some((_, _, operand)) = word.unary() {
-            pending.push(operand);
-        } else if let Some((_, _, _, operand)) = word.cast() {
-            pending.push(operand);
-        } else if let Some((guard, [then_word, else_word])) = word.conditional_view() {
-            if guard_mentions_a_memory_load(guard) {
-                return true;
-            }
-            pending.extend([else_word, then_word]);
-        } else if let Some((_, args)) = word.word_call() {
-            pending.extend(args.iter().rev());
-        } else if let Some(matched) = word.matched() {
-            pending.extend(matched.arms().rev().map(|arm| arm.body));
-        } else if let Some((_, guard)) = word.boolean_conversion() {
-            if guard_mentions_a_memory_load(guard.producer_view()) {
-                return true;
-            }
-        } else if let Some(operation) = word.float_operation() {
-            let may_read = if let Some(operand) = operation.negate() {
-                float_operand_may_read(operand)
-            } else {
-                operation
-                    .binary()
-                    .is_none_or(|(_, args)| args.into_iter().any(float_operand_may_read))
-            };
-            if may_read {
-                return true;
-            }
-        } else {
-            // A load itself or a producer whose dependencies are opaque.
-            return true;
-        }
-    }
-    false
-}
-
 fn float_operand_may_read(operand: FloatOperandView<'_>) -> bool {
     match operand {
         FloatOperandView::Shared(root) => shared_float_mentions_a_memory_load(root),
-        FloatOperandView::Native(_, term) => {
-            operand_mentions_a_memory_load(MachineOperandView::Old(term))
-        }
     }
 }
 
@@ -12885,9 +12807,7 @@ mod pointer_comparison_tests {
             LoadKind::Int32,
         );
         let decoded = read_over_write_execution_value(ExecutionValue::Shared(signed));
-        let (_, MachineOperandView::Shared(cast)) = decoded.written_machine().unwrap() else {
-            panic!("expected a retained sign cast")
-        };
+        let (_, MachineOperandView::Shared(cast)) = decoded.written_machine().unwrap();
         let Some((_, from, to, MachineOperandView::Shared(operand))) =
             MachineOperandView::Shared(cast).cast()
         else {
@@ -12936,9 +12856,7 @@ mod pointer_comparison_tests {
         for input in [&descriptor, &held_request] {
             assert_eq!(
                 with_read_over_write_operand(input, |operand| {
-                    let MachineOperandView::Shared(root) = operand else {
-                        panic!("expected the stored signed producer");
-                    };
+                    let MachineOperandView::Shared(root) = operand;
                     assert_eq!(root, &selected);
                     let (point, address, selected_kind) = operand.written_read_point()?;
                     assert!(point.written_read_key() == source_point.written_read_key());
@@ -13100,9 +13018,7 @@ mod pointer_read_value_definition_tests {
         assert!(with_read_over_write_operand(&read(&before), |_| Some(())).is_none());
         assert_eq!(
             with_read_over_write_operand(&read(&after), |operand| {
-                let MachineOperandView::Shared(root) = operand else {
-                    panic!("shared count");
-                };
+                let MachineOperandView::Shared(root) = operand;
                 assert_eq!(root, &count);
                 let KernelTermNode::If { arguments } = root.node() else {
                     panic!("stored conditional");

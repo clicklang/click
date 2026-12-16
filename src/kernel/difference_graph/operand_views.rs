@@ -545,11 +545,7 @@ impl<'a> Query<'a> {
     }
 
     fn resolve(&mut self, domain: Domain, term: V<'_>) -> Option<Affine> {
-        let V::Shared(root) = term else {
-            // A compatibility operand has no root identity to cache by.
-            self.uncacheable();
-            return self.resolve_uncached(domain, term);
-        };
+        let V::Shared(root) = term;
         let key = (Kind::Resolve, domain, root.id());
         if let Some(Answer::Resolve(hit)) = self.begin(key) {
             return hit;
@@ -592,10 +588,7 @@ impl<'a> Query<'a> {
                     .map(|(node, offset)| (node, wrap(domain, offset)))
             }
         };
-        let V::Shared(root) = term else {
-            self.uncacheable();
-            return modular(self);
-        };
+        let V::Shared(root) = term;
         let key = (Kind::ModularResolve, domain, root.id());
         if let Some(Answer::Resolve(hit)) = self.begin(key) {
             return hit;
@@ -605,10 +598,7 @@ impl<'a> Query<'a> {
         result
     }
     fn interval(&mut self, domain: Domain, term: V<'_>) -> (i128, i128) {
-        let V::Shared(root) = term else {
-            self.uncacheable();
-            return self.interval_uncached(domain, term);
-        };
+        let V::Shared(root) = term;
         let key = (Kind::Interval, domain, root.id());
         if let Some(Answer::Interval(hit)) = self.begin(key) {
             return hit;

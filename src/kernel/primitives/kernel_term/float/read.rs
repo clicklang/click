@@ -19,7 +19,6 @@ impl FloatOperandView<'_> {
                 Some((read.clone(), self.format().load_kind()))
             }
             Self::Shared(root) => MachineOperandView::Shared(root).written_cell(),
-            Self::Native(_, word) => MachineOperandView::Old(word).written_cell(),
         }
     }
 }
@@ -102,10 +101,7 @@ mod tests {
                 let exports = KernelTermExport::float_export_count();
                 let value = KernelTermExport::float(&root).unwrap();
                 let FloatOperandView::Shared(operand) =
-                    FloatOperandView::from_value(&value).unwrap()
-                else {
-                    panic!("retained float operand");
-                };
+                    FloatOperandView::from_value(&value).unwrap();
                 assert_eq!(operand, &root);
                 let scalar = crate::kernel::spec::program_value_bitvector_input(&value).unwrap();
                 assert!(

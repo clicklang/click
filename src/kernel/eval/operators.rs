@@ -1298,7 +1298,6 @@ pub(super) fn retained_wide_multiply_operands(
     right: (MachineIntegerType, MachineOperandView<'_>),
 ) -> Option<[IntegerTerm; 2]> {
     let observe = |(format, operand): (MachineIntegerType, MachineOperandView<'_>)| match operand {
-        MachineOperandView::Old(_) => operand.observe(format),
         MachineOperandView::Shared(root)
             if format != MachineIntegerType::Int128 || format.accepts_wide_operand(operand) =>
         {
@@ -1518,7 +1517,6 @@ pub(super) fn matching_wide_integer_operands(
         return None;
     }
     let observe = |operand: MachineOperandView<'_>| match operand {
-        MachineOperandView::Old(_) => operand.observe(format),
         MachineOperandView::Shared(_) if format.accepts_wide_operand(operand) => {
             operand.observe(format)
         }
@@ -5555,9 +5553,7 @@ fn signed_and_narrow_shifts_keep_the_public_uint64_count_without_tree_export() {
                 let (_, MachineBinaryOp::ShiftRight, [_, count]) = word.binary().unwrap() else {
                     panic!("shift result must retain its count");
                 };
-                let MachineOperandView::Shared(root) = count else {
-                    panic!("the result must borrow the selected producer");
-                };
+                let MachineOperandView::Shared(root) = count;
                 let read = if result_format == T::Int32 {
                     assert_eq!(root.ty(), &KernelType::Program(ProgramType::UInt32));
                     let KernelTermNode::MachineCast {

@@ -78,7 +78,6 @@ impl std::fmt::Debug for BooleanOperandView<'_> {
                 KernelFloatType::Float64 => "Float64",
             };
             let operands = predicate.map_operands(|operand| match operand.producer() {
-                FloatOperandView::Native(_, word) => MachineOperandView::Old(word),
                 FloatOperandView::Shared(root) => MachineOperandView::Shared(root),
             });
             return f.debug_tuple(name).field(&operands).finish();
@@ -870,52 +869,6 @@ impl KernelTermExport {
     pub(crate) fn stored_condition(term: &KernelTerm) -> Result<StoredConditionTerm, &'static str> {
         StoredConditionTerm::from_root(term.clone()).ok_or("Boolean term")
     }
-
-    #[cfg(test)]
-    #[cfg_attr(feature = "omt-census", track_caller)]
-    pub(in crate::kernel) fn condition_machine_operand(
-        mut term: &KernelTerm,
-    ) -> Result<OldMachineTerm, &'static str> {
-        let _conversion = crate::omt_census::enter("condition_machine_operand");
-        while let Some(argument) = term.captured_machine_argument() {
-            term = argument.producer();
-        }
-        // Fixed-size atoms have their exact written form already. Only a
-        // compound guard operand needs the remaining Boolean export boundary.
-        if let Some(written) = term.retained_machine_input() {
-            return Ok(written.clone());
-        }
-        if let Some(atom) = term.written_machine_atom() {
-            return Ok(atom);
-        }
-        match term.node() {
-            KernelTermNode::BoolCast { .. } => {
-                term.written_bool_cast().ok_or("Boolean cast operand")
-            }
-            KernelTermNode::MemoryLoad { .. } => Ok(term
-                .cache_descriptor_read()
-                .expect("read descriptor")
-                .clone()
-                .into_word()),
-            KernelTermNode::MachineCast {
-                encoding: crate::kernel::MachineCastSpelling::Generic,
-                source,
-                destination,
-                operand,
-            } if crate::kernel::is_narrow_widening32(*source, *destination)
-                && let Some(read) = operand.cache_descriptor_read()
-                && LoadKind::of_type(source.program_type()) == Some(read.borrowed_identity().1) =>
-            {
-                Ok(OldMachineTerm::cast_node(
-                    crate::kernel::MachineCastSpelling::Generic,
-                    *source,
-                    *destination,
-                    read.clone().into_word(),
-                ))
-            }
-            _ => Self::machine(term),
-        }
-    }
 }
 
 impl KernelTerm {
@@ -926,20 +879,6 @@ impl KernelTerm {
     ) -> Option<Self> {
         (self.plain_word_depth().is_some() && self.has_known_machine_output())
             .then(|| self.with_machine_observation_type(format))
-    }
-
-    #[cfg(test)]
-    pub(crate) fn written_machine_atom(&self) -> Option<OldMachineTerm> {
-        match self.node() {
-            KernelTermNode::Variable(_) if self.is_machine_variable() => {
-                self.retained_machine_leaf()
-            }
-            KernelTermNode::Variable(variable) => Some(OldMachineTerm::var(*variable)),
-            KernelTermNode::MachineLiteral(_) | KernelTermNode::ThreadHandle(_) => {
-                self.retained_machine_leaf()
-            }
-            _ => None,
-        }
     }
 }
 
@@ -1104,9 +1043,7 @@ mod tests {
             substitute_bitvector_variable_in_common_condition(&root, free, &replacement).unwrap();
         let [_, then_branch, _] = BooleanOperandView::Shared(&actual).conditional().unwrap();
         let (_, _, operands) = then_branch.comparison().unwrap();
-        let MachineOperandView::Shared(left) = operands[0] else {
-            panic!("common comparison child")
-        };
+        let MachineOperandView::Shared(left) = operands[0];
         assert_eq!(
             crate::kernel::proof::fact_keys::bitvector_folds_alpha_equivalent(left, &expected),
             Some(true)

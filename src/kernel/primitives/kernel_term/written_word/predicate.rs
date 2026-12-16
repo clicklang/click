@@ -12,7 +12,6 @@ const BINARY_RANK: isize = 2;
 
 #[derive(Clone, Copy)]
 pub(in crate::kernel) enum PredicateWord<'a> {
-    Native(&'a OldMachineTerm),
     Arithmetic(&'a KernelTerm),
     Match(&'a KernelTerm),
     Fold(&'a KernelTerm),
@@ -26,7 +25,6 @@ impl<'a> PredicateWord<'a> {
     pub(in crate::kernel) fn from_operand(operand: MachineOperandView<'a>) -> Self {
         let operand = operand.written_producer();
         match operand {
-            MachineOperandView::Old(word) => Self::Native(word),
             MachineOperandView::Shared(root) => {
                 Self::from_predicate_view(operand).unwrap_or(Self::Root(root))
             }
@@ -34,9 +32,7 @@ impl<'a> PredicateWord<'a> {
     }
 
     pub(in crate::kernel) fn from_view(view: MachineOperandView<'a>) -> Option<Self> {
-        let MachineOperandView::Shared(root) = view else {
-            return None;
-        };
+        let MachineOperandView::Shared(root) = view;
         matches!(
             root.node(),
             KernelTermNode::MachineBinary { .. } | KernelTermNode::MachineUnary { .. }
@@ -45,7 +41,8 @@ impl<'a> PredicateWord<'a> {
     }
 
     pub(in crate::kernel) fn from_predicate_view(view: MachineOperandView<'a>) -> Option<Self> {
-        if let MachineOperandView::Shared(root) = view {
+        {
+            let MachineOperandView::Shared(root) = view;
             match root.node() {
                 KernelTermNode::If { .. } | KernelTermNode::IntegerToMachine { .. } => {
                     return Some(Self::Root(root));
@@ -119,10 +116,6 @@ impl<'a> PredicateWord<'a> {
                 Field::Word(view) => view.written_producer(),
             };
             let root = match operand {
-                MachineOperandView::Old(word) => {
-                    word.hash(state);
-                    continue;
-                }
                 MachineOperandView::Shared(root) => root,
             };
             if let Some(WrittenWordSlot::Compound(word)) = root.node().written_word_slot() {
@@ -226,7 +219,6 @@ impl<'a> PredicateWord<'a> {
 
     fn exact_written_key(self) -> Option<ExactWrittenKey<'a>> {
         match self {
-            Self::Native(word) => ExactWrittenKey::from_native(word),
             // A captured application owns the original argument choices. Its
             // visible children can already be normalized observations.
             Self::Root(root)
@@ -272,7 +264,6 @@ impl<'a> PredicateWord<'a> {
             // evidence, not a component of its written address key.
             let operand = match self {
                 Self::Root(root) => MachineOperandView::Shared(root),
-                Self::Native(word) => MachineOperandView::Old(word),
                 _ => return None,
             };
             if let Some((destination, guard)) = operand.boolean_conversion() {
@@ -350,7 +341,6 @@ impl<'a> PredicateWord<'a> {
     /// The rank the derived order of this word's written form reads first.
     fn variant_rank(self) -> Option<isize> {
         Some(match self {
-            Self::Native(word) => word.variant_rank(),
             Self::Arithmetic(root) => match root.node() {
                 KernelTermNode::MachineBinary { .. } => BINARY_RANK,
                 _ => 3,
@@ -409,7 +399,6 @@ impl<'a> PredicateWord<'a> {
 
     fn operator_view(self) -> MachineOperandView<'a> {
         match self {
-            Self::Native(word) => MachineOperandView::Old(word),
             Self::Arithmetic(root) | Self::Fold(root) | Self::Match(root) | Self::Root(root) => {
                 MachineOperandView::Shared(root)
             }
@@ -460,13 +449,10 @@ impl PredicateWord<'_> {
 impl Ord for PredicateWord<'_> {
     fn cmp(&self, other: &Self) -> Ordering {
         match (*self, *other) {
-            (Self::Native(a), Self::Native(b)) => a.cmp(b),
             (Self::Root(left), Self::Root(right)) if left == right => Ordering::Equal,
             (Self::Root(root), right) => Self::order_root(root, right),
             (left, Self::Root(root)) => Self::order_root(root, left).reverse(),
-            (Self::Count(a), Self::Count(b))
-            | (Self::Count(a), Self::Native(OldMachineTerm::PureApplicationCount(b))) => a.cmp(b),
-            (Self::Native(OldMachineTerm::PureApplicationCount(a)), Self::Count(b)) => a.cmp(b),
+            (Self::Count(a), Self::Count(b)) => a.cmp(b),
             (Self::Count(_), _) => Ordering::Greater,
             (_, Self::Count(_)) => Ordering::Less,
             (left, right) => left.compare_operators(right),
@@ -496,19 +482,10 @@ impl Hash for PredicateWord<'_> {
                 5isize.hash(state);
                 root.scalar_storage_key().hash(state);
             }
-            Self::Native(word @ OldMachineTerm::RangeFold { .. }) => {
-                5isize.hash(state);
-                ScalarStorageKey::native(word).hash(state);
-            }
             Self::Match(root) => {
                 8isize.hash(state);
                 root.scalar_storage_key().hash(state);
             }
-            Self::Native(word @ OldMachineTerm::AlgebraicMatch { .. }) => {
-                8isize.hash(state);
-                ScalarStorageKey::native(word).hash(state);
-            }
-            Self::Native(word) => word.hash(state),
             Self::Root(root) => {
                 let operand = MachineOperandView::Shared(root);
                 if let Some(key) = self.exact_written_key() {

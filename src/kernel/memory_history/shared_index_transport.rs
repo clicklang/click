@@ -546,14 +546,6 @@ pub(in crate::kernel) fn transported_scaled_index(
     if let Some(offset) = AddressOffset::fold_retained_literal_index(view, byte_width, wide) {
         return offset;
     }
-    if let MachineOperandView::Old(_) = view {
-        return crate::kernel::primitives::scaled_index_offset(
-            view,
-            byte_width,
-            wide == Some(true),
-            wide.is_some(),
-        );
-    }
     if let MachineOperandView::Shared(root) = view
         && let KernelTermNode::Variable(name) = root.node()
         && crate::kernel::eval::is_load_variable(name)

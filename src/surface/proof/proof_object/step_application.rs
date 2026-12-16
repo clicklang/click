@@ -115,7 +115,6 @@ fn signed_term_constant_value(term: MachineOperandView<'_>) -> Option<i64> {
                 }
                 let id = match term {
                     MachineOperandView::Shared(root) => Some(root.id()),
-                    MachineOperandView::Old(_) => None,
                 };
                 if let Some(id) = id
                     && let Some(value) = known.get(&id)

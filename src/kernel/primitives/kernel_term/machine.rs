@@ -16,22 +16,6 @@ impl KernelTerm {
         term
     }
 
-    /// Import one exact descriptor leaf without resolving a variable through
-    /// the load registry or reinterpreting a literal at its enclosing carrier.
-    pub(in crate::kernel) fn from_written_machine_leaf(
-        carrier: MachineIntegerType,
-        word: &OldMachineTerm,
-    ) -> Option<Self> {
-        if let OldMachineTerm::RetainedVariable(variable) = word {
-            return Some(variable.root().with_machine_observation_type(carrier));
-        }
-        let operand = MachineOperandView::from(word);
-        if let MachineOperandView::Shared(root) = operand {
-            return Some(root.with_machine_observation_type(carrier));
-        }
-        Self::from_written_leaf(carrier, operand.written_leaf()?)
-    }
-
     pub(in crate::kernel) fn from_written_leaf(
         carrier: MachineIntegerType,
         leaf: WrittenMachineLeaf,
@@ -75,12 +59,6 @@ impl KernelTerm {
                 observed,
             }),
         )
-    }
-
-    /// Preserve this producer's typed root through a still-native field.
-    #[cfg(test)]
-    pub(crate) fn retained_machine_leaf(&self) -> Option<OldMachineTerm> {
-        Some(self.written_operand_leaf()?.word())
     }
 
     /// An argument slot holds a leaf directly, including its original
@@ -393,20 +371,6 @@ impl KernelTerm {
         MachineOperandView::Shared(self).written_literal()
     }
 
-    /// Materialize a complete input only for a borrowed compatibility output.
-    #[cfg(test)]
-    pub(crate) fn retained_machine_input(&self) -> Option<&OldMachineTerm> {
-        match self.node() {
-            KernelTermNode::MachineObservationInput { observation, .. } => {
-                Some(observation.value())
-            }
-            KernelTermNode::WrittenMachine(value) => {
-                Some(self.0.machine_leaf.get_or_init(|| value.source.export()))
-            }
-            _ => None,
-        }
-    }
-
     pub(crate) fn has_retained_machine_call_input(&self) -> bool {
         self.node().written_word_slots().is_some()
             || matches!(
@@ -448,21 +412,6 @@ impl KernelTerm {
             return Some(application.identity());
         }
         self.call_application_identity().cloned()
-    }
-
-    #[cfg(test)]
-    pub(super) fn written_bool_cast(&self) -> Option<OldMachineTerm> {
-        let KernelTermNode::BoolCast {
-            destination,
-            operand,
-        } = self.node()
-        else {
-            return None;
-        };
-        Some(OldMachineTerm::BoolCast {
-            to: *destination,
-            value: StoredConditionTerm::from_root(operand.clone())?,
-        })
     }
 
     pub(crate) fn machine_binary_shared(
@@ -1263,7 +1212,6 @@ impl KernelTermImport {
                     MachineCallWords::Written(slots) => {
                         Some(slots[index].arithmetic_call_argument()?)
                     }
-                    MachineCallWords::Native(_) => None,
                 };
                 if let Some(argument) = typed {
                     // A typed argument keeps its written width. A numeric import
@@ -1292,12 +1240,6 @@ impl KernelTermImport {
                     MachineOperandView::Shared(root) => {
                         Some(root.with_machine_observation_type(format?))
                     }
-                    MachineOperandView::Old(OldMachineTerm::PureApplicationCount(application)) => {
-                        Some(KernelTerm::application_count(application))
-                    }
-                    MachineOperandView::Old(word) => self
-                        .machine_arithmetic(format?, word)
-                        .filter(|argument| !argument.has_machine_conversions()),
                 }
             })
             .collect::<Option<_>>()?;
@@ -1306,139 +1248,6 @@ impl KernelTermImport {
             name.into(),
             arguments,
         ))
-    }
-
-    /// Import arithmetic and typed Integer conversion leaves. Bool, pointer,
-    /// and other opaque payloads retain their existing compatibility boundary.
-    pub(crate) fn machine_arithmetic(
-        &mut self,
-        result: MachineIntegerType,
-        term: &OldMachineTerm,
-    ) -> Option<KernelTerm> {
-        use OldMachineTerm as Old;
-        if let Old::RetainedLiteral(leaf) | Old::SharedLeaf(leaf) = term {
-            return Some(leaf.root().with_machine_observation_type(result));
-        }
-        if matches!(term, Old::MemoryLoad(..))
-            || term.written_variable().is_some_and(|variable| {
-                crate::kernel::registered_load_kind_for_variable(variable).is_some()
-            })
-        {
-            return self.scalar_read(result, term);
-        }
-        if let Some(root) = self.float_to_machine(result, term) {
-            return Some(root);
-        }
-        let node = match term {
-            Old::PureFunctionApplication { name, arguments } => {
-                return self.machine_word_call(result, name, MachineCallWords::Native(arguments));
-            }
-            Old::ClickFunctionApplication { .. } => return Some(self.retained_word(result, term)),
-            Old::AlgebraicMatch { .. } => {
-                return Some(KernelMatch::import_machine(self, result, term)?.into_term());
-            }
-            Old::RangeFold { .. } => {
-                return Some(
-                    KernelFold::import_machine_in(self, term)?
-                        .into_term()
-                        .with_machine_observation_type(result),
-                );
-            }
-            Old::If {
-                condition,
-                then_term,
-                else_term,
-            } => KernelTermNode::If {
-                arguments: [
-                    self.stored_condition(condition),
-                    self.machine_arithmetic(result, then_term)?,
-                    self.machine_arithmetic(result, else_term)?,
-                ],
-            },
-            Old::BoolCast { to, value } => KernelTermNode::BoolCast {
-                destination: *to,
-                operand: self.stored_condition(value),
-            },
-            Old::IntegerToMachine { value, destination } => {
-                let operand = self.integer(value);
-                if operand.has_opaque_observation_boundary() {
-                    return None;
-                }
-                KernelTermNode::IntegerToMachine {
-                    destination: *destination,
-                    operand,
-                }
-            }
-            Old::RetainedBinary {
-                format,
-                op,
-                left,
-                right,
-            } => {
-                let root = KernelTerm::from_stored_binary(result, *format, *op, [left, right]);
-                return self.import_written_operator(
-                    &root,
-                    result,
-                    written_unary::WrittenOperatorImport::Arithmetic,
-                );
-            }
-            Old::RetainedUnary(unary) => {
-                return self.import_written_operator(
-                    &unary.root(),
-                    result,
-                    written_unary::WrittenOperatorImport::Arithmetic,
-                );
-            }
-            Old::Cast {
-                spelling,
-                value,
-                from,
-                to,
-            } => KernelTermNode::MachineCast {
-                encoding: *spelling,
-                source: *from,
-                destination: *to,
-                operand: self.machine_arithmetic(*from, value)?,
-            },
-            Old::PureApplicationCount(application) => {
-                return Some(
-                    KernelTerm::application_count(application)
-                        .with_machine_observation_type(result),
-                );
-            }
-            Old::RetainedVariable(variable) => KernelTermNode::Variable(*variable.variable()),
-            _ => return None,
-        };
-        // Interning charges the one selected source node; no other bridge
-        // or evaluator is invoked for these literal/variable leaves.
-        Some(KernelTerm::intern(
-            KernelType::Program(result.program_type()),
-            node,
-        ))
-    }
-
-    /// Retained observations keep the original argument envelope, including
-    /// boxed machine inputs. A general import may instead use shared children
-    /// for those arguments, which cannot reproduce their selected payload.
-    pub(super) fn retained_word(
-        &mut self,
-        format: MachineIntegerType,
-        term: &OldMachineTerm,
-    ) -> KernelTerm {
-        if let OldMachineTerm::ClickFunctionApplication {
-            name,
-            arguments,
-            declared,
-        } = term
-        {
-            let application = SharedPureApplication::intern_carried(
-                name.clone(),
-                arguments.clone(),
-                declared.clone(),
-            );
-            return Self::click_call_root(format, &application);
-        }
-        self.machine(format, term)
     }
 
     /// Construct a common machine call root. Numeric children retain their
@@ -1515,156 +1324,6 @@ impl KernelTermImport {
             root.0.machine_leaf.retain_application(application);
         }
         root
-    }
-
-    pub(crate) fn machine(
-        &mut self,
-        result: MachineIntegerType,
-        term: &OldMachineTerm,
-    ) -> KernelTerm {
-        use KernelTermNode as Node;
-        use OldMachineTerm as Old;
-        crate::instrumentation::record_deterministic_work(1);
-        if matches!(
-            result,
-            MachineIntegerType::Int64 | MachineIntegerType::UInt64
-        ) && let Old::IntegerAddress(address, object_class) = term
-        {
-            return KernelTerm::numeric_address_term(result, address, object_class.clone());
-        }
-        if let Some(read) = self.scalar_read(result, term) {
-            return read;
-        }
-        if let Some(conversion) = self.float_to_machine(result, term) {
-            return conversion;
-        }
-        let node = match term {
-            Old::PureFunctionApplication { name, arguments } => {
-                // TODO(M5-delete): substitution to roots (T). Old substitution
-                // builds unsized call arguments, which have no machine format;
-                // C evaluation builds call arguments from typed values. Such a
-                // call is its written call root, the root storage holds for it.
-                return self
-                    .machine_word_call(result, name, MachineCallWords::Native(arguments))
-                    .unwrap_or_else(|| {
-                        KernelTerm::written_word_call(
-                            result,
-                            name.clone(),
-                            arguments.iter().cloned().map(WrittenWordSlot::from),
-                        )
-                    });
-            }
-            Old::PureApplicationCount(application) => {
-                return KernelTerm::application_count(application)
-                    .with_machine_observation_type(result);
-            }
-            Old::RetainedLiteral(leaf) | Old::SharedLeaf(leaf) => {
-                return leaf.root().with_machine_observation_type(result);
-            }
-            Old::AlgebraicMatch { .. } => {
-                return KernelMatch::import_machine(self, result, term)
-                    .expect("machine match")
-                    .into_term();
-            }
-            Old::RangeFold { .. } => {
-                return KernelFold::import_machine_in(self, term)
-                    .expect("machine fold")
-                    .into_term()
-                    .with_machine_observation_type(result);
-            }
-            Old::ClickFunctionApplication {
-                name,
-                arguments,
-                declared,
-            } => {
-                return self.machine_call(
-                    result,
-                    &SharedPureApplication::intern_carried(
-                        name.clone(),
-                        arguments.clone(),
-                        declared.clone(),
-                    ),
-                );
-            }
-            Old::If {
-                condition,
-                then_term,
-                else_term,
-            } => Node::If {
-                arguments: [
-                    self.stored_condition(condition),
-                    self.machine(result, then_term),
-                    self.machine(result, else_term),
-                ],
-            },
-            Old::RetainedVariable(variable) => Node::Variable(*variable.variable()),
-            Old::BoolCast { to, value } => Node::BoolCast {
-                destination: *to,
-                operand: self.stored_condition(value),
-            },
-            Old::IntegerToMachine { value, destination } => Node::IntegerToMachine {
-                destination: *destination,
-                operand: self.integer(value),
-            },
-            Old::RetainedBinary {
-                format,
-                op,
-                left,
-                right,
-            } => {
-                let root = KernelTerm::from_stored_binary(result, *format, *op, [left, right]);
-                return self
-                    .import_written_operator(
-                        &root,
-                        result,
-                        written_unary::WrittenOperatorImport::Machine,
-                    )
-                    .expect("written binary operator");
-            }
-            Old::RetainedUnary(unary) => {
-                return self
-                    .import_written_operator(
-                        &unary.root(),
-                        result,
-                        written_unary::WrittenOperatorImport::Machine,
-                    )
-                    .expect("written machine operator");
-            }
-            // A legacy spelling's formats are fixed: the low word reads its
-            // operand as `uint64` bits, not as its source C type.
-            Old::Cast {
-                spelling,
-                value,
-                from,
-                to,
-            } => Node::MachineCast {
-                encoding: *spelling,
-                source: *from,
-                destination: *to,
-                operand: self.machine(*from, value),
-            },
-            // C evaluation never observes float arithmetic at an integer
-            // format: a float-to-integer conversion is a `c_float*_to_*` call
-            // that `float_to_machine` admits above, and an integer read of a
-            // float cell (type punning through a cast pointer or a union) is
-            // refused as `RuntimeError::LoadTypeMismatch`, because
-            // `LoadKind::read_cell` decodes no float into an integer kind.
-            Old::FloatArithmetic(_) => {
-                unreachable!("float arithmetic observed at machine format {result:?}")
-            }
-            // C evaluation refuses a pointer-to-integer cast narrower than 64
-            // bits as `RuntimeError::PointerConversion`; every integer address
-            // it builds is 64-bit and is admitted above.
-            Old::IntegerAddress(..) => {
-                unreachable!("integer address observed at machine format {result:?}")
-            }
-            // Every offset index retains its machine root, so the
-            // `scalar_read` arm above admits every read.
-            Old::MemoryLoad(..) => {
-                unreachable!("read not admitted at machine format {result:?}")
-            }
-        };
-        KernelTerm::intern(KernelType::Program(result.program_type()), node)
     }
 }
 
@@ -1824,115 +1483,6 @@ impl KernelTermExport {
     #[cfg(test)]
     pub(crate) fn machine_export_count() -> usize {
         MACHINE_EXPORT_COUNT.with(std::cell::Cell::get)
-    }
-
-    #[cfg(test)]
-    #[cfg_attr(feature = "omt-census", track_caller)]
-    pub(crate) fn machine(term: &KernelTerm) -> Result<OldMachineTerm, &'static str> {
-        let _conversion = crate::omt_census::enter("machine");
-        use KernelTermNode as Node;
-        use OldMachineTerm as Old;
-        Self::record_machine_output();
-        crate::instrumentation::record_deterministic_work(1);
-        Ok(match term.node() {
-            Node::FloatConvert { .. } => Self::float_to_machine(term)?,
-            Node::Fold(fold) => fold.export_machine()?,
-            Node::Match(matched) => matched.export_machine(&mut KernelTermExport::default())?,
-            Node::MachineWordCall { name, arguments } => Old::PureFunctionApplication {
-                name: name.clone(),
-                arguments: arguments
-                    .iter()
-                    .map(Self::machine)
-                    .collect::<Result<_, _>>()?,
-            },
-            Node::Call { name, arguments } if matches!(term.ty(), KernelType::Program(ty) if MachineIntegerType::from_program_type(*ty).is_some()) =>
-            {
-                let mut export = Self::default();
-                Old::ClickFunctionApplication {
-                    name: name.clone(),
-                    arguments: arguments
-                        .iter()
-                        .map(|arg| export.argument(arg))
-                        .collect::<Result<_, _>>()?,
-                    declared: term.declared_result().clone(),
-                }
-            }
-            Node::If { arguments } => Old::If {
-                condition: StoredConditionTerm::from_root(arguments[0].clone())
-                    .ok_or("machine conditional guard")?,
-                then_term: Box::new(Self::machine(&arguments[1])?),
-                else_term: Box::new(Self::machine(&arguments[2])?),
-            },
-            Node::IntegerAddress {
-                address,
-                object_class,
-                ..
-            } => Old::IntegerAddress(
-                Box::new(address.export()?),
-                AddressObjectClass::new(object_class.clone()),
-            ),
-            Node::ApplicationCount(count) => Old::PureApplicationCount(count.application.clone()),
-            Node::ThreadHandle(_) | Node::MachineLiteral(_) => {
-                term.retained_machine_leaf().expect("typed leaf")
-            }
-            Node::Variable(_) if term.is_machine_variable() => {
-                term.retained_machine_leaf().expect("machine variable")
-            }
-            Node::Variable(variable) => Old::var(*variable),
-            Node::MemoryLoad {
-                point,
-                address,
-                kind,
-                ..
-            } => {
-                if let Some(read) = term.held_machine_read() {
-                    read.into_word()
-                } else {
-                    // A descriptor's export interns its load but builds no
-                    // read site: the export alone makes no read owned.
-                    crate::kernel::WrittenMachineRead::exported(
-                        point.clone(),
-                        Box::new(address.export()?),
-                        *kind,
-                    )
-                    .into_word()
-                }
-            }
-            Node::BoolCast { .. } => term.written_bool_cast().ok_or("Boolean cast operand")?,
-            Node::IntegerToMachine {
-                destination,
-                operand,
-            } => Old::IntegerToMachine {
-                value: Self::default().integer(operand)?,
-                destination: *destination,
-            },
-            Node::MachineBinary { .. } | Node::MachineUnary { .. } => {
-                Self::check_written_operator(term)?;
-                term.written_operator().expect("machine operator")
-            }
-            Node::MachineCast {
-                encoding,
-                source,
-                destination,
-                operand,
-            } => Old::Cast {
-                spelling: *encoding,
-                from: *source,
-                to: *destination,
-                value: Box::new(Self::machine(operand)?),
-            },
-            Node::MachineObservationInput { observation, .. } => observation.value().clone(),
-            Node::WrittenMachine(value) => value.source.export(),
-            Node::ImportedScalar(input)
-                if MachineIntegerType::from_program_type(input.carrier()).is_some() =>
-            {
-                input.source.export()
-            }
-            Node::ImportedScalar(_) | Node::ObservedArgument(_) | Node::CallArgument(_) => {
-                return Err("expected a machine integer payload");
-            }
-            _ => return Err("expected a machine kernel term"),
-        })
     }
 }
 

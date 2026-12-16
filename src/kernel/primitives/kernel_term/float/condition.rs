@@ -228,7 +228,6 @@ impl FloatOperandView<'_> {
     /// roots fold only closed arithmetic.
     fn evaluated_bits(self) -> Option<u64> {
         match self {
-            Self::Native(..) => self.constant_bits(),
             Self::Shared(_) => self.closed_arithmetic_bits(),
         }
     }
@@ -465,7 +464,6 @@ impl<'a> FloatOperandView<'a> {
     pub(in crate::kernel) fn written_storage_key(self) -> crate::kernel::ScalarStorageKey {
         match self {
             Self::Shared(root) => root.scalar_storage_key(),
-            Self::Native(_, word) => crate::kernel::ScalarStorageKey::native(word),
         }
     }
 
@@ -496,7 +494,6 @@ impl FloatOperandView<'_> {
         }
         let root = |view| match view {
             Self::Shared(root) => root.clone(),
-            Self::Native(format, value) => KernelTermImport::default().float(format, value),
         };
         let a = root(self);
         let b = root(other);

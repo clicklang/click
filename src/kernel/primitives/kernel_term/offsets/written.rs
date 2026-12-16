@@ -313,9 +313,7 @@ impl AddressOffset {
         byte_width: i64,
         wide: Option<bool>,
     ) -> Option<Self> {
-        let MachineOperandView::Shared(root) = operand else {
-            return None;
-        };
+        let MachineOperandView::Shared(root) = operand;
         if !matches!(root.node(), KernelTermNode::MachineLiteral(_)) {
             return None;
         }

@@ -136,7 +136,6 @@ pub(in crate::kernel) fn narrowed_cast_identity(
     // 32-bit widening, the word C's promotion gives it.
     let root = match value {
         MachineOperandView::Shared(root) => root.clone(),
-        MachineOperandView::Old(_) => KernelTerm::retained_machine_operand(source, value),
     };
     let widened = (source_bits < 32)
         .then(|| root.checking_machine_cast_preserving_sign_pairs(source, Ty::Int32));

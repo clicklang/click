@@ -2559,7 +2559,6 @@ fn reflexive_completion_condition(condition: BooleanOperandView<'_>) -> bool {
     {
         use crate::kernel::MachineOperandView;
         return match (left, right) {
-            (MachineOperandView::Old(left), MachineOperandView::Old(right)) => left == right,
             (MachineOperandView::Shared(left), MachineOperandView::Shared(right)) => {
                 let plain_word = |root: &crate::kernel::KernelTerm| {
                     root.is_shared_machine_operand()
@@ -2581,7 +2580,6 @@ fn reflexive_completion_condition(condition: BooleanOperandView<'_>) -> bool {
                     left.scalar_storage_key() == right.scalar_storage_key()
                 }
             }
-            _ => unreachable!("a comparison has one operand representation"),
         };
     }
     condition

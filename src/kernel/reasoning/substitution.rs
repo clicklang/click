@@ -7444,17 +7444,13 @@ fn allocation_size_substitution_keeps_the_typed_slice_application_count() {
     let before = KernelTermExport::machine_export_count();
     let untouched =
         BitvectorSubstitution::from_operand(Variable(84004), &replacement).allocation_size(&size);
-    let MachineOperandView::Shared(root) = untouched.byte_operand() else {
-        panic!("typed allocation count")
-    };
+    let MachineOperandView::Shared(root) = untouched.byte_operand();
     let KernelTermNode::ApplicationCount(count) = root.node() else {
         panic!("slice application count")
     };
     assert_eq!(count.application.payload_id(), call.payload_id());
     let rewritten = BitvectorSubstitution::from_operand(from, &replacement).allocation_size(&size);
-    let MachineOperandView::Shared(root) = rewritten.byte_operand() else {
-        panic!("typed allocation byte count")
-    };
+    let MachineOperandView::Shared(root) = rewritten.byte_operand();
     let KernelTermNode::ApplicationCount(count) = root.node() else {
         panic!("slice application count")
     };
@@ -7728,10 +7724,7 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_program_value(
         | ProgramValue::UInt128(_)) => {
             let (format, MachineOperandView::Shared(root)) = value
                 .written_integer_operand()
-                .expect("wide integer operand")
-            else {
-                unreachable!("retained wide integer")
-            };
+                .expect("wide integer operand");
             if matches!(
                 format,
                 MachineIntegerType::Int32 | MachineIntegerType::UInt32

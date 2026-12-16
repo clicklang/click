@@ -66,16 +66,6 @@ pub(super) fn raise(
 ) -> Option<SyntaxTerm> {
     match value {
         V::Shared(root) => raise_kernel_term(root, parameters, state, names),
-        V::Old(value @ OldMachineTerm::ClickFunctionApplication { declared, .. }) => {
-            let format = match declared.get()? {
-                crate::kernel::KernelType::Program(ty) => {
-                    MachineIntegerType::from_program_type(*ty)?
-                }
-                _ => return None,
-            };
-            raise_old_word(Some(format), value, parameters, state, names)
-        }
-        V::Old(value) => raise_old_word(None, value, parameters, state, names),
     }
 }
 
@@ -110,7 +100,8 @@ pub(super) fn load_free(root: V<'_>) -> bool {
     let mut pending = vec![(root, false)];
     let mut seen = HashSet::new();
     while let Some((view, written_argument)) = pending.pop() {
-        if let V::Shared(root) = view {
+        {
+            let V::Shared(root) = view;
             crate::instrumentation::record_deterministic_work(1);
             if !seen.insert((root.id(), written_argument)) {
                 continue;
@@ -147,7 +138,6 @@ pub(super) fn load_free(root: V<'_>) -> bool {
         }
         if (written_argument
             || retained
-            || matches!(view, V::Old(_))
             || matches!(view, V::Shared(root) if root.node().written_word_slots().is_some()))
             && let Some((_, arguments)) = view.word_call()
         {
@@ -187,11 +177,6 @@ pub(super) fn load_free(root: V<'_>) -> bool {
                         };
                         address
                     }
-                    _ => return false,
-                },
-                V::Old(term) => match term {
-                    word if V::from(word).written_leaf().is_some() => continue,
-                    OldMachineTerm::IntegerAddress(pointer, _) => pointer,
                     _ => return false,
                 },
             };

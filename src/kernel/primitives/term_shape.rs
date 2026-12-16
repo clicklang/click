@@ -60,53 +60,6 @@ impl<'a> MachineOperandView<'a> {
     }
 }
 
-impl OldMachineTerm {
-    /// The discriminant the derived order and hash read first: a word of a
-    /// lower rank orders before one of a higher rank.
-    pub(crate) fn variant_rank(&self) -> isize {
-        match self {
-            Self::RetainedLiteral(_) => 0,
-            Self::RetainedVariable(_) => 1,
-            Self::RetainedBinary { .. } => 2,
-            Self::RetainedUnary(_) => 3,
-            Self::If { .. } => 4,
-            Self::RangeFold { .. } => 5,
-            Self::PureFunctionApplication { .. } => 6,
-            Self::ClickFunctionApplication { .. } => 7,
-            Self::AlgebraicMatch { .. } => 8,
-            Self::MemoryLoad(..) => 9,
-            Self::IntegerAddress(..) => 10,
-            Self::IntegerToMachine { .. } => 11,
-            Self::Cast { .. } => 12,
-            Self::FloatArithmetic(_) => 13,
-            Self::BoolCast { .. } => 17,
-            Self::SharedLeaf(_) => 18,
-            Self::PureApplicationCount(_) => 19,
-        }
-    }
-}
-
-impl OldMachineTerm {
-    /// The bare conversion node of `value` with this spelling, without
-    /// folding. A legacy spelling takes its own formats, whatever `from` and
-    /// `to` say ([`MachineCastSpelling::legacy_formats`]).
-    #[cfg(test)]
-    pub(crate) fn cast_node(
-        spelling: MachineCastSpelling,
-        from: MachineIntegerType,
-        to: MachineIntegerType,
-        value: Self,
-    ) -> Self {
-        let (from, to) = spelling.legacy_formats().unwrap_or((from, to));
-        Self::Cast {
-            spelling,
-            value: Box::new(value),
-            from,
-            to,
-        }
-    }
-}
-
 impl BitvectorUnaryOp {
     /// The conversion operator of a legacy spelling, at the formats it fixes
     /// ([`MachineCastSpelling::legacy_formats`]).

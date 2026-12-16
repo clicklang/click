@@ -36,9 +36,7 @@ impl KernelTerm {
 impl<'a> FloatOperandView<'a> {
     /// A float-valued Click call's name and its retained argument terms.
     pub(crate) fn call(self) -> Option<(&'a str, &'a [KernelTerm])> {
-        let Self::Shared(root) = self else {
-            return None;
-        };
+        let Self::Shared(root) = self;
         let KernelTermNode::FloatCall(call) = root.node() else {
             return None;
         };
@@ -47,7 +45,6 @@ impl<'a> FloatOperandView<'a> {
 
     pub(crate) fn is_call(self) -> bool {
         match self {
-            Self::Native(_, word) => MachineOperandView::Old(word).is_click_function_call(),
             Self::Shared(root) => matches!(root.node(), KernelTermNode::FloatCall(_)),
         }
     }

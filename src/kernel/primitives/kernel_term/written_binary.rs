@@ -96,6 +96,7 @@ impl Hash for StoredBinaryOperand {
 }
 
 impl KernelTerm {
+    #[cfg(test)]
     /// Retain the selected operands and the operator's own format even when
     /// the enclosing observation reads the result at a different width.
     pub(in crate::kernel) fn from_stored_binary(
@@ -110,35 +111,6 @@ impl KernelTerm {
             op,
             operands.map(|operand| operand.root().clone()),
         )
-    }
-
-    /// A written operator refers directly to each selected child producer.
-    #[cfg(test)]
-    #[cfg_attr(feature = "omt-census", track_caller)]
-    pub(in crate::kernel) fn written_operator(&self) -> Option<OldMachineTerm> {
-        let _conversion = crate::omt_census::enter_if(
-            matches!(
-                self.node(),
-                KernelTermNode::MachineBinary { .. } | KernelTermNode::MachineUnary { .. }
-            ),
-            "written_operator",
-        );
-        match self.node() {
-            KernelTermNode::MachineBinary {
-                format,
-                operator,
-                arguments: [a, b],
-            } => Some(OldMachineTerm::RetainedBinary {
-                format: *format,
-                op: *operator,
-                left: StoredBinaryOperand::new(a.clone()),
-                right: StoredBinaryOperand::new(b.clone()),
-            }),
-            KernelTermNode::MachineUnary { .. } => Some(OldMachineTerm::RetainedUnary(
-                StoredMachineUnary::from_root(self),
-            )),
-            _ => None,
-        }
     }
 
     /// Normalize XOR in written order. Each distinct subtree receives the parity of

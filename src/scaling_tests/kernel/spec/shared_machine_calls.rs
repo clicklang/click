@@ -119,10 +119,7 @@ fn casting_a_descriptor_only_call_keeps_its_first_read_independent_of_arity() {
         work.push(measured);
         assert!(!application.has_native_call_output());
         let (_, from, to, MachineOperandView::Shared(operand)) =
-            cast.operand_view().cast().unwrap()
-        else {
-            panic!("retained cast of an observed call");
-        };
+            cast.operand_view().cast().unwrap();
         assert_eq!((from, to), (source, destination));
         // A Click call operand is its call root, read under its own spelling.
         assert!(

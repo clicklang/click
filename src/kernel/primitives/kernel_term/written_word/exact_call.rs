@@ -1,8 +1,6 @@
 //! A written word-only call's flat key, in the same field order as its legacy
 //! spelling. Only the existing selected slots supply children.
-use super::exact_key::{
-    ExactWrittenKey, owned_atom_from_native, owned_atom_from_root, owned_atom_from_slot,
-};
+use super::exact_key::{ExactWrittenKey, owned_atom_from_root, owned_atom_from_slot};
 use super::*;
 use std::cmp::Ordering;
 
@@ -52,7 +50,6 @@ enum Children<'a> {
     Roots(std::slice::Iter<'a, KernelTerm>),
     Slots(std::slice::Iter<'a, WrittenWordSlot>),
     Imported(std::slice::Iter<'a, WrittenWordSlot>),
-    Native(std::slice::Iter<'a, OldMachineTerm>),
 }
 
 impl<'a> Children<'a> {
@@ -60,7 +57,6 @@ impl<'a> Children<'a> {
         match self {
             Self::Roots(roots) => roots.len(),
             Self::Slots(slots) | Self::Imported(slots) => slots.len(),
-            Self::Native(words) => words.len(),
         }
     }
 
@@ -69,7 +65,6 @@ impl<'a> Children<'a> {
             Self::Roots(roots) => roots.next().map(Input::Root),
             Self::Slots(slots) => slots.next().map(Input::Slot),
             Self::Imported(slots) => slots.next().map(Input::Imported),
-            Self::Native(words) => words.next().map(Input::Native),
         }
     }
 }
@@ -78,7 +73,6 @@ enum Input<'a> {
     Root(&'a KernelTerm),
     Slot(&'a WrittenWordSlot),
     Imported(&'a WrittenWordSlot),
-    Native(&'a OldMachineTerm),
 }
 
 impl ExactCallKey {
@@ -94,10 +88,6 @@ impl ExactCallKey {
     pub(super) fn from_call(call: &WrittenWordCall) -> Option<Self> {
         let (name, slots) = call.parts();
         Self::collect(name, Children::Slots(slots.iter()))
-    }
-
-    pub(super) fn from_native(name: &str, words: &[OldMachineTerm]) -> Option<Self> {
-        Self::collect(name, Children::Native(words.iter()))
     }
 
     fn collect<'a>(name: &'a str, children: Children<'a>) -> Option<Self> {
@@ -169,10 +159,6 @@ impl ExactCallKey {
                     fields.push(header(name, slots.len()));
                     pending.push(Children::Slots(slots.iter()));
                 }
-                Input::Native(OldMachineTerm::PureFunctionApplication { name, arguments }) => {
-                    fields.push(header(name, arguments.len()));
-                    pending.push(Children::Native(arguments.iter()));
-                }
                 Input::Slot(WrittenWordSlot::Produced(producer))
                 | Input::Imported(WrittenWordSlot::Produced(producer)) => {
                     let key = if let Some(read) = producer.owned_written_read_key() {
@@ -185,7 +171,6 @@ impl ExactCallKey {
                 Input::Slot(slot) | Input::Imported(slot) => {
                     fields.push(Field::Atom(owned_atom_from_slot(slot)?))
                 }
-                Input::Native(word) => fields.push(Field::Atom(owned_atom_from_native(word)?)),
             }
         }
         Some(Self(fields.into_boxed_slice()))

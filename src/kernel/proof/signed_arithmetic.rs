@@ -86,10 +86,6 @@ impl SignedArithmeticAtom {
         value: crate::kernel::MachineOperandView<'_>,
     ) -> Option<Self> {
         match value {
-            MachineOperandView::Old(_) => {
-                let root = canonical_atom_operand(value)?;
-                atom_keys::from_shared(&root)
-            }
             MachineOperandView::Shared(root) => {
                 atom_keys::from_observation(root, MachineIntegerType::Int32)
             }
@@ -504,7 +500,7 @@ pub(crate) fn canonical_atom_operand(
     if !charge_term_work(term) {
         return None;
     }
-    let canonical = crate::kernel::eval::canonical_machine_operand(MachineIntegerType::Int32, term);
+    let canonical = crate::kernel::eval::canonical_machine_operand(term);
     charge_term_work(MachineOperandView::Shared(&canonical)).then_some(canonical)
 }
 

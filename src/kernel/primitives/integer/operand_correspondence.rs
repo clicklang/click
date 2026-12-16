@@ -302,7 +302,6 @@ fn shared_operand_leaf_pairs_with_policy(
                 .into_iter()
                 .map(|(format, policy, a, b)| match (a, b) {
                     (V(a), V(b)) => Some((format, policy, a, b)),
-                    _ => None,
                 })
                 .collect::<Option<Vec<_>>>()
             else {
@@ -411,7 +410,8 @@ pub(crate) fn machine_operand_syntax_cmp(
 
         // Inspect just the head of a stored prefix sequence. Opening a cast
         // or a conditional here would also walk all of its children.
-        if let V::Shared(root) = view.written_producer() {
+        {
+            let V::Shared(root) = view.written_producer();
             if let Some(WrittenWordSlot::Compound(word)) = root.node().written_word_slot() {
                 return match word.parts().first().expect("compound head") {
                     Part::Cast(..) => Family::Cast,
@@ -447,9 +447,7 @@ pub(crate) fn machine_operand_syntax_cmp(
         if let Some(key) = view.held_read_identity() {
             return key;
         }
-        let V::Shared(root) = view else {
-            unreachable!("held read")
-        };
+        let V::Shared(root) = view;
         if let Some(read) = root.cache_descriptor_read() {
             return read.identity();
         }
@@ -461,7 +459,6 @@ pub(crate) fn machine_operand_syntax_cmp(
     // application, which can differ from those of the normalized root.
     fn call_key(view: V<'_>) -> ScalarStorageKey {
         match view {
-            V::Old(word) => ScalarStorageKey::native(word),
             V::Shared(root) => match captured_application(root) {
                 Some(application) => ScalarStorageKey::captured_call(application),
                 None => root.retained_observation_producer().scalar_storage_key(),
@@ -471,7 +468,6 @@ pub(crate) fn machine_operand_syntax_cmp(
 
     fn scrutinee_key(view: V<'_>) -> AlgebraicStorageKey {
         match view.written_producer() {
-            V::Old(_) => AlgebraicStorageKey::native(view.written_match().expect("match").0),
             V::Shared(root) if let KernelTermNode::Match(matched) = root.node() => {
                 algebraic_for_root(&matched.arguments[0])
             }
@@ -509,15 +505,6 @@ pub(crate) fn machine_operand_syntax_cmp(
         V<'a>,
     )> {
         let (variant, written, retained, body) = match view {
-            V::Old(_) => {
-                let arm = view.written_match().expect("match").1.get(index)?;
-                (
-                    &arm.variant,
-                    arm.bindings.as_slice(),
-                    &[][..],
-                    V::Old(&arm.body),
-                )
-            }
             V::Shared(root) if let KernelTermNode::Match(matched) = root.node() => {
                 let arm = matched.arms.get(index)?;
                 (
@@ -594,13 +581,6 @@ pub(crate) fn machine_operand_syntax_cmp(
             Task::Pair(a, b) => (a, b),
         };
         crate::instrumentation::record_deterministic_work(1);
-        if let (V::Old(a), V::Old(b)) = (a, b) {
-            let order = a.cmp(b);
-            if !order.is_eq() {
-                return order;
-            }
-            continue;
-        }
         if let (V::Shared(a), V::Shared(b)) = (a, b)
             && (a == b || !seen.insert((a.id(), b.id())))
         {

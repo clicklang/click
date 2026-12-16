@@ -348,7 +348,6 @@ pub(super) fn for_operand(
     let (point, pointer, kind) = operand.written_read_parts()?;
     let term = match operand {
         MachineOperandView::Shared(term) => Some(term),
-        MachineOperandView::Old(_) => None,
     };
     for_read_parts(point, pointer, kind, term)
 }

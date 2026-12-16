@@ -146,7 +146,6 @@ pub(super) fn from_operand(root: MachineOperandView<'_>) -> Option<SignedArithme
                 Task::Visit(term, reading) => {
                     let id = match term {
                         MachineOperandView::Shared(root) => Some(root.id()),
-                        MachineOperandView::Old(_) => None,
                     };
                     if let Some(id) = id
                         && let Some(key) = keys.get(&(id, reading))

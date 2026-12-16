@@ -439,9 +439,6 @@ impl SpecValue {
                 MachineOperandView::Shared(root)
                     if matches!(root.node(), KernelTermNode::Match(_))
                         || widens_a_match_operand(root)
-            ) || matches!(
-                operand,
-                MachineOperandView::Old(OldMachineTerm::AlgebraicMatch { .. })
             ) {
                 return None;
             }
@@ -542,9 +539,7 @@ impl SpecValue {
                     if !is_signed_literal(bound) {
                         return false;
                     }
-                    let MachineOperandView::Shared(root) = operand else {
-                        return false;
-                    };
+                    let MachineOperandView::Shared(root) = operand;
                     let KernelTermNode::MachineBinary {
                         format: MachineIntegerType::Int32,
                         operator: MachineBinaryOp::Add | MachineBinaryOp::Subtract,

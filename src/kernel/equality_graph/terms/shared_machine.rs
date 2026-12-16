@@ -43,32 +43,8 @@ impl TermClasses {
         operand: crate::kernel::MachineOperandView<'_>,
         width: W,
     ) -> u64 {
-        use crate::kernel::{MachineOperandView, OldMachineTerm as T};
-        let term = match operand {
-            MachineOperandView::Shared(root) => return self.intern_shared_machine(root, width),
-            MachineOperandView::Old(term) => term,
-        };
-        // Keep selected points and object evidence at the observed width.
-        let format = graph_format(width);
-        let root = match term {
-            T::MemoryLoad(read) => read.producer(format),
-            T::IntegerAddress(pointer, class) => KernelTerm::shared_pointer_address_observation(
-                format,
-                pointer.shared().clone(),
-                class.clone(),
-            ),
-            T::FloatArithmetic(operation) => KernelTerm::from_written_word_slot(
-                format,
-                crate::kernel::WrittenWordSlot::Float(operation.root()),
-            ),
-            _ => KernelTerm::retained_machine_operand(format, operand),
-        };
-        if root.is_shared_machine_operand() {
-            self.intern_shared_machine(&root, width)
-        } else {
-            let prepared = super::super::machine_inputs::retained_graph_root(&root);
-            self.intern_shared_machine(&prepared, width)
-        }
+        let crate::kernel::MachineOperandView::Shared(root) = operand;
+        self.intern_shared_machine(root, width)
     }
 
     fn intern_opaque_shared_machine(&mut self, term: &KernelTerm, width: W) -> u64 {
