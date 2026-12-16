@@ -20,6 +20,26 @@ fn graph_format(width: W) -> MachineIntegerType {
     }
 }
 
+/// Follow operators on the graph work stack. Retained folds, matches and
+/// choices remain opaque at the boundary where an atom was supplied.
+fn graph_producer(term: &KernelTerm) -> Option<&KernelTerm> {
+    use crate::kernel::primitives::{WrittenCompoundPart as Part, WrittenWordSlot as Slot};
+    match term.node() {
+        N::MachineObservationInput { observation, .. } => Some(observation.written_producer()),
+        N::WrittenMachine(_) => match term.node().written_word_slot()? {
+            Slot::Produced(producer) => Some(producer.operand_root()),
+            Slot::Compound(compound)
+                if matches!(compound.parts().first(), Some(Part::Cast(..))) =>
+            {
+                Some(compound.argument_root())
+            }
+            slot @ Slot::Leaf(..) => slot.syntax_root(),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 impl TermClasses {
     fn intern_opaque_shared_machine(&mut self, term: &KernelTerm, width: W) -> u64 {
         let format = graph_format(width);
@@ -563,11 +583,57 @@ impl TermClasses {
                         self.intern_node(Node::Apply(head, integer))
                     }
                 }
-                N::MachineObservationInput { .. } | N::WrittenMachine(_) => self
-                    .intern_typed_machine(
-                        term.retained_machine_input().expect("retained input"),
-                        width,
-                    ),
+                N::MachineObservationInput { .. } | N::WrittenMachine(_)
+                    if let Some(producer) = graph_producer(term) =>
+                {
+                    if producer.is_shared_machine_operand() {
+                        if !finish {
+                            pending.push((term, width, true));
+                            pending.push((producer, width, false));
+                            continue;
+                        }
+                        self.shared_machine_classes
+                            .get(&(producer.id(), width))
+                            .expect("registered producer")
+                            .1
+                    } else {
+                        let root = super::super::machine_inputs::retained_graph_root(producer);
+                        self.intern_shared_machine(&root, width)
+                    }
+                }
+                N::WrittenMachine(_) => {
+                    use crate::kernel::primitives::WrittenWordSlot as Slot;
+                    match term.node().written_word_slot() {
+                        Some(Slot::MixedCall(call)) => {
+                            let (name, slots) = call.parts();
+                            self.intern_written_machine_call(name, slots, width)
+                        }
+                        Some(Slot::Read(read, _))
+                            if width == W::Bits64
+                                && Some(read.kind())
+                                    == crate::kernel::LoadKind::of_type(
+                                        crate::kernel::ProgramType::UInt64,
+                                    ) =>
+                        {
+                            self.intern_uint64_read(read.point(), read.address())
+                        }
+                        Some(Slot::BoolCast(destination, guard, _))
+                            if let Some(class) =
+                                self.intern_bool_cast(*destination, guard, width) =>
+                        {
+                            class
+                        }
+                        _ => {
+                            let atom =
+                                crate::kernel::SharedMachineIntegerTerm::from_retained_input(
+                                    graph_format(width),
+                                    term,
+                                )
+                                .expect("retained graph atom");
+                            self.intern_machine_atom(width, MachineAtom(atom))
+                        }
+                    }
+                }
                 N::Variable(variable)
                     if crate::kernel::is_load_variable(variable)
                         && let Some(read) = crate::kernel::eval::registered_scalar_read_term(
@@ -645,6 +711,18 @@ mod tests {
             let selected = crate::kernel::eval::comparison_cell_of_exact_read(&first, &cell, kind)
                 .written_read(kind);
             assert_eq!(id, classes.intern_selected_read(&selected), "{kind:?}");
+            use crate::kernel::WrittenWordSlot;
+            let retained = KernelTerm::from_written_word_slot(
+                format,
+                WrittenWordSlot::Read(selected, Default::default()),
+            );
+            assert_eq!(
+                id,
+                classes.intern_shared_machine(&retained, width),
+                "{kind:?}"
+            );
+            assert!(matches!(retained.node().written_word_slot(),
+                Some(WrittenWordSlot::Read(_, output)) if output.get().is_none()));
             assert_ne!(id, classes.intern_shared_machine(&sibling, width));
             assert_ne!(id, classes.intern_shared_machine(&later, width));
             if width != W::Bits64 {
@@ -756,10 +834,12 @@ mod tests {
         use crate::kernel::KernelTermExport;
         let _session = crate::kernel::VerificationSession::enter();
         for format in crate::kernel::machine_integer::FORMATS {
-            let native = T::bool_cast_stored(
+            let guard = crate::kernel::StoredConditionTerm::variable(Variable(999461));
+            let slot = KernelTerm::from_written_word_slot(
                 format,
-                crate::kernel::StoredConditionTerm::variable(Variable(999461)),
+                crate::kernel::WrittenWordSlot::BoolCast(format, guard.clone(), Default::default()),
             );
+            let native = T::bool_cast_stored(format, guard);
             let root = KernelTermImport::default()
                 .machine_arithmetic(format, &native)
                 .unwrap();
@@ -768,7 +848,10 @@ mod tests {
                 let mut classes = TermClasses::default();
                 let exports = KernelTermExport::machine_export_count();
                 let shared = classes.intern_shared_machine(&root, width);
+                let retained = classes.intern_shared_machine(&slot, width);
                 let written = classes.intern_typed_machine(&native, width);
+                assert_eq!(classes.root(shared), classes.root(retained));
+                assert!(!slot.node().written_boolean_cast_has_native_output());
                 assert_eq!(classes.root(shared), classes.root(written));
                 assert_eq!(KernelTermExport::machine_export_count(), exports);
             }
@@ -859,6 +942,14 @@ mod tests {
             let reduced = KernelTerm::machine_word(canonical, bits & canonical.format().mask());
             let other = KernelTerm::machine_word(canonical, 0);
             let a = classes.intern_shared_machine(&source, width);
+            use crate::kernel::WrittenWordSlot;
+            let retained = KernelTerm::from_written_word_slot(
+                format,
+                WrittenWordSlot::rewritten_argument(source.clone()).unwrap(),
+            );
+            assert_eq!(a, classes.intern_shared_machine(&retained, width));
+            assert!(matches!(retained.node().written_word_slot(),
+                Some(WrittenWordSlot::Leaf(_, output)) if output.get().is_none()));
             let b = classes.intern_shared_machine(&reduced, width);
             let c = classes.intern_shared_machine(&other, width);
             assert_eq!(classes.root(a), classes.root(b));
@@ -870,7 +961,7 @@ mod tests {
     }
 
     #[test]
-    fn common_call_registration_matches_native_classes() {
+    fn common_call_registration_matches_retained_slots_without_output() {
         use crate::kernel::{KernelTermExport, PureFunctionArgument, SharedPureApplication};
         let _session = crate::kernel::VerificationSession::enter();
         for format in crate::kernel::machine_integer::FORMATS {
@@ -881,16 +972,26 @@ mod tests {
                 )],
             );
             let root = KernelTermImport::default().machine_call(format, &application);
-            let native = T::ClickFunctionApplication {
-                name: application.name().into(),
-                arguments: application.arguments().to_vec(),
-                declared: crate::kernel::DeclaredResultType::int32(),
-            };
+            let retained = KernelTerm::from_written_word_slot(
+                format,
+                crate::kernel::WrittenWordSlot::mixed_call(
+                    application.name().into(),
+                    application.arguments().iter().cloned(),
+                    crate::kernel::DeclaredResultType::int32(),
+                ),
+            );
             let mut classes = TermClasses::default();
             let width = W::of_machine_type(format);
             let exports = KernelTermExport::machine_export_count();
             let shared = classes.intern_shared_machine(&root, width);
-            let written = classes.intern_typed_machine(&native, width);
+            let written = classes.intern_shared_machine(&retained, width);
+            assert!(
+                !retained
+                    .node()
+                    .written_word_mixed_call()
+                    .unwrap()
+                    .has_native_output()
+            );
             assert_eq!(classes.root(shared), classes.root(written), "{format:?}");
             assert_eq!(classes.intern_shared_machine(&root, width), shared);
             assert_eq!(KernelTermExport::machine_export_count(), exports);
@@ -1034,10 +1135,46 @@ mod tests {
         assert_eq!(classes.root(first), classes.root(repeated));
         assert_ne!(classes.root(first), classes.root(distinct));
         for term in [input, other] {
+            let leaf = KernelTerm::machine_observation_leaf(format, term.clone());
+            let wrapped = classes.intern_shared_machine(&leaf, W::Bits32);
+            let direct = classes.intern_shared_machine(term.producer(), W::Bits32);
+            assert_eq!(classes.root(wrapped), classes.root(direct));
             assert!(!term.has_boxed_operand());
+            assert!(!term.producer().node().written_call_has_native_output());
             let (name, slots) = term.producer().node().written_word_slots().unwrap();
             assert_eq!((name, slots.len()), ("graph_opaque", 1));
         }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
+    fn unsized_calls_keep_their_arguments_when_observed_at_a_wider_width() {
+        use crate::kernel::{KernelTermExport, WrittenWordSlot, test_terms};
+        let _session = crate::kernel::VerificationSession::enter();
+        let input = |format, id| {
+            KernelTerm::written_word_call(
+                format,
+                "graph_word_width".into(),
+                [WrittenWordSlot::rewritten_argument(test_terms::int32_variable(id)).unwrap()],
+            )
+        };
+        let mut classes = TermClasses::default();
+        let exports = KernelTermExport::machine_export_count();
+        let source = input(MachineIntegerType::Int32, 1_048_381);
+        let other = input(MachineIntegerType::Int32, 1_048_382);
+        let narrow = classes.intern_shared_machine(&source, W::Bits32);
+        for width in [W::Bits64, W::Bits128] {
+            let wide = input(graph_format(width), 1_048_381);
+            let a = classes.intern_shared_machine(&source, width);
+            let b = classes.intern_shared_machine(&wide, width);
+            let c = classes.intern_shared_machine(&other, width);
+            assert_eq!(classes.root(a), classes.root(b));
+            assert_ne!(classes.root(a), classes.root(c));
+            assert_ne!(classes.root(a), classes.root(narrow));
+            assert!(!wide.node().written_call_has_native_output());
+        }
+        assert!(!source.node().written_call_has_native_output());
+        assert!(!other.node().written_call_has_native_output());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 

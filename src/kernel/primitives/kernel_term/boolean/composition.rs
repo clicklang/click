@@ -8,19 +8,6 @@ impl KernelTermImport {
     ) -> KernelTerm {
         condition.kernel_operand()
     }
-
-    /// Logical truth of a C Bool carrier. Only an unsigned byte literal
-    /// folds here. Every other plain word keeps the written byte test.
-    pub(crate) fn truth_of_bool_word(&mut self, word: &OldMachineTerm) -> KernelTerm {
-        let byte = MachineIntegerType::UInt8;
-        if let Some(condition) = word.bool_cast_operand() {
-            return self.stored_condition(condition);
-        }
-        if let Some(value) = MachineOperandView::from(word).constant_at(byte) {
-            return KernelTerm::boolean_literal(value.bits() != 0);
-        }
-        KernelTerm::nonzero_byte(self.machine(byte, word))
-    }
 }
 
 impl KernelTerm {

@@ -40,13 +40,21 @@ enum OffsetNode<'a> {
 /// a shared offset's index operand borrows from the offset.
 enum ScaledIndex<'a> {
     Native(crate::kernel::SharedMachineIntegerTerm),
-    Shared(Operand<'a>),
+    Shared(&'a KernelTerm),
 }
 impl ScaledIndex<'_> {
-    fn operand(&self) -> Operand<'_> {
+    /// Opaque index spellings require structural certification even when
+    /// both pointers carry the same interned index.
+    fn operand(&self) -> (Operand<'_>, bool) {
         match self {
-            Self::Native(index) => index.operand_view(),
-            Self::Shared(operand) => *operand,
+            Self::Native(index) => (index.operand_view(), false),
+            Self::Shared(value) => (
+                Operand::Shared(value),
+                matches!(
+                    value.node(),
+                    N::WrittenMachine(_) | N::MachineObservationInput { .. }
+                ),
+            ),
         }
     }
 }
@@ -59,14 +67,7 @@ impl<'a> Offset<'a> {
                 return None;
             };
             let ty = MachineIntegerType::from_program_type(*ty)?;
-            // The native offset exporter preserves opaque index payloads as
-            // native operands. Do not grant them shared-root identity here.
-            let operand = if let Some(native) = value.retained_machine_input() {
-                Operand::Old(native)
-            } else {
-                Operand::Shared(value)
-            };
-            Some((ty, operand))
+            Some((ty, value))
         };
         Some(match self {
             Self::Native(offset) => match offset.view() {
@@ -337,7 +338,9 @@ impl Comparison {
                         value: bv,
                     }),
                 ) if (aw, au, ab, at) == (bw, bu, bb, bt) => {
-                    if !self.machine(av.operand(), bv.operand()) {
+                    let (a, stored_a) = av.operand();
+                    let (b, stored_b) = bv.operand();
+                    if !self.machine_operands_at_boundary(a, b, false, [stored_a, stored_b]) {
                         return false;
                     }
                 }

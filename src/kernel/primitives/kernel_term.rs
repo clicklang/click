@@ -2097,12 +2097,13 @@ impl KernelTerm {
         if matches!(operand.node(), KernelTermNode::IntegerAddress { .. }) {
             return SharedMachineIntegerTerm::from_selected_address_root(*format, operand);
         }
-        SharedMachineIntegerTerm::from_shared(*format, operand.clone()).or_else(|| {
-            Some(SharedMachineIntegerTerm::intern(
-                *format,
-                KernelTermExport::machine(operand).ok()?,
-            ))
-        })
+        if operand.is_shared_machine_operand()
+            && operand.ty() == &KernelType::Program(format.program_type())
+        {
+            SharedMachineIntegerTerm::from_shared(*format, operand.clone())
+        } else {
+            SharedMachineIntegerTerm::from_retained_input(*format, operand)
+        }
     }
 
     pub(super) fn retained_range_endpoint(&self) -> Option<SharedMachineIntegerTerm> {
@@ -3358,6 +3359,43 @@ mod tests {
                 .unwrap();
         assert!(!parent.is_shared_machine_operand());
         assert!(SharedMachineIntegerTerm::from_shared(format, parent).is_none());
+    }
+
+    #[test]
+    fn integer_observation_imports_generic_operands_once_before_export() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let variable = roots::int32_variable(87654330);
+        let slot = KernelTerm::owned_imported_scalar(
+            format.program_type(),
+            WrittenWordSlot::rewritten_argument(variable.clone()).unwrap(),
+        );
+        let sum = |operand: KernelTerm| {
+            KernelTerm::machine_binary_shared(
+                format,
+                MachineBinaryOp::Add,
+                [operand.clone(), operand],
+            )
+        };
+        let expected = sum(variable);
+        let input = sum(slot.clone());
+        assert!(!input.is_shared_machine_operand());
+        let exports = KernelTermExport::machine_export_count();
+        let integer = KernelTerm::intern_native_integer(KernelTermNode::MachineObservation {
+            format,
+            operand: input,
+        });
+        let observation = integer.exact_shared_integer_observation().unwrap();
+        assert_eq!(observation.shared_operand(), Some(&expected));
+        assert_eq!(
+            observation.id(),
+            integer.exact_shared_integer_observation().unwrap().id()
+        );
+        let Some(WrittenWordSlot::Leaf(_, output)) = slot.node().written_word_slot() else {
+            panic!("selected variable")
+        };
+        assert!(output.get().is_none());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]

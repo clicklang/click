@@ -79,14 +79,6 @@ impl crate::kernel::OldMachineTerm {
         }
         Self::BoolCast { to, value }
     }
-
-    /// The `Bool` whose integer value this term is (rule C1), or `None`.
-    pub(crate) fn bool_cast_operand(&self) -> Option<&super::StoredConditionTerm> {
-        match self {
-            Self::BoolCast { value, .. } => Some(value),
-            _ => None,
-        }
-    }
 }
 
 impl super::StoredConditionTerm {

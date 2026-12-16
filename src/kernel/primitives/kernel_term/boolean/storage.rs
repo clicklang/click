@@ -154,11 +154,16 @@ impl RetainedBool {
         {
             return KernelTerm::nonzero_byte(read);
         }
-        match self.root.retained_machine_input() {
-            // TODO(M5-delete): native payloads still require selection during import.
-            Some(input) => KernelTermImport::default().truth_of_bool_word(input),
-            None => self.root.bool_word_truth(),
+        if matches!(
+            self.root.node(),
+            KernelTermNode::WrittenMachine(_) | KernelTermNode::MachineObservationInput { .. }
+        ) {
+            return KernelTermImport::default()
+                .machine_operator_input(&self.root, byte)
+                .expect("retained boolean byte")
+                .bool_word_truth();
         }
+        self.root.bool_word_truth()
     }
 
     pub(in crate::kernel) fn matches_written(&self, word: &OldMachineTerm) -> bool {
@@ -550,6 +555,34 @@ mod predicate_key_tests {
 #[cfg(test)]
 mod payload_tests {
     use super::*;
+
+    #[test]
+    fn retained_byte_truth_reads_the_cast_and_compound_without_export() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let byte = MachineIntegerType::UInt8;
+        let guard = StoredConditionTerm::variable(Variable(996_207));
+        let cast = KernelTerm::from_written_word_slot(
+            byte,
+            WrittenWordSlot::BoolCast(byte, guard.clone(), Default::default()),
+        );
+        let yes = KernelTerm::machine_word(byte, 1);
+        let no = KernelTerm::machine_word(byte, 0);
+        let selected =
+            KernelTerm::fixture_written_choice(byte, guard.clone(), [yes.clone(), no.clone()]);
+        let choice = KernelTerm::machine_if_shared(byte, [guard.kernel_operand(), yes, no]);
+        let exports = KernelTermExport::machine_export_count();
+        assert_eq!(
+            RetainedBool::from_root(cast.clone()).truth(),
+            guard.kernel_operand()
+        );
+        assert_eq!(
+            RetainedBool::from_root(selected.clone()).truth(),
+            KernelTerm::nonzero_byte(choice)
+        );
+        assert!(!cast.node().written_boolean_cast_has_native_output());
+        assert!(!selected.written_compound_has_native_output());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
 
     #[test]
     fn retained_bool_preserves_written_keys_and_cold_read_selection() {
