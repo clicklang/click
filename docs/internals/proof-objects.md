@@ -389,6 +389,13 @@ restores the resource state from the fork and only their common facts pass
 to the continuation. Expansion places the retained steps at their source
 occurrences without executing the shared prefix on each contract cursor.
 
+The sequence interpreter retains each step’s evidence before deciding
+whether to request another step. A nested split can report private exits
+and refutations alongside a live state. Only that state advances through
+the remaining steps. When the last arm leaves, the sequence stops and
+returns the evidence and departure kinds to its parent. A private exit
+still owes the enclosing proof on its own cursor.
+
 For `cases`, the interpreter uses the checked disjunction as coverage and
 visits each written arm once in source order. Each arm assumes its own
 alternative. Alternatives may overlap, so finishing one arm never rules

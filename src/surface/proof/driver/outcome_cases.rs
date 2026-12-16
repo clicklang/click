@@ -11,7 +11,7 @@ fn advance_return_sequence<'a>(
     evidence: &mut OutcomeEvidence,
 ) -> Result<(Proof<'a>, Vec<Proposition>), ClickError> {
     use crate::surface::proof::claim_proofs::check_return_operation;
-    use crate::surface::proof::driver::branching::interpret_sequence;
+    use crate::surface::proof::driver::branching::interpret_linear_sequence;
     let rest = match pending.split_first() {
         Some((first, rest))
             if evidence
@@ -29,11 +29,12 @@ fn advance_return_sequence<'a>(
     let rest = rest
         .iter()
         .take_while(|step| !step.tactic.enters_contract_cursor());
-    let (end, certificates) = interpret_sequence(entry.clone(), rest.clone(), |state, step| {
-        let (checked, certificate) = check_return_operation(state, step)?;
-        let retained = ReturnStepEvidence::new(&checked, certificate);
-        Ok((checked, retained))
-    })?;
+    let (end, certificates) =
+        interpret_linear_sequence(entry.clone(), rest.clone(), |state, step| {
+            let (checked, certificate) = check_return_operation(state, step)?;
+            let retained = ReturnStepEvidence::new(&checked, certificate);
+            Ok((checked, retained))
+        })?;
     evidence.branch_decisions.sequence_locals = Some(Arc::new(end.state.locals().clone()));
     let delta = end
         .facts()

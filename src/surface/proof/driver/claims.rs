@@ -657,7 +657,7 @@ fn interpret_return_split<'a>(
     inherited: &ReturnPrefix<'a>,
     coverage: &ReturnCoverage,
     prefixes: &mut BTreeMap<usize, ReturnPrefix<'a>>,
-) -> Result<Option<Proof<'a>>, ClickError> {
+) -> Result<crate::surface::proof::driver::branching::ArmResult<Proof<'a>, ()>, ClickError> {
     use super::smart_closures::ReturnJoinFacts;
     use crate::surface::proof::driver::branching::{ArmResult, interpret_arms, interpret_sequence};
     let (root, name, assertions, written, arms, cases) = match &step.tactic {
@@ -806,8 +806,6 @@ fn interpret_return_split<'a>(
                     !private && items.iter().any(|a| matches!(a, ProofAssertion::Fact(_)))
                 })
                 .map(super::checked_drivers::return_interface_facts);
-            let mut handed_off = false;
-            let mut refuted = false;
             // A goal-directed operation starts the ordinary proposition
             // proof of the interface. Its preceding operations still run on
             // the arm's outcome, including resource changes and nested forks.
@@ -827,17 +825,13 @@ fn interpret_return_split<'a>(
                             PostExecutionTactic::Leaf(ProofTactic::Rewrite(_))
                         ))
             });
-            let (mut end, visited) = interpret_sequence(arm, operations, |state, child| {
-                if refuted {
-                    return Ok((state, ()));
-                }
+            let mut sequence = interpret_sequence(arm, operations, |state, child| {
                 if private
-                    && (handed_off
-                        || paths.iter().all(|cursor| cursor.edges.len() == 0)
+                    && (paths.iter().all(|cursor| cursor.edges.len() == 0)
                         || matches!(child.tactic, PostExecutionTactic::Leaf(ProofTactic::Finish)))
                 {
-                    handed_off = true;
-                    return Ok((state, ()));
+                    // The private cursor owns the remaining contract proof.
+                    return Ok(ArmResult::continuing(state, ()).finish());
                 }
                 let state = state.at_source_tactic(child.source_index);
                 if matches!(
@@ -850,16 +844,9 @@ fn interpret_return_split<'a>(
                 ) {
                     prefix.end = Some(state.clone());
                     prefixes.insert(child.source_index, prefix.clone());
-                    let joined = interpret_return_split(
-                        state.clone(),
-                        child,
-                        &mut paths,
-                        &prefix,
-                        coverage,
-                        prefixes,
-                    )?;
-                    refuted = joined.is_none() && !private;
-                    return Ok((joined.unwrap_or(state), ()));
+                    return interpret_return_split(
+                        state, child, &mut paths, &prefix, coverage, prefixes,
+                    );
                 }
                 if let PostExecutionTactic::Leaf(tactic) = &child.tactic {
                     binds_locals |= deferred_value_binders(tactic).next().is_some();
@@ -872,13 +859,16 @@ fn interpret_return_split<'a>(
                 for path in &mut paths {
                     path.body.extend_from_slice(certificate.steps());
                 }
-                Ok((next, ()))
+                let closed = matches!(child.tactic, PostExecutionTactic::Leaf(ProofTactic::Close))
+                    && next.facts().holds_false();
+                let result = ArmResult::continuing(next, ());
+                Ok(if closed { result.refute() } else { result })
             })?;
-            if let Some(goal) = interface
-                && !refuted
+            if let Some(end) = sequence.continuation.as_mut()
+                && let Some(goal) = interface
                 && !end.facts().holds_false()
             {
-                let tail = &steps[visited.len()..];
+                let tail = &steps[sequence.evidence.len()..];
                 let tactics = tail
                     .iter()
                     .map(|step| {
@@ -903,7 +893,7 @@ fn interpret_return_split<'a>(
                 if finish.is_some() {
                     return Err(end.step_error("a finishing arm cannot rejoin"));
                 }
-                end = proved;
+                *end = proved;
                 for path in &mut paths {
                     path.body.extend_from_slice(certificate.steps());
                 }
@@ -923,30 +913,34 @@ fn interpret_return_split<'a>(
                     });
                 }
             }
-            let mut facts = ReturnJoinFacts::default();
             if private {
-                return Ok(ArmResult::continuing(facts, ()).finish());
-            }
-            if refuted || end.facts().holds_false() {
-                return Ok(ArmResult::continuing(facts, ()).refute());
-            }
-            end.check_return_restoration(&root, name)?;
-            if let Some(assertions) = &assertions
-                && let Some(PostExecutionTactic::Ensuring(resources)) =
-                    super::checked_drivers::return_interface_resource_check(assertions)
+                sequence = sequence.finish();
+            } else if sequence
+                .continuation
+                .as_ref()
+                .is_some_and(|end| end.facts().holds_false())
             {
-                end =
-                    end.check_named_sole_arm_interface(&format!("{name} ensuring"), &resources)?;
+                sequence = sequence.refute();
             }
-            facts.include_with_case(&root, &end, cases[index].as_ref())?;
-            Ok(ArmResult::continuing(facts, ()))
+            sequence.map(|_| ()).try_map_state(|mut end| {
+                let mut facts = ReturnJoinFacts::default();
+                end.check_return_restoration(&root, name)?;
+                if let Some(assertions) = &assertions
+                    && let Some(PostExecutionTactic::Ensuring(resources)) =
+                        super::checked_drivers::return_interface_resource_check(assertions)
+                {
+                    end = end
+                        .check_named_sole_arm_interface(&format!("{name} ensuring"), &resources)?;
+                }
+                facts.include_with_case(&root, &end, cases[index].as_ref())?;
+                Ok(facts)
+            })
         },
         ReturnJoinFacts::join,
     )?;
     checked
-        .continuation
-        .map(|facts| root.publish_restored_return_facts(facts.into_common()))
-        .transpose()
+        .map(|_| ())
+        .try_map_state(|facts| root.publish_restored_return_facts(facts.into_common()))
 }
 
 pub(in crate::surface::proof) fn check_return_operation<'a>(
@@ -1093,7 +1087,7 @@ pub(in crate::surface::proof) fn check_joined_return<'a>(
         evidence.push((cursor.body, cursor.choices));
     }
     Ok((
-        joined.unwrap_or_else(|| root.clone()),
+        joined.continuation.unwrap_or_else(|| root.clone()),
         SurfacePathSelector::Joined(Arc::new(evidence)),
     ))
 }

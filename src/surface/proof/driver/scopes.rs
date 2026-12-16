@@ -8,9 +8,9 @@ impl<'a> Proof<'a> {
         resource: &Arc<OpenTarget>,
         body: &DeferredArm,
     ) -> Result<Self, ClickError> {
-        use crate::surface::proof::driver::branching::interpret_sequence;
+        use crate::surface::proof::driver::branching::interpret_linear_sequence;
         let (opened, restoration) = self.open_outcome_resource_scope(resource)?;
-        let (end, steps) = interpret_sequence(
+        let (end, steps) = interpret_linear_sequence(
             opened,
             body.iter(),
             crate::surface::proof::claim_proofs::check_return_operation,

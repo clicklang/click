@@ -540,6 +540,19 @@ fn defer_post_execution_match<'a>(
     arms: &[InternalProofNode],
     expansion_capture: Option<&mut ExpansionCapture>,
 ) -> Driven<Proof<'a>> {
+    // A refuted constructor has no returned cursor. The execution match
+    // checks its written bridge and retains it alongside the surviving arm.
+    if proof_match.ensuring.is_some()
+        && proof.plan_execution_match(proof_match).is_ok_and(|plan| {
+            (0..arms.len())
+                .filter(|&index| !plan.arm_holds_false(index))
+                .take(2)
+                .count()
+                == 1
+        })
+    {
+        return decline();
+    }
     let bindings = &proof
         .execution()
         .expect("the match is deferred on a terminal frontier")
