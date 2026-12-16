@@ -959,10 +959,24 @@ impl<'a> MachineOperandView<'a> {
                 }
                 KernelTermNode::MachineObservationInput { .. }
                 | KernelTermNode::WrittenMachine(_)
-                | KernelTermNode::ImportedScalar(_) => root
-                    .retained_non_call_input()
-                    .or_else(|| root.written_machine_input())
-                    .and_then(|word| Self::Old(word).word_call()),
+                | KernelTermNode::ImportedScalar(_) => {
+                    if let KernelTermNode::ImportedScalar(input) = root.node() {
+                        MachineIntegerType::from_program_type(input.carrier())?;
+                    }
+                    let producer = root.written_machine_producer();
+                    if producer == root {
+                        return None;
+                    }
+                    // A conversion is a call only in its written observation.
+                    // Its typed form remains a distinct operator.
+                    if let Some((name, operand)) = producer.numeric_conversion_call() {
+                        return Some((
+                            name,
+                            MachineCallWords::Shared(std::slice::from_ref(operand)),
+                        ));
+                    }
+                    Self::Shared(producer).word_call()
+                }
                 _ => None,
             },
             Self::Old(OldMachineTerm::PureFunctionApplication { name, arguments }) => {
@@ -2071,6 +2085,41 @@ mod tests {
     }
 
     #[test]
+    fn observed_float_conversion_borrows_its_callee_and_original_argument() {
+        use crate::kernel::{KernelFloatType, KernelTermExport};
+        let _session = crate::kernel::VerificationSession::enter();
+        for (format, name) in [
+            (KernelFloatType::Float32, "c_float32_to_uint32"),
+            (KernelFloatType::Float64, "c_float64_to_uint32"),
+        ] {
+            let input = KernelTerm::variable(
+                KernelType::Program(format.program_type()),
+                Variable(1_048_180),
+            );
+            let ty = MachineIntegerType::UInt32;
+            let root = KernelTerm::numeric_float_convert(
+                ty.program_type(),
+                format.program_type(),
+                input.clone(),
+            )
+            .unwrap();
+            let value = SharedMachineIntegerTerm::from_shared(ty, root.clone()).unwrap();
+            let observed = KernelTerm::machine_observation_leaf(ty, value.clone());
+            let before = KernelTermExport::machine_export_count();
+            let floats = KernelTermExport::float_export_count();
+            assert!(MachineOperandView::Shared(&root).word_call().is_none());
+            let (actual, args) = MachineOperandView::Shared(&observed).word_call().unwrap();
+            assert_eq!(actual, name);
+            assert_eq!(args.len(), 1);
+            assert!(matches!(args.get(0),Some(MachineOperandView::Shared(arg)) if arg == &input));
+            assert!(!value.has_boxed_operand());
+            assert!(!input.has_exported_machine_leaf());
+            assert_eq!(KernelTermExport::machine_export_count(), before);
+            assert_eq!(KernelTermExport::float_export_count(), floats);
+        }
+    }
+
+    #[test]
     fn inspecting_conversions_and_unrelated_heads_leaves_the_argument_slots_unopened() {
         use crate::kernel::WrittenWordSlot as Slot;
         let _session = crate::kernel::VerificationSession::enter();
@@ -2094,6 +2143,7 @@ mod tests {
             assert!(operand.variable().is_none());
             assert!(operand.counted_application().is_none());
             assert!(operand.match_scrutinee().is_none());
+            assert!(operand.word_call().is_none());
             assert!(root.machine_literal().is_none());
             assert!(operand.fold().is_none());
             assert!(operand.conditional_view().is_none());
@@ -2841,7 +2891,11 @@ mod cast_tests {
             let explicit = encoding
                 .unary(source, destination)
                 .on_variable(Variable(985005));
+            let explicit = MachineOperandView::Shared(&explicit);
             assert_eq!(explicit.int64_width_interval(), expected);
+            let (operator, operand) = explicit.bitvector_unary().unwrap();
+            assert_eq!(operator, encoding.unary(source, destination));
+            assert_eq!(operand.variable(), Some(&Variable(985005)));
         }
     }
 

@@ -732,19 +732,17 @@ fn certification_proves_signed_le_views(
 /// both word arms. Its guard and the addresses inside nested loads are outside
 /// the index expression, as are mathematical conversions and wide operations.
 fn collect_shallow_operand_variables(term: Operand<'_>, variables: &mut BTreeSet<Variable>) {
+    use crate::kernel::{BitvectorBinaryOp as B, BitvectorUnaryOp as U};
     let mut pending = vec![term];
     let mut seen = BTreeSet::new();
     while let Some(term) = pending.pop() {
         crate::instrumentation::record_deterministic_work(1);
-        let term = match term {
-            Operand::Shared(root) => {
-                if !seen.insert(root.id()) {
-                    continue;
-                }
-                root.retained_machine_input().map_or(term, Operand::Old)
-            }
-            old => old,
-        };
+        let term = term.written_producer();
+        if let Operand::Shared(root) = term
+            && !seen.insert(root.id())
+        {
+            continue;
+        }
         if let Some((_, words)) = term.word_call() {
             pending.extend(words.iter());
         } else if let Some((_, arms)) = term.conditional_view() {
@@ -753,18 +751,18 @@ fn collect_shallow_operand_variables(term: Operand<'_>, variables: &mut BTreeSet
             pending.extend(children);
         } else if let Some(variable) = term.variable() {
             variables.insert(*variable);
-        } else if let Some((format, _, children)) = term.binary() {
-            if format.format().bits() == 32 {
+        } else if let Some((op, children)) = term.bitvector_binary() {
+            if !matches!(op, B::Machine(format, _) if format.format().bits() != 32) {
                 pending.extend(children);
             }
-        } else if let Some((format, MachineUnaryOp::BitwiseNot, child)) = term.unary() {
-            if format.format().bits() == 32 {
-                pending.push(child);
+        } else if let Some((op, child)) = term.bitvector_unary() {
+            match op {
+                U::Machine(format, MachineUnaryOp::BitwiseNot) if format.format().bits() == 32 => {
+                    pending.push(child)
+                }
+                U::Float32Negate | U::Float64Negate => pending.push(child),
+                _ => {}
             }
-        } else if let Operand::Old(value) = term
-            && let OldMachineTerm::FloatArithmetic(operation) = value
-        {
-            pending.extend(operation.written_operands().map(Operand::Old));
         }
     }
 }
@@ -3619,6 +3617,40 @@ mod shared_contract_operand_tests {
         collect_shallow_operand_variables(Operand::Shared(&root), &mut found);
         assert_eq!(found, BTreeSet::from([left, right]));
         assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
+    fn quantified_index_collects_shared_float_children_without_writing_operands() {
+        use crate::kernel::{FloatBinaryOperator, KernelFloatType, KernelType};
+        let _session = crate::kernel::VerificationSession::enter();
+        let [a, b] = [Variable(1017160), Variable(1017161)];
+        for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
+            let [left, right] =
+                [a, b].map(|v| KernelTerm::variable(KernelType::Program(format.program_type()), v));
+            let sum = KernelTerm::float_binary(
+                format,
+                FloatBinaryOperator::Add,
+                [
+                    left.clone(),
+                    KernelTerm::float_negate(format, right.clone()).unwrap(),
+                ],
+            )
+            .unwrap();
+            let root = KernelTerm::float_binary(
+                format,
+                FloatBinaryOperator::Multiply,
+                [sum.clone(), sum.clone()],
+            )
+            .unwrap();
+            let exports = KernelTermExport::machine_export_count();
+            let mut found = BTreeSet::new();
+            collect_shallow_operand_variables(Operand::Shared(&root), &mut found);
+            assert_eq!(found, BTreeSet::from([a, b]));
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            for input in [&left, &right, &sum, &root] {
+                assert!(!input.has_exported_machine_leaf());
+            }
+        }
     }
 
     #[test]

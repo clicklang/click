@@ -1,7 +1,9 @@
 //! Float-producing numeric conversions. Construction and import/export are
 //! structural; the native producer owns constant normalization and obligations.
 use super::*;
-use crate::kernel::primitives::float_conversion::numeric_float_conversion_types;
+use crate::kernel::primitives::float_conversion::{
+    numeric_float_conversion_name, numeric_float_conversion_types,
+};
 
 // TODO(M5-delete): float/arithmetic.rs still schedules native operands in
 // KernelTermImport::float. Both import directions recognize the same signature.
@@ -103,6 +105,11 @@ impl KernelTerm {
     /// Both directions use the same C conversion name in exact word keys
     /// and at the explicit output boundary.
     pub(crate) fn numeric_conversion_parts(&self) -> Option<(String, &Self)> {
+        let (name, operand) = self.numeric_conversion_call()?;
+        Some((name.to_owned(), operand))
+    }
+
+    pub(in crate::kernel) fn numeric_conversion_call(&self) -> Option<(&'static str, &Self)> {
         let KernelTermNode::FloatConvert {
             source,
             destination,
@@ -112,7 +119,7 @@ impl KernelTerm {
             return None;
         };
         Some((
-            numeric_float_conversion_name(*source, *destination),
+            numeric_float_conversion_name(*source, *destination)?,
             operand,
         ))
     }
@@ -130,8 +137,7 @@ impl KernelTerm {
         source: ProgramType,
         operand: Self,
     ) -> Result<Self, &'static str> {
-        let name = numeric_float_conversion_name(source, target);
-        if numeric_float_conversion_types(&name) != Some((source, target))
+        if numeric_float_conversion_name(source, target).is_none()
             || operand.ty() != &KernelType::Program(source)
         {
             return Err("numeric float conversion types");
@@ -149,14 +155,8 @@ impl KernelTerm {
 
 pub(super) fn float_conversion_name(source: ProgramType, target: KernelFloatType) -> String {
     numeric_float_conversion_name(source, target.program_type())
-}
-
-fn numeric_float_conversion_name(source: ProgramType, target: ProgramType) -> String {
-    format!(
-        "c_{}_to_{}",
-        crate::kernel::program_type_spelling(source),
-        crate::kernel::program_type_spelling(target)
-    )
+        .expect("typed float conversion")
+        .to_owned()
 }
 
 impl KernelTermImport {

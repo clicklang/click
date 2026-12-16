@@ -41,11 +41,7 @@ impl StoredFloatArithmetic {
     }
 
     pub(crate) fn operands(&self) -> &[KernelTerm] {
-        match &self.key.0.node {
-            KernelTermNode::FloatNegate { operand } => std::slice::from_ref(operand),
-            KernelTermNode::FloatBinary { arguments, .. } => arguments,
-            _ => unreachable!("float operation"),
-        }
+        arithmetic_operands(&self.key.0.node).expect("float operation")
     }
 
     pub(crate) fn operator(&self) -> Option<FloatBinaryOperator> {
@@ -54,42 +50,19 @@ impl StoredFloatArithmetic {
             _ => None,
         }
     }
+}
 
-    pub(crate) fn binary_spelling(
-        &self,
-    ) -> Option<(BitvectorBinaryOp, &OldMachineTerm, &OldMachineTerm)> {
-        let op = self.operator()?;
-        let op = match self.format() {
-            KernelFloatType::Float32 => BitvectorBinaryOp::Float32(op),
-            KernelFloatType::Float64 => BitvectorBinaryOp::Float64(op),
-        };
-        let mut operands = self.written_operands();
-        Some((op, operands.next()?, operands.next()?))
-    }
-
-    pub(crate) fn unary_spelling(&self) -> Option<(BitvectorUnaryOp, &OldMachineTerm)> {
-        if self.operator().is_some() {
-            return None;
-        }
-        let op = match self.format() {
-            KernelFloatType::Float32 => BitvectorUnaryOp::Float32Negate,
-            KernelFloatType::Float64 => BitvectorUnaryOp::Float64Negate,
-        };
-        Some((op, self.written_operands().next()?))
-    }
-
-    pub(crate) fn written_operands(&self) -> impl DoubleEndedIterator<Item = &OldMachineTerm> {
-        self.operands().iter().map(|root| {
-            FloatOperandView::Shared(root)
-                .written_operand()
-                .expect("float operand")
-        })
+fn arithmetic_operands(node: &KernelTermNode) -> Option<&[KernelTerm]> {
+    match node {
+        KernelTermNode::FloatNegate { operand } => Some(std::slice::from_ref(operand)),
+        KernelTermNode::FloatBinary { arguments, .. } => Some(arguments),
+        _ => None,
     }
 }
 
 impl std::fmt::Debug for StoredFloatArithmetic {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let mut operands = self.written_operands();
+        let mut operands = self.operands().iter().map(MachineOperandView::Shared);
         let left = operands.next().expect("float operand");
         match self.operator() {
             None => f
@@ -97,7 +70,7 @@ impl std::fmt::Debug for StoredFloatArithmetic {
                     KernelFloatType::Float32 => "Float32Negate",
                     KernelFloatType::Float64 => "Float64Negate",
                 })
-                .field(left)
+                .field(&left)
                 .finish(),
             Some(operator) => f
                 .debug_struct(match self.format() {
@@ -105,8 +78,8 @@ impl std::fmt::Debug for StoredFloatArithmetic {
                     KernelFloatType::Float64 => "Float64Binary",
                 })
                 .field("operator", &operator)
-                .field("left", left)
-                .field("right", operands.next().expect("right operand"))
+                .field("left", &left)
+                .field("right", &operands.next().expect("right operand"))
                 .finish(),
         }
     }
@@ -205,31 +178,6 @@ impl KernelTerm {
 }
 
 impl KernelFloatType {
-    #[cfg(test)]
-    pub(crate) fn written_negate(self, operand: &OldMachineTerm) -> OldMachineTerm {
-        let root = KernelTerm::float_negate(
-            self,
-            FloatOperandView::Native(self, operand).retained_operand(),
-        )
-        .expect("negation width");
-        OldMachineTerm::FloatArithmetic(StoredFloatArithmetic::from_root(&root))
-    }
-
-    #[cfg(test)]
-    pub(crate) fn written_binary(
-        self,
-        operator: FloatBinaryOperator,
-        operands: [&OldMachineTerm; 2],
-    ) -> OldMachineTerm {
-        let root = KernelTerm::float_binary(
-            self,
-            operator,
-            operands.map(|value| FloatOperandView::Native(self, value).retained_operand()),
-        )
-        .expect("binary width");
-        OldMachineTerm::FloatArithmetic(StoredFloatArithmetic::from_root(&root))
-    }
-
     pub(crate) fn literal_from_bits(self, bits: u64) -> KernelTerm {
         let carrier = match self {
             Self::Float32 => MachineIntegerType::Int32,
@@ -463,13 +411,24 @@ impl<'a> FloatOperandView<'a> {
             _ => None,
         }
     }
-    pub(crate) fn negate(self) -> Option<Self> {
+    pub(crate) fn arithmetic_operands(self) -> Option<&'a [KernelTerm]> {
+        arithmetic_operands(self.arithmetic_node()?)
+    }
+
+    pub(in crate::kernel::primitives) fn negated_root(self) -> Option<&'a KernelTerm> {
         let KernelTermNode::FloatNegate { operand } = self.arithmetic_node()? else {
             return None;
         };
-        Some(Self::Shared(operand))
+        Some(operand)
     }
-    pub(crate) fn binary(self) -> Option<(FloatBinaryOperator, [Self; 2])> {
+
+    pub(crate) fn negate(self) -> Option<Self> {
+        self.negated_root().map(Self::Shared)
+    }
+
+    pub(in crate::kernel::primitives) fn binary_roots(
+        self,
+    ) -> Option<(FloatBinaryOperator, [&'a KernelTerm; 2])> {
         let KernelTermNode::FloatBinary {
             operator,
             arguments,
@@ -477,7 +436,12 @@ impl<'a> FloatOperandView<'a> {
         else {
             return None;
         };
-        Some((*operator, arguments.each_ref().map(Self::Shared)))
+        Some((*operator, arguments.each_ref()))
+    }
+
+    pub(crate) fn binary(self) -> Option<(FloatBinaryOperator, [Self; 2])> {
+        let (operator, arguments) = self.binary_roots()?;
+        Some((operator, arguments.map(Self::Shared)))
     }
 }
 
@@ -736,7 +700,12 @@ mod tests {
                 let raw =
                     KernelTerm::float_binary(format, operator, [variable.clone(), literal.clone()])
                         .unwrap();
-                let root = KernelTerm::float_negate(format, raw).unwrap();
+                let root = KernelTerm::float_negate(format, raw.clone()).unwrap();
+                let before = KernelTermExport::float_export_count();
+                let text = format!("{:?}", StoredFloatArithmetic::from_root(&root));
+                assert!(text.contains("Negate"));
+                assert!(!raw.has_exported_machine_leaf());
+                assert_eq!(KernelTermExport::float_export_count(), before);
                 let view = FloatOperandView::from_shared(&root).unwrap();
                 let binary = view.negate().unwrap();
                 let (actual, arguments) = binary.binary().unwrap();

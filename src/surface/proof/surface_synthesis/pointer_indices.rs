@@ -119,6 +119,23 @@ pub(super) fn load_free(root: V<'_>) -> bool {
         if !consume_surface_synthesis_work("local-index") {
             return false;
         }
+        if let Some(operands) = view
+            .float_operation()
+            .and_then(|float| float.arithmetic_operands())
+        {
+            pending.extend(operands.iter().map(|child| (V::Shared(child), true)));
+            continue;
+        }
+        if written_argument && let V::Shared(root) = view {
+            match root.node() {
+                N::FloatLiteral { .. } => continue,
+                N::FloatConvert { operand, .. } => {
+                    pending.push((V::Shared(operand), true));
+                    continue;
+                }
+                _ => {}
+            }
+        }
         if (written_argument
             || matches!(view, V::Old(_))
             || matches!(view, V::Shared(root) if root.node().written_word_slots().is_some()))
@@ -158,10 +175,6 @@ pub(super) fn load_free(root: V<'_>) -> bool {
                 V::Old(term) => match term {
                     word if V::from(word).written_leaf().is_some() => continue,
                     OldMachineTerm::IntegerAddress(pointer, _) => pointer,
-                    OldMachineTerm::FloatArithmetic(operation) => {
-                        pending.extend(operation.written_operands().map(V::Old).map(child));
-                        continue;
-                    }
                     _ => return false,
                 },
             };
@@ -243,6 +256,43 @@ mod tests {
             assert_eq!(load_free(V::Shared(&root)), expected, "{root:?}");
             assert_eq!(KernelTermExport::machine_export_count(), exports);
             assert!(!root.node().written_call_has_native_output());
+        }
+    }
+
+    #[test]
+    fn local_index_checks_float_arithmetic_children_without_opening_an_output() {
+        use crate::kernel::{FloatBinaryOperator, KernelFloatType, ProgramPoint, intern_memory};
+        let _session = VerificationSession::enter();
+        let _scope = SurfaceSynthesisScope::enter();
+        let point = ProgramPoint::at(&intern_memory(SymbolicMemory::new()));
+        let address = Address::symbolic(Variable(1014040));
+        for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
+            let read = KernelTerm::float_read(format, point.clone(), address.shared().clone());
+            let input = KernelTerm::variable(
+                KernelType::Program(format.program_type()),
+                Variable(1014041),
+            );
+            let converted = KernelTerm::numeric_float_convert(
+                format.program_type(),
+                ProgramType::Int32,
+                KernelTerm::int32_literal(5),
+            )
+            .unwrap();
+            for (source, expected) in [(input, true), (read, false)] {
+                let operand = KernelTerm::float_negate(format, source.clone()).unwrap();
+                let root = KernelTerm::float_binary(
+                    format,
+                    FloatBinaryOperator::Add,
+                    [converted.clone(), operand.clone()],
+                )
+                .unwrap();
+                let outputs = KernelTermExport::float_export_count();
+                assert_eq!(load_free(V::Shared(&root)), expected);
+                for term in [&source, &converted, &operand, &root] {
+                    assert!(!term.has_exported_machine_leaf());
+                }
+                assert_eq!(KernelTermExport::float_export_count(), outputs);
+            }
         }
     }
 

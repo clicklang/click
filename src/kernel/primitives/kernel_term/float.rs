@@ -133,14 +133,20 @@ pub(crate) enum FloatOperandView<'a> {
 impl<'a> MachineOperandView<'a> {
     /// A float operation carried in an untyped word argument.
     pub(crate) fn float_operation(self) -> Option<FloatOperandView<'a>> {
-        let input = match self {
-            Self::Old(input) => input,
-            Self::Shared(root) => root.retained_non_call_input()?,
-        };
-        let OldMachineTerm::FloatArithmetic(operation) = input else {
-            return None;
-        };
-        Some(FloatOperandView::Native(operation.format(), input))
+        match self.written_producer() {
+            Self::Shared(root)
+                if matches!(
+                    root.node(),
+                    KernelTermNode::FloatBinary { .. } | KernelTermNode::FloatNegate { .. }
+                ) =>
+            {
+                FloatOperandView::from_shared(root)
+            }
+            Self::Old(input @ OldMachineTerm::FloatArithmetic(operation)) => {
+                Some(FloatOperandView::Native(operation.format(), input))
+            }
+            _ => None,
+        }
     }
 }
 

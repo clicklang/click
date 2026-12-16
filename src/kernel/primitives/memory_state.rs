@@ -2698,6 +2698,7 @@ enum HeldMachineShape {
     Address,
     Fold,
     Match,
+    FloatArithmetic,
 }
 
 fn held_term_atom(term: &OldMachineTerm, hasher: &mut impl std::hash::Hasher) {
@@ -2726,7 +2727,8 @@ fn held_term_atom(term: &OldMachineTerm, hasher: &mut impl std::hash::Hasher) {
         OldMachineTerm::IntegerAddress(..) => HeldMachineShape::Address,
         OldMachineTerm::RangeFold { .. } => HeldMachineShape::Fold,
         OldMachineTerm::AlgebraicMatch { .. } => HeldMachineShape::Match,
-        other => return std::mem::discriminant(other).hash(hasher),
+        OldMachineTerm::FloatArithmetic(_) => HeldMachineShape::FloatArithmetic,
+        _ => unreachable!("count and leaves handled above"),
     };
     shape.hash(hasher);
 }
@@ -2855,8 +2857,9 @@ pub(crate) fn held_term_fingerprint(term: &OldMachineTerm) -> u64 {
     } else if let OldMachineTerm::FloatArithmetic(operation) = term
         && operation.operator().is_some()
     {
-        for operand in operation.written_operands() {
-            held_term_atom(operand, &mut hasher);
+        for operand in operation.operands() {
+            held_kernel_term_atom(operand, &mut hasher)
+                .expect("a stored floating operand has a machine head");
         }
     }
     hasher.finish()
@@ -2891,19 +2894,72 @@ fn hash_held_call(term: &KernelTerm, hash: &mut impl Hasher) -> bool {
     false
 }
 
-fn held_kernel_term_atom(term: &KernelTerm, hash: &mut impl Hasher) -> Option<()> {
+// Hash the holding bucket of a slot, or continue on the producer it owns.
+// A compound's head is sufficient even if none of its children are open.
+fn hash_held_slot<'a>(
+    mut slot: &'a WrittenWordSlot,
+    hash: &mut impl Hasher,
+) -> Option<&'a KernelTerm> {
+    use WrittenCompoundPart as Part;
+    use WrittenWordSlot as Slot;
+    use std::hash::Hash;
+    let shape = loop {
+        break match slot {
+            Slot::Produced(value) => return Some(value.operand_root()),
+            Slot::Float(root) => return Some(root),
+            Slot::Leaf(leaf, _) => {
+                leaf.leaf().hash(hash);
+                return None;
+            }
+            Slot::Call(_) => HeldMachineShape::WordCall,
+            Slot::MixedCall(_) => HeldMachineShape::Call,
+            Slot::Read(..) => HeldMachineShape::Read,
+            Slot::Address(..) => HeldMachineShape::Address,
+            Slot::IntegerConversion(..) => HeldMachineShape::IntegerToMachine,
+            Slot::BoolCast(..) => HeldMachineShape::BoolCast,
+            Slot::Compound(compound) => match compound.parts().first().expect("compound head") {
+                Part::Cast(encoding, ..) => HeldMachineShape::Cast(*encoding),
+                Part::Choice(_) => HeldMachineShape::Conditional,
+                Part::Fold(..) => HeldMachineShape::Fold,
+                Part::Match(..) => HeldMachineShape::Match,
+                Part::Atom(leaf) => {
+                    leaf.leaf().hash(hash);
+                    return None;
+                }
+                Part::Leaf(child) => {
+                    slot = child;
+                    continue;
+                }
+            },
+        };
+    };
+    shape.hash(hash);
+    None
+}
+
+fn held_kernel_term_atom(mut term: &KernelTerm, hash: &mut impl Hasher) -> Option<()> {
     use KernelTermNode as N;
     use std::hash::Hash;
-    if hash_held_call(term, hash) {
-        return Some(());
-    }
-    if let N::MachineObservationInput { observation, .. } = term.node() {
-        let producer = term.retained_observation_producer();
-        if producer != term && held_kernel_term_atom(producer, hash).is_some() {
+    loop {
+        if hash_held_call(term, hash) {
             return Some(());
         }
-        held_term_atom(observation.value(), hash);
-        return Some(());
+        term = match term.node() {
+            N::MachineObservationInput { observation, .. } => observation.producer(),
+            node if let Some(slot) = node.written_word_slot() => {
+                let Some(root) = hash_held_slot(slot, hash) else {
+                    return Some(());
+                };
+                root
+            }
+            N::ObservedArgument(_) | N::CallArgument(_)
+                if let Some(root) = FloatOperandView::argument_root(term) =>
+            {
+                root
+            }
+            _ => break,
+        };
+        crate::instrumentation::record_deterministic_work(1);
     }
     if let Some(leaf) = MachineOperandView::Shared(term).written_leaf() {
         leaf.hash(hash);
@@ -2928,42 +2984,14 @@ fn held_kernel_term_atom(term: &KernelTerm, hash: &mut impl Hasher) -> Option<()
         N::IntegerToMachine { .. } => HeldMachineShape::IntegerToMachine,
         N::If { .. } => HeldMachineShape::Conditional,
         N::Match(_) => HeldMachineShape::Match,
-        N::FloatConvert { .. } if matches!(term.ty(),KernelType::Program(ty) if MachineIntegerType::from_program_type(*ty).is_some()) => {
-            HeldMachineShape::WordCall
-        }
-        N::MemoryLoad { .. } => HeldMachineShape::Read,
+        N::FloatConvert { .. } => HeldMachineShape::WordCall,
+        N::FloatCall(_) => HeldMachineShape::Call,
+        N::FloatNegate { .. } | N::FloatBinary { .. } => HeldMachineShape::FloatArithmetic,
+        N::MemoryLoad { .. } | N::FloatRead(_) => HeldMachineShape::Read,
         N::IntegerAddress { .. } => HeldMachineShape::Address,
         N::Fold(_) => HeldMachineShape::Fold,
         N::ApplicationCount(_) => {
             "application count".hash(hash);
-            return Some(());
-        }
-        N::WrittenMachine(input) => {
-            // The head alone determines the holding bucket. Do not open
-            // children or request the written output to choose it.
-            let head = match term.node().written_word_slot() {
-                Some(WrittenWordSlot::BoolCast(..)) => Some(HeldMachineShape::BoolCast),
-                Some(WrittenWordSlot::Compound(compound)) => match compound.parts().first() {
-                    Some(WrittenCompoundPart::Cast(encoding, ..)) => {
-                        Some(HeldMachineShape::Cast(*encoding))
-                    }
-                    Some(WrittenCompoundPart::Choice(_)) => Some(HeldMachineShape::Conditional),
-                    Some(WrittenCompoundPart::Fold(..)) => Some(HeldMachineShape::Fold),
-                    Some(WrittenCompoundPart::Match(..)) => Some(HeldMachineShape::Match),
-                    _ => None,
-                },
-                _ => None,
-            };
-            let Some(shape) = head else {
-                held_term_atom(input.value(), hash);
-                return Some(());
-            };
-            shape
-        }
-        N::ImportedScalar(input)
-            if MachineIntegerType::from_program_type(input.carrier()).is_some() =>
-        {
-            held_term_atom(input.value(), hash);
             return Some(());
         }
         _ => return None,
@@ -3067,7 +3095,9 @@ pub(in crate::kernel) fn held_kernel_term_fingerprint(term: &KernelTerm) -> Opti
         return Some(hash.finish());
     }
     held_kernel_term_atom(term, &mut hash)?;
-    if let KernelTermNode::MachineBinary { arguments, .. } = term.node() {
+    if let KernelTermNode::MachineBinary { arguments, .. }
+    | KernelTermNode::FloatBinary { arguments, .. } = term.node()
+    {
         held_kernel_term_atom(&arguments[0], &mut hash)?;
         held_kernel_term_atom(&arguments[1], &mut hash)?;
     }
@@ -14158,6 +14188,53 @@ mod local_variable_spelling_tests {
             }
         }
         assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
+    fn held_float_heads_use_their_operands_without_requesting_output() {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let _session = crate::kernel::VerificationSession::enter();
+        let exports = KernelTermExport::machine_export_count();
+        let float_exports = KernelTermExport::float_export_count();
+        for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
+            let input = KernelTerm::variable(
+                KernelType::Program(format.program_type()),
+                Variable(971_034),
+            );
+            let left = KernelTerm::float_negate(format, input.clone()).unwrap();
+            let right = KernelTerm::numeric_float_convert(
+                format.program_type(),
+                ProgramType::Int32,
+                crate::kernel::test_terms::int32_variable(971_035),
+            )
+            .unwrap();
+            let root = KernelTerm::float_binary(
+                format,
+                FloatBinaryOperator::Add,
+                [left.clone(), right.clone()],
+            )
+            .unwrap();
+            let mut expected = DefaultHasher::new();
+            HeldMachineShape::FloatArithmetic.hash(&mut expected);
+            HeldMachineShape::FloatArithmetic.hash(&mut expected);
+            HeldMachineShape::WordCall.hash(&mut expected);
+            assert_eq!(held_kernel_term_fingerprint(&root), Some(expected.finish()));
+            let converted = KernelTerm::from_written_word_slot(
+                MachineIntegerType::UInt64,
+                WrittenWordSlot::Float(right.clone()),
+            );
+            let mut bucket = DefaultHasher::new();
+            HeldMachineShape::WordCall.hash(&mut bucket);
+            assert_eq!(
+                held_kernel_term_fingerprint(&converted),
+                Some(bucket.finish())
+            );
+            assert!(!input.has_exported_machine_leaf());
+            assert!(!left.has_exported_machine_leaf());
+            assert!(!right.has_exported_machine_leaf());
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert_eq!(KernelTermExport::float_export_count(), float_exports);
     }
 
     #[test]
