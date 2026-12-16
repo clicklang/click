@@ -5310,10 +5310,11 @@ impl<'a> TermRewrite<'a> {
         &mut self,
         application: &SharedPureApplication,
     ) -> Option<SharedPureApplication> {
+        use ApplicationSlotRewrite as Rewrite;
         enum Argument {
-            Unchanged,
-            Written(PureFunctionArgument),
-            MachineMatch(KernelTerm, MachineIntegerType),
+            Keep,
+            Scalar(ProgramValue),
+            Descriptor(PureFunctionArgument),
         }
 
         let key = (
@@ -5327,28 +5328,56 @@ impl<'a> TermRewrite<'a> {
             return Some(cached.result.clone());
         }
         let mut arguments = Vec::new();
-        let mut slots_changed = false;
         let previously_changed = std::mem::take(&mut self.changed);
         for index in 0..application.arity() {
+            if self.checked_work_exhausted() {
+                self.changed |= previously_changed;
+                return None;
+            }
             let argument = if let Some(producer) = application.written_machine_argument(index)
-                && let Some(root) = producer.root()
-                && matches!(root.node(), KernelTermNode::Match(_))
+                && let Some(root) = producer.written_operand_root()
             {
                 let format = MachineIntegerType::from_program_type(producer.program_type())
                     .expect("machine application argument");
-                self.shared_machine_operand(root).map(|rewritten| {
-                    if rewritten.id() == root.id() {
-                        Argument::Unchanged
-                    } else {
-                        slots_changed = true;
-                        Argument::MachineMatch(rewritten, format)
-                    }
+                if producer.root().is_some() && matches!(root.node(), KernelTermNode::Match(_)) {
+                    self.shared_machine_operand(root).and_then(|rewritten| {
+                        if rewritten == *root {
+                            Some(Argument::Keep)
+                        } else {
+                            machine_match_argument(format, rewritten).map(Argument::Scalar)
+                        }
+                    })
+                } else {
+                    Some(
+                        self.rewritten_machine_value(format, root)
+                            .map_or(Argument::Keep, Argument::Scalar),
+                    )
+                }
+            } else if let Some(producer) = application.written_scalar_argument(index)
+                && !producer.is_pointer_integer()
+                && let Some(root) = producer.written_operand_root()
+                && let Some(float) = FloatOperandView::from_shared(root)
+            {
+                let next = self.float_root(float);
+                Some(if next == *root {
+                    Argument::Keep
+                } else {
+                    Argument::Scalar(float.format().retain(next))
                 })
             } else {
                 let original = application.argument(index);
+                let prior = std::mem::take(&mut self.changed);
                 let rewritten = self.argument(original);
-                slots_changed |= &rewritten != original;
-                Some(Argument::Written(rewritten))
+                let changed = self.changed;
+                self.changed |= prior;
+                // Descriptor equality can hide a rewritten pointer or read.
+                Some(
+                    if !changed && Self::same_argument_producer(original, &rewritten) {
+                        Argument::Keep
+                    } else {
+                        Argument::Descriptor(rewritten)
+                    },
+                )
             };
             if self.checked_work_exhausted() || argument.is_none() {
                 self.changed |= previously_changed;
@@ -5358,26 +5387,44 @@ impl<'a> TermRewrite<'a> {
         }
         let changed = self.changed;
         self.changed |= previously_changed;
-        let result = if changed || slots_changed {
-            let args = arguments
-                .into_iter()
-                .enumerate()
-                .map(|(index, argument)| match argument {
-                    Argument::Unchanged => Some(application.argument(index).clone()),
-                    Argument::Written(argument) => Some(argument),
-                    Argument::MachineMatch(root, format) => {
-                        machine_match_argument(format, root).map(PureFunctionArgument::Value)
-                    }
-                })
-                .collect::<Option<_>>()?;
-            SharedPureApplication::intern_declared(
-                application.name().to_owned(),
-                args,
-                application.declared().clone(),
-            )
-        } else {
-            application.clone()
-        };
+        // Keep the admitted carrier until we know whether every change fits
+        // the slot API. A changed float, pointer or array needs a descriptor.
+        let actions = arguments
+            .iter()
+            .map(|argument| match argument {
+                Argument::Keep => Some(Rewrite::Keep),
+                Argument::Scalar(value) => {
+                    let (_, root) = Self::machine_argument_root(value)?;
+                    Some(Rewrite::BoxedMachine(root.clone()))
+                }
+                Argument::Descriptor(
+                    value @ (PureFunctionArgument::Integer(_)
+                    | PureFunctionArgument::SharedMachine(_)),
+                ) => Some(Rewrite::Descriptor(value.clone())),
+                Argument::Descriptor(_) => None,
+            })
+            .collect::<Option<Vec<_>>>();
+        let result =
+            if let Some(rebuilt) = actions.and_then(|actions| application.rebuild_slots(actions)) {
+                rebuilt
+            } else {
+                // An unsupported scalar key also needs the written constructor.
+                // Only assemble explicit outputs after every slot was visited.
+                let args = arguments
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, argument)| match argument {
+                        Argument::Keep => application.argument(index).clone(),
+                        Argument::Scalar(value) => PureFunctionArgument::Value(value),
+                        Argument::Descriptor(argument) => argument,
+                    })
+                    .collect();
+                SharedPureApplication::intern_declared(
+                    application.name().to_owned(),
+                    args,
+                    application.declared().clone(),
+                )
+            };
         self.application_rewrites.insert(
             key,
             ApplicationRewrite {
@@ -5387,6 +5434,34 @@ impl<'a> TermRewrite<'a> {
             },
         );
         Some(result)
+    }
+
+    // Mixed wide calls and address projections require their original
+    // written key or descriptor on structural import.
+    fn machine_argument_root(value: &ProgramValue) -> Option<(MachineIntegerType, &KernelTerm)> {
+        let (format, root) = value.written_integer_root()?;
+        if format.format().bits() == 64
+            && (matches!(
+                root.node(),
+                KernelTermNode::Call { .. } | KernelTermNode::IntegerAddress { .. }
+            ) || root.node().written_word_mixed_call().is_some())
+        {
+            return None;
+        }
+        root.is_shared_machine_operand().then_some((format, root))
+    }
+
+    fn same_argument_producer(before: &PureFunctionArgument, after: &PureFunctionArgument) -> bool {
+        match (before, after) {
+            (PureFunctionArgument::Integer(left), PureFunctionArgument::Integer(right)) => {
+                left.root().id() == right.root().id()
+            }
+            (
+                PureFunctionArgument::SharedMachine(left),
+                PureFunctionArgument::SharedMachine(right),
+            ) => left.producer().id() == right.producer().id(),
+            _ => before == after,
+        }
     }
 
     fn mixed_integer_call_operands(
@@ -5446,18 +5521,7 @@ impl<'a> TermRewrite<'a> {
             } else {
                 let original = application.descriptor_argument(index)?;
                 let rewritten = self.argument(original);
-                let same_producer = match (original, &rewritten) {
-                    (
-                        PureFunctionArgument::Integer(before),
-                        PureFunctionArgument::Integer(after),
-                    ) => before.root().id() == after.root().id(),
-                    (
-                        PureFunctionArgument::SharedMachine(before),
-                        PureFunctionArgument::SharedMachine(after),
-                    ) => before.producer().id() == after.producer().id(),
-                    _ => unreachable!("admitted mixed Integer argument"),
-                };
-                if same_producer {
+                if Self::same_argument_producer(original, &rewritten) {
                     Rewrite::Keep
                 } else {
                     Rewrite::Descriptor(rewritten)
@@ -5476,6 +5540,9 @@ impl<'a> TermRewrite<'a> {
             return exhausted_argument(a);
         }
         let result = match a {
+            // Callers requesting a written argument (including binder
+            // renaming) require the original envelope. Only a slot rewrite
+            // can carry a typed replacement and still emit a boxed value.
             PureFunctionArgument::Value(v) => PureFunctionArgument::Value(self.value(v)),
             PureFunctionArgument::SharedMachine(v) => {
                 PureFunctionArgument::SharedMachine(self.index_bits(v))
@@ -13661,6 +13728,16 @@ mod tests {
                 .expect("rewritten application");
             assert!(rewrite.replaced_anything(), "{format:?}");
             assert_eq!(rewrite.refusal(), None);
+            assert!(!application.has_written_scalar_argument_output(0));
+            assert!(!result.has_written_scalar_argument_output(0));
+            assert_eq!(
+                result
+                    .written_machine_argument(0)
+                    .unwrap()
+                    .written_operand_root(),
+                Some(&expected)
+            );
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
             let PureFunctionArgument::Value(result) = result.argument(0) else {
                 panic!("expected a boxed argument at {format:?}")
             };
@@ -13672,6 +13749,87 @@ mod tests {
             );
         }
         assert!(applications >= 6, "{applications}");
+    }
+
+    #[test]
+    fn application_replay_keeps_exact_slots_cold_and_memoizes_the_payload() {
+        use crate::kernel::test_terms as t;
+        let _session = VerificationSession::enter();
+        let from = t::int32_variable(996_096);
+        let to = t::int32_literal(u32::MAX);
+        let nan = KernelFloatType::Float32.written_literal(MachineIntegerType::UInt32, 0x7fc0_0137);
+        let point = ExecutionState::new()
+            .begin_function_entry_memory()
+            .program_point()
+            .for_exact_read();
+        let read = t::int32_read(point, Address::symbolic(Variable(996_097)));
+        let call = |root: &KernelTerm| {
+            SharedPureApplication::intern_fixture(
+                "ordered_arguments".into(),
+                vec![
+                    PureFunctionArgument::Value(t::int32_value(root)),
+                    PureFunctionArgument::Value(KernelFloatType::Float32.retain(nan.clone())),
+                    PureFunctionArgument::Value(t::int32_value(&read)),
+                    PureFunctionArgument::SharedMachine(t::int32_index(root.clone())),
+                ],
+            )
+        };
+        let input = call(&from);
+        let expected = call(&to);
+        let exports = (
+            KernelTermExport::machine_export_count(),
+            KernelTermExport::float_export_count(),
+        );
+        let mut rewrite = TermRewrite::for_bits_checked(&from, &to);
+        let result = rewrite.rewrite_application(&input).unwrap();
+        assert_eq!(rewrite.refusal(), None);
+        assert_eq!(result.id(), expected.id());
+        assert_eq!(result.declared().get(), input.declared().get());
+        assert_eq!(
+            rewrite.rewrite_application(&input).unwrap().payload_id(),
+            result.payload_id()
+        );
+        assert_eq!(
+            rewrite.rewrite_application(&result).unwrap().payload_id(),
+            result.payload_id()
+        );
+        for (index, root) in [&to, &nan, &read].into_iter().enumerate() {
+            assert_eq!(
+                result
+                    .written_scalar_argument(index)
+                    .unwrap()
+                    .written_operand_root(),
+                Some(root)
+            );
+            assert!(!input.has_written_scalar_argument_output(index));
+            assert!(!result.has_written_scalar_argument_output(index));
+        }
+        let Some(PureFunctionArgument::SharedMachine(shared)) = result.descriptor_argument(3)
+        else {
+            panic!("shared argument")
+        };
+        assert_eq!(shared.producer(), &to);
+        assert_eq!(
+            exports,
+            (
+                KernelTermExport::machine_export_count(),
+                KernelTermExport::float_export_count()
+            )
+        );
+        assert_eq!(
+            result.argument(0),
+            &PureFunctionArgument::Value(t::int32_value(&to))
+        );
+        assert!(matches!(
+            result.argument(0),
+            PureFunctionArgument::Value(ProgramValue::Int32(_))
+        ));
+        let PureFunctionArgument::Value(ProgramValue::Int32(raw)) =
+            rewrite.argument(input.argument(0))
+        else {
+            panic!("explicit C argument")
+        };
+        assert_eq!(raw.operand_root(), &to);
     }
 
     #[test]
