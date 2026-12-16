@@ -8372,42 +8372,6 @@ impl<'a> TermRewrite<'a> {
 
     /// Check the written variable-plus-literal shape whose graph coordinates
     /// preserve the registered 64-bit read.
-    fn retained_pointer_graph_additions(arguments: &[KernelTerm; 2]) -> bool {
-        let mut has_read = false;
-        for word in arguments {
-            let KernelTermNode::MachineBinary {
-                format: MachineIntegerType::UInt64,
-                operator: MachineBinaryOp::Add,
-                arguments: [base, offset],
-            } = word.node()
-            else {
-                return false;
-            };
-            let KernelTermNode::Variable(name) = base.node() else {
-                return false;
-            };
-            if !matches!(
-                word.ty(),
-                KernelType::Program(ProgramType::Int64 | ProgramType::UInt64)
-            ) || base.ty() != &KernelType::Program(ProgramType::UInt64)
-                || !matches!(
-                    offset.node(),
-                    KernelTermNode::MachineLiteral(KernelMachineLiteral::UInt64(_))
-                )
-            {
-                return false;
-            }
-            if is_load_variable(name) {
-                if registered_load_kind_for_variable(name) != LoadKind::of_type(ProgramType::UInt64)
-                {
-                    return false;
-                }
-                has_read = true;
-            }
-        }
-        has_read
-    }
-
     fn pointer_comparison_claim(&mut self, root: KernelTerm, truth: bool) -> Proposition {
         // The word constructor can itself reduce a comparison with zero to
         // address equality. Apply the evidence rules to the resulting shape.
@@ -8436,35 +8400,13 @@ impl<'a> TermRewrite<'a> {
                     .is_some_and(|facts| !facts.is_empty())
                 || self.conditions.is_some_and(|facts| !facts.is_empty()) =>
             {
-                let retained;
-                let written;
-                let operands = if self.equality_graph.is_some()
-                    && Self::retained_pointer_graph_additions(arguments)
-                {
-                    arguments.each_ref().map(MachineOperandView::Shared)
-                } else if arguments.iter().all(|word| {
-                    matches!(
-                        word.ty(),
-                        KernelType::Program(ProgramType::Int64 | ProgramType::UInt64)
-                    ) && match word.node() {
-                        KernelTermNode::IntegerAddress { .. } => true,
-                        KernelTermNode::Variable(variable) => !is_load_variable(variable),
-                        _ => false,
-                    }
-                }) {
-                    // Keep the exact address producer and the unsigned carrier
-                    // used by the written order constructor.
-                    retained = arguments
-                        .each_ref()
-                        .map(|word| word.with_machine_observation_type(MachineIntegerType::UInt64));
-                    retained.each_ref().map(MachineOperandView::Shared)
-                } else {
-                    written = arguments.each_ref().map(|word| {
-                        KernelTermExport::condition_machine_operand(word)
-                            .expect("rewritten address word")
-                    });
-                    written.each_ref().map(MachineOperandView::Old)
-                };
+                // Equality can be held at Int64 even though the two address
+                // order guards and the graph both observe the words as UInt64.
+                // Keep the selected producers independent of the available facts.
+                let words = arguments
+                    .each_ref()
+                    .map(|word| word.with_machine_observation_type(MachineIntegerType::UInt64));
+                let operands = words.each_ref().map(MachineOperandView::Shared);
                 self.uint64_equality_from_order(
                     operands,
                     StoredConditionTerm::written_unsigned_word64_order_views,
@@ -11890,6 +11832,69 @@ mod tests {
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         assert!(guards[0].matches_written_field(&le));
         assert!(guards[1].matches_written_field(&lt));
+    }
+
+    #[test]
+    fn pointer_word_order_preserves_selected_inputs_with_or_without_a_graph() {
+        use crate::kernel::test_terms as roots;
+        use MachineIntegerType::{Int64, UInt32, UInt64};
+        let _session = VerificationSession::enter();
+        let cell = Address::symbolic(Variable(998_054));
+        let point = ExecutionState::new()
+            .begin_function_entry_memory()
+            .program_point()
+            .for_exact_read();
+        let read = roots::machine_read(UInt64, point, cell, LoadKind::Bits64);
+        let offset = roots::machine_cast(UInt32, UInt64, roots::uint32_var(Variable(998_055)));
+        let sum = KernelTerm::machine_binary_shared(
+            UInt64,
+            MachineBinaryOp::Add,
+            [read.clone(), offset.clone()],
+        );
+        let call = KernelTerm::fixture_call(
+            KernelType::Program(ProgramType::UInt64),
+            "claim_source".into(),
+            vec![roots::int32_variable(998_056)],
+        );
+        let right = roots::uint64_var(Variable(998_057));
+        let graph = equality_graph::EqualityGraph::default();
+        for left in [read, offset, sum, call] {
+            let le = roots::root_condition::uint64_less_equal(left.clone(), right.clone());
+            let lt = roots::root_condition::uint64_less_than(left.clone(), right.clone());
+            let complete = HashMap::from([(le.clone(), true), (lt.clone(), false)]);
+            let sibling = HashMap::from([(lt.clone(), false)]);
+            let claim = KernelTerm::boolean_comparison_raw(
+                Int64,
+                CompareRelation::Equal,
+                [&left, &right].map(|word| word.with_machine_observation_type(Int64)),
+            );
+            let exports = KernelTermExport::machine_export_count();
+            for graph in [None, Some(&graph)] {
+                for (facts, expected) in [(&complete, Some((true, true))), (&sibling, None)] {
+                    let mut rewrite = match graph {
+                        Some(graph) => TermRewrite::for_conditions_with_graph(facts, graph),
+                        None => TermRewrite::for_conditions(facts),
+                    };
+                    rewrite.collected_conditions = Some(Vec::new());
+                    assert_eq!(
+                        rewrite
+                            .pointer_comparison_claim(claim.clone(), true)
+                            .literal_condition(),
+                        expected
+                    );
+                    let guards = rewrite.collected_conditions.take().unwrap();
+                    assert_eq!(guards.len(), 2);
+                    for (guard, expected) in guards.iter().zip([&le, &lt]) {
+                        assert!(guard.matches_written_field(expected));
+                        let (format, _, [a, b]) = guard.producer_view().comparison().unwrap();
+                        assert_eq!(format, UInt64);
+                        assert!(matches!(a, MachineOperandView::Shared(root) if root == &left));
+                        assert!(matches!(b, MachineOperandView::Shared(root) if root == &right));
+                    }
+                }
+            }
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+        }
     }
 
     #[test]
