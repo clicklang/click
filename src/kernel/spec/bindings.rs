@@ -149,7 +149,7 @@ pub(super) fn bind_value(
         SpecValue::Shared(root) => values.insert(name.clone(), root),
         SpecValue::Native(value) if matches!(name, BindingName::Generated(_)) => values.insert(
             name.clone(),
-            KernelTermImport::default().argument(&PureFunctionArgument::Value(value)),
+            KernelTermImport::default().program_value(&value),
         ),
         SpecValue::Native(value) => {
             values.remove(name);

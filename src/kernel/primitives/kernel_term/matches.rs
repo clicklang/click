@@ -33,9 +33,7 @@ pub struct KernelConstructor {
 
 fn import_value(import: &mut KernelTermImport, value: &AlgebraicValue) -> KernelTerm {
     match value {
-        AlgebraicValue::Program(value) => {
-            import.argument(&PureFunctionArgument::Value(value.clone()))
-        }
+        AlgebraicValue::Program(value) => import.program_value(value),
         AlgebraicValue::Integer(value) => import.integer(&value.clone().into()),
         AlgebraicValue::Algebraic(value) => {
             import.argument(&PureFunctionArgument::algebraic(value.clone()))

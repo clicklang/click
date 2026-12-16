@@ -131,7 +131,7 @@ impl KernelTermImport {
                     values.push(self.integer(&value.clone().into()))
                 }
                 Task::Field(AlgebraicValue::Program(value)) => {
-                    values.push(self.argument(&PureFunctionArgument::Value(value.clone())))
+                    values.push(self.program_value(value))
                 }
                 Task::Finish(ty, variant, count) => {
                     let fields = values.split_off(values.len() - count);
