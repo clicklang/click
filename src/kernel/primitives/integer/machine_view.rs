@@ -571,63 +571,23 @@ impl SharedMachineIntegerTerm {
         .expect("cast over a machine producer")
     }
 
-    /// Keep the stored Integer or Boolean input for readers that traverse
-    /// conversions directly. Other leaves use their existing operand view.
+    // TODO(M5-delete): remove the redundant spelling with the remaining call fixtures.
     pub(crate) fn operand_view_preserving_casts(&self) -> MachineOperandView<'_> {
-        if let Some(root) = self.shared_operand()
-            && matches!(
-                root.node(),
-                KernelTermNode::IntegerToMachine { .. } | KernelTermNode::BoolCast { .. }
-            )
-        {
-            return MachineOperandView::Shared(root);
-        }
         self.operand_view()
     }
 
+    /// Arithmetic reads a selected value through its observation identity.
+    /// A call with its own producer keeps the exact argument spellings.
     pub(crate) fn operand_view(&self) -> MachineOperandView<'_> {
-        match &self.0.operand {
-            MachineIntegerOperand::Selected {
-                identity: Some(identity),
-                ..
-            } => identity.operand_view(),
-            // The identity of a call with unsized arguments can itself be a
-            // retained call. Reading that key must leave all its slots intact.
-            MachineIntegerOperand::Selected {
-                identity: None,
-                producer: WrittenObservation::Root(root),
-                ..
-            } => MachineOperandView::Shared(root),
-            MachineIntegerOperand::Selected { identity: None, .. } => {
-                self.structural_value().into()
-            }
-            MachineIntegerOperand::ExactShared { producer, .. } => MachineOperandView::Shared(
-                producer
-                    .shared_operand()
-                    .expect("typed observation producer"),
-            ),
-
-            MachineIntegerOperand::Shared { .. } => {
-                let term = self.shared_operand().expect("shared observation root");
-                if matches!(
-                    term.node(),
-                    KernelTermNode::Call { .. } | KernelTermNode::ApplicationCount(_)
-                ) || term.node().written_word_slots().is_some()
-                    || matches!(
-                        term.node(),
-                        KernelTermNode::MachineObservationInput { observation, .. }
-                            if observation.written_call_parts().is_some()
-                    )
-                {
-                    MachineOperandView::Shared(term)
-                } else {
-                    term.machine_conversion_leaf()
-                        .map(MachineOperandView::Old)
-                        .unwrap_or(MachineOperandView::Shared(term))
-                }
-            }
-            MachineIntegerOperand::ExactWritten { root, .. } => MachineOperandView::Shared(root),
+        let mut observation = self;
+        while let MachineIntegerOperand::Selected {
+            identity: Some(identity),
+            ..
+        } = &observation.0.operand
+        {
+            observation = identity;
         }
+        MachineOperandView::Shared(observation.producer())
     }
 }
 
@@ -1937,7 +1897,9 @@ impl<'a> MachineOperandView<'a> {
                 | KernelTermNode::BoolCast { destination, .. } => {
                     Some(CarrierWidth::of_machine_type(*destination))
                 }
-                KernelTermNode::ThreadHandle(_) => Some(CarrierWidth::Bits64),
+                KernelTermNode::ThreadHandle(_) | KernelTermNode::ApplicationCount(_) => {
+                    Some(CarrierWidth::Bits64)
+                }
                 KernelTermNode::MachineLiteral(literal) => {
                     Some(CarrierWidth::of_machine_type(literal.written_bits().0))
                 }
@@ -1950,7 +1912,7 @@ impl<'a> MachineOperandView<'a> {
                 | KernelTermNode::Fold(_)
                 | KernelTermNode::Match(_) => None,
                 KernelTermNode::MemoryLoad { kind, .. } => Some(CarrierWidth::of_load(*kind)),
-                _ => Self::Old(term.machine_conversion_leaf()?).root_width(),
+                _ => Self::Old(term.retained_non_call_input()?).root_width(),
             },
         }
     }

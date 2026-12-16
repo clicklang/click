@@ -43,10 +43,7 @@ pub(in crate::kernel) fn observed_word_view(
             exact: true,
             ..
         } => observation.operand_view(),
-        _ => operand
-            .machine_conversion_leaf()
-            .map(MachineOperandView::Old)
-            .unwrap_or(MachineOperandView::Shared(operand)),
+        _ => MachineOperandView::Shared(operand),
     };
     Some((*format, view))
 }

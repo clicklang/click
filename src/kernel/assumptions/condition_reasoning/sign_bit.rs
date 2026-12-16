@@ -65,18 +65,9 @@ fn signed_maximum(bits: u32) -> i64 {
     i64::MAX >> (64 - bits)
 }
 
-fn comparison<'a>(
-    condition: impl Into<BooleanOperandView<'a>>,
-) -> Option<NativeComparisonView<'a>> {
+fn comparison<'a>(condition: impl Into<BooleanOperandView<'a>>) -> Option<NativeComparisonView> {
     let view = structural_comparison_field_view(condition.into(), true)?;
     Some(view)
-}
-
-fn retain(format: Ty, operand: View<'_>) -> ComparisonOperand<'static> {
-    match operand {
-        View::Old(value) => ComparisonOperand::Owned(value.clone()),
-        View::Shared(_) => ComparisonOperand::Observation(operand.retain(format)),
-    }
 }
 
 /// Read only a literal root, preserving the native rule's carrier convention.
@@ -91,7 +82,7 @@ fn constant(term: View<'_>) -> Option<i64> {
 }
 
 /// The rule reads one inverse sign pair; it does not rewrite stored terms.
-fn sign_cast(source: Ty, destination: Ty, operand: View<'_>) -> ComparisonOperand<'static> {
+fn sign_cast(source: Ty, destination: Ty, operand: View<'_>) -> ComparisonOperand {
     if let Some(bits) = operand.written_word32() {
         return ComparisonOperand::Observation(
             crate::kernel::SharedMachineIntegerTerm::from_shared(
@@ -105,16 +96,16 @@ fn sign_cast(source: Ty, destination: Ty, operand: View<'_>) -> ComparisonOperan
         && inner_source == destination
         && inner_destination == source
     {
-        return retain(destination, value);
+        return ComparisonOperand::retain(destination, value);
     }
     ComparisonOperand::Observation(operand.retain(source).cast_operand(destination))
 }
 
-fn converted(source: Ty, destination: Ty, operand: View<'_>) -> ComparisonOperand<'static> {
+fn converted(source: Ty, destination: Ty, operand: View<'_>) -> ComparisonOperand {
     ComparisonOperand::Observation(operand.retain(source).checking_cast_operand(destination))
 }
 
-fn unsigned64_wrapper(operand: View<'_>) -> ComparisonOperand<'static> {
+fn unsigned64_wrapper(operand: View<'_>) -> ComparisonOperand {
     let root = match operand {
         View::Shared(root) => root.with_machine_observation_type(Ty::Int64),
         View::Old(_) => crate::kernel::KernelTerm::retained_machine_operand(Ty::Int64, operand),
@@ -133,7 +124,7 @@ fn unsigned64_wrapper(operand: View<'_>) -> ComparisonOperand<'static> {
     )
 }
 
-fn constant_on_the_right<'a>(view: &'a NativeComparisonView<'_>) -> Option<(R, View<'a>, i64)> {
+fn constant_on_the_right<'a>(view: &'a NativeComparisonView) -> Option<(R, View<'a>, i64)> {
     let relation = match view.relation {
         Relation::Equal => R::Equal,
         Relation::Less => R::LessThan,
@@ -273,7 +264,7 @@ impl PureFactContext {
 
     fn sign_bit_equivalents_for_view(
         &self,
-        view: NativeComparisonView<'_>,
+        view: NativeComparisonView,
     ) -> Option<Vec<StoredConditionTerm>> {
         let widened = view.widened();
         let view = widened.as_ref().unwrap_or(&view);

@@ -1599,10 +1599,7 @@ fn rewrite_atomic_by_word_equality(
                 .expect("projected word comparison");
         comparison.operands.map(|operand| match operand {
             ComparisonOperand::Observation(machine) => machine.producer_root().into_owned(),
-            ComparisonOperand::Literal(literal) => literal.operand_root().clone(),
-            ComparisonOperand::Owned(_) | ComparisonOperand::Written(_) => {
-                unreachable!("structural Integer comparison")
-            }
+            ComparisonOperand::Stored(value) => value.operand_root().clone(),
         })
     };
     let mut rewrite = super::term_rewrite::TermRewrite::for_bits_checked(

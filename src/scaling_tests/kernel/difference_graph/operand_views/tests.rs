@@ -95,7 +95,7 @@ fn check_changing_context_prefixes(bounded: bool) {
                         ComparisonOperand::Observation(
                             SharedMachineIntegerTerm::from_shared(ty, root.clone()).unwrap(),
                         ),
-                        ComparisonOperand::Literal(roots::stored(roots::int32_literal(10))),
+                        ComparisonOperand::Stored(roots::stored(roots::int32_literal(10))),
                     ],
                 };
                 assert_eq!(graph.decide_shared_order(&query), bounded.then_some(true));

@@ -214,7 +214,7 @@ impl PropositionKey {
 
 /// Shared/native storage-independent identity of this selected comparison.
 /// The caller chooses its observation and polarity reading.
-pub(super) fn key(view: &NativeComparisonView<'_>) -> Key {
+pub(super) fn key(view: &NativeComparisonView) -> Key {
     operand_key(
         view.format,
         view.relation,
@@ -312,7 +312,7 @@ pub(in crate::kernel) fn constant_observation_value(
 // A constant comparison view is still supported by its source. In particular,
 // `to_integer(count) <= UINT64_MAX` used to file `true`; retain that authority
 // without adding a tautology to the proof-state fact collection.
-fn constant_reading(view: &NativeComparisonView<'_>, key: &Key) -> Option<bool> {
+fn constant_reading(view: &NativeComparisonView, key: &Key) -> Option<bool> {
     let Key::Comparison(_, _, [left, right]) = key else {
         return None;
     };
@@ -446,7 +446,7 @@ impl ObservationComparisons {
         };
     }
 
-    fn selected_equality_source(&self, view: &NativeComparisonView<'_>) -> Option<&Proposition> {
+    fn selected_equality_source(&self, view: &NativeComparisonView) -> Option<&Proposition> {
         self.selected_native_equalities
             .get(&key(view))?
             .iter()
@@ -491,9 +491,7 @@ impl ObservationComparisons {
                 return;
             };
             use crate::kernel::machine_integer::comparison::ComparisonOperand;
-            fn operand(
-                offset: &crate::kernel::SharedAddressOffset,
-            ) -> Option<ComparisonOperand<'_>> {
+            fn operand(offset: &crate::kernel::SharedAddressOffset) -> Option<ComparisonOperand> {
                 match offset.view() {
                     OffsetView::Int32Scaled {
                         index,
@@ -501,7 +499,7 @@ impl ObservationComparisons {
                     } => Some(ComparisonOperand::Observation(index)),
                     OffsetView::Constant(bytes) if bytes % 4 == 0 => {
                         i32::try_from(bytes / 4).ok().map(|value| {
-                            ComparisonOperand::Literal(
+                            ComparisonOperand::Stored(
                                 crate::kernel::StoredMachineTerm::from_root(
                                     crate::kernel::KernelTerm::int32_literal(value as u32),
                                 )
@@ -594,12 +592,7 @@ impl ObservationComparisons {
             } else {
                 Relation::NotEqual
             },
-            operands: operands.map(|operand| match operand {
-                MachineOperandView::Old(term) => ComparisonOperand::Written(term),
-                MachineOperandView::Shared(_) => {
-                    ComparisonOperand::Observation(operand.retain(format))
-                }
-            }),
+            operands: operands.map(|operand| ComparisonOperand::retain(format, operand)),
         };
         self.scaled_words.get(&key(&view))?.iter().next()
     }
@@ -858,7 +851,7 @@ mod compound_observation_lookup_tests {
                         truth,
                     )
                     .unwrap();
-                let keys = |view: &NativeComparisonView<'_>| {
+                let keys = |view: &NativeComparisonView| {
                     view.operands.each_ref().map(|operand| {
                         ScalarOperandKey::for_format(view.format, operand.operand_view())
                     })
@@ -1084,7 +1077,7 @@ impl PureFactContext {
         let order = !matches!(operator, Op::Equal | Op::NotEqual);
         let structural = || structural_comparison_from_integer_operands(operator, operands, truth);
         let native = || native_comparison_from_integer_operands(operator, operands, truth);
-        let exact = |view: &NativeComparisonView<'_>| {
+        let exact = |view: &NativeComparisonView| {
             let index = match view.format {
                 MachineIntegerType::Int32 => &self.signed_order_bounds,
                 MachineIntegerType::UInt32 => &self.uint32_order_bounds,

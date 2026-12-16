@@ -1,8 +1,7 @@
 //! Query-local structural matching of a selected machine source.
 //!
-//! Opaque native leaves use the existing native equality rule, but their
-//! enclosing shared DAG is never exported. These keys are matching evidence,
-//! not new term identities: the original typed operands and states survive.
+//! Opaque leaves contribute their stored keys. Shared children contribute
+//! local indices, so matching leaves the original producers and states intact.
 use crate::kernel::execution_value::storage_keys::{
     AlgebraicStorageKey, ScalarStorageKey, algebraic_for_root,
 };
@@ -23,7 +22,7 @@ enum Shape {
     If(StoredConditionTerm, [usize; 2]),
     BoolCast(MachineIntegerType, StoredConditionTerm),
     IntegerToMachine(MachineIntegerType, SharedIntegerTerm),
-    Native(OldMachineTerm),
+    Scalar(ScalarStorageKey),
     Application(std::sync::Arc<PureApplicationIdentity>),
     WordCall(String, Vec<usize>),
     WrittenWordCall(ScalarStorageKey),
@@ -38,10 +37,8 @@ enum Shape {
 }
 /// A node key with its hash computed once, when the key is built.
 ///
-/// Building the hash charges the native payload as well as shared-node
-/// visits. Only selected opaque leaves use deep native keys, once per input
-/// node. The map rehashes only the stored value, so a table's growth and
-/// probing never charge work: the charge sequence depends on the input alone.
+/// Charge each field when the node is built. Table growth and probing
+/// reuse the stored hash, keeping the charge independent of table capacity.
 #[derive(Eq, PartialEq)]
 struct Key {
     hash: u64,
@@ -114,8 +111,19 @@ impl<'a> MachineSourceMatcher<'a> {
     }
 
     fn key(&mut self, root: &KernelTerm) -> Option<usize> {
-        let mut pending = vec![(root, false)];
-        while let Some((term, finish)) = pending.pop() {
+        enum Task {
+            Visit(KernelTerm, bool),
+            Alias(u64, u64),
+        }
+        let mut pending = vec![Task::Visit(root.clone(), false)];
+        while let Some(task) = pending.pop() {
+            let (term, finish) = match task {
+                Task::Visit(ref term, finish) => (term, finish),
+                Task::Alias(id, producer) => {
+                    self.nodes.insert(id, self.nodes[&producer]);
+                    continue;
+                }
+            };
             if crate::instrumentation::deadline_exceeded_with_work(1) {
                 return None;
             }
@@ -133,8 +141,12 @@ impl<'a> MachineSourceMatcher<'a> {
                 _ => Vec::new(),
             };
             if !finish && !children.is_empty() {
-                pending.push((term, true));
-                pending.extend(children.into_iter().map(|node| (node, false)));
+                pending.push(Task::Visit(term.clone(), true));
+                pending.extend(
+                    children
+                        .into_iter()
+                        .map(|node| Task::Visit(node.clone(), false)),
+                );
                 continue;
             }
             let shape = match term.node() {
@@ -217,57 +229,67 @@ impl<'a> MachineSourceMatcher<'a> {
                         name, slots,
                     ))
                 }
-                _ if let Some((destination, value)) =
-                    MachineOperandView::Shared(term).boolean_conversion() =>
-                {
-                    Shape::BoolCast(destination, value)
+                KernelTermNode::MachineObservationInput { .. } => {
+                    let KernelType::Program(ty) = term.ty() else {
+                        return None;
+                    };
+                    let producer = term
+                        .retained_observation_producer()
+                        .with_machine_observation_type(MachineIntegerType::from_program_type(*ty)?);
+                    pending.push(Task::Alias(term.id(), producer.id()));
+                    pending.push(Task::Visit(producer, false));
+                    continue;
                 }
-                _ if let Some((destination, value)) =
-                    MachineOperandView::Shared(term).stored_integer_conversion() =>
-                {
-                    Shape::IntegerToMachine(destination, value)
-                }
+                KernelTermNode::WrittenMachine(_) => match term.node().written_word_slot()? {
+                    WrittenWordSlot::BoolCast(destination, guard, _) => {
+                        Shape::BoolCast(*destination, guard.clone())
+                    }
+                    WrittenWordSlot::IntegerConversion(integer, destination, _) => {
+                        Shape::IntegerToMachine(*destination, integer.clone())
+                    }
+                    slot @ (WrittenWordSlot::Compound(_) | WrittenWordSlot::Produced(_)) => {
+                        let KernelType::Program(ty) = term.ty() else {
+                            return None;
+                        };
+                        let producer = slot.opened(MachineIntegerType::from_program_type(*ty)?);
+                        pending.push(Task::Alias(term.id(), producer.id()));
+                        pending.push(Task::Visit(producer, false));
+                        continue;
+                    }
+                    WrittenWordSlot::Leaf(..)
+                    | WrittenWordSlot::Address(..)
+                    | WrittenWordSlot::Float(_) => Shape::Scalar(term.scalar_storage_key()),
+                    WrittenWordSlot::Read(..)
+                    | WrittenWordSlot::MixedCall(_)
+                    | WrittenWordSlot::Call(_) => unreachable!("read or application handled above"),
+                },
+                KernelTermNode::BoolCast {
+                    destination,
+                    operand,
+                } => Shape::BoolCast(
+                    *destination,
+                    StoredConditionTerm::from_root(operand.clone())?,
+                ),
+                KernelTermNode::IntegerToMachine {
+                    destination,
+                    operand,
+                } => Shape::IntegerToMachine(
+                    *destination,
+                    SharedIntegerTerm::from_root(
+                        crate::kernel::machine_integer::comparison::written_integer_operand_root(
+                            operand,
+                        )
+                        .clone(),
+                    ),
+                ),
                 KernelTermNode::MachineWordCall { name, arguments } => Shape::WordCall(
                     name.clone(),
                     arguments.iter().map(|arg| self.nodes[&arg.id()]).collect(),
                 ),
-                KernelTermNode::IntegerAddress { .. } => {
-                    Shape::Native(term.machine_conversion_leaf()?.clone())
+                KernelTermNode::IntegerAddress { .. } | KernelTermNode::ApplicationCount(_) => {
+                    Shape::Scalar(term.scalar_storage_key())
                 }
                 KernelTermNode::Call { .. } => Shape::Application(term.machine_call_identity()?),
-                KernelTermNode::MachineObservationInput { .. }
-                | KernelTermNode::ApplicationCount(_)
-                | KernelTermNode::WrittenMachine(_) => {
-                    let value = term
-                        .machine_conversion_leaf()
-                        .expect("retained native machine leaf");
-                    if matches!(
-                        value,
-                        OldMachineTerm::If { .. } | OldMachineTerm::Cast { .. }
-                    ) {
-                        // A written operand and a selected goal can store the same
-                        // guard, arms or cast input on opposite sides of this boundary.
-                        let KernelType::Program(ty) = term.ty() else {
-                            return None;
-                        };
-                        let format = MachineIntegerType::from_program_type(*ty)?;
-                        let selected = KernelTerm::retained_machine_operand(
-                            format,
-                            MachineOperandView::Old(value),
-                        );
-                        let key = self.key(&selected)?;
-                        self.nodes.insert(term.id(), key);
-                        continue;
-                    }
-                    if let OldMachineTerm::ClickFunctionApplication {
-                        name, arguments, ..
-                    } = value
-                    {
-                        Shape::Application(SharedPureApplication::identity_for(name, arguments))
-                    } else {
-                        Shape::Native(value.clone())
-                    }
-                }
                 // A numeric observation retains the cell and decoding, while
                 // its node omits the producer's written-point annotation.
                 KernelTermNode::MemoryLoad {
@@ -372,6 +394,32 @@ mod tests {
     }
 
     #[test]
+    fn pointer_and_count_sources_match_only_their_own_producer_without_export() {
+        let _session = VerificationSession::enter();
+        let [a, b] = [1_006_632, 1_006_633]
+            .map(|id| roots::integer_address(&Address::symbolic(Variable(id))));
+        let [x, y] = ["source_count", "other_count"].map(|name| {
+            KernelTerm::application_count(&SharedPureApplication::intern_fixture(
+                name.into(),
+                Vec::new(),
+            ))
+        });
+        let inputs = [&a, &b, &x, &y];
+        let exports = KernelTermExport::machine_export_count();
+        for (i, &source) in inputs.iter().enumerate() {
+            let mut matcher = MachineSourceMatcher::new(MachineOperandView::Shared(source));
+            for (j, &other) in inputs.iter().enumerate() {
+                assert_eq!(
+                    matcher.matches(MachineIntegerType::UInt64, other),
+                    Some(i == j)
+                );
+                assert!(!other.has_exported_machine_leaf());
+            }
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
     fn machine_match_source_reads_scrutinee_and_wide_binders_without_export() {
         let _session = crate::kernel::VerificationSession::enter();
         let format = MachineIntegerType::Int32;
@@ -433,23 +481,25 @@ mod tests {
             .for_exact_read();
         let cell = Address::symbolic(Variable(1_006_614));
         use crate::kernel::WrittenWordSlot as Slot;
-        // The source still exercises compatibility ingress. Build candidates
-        // separately from their selected slots, including a reversed argument list.
-        let native = OldMachineTerm::PureFunctionApplication {
-            name: name.into(),
-            arguments: vec![
-                OldMachineTerm::var(variable),
-                OldMachineTerm::PureFunctionApplication {
-                    name: "inner".into(),
-                    arguments: vec![OldMachineTerm::read_named(
+        let source = KernelTerm::written_word_call(
+            format,
+            name.into(),
+            [
+                Slot::rewritten_argument(roots::machine_variable(format, variable)).unwrap(),
+                Slot::untyped_call(
+                    "inner".into(),
+                    [Slot::rewritten_argument(roots::read_root(
+                        MachineIntegerType::UInt16,
                         point.clone(),
                         cell.clone(),
                         LoadKind::UInt16,
-                    )],
-                },
+                    ))
+                    .unwrap()],
+                ),
             ],
-        };
-        let mut matcher = MachineSourceMatcher::new(MachineOperandView::Old(&native));
+        );
+        let exports = KernelTermExport::machine_export_count();
+        let mut matcher = MachineSourceMatcher::new(MachineOperandView::Shared(&source));
         let other_cell = Address::symbolic(Variable(1_006_615));
         for (callee, id, address, reverse, expected) in [
             (name, variable, &cell, false, true),
@@ -492,8 +542,13 @@ mod tests {
             );
         }
         let retained = &matcher.sources[&format];
-        let (_, slots) = MachineOperandView::Shared(retained).word_call().unwrap();
-        let (format, _, nested) = slots.nested_call(1).unwrap();
+        let (callee, slots) = MachineOperandView::Shared(retained).word_call().unwrap();
+        assert_eq!(callee, name);
+        assert_eq!(slots.len(), 2);
+        assert_eq!(slots.argument(0).unwrap().1.variable(), Some(&variable));
+        let (format, callee, nested) = slots.nested_call(1).unwrap();
+        assert_eq!(callee, "inner");
+        assert_eq!(nested.len(), 1);
         assert_eq!(format, None);
         assert!(nested.argument(0).unwrap().1.reads_written_cell(
             &point,
@@ -501,7 +556,7 @@ mod tests {
             LoadKind::UInt16
         ));
         assert!(!retained.node().written_call_has_native_output());
-        assert_eq!(KernelTermExport::machine(retained).unwrap(), native);
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]
@@ -509,14 +564,14 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let format = MachineIntegerType::Int32;
         let observe = |amount| {
-            let input = OldMachineTerm::ClickFunctionApplication {
-                name: "observed_source".into(),
-                arguments: vec![PureFunctionArgument::Integer(
+            let input = roots::click_call(
+                "observed_source",
+                vec![PureFunctionArgument::Integer(
                     IntegerTerm::constant_i64(amount).into(),
                 )],
-                declared: crate::kernel::DeclaredResultType::int32(),
-            };
-            let observation = SharedMachineIntegerTerm::intern(format, input);
+                crate::kernel::DeclaredResultType::int32(),
+            );
+            let observation = SharedMachineIntegerTerm::observe_call_root(format, input).unwrap();
             let application = observation.captured_machine_application().unwrap().clone();
             let integer: SharedIntegerTerm = IntegerTerm::Machine(observation).into();
             (integer.root().children()[0].clone(), application)
@@ -584,17 +639,14 @@ mod tests {
             ))],
         );
         let stored = KernelTermImport::for_exact_field_inputs().boolean_call(&guard);
-        let float = OldMachineTerm::AlgebraicMatch {
-            scrutinee: Box::new(KernelMatch::test_scrutinee(vec![])),
-            arms: vec![AlgebraicBitvectorMatchArm {
-                variant: "Arm".into(),
-                bindings: vec![],
-                binding_names: Default::default(),
-                body: OldMachineTerm::constant(0x4000_0000),
-            }],
-        };
-        let retained_float =
-            KernelTermImport::for_exact_field_inputs().float(KernelFloatType::Float32, &float);
+        let retained_float = KernelMatch::test_arm(
+            KernelTermImport::for_exact_field_inputs()
+                .algebraic(&KernelMatch::test_scrutinee(vec![])),
+            vec![],
+            Default::default(),
+            KernelFloatType::Float32.literal_from_bits(0x4000_0000),
+        )
+        .into_term();
         let source_application = SharedPureApplication::intern_fixture(
             "written_float_argument".into(),
             vec![PureFunctionArgument::Value(crate::kernel::float32(
@@ -622,29 +674,32 @@ mod tests {
                 vec![stored.clone(), argument, number.root().clone()],
             )
         });
-        let written = |to| OldMachineTerm::ClickFunctionApplication {
-            name: "with_guard".into(),
-            arguments: vec![
-                PureFunctionArgument::Value(ProgramValue::Bool(crate::kernel::RetainedBool::cast(
-                    to,
-                    &StoredConditionTerm::from_written_call(&guard),
-                ))),
-                PureFunctionArgument::Value(crate::kernel::float32(retained_float.clone())),
-                PureFunctionArgument::Integer(number.clone()),
-            ],
-            declared: crate::kernel::DeclaredResultType::int32(),
+        let written = |to| {
+            roots::click_call(
+                "with_guard",
+                vec![
+                    PureFunctionArgument::Value(ProgramValue::Bool(
+                        crate::kernel::RetainedBool::cast(
+                            to,
+                            &StoredConditionTerm::from_written_call(&guard),
+                        ),
+                    )),
+                    PureFunctionArgument::Value(crate::kernel::float32(retained_float.clone())),
+                    PureFunctionArgument::Integer(number.clone()),
+                ],
+                crate::kernel::DeclaredResultType::int32(),
+            )
         };
         for (carrier, matches) in [
             (MachineIntegerType::UInt8, true),
             (MachineIntegerType::UInt32, false),
         ] {
             let source = written(carrier);
-            let mut matcher = MachineSourceMatcher::new(MachineOperandView::Old(&source));
+            let mut matcher = MachineSourceMatcher::new(MachineOperandView::Shared(&source));
             for typed in &typed {
                 assert_eq!(matcher.matches(format, typed), Some(matches));
                 assert!(!typed.has_exported_machine_leaf());
             }
-            // The written call imports as its Click call root.
             let source = &matcher.sources[&format];
             assert!(matches!(source.node(), KernelTermNode::Call { .. }));
             assert!(
@@ -778,32 +833,37 @@ mod tests {
     #[test]
     fn boolean_cast_sources_keep_native_argument_equality() {
         let _session = VerificationSession::enter();
-        let pointer = Pointer::new(
-            Address::symbolic(Variable(999464)),
-            ProgramType::Int32Pointer,
-        );
-        let values = [pointer.clone(), pointer].map(|pointer| {
+        let values = [999464, 999464, 999465].map(|id| {
+            let pointer = Pointer::new(Address::symbolic(Variable(id)), ProgramType::Int32Pointer);
             let application = SharedPureApplication::intern_fixture(
                 "bool_source".into(),
                 vec![PureFunctionArgument::Value(ProgramValue::Pointer(pointer))],
             );
-            OldMachineTerm::bool_cast_stored(
+            KernelTerm::bool_cast(
                 MachineIntegerType::Int32,
-                StoredConditionTerm::from_written_call(&application),
+                StoredConditionTerm::from_written_call(&application).kernel_operand(),
             )
+            .unwrap()
         });
-        assert_eq!(values[0], values[1]);
-        let root = KernelTermImport::default()
-            .machine_arithmetic(MachineIntegerType::Int32, &values[1])
-            .unwrap();
+        // The two producers retain separate call payloads. The cast compares
+        // their stored conditions using the identity of the pointer argument.
+        let guards = values.each_ref().map(|value| {
+            MachineOperandView::Shared(value)
+                .boolean_conversion()
+                .expect("Boolean cast")
+        });
+        assert_eq!(guards[0], guards[1]);
+        assert_ne!(guards[0], guards[2]);
+        let root = &values[1];
         assert!(!root.has_cached_machine_leaf());
         let exports = KernelTermExport::machine_export_count();
+        let mut matcher = MachineSourceMatcher::new(MachineOperandView::Shared(&values[0]));
+        assert_eq!(matcher.matches(MachineIntegerType::Int32, root), Some(true));
         assert_eq!(
-            MachineSourceMatcher::new(MachineOperandView::Old(&values[0]))
-                .matches(MachineIntegerType::Int32, &root),
-            Some(true)
+            matcher.matches(MachineIntegerType::Int32, &values[2]),
+            Some(false)
         );
-        assert!(!root.has_cached_machine_leaf());
+        assert!(values.iter().all(|value| !value.has_cached_machine_leaf()));
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 

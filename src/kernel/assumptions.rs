@@ -515,8 +515,8 @@ fn operands_equal_with_load_atoms(
 }
 
 fn comparison_views_equal_with_load_atoms(
-    left: crate::kernel::machine_integer::comparison::StructuralComparisonView<'_>,
-    right: crate::kernel::machine_integer::comparison::StructuralComparisonView<'_>,
+    left: crate::kernel::machine_integer::comparison::StructuralComparisonView,
+    right: crate::kernel::machine_integer::comparison::StructuralComparisonView,
     loads_match: LoadAtomsMatch<'_>,
 ) -> bool {
     use crate::kernel::machine_integer::comparison::{FactOperand, fact_operand_identity};
@@ -3673,7 +3673,7 @@ impl PureFactContext {
 
     fn file_order_bound_view(
         &mut self,
-        view: super::machine_integer::comparison::NativeComparisonView<'_>,
+        view: super::machine_integer::comparison::NativeComparisonView,
         source: &Proposition,
     ) {
         let index = match view.format {

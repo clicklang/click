@@ -219,7 +219,7 @@ impl Contradictions {
         }
     }
 
-    fn adjust_view(&mut self, view: &NativeComparisonView<'_>) {
+    fn adjust_view(&mut self, view: &NativeComparisonView) {
         self.adjust_comparison(
             view.format,
             view.relation,

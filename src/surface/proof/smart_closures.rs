@@ -4211,7 +4211,7 @@ fn same_canonical_word_comparison(left: &Proposition, right: &Proposition) -> bo
     if !equality && a.format != b.format {
         return false;
     }
-    let atoms = |view: &crate::kernel::machine_integer::comparison::NativeComparisonView<'_>| {
+    let atoms = |view: &crate::kernel::machine_integer::comparison::NativeComparisonView| {
         view.operands
             .each_ref()
             .map(|v| Atom::from_canonical_operand(v.operand_view()))

@@ -278,7 +278,7 @@ impl DifferenceGraph {
 
     pub(crate) fn decide_shared_order(
         &self,
-        view: &crate::kernel::machine_integer::comparison::NativeComparisonView<'_>,
+        view: &crate::kernel::machine_integer::comparison::NativeComparisonView,
     ) -> Option<bool> {
         use crate::kernel::machine_integer::Relation;
         if self.contradictory {

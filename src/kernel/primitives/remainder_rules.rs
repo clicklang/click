@@ -21,7 +21,7 @@ impl crate::kernel::BooleanOperandView<'_> {
     }
 }
 
-impl crate::kernel::machine_integer::comparison::NativeComparisonView<'_> {
+impl crate::kernel::machine_integer::comparison::NativeComparisonView {
     pub(crate) fn nonnegative_division_bound_guards(
         &self,
     ) -> Option<Vec<super::StoredConditionTerm>> {

@@ -458,7 +458,7 @@ pub(super) fn memory_erased_nonoverflow_key(
 }
 
 pub(super) fn state_observation_key(
-    view: crate::kernel::machine_integer::comparison::NativeComparisonView<'_>,
+    view: crate::kernel::machine_integer::comparison::NativeComparisonView,
 ) -> MemoryErasedPropositionKey {
     use crate::kernel::CompareRelation as R;
     use crate::kernel::machine_integer::Relation;
@@ -3246,7 +3246,7 @@ fn alpha_machine_relation(relation: crate::kernel::CompareRelation) -> u8 {
 }
 
 fn alpha_written_comparison_key<const ALLOW_LOADS: bool>(
-    view: crate::kernel::machine_integer::comparison::NativeComparisonView<'_>,
+    view: crate::kernel::machine_integer::comparison::NativeComparisonView,
     relation: u8,
     bindings: &mut AlphaBindings,
     next_binder: &mut usize,
@@ -3316,13 +3316,13 @@ fn alpha_narrow_comparison_key<const ALLOW_LOADS: bool>(
 ) -> Option<AlphaConditionKey> {
     use crate::kernel::MachineOperandView as V;
     use crate::kernel::machine_integer::comparison::{ComparisonOperand, machine_comparison_view};
-    fn operand(format: MachineIntegerType, view: V<'_>) -> Option<ComparisonOperand<'_>> {
+    fn operand(format: MachineIntegerType, view: V<'_>) -> Option<ComparisonOperand> {
         if let Some(literal) = view.written_literal() {
             let integer = literal.constant_at(format)?.to_integer();
             return ComparisonOperand::literal_at(format, &integer);
         }
         Some(match view {
-            V::Old(word) => ComparisonOperand::Written(word),
+            V::Old(_) => ComparisonOperand::retain(format, view),
             V::Shared(root) => ComparisonOperand::Observation(
                 crate::kernel::SharedMachineIntegerTerm::from_shared(format, root.clone())?,
             ),

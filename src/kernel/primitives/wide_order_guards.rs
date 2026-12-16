@@ -9,7 +9,7 @@ use crate::kernel::{
     MachineIntegerType as T, MachineOperandView as V, StoredConditionTerm,
 };
 
-fn order(condition: BooleanOperandView<'_>) -> Option<NativeComparisonView<'_>> {
+fn order(condition: BooleanOperandView<'_>) -> Option<NativeComparisonView> {
     // Native rules historically accept only these written directions.
     if matches!(
         condition.comparison(),

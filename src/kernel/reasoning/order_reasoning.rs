@@ -673,12 +673,7 @@ pub(in crate::kernel) fn shared_bitvector_equality_cancellation(
     let view = NativeComparisonView {
         format: ty,
         relation: Relation::Equal,
-        operands: [left, right].map(|v| match v {
-            crate::kernel::MachineOperandView::Old(term) => ComparisonOperand::Written(term),
-            crate::kernel::MachineOperandView::Shared(_) => {
-                ComparisonOperand::Observation(v.retain(ty))
-            }
-        }),
+        operands: [left, right].map(|v| ComparisonOperand::retain(ty, v)),
     };
     let reduced = view.cancelled_equality()?;
     Some((
