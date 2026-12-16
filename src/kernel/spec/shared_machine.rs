@@ -513,10 +513,9 @@ mod tests {
     /// old opaque conversion imports: a written call, not a typed word call.
     /// TODO(M5-delete): the root form needs a written-call producer.
     fn opaque(format: MachineIntegerType, name: &str, variable: Variable) -> KernelTerm {
-        KernelTerm::retained_native_machine_operand(
-            format,
-            &OldMachineTerm::opaque_conversion(name, OldMachineTerm::var(variable)),
-        )
+        let slot = crate::kernel::WrittenWordSlot::rewritten_argument(roots::int32_var(variable))
+            .expect("unsized variable argument");
+        KernelTerm::written_word_call(format, name.into(), [slot])
     }
 
     /// A program value of `format` holding `root`.

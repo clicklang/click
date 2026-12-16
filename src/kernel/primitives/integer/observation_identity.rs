@@ -12,21 +12,50 @@ pub(super) fn clear() {
     OFFSET_ROOTS.with(|roots| roots.borrow_mut().clear());
 }
 
-// Boolean guard imports can contain exact generic machine payloads. They
-// are numeric observation leaves here, without changing the producer's node
-// or admitting arbitrary legacy payloads into the machine operand API.
 fn machine_payload(term: &KernelTerm) -> Option<&OldMachineTerm> {
-    if term
-        .written_machine_slot()
-        .is_some_and(|producer| producer.program_type() == ProgramType::UInt64)
-    {
-        return None;
+    match term.node() {
+        KernelTermNode::ImportedScalar(_) => term.written_machine_input(),
+        KernelTermNode::MachineObservationInput { .. } | KernelTermNode::WrittenMachine(_) => {
+            term.retained_machine_input()
+        }
+        _ => None,
     }
-    if matches!(term.node(), KernelTermNode::ImportedScalar(_)) || term.written_argument().is_some()
-    {
-        return term.written_machine_input();
-    }
-    term.machine_conversion_leaf()
+}
+
+fn normalize_slot(format: MachineIntegerType, slot: &WrittenWordSlot) -> Option<KernelTerm> {
+    use crate::kernel::execution_value::WrittenOperandLeaf;
+    use WrittenWordSlot as Slot;
+
+    let root = match slot {
+        Slot::MixedCall(call) => {
+            let observation =
+                SharedMachineIntegerTerm::from_click_application(format, call.application());
+            return Some(
+                observation
+                    .identity_root()
+                    .expect("a Click call is its root")
+                    .clone(),
+            );
+        }
+        Slot::Address(address, class, _) => {
+            let identity =
+                SharedMachineIntegerTerm::address_identity(format, address.shared(), class);
+            return Some(KernelTerm::machine_observation_leaf(format, identity));
+        }
+        // A UInt64 leaf already denotes its own observation, even when its
+        // written variable also names a load.
+        Slot::Leaf(..) if format == MachineIntegerType::UInt64 => return Some(slot.opened(format)),
+        Slot::Leaf(WrittenOperandLeaf::Variable(binding), _)
+            if crate::kernel::eval::is_load_variable(binding.variable()) =>
+        {
+            crate::kernel::eval::registered_scalar_read_term(binding.variable(), format)
+                .unwrap_or_else(|| slot.opened(format))
+        }
+        Slot::Leaf(..) | Slot::IntegerConversion(..) | Slot::BoolCast(..) => slot.opened(format),
+        _ => return None,
+    };
+    let identity = SharedMachineIntegerTerm::opaque_identity(format, root);
+    Some(KernelTerm::machine_observation_leaf(format, identity))
 }
 
 /// The cell and version determine a numeric read. Its producer still owns
@@ -84,29 +113,10 @@ pub(in crate::kernel::primitives) fn normalize(root: &KernelTerm) -> KernelTerm 
             }
             if let KernelType::Program(ty) = term.ty()
                 && let Some(carrier) = MachineIntegerType::from_program_type(*ty)
-                && let Some(call) = term.node().written_word_mixed_call()
+                && let Some(slot) = term.node().written_word_slot()
+                && let Some(normalized) = normalize_slot(carrier, slot)
             {
-                let observation = SharedMachineIntegerTerm::from_click_application(carrier, call.application());
-                let normalized = observation.identity_root().expect("a Click call is its root").clone();
                 roots.borrow_mut().insert(term.id(), normalized);
-                continue;
-            }
-            if format == MachineIntegerType::UInt64
-                && let Some(crate::kernel::WrittenWordSlot::Leaf(leaf, _)) =
-                    term.node().written_word_slot()
-            {
-                // The observation reads bits or a variable at this carrier. The
-                // original slot still owns its written constructor and producer.
-                use crate::kernel::execution_value::WrittenOperandLeaf;
-                let observed = match leaf {
-                    WrittenOperandLeaf::Variable(variable) => {
-                        KernelTerm::variable(term.ty().clone(), *variable.variable())
-                    }
-                    WrittenOperandLeaf::Literal(leaf) | WrittenOperandLeaf::Shared(leaf) => {
-                        leaf.root().with_machine_observation_type(format)
-                    }
-                };
-                roots.borrow_mut().insert(term.id(), observed);
                 continue;
             }
             if let Some(observation) =
@@ -145,11 +155,7 @@ pub(in crate::kernel::primitives) fn normalize(root: &KernelTerm) -> KernelTerm 
                     continue;
                 }
             }
-            if !finish
-                && matches!(term.node(), KernelTermNode::CallArgument(_) | KernelTermNode::ImportedScalar(_) | KernelTermNode::MachineObservationInput { .. } | KernelTermNode::WrittenMachine(_))
-                && machine_payload(&term).is_some()
-            {
-                let value = machine_payload(&term).expect("retained machine leaf");
+            if !finish && let Some(value) = machine_payload(&term) {
                 let view = MachineOperandView::Old(value);
                 if let OldMachineTerm::MemoryLoad(point, address, kind) = value
                     && let Some(read) = KernelTerm::scalar_read_descriptor(format, point, address, *kind)
@@ -248,19 +254,7 @@ pub(in crate::kernel::primitives) fn normalize(root: &KernelTerm) -> KernelTerm 
                     let identity = SharedMachineIntegerTerm::address_identity(format, address, &class);
                     KernelTerm::machine_observation_leaf(format, identity)
                 }
-                KernelTermNode::CallArgument(_)
-                | KernelTermNode::ImportedScalar(_)
-                | KernelTermNode::MachineObservationInput { .. } | KernelTermNode::WrittenMachine(_)
-                | KernelTermNode::Call { .. }
-                    // A Click call root is observed as its root below,
-                    // never through an exported written word: a root a
-                    // substitution rebuilt retains no application, and its
-                    // arguments need not export.
-                    if !(matches!(term.node(), KernelTermNode::Call { .. })
-                        && term.ty() != &KernelType::Bool)
-                        && machine_payload(&term).is_some() =>
-                {
-                    let value = machine_payload(&term).expect("retained machine leaf");
+                _ if let Some(value) = machine_payload(&term) => {
                     match value {
                         OldMachineTerm::PureApplicationCount(application) => KernelTerm::count_for_observation(format, application, true),
                         // A Click call is observed as its call root.
@@ -551,6 +545,56 @@ mod recursive_call_tests {
     use crate::kernel::test_terms as t;
 
     #[test]
+    fn scalar_slot_observations_keep_the_written_input_cold() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let exports = KernelTermExport::machine_export_count();
+        let ty = MachineIntegerType::Int32;
+        let integer = KernelTerm::variable(KernelType::Integer, Variable(995_014));
+        let guard = KernelTerm::variable(KernelType::Bool, Variable(995_015));
+        for producer in [
+            t::int32_var(Variable(995_016)),
+            t::int32_literal(17),
+            KernelTerm::integer_to_machine(ty, integer).unwrap(),
+            KernelTerm::bool_cast(ty, guard).unwrap(),
+        ] {
+            let held = t::written_slot(ty, producer.clone());
+            let result = normalize(&held);
+            let KernelTermNode::MachineObservationInput {
+                format,
+                observation,
+                exact,
+            } = result.node()
+            else {
+                panic!("expected an opaque machine observation");
+            };
+            assert_eq!(*format, ty);
+            assert!(!*exact);
+            assert_eq!(observation.producer(), &producer);
+            assert_eq!(normalize(&held), result);
+            let output = match held.node().written_word_slot().unwrap() {
+                WrittenWordSlot::Leaf(_, output)
+                | WrittenWordSlot::IntegerConversion(_, _, output)
+                | WrittenWordSlot::BoolCast(_, _, output) => output,
+                _ => panic!("expected an integer or conversion slot"),
+            };
+            assert!(output.get().is_none());
+        }
+
+        let address = t::integer_address(&Address::symbolic(Variable(995_017)));
+        // A wide address slot is consumed by the numeric address constructor.
+        // Inspect the borrowed input before giving it to that constructor.
+        let format = MachineIntegerType::UInt64;
+        let slot = WrittenWordSlot::rewritten_argument(address.clone()).unwrap();
+        assert_eq!(normalize_slot(format, &slot).unwrap(), normalize(&address));
+        let WrittenWordSlot::Address(_, _, output) = &slot else {
+            panic!("expected a numeric address");
+        };
+        assert!(output.get().is_none());
+        assert_eq!(KernelTerm::from_written_word_slot(format, slot), address);
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
     fn mathematical_guards_normalize_nested_call_argument_carriers() {
         let _session = crate::kernel::VerificationSession::enter();
         let format = MachineIntegerType::UInt64;
@@ -708,6 +752,7 @@ mod recursive_call_tests {
                 written.payload_id()
             );
             assert!(!written.has_native_call_output());
+            assert!(!written.has_written_scalar_argument_output(0));
         }
         assert_ne!(a, observe(MachineIntegerType::UInt32, native));
         assert_ne!(a, observe(format, call(vec![marker, shared_argument])));
@@ -717,7 +762,8 @@ mod recursive_call_tests {
             ))),
             PureFunctionArgument::Integer(IntegerTerm::constant(9.into()).into()),
         ]);
-        assert_ne!(a, observe(format, different_argument_sort));
+        assert_ne!(a, observe(format, different_argument_sort.clone()));
+        assert!(!different_argument_sort.has_written_scalar_argument_output(0));
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 }

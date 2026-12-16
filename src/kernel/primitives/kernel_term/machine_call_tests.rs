@@ -477,27 +477,35 @@ fn machine_call_argument_order_and_read_states_remain_distinct() {
     let _session = crate::kernel::VerificationSession::enter();
     let pointer = Address::symbolic(Variable(995802));
     let before = crate::kernel::intern_memory(SymbolicMemory::new());
-    let after = crate::kernel::intern_memory(SymbolicMemory::new().store(
-        pointer.clone(),
-        ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(7u32.into())),
-    ));
-    let calls = [before, after].map(|memory| {
-        SharedPureApplication::intern_fixture(
+    let after = crate::kernel::intern_memory(
+        SymbolicMemory::new().store(pointer.clone(), int32_literal_value(7)),
+    );
+    let exports = KernelTermExport::machine_export_count();
+    let roots = [before, after].map(|memory| {
+        let point = ProgramPoint::at(&memory);
+        let read = int32_read_value(point.clone(), pointer.clone());
+        let application = SharedPureApplication::intern_fixture(
             "read_arg".into(),
-            vec![PureFunctionArgument::Value(int32_read_value(
-                ProgramPoint::at(&memory),
-                pointer.clone(),
-            ))],
-        )
+            vec![PureFunctionArgument::Value(read)],
+        );
+        let exact = KernelTermImport::for_exact_field_inputs()
+            .machine_call(MachineIntegerType::Int32, &application);
+        let common =
+            KernelTermImport::default().machine_call(MachineIntegerType::Int32, &application);
+        assert_eq!(common, exact);
+        let (at, cell, kind) = MachineOperandView::Shared(&exact.children()[0])
+            .written_read_point()
+            .expect("retained read argument");
+        assert!(at.written_read_key() == point.written_read_key());
+        assert_eq!((cell, kind), (pointer.clone(), LoadKind::Int32));
+        assert!(!application.has_written_scalar_argument_output(0));
+        assert!(!application.has_native_call_output());
+        exact
     });
-    let roots = calls
-        .map(|call| KernelTermImport::default().machine_call(MachineIntegerType::Int32, &call));
     assert_ne!(roots[0], roots[1]);
-    let args = [1u32, 2].map(|x| {
-        PureFunctionArgument::Value(ProgramValue::Int32(
-            crate::kernel::RetainedInt32::from_written_word(x.into()),
-        ))
-    });
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+
+    let args = [1u32, 2].map(|x| PureFunctionArgument::Value(int32_literal_value(x)));
     let a = SharedPureApplication::intern_fixture("ordered".into(), args.to_vec());
     let b =
         SharedPureApplication::intern_fixture("ordered".into(), args.into_iter().rev().collect());

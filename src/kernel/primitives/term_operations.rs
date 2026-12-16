@@ -749,7 +749,19 @@ impl OldMachineTerm {
 
     #[cfg(test)]
     pub(crate) fn opaque_conversion(name: impl Into<String>, value: Self) -> Self {
-        Self::rebuild_pure_application(name.into(), vec![value])
+        let name = name.into();
+        if let Some((carrier, bits)) = value.written_literal_bits()
+            && let Some((format, bits)) =
+                crate::kernel::primitives::float_conversion::folded_word_conversion(
+                    &name, carrier, bits,
+                )
+        {
+            return Self::literal_word(format, bits);
+        }
+        Self::PureFunctionApplication {
+            name,
+            arguments: vec![value],
+        }
     }
 
     pub fn var(var: Variable) -> Self {

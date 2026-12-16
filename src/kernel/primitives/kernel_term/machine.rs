@@ -1535,6 +1535,9 @@ impl KernelTermImport {
                     return root.clone();
                 }
                 if self.exact_field_inputs {
+                    if let Some(producer) = application.written_machine_argument(index) {
+                        return producer.producer_root().expect("retained integer argument");
+                    }
                     let argument = application.argument(index);
                     if matches!(argument, PureFunctionArgument::SharedMachine(_)) {
                         // This is a typed input descriptor, not a boxed value
