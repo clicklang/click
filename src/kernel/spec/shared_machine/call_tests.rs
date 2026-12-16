@@ -400,6 +400,88 @@ fn actual_call_producers_keep_all_integer_types_and_nested_arguments() {
     }
 }
 
+fn check_call_argument(value: ProgramValue, expected: &KernelTerm) {
+    let format = MachineIntegerType::from_program_type(value.program_type()).unwrap();
+    let stored = crate::kernel::StoredProgramValue::from(value.clone());
+    let exports = KernelTermExport::machine_export_count();
+    let argument = SpecCallArgument::from_value(SpecValue::Native(value));
+    let (root, carrier) = argument.clone().into_typed_call_operand();
+    assert_eq!(&root, expected);
+    assert_eq!(carrier.unwrap().producer(), expected);
+    assert_eq!(
+        SpecCallArgument::call_operands(vec![argument.clone()]),
+        [expected.clone()]
+    );
+    let payload = call_arguments(vec![argument]).pop().unwrap();
+    for slot in [payload, stored.pure_call_argument()] {
+        let PureFunctionArgument::SharedMachine(word) = &slot else {
+            panic!("expected a shared {format:?} argument");
+        };
+        assert_eq!(word.ty(), format);
+        assert_eq!(word.producer(), expected);
+        assert_eq!(
+            slot.machine_identity(),
+            SharedMachineIntegerTerm::observe_shared(format, expected.clone())
+        );
+    }
+    assert!(!expected.has_cached_machine_leaf());
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+}
+
+#[test]
+fn spec_integer_arguments_keep_signedness_and_argument_order_in_both_call_paths() {
+    let _session = VerificationSession::enter();
+    let mut arguments = Vec::new();
+    let mut expected = Vec::new();
+    for (i, format) in FORMATS[..6].iter().copied().enumerate() {
+        let name = Variable(995860 + i as u64);
+        let root = roots::machine_variable(format, name);
+        let value = format.symbolic_value(name);
+        check_call_argument(value.clone(), &root);
+        arguments.push(SpecExpression::value(value));
+        expected.push(root);
+    }
+    let expression = call_expression(MachineIntegerType::Int32, arguments);
+    let exports = KernelTermExport::machine_export_count();
+    for disabled in [false, true] {
+        let paths = produced_paths(&expression, disabled);
+        let [path] = paths.as_slice() else {
+            panic!("one call path")
+        };
+        let (format, call) = path.value.machine().unwrap();
+        assert_eq!(format, MachineIntegerType::Int32);
+        assert_eq!(call.children(), expected.as_slice());
+        assert!(path.facts.is_empty() && path.obligations.is_empty());
+    }
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+}
+
+#[test]
+fn spec_call_arguments_keep_registered_names_selected_reads_and_nested_calls_distinct() {
+    let _session = VerificationSession::enter();
+    let format = MachineIntegerType::Int32;
+    let read = roots::read_root(
+        format,
+        ExecutionState::new()
+            .begin_function_entry_memory()
+            .program_point(),
+        Address::symbolic(Variable(995870)),
+        LoadKind::Int32,
+    );
+    let (name, selected) = roots::name_integer_read(&read);
+    let named = roots::int32_var(name);
+    assert_ne!(named, selected);
+    for root in [named, selected] {
+        check_call_argument(roots::int32_value(root.clone()), &root);
+        let nested = KernelTerm::fixture_call(
+            KernelType::Program(ProgramType::Int32),
+            "inner".into(),
+            vec![root],
+        );
+        check_call_argument(roots::int32_value(nested.clone()), &nested);
+    }
+}
+
 #[test]
 fn actual_call_results_keep_deferred_bindings_and_wide_cast_refusals() {
     let _session = VerificationSession::enter();
