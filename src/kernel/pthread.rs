@@ -1,11 +1,11 @@
-//! Execution of calls authorized by the selected modeled pthread binding.
+//! Execution of the thread operations a front end's runtime binding names.
 //! The generic call evaluator handles indirect calls and passes the resolved
 //! operation here. Only creation needs the result slot to track its two outcomes.
 
 use super::borrows::empty_checked_borrow_evidence_sequence;
 use super::prelude::*;
-use crate::languages::c::thread_runtime::{
-    MUTEX_STORAGE_ALIGNMENT, MUTEX_STORAGE_BYTES, MutexOperation, PthreadOperation,
+use super::thread_runtime::{
+    MUTEX_STORAGE_ALIGNMENT, MUTEX_STORAGE_BYTES, MutexOperation, ThreadOperation,
 };
 
 /// The modeled mutex operations transfer ordinary resources, including an
@@ -13,7 +13,8 @@ use crate::languages::c::thread_runtime::{
 /// join follow the worker authority protocol: create applies the worker's
 /// checked contract under the authority it transfers, and join returns it.
 pub(super) fn execute_paths(
-    operation: PthreadOperation,
+    operation: ThreadOperation,
+    function_name: &str,
     state: &ExecutionState,
     result_call: Option<u32>,
     arguments: &[ProgramExpression],
@@ -22,7 +23,8 @@ pub(super) fn execute_paths(
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Vec<StatementExecutionPath>> {
     match operation {
-        PthreadOperation::Create => create_paths(
+        ThreadOperation::Create => create_paths(
+            function_name,
             state,
             result_call,
             arguments,
@@ -30,8 +32,8 @@ pub(super) fn execute_paths(
             environment,
             budget,
         ),
-        PthreadOperation::Join => join_paths(state, arguments, assumptions, environment, budget),
-        PthreadOperation::Mutex(op) => {
+        ThreadOperation::Join => join_paths(state, arguments, assumptions, environment, budget),
+        ThreadOperation::Mutex(op) => {
             mutex_paths(state, op, arguments, assumptions, environment, budget)
         }
     }
@@ -505,6 +507,7 @@ fn modeled_pthread_indeterminate_handle(
 }
 
 fn create_paths(
+    function_name: &str,
     state: &ExecutionState,
     result_call: Option<u32>,
     arguments: &[ProgramExpression],
@@ -603,8 +606,7 @@ fn create_paths(
                                 if let Some(source) = &mut obligation.call_requirement_site {
                                     let source = std::sync::Arc::make_mut(source);
                                     let site = std::sync::Arc::make_mut(&mut source.site);
-                                    site.source_callee =
-                                        Some(PthreadOperation::Create.name().into());
+                                    site.source_callee = Some(function_name.into());
                                     site.source_invocation_arguments = Some(invocation.clone());
                                     site.source_arguments = worker_arguments.clone();
                                 }

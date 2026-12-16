@@ -153,7 +153,7 @@ noted, and a new interface must not copy one.
 | Rust | `Range`, `slice::Iter`, `ChunksExact` and `Enumerate` are importer statements (`RangeNext`, `ChunkNext`, ...) over the iterators' fields | `src/languages/rust/charon/`, `src/languages/rust/lowering/` | Contracts of each iterator's `next` |
 | C++ | `std::span` and `std::array` contracts read their objects' layout | `library/cpp/span.interface.click`, `library/cpp/array.interface.click` | Contracts over each object's logical state ([C++ standard library](../reference/language/cpp.md#c-standard-library)) |
 | C | The allocator family is built into the C front end and the kernel | `src/languages/c/` | Justified: allocation is part of C's memory model, not a library call |
-| C | The thread runtime is a selected specification in Rust code | `src/languages/c/thread_runtime.rs` | Justified: it models the runtime, not one function |
+| C | The thread runtime is a selected specification in Rust code: the kernel models thread create/join, shared mutexes and one-shot publication, and the C front end binds the `pthread_*` and C11 atomic names to those operations | `src/kernel/thread_runtime.rs` (model), `src/languages/c/thread_runtime.rs` (name table and binding identity) | Contracts over general thread, lock and publication features, with `pthread_*` as an ordinary interface. The mutex object size (40 bytes, 8-aligned) and the memory-order constants are still kernel constants |
 
 `snprintf` now uses one Click contract over the call's `List<VarArg>`
 ([variadic calls](../reference/language/c.md#variadic-calls)); the caller

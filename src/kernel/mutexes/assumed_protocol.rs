@@ -439,7 +439,7 @@ impl OpaqueMutexAcquisitions {
         mutex: &Address,
         assumptions: &PureFactContext,
     ) -> bool {
-        let bytes = crate::languages::c::thread_runtime::MUTEX_STORAGE_BYTES;
+        let bytes = crate::kernel::thread_runtime::MUTEX_STORAGE_BYTES;
         ledger_storage_write_refusal(
             &self.storage,
             &storage_range(mutex, bytes),
@@ -583,7 +583,7 @@ pub(super) fn opaque_runtime_transition_with_selected_use(
                         MutexInitializationId(
                             identity.initialization.expect("checked initialization"),
                         ),
-                        crate::languages::c::thread_runtime::MUTEX_STORAGE_BYTES,
+                        crate::kernel::thread_runtime::MUTEX_STORAGE_BYTES,
                     ),
                     invariant: None,
                     interface: None,
@@ -674,10 +674,7 @@ pub(super) fn mint_protected_instance(
     };
     let site = ModelFieldMintSite {
         identity,
-        minted_by: &ModelMint::Produced {
-            callee: Arc::from(crate::languages::c::thread_runtime::MutexOperation::Lock.name()),
-            by_proof_step: false,
-        },
+        minted_by: &ModelMint::MutexAcquisition,
         minted_at: acquired_from,
         mint_id: crate::kernel::model_fields::MintId::next(),
     };
@@ -795,10 +792,7 @@ pub(super) fn fresh_protected_payload(
         // A probe of the footprint, never held: no point names it.
         ModelFieldMintSite {
             identity: other_identity,
-            minted_by: &ModelMint::Produced {
-                callee: Arc::from(crate::languages::c::thread_runtime::MutexOperation::Lock.name()),
-                by_proof_step: false,
-            },
+            minted_by: &ModelMint::MutexAcquisition,
             minted_at: None,
             mint_id: crate::kernel::model_fields::MintId::next(),
         },
