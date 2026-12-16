@@ -402,6 +402,11 @@ impl KernelImportedScalar {
     /// call. Its numerical value can be read without materializing the
     /// imported word or changing the identity of the exact input.
     pub(in crate::kernel) fn machine_value(&self) -> Option<ProgramValue> {
+        let (format, root) = self.machine_root()?;
+        machine::wrap_root(format, &root)
+    }
+
+    pub(in crate::kernel) fn machine_root(&self) -> Option<(MachineIntegerType, KernelTerm)> {
         let format = MachineIntegerType::from_program_type(self.carrier)?;
         let input = &self.input().input;
         let root = match input.as_ref() {
@@ -417,7 +422,7 @@ impl KernelImportedScalar {
             }
             WrittenWordInput::Word(slot) => slot.opened(format),
         };
-        machine::wrap_root(format, &root)
+        Some((format, root))
     }
 
     pub(in crate::kernel) fn stored_word_key(&self) -> ScalarStorageKey {
@@ -1833,7 +1838,12 @@ impl KernelTerm {
             .key
             .0
             .call_identity
-            .get_or_init(|| SharedPureApplication::identity_for_machine_roots(name, arguments))
+            .get_or_init(|| {
+                SharedPureApplication::identity_for_argument_roots(
+                    name,
+                    arguments.iter().map(|root| (root, None)),
+                )
+            })
             .as_ref()
     }
 

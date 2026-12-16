@@ -466,34 +466,16 @@ impl KernelTerm {
                 name, slots,
             ));
         }
-        let KernelTermNode::Call { name, arguments } = self.node() else {
+        if !matches!(self.ty(), KernelType::Program(ty) if MachineIntegerType::from_program_type(*ty).is_some())
+        {
             return None;
-        };
-        match self.0.machine_leaf.0.get() {
-            Some(MachineLeaf::Application(application)) => return Some(application.identity()),
-            Some(MachineLeaf::BooleanApplication(_) | MachineLeaf::Read(_)) => return None,
-            #[cfg(test)]
-            Some(MachineLeaf::PredicateOperands(..)) => return None,
-            Some(MachineLeaf::Old(_)) => {}
-            None => {
-                if let Some(identity) =
-                    SharedPureApplication::identity_for_machine_roots(name, arguments)
-                {
-                    return Some(identity);
-                }
-            }
         }
-        let OldMachineTerm::ClickFunctionApplication {
-            name, arguments, ..
-        } = self.machine_conversion_leaf()?
-        else {
-            return None;
-        };
-        Some(SharedPureApplication::identity_for(name, arguments))
+        if let Some(application) = self.captured_machine_application() {
+            return Some(application.identity());
+        }
+        self.call_application_identity().cloned()
     }
 
-    /// The machine output spelling of one Boolean conversion retains its
-    /// original guard without traversing it.
     pub(super) fn written_bool_cast(&self) -> Option<OldMachineTerm> {
         let KernelTermNode::BoolCast {
             destination,

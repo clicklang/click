@@ -5897,6 +5897,22 @@ impl std::hash::Hash for PureFunctionArgument {
     }
 }
 
+impl SharedMachineIntegerTerm {
+    pub(in crate::kernel) fn argument_identity(&self) -> Self {
+        match self.shared_operand() {
+            // A Click call root is keyed by its application identity,
+            // kept on the root: no walk over its arguments.
+            Some(root) if root.call_application_identity().is_some() => {
+                SharedMachineIntegerTerm::from_shared(self.ty(), root.clone())
+                    .expect("typed shared machine argument")
+            }
+            Some(root) => SharedMachineIntegerTerm::observe_shared(self.ty(), root.clone())
+                .expect("typed shared machine argument"),
+            None => self.clone(),
+        }
+    }
+}
+
 impl PureFunctionArgument {
     /// An algebraic argument from its written form.
     pub fn algebraic(value: AlgebraicTerm) -> Self {
@@ -5907,17 +5923,7 @@ impl PureFunctionArgument {
     /// its exact producer payload; only checking asks for this observation.
     pub(crate) fn machine_identity(&self) -> Option<SharedMachineIntegerTerm> {
         match self {
-            Self::SharedMachine(value) => Some(match value.shared_operand() {
-                // A Click call root is keyed by its application identity,
-                // kept on the root: no walk over its arguments.
-                Some(root) if root.call_application_identity().is_some() => {
-                    SharedMachineIntegerTerm::from_shared(value.ty(), root.clone())
-                        .expect("typed shared machine argument")
-                }
-                Some(root) => SharedMachineIntegerTerm::observe_shared(value.ty(), root.clone())
-                    .expect("typed shared machine argument"),
-                None => value.clone(),
-            }),
+            Self::SharedMachine(value) => Some(value.argument_identity()),
             Self::Value(value) => {
                 let (format, bits) = value.written_integer_root()?;
                 if let ProgramValue::UInt64(word) = value {

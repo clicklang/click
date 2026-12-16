@@ -375,17 +375,15 @@ fn collect_float_root(
             }
         }
         Node::FloatCall(call) => {
-            let mut export = KernelTermExport::default();
             let arguments = call
                 .arguments
                 .iter()
-                .zip(&call.shared_machine_arguments)
-                .map(|(argument, carrier)| match carrier {
-                    Some(value) => PureFunctionArgument::SharedMachine(value.clone()),
-                    None => export.argument(argument).expect("float call argument"),
-                })
-                .collect::<Vec<_>>();
-            atoms.insert(click_function_atom_key(&call.name, &arguments));
+                .zip(call.shared_machine_arguments.iter().map(Option::as_ref));
+            atoms.insert(BitvectorEqualityAtomKey::ClickFunctionApplication {
+                name: call.name.clone(),
+                identity: SharedPureApplication::identity_for_argument_roots(&call.name, arguments)
+                    .expect("typed float call arguments"),
+            });
         }
         Node::ImportedScalar(_) => collect_word_input(root, atoms, seen, pending),
         Node::ObservedArgument(_) | Node::CallArgument(_) | Node::NativeDescriptor(_) => {
@@ -798,6 +796,46 @@ mod tests {
                 assert!(!root.has_cached_machine_leaf());
             }
         }
+    }
+
+    #[test]
+    fn float_call_atoms_use_the_selected_carrier_and_keep_array_arguments_cold() {
+        use crate::kernel::{KernelTermExport, Pointer};
+        let _session = crate::kernel::VerificationSession::enter();
+        let variable = Variable(1005415);
+        let pointer = Pointer::new(
+            Address::symbolic(Variable(1005416)),
+            ProgramType::Int32Pointer,
+        );
+        let root = KernelTerm::shared_pointer_value(pointer.shared().clone());
+        let array = KernelTerm::shared_array_reference(None, root.clone(), ProgramType::Int32);
+        let expected = click_function_atom_key(
+            "from_array",
+            &[
+                PureFunctionArgument::Value(test_terms::int32_value(int32_var(variable))),
+                PureFunctionArgument::ArrayRef {
+                    point: None,
+                    pointer: ProgramValue::Pointer(pointer),
+                    element_type: ProgramType::Int32,
+                },
+            ],
+        );
+        let exports = KernelTermExport::machine_export_count();
+        for ty in [MachineIntegerType::Int32, MachineIntegerType::UInt32] {
+            let value = KernelTerm::variable(KernelType::Program(ty.program_type()), variable);
+            let carrier = SharedMachineIntegerTerm::from_shared(ty, value.clone()).unwrap();
+            let call = KernelTerm::float_call(
+                KernelFloatType::Float32,
+                "from_array".into(),
+                vec![(value, Some(carrier)), (array.clone(), None)],
+            );
+            let mut atoms = BTreeSet::new();
+            collect_float_root(&call, &mut atoms, &mut BTreeSet::new(), &mut Vec::new());
+            assert_eq!(atoms.len(), 1);
+            assert_eq!(atoms.contains(&expected), ty == MachineIntegerType::Int32);
+        }
+        assert!(!root.has_cached_native_argument() && !array.has_cached_native_argument());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]

@@ -358,6 +358,68 @@ impl PureApplicationArgumentKey {
             .map(Self::Machine)
     }
 
+    fn from_root(argument: &KernelTerm) -> Option<Self> {
+        if let Some(key) = argument
+            .written_scalar_slot()
+            .and_then(Self::from_scalar_producer)
+        {
+            return Some(key);
+        }
+        if let Some(descriptor) = argument.written_argument() {
+            return Some(Self::from_descriptor(descriptor));
+        }
+        if argument.ty() == &KernelType::Bool
+            && let Some(identity) = BooleanOperandView::Shared(argument).call_identity()
+        {
+            return Some(Self::BooleanCall(identity));
+        }
+        if let Some(float) = FloatOperandView::from_shared(argument) {
+            return Some(Self::Float(
+                float.format().program_type(),
+                argument.scalar_storage_key(),
+            ));
+        }
+        if argument.ty() == &KernelType::Integer {
+            let key = ArgumentKey::Integer(SharedIntegerTerm::from_root(argument.clone()));
+            return Some(Self::Descriptor(key));
+        }
+        if let KernelType::Algebraic(ty) = argument.ty() {
+            return Some(match argument.node() {
+                KernelTermNode::Variable(variable) => {
+                    Self::AlgebraicVariable(ty.clone(), *variable)
+                }
+                _ => Self::Descriptor(ArgumentKey::shared(argument)),
+            });
+        }
+        if matches!(argument.node(), KernelTermNode::ArrayReference { .. }) {
+            let ArgumentKey::Array(key) = ArgumentKey::shared(argument) else {
+                unreachable!("retained array argument key");
+            };
+            return Some(Self::Array(key));
+        }
+        if matches!(
+            argument.ty(),
+            KernelType::Bool | KernelType::Program(ProgramType::Bool)
+        ) || argument.pointer_payload().is_some()
+            || matches!(argument.node(), KernelTermNode::ProgramParameter { .. })
+        {
+            return Some(Self::Descriptor(ArgumentKey::shared(argument)));
+        }
+        if let KernelTermNode::ImportedScalar(input) = argument.node() {
+            let (format, root) = input.machine_root()?;
+            return SharedMachineIntegerTerm::observe_shared(format, root).map(Self::Machine);
+        }
+        if !argument.is_shared_machine_operand() {
+            return None;
+        }
+        let KernelType::Program(ty) = argument.ty() else {
+            return None;
+        };
+        let format = MachineIntegerType::from_program_type(*ty)?;
+        let identity = SharedMachineIntegerTerm::observe_shared(format, argument.clone())?;
+        Some(Self::Machine(identity))
+    }
+
     fn from_descriptor(argument: &PureFunctionArgument) -> Self {
         if let PureFunctionArgument::Value(ProgramValue::Bool(word)) = argument
             && let Some((MachineIntegerType::UInt8, condition)) = word.cast_operand()
@@ -797,67 +859,16 @@ impl SharedPureApplication {
         Self::intern_identity(name, keys)
     }
 
-    pub(in crate::kernel::primitives) fn identity_for_machine_roots(
+    pub(in crate::kernel) fn identity_for_argument_roots<'a>(
         name: &str,
-        arguments: &[KernelTerm],
+        arguments: impl Iterator<Item = (&'a KernelTerm, Option<&'a SharedMachineIntegerTerm>)>,
     ) -> Option<Arc<PureApplicationIdentity>> {
         let keys = arguments
-            .iter()
-            .map(|argument| {
-                if let Some(key) = argument
-                    .written_scalar_slot()
-                    .and_then(PureApplicationArgumentKey::from_scalar_producer)
-                {
-                    return Some(key);
-                }
-                if let Some(descriptor) = argument.written_argument() {
-                    return Some(PureApplicationArgumentKey::from_descriptor(descriptor));
-                }
-                if argument.ty() == &KernelType::Bool
-                    && let Some(identity) = BooleanOperandView::Shared(argument).call_identity()
-                {
-                    return Some(PureApplicationArgumentKey::BooleanCall(identity));
-                }
-                if let Some(float) = FloatOperandView::from_shared(argument) {
-                    return Some(PureApplicationArgumentKey::Float(
-                        float.format().program_type(),
-                        argument.scalar_storage_key(),
-                    ));
-                }
-                if argument.ty() == &KernelType::Integer {
-                    let key = ArgumentKey::Integer(SharedIntegerTerm::from_root(argument.clone()));
-                    return Some(PureApplicationArgumentKey::Descriptor(key));
-                }
-                if let KernelType::Algebraic(ty) = argument.ty() {
-                    return Some(match argument.node() {
-                        KernelTermNode::Variable(variable) => {
-                            PureApplicationArgumentKey::AlgebraicVariable(ty.clone(), *variable)
-                        }
-                        _ => PureApplicationArgumentKey::Descriptor(ArgumentKey::shared(argument)),
-                    });
-                }
-                if matches!(argument.node(), KernelTermNode::ArrayReference { .. }) {
-                    let ArgumentKey::Array(key) = ArgumentKey::shared(argument) else {
-                        unreachable!("retained array argument key");
-                    };
-                    return Some(PureApplicationArgumentKey::Array(key));
-                }
-                if argument.pointer_payload().is_some()
-                    || matches!(argument.node(), KernelTermNode::ProgramParameter { .. })
-                {
-                    return Some(PureApplicationArgumentKey::Descriptor(ArgumentKey::shared(
-                        argument,
-                    )));
-                }
-                if !argument.is_shared_machine_operand() {
-                    return None;
-                }
-                let KernelType::Program(ty) = argument.ty() else {
-                    return None;
-                };
-                let format = MachineIntegerType::from_program_type(*ty)?;
-                let identity = SharedMachineIntegerTerm::observe_shared(format, argument.clone())?;
-                Some(PureApplicationArgumentKey::Machine(identity))
+            .map(|(argument, selected)| match selected {
+                Some(value) => Some(PureApplicationArgumentKey::Machine(
+                    value.argument_identity(),
+                )),
+                None => PureApplicationArgumentKey::from_root(argument),
             })
             .collect::<Option<Vec<_>>>()?;
         Some(Self::intern_identity(name, keys))
