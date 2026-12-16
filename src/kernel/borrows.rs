@@ -4995,6 +4995,25 @@ impl BorrowLedger {
         self.storage.data.arena == participant.arena
     }
 
+    fn next_borrow_ids(&self) -> (BorrowScopeId, BorrowId, BorrowShareId) {
+        let data = &self.storage.data;
+        let arena = data.arena;
+        (
+            BorrowScopeId {
+                arena,
+                ordinal: data.next_scope,
+            },
+            BorrowId {
+                arena,
+                ordinal: data.next_borrow,
+            },
+            BorrowShareId {
+                arena,
+                ordinal: data.next_share,
+            },
+        )
+    }
+
     pub(crate) fn lend(
         &self,
         lender: BorrowParticipantId,
@@ -5016,18 +5035,7 @@ impl BorrowLedger {
         ) {
             return Err(BorrowRefusal::UnsupportedResource);
         }
-        let scope = BorrowScopeId {
-            arena: self.storage.data.arena,
-            ordinal: self.storage.data.next_scope,
-        };
-        let borrow = BorrowId {
-            arena: self.storage.data.arena,
-            ordinal: self.storage.data.next_borrow,
-        };
-        let root = BorrowShareId {
-            arena: self.storage.data.arena,
-            ordinal: self.storage.data.next_share,
-        };
+        let (scope, borrow, root) = self.next_borrow_ids();
         let evidence = BorrowTransitionEvidence::Lend {
             lender,
             borrower,
@@ -5076,18 +5084,7 @@ impl BorrowLedger {
         if !is_mutex_lifetime_owner(&escrow) {
             return Err(BorrowRefusal::UnsupportedResource);
         }
-        let scope = BorrowScopeId {
-            arena: self.storage.data.arena,
-            ordinal: self.storage.data.next_scope,
-        };
-        let borrow = BorrowId {
-            arena: self.storage.data.arena,
-            ordinal: self.storage.data.next_borrow,
-        };
-        let root = BorrowShareId {
-            arena: self.storage.data.arena,
-            ordinal: self.storage.data.next_share,
-        };
+        let (scope, borrow, root) = self.next_borrow_ids();
         let transition = self.issue(BorrowTransitionEvidence::Lend {
             lender,
             borrower,
@@ -5252,19 +5249,7 @@ impl BorrowLedger {
         mutex: super::Address,
         protected: Option<ResourceDescription>,
     ) -> Result<(Self, MutexUseContractInput), BorrowRefusal> {
-        let arena = self.storage.data.arena;
-        let scope = BorrowScopeId {
-            arena,
-            ordinal: self.storage.data.next_scope,
-        };
-        let borrow = BorrowId {
-            arena,
-            ordinal: self.storage.data.next_borrow,
-        };
-        let root = BorrowShareId {
-            arena,
-            ordinal: self.storage.data.next_share,
-        };
+        let (scope, borrow, root) = self.next_borrow_ids();
         let transition = self.issue(BorrowTransitionEvidence::BorrowedMutexUseRoot {
             holder,
             support,
@@ -5386,18 +5371,7 @@ impl BorrowLedger {
         lender: BorrowParticipantId,
         borrower: BorrowParticipantId,
     ) -> Result<(Self, MutexUseBorrow, CheckedBorrowTransition), BorrowRefusal> {
-        let scope = BorrowScopeId {
-            arena: self.storage.data.arena,
-            ordinal: self.storage.data.next_scope,
-        };
-        let borrow = BorrowId {
-            arena: self.storage.data.arena,
-            ordinal: self.storage.data.next_borrow,
-        };
-        let root = BorrowShareId {
-            arena: self.storage.data.arena,
-            ordinal: self.storage.data.next_share,
-        };
+        let (scope, borrow, root) = self.next_borrow_ids();
         let transition = self.issue(BorrowTransitionEvidence::Reborrow {
             parent: ReborrowBinding::MutexUse(parent),
             lender,
@@ -5532,18 +5506,7 @@ impl BorrowLedger {
             }
             _ => return Err(BorrowRefusal::UnsupportedResource),
         };
-        let scope = BorrowScopeId {
-            arena: self.storage.data.arena,
-            ordinal: self.storage.data.next_scope,
-        };
-        let borrow = BorrowId {
-            arena: self.storage.data.arena,
-            ordinal: self.storage.data.next_borrow,
-        };
-        let root = BorrowShareId {
-            arena: self.storage.data.arena,
-            ordinal: self.storage.data.next_share,
-        };
+        let (scope, borrow, root) = self.next_borrow_ids();
         let evidence = BorrowTransitionEvidence::BorrowedRoot {
             local,
             holder,
@@ -5599,18 +5562,7 @@ impl BorrowLedger {
         {
             return Err(BorrowRefusal::UnsupportedResource);
         }
-        let scope = BorrowScopeId {
-            arena: self.storage.data.arena,
-            ordinal: self.storage.data.next_scope,
-        };
-        let borrow = BorrowId {
-            arena: self.storage.data.arena,
-            ordinal: self.storage.data.next_borrow,
-        };
-        let root = BorrowShareId {
-            arena: self.storage.data.arena,
-            ordinal: self.storage.data.next_share,
-        };
+        let (scope, borrow, root) = self.next_borrow_ids();
         let evidence = BorrowTransitionEvidence::LendComposite {
             lender,
             borrower,
@@ -6067,18 +6019,7 @@ impl BorrowLedger {
     ) -> Result<BorrowOpening, BorrowRefusal> {
         self.validate_view_binding(parent.clone(), lender)?;
         self.require_participant(borrower)?;
-        let scope = BorrowScopeId {
-            arena: self.storage.data.arena,
-            ordinal: self.storage.data.next_scope,
-        };
-        let borrow = BorrowId {
-            arena: self.storage.data.arena,
-            ordinal: self.storage.data.next_borrow,
-        };
-        let root = BorrowShareId {
-            arena: self.storage.data.arena,
-            ordinal: self.storage.data.next_share,
-        };
+        let (scope, borrow, root) = self.next_borrow_ids();
         let evidence = BorrowTransitionEvidence::Reborrow {
             parent: ReborrowBinding::View(parent.clone()),
             lender,
