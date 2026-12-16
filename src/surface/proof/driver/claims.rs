@@ -3469,11 +3469,7 @@ fn close_post_execution_claims_with_solve<'a, 'e, 'f>(
                 completed.completed_proposition()?,
             ),
         )?;
-        // A written closer acts on this claim alone. The implicit tail
-        // still owes any later claims after completing a partial split.
-        if !implicit_closer {
-            return Ok(());
-        }
+        return Ok(());
     }
     // A divergent path has no outcome to prove
     // claims against. Its checked execution theorem
@@ -5068,7 +5064,6 @@ pub(super) fn finish_ordered_proof<'a>(
                     let mut post_execution_count = 0;
                     let mut deferred_locals = DeferredOutcomeLocals::default();
                     let mut outcome_open_scopes = Vec::new();
-                    let mut finished_split = None;
                     while let Some(deferred) = {
                         // A checked closer belongs at its source occurrence,
                         // before the next post-return tactic. Include it in
@@ -5084,22 +5079,6 @@ pub(super) fn finish_ordered_proof<'a>(
                             routed_by_arm,
                         )?
                     } {
-                        // The remaining contract closing operations can still
-                        // consume explicit closers in an expanded proof.
-                        if let Some(name) = finished_split
-                            && !matches!(
-                                deferred.tactic,
-                                PostExecutionTactic::ImplicitSolve
-                                    | PostExecutionTactic::Solve
-                                    | PostExecutionTactic::Leaf(
-                                        ProofTactic::Close | ProofTactic::CloseByFact
-                                    )
-                            )
-                        {
-                            return Err(proof
-                                .at_source_tactic(deferred.source_index)
-                                .no_split_continuation(name));
-                        }
                         let post_execution_index = post_execution_count;
                         post_execution_count += 1;
                         visits_selected_capture |= path_capture.is_some_and(|capture| {
@@ -5518,17 +5497,6 @@ pub(super) fn finish_ordered_proof<'a>(
                                             proof.completed_proposition()?,
                                         ),
                                     )?;
-                                    // Only a checked split that discharged the last
-                                    // claim leaves no continuation for the next step.
-                                    if matches!(
-                                        tactic,
-                                        ProofTactic::If(_)
-                                            | ProofTactic::Cases(_)
-                                            | ProofTactic::Match(_)
-                                    ) && main_goal_claim(&outcome_proof, &closures)?.is_none()
-                                    {
-                                        finished_split = Some(tactic_name(tactic));
-                                    }
                                 } else {
                                     let introduces_scope = opened.introduces_scope
                                         || matches!(
