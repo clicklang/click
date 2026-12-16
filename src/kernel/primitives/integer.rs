@@ -4700,7 +4700,35 @@ mod tests {
                 assert!(selected.retained_written_operand().is_none());
                 assert!(recovered.retained_written_operand().is_none());
                 assert_eq!(recovered.id(), selected.id());
-                for producer in [root, recovered.producer()] {
+                let argument = PureFunctionArgument::SharedMachine(selected.clone());
+                let imported = KernelTermImport::default().argument(&argument);
+                assert_eq!(imported.id(), root.id());
+                let expected = SharedPureApplication::identity_for_argument_roots(
+                    "address_input",
+                    [(root, None)].into_iter(),
+                )
+                .unwrap();
+                let selected_key = SharedPureApplication::identity_for_argument_roots(
+                    "address_input",
+                    [(root, Some(selected))].into_iter(),
+                )
+                .unwrap();
+                assert_eq!(selected_key, expected);
+                assert_eq!(
+                    SharedPureApplication::identity_for("address_input", &[argument]),
+                    expected
+                );
+                let other = SharedMachineIntegerTerm::from_selected_address_root(
+                    MachineIntegerType::Int64,
+                    root,
+                )
+                .unwrap();
+                let signed = KernelTermImport::default()
+                    .argument(&PureFunctionArgument::SharedMachine(other.clone()));
+                assert_eq!(signed.ty(), &KernelType::Program(ProgramType::Int64));
+                assert!(other.retained_written_operand().is_none());
+                assert!(selected.retained_written_operand().is_none());
+                for producer in [root, recovered.producer(), &imported, &signed] {
                     let KernelTermNode::IntegerAddress {
                         address: pointer,
                         object_class,
