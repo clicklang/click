@@ -5603,10 +5603,10 @@ mod pointer_integer_cast_identity_tests {
                 assert_eq!(pointer.address(), &Address::null());
             } else {
                 assert_eq!(pointer.provenance(), source.provenance());
-                let operand = pointer.integer_cast_operand().expect("numeric address");
-                let (_, selected) = operand.written_machine_read().expect("selected read");
+                let operand = pointer.integer_cast_root().expect("numeric address");
+                let selected = operand.owned_integer_read().expect("selected read");
                 assert_eq!(selected.identity(), read.identity());
-                assert!(!operand.has_written_machine_output());
+                assert!(!operand.has_machine_leaf_output());
             }
         }
         assert_eq!(KernelTermExport::machine_export_count(), exports);

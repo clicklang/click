@@ -741,15 +741,15 @@ fn rewriting_integer_address_zero_keeps_canonical_null_and_displacement() {
                 let AddressBase::PureFunctionApplication(application) = output.base.clone() else {
                     panic!("a nonzero integer must retain its opaque address")
                 };
-                let word = application.integer_address_operand().unwrap();
+                let word = application.integer_address_root().unwrap();
                 assert_eq!(
-                    word.written_machine_leaf(),
+                    MachineOperandView::Shared(word).written_leaf(),
                     Some(WrittenMachineLeaf::Literal(
                         MachineIntegerType::UInt64,
                         u128::from(value & !3),
                     )),
                 );
-                assert!(!word.has_written_machine_output());
+                assert!(!word.has_machine_leaf_output());
             }
         }
     }
@@ -779,14 +779,17 @@ fn reconstructed_pointer_substitution_keeps_its_selected_read_cold() {
     let AddressBase::PureFunctionApplication(application) = &output.base else {
         panic!("expected reconstructed address");
     };
-    let word = application.integer_address_operand().unwrap();
-    let (format, selected) = word.written_machine_read().expect("rewritten read");
+    let word = application.integer_address_root().unwrap();
+    let selected = word.owned_integer_read().expect("rewritten read");
     let (selected_point, selected_cell, kind) = selected.written_read_parts();
-    assert_eq!(format, MachineIntegerType::UInt64);
+    assert_eq!(
+        word.ty(),
+        &crate::kernel::KernelType::Program(crate::kernel::ProgramType::UInt64)
+    );
     assert_eq!(kind, LoadKind::Bits64);
     assert_eq!(selected_cell, &target);
     assert!(selected_point.written_read_key() == point.written_read_key());
-    assert!(!word.has_written_machine_output());
+    assert!(!word.has_machine_leaf_output());
     assert_eq!(KernelTermExport::machine_export_count(), exports);
 
     restore_load_variable_registry(&unregistered);
@@ -794,7 +797,7 @@ fn reconstructed_pointer_substitution_keeps_its_selected_read_cold() {
     let mut rewrite = TermRewrite::for_pointer_exact(&source, &target);
     assert_eq!(rewrite.pointer(&output), output);
     assert!(rewrite.refusal().is_some());
-    assert!(!word.has_written_machine_output());
+    assert!(!word.has_machine_leaf_output());
 }
 
 #[test]

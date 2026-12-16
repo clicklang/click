@@ -7274,12 +7274,8 @@ pub(in crate::surface) fn cast_target_spelling(
 /// diagnostic renderer both spell `(word as (T *))` from it.
 pub(in crate::surface) fn integer_pointer_cast(
     pointer: &crate::kernel::Pointer,
-) -> Option<(
-    &crate::kernel::RetainedProgramValue,
-    ProgramType,
-    Option<String>,
-)> {
-    let word = pointer.integer_cast_operand()?;
+) -> Option<(&crate::kernel::KernelTerm, ProgramType, Option<String>)> {
+    let word = pointer.integer_cast_root()?;
     let pointee_struct = match pointer.object_class() {
         Some(crate::kernel::effective_type::CAccessClass::Struct(class)) => {
             Some(class.tag().to_string())

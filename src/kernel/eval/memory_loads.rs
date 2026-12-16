@@ -8817,16 +8817,19 @@ mod tests {
             panic!("expected a pointer");
         };
         let operand = pointer
-            .integer_cast_operand()
+            .integer_cast_root()
             .expect("reconstructed address word");
-        let (format, actual) = operand.written_machine_read().expect("selected read");
+        let actual = operand.owned_integer_read().expect("selected read");
         let (selected, address, kind) = actual.written_read_parts();
-        assert_eq!(format, MachineIntegerType::UInt64);
+        assert_eq!(
+            operand.ty(),
+            &crate::kernel::KernelType::Program(crate::kernel::ProgramType::UInt64)
+        );
         assert!(selected.written_read_key() == point.written_read_key());
         assert_eq!((address, kind), (&selected_cell, LoadKind::Bits64));
         assert_eq!(actual.identity(), read.identity());
         assert_eq!(pointer.provenance(), &provenance);
-        assert!(!operand.has_written_machine_output());
+        assert!(!operand.has_machine_leaf_output());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
 
         assert_eq!(
@@ -8892,13 +8895,16 @@ mod tests {
         let actual = complete.pointer.address();
         let carrier = actual
             .shared()
-            .integer_address_operand()
+            .integer_address_root()
             .expect("written numeric address");
-        let (format, held_read) = carrier.written_machine_read().unwrap();
-        assert_eq!(format, MachineIntegerType::UInt64);
+        let held_read = carrier.owned_integer_read().unwrap();
+        assert_eq!(
+            carrier.ty(),
+            &crate::kernel::KernelType::Program(crate::kernel::ProgramType::UInt64)
+        );
         assert_eq!(held_read.identity(), projected_read.identity());
         assert!(held_read.written_read_parts().0.written_read_key() == exact.written_read_key());
-        assert!(!carrier.has_written_machine_output());
+        assert!(!carrier.has_machine_leaf_output());
         let expected =
             Pointer::from_read_at(actual.clone(), ProgramType::VoidPointer, &exact, &address);
         assert_eq!(*complete.pointer, expected);

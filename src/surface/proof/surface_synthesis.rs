@@ -6513,7 +6513,7 @@ fn synthesize_pointer_equality_proposition(
                 }
                 // A null test or reflexive address comparison can use the
                 // stored word even when no source name holds the pointer.
-                if let Some(word) = address.integer_address_operand()
+                if let Some(word) = address.integer_address_root()
                     && (pair.contains(Address::null().shared()) || pair[0].syntax_equal(&pair[1]))
                 {
                     return raise_integer_address_pointer(
@@ -6648,7 +6648,7 @@ fn raise_pointer_comparison(
                         name.into(),
                     )));
                 }
-                if shared_address || value.node().address.integer_address_operand().is_some() {
+                if shared_address || value.node().address.integer_address_root().is_some() {
                     return synthesize_pointer_equality_operand(
                         &value.export().ok()?,
                         inputs.parameter_binding,
@@ -6720,8 +6720,7 @@ fn can_bind_saved_pointer_address(
 ) -> bool {
     let left = &left.node().address;
     let right = &right.node().address;
-    left != right
-        && left.integer_address_operand().is_some() != right.integer_address_operand().is_some()
+    left != right && left.integer_address_root().is_some() != right.integer_address_root().is_some()
 }
 
 // Definedness names the written operation, even when a local holds its
@@ -7238,7 +7237,7 @@ fn raise_whole_pointer(
                 // A constructor or call argument retains the whole converted
                 // pointer. Its word and declared cast type give it a spelling
                 // even when the address alone has no pointer expression.
-                pointer.shared().node().address.integer_address_operand()?;
+                pointer.shared().node().address.integer_address_root()?;
                 synthesize_pointer_equality_operand(
                     pointer,
                     parameter_binding,
@@ -11426,8 +11425,10 @@ fn synthesize_cell_place(
     // A rewritten cell address carries the masked word, with no pointer
     // domain to decode. Spell the load at that numerical address directly.
     if matches!(value_type, ProgramType::UInt64 | ProgramType::Pointer)
-        && let Some(word) = pointer.shared().integer_address_operand()
-        && let Some((MachineIntegerType::UInt64, word)) = word.value().written_machine()
+        && let Some(word) = pointer
+            .shared()
+            .integer_address_root()
+            .map(MachineOperandView::Shared)
         && matches!(word.binary(), Some((_, MachineBinaryOp::BitwiseAnd, _)))
         && let Some(word) = raise_written_word(word, parameter_binding, state, bound_variables)
     {
@@ -11458,7 +11459,7 @@ fn synthesize_cell_place(
             })
         })
         .or_else(|| {
-            if let Some(word) = pointer.shared().integer_address_operand() {
+            if let Some(word) = pointer.shared().integer_address_root() {
                 return raise_integer_address_pointer(
                     word,
                     parameter_binding,
@@ -11476,7 +11477,7 @@ fn synthesize_cell_place(
             };
             let bytes = u32::try_from(bytes).ok().filter(|bytes| *bytes != 0)?;
             let origin = pointer.with_offset(AddressOffset::constant(0));
-            let word = origin.shared().integer_address_operand()?;
+            let word = origin.shared().integer_address_root()?;
             let cast =
                 raise_integer_address_pointer(word, parameter_binding, state, bound_variables)?;
             synthesize_byte_offset(cast, bytes)
@@ -12375,7 +12376,7 @@ fn raise_integer_address(
         pointee_constant: false,
         explicit_qualification: false,
     };
-    let expression = if let Some(operand) = pointer.shared().integer_address_operand() {
+    let expression = if let Some(operand) = pointer.shared().integer_address_root() {
         raise_integer_address_pointer(operand, parameter_binding, state, bound_variables)?
     } else if let Some(field) = synthesize_pointer_model_field(pointer, None, state) {
         field
@@ -12397,14 +12398,12 @@ fn raise_integer_address(
 /// The source conversion of an integer-derived address, with its bits
 /// read at their recorded point.
 fn raise_integer_address_pointer(
-    word: &crate::kernel::RetainedProgramValue,
+    root: &KernelTerm,
     parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxTerm> {
-    let (MachineIntegerType::UInt64, word) = word.value().written_machine()? else {
-        return None;
-    };
+    let word = MachineOperandView::Shared(root);
     let masked = match word.binary() {
         Some((_, MachineBinaryOp::BitwiseAnd, [left, right]))
             if left.written_literal_bits().is_some() =>
@@ -14597,10 +14596,13 @@ fn synthesize_pointer_equality_operand(
         )
         .and_then(|source| synthesize_raw_pointer_view(source, value.program_type()))
     {
-        let word = if let Some(operand) = value.integer_cast_operand() {
-            operand.value().written_machine().and_then(|(_, word)| {
-                raise_written_word(word, parameter_binding, state, bound_variables)
-            })
+        let word = if let Some(operand) = value.integer_cast_root() {
+            raise_written_word(
+                MachineOperandView::Shared(operand),
+                parameter_binding,
+                state,
+                bound_variables,
+            )
         } else {
             raise_integer_address(value.address(), parameter_binding, state, bound_variables)
         };
@@ -14614,7 +14616,7 @@ fn synthesize_pointer_equality_operand(
     // A pointer converted from an integer word is the written conversion,
     // `(word) as (T *)`, unless a C local holds exactly this conversion: the
     // assignment that made it retains that local's name for it.
-    if let Some((operand, target_type, pointee_struct)) =
+    if let Some((root, target_type, pointee_struct)) =
         crate::surface::diagnostics::integer_pointer_cast(value)
     {
         if let Some(local) = state
@@ -14631,18 +14633,7 @@ fn synthesize_pointer_equality_operand(
         use crate::surface::proof::raise_lower_audit::note_reason;
         // The word is unsigned; spelled from its bare bits, a 64-bit read
         // would default to `int64` and lower with a conversion.
-        let root = match operand.producer_root() {
-            Some(root) => root,
-            None => match operand.value().written_machine()? {
-                (MachineIntegerType::UInt64, MachineOperandView::Shared(root)) => root.clone(),
-                (MachineIntegerType::UInt64, MachineOperandView::Old(word)) => {
-                    crate::kernel::KernelTermImport::for_exact_field_inputs()
-                        .machine(MachineIntegerType::UInt64, word)
-                }
-                _ => unreachable!("uint64 integer address"),
-            },
-        };
-        let bits = MachineOperandView::Shared(&root);
+        let bits = MachineOperandView::Shared(root);
         let (read, format, mask_on_left) = match bits.binary() {
             Some((format, MachineBinaryOp::BitwiseAnd, [left, right]))
                 if left.written_literal_bits().is_some()
@@ -14676,7 +14667,7 @@ fn synthesize_pointer_equality_operand(
             && value.shared().node().array.owner() == Some(value.provenance().shared())
             && let Some(BinderAddressed::Own(pointer)) =
                 binder_addressed_pointer_at_address(value.provenance(), || true, bound_variables)
-            && let Some(word) = raise_kernel_term(&root, parameter_binding, state, bound_variables)
+            && let Some(word) = raise_kernel_term(root, parameter_binding, state, bound_variables)
         {
             return Some(SyntaxTerm::Call {
                 name: crate::surface::WITH_ADDRESS.into(),
@@ -14710,7 +14701,7 @@ fn synthesize_pointer_equality_operand(
             .then_some(origin)
         });
         let cast_at = |selected: &ExecutionState, cell: Option<(&Address, bool)>| {
-            let Some(word) = raise_kernel_term(&root, parameter_binding, selected, bound_variables)
+            let Some(word) = raise_kernel_term(root, parameter_binding, selected, bound_variables)
             else {
                 note_reason(|| "integer-converted pointer: its word has no spelling".into());
                 return None;
@@ -14767,7 +14758,7 @@ fn synthesize_pointer_equality_operand(
                 cast_at(selected, Some((&origin.defining_address, false)))
             })
             && let Some(source) = with_root_bounds(source)
-            && let Some(word) = raise_kernel_term(&root, parameter_binding, state, bound_variables)
+            && let Some(word) = raise_kernel_term(root, parameter_binding, state, bound_variables)
         {
             return Some(SyntaxTerm::Call {
                 name: crate::surface::WITH_ADDRESS.into(),
@@ -14804,7 +14795,7 @@ fn synthesize_pointer_equality_operand(
                 None,
                 false,
             )
-            && let Some(word) = raise_kernel_term(&root, parameter_binding, state, bound_variables)
+            && let Some(word) = raise_kernel_term(root, parameter_binding, state, bound_variables)
         {
             return Some(SyntaxTerm::Call {
                 name: crate::surface::WITH_ADDRESS.into(),
@@ -14820,7 +14811,7 @@ fn synthesize_pointer_equality_operand(
                 state,
                 bound_variables,
             )
-            && let Some(word) = raise_kernel_term(&root, parameter_binding, state, bound_variables)
+            && let Some(word) = raise_kernel_term(root, parameter_binding, state, bound_variables)
         {
             return Some(SyntaxTerm::Call {
                 name: crate::surface::WITH_ADDRESS.into(),
@@ -14843,7 +14834,7 @@ fn synthesize_pointer_equality_operand(
                 state,
                 bound_variables,
             )
-            && let Some(word) = raise_kernel_term(&root, parameter_binding, state, bound_variables)
+            && let Some(word) = raise_kernel_term(root, parameter_binding, state, bound_variables)
         {
             return Some(SyntaxTerm::Call {
                 name: crate::surface::WITH_ADDRESS.into(),

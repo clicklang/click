@@ -56,12 +56,7 @@ pub(in crate::kernel) fn checked_value(
     // The opaque bounds owner identifies the complete written read. A member
     // selection or other pointer conversion may have supplied different bounds.
     let origin = cast.complete_word_read_origin()?;
-    let operand = cast.integer_cast_operand()?;
-    let root = operand.producer_root();
-    let bits = match &root {
-        Some(root) => MachineOperandView::Shared(root),
-        None => operand.value().written_machine()?.1,
-    };
+    let bits = MachineOperandView::Shared(cast.integer_cast_root()?);
     let ((point, cell, kind), mask) = match bits.binary() {
         Some((
             format @ (MachineIntegerType::Int64 | MachineIntegerType::UInt64),
@@ -192,10 +187,9 @@ mod tests {
                     &point,
                     &cell,
                 );
-                let operand = cast.integer_cast_operand().unwrap();
-                let root = operand.producer_root().unwrap();
+                let root = cast.integer_cast_root().unwrap();
                 let (actual_format, op, children) =
-                    MachineOperandView::Shared(&root).binary().unwrap();
+                    MachineOperandView::Shared(root).binary().unwrap();
                 assert_eq!((actual_format, op), (format, MachineBinaryOp::BitwiseAnd));
                 assert_eq!(
                     children[mask_index].written_literal_bits(),
@@ -206,7 +200,7 @@ mod tests {
                 assert_eq!(selected.read_version_id(), point.read_version_id());
                 assert_eq!((address, load_kind), (cell.clone(), kind));
                 assert!(checked_value(&cast, &PureFactContext::new()).is_none());
-                assert!(!operand.has_written_machine_output());
+                assert!(!root.has_machine_leaf_output());
             }
             let declared =
                 crate::kernel::eval::load_variable_for_exact_cell(&point, &cell, kind, 8);
@@ -216,17 +210,10 @@ mod tests {
             .expect("raw declared address spelling");
             let cast =
                 Pointer::from_read_at(address.clone(), ProgramType::UInt64Pointer, &point, &cell);
-            let root = cast
-                .integer_cast_operand()
-                .unwrap()
-                .producer_root()
-                .unwrap();
-            assert_eq!(
-                MachineOperandView::Shared(&root).variable(),
-                Some(&declared)
-            );
+            let root = cast.integer_cast_root().unwrap();
+            assert_eq!(MachineOperandView::Shared(root).variable(), Some(&declared));
             assert!(
-                MachineOperandView::Shared(&root)
+                MachineOperandView::Shared(root)
                     .written_read_point()
                     .is_none()
             );
@@ -234,7 +221,7 @@ mod tests {
                 address
                     .offset_by_bytes(1)
                     .shared()
-                    .integer_address_operand()
+                    .integer_address_root()
                     .is_none()
             );
         }
@@ -274,10 +261,9 @@ mod tests {
                 &point,
                 &selected,
             );
-            let operand = cast.integer_cast_operand().unwrap();
-            assert!(!operand.has_written_machine_output());
-            let root = operand.producer_root().unwrap();
-            let (read_point, cell, kind) = MachineOperandView::Shared(&root)
+            let root = cast.integer_cast_root().unwrap();
+            assert!(!root.has_machine_leaf_output());
+            let (read_point, cell, kind) = MachineOperandView::Shared(root)
                 .written_read_point()
                 .unwrap();
             assert_eq!(read_point.read_version_id(), point.read_version_id());
@@ -307,12 +293,7 @@ mod tests {
         );
         assert!(checked_value(&observe(&partial), &known).is_none());
         assert_eq!(checked_value(&cast, &known), Some(pointer));
-        assert!(
-            !cast
-                .integer_cast_operand()
-                .unwrap()
-                .has_written_machine_output()
-        );
+        assert!(!cast.integer_cast_root().unwrap().has_machine_leaf_output());
     }
 }
 

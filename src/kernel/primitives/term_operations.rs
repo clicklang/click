@@ -2969,21 +2969,29 @@ impl LValue {
 }
 
 impl SharedPureApplication {
-    pub(in crate::kernel) fn integer_address_operand(
-        &self,
-    ) -> Option<&crate::kernel::RetainedProgramValue> {
+    /// A numeric address carries the chosen UInt64 producer. Observation
+    /// identity alone can lose a registered name or a read's selected point.
+    pub(in crate::kernel) fn integer_address_root(&self) -> Option<&KernelTerm> {
         if self.name() != "$integer-address" || self.arity() != 1 {
             return None;
         }
-        let word = self.written_machine_argument(0)?;
-        (word.program_type() == ProgramType::UInt64).then_some(word)
+        match self.argument_slot(0)? {
+            ApplicationArgumentView::Descriptor(PureFunctionArgument::SharedMachine(word))
+                if word.ty() == MachineIntegerType::UInt64 =>
+            {
+                Some(word.written_producer())
+            }
+            ApplicationArgumentView::Scalar(word)
+                if word.program_type() == ProgramType::UInt64 && !word.is_pointer_integer() =>
+            {
+                word.written_operand_root()
+            }
+            _ => None,
+        }
     }
 
-    /// Borrow the selected numeric word of an integer-reconstructed address.
     pub(in crate::kernel) fn integer_address_word(&self) -> Option<MachineOperandView<'_>> {
-        self.integer_address_operand()?
-            .written_operand_root()
-            .map(MachineOperandView::Shared)
+        self.integer_address_root().map(MachineOperandView::Shared)
     }
 }
 
@@ -3010,8 +3018,8 @@ impl Pointer {
     }
 
     /// The selected word of the written conversion `(word) as (T *)`.
-    pub(crate) fn integer_cast_operand(&self) -> Option<&crate::kernel::RetainedProgramValue> {
-        self.shared().node().address.integer_address_operand()
+    pub(crate) fn integer_cast_root(&self) -> Option<&KernelTerm> {
+        self.shared().node().address.integer_address_root()
     }
 }
 
@@ -3138,10 +3146,15 @@ impl Address {
     }
 
     fn from_nonzero_word_address(bits: RetainedUInt64) -> Self {
+        let word = SharedMachineIntegerTerm::from_shared(
+            MachineIntegerType::UInt64,
+            bits.into_operator_root(),
+        )
+        .expect("a retained UInt64 address word has a machine root");
         Address::new(
             AddressBase::PureFunctionApplication(SharedPureApplication::intern(
                 "$integer-address".into(),
-                vec![PureFunctionArgument::Value(ProgramValue::UInt64(bits))],
+                vec![PureFunctionArgument::SharedMachine(word)],
             )),
             AddressOffset::constant(0),
         )

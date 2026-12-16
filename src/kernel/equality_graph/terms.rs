@@ -3354,7 +3354,7 @@ mod tests {
             let AddressBase::PureFunctionApplication(application) = &address.base else {
                 panic!("reconstructed address");
             };
-            let slot = application.integer_address_operand().unwrap();
+            let slot = application.integer_address_root().unwrap();
             let exports = crate::kernel::KernelTermExport::machine_export_count();
             let mut graph = TermClasses::default();
             let expected =
@@ -3367,7 +3367,7 @@ mod tests {
                 .unwrap_or_else(|| graph.intern_shared_machine(&bits, CarrierWidth::Bits64));
             assert_eq!(graph.root(numeric), graph.root(expected));
             assert_ne!(graph.root(pointer), graph.root(expected));
-            assert!(!slot.has_written_machine_output());
+            assert!(!slot.has_machine_leaf_output());
             assert_eq!(
                 crate::kernel::KernelTermExport::machine_export_count(),
                 exports

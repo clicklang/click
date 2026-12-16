@@ -68,10 +68,8 @@ fn nested_with_address_grows_linearly() {
             panic!("a pointer value");
         };
         assert_eq!(
-            built.integer_cast_operand(),
-            Some(&crate::kernel::RetainedProgramValue::from(
-                ProgramValue::UInt64(word(1_007_900 + depth - 1))
-            ))
+            built.integer_cast_root(),
+            Some(word(1_007_900 + depth - 1).operand_root())
         );
         work
     });
