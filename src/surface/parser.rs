@@ -7711,30 +7711,11 @@ impl Parser {
                          pointer to a `Pointer` cell is itself a `Pointer`",
                     ));
                 }
-                InterfaceType::Int8 => InterfaceType::Int8Pointer,
-                InterfaceType::Int16 => InterfaceType::Int16Pointer,
-                InterfaceType::UInt16 => InterfaceType::UInt16Pointer,
-                InterfaceType::Int32 => InterfaceType::Int32Pointer,
-                InterfaceType::Char(plain) => InterfaceType::CharPointer(plain),
-                InterfaceType::UInt8 => InterfaceType::UInt8Pointer,
-                InterfaceType::UInt32 => InterfaceType::UInt32Pointer,
-                InterfaceType::Int64(rank) => InterfaceType::Int64Pointer(rank),
-                InterfaceType::Int128 => InterfaceType::Int128Pointer,
-                InterfaceType::UInt64(rank) => InterfaceType::UInt64Pointer(rank),
-                InterfaceType::UInt128 => InterfaceType::UInt128Pointer,
                 InterfaceType::Float32 if !reference => InterfaceType::Float32Pointer,
                 InterfaceType::Float64 if !reference => InterfaceType::Float64Pointer,
-                InterfaceType::Int8Pointer => InterfaceType::Int8PointerPointer,
-                InterfaceType::Int16Pointer => InterfaceType::Int16PointerPointer,
-                InterfaceType::UInt16Pointer => InterfaceType::UInt16PointerPointer,
-                InterfaceType::Int32Pointer => InterfaceType::Int32PointerPointer,
-                InterfaceType::CharPointer(plain) => InterfaceType::CharPointerPointer(plain),
-                InterfaceType::UInt8Pointer => InterfaceType::UInt8PointerPointer,
-                InterfaceType::UInt32Pointer => InterfaceType::UInt32PointerPointer,
-                InterfaceType::Int64Pointer(rank) => InterfaceType::Int64PointerPointer(rank),
-                InterfaceType::Int128Pointer => InterfaceType::Int128PointerPointer,
-                InterfaceType::UInt64Pointer(rank) => InterfaceType::UInt64PointerPointer(rank),
-                InterfaceType::UInt128Pointer => InterfaceType::UInt128PointerPointer,
+                ty if ty.is_click_pointer_element() => {
+                    ty.pointer_type().expect("integer pointer element")
+                }
                 _ => return Err(self.error("pointer depth beyond `**` is not supported")),
             };
             if base_constant {
@@ -8359,31 +8340,12 @@ impl Parser {
         parsed_type: ParsedType,
         length: Option<u32>,
     ) -> Result<ParsedParameterType, ClickError> {
-        let (pointer_type, element_width) = match parsed_type.interface_type {
-            InterfaceType::Int8 => (InterfaceType::Int8Pointer, 1),
-            InterfaceType::Int16 => (InterfaceType::Int16Pointer, 2),
-            InterfaceType::Int32 => (InterfaceType::Int32Pointer, 4),
-            InterfaceType::Char(plain) => (InterfaceType::CharPointer(plain), 1),
-            InterfaceType::UInt8 => (InterfaceType::UInt8Pointer, 1),
-            InterfaceType::UInt16 => (InterfaceType::UInt16Pointer, 2),
-            InterfaceType::UInt32 => (InterfaceType::UInt32Pointer, 4),
-            InterfaceType::Int64(rank) => (InterfaceType::Int64Pointer(rank), 8),
-            InterfaceType::Int128 => (InterfaceType::Int128Pointer, 16),
-            InterfaceType::UInt64(rank) => (InterfaceType::UInt64Pointer(rank), 8),
-            InterfaceType::UInt128 => (InterfaceType::UInt128Pointer, 16),
-            InterfaceType::Int8Pointer => (InterfaceType::Int8PointerPointer, 8),
-            InterfaceType::Int16Pointer => (InterfaceType::Int16PointerPointer, 8),
-            InterfaceType::UInt16Pointer => (InterfaceType::UInt16PointerPointer, 8),
-            InterfaceType::Int32Pointer => (InterfaceType::Int32PointerPointer, 8),
-            InterfaceType::CharPointer(plain) => (InterfaceType::CharPointerPointer(plain), 8),
-            InterfaceType::UInt8Pointer => (InterfaceType::UInt8PointerPointer, 8),
-            InterfaceType::UInt32Pointer => (InterfaceType::UInt32PointerPointer, 8),
-            InterfaceType::Int64Pointer(rank) => (InterfaceType::Int64PointerPointer(rank), 8),
-            InterfaceType::Int128Pointer => (InterfaceType::Int128PointerPointer, 8),
-            InterfaceType::UInt64Pointer(rank) => (InterfaceType::UInt64PointerPointer(rank), 8),
-            InterfaceType::UInt128Pointer => (InterfaceType::UInt128PointerPointer, 8),
-            _ => return Err(self.error("only scalar array parameters are supported")),
-        };
+        let element = parsed_type.interface_type;
+        let pointer_type = element
+            .pointer_type()
+            .filter(|_| element.is_click_pointer_element())
+            .ok_or_else(|| self.error("only scalar array parameters are supported"))?;
+        let element_width = element.abi_size_bytes();
         let declared_bytes = length.and_then(|length| length.checked_mul(element_width));
         Ok(ParsedParameterType {
             ty: ParsedType {
