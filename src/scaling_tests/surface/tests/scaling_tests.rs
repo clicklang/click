@@ -10873,23 +10873,21 @@ fn pointer_returns_ignore_previous_links_and_unrelated_owners() {
             })
         });
         verified.unwrap_or_else(|error| panic!("{}", error.report()));
-        let mut steps = samples
-            .iter()
-            .filter(|s| s.tactic.tactic_name == "step")
-            .map(|s| s.work)
-            .collect::<Vec<_>>();
-        if call {
-            // Omit the callee proof and the call immediately before the
-            // middle return. The other statement positions are unchanged.
-            assert_eq!(steps.len(), 3 * returns + 2);
-            steps.remove(0);
-            steps.remove(3 * midpoint);
+        // The split may consume branch-entry steps. Select the C return
+        // statements directly, including the final fallthrough return.
+        // Each block is store, optional call, test, return, skip.
+        let mut statements = (0..returns)
+            .map(|i| 4 * i + 2 + usize::from(call && i >= midpoint))
+            .chain(std::iter::once(4 * returns + usize::from(call)));
+        let mut next = statements.next();
+        let mut costs = Vec::with_capacity(returns + 1);
+        for sample in &samples {
+            if sample.tactic.tactic_name == "step" && Some(sample.tactic.statement_index) == next {
+                costs.push(sample.work);
+                next = statements.next();
+            }
         }
-        assert_eq!(steps.len(), 3 * returns);
-        // First store and return, then (next store, return, skip) with
-        // the final fallthrough return in place of a further store.
-        let mut costs = vec![steps[1], steps[steps.len() - 1]];
-        costs.extend((1..returns).map(|i| steps[3 * i]));
+        assert_eq!(costs.len(), returns + 1);
         eprintln!("returns={returns}, owners={owners}, call={call}: {costs:?}");
         *costs.iter().max().unwrap()
     };

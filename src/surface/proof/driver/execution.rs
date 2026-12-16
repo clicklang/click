@@ -3034,7 +3034,7 @@ fn try_check_structural_function_proof_inner<'a>(
                     then_branch,
                     else_branch,
                     ensuring.is_none(),
-                );
+                ) && ends_after_split(continuation);
                 let expanded_steps = if branch_prefix || ensuring.is_none() {
                     match expanded_execution_if_steps(then_branch, else_branch) {
                         Ok(steps) => steps,
@@ -5918,9 +5918,11 @@ fn advance_focused_execution_region_with_branch_continuation<'a>(
                 } else {
                     proof_at_if.split_focused_execution_if(condition.clone())?
                 };
-                // Source-successor arms have already taken their first
-                // step. In tail position the right arm can reuse this cursor.
-                if consumed_leading_steps && enclosing_record.is_none() {
+                // Both arms start with a checked program step. Even when
+                // the condition needs a logical split, keep the completed
+                // sibling on this cursor. Skip only steps already checked
+                // by the source-successor split.
+                if arm_steps.is_some() && enclosing_record.is_none() {
                     let left = driven!(advance_focused_execution_region_with_branch_continuation(
                         split.focus_execution_if_arm(&record, true)?,
                         None,
@@ -5931,7 +5933,7 @@ fn advance_focused_execution_region_with_branch_continuation<'a>(
                         depth + 1,
                         None,
                         Some(FinishRoute::Dispatch),
-                        true
+                        consumed_leading_steps
                     ));
                     proof = left.focus_execution_if_arm(&record, false)?;
                     if left.is_at_function_exit()
@@ -5940,7 +5942,7 @@ fn advance_focused_execution_region_with_branch_continuation<'a>(
                         siblings.push((record, owner));
                         region = else_branch;
                         route = Some(FinishRoute::Dispatch);
-                        skip_first = true;
+                        skip_first = consumed_leading_steps;
                         continue;
                     }
                     let right = driven!(advance_focused_execution_region_with_branch_continuation(
@@ -5953,7 +5955,7 @@ fn advance_focused_execution_region_with_branch_continuation<'a>(
                         depth + 1,
                         None,
                         Some(FinishRoute::Dispatch),
-                        true
+                        consumed_leading_steps
                     ));
                     if left.is_at_function_exit() {
                         if right.is_at_function_exit() && !ends_after_split(continuation) {
