@@ -148,7 +148,7 @@ impl KernelTermExport {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum WrittenOperatorImport {
     Machine,
     Arithmetic,
@@ -156,6 +156,15 @@ pub(super) enum WrittenOperatorImport {
 }
 
 impl KernelTermImport {
+    pub(in crate::kernel::primitives) fn retained_operator_input(
+        &mut self,
+        root: &KernelTerm,
+        result: MachineIntegerType,
+    ) -> KernelTerm {
+        self.import_written_operator(root, result, WrittenOperatorImport::Retained)
+            .expect("retained machine operands")
+    }
+
     /// Reinterpret a retained written operator for a numeric or partial arithmetic import.
     /// An old variable's declaration may resolve to a selected load only in this import.
     pub(super) fn import_written_operator(
@@ -166,11 +175,13 @@ impl KernelTermImport {
     ) -> Option<KernelTerm> {
         use WrittenWordSlot as Slot;
         use std::collections::HashMap;
-        type Key = (u64, MachineIntegerType);
+        // A shared child may be a numeric operand on one edge and a
+        // retained arm or fold body on another, even at the same width.
+        type Key = (u64, MachineIntegerType, WrittenOperatorImport);
         let mut memo: HashMap<Key, KernelTerm> = HashMap::new();
-        let mut stack = vec![(root, result, false)];
-        while let Some((node, result, ready)) = stack.pop() {
-            let key = (node.id(), result);
+        let mut stack = vec![(root, result, mode, false)];
+        while let Some((node, result, mode, ready)) = stack.pop() {
+            let key = (node.id(), result, mode);
             if memo.contains_key(&key) {
                 continue;
             }
@@ -184,11 +195,11 @@ impl KernelTermImport {
                     operand,
                 } => {
                     if !ready {
-                        stack.push((node, result, true));
-                        stack.push((operand, *format, false));
+                        stack.push((node, result, mode, true));
+                        stack.push((operand, *format, mode, false));
                         continue;
                     }
-                    let child = &memo[&(operand.id(), *format)];
+                    let child = &memo[&(operand.id(), *format, mode)];
                     if child == operand {
                         node.with_machine_observation_type(result)
                     } else {
@@ -204,13 +215,13 @@ impl KernelTermImport {
                     let right_format =
                         MachineOperandView::Shared(right).binary_right_format(*operator, *format);
                     if !ready {
-                        stack.push((node, result, true));
-                        stack.push((right, right_format, false));
-                        stack.push((left, *format, false));
+                        stack.push((node, result, mode, true));
+                        stack.push((right, right_format, mode, false));
+                        stack.push((left, *format, mode, false));
                         continue;
                     }
-                    let a = &memo[&(left.id(), *format)];
-                    let b = &memo[&(right.id(), right_format)];
+                    let a = &memo[&(left.id(), *format, mode)];
+                    let b = &memo[&(right.id(), right_format, mode)];
                     if a == left && b == right {
                         node.with_machine_observation_type(result)
                     } else {
@@ -267,6 +278,64 @@ impl KernelTermImport {
                 {
                     node.with_machine_observation_type(result)
                 }
+                KernelTermNode::Fold(fold) => {
+                    let width = MachineIntegerType::Int32;
+                    if fold.result_type() != &KernelType::Program(ProgramType::Int32) {
+                        return None;
+                    }
+                    let retained = WrittenOperatorImport::Retained;
+                    if !ready {
+                        stack.push((node, result, mode, true));
+                        stack.extend(
+                            fold.arguments
+                                .iter()
+                                .rev()
+                                .map(|child| (child, width, retained, false)),
+                        );
+                        continue;
+                    }
+                    let arguments = fold
+                        .arguments
+                        .each_ref()
+                        .map(|child| memo[&(child.id(), width, retained)].clone());
+                    if arguments == fold.arguments {
+                        node.with_machine_observation_type(result)
+                    } else {
+                        KernelFold {
+                            arguments,
+                            ..fold.clone()
+                        }
+                        .into_term()
+                        .with_machine_observation_type(result)
+                    }
+                }
+                KernelTermNode::Match(matched) if matches!(matched.result_type, KernelType::Program(ty) if MachineIntegerType::from_program_type(ty).is_some()) =>
+                {
+                    let retained = WrittenOperatorImport::Retained;
+                    let arms = &matched.arguments[1..];
+                    if !ready {
+                        stack.push((node, result, mode, true));
+                        stack.extend(
+                            arms.iter()
+                                .rev()
+                                .map(|body| (body, result, retained, false)),
+                        );
+                        continue;
+                    }
+                    if arms
+                        .iter()
+                        .all(|body| memo[&(body.id(), result, retained)] == *body)
+                    {
+                        node.with_machine_observation_type(result)
+                    } else {
+                        let mut updated = matched.clone();
+                        updated.result_type = KernelType::Program(result.program_type());
+                        for body in &mut updated.arguments[1..] {
+                            *body = memo[&(body.id(), result, retained)].clone();
+                        }
+                        updated.into_term()
+                    }
+                }
                 KernelTermNode::MachineCast {
                     encoding,
                     source,
@@ -274,11 +343,11 @@ impl KernelTermImport {
                     operand,
                 } => {
                     if !ready {
-                        stack.push((node, result, true));
-                        stack.push((operand, *source, false));
+                        stack.push((node, result, mode, true));
+                        stack.push((operand, *source, mode, false));
                         continue;
                     }
-                    let child = &memo[&(operand.id(), *source)];
+                    let child = &memo[&(operand.id(), *source, mode)];
                     if child == operand {
                         node.with_machine_observation_type(result)
                     } else {
@@ -295,17 +364,17 @@ impl KernelTermImport {
                     arguments: [guard, yes, no],
                 } => {
                     if !ready {
-                        stack.push((node, result, true));
-                        stack.push((no, result, false));
-                        stack.push((yes, result, false));
+                        stack.push((node, result, mode, true));
+                        stack.push((no, result, mode, false));
+                        stack.push((yes, result, mode, false));
                         continue;
                     }
                     KernelTerm::machine_if_shared(
                         result,
                         [
                             guard.clone(),
-                            memo[&(yes.id(), result)].clone(),
-                            memo[&(no.id(), result)].clone(),
+                            memo[&(yes.id(), result, mode)].clone(),
+                            memo[&(no.id(), result, mode)].clone(),
                         ],
                     )
                 }
@@ -336,11 +405,11 @@ impl KernelTermImport {
                     };
                     if let Some(child) = child {
                         if !ready {
-                            stack.push((node, result, true));
-                            stack.push((child, result, false));
+                            stack.push((node, result, mode, true));
+                            stack.push((child, result, mode, false));
                             continue;
                         }
-                        memo[&(child.id(), result)].clone()
+                        memo[&(child.id(), result, mode)].clone()
                     } else {
                         match slot {
                             Slot::Address(..) if mode == WrittenOperatorImport::Arithmetic => {
@@ -391,7 +460,7 @@ impl KernelTermImport {
             };
             memo.insert(key, projected);
         }
-        memo.remove(&(root.id(), result))
+        memo.remove(&(root.id(), result, mode))
     }
 }
 
