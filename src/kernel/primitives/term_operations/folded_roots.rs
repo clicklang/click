@@ -77,6 +77,23 @@ fn uint64_constant_operand(
 }
 
 impl KernelTerm {
+    /// `left op right` at `format`, with the operator's constructor folds.
+    pub(in crate::kernel) fn folded_word(
+        format: MachineIntegerType,
+        op: MachineBinaryOp,
+        left: &KernelTerm,
+        right: &KernelTerm,
+    ) -> KernelTerm {
+        Self::machine_binary_folded(
+            format,
+            op,
+            [
+                MachineOperandView::Shared(left),
+                MachineOperandView::Shared(right),
+            ],
+        )
+    }
+
     /// Fold a word operation at its declared width. Narrow operations that
     /// require integer promotion must be promoted by the caller.
     pub(in crate::kernel) fn machine_binary_folded(

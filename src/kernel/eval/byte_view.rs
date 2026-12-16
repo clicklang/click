@@ -57,7 +57,7 @@ pub(in crate::kernel) fn mask_byte(
         return value;
     }
     let word = cast(UInt8, UInt32, value.operand_root());
-    let bits = word_op(
+    let bits = KernelTerm::folded_word(
         UInt32,
         MachineBinaryOp::BitwiseAnd,
         &word,
@@ -73,7 +73,7 @@ pub(super) fn merge_byte_bits(
     use MachineIntegerType::{UInt8, UInt32};
     let left = cast(UInt8, UInt32, left.operand_root());
     let right = cast(UInt8, UInt32, right.operand_root());
-    let word = word_op(UInt32, MachineBinaryOp::BitwiseOr, &left, &right);
+    let word = KernelTerm::folded_word(UInt32, MachineBinaryOp::BitwiseOr, &left, &right);
     retained_byte(&cast(UInt32, UInt8, &word))
 }
 
@@ -88,23 +88,6 @@ fn cast(
         source,
         destination,
         MachineOperandView::Shared(operand),
-    )
-}
-
-/// `left op right` at `format`, folded.
-fn word_op(
-    format: MachineIntegerType,
-    op: MachineBinaryOp,
-    left: &KernelTerm,
-    right: &KernelTerm,
-) -> KernelTerm {
-    KernelTerm::machine_binary_folded(
-        format,
-        op,
-        [
-            MachineOperandView::Shared(left),
-            MachineOperandView::Shared(right),
-        ],
     )
 }
 
@@ -142,7 +125,7 @@ fn place_byte(assembled: &KernelTerm, bits: &KernelTerm, byte: u32) -> KernelTer
             [bits.clone(), literal(int32, count)],
         ),
     };
-    word_op(int32, MachineBinaryOp::BitwiseOr, assembled, &shifted)
+    KernelTerm::folded_word(int32, MachineBinaryOp::BitwiseOr, assembled, &shifted)
 }
 
 /// A completed byte output for a declared uint32 relates its word and bytes.
@@ -396,7 +379,7 @@ pub(in crate::kernel) fn integer_cell_byte(value: &ProgramValue, byte: u32) -> O
         let shifted = if shift == 0 {
             term
         } else {
-            word_op(
+            KernelTerm::folded_word(
                 Ty::UInt32,
                 MachineBinaryOp::ShiftRight,
                 &term,
@@ -426,7 +409,7 @@ pub(in crate::kernel) fn integer_cell_byte(value: &ProgramValue, byte: u32) -> O
             let shifted = if shift == 0 {
                 bits
             } else {
-                word_op(
+                KernelTerm::folded_word(
                     Ty::UInt64,
                     MachineBinaryOp::ShiftRight,
                     &bits,
@@ -561,7 +544,7 @@ pub(in crate::kernel) fn integer_cell_with_byte(
     let byte = byte_word(stored)?;
     let update32 = |term: &KernelTerm| {
         let int32 = Ty::Int32;
-        let kept = word_op(
+        let kept = KernelTerm::folded_word(
             int32,
             MachineBinaryOp::BitwiseAnd,
             term,

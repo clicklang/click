@@ -2916,23 +2916,6 @@ fn stored_measure(root: KernelTerm) -> StoredMachineTerm {
     StoredMachineTerm::from_root(root).expect("a ranking measure is a machine integer")
 }
 
-/// `left op right` at `format`, folded as C arithmetic over two words.
-fn ranking_binary(
-    format: MachineIntegerType,
-    op: MachineBinaryOp,
-    left: &KernelTerm,
-    right: &KernelTerm,
-) -> KernelTerm {
-    KernelTerm::machine_binary_folded(
-        format,
-        op,
-        [
-            MachineOperandView::Shared(left),
-            MachineOperandView::Shared(right),
-        ],
-    )
-}
-
 /// The value of one memory read inside a measure, at `state`.
 fn ranking_measure_read(
     expression: &ProgramExpression,
@@ -2997,7 +2980,7 @@ fn ranking_measure_term_unfolded(
         let machine_type = RankingMachineTerm::common_type(&left, &right);
         Ok(RankingMachineTerm {
             machine_type,
-            term: ranking_binary(
+            term: KernelTerm::folded_word(
                 machine_type.format(),
                 operation,
                 &left.convert(machine_type),
@@ -3022,7 +3005,7 @@ fn ranking_measure_term_unfolded(
         let machine_type = left.machine_type;
         Ok(RankingMachineTerm {
             machine_type,
-            term: ranking_binary(
+            term: KernelTerm::folded_word(
                 machine_type.format(),
                 operation,
                 &left.term,
@@ -3859,17 +3842,17 @@ fn canonical_ranking_term(format: MachineIntegerType, term: &KernelTerm) -> Kern
         } else {
             MachineBinaryOp::Add
         };
-        result = ranking_binary(format, op, &result, &factor);
+        result = KernelTerm::folded_word(format, op, &result, &factor);
     }
     if constant < 0 {
-        ranking_binary(
+        KernelTerm::folded_word(
             format,
             MachineBinaryOp::Subtract,
             &result,
             &word(constant.unsigned_abs() as u32),
         )
     } else {
-        ranking_binary(
+        KernelTerm::folded_word(
             format,
             MachineBinaryOp::Add,
             &result,
@@ -5129,7 +5112,7 @@ mod ranking_member_tests {
     }
 
     fn minus(left: KernelTerm, right: KernelTerm) -> KernelTerm {
-        ranking_binary(
+        KernelTerm::folded_word(
             MachineIntegerType::Int32,
             MachineBinaryOp::Subtract,
             &left,
@@ -5138,7 +5121,7 @@ mod ranking_member_tests {
     }
 
     fn plus(left: KernelTerm, right: KernelTerm) -> KernelTerm {
-        ranking_binary(
+        KernelTerm::folded_word(
             MachineIntegerType::Int32,
             MachineBinaryOp::Add,
             &left,
@@ -5670,7 +5653,7 @@ mod ranking_member_tests {
         let value = uint32_var(21);
         let uint32 = MachineIntegerType::UInt32;
         let entry = uint32_state(value.clone());
-        let back_edge = uint32_state(ranking_binary(
+        let back_edge = uint32_state(KernelTerm::folded_word(
             uint32,
             MachineBinaryOp::Add,
             &value,
@@ -5679,7 +5662,12 @@ mod ranking_member_tests {
         let four_minus = |k: u32| {
             canonical_ranking_term(
                 uint32,
-                &ranking_binary(uint32, MachineBinaryOp::Subtract, &word(uint32, k), &value),
+                &KernelTerm::folded_word(
+                    uint32,
+                    MachineBinaryOp::Subtract,
+                    &word(uint32, k),
+                    &value,
+                ),
             )
         };
         let members = ranking_members(&back_edge, &entry, four_minus_x())
