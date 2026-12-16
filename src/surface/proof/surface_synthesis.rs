@@ -6212,6 +6212,7 @@ fn raise_kernel_term_unaudited(
             | Node::MachineCast { .. }
             | Node::WrittenMachine(_)
             | Node::MachineObservationInput { .. }
+            | Node::MemoryLoad { .. }
     ) || (matches!(term.node(), Node::If { .. })
         && matches!(term.ty(), KernelType::Program(ty) if MachineIntegerType::from_program_type(*ty).is_some())))
         && let Some(named) = raise_named_machine_value(term, state)

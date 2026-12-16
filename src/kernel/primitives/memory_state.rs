@@ -2927,6 +2927,37 @@ fn held_kernel_term_atom(term: &KernelTerm, hash: &mut impl Hasher) -> Option<()
     Some(())
 }
 
+/// Whether `held` and `term` are one scalar read that differ only in
+/// `written_point`. An Integer observation normalizes a written load to
+/// `written_point: false` (see `SharedIntegerTerm::same_node`), so a local
+/// holding the written load holds the value its observation reads.
+fn same_read_up_to_written_point(held: &KernelTerm, term: &KernelTerm) -> bool {
+    match (held.node(), term.node()) {
+        (
+            KernelTermNode::MemoryLoad {
+                point,
+                address,
+                kind,
+                written_point: true,
+                ..
+            },
+            KernelTermNode::MemoryLoad {
+                point: read_point,
+                address: read_address,
+                kind: read_kind,
+                written_point: false,
+                block_payload: None,
+            },
+        ) => {
+            held.ty() == term.ty()
+                && point == read_point
+                && address == read_address
+                && kind == read_kind
+        }
+        _ => false,
+    }
+}
+
 /// The existing local-name index key, read from common roots and their two
 /// immediate binary children. Hash their written shapes directly without
 /// constructing operands to obtain a native variant tag.
@@ -2948,7 +2979,8 @@ fn held_value_is_kernel_integer(held: &StoredExecutionValue, term: &KernelTerm) 
                 && (root.with_machine_observation_type(format) == *term
                     || read.producer(format) == *term);
         }
-        root.with_machine_observation_type(format) == *term
+        let held = root.with_machine_observation_type(format);
+        held == *term || same_read_up_to_written_point(&held, term)
     } else {
         held.native_payload()
             .and_then(recorded_integer_operand)
