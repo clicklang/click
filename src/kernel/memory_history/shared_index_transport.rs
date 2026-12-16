@@ -950,7 +950,7 @@ mod tests {
             .store(address.clone(), t::int32_literal_value(7));
         let application = SharedPureApplication::intern_fixture(
             "state_call".into(),
-            vec![PureFunctionArgument::Value(t::int32_read_value(
+            vec![PureFunctionArgument::from(t::int32_read_value(
                 ProgramPoint::at(&before),
                 address,
             ))],

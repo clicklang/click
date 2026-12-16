@@ -1038,9 +1038,9 @@ fn pure_function_application_is_not_eagerly_evaluated() {
                 _ => panic!("common integer call result"),
             })
             .unwrap(),
-        PureFunctionArgument::Value(roots::int32_value(roots::click_call(
+        PureFunctionArgument::from(roots::int32_value(roots::click_call(
             "increment",
-            vec![PureFunctionArgument::Value(int32(41))],
+            vec![PureFunctionArgument::from(int32(41))],
             crate::kernel::DeclaredResultType::int32()
         )))
     );

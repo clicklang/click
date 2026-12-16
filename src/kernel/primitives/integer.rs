@@ -268,9 +268,16 @@ impl ApplicationSlot {
 
     pub(in crate::kernel) fn written(&self) -> &PureFunctionArgument {
         match self {
-            Self::Scalar { producer, output } => {
-                output.get_or_init(|| PureFunctionArgument::Value(producer.old_form().clone()))
-            }
+            Self::Scalar { producer, output } => output.get_or_init(|| {
+                if !producer.is_pointer_integer()
+                    && let Some(format) =
+                        MachineIntegerType::from_program_type(producer.program_type())
+                {
+                    return PureFunctionArgument::retained_machine_input(format, producer)
+                        .expect("admitted machine slot keeps its selected producer");
+                }
+                PureFunctionArgument::from(producer.old_form().clone())
+            }),
             Self::Input(argument) => argument,
         }
     }
@@ -4292,7 +4299,7 @@ mod tests {
         let declared = crate::kernel::DeclaredResultType::int32();
         let application = SharedPureApplication::intern_declared(
             "stored_click_call".into(),
-            vec![PureFunctionArgument::Value(
+            vec![PureFunctionArgument::from(
                 crate::kernel::test_terms::int32_variable_value(997_731),
             )],
             declared,
@@ -4335,7 +4342,7 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let application = SharedPureApplication::intern_carried(
             "binder_click_call".into(),
-            vec![PureFunctionArgument::Value(crate::kernel::int32(
+            vec![PureFunctionArgument::from(crate::kernel::int32(
                 crate::kernel::StoredMachineTerm::variable(
                     MachineIntegerType::Int32,
                     Variable::spec_fold_binder(0),
@@ -4434,14 +4441,14 @@ mod tests {
         assert!(!rebuilt.has_written_scalar_argument_output(0));
         assert!(!rebuilt.has_written_scalar_argument_output(2));
 
-        let [
-            PureFunctionArgument::Value(ProgramValue::Int32(_)),
-            PureFunctionArgument::SharedMachine(shared),
-            PureFunctionArgument::Value(ProgramValue::Int32(word)),
-        ] = rebuilt.arguments()
-        else {
-            panic!("kept boxed, shared, and replaced boxed arguments in order");
+        let [first, second, last] = rebuilt.arguments() else {
+            panic!("kept three selected machine arguments in order");
         };
+        let first = first.machine_input().unwrap();
+        let shared = second.machine_input().unwrap();
+        let word = last.machine_input().unwrap();
+        assert_eq!(first.ty(), MachineIntegerType::Int32);
+        assert_eq!(first.producer(), &kept_root);
         assert_eq!(shared.ty(), MachineIntegerType::UInt64);
         assert_eq!(
             word.operand_view().written_literal_bits(),
@@ -4561,7 +4568,7 @@ mod tests {
             let call = |value| {
                 SharedPureApplication::intern(
                     "float_argument".into(),
-                    vec![PureFunctionArgument::Value(value)],
+                    vec![PureFunctionArgument::from(value)],
                 )
             };
             let [first, second] = [exact_first, !exact_first].map(|exact| {
@@ -5454,13 +5461,13 @@ mod tests {
         let whole = IntegerTerm::PureFunctionApplication(SharedPureApplication::intern(
             "counted".to_string(),
             vec![
-                crate::kernel::PureFunctionArgument::Value(crate::kernel::int32(
+                crate::kernel::PureFunctionArgument::from(crate::kernel::int32(
                     crate::kernel::StoredMachineTerm::variable(
                         crate::kernel::MachineIntegerType::Int32,
                         start,
                     ),
                 )),
-                crate::kernel::PureFunctionArgument::Value(crate::kernel::int32(
+                crate::kernel::PureFunctionArgument::from(crate::kernel::int32(
                     crate::kernel::StoredMachineTerm::variable(
                         crate::kernel::MachineIntegerType::Int32,
                         end,
@@ -5874,9 +5881,7 @@ mod tests {
         };
         let build = || {
             let index = sum(912_001, 3);
-            let arguments = vec![PureFunctionArgument::Value(t::int32_variable_value(
-                912_002,
-            ))];
+            let arguments = vec![PureFunctionArgument::from(t::int32_variable_value(912_002))];
             let name = "stable_hash_call";
             let call = SharedPureApplication::intern(name.into(), arguments.clone());
             let observed = SharedMachineIntegerTerm::from_click_application(

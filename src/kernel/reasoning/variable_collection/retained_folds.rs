@@ -1189,7 +1189,7 @@ mod tests {
                 arguments: vec![
                     PureFunctionArgument::Integer(fold.into()),
                     PureFunctionArgument::algebraic(nested),
-                    PureFunctionArgument::Value(ProgramValue::int32_variable(Variable(999715))),
+                    PureFunctionArgument::from(ProgramValue::int32_variable(Variable(999715))),
                     PureFunctionArgument::from(crate::kernel::test_terms::shared_machine(
                         MachineIntegerType::Int32,
                         crate::kernel::test_terms::int32_var(Variable(999716)),
@@ -1300,7 +1300,7 @@ mod tests {
         .kernel_operand();
         let application = SharedPureApplication::intern(
             "boolean_dependency_handoff".into(),
-            vec![PureFunctionArgument::Value(
+            vec![PureFunctionArgument::from(
                 argument.boolean_value().unwrap(),
             )],
         );
@@ -1891,8 +1891,8 @@ mod float_call_tests {
         );
         let arguments = vec![
             PureFunctionArgument::Integer(IntegerTerm::Variable(Variable(1008205)).into()),
-            PureFunctionArgument::Value(crate::kernel::test_terms::int32_variable_value(1008206)),
-            PureFunctionArgument::Value(Float64.retain(inner)),
+            PureFunctionArgument::from(crate::kernel::test_terms::int32_variable_value(1008206)),
+            PureFunctionArgument::from(Float64.retain(inner)),
             PureFunctionArgument::from(ProgramValue::bool_variable(Variable(1008208))),
         ];
         let mut import = crate::kernel::KernelTermImport::default();

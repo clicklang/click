@@ -186,7 +186,7 @@ mod tests {
             t::int32_value(t::written_mixed_call(
                 MachineIntegerType::Int32,
                 "retained_argument",
-                vec![PureFunctionArgument::Value(ProgramValue::uint64_literal(9))],
+                vec![PureFunctionArgument::from(ProgramValue::uint64_literal(9))],
                 crate::kernel::DeclaredResultType::int32(),
             )),
             ProgramValue::typed_pointer(

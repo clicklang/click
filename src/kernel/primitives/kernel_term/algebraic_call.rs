@@ -197,7 +197,7 @@ mod tests {
                 &term(AlgebraicTermNode::PureFunctionApplication {
                     name: "ptr_and_integer".into(),
                     arguments: vec![
-                        PureFunctionArgument::Value(argument),
+                        PureFunctionArgument::from(argument),
                         PureFunctionArgument::Integer(integer.clone()),
                     ],
                 }),

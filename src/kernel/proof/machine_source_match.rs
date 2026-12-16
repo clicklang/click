@@ -692,7 +692,7 @@ mod tests {
         let format = MachineIntegerType::Int32;
         let guard = SharedPureApplication::intern_fixture(
             "nested_guard".into(),
-            vec![PureFunctionArgument::Value(ProgramValue::UInt16(
+            vec![PureFunctionArgument::from(ProgramValue::UInt16(
                 crate::kernel::RetainedUInt16::variable(Variable(1_006_628)),
             ))],
         );
@@ -788,7 +788,7 @@ mod tests {
         let native = roots::click_call(
             name,
             vec![
-                PureFunctionArgument::Value(roots::uint32_value(roots::uint32_var(variable))),
+                PureFunctionArgument::from(roots::uint32_value(roots::uint32_var(variable))),
                 PureFunctionArgument::Integer(integer(9)),
             ],
             crate::kernel::DeclaredResultType::int32(),

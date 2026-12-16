@@ -204,11 +204,11 @@ fn opaque_call_interning_cannot_supply_another_scopes_type_annotations() {
     let p = pointer(11);
     let first = SharedPureApplication::intern(
         "opaque".into(),
-        vec![PureFunctionArgument::Value(value(&p, true))],
+        vec![PureFunctionArgument::from(value(&p, true))],
     );
     let reused = SharedPureApplication::intern(
         "opaque".into(),
-        vec![PureFunctionArgument::Value(value(&p, false))],
+        vec![PureFunctionArgument::from(value(&p, false))],
     );
     assert_eq!(first, reused);
     let scalar = IntegerTerm::PureFunctionApplication(reused.clone());

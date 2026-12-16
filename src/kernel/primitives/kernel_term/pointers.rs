@@ -949,7 +949,7 @@ mod tests {
         let application = |id| {
             SharedPureApplication::intern(
                 "bytes_of".into(),
-                vec![PureFunctionArgument::Value(
+                vec![PureFunctionArgument::from(
                     crate::kernel::test_terms::int32_variable_value(id),
                 )],
             )

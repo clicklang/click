@@ -2693,10 +2693,10 @@ fn machine_call_observation_raises_its_mixed_arguments_without_native_output() {
     let bound = BTreeMap::new();
     let arguments = vec![
         PureFunctionArgument::Integer(IntegerTerm::constant_i64(17).into()),
-        PureFunctionArgument::Value(crate::kernel::test_terms::uint32_value(
+        PureFunctionArgument::from(crate::kernel::test_terms::uint32_value(
             crate::kernel::test_terms::uint32_literal(8),
         )),
-        PureFunctionArgument::Value(int32(3)),
+        PureFunctionArgument::from(int32(3)),
     ];
     let expected = synthesize_surface_call(
         name,
@@ -2847,7 +2847,7 @@ fn function_call_synthesis_scales_with_named_arguments() {
     let state = ExecutionState::new();
     let mut previous = None;
     for size in [16, 32, 64, 128] {
-        let values = vec![crate::kernel::PureFunctionArgument::Value(int32(7)); size];
+        let values = vec![crate::kernel::PureFunctionArgument::from(int32(7)); size];
         let _scope = SurfaceSynthesisScope::enter();
         let call = synthesize_surface_call(
             "selected",
@@ -5193,7 +5193,7 @@ fn a_shared_numeric_argument_keeps_its_local_name_and_refuses_an_opaque_pointer_
         crate::surface::diagnostics::describe_contract_expression(&raised),
         "n"
     );
-    assert!(raise(&Argument::Value(opaque)).is_none());
+    assert!(raise(&Argument::from(opaque)).is_none());
     assert!(!shared.has_boxed_operand());
     assert!(!root.has_cached_machine_leaf());
     assert_eq!(KernelTermExport::machine_export_count(), exports);
@@ -7264,7 +7264,7 @@ fn common_float_atoms_round_trip_printed_surface_bits() {
             assert_eq!(restored, value, "{text}, rust={rust}");
             assert_eq!(
                 crate::kernel::KernelTermImport::default()
-                    .argument(&crate::kernel::PureFunctionArgument::Value(restored)),
+                    .argument(&crate::kernel::PureFunctionArgument::from(restored)),
                 root
             );
             assert!(obligations.is_empty());
@@ -8093,7 +8093,7 @@ fn mixed_observations_raise_retained_match_slots_without_exporting_their_arms() 
         let input = crate::kernel::SharedPureApplication::intern_carried(
             "inspect".into(),
             vec![
-                PureFunctionArgument::Value(
+                PureFunctionArgument::from(
                     crate::kernel::ExecutionValue::Shared(argument).into_native(),
                 ),
                 PureFunctionArgument::Integer(IntegerTerm::constant_i64(7).into()),
@@ -8156,7 +8156,7 @@ fn unsized_mixed_arguments_raise_without_building_the_nested_call() {
         "inner",
         vec![
             crate::kernel::PureFunctionArgument::Integer(IntegerTerm::constant_i64(7).into()),
-            crate::kernel::PureFunctionArgument::Value(
+            crate::kernel::PureFunctionArgument::from(
                 crate::kernel::ExecutionValue::Shared(argument.clone()).into_native(),
             ),
         ],
@@ -9741,7 +9741,7 @@ fn a_wide_written_mixed_call_raises_as_the_call() {
         "wide_mixed",
         vec![
             PureFunctionArgument::Integer(IntegerTerm::constant_i64(17).into()),
-            PureFunctionArgument::Value(int32_value(int32_var(variable))),
+            PureFunctionArgument::from(int32_value(int32_var(variable))),
         ],
         crate::kernel::DeclaredResultType::int32(),
     );
@@ -12155,7 +12155,7 @@ fn recorded_algebraic_call_names_keep_the_selected_read_without_export() {
             algebraic_type: ty.clone(),
             node: AlgebraicTermNode::PureFunctionApplication {
                 name: name.into(),
-                arguments: vec![PureFunctionArgument::Value({
+                arguments: vec![PureFunctionArgument::from({
                     assert_eq!(*kind, crate::kernel::LoadKind::Int32);
                     crate::kernel::test_terms::int32_read_value(point.clone(), address.clone())
                 })],
@@ -13254,7 +13254,7 @@ fn an_integer_comparison_in_a_boolean_call_argument_round_trips() {
     let argument = ProgramValue::of_stored_bool(rewrite.condition(field));
     let application = crate::kernel::SharedPureApplication::intern_fixture(
         "accepts".into(),
-        vec![crate::kernel::PureFunctionArgument::Value(argument)],
+        vec![crate::kernel::PureFunctionArgument::from(argument)],
     );
     let call = crate::kernel::KernelTermImport::for_exact_field_inputs().boolean_call(&application);
     let Some(SyntaxTerm::Call { arguments, .. }) = raise_kernel_term(
@@ -13380,7 +13380,7 @@ fn a_slice_application_and_its_count_raise_from_the_application() {
     let _session = crate::kernel::VerificationSession::enter();
     let application = crate::kernel::SharedPureApplication::intern_fixture(
         "bytes_of".into(),
-        vec![crate::kernel::PureFunctionArgument::Value(
+        vec![crate::kernel::PureFunctionArgument::from(
             crate::kernel::test_terms::int32_literal_value(3),
         )],
     );

@@ -10454,8 +10454,8 @@ mod float_diagnostic_tests {
             MachineIntegerType::Int32,
             "scale",
             vec![
-                crate::kernel::PureFunctionArgument::Value(crate::kernel::int32(3)),
-                crate::kernel::PureFunctionArgument::Value(crate::kernel::int32(4)),
+                crate::kernel::PureFunctionArgument::from(crate::kernel::int32(3)),
+                crate::kernel::PureFunctionArgument::from(crate::kernel::int32(4)),
             ],
             crate::kernel::DeclaredResultType::int32(),
         );

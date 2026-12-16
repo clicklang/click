@@ -13,7 +13,7 @@ const FORMATS: [MachineIntegerType; 8] = [
 fn call(format: MachineIntegerType, name: &str) -> KernelTerm {
     let application = SharedPureApplication::intern_declared(
         name.into(),
-        vec![PureFunctionArgument::Value(
+        vec![PureFunctionArgument::from(
             crate::kernel::test_terms::int32_variable_value(995810),
         )],
         crate::kernel::DeclaredResultType::int32(),
@@ -513,9 +513,9 @@ fn word64_mixed_spec_arguments_keep_exact_keys_through_selected_slots() {
                 format,
                 "selected_wide_input".into(),
                 vec![
-                    PureFunctionArgument::Value(roots::int32_literal_value(bits)),
+                    PureFunctionArgument::from(roots::int32_literal_value(bits)),
                     PureFunctionArgument::Integer(IntegerTerm::constant_i64(37).into()),
-                    PureFunctionArgument::Value(roots::machine_literal_value(
+                    PureFunctionArgument::from(roots::machine_literal_value(
                         MachineIntegerType::UInt64,
                         9,
                     )),
@@ -568,7 +568,7 @@ fn word64_mixed_spec_arguments_keep_nested_signed_and_unsigned_keys() {
             let input = ProgramValue::machine_call(
                 inner,
                 "nested_input".into(),
-                vec![PureFunctionArgument::Value(roots::int32_literal_value(17))],
+                vec![PureFunctionArgument::from(roots::int32_literal_value(17))],
             )
             .unwrap();
             let (_, input_root) = input.written_integer_root().unwrap();
@@ -648,7 +648,7 @@ fn word64_mixed_spec_arguments_check_the_selected_key_before_dropping_a_descript
     let selected = ProgramValue::machine_call(
         format,
         "read_keyed_argument".into(),
-        vec![PureFunctionArgument::Value(roots::machine_value(
+        vec![PureFunctionArgument::from(roots::machine_value(
             MachineIntegerType::Int32,
             read.clone(),
         ))],

@@ -175,7 +175,7 @@ fn admitting_modular_equalities_does_not_export_shared_operands() {
 
 #[test]
 fn inverse_operation_mapping_retains_shared_prefixes() {
-    use crate::kernel::machine_integer::identity::machine_operation_of_integer_value;
+    use crate::kernel::machine_integer::identity::machine_operation_of_integer_value_shared;
     use crate::kernel::{KernelTerm, KernelType, MachineBinaryOp, SharedMachineIntegerTerm};
     for format in [
         MachineIntegerType::Int32,
@@ -215,8 +215,9 @@ fn inverse_operation_mapping_retains_shared_prefixes() {
                             ),
                         ] {
                             let (result, _) =
-                                machine_operation_of_integer_value(&exact, format).unwrap();
-                            let IntegerTerm::Machine(result) = result else {
+                                machine_operation_of_integer_value_shared(&exact.into(), format)
+                                    .unwrap();
+                            let crate::kernel::IntegerNode::Machine(result) = result.node() else {
                                 panic!("operation observation")
                             };
                             assert!(!machine.has_boxed_operand());
@@ -224,7 +225,10 @@ fn inverse_operation_mapping_retains_shared_prefixes() {
                         }
                         let multiply =
                             IntegerTerm::Multiply(observation.clone().into(), observation.into());
-                        assert!(machine_operation_of_integer_value(&multiply, format).is_none());
+                        assert!(
+                            machine_operation_of_integer_value_shared(&multiply.into(), format)
+                                .is_none()
+                        );
                         assert!(!machine.has_boxed_operand());
                     }
                 });

@@ -152,7 +152,7 @@ impl ExactMixedCallKey {
                 continue;
             }
             crate::instrumentation::record_deterministic_work(1);
-            let argument = if let KernelTermNode::Call { name, arguments } = root.node()
+            let argument = if let KernelTermNode::Call { arguments, .. } = root.node()
                 && root.ty() == &KernelType::Program(ProgramType::UInt64)
             {
                 if !children_ready && !arguments.is_empty() {
@@ -165,25 +165,7 @@ impl ExactMixedCallKey {
                 }
                 // The selected inputs came from this root. Recomputing its
                 // exact key here would re-enter this walk on each child.
-                if let Some(argument) =
-                    PureFunctionArgument::selected_machine_input(MachineIntegerType::UInt64, root)
-                {
-                    argument
-                } else {
-                    let key = Self {
-                        name: name.clone(),
-                        arguments: arguments
-                            .iter()
-                            .map(|child| written.get(child).cloned())
-                            .collect::<Option<_>>()?,
-                    };
-                    PureFunctionArgument::Value(ProgramValue::UInt64(
-                        RetainedUInt64::from_keyed_mixed_call(
-                            root.clone(),
-                            ExactWrittenKey::MixedCall(key),
-                        ),
-                    ))
-                }
+                PureFunctionArgument::selected_machine_input(MachineIntegerType::UInt64, root)?
             } else {
                 Self::for_root(root)?
             };

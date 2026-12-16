@@ -52,7 +52,7 @@ fn pure_pointer_legacy_scalar_substitution_visits_the_shared_dag_once() {
     for depth in [8, 16, 32] {
         let mut input = call(
             "scalar",
-            vec![PureFunctionArgument::Value(crate::kernel::int32(
+            vec![PureFunctionArgument::from(crate::kernel::int32(
                 crate::kernel::StoredMachineTerm::variable(
                     crate::kernel::MachineIntegerType::Int32,
                     variable,
@@ -61,7 +61,7 @@ fn pure_pointer_legacy_scalar_substitution_visits_the_shared_dag_once() {
         );
         let mut expected = call(
             "scalar",
-            vec![PureFunctionArgument::Value(
+            vec![PureFunctionArgument::from(
                 crate::kernel::test_terms::int32_value(replacement.clone()),
             )],
         );

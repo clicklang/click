@@ -46,10 +46,10 @@ pub(super) fn graph_root(
             continue;
         }
         crate::instrumentation::record_deterministic_work(1);
-        if let Some(source) = term
-            .written_machine_slot()
-            .and_then(|slot| slot.written_operand_root())
-            .filter(|source| source.ty() == term.ty() && source.id() != term.id())
+        if let Some(MachineOperandView::Shared(source)) =
+            MachineOperandView::Shared(term).written_argument_operand()
+            && source.ty() == term.ty()
+            && source.id() != term.id()
         {
             if finish {
                 ready.insert(term.id(), ready[&source.id()].clone());

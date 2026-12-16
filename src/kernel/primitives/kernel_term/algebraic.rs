@@ -617,15 +617,6 @@ impl KernelTerm {
 }
 
 impl KernelTerm {
-    // TODO(M5-delete): remove this view adapter when the float conversion
-    // index accepts an operand root directly.
-    pub(crate) fn for_each_algebraic_machine_operand(
-        &self,
-        mut visit: impl FnMut(MachineOperandView<'_>),
-    ) {
-        self.for_each_algebraic_operand_root(|root| visit(MachineOperandView::Shared(root)));
-    }
-
     /// [`AlgebraicTerm::for_each_machine_operand`] of this algebraic root,
     /// read from its kernel nodes without building the native term: each
     /// scalar payload root is visited as its own operand, a pointer field by

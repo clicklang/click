@@ -58,15 +58,20 @@ impl<'a> CallArguments<'a> {
                 }
             }
             Self::Captured(application) => {
-                if let Some(source) = application.written_machine_argument(index)
-                    && let Some(argument) = CallArgument::retained_uint64(source)
-                {
-                    return Some(argument);
+                if let Some(source) = application.written_machine_argument(index) {
+                    // Captured slots keep the written reading even when their public
+                    // argument would be returned as a shared machine producer.
+                    if source.program_type() != ProgramType::UInt64
+                        && let Some(root) = application.retained_match_argument(index)
+                    {
+                        return Some(CallArgument::Shared(root));
+                    }
+                    return Some(CallArgument::Scalar(
+                        source.program_type(),
+                        Operand::Shared(source.written_operand_root()?),
+                    ));
                 }
-                application.retained_match_argument(index).map_or_else(
-                    || CallArgument::Native(application.argument(index)),
-                    CallArgument::Shared,
-                )
+                CallArgument::Native(application.argument(index))
             }
         })
     }
@@ -937,7 +942,15 @@ impl Comparison {
     fn argument(&mut self, left: &A, right: &A) -> bool {
         match (left, right) {
             (A::SharedMachine(a), A::SharedMachine(b)) => {
-                a.ty() == b.ty() && self.machine(a.operand_view(), b.operand_view())
+                // Written arguments still cross a certification boundary.
+                // Sharing their producer does not certify an unsupported cast.
+                a.ty() == b.ty()
+                    && self.machine_operands_at_boundary(
+                        a.operand_view(),
+                        b.operand_view(),
+                        false,
+                        [true; 2],
+                    )
             }
             (A::SharedMachine(a), A::Value(b)) | (A::Value(b), A::SharedMachine(a)) => {
                 a.ty().program_type() == b.program_type()
@@ -2056,21 +2069,40 @@ mod tests {
     fn mixed_algebraic_call_certification_preserves_imported_argument_identity() {
         use crate::kernel::{AlgebraicTermNode, AlgebraicType, IntegerTerm};
         let _session = VerificationSession::enter();
-        let native = AlgebraicTerm {
+        let format = MachineIntegerType::Int32;
+        let call = |argument| AlgebraicTerm {
             algebraic_type: AlgebraicType::parameter("T".into()),
             node: AlgebraicTermNode::PureFunctionApplication {
                 name: "identity_boundary".into(),
-                arguments: vec![A::Value(roots::int32_value(roots::integer_to_machine(
-                    MachineIntegerType::Int32,
-                    IntegerTerm::Variable(Variable(999982)),
-                )))],
+                arguments: vec![argument],
             },
         };
-        let shared = crate::kernel::KernelTermImport::default().algebraic(&native);
-        // The existing mixed route uses common argument identity; the native
-        // syntax route still refuses this conversion. Consolidation keeps both.
-        assert!(!algebraic_equal(&native, &native));
-        assert!(Comparison::default().mixed_algebraic(&shared, &native));
+        let converted = roots::integer_to_machine(format, IntegerTerm::Variable(Variable(999982)));
+        let program = call(A::Value(roots::int32_value(converted.clone())));
+        let typed = call(A::from(roots::shared_machine(format, converted)));
+        let exports = crate::kernel::KernelTermExport::machine_export_count();
+        // A written argument must be admitted even when both calls reference
+        // the same root. The mixed comparison uses the imported identity.
+        for left in [&program, &typed] {
+            let shared = crate::kernel::KernelTermImport::default().algebraic(left);
+            for right in [&program, &typed] {
+                assert!(!algebraic_equal(left, right));
+                assert!(Comparison::default().mixed_algebraic(&shared, right));
+            }
+        }
+
+        let literal = |bits| {
+            call(A::from(roots::shared_machine(
+                format,
+                roots::int32_literal(bits),
+            )))
+        };
+        assert!(algebraic_equal(&literal(7), &literal(7)));
+        assert!(!algebraic_equal(&literal(7), &literal(8)));
+        assert_eq!(
+            crate::kernel::KernelTermExport::machine_export_count(),
+            exports
+        );
     }
 
     #[test]
@@ -2184,6 +2216,7 @@ mod tests {
                     [false, true]
                 ));
             }
+            assert!(!application.has_written_scalar_argument_output(0));
             assert!(!application.has_native_call_output());
         }
         assert!(costs.iter().all(|work| *work == costs[0]), "{costs:?}");
@@ -2334,7 +2367,7 @@ mod tests {
         roots::written_mixed_call(
             MachineIntegerType::UInt64,
             "strict_leaf",
-            vec![A::Value(roots::int32_literal_value(value))],
+            vec![A::from(roots::int32_literal_value(value))],
             crate::kernel::DeclaredResultType::int32(),
         )
     }

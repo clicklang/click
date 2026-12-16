@@ -1775,6 +1775,14 @@ impl KernelTerm {
     #[cfg(test)]
     pub(in crate::kernel) fn record_boxed_machine_output(&self) {
         KernelTermExport::record_machine_output();
+        self.record_cached_machine_output();
+    }
+
+    // The owner can box a descriptor directly around its retained root.
+    // Record the cache fill even when it needs no machine export. The root
+    // keeps only this marker, since the descriptor itself owns the root.
+    #[cfg(test)]
+    pub(in crate::kernel) fn record_cached_machine_output(&self) {
         let _ = self.0.boxed_machine_output.set(());
     }
 
@@ -3245,10 +3253,20 @@ mod tests {
             };
             assert_eq!(restored.id(), observation.id());
             assert!(!observation.has_boxed_operand());
-            let boxed = KernelTermExport::machine(&operand).unwrap();
-            let old_entry = SharedMachineIntegerTerm::intern(format, boxed.clone());
-            assert_eq!(old_entry.id(), observation.id());
-            assert_eq!(restored.value(), &boxed);
+            let retained = crate::kernel::StoredProgramValue::from(
+                crate::kernel::ExecutionValue::Shared(operand.clone()),
+            );
+            assert!(!observation.has_boxed_operand());
+            assert!(!retained.retained().has_written_machine_output());
+            let value = retained.old_form();
+            assert!(retained.retained().has_written_machine_output());
+            let (carrier, root) = value.written_integer_root().unwrap();
+            assert_eq!(carrier, format);
+            assert_eq!(root, &operand);
+            let result = SharedMachineIntegerTerm::from_shared(carrier, root.clone()).unwrap();
+            assert_eq!(result.id(), observation.id());
+            assert_eq!(restored.producer(), root);
+            assert!(std::ptr::eq(value, retained.old_form()));
             assert!(observation.has_boxed_operand());
             assert!(
                 SharedMachineIntegerTerm::from_shared(MachineIntegerType::Int8, operand).is_none()
@@ -3280,41 +3298,46 @@ mod tests {
         let format = MachineIntegerType::Int32;
         let value = IntegerTerm::PureFunctionApplication(SharedPureApplication::intern(
             "opaque_argument".into(),
-            vec![PureFunctionArgument::Value(
+            vec![PureFunctionArgument::from(
                 crate::kernel::test_terms::int32_read_value(
                     ProgramPoint::at(&(crate::kernel::intern_memory(SymbolicMemory::new()))),
                     Address::symbolic(Variable(87654328)),
                 ),
             )],
         ));
-        let native = OldMachineTerm::IntegerToMachine {
-            value: value.into(),
-            destination: format,
-        };
-        let mut importer = KernelTermImport::default();
-        let root = importer.machine(format, &native);
+        let operand: SharedIntegerTerm = value.into();
+        let root = crate::kernel::test_terms::integer_to_machine(format, operand.clone());
         assert!(root.has_opaque_observation_boundary());
         let exact = SharedMachineIntegerTerm::from_shared(format, root.clone()).unwrap();
         let retained = MachineOperandView::Shared(&root).retain(format);
         assert_eq!(exact.shared_operand(), Some(&root));
         assert_eq!(retained.shared_operand(), Some(&root));
         assert!(!retained.has_boxed_operand());
-        assert!(importer.machine_arithmetic(format, &native).is_none());
-        assert_eq!(KernelTermExport::machine(&root).unwrap(), native);
-
+        let conversion = MachineOperandView::Shared(&root)
+            .integer_conversion()
+            .unwrap();
+        assert_eq!(conversion, (format, operand.root()));
+        assert!(!operand.root().is_integer_observation_arithmetic());
+        let retained = PureFunctionArgument::from(retained);
+        let imported = KernelTermImport::default().argument(&retained);
+        assert_eq!(imported.id(), root.id());
+        assert_eq!(
+            KernelTermExport::default().argument(&imported).unwrap(),
+            retained
+        );
         use crate::kernel::machine_integer::definedness::{
             integer_bounds_of_definedness, range_domain_query,
         };
-        let one = OldMachineTerm::constant(1);
+        let one = crate::kernel::test_terms::int32_literal(1);
         let condition = StoredConditionTerm::written_overflow(
             format,
             OverflowOperation::Add,
-            [&native, &one].map(MachineOperandView::Old),
+            [&root, &one].map(MachineOperandView::Shared),
         );
         let shared = StoredConditionTerm::from_root(KernelTerm::boolean_overflow_raw(
             format,
             OverflowOperation::Add,
-            [root, importer.machine(format, &one)],
+            [root, one],
         ))
         .unwrap();
         let source = Proposition::condition_is(condition, false);
@@ -3692,9 +3715,11 @@ mod tests {
                 );
                 let root = KernelTerm::written_call_argument(&application, 0);
                 let producer = root.written_machine_slot().unwrap();
+                let needs_output = !matches!(format, Int64 | UInt64);
                 assert!(!producer.has_written_machine_output());
                 if program_first {
                     assert_eq!(root.written_program_argument(), Some(&value));
+                    assert_eq!(producer.has_written_machine_output(), needs_output);
                 }
                 assert!(!application.has_written_scalar_argument_output(0));
                 let exports = KernelTermExport::machine_export_count();
@@ -3705,18 +3730,23 @@ mod tests {
                 assert_eq!(argument.ty(), format);
                 assert_eq!(argument.producer(), expected);
                 assert_eq!(KernelTermExport::machine_export_count(), exports);
+                assert!(!application.has_written_scalar_argument_output(0));
+                let selected = application.argument(0);
+                assert_eq!(selected, &typed);
+                let PureFunctionArgument::SharedMachine(selected) = selected else {
+                    panic!("expected a selected producer for {format:?}");
+                };
+                assert_eq!(selected.ty(), format);
+                assert_eq!(selected.producer(), expected);
+                assert!(application.has_written_scalar_argument_output(0));
                 if !program_first {
                     assert!(!producer.has_written_machine_output());
                 }
                 assert_eq!(root.written_program_argument(), Some(&value));
+                assert_eq!(producer.has_written_machine_output(), needs_output);
                 assert_eq!(argument.producer(), expected);
-                assert!(!application.has_written_scalar_argument_output(0));
-                let PureFunctionArgument::Value(original) = application.argument(0) else {
-                    panic!("expected the original program slot for {format:?}");
-                };
-                assert_eq!(original, &value);
-                assert_eq!(original.written_integer_root(), Some((format, expected)));
-                assert!(application.has_written_scalar_argument_output(0));
+                assert_eq!(selected.producer(), expected);
+                assert_eq!(KernelTermExport::machine_export_count(), exports);
                 assert!(!application.has_written_scalar_argument_output(1));
                 assert!(!application.has_native_call_output());
             }
@@ -4015,17 +4045,17 @@ mod tests {
             format,
             [
                 call.clone(),
-                import.machine(format, &OldMachineTerm::constant(3)),
-                import.machine(format, &OldMachineTerm::constant(4)),
+                crate::kernel::test_terms::int32_literal(3),
+                crate::kernel::test_terms::int32_literal(4),
             ],
         );
-        let output = KernelTermExport::machine(&machine).unwrap();
-        let OldMachineTerm::If { condition, .. } = &output else {
-            panic!("machine conditional")
+        let output = KernelTermExport::default().argument(&machine).unwrap();
+        let word = output.machine_input().expect("machine conditional");
+        let KernelTermNode::If { arguments } = word.producer().node() else {
+            panic!("machine conditional");
         };
-        assert_eq!(condition.root(), Some(&call));
-        assert_eq!(import.machine(format, &output), machine);
-
+        assert_eq!(arguments[0], call);
+        assert_eq!(import.argument(&output), machine);
         let ty = KernelMatch::test_scrutinee(vec![]).algebraic_type;
         let arm = |id| KernelTerm::variable(KernelType::Algebraic(ty.clone()), Variable(id));
         let algebraic = KernelTerm::algebraic_if_raw(ty.clone(), [call.clone(), arm(7), arm(8)]);
@@ -4245,18 +4275,8 @@ impl KernelTermExport {
             // The application still owns its original descriptor for readers
             // that explicitly request the written call.
             if let Some(slot) = term.written_machine_slot() {
-                let selected = if let Some(value) = slot.stored_native_value() {
-                    value.shared_call_root()
-                } else {
-                    MachineIntegerType::from_program_type(slot.program_type()).zip(slot.root())
-                };
-                if let Some((source, root)) = selected
-                    && source == format
-                    && let Some(argument) =
-                        PureFunctionArgument::selected_machine_input(format, root)
-                {
-                    return Ok(argument);
-                }
+                return PureFunctionArgument::retained_machine_input(format, slot)
+                    .ok_or("unsupported retained machine argument");
             }
             if let KernelTermNode::NativeDescriptor(descriptor) = term.node()
                 && let argument @ PureFunctionArgument::SharedMachine(_) = descriptor.0.as_ref()

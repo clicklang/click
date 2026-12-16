@@ -697,7 +697,7 @@ mod tests {
         let words =
             test_terms::nested_word_call(format, "f", "g", [int32_var(x), int32_literal(7)]);
         let observation = test_terms::selected_word_call(format, &words);
-        let args = vec![PureFunctionArgument::Value(test_terms::int32_value(
+        let args = vec![PureFunctionArgument::from(test_terms::int32_value(
             int32_var(y),
         ))];
         let call = test_terms::written_mixed_call(
@@ -908,7 +908,7 @@ mod tests {
             Variable(1005392),
             click_call(
                 "opaque_body",
-                vec![PureFunctionArgument::Value(
+                vec![PureFunctionArgument::from(
                     crate::kernel::test_terms::int32_variable_value(1005393),
                 )],
                 crate::kernel::DeclaredResultType::int32(),
@@ -1009,7 +1009,7 @@ mod tests {
         let id = Variable(1005413);
         let application = crate::kernel::SharedPureApplication::intern_carried(
             name.into(),
-            vec![PureFunctionArgument::Value(
+            vec![PureFunctionArgument::from(
                 crate::kernel::test_terms::int32_value(int32_var(id)),
             )],
             DeclaredResultType::int32(),
@@ -1042,7 +1042,7 @@ mod tests {
     #[test]
     fn ordinary_shared_atom_selection_does_not_adopt_fold_leaf_rules() {
         let _session = VerificationSession::enter();
-        let arguments = vec![PureFunctionArgument::Value(
+        let arguments = vec![PureFunctionArgument::from(
             crate::kernel::test_terms::int32_variable_value(1005394),
         )];
         let call_atom = click_function_atom_key("ordinary_opaque_call", &arguments);

@@ -312,7 +312,7 @@ fn pure_pointer_capture_cache_does_not_hide_a_free_occurrence_after_a_fold() {
     let item = Variable(610);
     let application = call(
         "select",
-        vec![PureFunctionArgument::Value(crate::kernel::int32(
+        vec![PureFunctionArgument::from(crate::kernel::int32(
             crate::kernel::StoredMachineTerm::variable(
                 crate::kernel::MachineIntegerType::Int32,
                 item,

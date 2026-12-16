@@ -199,7 +199,7 @@ fn machine_call_roots_preserve_types_arguments_and_selected_payloads() {
     let input = KernelTerm::variable(KernelType::Program(ProgramType::UInt32), Variable(995800));
     let native = SharedPureApplication::intern_fixture(
         "f".into(),
-        vec![PureFunctionArgument::Value(ProgramValue::UInt32(
+        vec![PureFunctionArgument::from(ProgramValue::UInt32(
             retained_uint32(uint32_var(Variable(995800))),
         ))],
     );
@@ -652,7 +652,7 @@ fn call_argument_fingerprints_do_not_depend_on_producer_addresses() {
     let build = || {
         let application = SharedPureApplication::intern_fixture(
             "fingerprinted_argument".into(),
-            vec![PureFunctionArgument::Value(ProgramValue::UInt32(
+            vec![PureFunctionArgument::from(ProgramValue::UInt32(
                 retained_uint32(uint32_var(Variable(995_806))),
             ))],
         );

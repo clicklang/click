@@ -263,6 +263,23 @@ pub(crate) fn written_mixed_call(
 
 /// An opaque call whose single argument has its own declared result and
 /// ordered arguments of potentially different sorts.
+/// Keep scalar inputs in their retained slots for tests that also exercise
+/// the same arguments supplied as shared producers.
+pub(crate) fn retained_scalar_application(
+    name: &str,
+    values: impl IntoIterator<Item = crate::kernel::ProgramValue>,
+) -> crate::kernel::SharedPureApplication {
+    let slots: Vec<_> = values
+        .into_iter()
+        .map(crate::kernel::ApplicationSlot::scalar_fixture)
+        .collect();
+    crate::kernel::SharedPureApplication::retained_slot_fixture(
+        name.into(),
+        &slots,
+        crate::kernel::DeclaredResultType::none(),
+    )
+}
+
 /// The same retained scalar at a declared call and inside an unsized word slot.
 pub(crate) fn wrapped_scalar_call(
     format: MachineIntegerType,

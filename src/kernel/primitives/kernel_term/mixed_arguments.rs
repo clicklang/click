@@ -627,7 +627,7 @@ fn exact_call_import_types_pointer_integer_slots_without_materializing_them() {
         "exact_word_slot".into(),
         vec![
             word.clone(),
-            PureFunctionArgument::Value(ProgramValue::uint64_literal(23)),
+            PureFunctionArgument::from(ProgramValue::uint64_literal(23)),
             descriptor.clone(),
         ],
     );

@@ -239,15 +239,7 @@ pub(super) fn collect_load_keys(root: &KernelTerm, keys: &mut BTreeSet<(AddressB
                     .algebraic_equality_operands()
                     .expect("algebraic equality operands")
                 {
-                    side.for_each_algebraic_machine_operand(|view| match view {
-                        MachineOperandView::Shared(term) => pending.push(term.clone()),
-                        MachineOperandView::Old(word) => {
-                            // TODO(M5-delete): native algebraic fields still hand
-                            // the visitor an untyped argument.
-                            let slot = WrittenWordSlot::from(word.clone());
-                            collect_slot_keys(std::slice::from_ref(&slot), &mut pending, keys);
-                        }
-                    });
+                    side.for_each_algebraic_operand_root(|term| pending.push(term.clone()));
                 }
             }
             _ if root.ty() == &KernelType::Bool => {
@@ -410,7 +402,7 @@ mod tests {
         let mixed_name = "opaque_transport_argument";
         let mixed_arguments = vec![
             PureFunctionArgument::Integer(IntegerTerm::constant_i64(7).into()),
-            PureFunctionArgument::Value(crate::kernel::float64(
+            PureFunctionArgument::from(crate::kernel::float64(
                 crate::kernel::KernelTerm::float_read(
                     crate::kernel::KernelFloatType::Float64,
                     point.clone(),
@@ -420,14 +412,10 @@ mod tests {
         ];
         let application =
             SharedPureApplication::intern_fixture(mixed_name.into(), mixed_arguments.clone());
-        let captured = SharedMachineIntegerTerm::intern(
-            format,
-            OldMachineTerm::ClickFunctionApplication {
-                name: mixed_name.into(),
-                arguments: mixed_arguments,
-                declared: crate::kernel::DeclaredResultType::int32(),
-            },
-        );
+        let captured_input =
+            SharedPureApplication::intern_fixture(mixed_name.into(), mixed_arguments);
+        let captured_root = KernelTermImport::click_call_root(format, &captured_input);
+        let captured = SharedMachineIntegerTerm::from_shared(format, captured_root).unwrap();
         let captured_application = captured.captured_machine_application().unwrap().clone();
         for (word, mixed) in [
             (
@@ -609,7 +597,7 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let call = SharedPureApplication::intern_fixture(
             "slice".into(),
-            vec![PureFunctionArgument::Value(crate::kernel::int32(
+            vec![PureFunctionArgument::from(crate::kernel::int32(
                 crate::kernel::StoredMachineTerm::variable(
                     crate::kernel::MachineIntegerType::Int32,
                     Variable(999985),

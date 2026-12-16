@@ -1469,44 +1469,46 @@ mod tests {
             KernelTerm, KernelTermExport, KernelTermImport, KernelTermNode, MachineBinaryOp,
             PureFunctionArgument, SharedPureApplication, StoredConditionTerm,
         };
-        let application = SharedPureApplication::intern(
-            "static_load_argument".into(),
-            vec![PureFunctionArgument::Value(crate::kernel::int32(
-                crate::kernel::StoredMachineTerm::variable(
-                    crate::kernel::MachineIntegerType::Int32,
-                    variable,
-                ),
-            ))],
-        );
-        let call = KernelTermImport::for_exact_field_inputs().boolean_call(&application);
-        let KernelTermNode::Call { arguments, .. } = call.node() else {
-            unreachable!()
-        };
-        let format = MachineIntegerType::Int32;
-        let sum = KernelTerm::machine_binary_shared(
-            format,
-            MachineBinaryOp::Add,
-            [arguments[0].clone(), KernelTerm::int32_literal(1)],
-        );
-        let root = KernelTerm::boolean_comparison_raw(
-            format,
-            CompareRelation::Equal,
-            [sum, KernelTerm::int32_literal(0)],
-        );
-        let proposition =
-            Proposition::condition_is(StoredConditionTerm::from_root(root.clone()).unwrap(), true);
+        let name = "static_load_argument";
+        let word = crate::kernel::int32(crate::kernel::StoredMachineTerm::variable(
+            crate::kernel::MachineIntegerType::Int32,
+            variable,
+        ));
+        let applications = [
+            t::retained_scalar_application(name, [word.clone()]),
+            SharedPureApplication::intern(name.into(), vec![PureFunctionArgument::from(word)]),
+        ];
         let exports = KernelTermExport::machine_export_count();
+        let propositions = applications.each_ref().map(|application| {
+            let call = KernelTermImport::for_exact_field_inputs().boolean_call(application);
+            let KernelTermNode::Call { arguments, .. } = call.node() else {
+                unreachable!()
+            };
+            let format = MachineIntegerType::Int32;
+            let sum = KernelTerm::machine_binary_shared(
+                format,
+                MachineBinaryOp::Add,
+                [arguments[0].clone(), KernelTerm::int32_literal(1)],
+            );
+            let root = KernelTerm::boolean_comparison_raw(
+                format,
+                CompareRelation::Equal,
+                [sum, KernelTerm::int32_literal(0)],
+            );
+            Proposition::condition_is(StoredConditionTerm::from_root(root.clone()).unwrap(), true)
+        });
         let source_memory_state = crate::kernel::MemoryStateIdentity::of(memory.memory());
-        assert!(
-            source_backed_requirement_is_supported(
-                &proposition,
-                Some(0),
-                false,
-                Some(source_memory_state),
-            )
-            .unwrap()
-        );
-
+        for proposition in &propositions {
+            assert!(
+                source_backed_requirement_is_supported(
+                    proposition,
+                    Some(0),
+                    false,
+                    Some(source_memory_state),
+                )
+                .unwrap()
+            );
+        }
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         let memory_load = Proposition::condition_is(
             raw_root_comparison(
@@ -1568,16 +1570,19 @@ mod tests {
         let other = memory.memory().with_fresh_storage_roots();
         let other_memory_state = crate::kernel::MemoryStateIdentity::of(&other);
         assert_ne!(source_memory_state, other_memory_state);
-        assert!(
-            !source_backed_requirement_is_supported(
-                &proposition,
-                Some(0),
-                false,
-                Some(other_memory_state),
-            )
-            .unwrap(),
-            "a load registered in the old epoch must not cross an equal-content state"
-        );
+        for proposition in &propositions {
+            assert!(
+                !source_backed_requirement_is_supported(
+                    proposition,
+                    Some(0),
+                    false,
+                    Some(other_memory_state),
+                )
+                .unwrap(),
+                "a load registered in the old epoch must not cross an equal-content state"
+            );
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]

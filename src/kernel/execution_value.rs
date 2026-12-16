@@ -262,6 +262,8 @@ impl ExecutionValue {
                     #[cfg(test)]
                     if matches!(value, ProgramValue::Float32(_) | ProgramValue::Float64(_)) {
                         crate::kernel::KernelTermExport::record_float_output();
+                    } else if value.written_integer_root().is_some() {
+                        root.record_cached_machine_output();
                     }
                     Box::new(value)
                 })
@@ -1564,17 +1566,33 @@ mod tests {
             (998_979, ProgramType::Float32),
             (998_980, ProgramType::Float64),
             (998_981, ProgramType::Int32),
+            (998_982, ProgramType::UInt32),
+            (998_983, ProgramType::Int64),
+            (998_984, ProgramType::UInt64),
+            (998_985, ProgramType::Int8),
+            (998_986, ProgramType::UInt8),
+            (998_987, ProgramType::Int16),
+            (998_988, ProgramType::UInt16),
+            (998_989, ProgramType::Int128),
+            (998_990, ProgramType::UInt128),
         ] {
             let root = KernelTerm::variable(KernelType::Program(ty), Variable(id));
             let before = KernelTermExport::float_export_count();
-            let value = RetainedProgramValue::from(ExecutionValue::Shared(root));
-            let machine = ty == ProgramType::Int32;
+            let words = KernelTermExport::machine_export_count();
+            let value = RetainedProgramValue::from(ExecutionValue::Shared(root.clone()));
+            let other = RetainedProgramValue::from(ExecutionValue::Shared(root.clone()));
+            let machine = MachineIntegerType::from_program_type(ty).is_some();
+            assert!(!root.has_boxed_machine_output());
+            assert_eq!(KernelTermExport::machine_export_count(), words);
             assert!(!value.has_written_machine_output());
             assert_eq!(KernelTermExport::float_export_count(), before);
             let first = value.old_form();
             assert_eq!(first.program_type(), ty);
             assert!(std::ptr::eq(first, value.old_form()));
             assert_eq!(value.has_written_machine_output(), machine);
+            assert_eq!(root.has_boxed_machine_output(), machine);
+            assert!(!other.has_written_machine_output());
+            assert_eq!(KernelTermExport::machine_export_count(), words);
             assert_eq!(
                 KernelTermExport::float_export_count(),
                 before + usize::from(!machine)

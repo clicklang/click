@@ -226,7 +226,7 @@ fn nested_c_folds_and_adt_matches_reserve_actual_nodes_linearly() {
             );
             let observed = IntegerTerm::PureFunctionApplication(SharedPureApplication::intern(
                 "observe_fold".into(),
-                vec![PureFunctionArgument::Value(int32_value(fold))],
+                vec![PureFunctionArgument::from(int32_value(fold))],
             ));
             let body = IntegerTerm::Add(observed.into(), expression.into());
             expression = IntegerTerm::AlgebraicMatch {
@@ -2605,7 +2605,7 @@ fn narrowing_rewrite_visits_scale_with_selected_expression() {
         let cast = roots::legacy_cast(MachineCastSpelling::UInt32From64, value.clone());
         Term::Bitvector32(roots::stored(roots::click_call(
             "many",
-            vec![PureFunctionArgument::Value(roots::uint32_value(cast)); size],
+            vec![PureFunctionArgument::from(roots::uint32_value(cast)); size],
             crate::kernel::DeclaredResultType::int32(),
         )))
     };
@@ -2691,7 +2691,7 @@ fn conditional_reduction_work_scales_with_selected_expression() {
         let input = Term::Bitvector32(roots::stored(roots::click_call(
             "many",
             vec![
-                PureFunctionArgument::Value(int32_value(machine_if(
+                PureFunctionArgument::from(int32_value(machine_if(
                     &condition.clone(),
                     int32_literal(7),
                     int32_literal(0)
@@ -2703,7 +2703,7 @@ fn conditional_reduction_work_scales_with_selected_expression() {
         let expected = Term::Bitvector32(roots::stored(roots::click_call(
             "many",
             vec![
-                PureFunctionArgument::Value(crate::kernel::test_terms::int32_literal_value(7));
+                PureFunctionArgument::from(crate::kernel::test_terms::int32_literal_value(7));
                 size
             ],
             crate::kernel::DeclaredResultType::int32(),
@@ -2760,7 +2760,7 @@ fn pointer_count_rewrite_reads_retained_application_slots_directly() {
         let _session = crate::kernel::VerificationSession::enter();
         let from = int32_var(Variable(1_006_501));
         let to = int32_literal(8);
-        let mut args = vec![PureFunctionArgument::Value(int32_value(from.clone()))];
+        let mut args = vec![PureFunctionArgument::from(int32_value(from.clone()))];
         args.extend(std::iter::repeat_n(
             PureFunctionArgument::from(ProgramValue::Void),
             arity - 1,
@@ -2785,7 +2785,7 @@ fn pointer_count_rewrite_reads_retained_application_slots_directly() {
         let application = pointer.counted_application().expect("retained count");
         assert_eq!(
             application.argument(0),
-            &PureFunctionArgument::Value(int32_value(to.clone()))
+            &PureFunctionArgument::from(int32_value(to.clone()))
         );
         assert_eq!(application.arity(), arity);
         assert!(rewrite.refusal().is_none());

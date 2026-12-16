@@ -4772,8 +4772,8 @@ mod tests {
         let call = SharedPureApplication::intern(
             "bytes_of".into(),
             vec![
-                PureFunctionArgument::Value(crate::kernel::test_terms::int32_literal_value(3)),
-                PureFunctionArgument::Value(crate::kernel::test_terms::int32_literal_value(7)),
+                PureFunctionArgument::from(crate::kernel::test_terms::int32_literal_value(3)),
+                PureFunctionArgument::from(crate::kernel::test_terms::int32_literal_value(7)),
             ],
         );
         let root = KernelTerm::application_count(&call);

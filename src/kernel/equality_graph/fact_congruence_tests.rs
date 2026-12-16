@@ -40,30 +40,47 @@ fn overflow_congruence_reads_exact_scalar_arguments_in_written_order() {
     let _session = VerificationSession::enter();
     let [left, right] = [998_974, 998_975].map(var);
     let format = MachineIntegerType::Int32;
-    let application = SharedPureApplication::intern(
-        "written_overflow_operand".into(),
-        // Exercise the exact boxed inputs. Shared arguments would bypass
-        // the written operands checked below.
-        vec![
-            PureFunctionArgument::Value(int32_value(left.clone())),
-            PureFunctionArgument::Value(int32_value(right.clone())),
-        ],
+    let name = "written_overflow_operand";
+    let values = [int32_value(left.clone()), int32_value(right.clone())];
+    let scalar = crate::kernel::test_terms::retained_scalar_application(name, values.clone());
+    let shared = SharedPureApplication::intern(
+        name.into(),
+        values.into_iter().map(PureFunctionArgument::from).collect(),
     );
-    let call = KernelTermImport::for_exact_field_inputs().boolean_call(&application);
-    let [a, b] = call.children() else {
-        panic!("both scalar inputs are retained");
-    };
-    assert!(!a.is_shared_machine_operand());
-    assert!(!b.is_shared_machine_operand());
-    let written =
-        KernelTerm::boolean_overflow_raw(format, OverflowOperation::Add, [a.clone(), b.clone()]);
-    let reversed =
-        KernelTerm::boolean_overflow_raw(format, OverflowOperation::Add, [b.clone(), a.clone()]);
-    let mut graph = EqualityGraph::default();
-    assert!(graph.add_condition(&conditions::signed_add_overflows(left, right), false));
-    assert!(graph.knows_bool_value(BooleanOperandView::Shared(&written), false));
-    assert!(!graph.knows_bool_value(BooleanOperandView::Shared(&written), true));
-    assert!(!graph.knows_bool_value(BooleanOperandView::Shared(&reversed), false));
+    for (application, retained) in [(scalar, true), (shared, false)] {
+        let call = KernelTermImport::for_exact_field_inputs().boolean_call(&application);
+        let [a, b] = call.children() else {
+            panic!("both scalar inputs are retained");
+        };
+        assert!(!a.is_shared_machine_operand());
+        assert!(!b.is_shared_machine_operand());
+        let written = KernelTerm::boolean_overflow_raw(
+            format,
+            OverflowOperation::Add,
+            [a.clone(), b.clone()],
+        );
+        let reversed = KernelTerm::boolean_overflow_raw(
+            format,
+            OverflowOperation::Add,
+            [b.clone(), a.clone()],
+        );
+        let mut graph = EqualityGraph::default();
+        assert!(graph.add_condition(
+            &conditions::signed_add_overflows(left.clone(), right.clone()),
+            false
+        ));
+        assert!(graph.knows_bool_value(BooleanOperandView::Shared(&written), false));
+        assert!(!graph.knows_bool_value(BooleanOperandView::Shared(&written), true));
+        assert!(!graph.knows_bool_value(BooleanOperandView::Shared(&reversed), false));
+        for index in 0..2 {
+            assert_eq!(
+                application.written_machine_argument(index).is_some(),
+                retained
+            );
+            assert!(!application.has_written_scalar_argument_output(index));
+        }
+        assert!(!application.has_native_call_output());
+    }
 }
 
 #[test]
@@ -835,14 +852,15 @@ fn native_and_shared_word_arguments_have_the_same_typed_call_congruence() {
     let shared_application =
         crate::kernel::SharedPureApplication::intern("typed_call".into(), vec![shared.clone()]);
     assert_eq!(native_application, shared_application);
-    assert!(matches!(
-        native_application.arguments()[0],
-        PureFunctionArgument::Value(_)
-    ));
-    assert!(matches!(
-        shared_application.arguments()[0],
-        PureFunctionArgument::SharedMachine(_)
-    ));
+    let retained = native_application.written_machine_argument(0).unwrap();
+    assert_eq!(retained.written_operand_root(), Some(&root));
+    assert!(!native_application.has_written_scalar_argument_output(0));
+    assert!(shared_application.written_machine_argument(0).is_none());
+    for application in [&native_application, &shared_application] {
+        let input = application.arguments()[0].machine_input().unwrap();
+        assert_eq!(input.producer().id(), root.id());
+    }
+    assert!(native_application.has_written_scalar_argument_output(0));
     let held = eq(call("typed_call", vec![native]), var(998_731));
     let context = PureFactContext::new().assume_proposition(held);
     let exports = crate::kernel::KernelTermExport::machine_export_count();
