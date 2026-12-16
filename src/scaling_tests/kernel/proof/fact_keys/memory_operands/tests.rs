@@ -28,10 +28,7 @@ fn state_operand_keys_share_prefixes_in_linear_work() {
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         (size, work)
     });
-    for pair in samples.windows(2) {
-        let [(small, sw), (large, lw)] = pair else {
-            unreachable!()
-        };
+    for [(small, sw), (large, lw)] in samples.array_windows() {
         assert!(lw * small <= sw * large * 2, "{samples:?}");
     }
 }
@@ -84,10 +81,7 @@ fn conditional_state_keys_reuse_growing_shared_arms() {
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         (size, work)
     });
-    for pair in samples.windows(2) {
-        let [(small, sw), (large, lw)] = pair else {
-            unreachable!()
-        };
+    for [(small, sw), (large, lw)] in samples.array_windows() {
         assert!(lw * small <= sw * large * 2, "{samples:?}");
     }
 }

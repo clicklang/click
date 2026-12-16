@@ -7,11 +7,7 @@ fn post_execution_fold_body_proofs_expand_and_retain() {
     let markdown = std::fs::read_to_string(&path).unwrap();
     let fixture = crate::cli::parse_mdtest(&path, &markdown).unwrap();
     let source = fixture.click_source.as_deref().unwrap();
-    let sources = fixture
-        .c_sources
-        .iter()
-        .map(|(name, text)| (name.as_str(), text.as_str()))
-        .collect::<Vec<_>>();
+    let sources = crate::cli::source_refs(&fixture.c_sources);
     let expanded =
         expand_c_claim_source(source, &sources, "probe", ContractProofClaim::Grouped).unwrap();
     verify_c_sources(&expanded, &sources).unwrap();

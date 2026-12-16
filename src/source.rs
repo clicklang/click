@@ -2,6 +2,15 @@
 
 use std::{fmt, sync::Arc};
 
+/// Borrows owned `(name, source)` pairs as the `&str` pairs the verification
+/// entry points accept.
+pub fn source_refs(sources: &[(String, String)]) -> Vec<(&str, &str)> {
+    sources
+        .iter()
+        .map(|(name, source)| (name.as_str(), source.as_str()))
+        .collect()
+}
+
 /// Bound the constructor depth introduced by one byte string token.
 pub(crate) const BYTE_STRING_MAX_BYTES: usize = 64;
 

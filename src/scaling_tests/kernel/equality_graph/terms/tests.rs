@@ -202,10 +202,7 @@ fn shared_machine_prefix_registration_is_linear_and_branch_local() {
             }
         }
         eprintln!("shared registration, unrelated={unrelated}: {samples:?}");
-        for pair in samples.windows(2) {
-            let [(small, sw), (large, lw)] = pair else {
-                unreachable!()
-            };
+        for [(small, sw), (large, lw)] in samples.array_windows() {
             assert!(lw * small * 4 <= sw * large * 5, "{samples:?}");
         }
         if unrelated == 0 {

@@ -2248,10 +2248,7 @@ fn shared_carrier_collection_reuses_growing_prefixes_without_exporting() {
         });
         samples.push((size, work));
     }
-    for pair in samples.windows(2) {
-        let [(small, sw), (large, lw)] = pair else {
-            unreachable!()
-        };
+    for [(small, sw), (large, lw)] in samples.array_windows() {
         assert!(lw * small * 4 <= sw * large * 5, "{samples:?}");
     }
 }

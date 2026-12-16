@@ -356,11 +356,7 @@ fn assert_loop_phase_expansion_replays(filename: &str, function: &str, contract:
         .join(format!("{filename}.md"));
     let source = std::fs::read_to_string(&path).unwrap();
     let fixture = crate::cli::parse_mdtest(&path, &source).unwrap();
-    let sources = fixture
-        .c_sources
-        .iter()
-        .map(|(name, source)| (name.as_str(), source.as_str()))
-        .collect::<Vec<_>>();
+    let sources = crate::cli::source_refs(&fixture.c_sources);
     let click = fixture.click_source.as_deref().unwrap();
     let verified =
         verify_c_sources(click, &sources).unwrap_or_else(|e| panic!("{filename}: {}", e.message()));
@@ -416,7 +412,7 @@ fn assert_loop_phase_expansion_replays(filename: &str, function: &str, contract:
 #[ignore = "nightly: 1.5s in the parallel gate"]
 fn nested_conjunction_extraction_precedes_explicit_arithmetic_steps() {
     let (click, sources) = loop_fixture("arithmetic_conjunction_extraction");
-    let sources = borrowed_sources(&sources);
+    let sources = crate::cli::source_refs(&sources);
     let expanded = expand_function_proof_source(&click, &sources, "drain")
         .expect("nested conjunction evidence should expand");
     assert!(expanded.contains("have n >= 0 by"), "{expanded}");
@@ -452,13 +448,6 @@ fn loop_fixture(filename: &str) -> (String, Vec<(String, String)>) {
     )
 }
 
-fn borrowed_sources(sources: &[(String, String)]) -> Vec<(&str, &str)> {
-    sources
-        .iter()
-        .map(|(name, source)| (name.as_str(), source.as_str()))
-        .collect()
-}
-
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.1s in the parallel gate"]
@@ -477,7 +466,7 @@ fn natural_goto_exits_retain_checked_paths_and_expand() {
         ),
     ] {
         let (click, sources) = loop_fixture(filename);
-        let sources = borrowed_sources(&sources);
+        let sources = crate::cli::source_refs(&sources);
         with_proof_trace(function, || {
             verify_c_sources(&click, &sources).unwrap();
             let trace = accepted_proof_trace(&|_, _| None, &|_, _, _| None, &|_, _, _| false, None)
@@ -497,7 +486,7 @@ fn natural_goto_exits_retain_checked_paths_and_expand() {
 #[ignore = "nightly: 0.6s in the parallel gate"]
 fn natural_goto_mixed_return_retains_paths_and_expands() {
     let (click, sources) = loop_fixture("natural_goto_forward_exit_and_return");
-    let sources = borrowed_sources(&sources);
+    let sources = crate::cli::source_refs(&sources);
     with_proof_trace("count_down_or_stop", || {
         verify_c_sources(&click, &sources).unwrap();
         let trace = accepted_proof_trace(&|_, _| None, &|_, _, _| None, &|_, _, _| false, None)
@@ -536,7 +525,7 @@ fn natural_goto_mixed_return_retains_paths_and_expands() {
 #[ignore = "nightly: 2.2s in the parallel gate"]
 fn lexicographic_ranking_bundle_prints_its_pivot_arm() {
     let (click, sources) = loop_fixture("c_decreases_lexicographic_loop");
-    let sources = borrowed_sources(&sources);
+    let sources = crate::cli::source_refs(&sources);
     let expanded = expand_function_proof_source(&click, &sources, "phase_count")
         .unwrap_or_else(|error| panic!("lexicographic expansion failed: {}", error.message()));
     assert!(
@@ -565,7 +554,7 @@ fn lexicographic_ranking_bundle_prints_its_pivot_arm() {
 #[ignore = "nightly: Integer ranking expansion exceeds 0.5s in the parallel gate"]
 fn smart_ranking_closure_expands_to_explicit_bundle_members() {
     let (click, sources) = loop_fixture("c_decreases_count_up");
-    let sources = borrowed_sources(&sources);
+    let sources = crate::cli::source_refs(&sources);
     let expanded = expand_function_proof_source(&click, &sources, "count_to_n")
         .unwrap_or_else(|error| panic!("count-up expansion failed: {}", error.message()));
     let closer = expanded
@@ -599,7 +588,7 @@ fn smart_ranking_closure_expands_to_explicit_bundle_members() {
 #[ignore = "nightly: Integer ranking expansion exceeds 0.5s in the parallel gate"]
 fn unsigned_integer_ranking_expands_without_search() {
     let (click, sources) = loop_fixture("back_edge_closes_an_unsigned_bound_from_the_guard");
-    let sources = borrowed_sources(&sources);
+    let sources = crate::cli::source_refs(&sources);
     let expanded = expand_function_proof_source(&click, &sources, "count").unwrap();
     assert!(!expanded.contains("solve("), "{expanded}");
     without_implicit_solve(|| verify_c_sources(&expanded, &sources)).unwrap();
@@ -612,7 +601,7 @@ fn unsigned_integer_ranking_expands_without_search() {
 #[ignore = "nightly: Integer ranking expansion exceeds 0.5s in the parallel gate"]
 fn promoted_integer_ranking_expands_without_search() {
     let (click, sources) = loop_fixture("a_uint8_loop_counter_ranks_as_a_promoted_int32");
-    let sources = borrowed_sources(&sources);
+    let sources = crate::cli::source_refs(&sources);
     let expanded = expand_function_proof_source(&click, &sources, "clear").unwrap();
     assert!(expanded.contains("(x as int32)"), "{expanded}");
     without_implicit_solve(|| verify_c_sources(&expanded, &sources)).unwrap();
@@ -626,7 +615,7 @@ fn promoted_integer_ranking_expands_without_search() {
 #[ignore = "nightly: 3.6s in the parallel gate"]
 fn smart_ranking_closure_expands_its_pivot_arm() {
     let (click, sources) = loop_fixture("c_decreases_nested_loop");
-    let sources = borrowed_sources(&sources);
+    let sources = crate::cli::source_refs(&sources);
     // The fixture's `maintain` scripts end at the back edge, where the
     // implicit closer, the smart ranking closure, closes each member.
     let expanded = expand_function_proof_source(&click, &sources, "nested_count")
@@ -652,7 +641,7 @@ fn smart_ranking_closure_expands_its_pivot_arm() {
 #[ignore = "nightly: 4.4s in the parallel gate"]
 fn smart_ranking_closure_reads_an_inequality_in_scope() {
     let (click, sources) = loop_fixture("c_decreases_nested_loop");
-    let sources = borrowed_sources(&sources);
+    let sources = crate::cli::source_refs(&sources);
     verify_c_sources(&click, &sources).expect("the fixture verifies as written");
     let weakened = click.replacen(
         "        invariant j <= m;\n        initialize",
@@ -683,11 +672,7 @@ fn migrated_negative_loop_fixtures_reach_the_decrease_check() {
             .join(format!("{filename}.md"));
         let source = std::fs::read_to_string(&path).unwrap();
         let fixture = crate::cli::parse_mdtest(&path, &source).unwrap();
-        let sources = fixture
-            .c_sources
-            .iter()
-            .map(|(name, source)| (name.as_str(), source.as_str()))
-            .collect::<Vec<_>>();
+        let sources = crate::cli::source_refs(&fixture.c_sources);
         let error = verify_c_sources(fixture.click_source.as_deref().unwrap(), &sources)
             .expect_err("invalid ranking must reject");
         assert!(
@@ -728,11 +713,7 @@ fn remaining_loop_migration_fixtures_expand_and_recheck() {
             .join(format!("{filename}.md"));
         let source = std::fs::read_to_string(&path).unwrap();
         let fixture = crate::cli::parse_mdtest(&path, &source).unwrap();
-        let sources = fixture
-            .c_sources
-            .iter()
-            .map(|(name, source)| (name.as_str(), source.as_str()))
-            .collect::<Vec<_>>();
+        let sources = crate::cli::source_refs(&fixture.c_sources);
         let click = fixture.click_source.as_deref().unwrap();
         let verified_for_expansion = verify_c_sources(click, &sources)
             .unwrap_or_else(|e| panic!("{filename}: {}", e.message()));
@@ -752,11 +733,7 @@ fn loop_preservation_have_resolves_entry_label_and_expands() {
         .join("mdtests/loop_entry_program_point.md");
     let source = std::fs::read_to_string(&path).unwrap();
     let fixture = crate::cli::parse_mdtest(&path, &source).unwrap();
-    let sources = fixture
-        .c_sources
-        .iter()
-        .map(|(name, source)| (name.as_str(), source.as_str()))
-        .collect::<Vec<_>>();
+    let sources = crate::cli::source_refs(&fixture.c_sources);
     let click = fixture.click_source.unwrap();
     let verified_for_expansion =
         verify_c_sources(&click, &sources).unwrap_or_else(|e| panic!("{}", e.message()));
@@ -774,11 +751,7 @@ fn pointer_loop_increment_emits_checked_equality_proof() {
         .join("mdtests/c_pointer_local_loop_invariant.md");
     let source = std::fs::read_to_string(&path).unwrap();
     let fixture = crate::cli::parse_mdtest(&path, &source).unwrap();
-    let sources = fixture
-        .c_sources
-        .iter()
-        .map(|(name, source)| (name.as_str(), source.as_str()))
-        .collect::<Vec<_>>();
+    let sources = crate::cli::source_refs(&fixture.c_sources);
     let click = fixture.click_source.unwrap();
     let verified_for_expansion =
         verify_c_sources(&click, &sources).unwrap_or_else(|e| panic!("{}", e.message()));
@@ -795,11 +768,7 @@ fn grouped_arithmetic_using_expands_to_checked_certificate() {
         .join("mdtests/c_grouped_contract_arithmetic_closer.md");
     let source = std::fs::read_to_string(&path).unwrap();
     let fixture = crate::cli::parse_mdtest(&path, &source).unwrap();
-    let sources = fixture
-        .c_sources
-        .iter()
-        .map(|(name, source)| (name.as_str(), source.as_str()))
-        .collect::<Vec<_>>();
+    let sources = crate::cli::source_refs(&fixture.c_sources);
     let click = fixture.click_source.unwrap();
     let verified = verify_c_sources(&click, &sources).unwrap();
     let expanded = expand_checked_grouped_claim(&click, &verified, "bump").unwrap();
@@ -819,11 +788,7 @@ fn symbolic_alignment_expands_to_ordinary_proof_and_rechecks_without_planning() 
         .join("mdtests/aligned_symbolic_displacement.md");
     let source = std::fs::read_to_string(&path).unwrap();
     let fixture = crate::cli::parse_mdtest(&path, &source).unwrap();
-    let sources = fixture
-        .c_sources
-        .iter()
-        .map(|(name, source)| (name.as_str(), source.as_str()))
-        .collect::<Vec<_>>();
+    let sources = crate::cli::source_refs(&fixture.c_sources);
     let click = fixture.click_source.unwrap().replace(
         "    ensures result == 1;\n}",
         "    ensures result == 1;\n} by {\n    step_until(function.exit);\n    have aligned(p + i, 8) by { close(); }\n    close();\n}",
@@ -856,11 +821,7 @@ fn completed_recursive_loop_bodies_skip_legacy_preplanning_and_recheck() {
             .join(filename);
         let source = std::fs::read_to_string(&path).unwrap();
         let fixture = crate::cli::parse_mdtest(&path, &source).unwrap();
-        let sources = fixture
-            .c_sources
-            .iter()
-            .map(|(name, source)| (name.as_str(), source.as_str()))
-            .collect::<Vec<_>>();
+        let sources = crate::cli::source_refs(&fixture.c_sources);
         let explicit = fixture.click_source.unwrap();
         let verified_for_expansion = verify_c_sources(&explicit, &sources)
             .unwrap_or_else(|e| panic!("{filename}: {}", e.message()));
@@ -1143,11 +1104,7 @@ fn observed_member_closure_expands_to_direct_assumptions() {
         .join("mdtests/the_back_edge_closes_a_guarded_member_by_intro.md");
     let source = std::fs::read_to_string(&path).unwrap();
     let fixture = crate::cli::parse_mdtest(&path, &source).unwrap();
-    let sources = fixture
-        .c_sources
-        .iter()
-        .map(|(name, source)| (name.as_str(), source.as_str()))
-        .collect::<Vec<_>>();
+    let sources = crate::cli::source_refs(&fixture.c_sources);
     let click = fixture.click_source.as_deref().unwrap();
     verify_c_sources(click, &sources).unwrap_or_else(|error| panic!("{}", error.message()));
     let expanded = expand_function_proof_source(click, &sources, "count_run")
@@ -1166,11 +1123,7 @@ fn explicit_invariant_body_quantified_bubble_census() {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("mdtests/bubble_pass3_max_suffix.md");
     let source = std::fs::read_to_string(&path).unwrap();
     let fixture = crate::cli::parse_mdtest(&path, &source).unwrap();
-    let sources = fixture
-        .c_sources
-        .iter()
-        .map(|(name, source)| (name.as_str(), source.as_str()))
-        .collect::<Vec<_>>();
+    let sources = crate::cli::source_refs(&fixture.c_sources);
     let click = fixture.click_source.as_deref().unwrap();
     verify_c_sources(click, &sources).unwrap();
     let expanded = expand_function_proof_source(click, &sources, "bubble_pass3").unwrap();
@@ -1186,11 +1139,7 @@ fn explicit_invariant_body_copy3_checks_and_expands() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("mdtests/copy3_array_demo.md");
     let source = std::fs::read_to_string(&path).unwrap();
     let fixture = crate::cli::parse_mdtest(&path, &source).unwrap();
-    let sources = fixture
-        .c_sources
-        .iter()
-        .map(|(name, source)| (name.as_str(), source.as_str()))
-        .collect::<Vec<_>>();
+    let sources = crate::cli::source_refs(&fixture.c_sources);
     let click = fixture.click_source.as_deref().unwrap();
     verify_c_sources(click, &sources).unwrap();
     let expanded = expand_function_proof_source(click, &sources, "copy3").unwrap();
@@ -1361,17 +1310,7 @@ fn loop_initialization_theorem_search_retains_checked_fixed_state_proof() {
     let offset = click_source
         .find("apply(nonnegative_is_acceptable(x));")
         .expect("initialization proof should contain its smart theorem application");
-    let line = click_source[..offset]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = offset
-        - click_source[..offset]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, offset);
     let expanded = expand_c_tactic_source_at(
         click_source,
         &[("initialize_with_theorem.c", c_source)],
@@ -1424,17 +1363,7 @@ fn loop_initialization_solve_retains_checked_fixed_state_proof() {
         .find("initialize by close()")
         .expect("initialization proof should contain its smart solve")
         + "initialize by ".len();
-    let line = click_source[..offset]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = offset
-        - click_source[..offset]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, offset);
     let expanded = expand_c_tactic_source_at(
         click_source,
         &[("initialize_by_solve.c", c_source)],
@@ -1832,17 +1761,7 @@ fn frontier_loop_step_expansion_uses_the_current_invariant_lowering() {
                 .map(|step| offset + step)
         })
         .expect("proof should contain a preservation step");
-    let line = click_source[..preserve_step]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = preserve_step
-        - click_source[..preserve_step]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, preserve_step);
 
     let expanded = expand_c_tactic_source_at(click_source, &[("fill_n.c", c_source)], line, column)
         .expect("the preservation store should expand");
@@ -1934,17 +1853,7 @@ fn frontier_local_loop_keyword_expands_omitted_phases() {
     let loop_offset = click_source
         .find("loop {")
         .expect("proof should contain its loop keyword");
-    let line = click_source[..loop_offset]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = loop_offset
-        - click_source[..loop_offset]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, loop_offset);
 
     let expanded =
         expand_c_tactic_source_at(click_source, &[("count_to_n.c", c_source)], line, column)
@@ -1994,17 +1903,7 @@ fn loop_exit_solve_expands_invariant_conjuncts_explicitly() {
     let solve_offset = click_source
         .rfind("close();")
         .expect("proof should contain its final solve");
-    let line = click_source[..solve_offset]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = solve_offset
-        - click_source[..solve_offset]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, solve_offset);
 
     let expanded =
         expand_c_tactic_source_at(click_source, &[("count_to_n.c", c_source)], line, column)
@@ -2056,17 +1955,7 @@ fn frontier_local_loop_does_not_leak_phase_tactics_into_a_later_expansion() {
     let post_loop_step = click_source
         .rfind("step();")
         .expect("proof should contain a post-loop step");
-    let line = click_source[..post_loop_step]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = post_loop_step
-        - click_source[..post_loop_step]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, post_loop_step);
 
     let expanded = expand_c_tactic_source_at(
         click_source,
@@ -2123,17 +2012,7 @@ fn frontier_local_loop_expands_an_explicit_nested_tactic_at_its_own_location() {
         .find("initialize by close()")
         .expect("proof should contain explicit initialization")
         + "initialize by ".len();
-    let line = click_source[..initialize_solve]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = initialize_solve
-        - click_source[..initialize_solve]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, initialize_solve);
     let inventory = c_smart_tactic_source_sites(click_source, &[("count_to_three.c", c_source)])
         .expect("frontier-local nested tactics should be inventoried without verification");
     let matching_inventory = inventory
@@ -2264,17 +2143,7 @@ fn frontier_local_loop_expands_a_tactic_inside_preservation_at_its_own_location(
                 .map(|step| offset + step)
         })
         .expect("proof should contain a preservation step");
-    let line = click_source[..preserve_step]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = preserve_step
-        - click_source[..preserve_step]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, preserve_step);
 
     let expanded = expand_c_tactic_source_at(
         click_source,
@@ -2597,7 +2466,7 @@ fn loop_exit_duplicate_invariants_verify_and_reject_false_claims() {
 #[ignore = "nightly: 0.9s in the parallel gate"]
 fn changed_break_exit_does_not_label_head_invariants_as_exit_facts() {
     let (source, sources) = loop_fixture("loop_body_break_exit_joined_state");
-    let sources = borrowed_sources(&sources);
+    let sources = crate::cli::source_refs(&sources);
     let source = source.replace(
         "invariant r == 0;",
         r#"invariant r == 0;
@@ -2719,7 +2588,7 @@ fn loop_return_closers_expand_in_their_preservation_arms() {
         ("natural_goto_forward_exit_and_return", "count_down_or_stop"),
     ] {
         let (click, sources) = loop_fixture(fixture);
-        let sources = borrowed_sources(&sources);
+        let sources = crate::cli::source_refs(&sources);
         let verified = verify_c_sources(&click, &sources).unwrap();
         for site in c_smart_tactic_source_sites(&click, &sources).unwrap() {
             let position =
@@ -2832,7 +2701,7 @@ fn loop_return_closers_do_not_require_distinct_result_values() {
         .into_iter()
         .map(|(name, source)| (name, source.replace("return i;", "return 7;")))
         .collect::<Vec<_>>();
-    let sources = borrowed_sources(&sources);
+    let sources = crate::cli::source_refs(&sources);
     let verified_for_expansion = verify_c_sources(&click, &sources).unwrap();
     let expanded = expand_checked_grouped_claim(&click, &verified_for_expansion, "f").unwrap();
     assert!(!expanded.contains("if result =="), "{expanded}");
@@ -2876,7 +2745,7 @@ int32 f(int32 n) {
 #[ignore = "nightly: 1.0s in the parallel gate"]
 fn loop_local_pointer_invariants_retain_declared_element_types() {
     let (click, sources) = loop_fixture("loop_local_pointer_element_types");
-    verify_c_sources(&click, &borrowed_sources(&sources)).unwrap();
+    verify_c_sources(&click, &crate::cli::source_refs(&sources)).unwrap();
 }
 
 #[test]
@@ -2884,7 +2753,7 @@ fn loop_local_pointer_invariants_retain_declared_element_types() {
 #[ignore = "nightly: local pointer bounds mutation and expansion"]
 fn loop_local_pointer_invariants_refuse_short_wide_views_and_expand() {
     let (click, sources) = loop_fixture("loop_local_pointer_element_types");
-    let sources = borrowed_sources(&sources);
+    let sources = crate::cli::source_refs(&sources);
     let wide_start = click.find("int32 wide(").unwrap();
     let (byte, wide) = click.split_at(wide_start);
     let forged = format!(
@@ -2923,7 +2792,7 @@ fn loop_local_pointer_invariants_refuse_short_wide_views_and_expand() {
 #[cfg_attr(feature = "fast-gate", ignore = "covered by loop_batch_09")]
 fn byte_pointer_view_aliases_rewrite_readable_addresses() {
     let (click, sources) = loop_fixture("byte_pointer_view_alias_rewrite");
-    verify_c_sources(&click, &borrowed_sources(&sources)).unwrap();
+    verify_c_sources(&click, &crate::cli::source_refs(&sources)).unwrap();
 }
 
 #[test]
@@ -2931,7 +2800,7 @@ fn byte_pointer_view_aliases_rewrite_readable_addresses() {
 #[ignore = "nightly: 0.6s in the parallel gate"]
 fn native_read_aliases_do_not_supply_missing_authority_or_bounds() {
     let (click, sources) = loop_fixture("native_read_retains_wide_index_beside_narrow_alias");
-    let sources = borrowed_sources(&sources);
+    let sources = crate::cli::source_refs(&sources);
     for invalid in [
         click.replace(
             "views base[0u64..held];",
@@ -2953,7 +2822,7 @@ fn native_read_aliases_do_not_supply_missing_authority_or_bounds() {
 #[ignore = "nightly: native read alias expansion"]
 fn native_read_aliases_expand_and_reverify() {
     let (click, sources) = loop_fixture("native_read_retains_wide_index_beside_narrow_alias");
-    let sources = borrowed_sources(&sources);
+    let sources = crate::cli::source_refs(&sources);
     let expanded = expand_function_proof_source(&click, &sources, "read").unwrap();
     verify_c_sources(&expanded, &sources).unwrap();
 }
@@ -2962,7 +2831,7 @@ fn native_read_aliases_expand_and_reverify() {
 #[cfg_attr(feature = "fast-gate", ignore = "covered by loop_batch_09")]
 fn theorem_application_expands_with_a_recorded_historical_byte_premise() {
     let (click, sources) = loop_fixture("theorem_application_reuses_recorded_historical_premise");
-    let sources = borrowed_sources(&sources);
+    let sources = crate::cli::source_refs(&sources);
     let expanded = expand_function_proof_source(&click, &sources, "f").unwrap();
     assert!(
         expanded.contains("have p[0] == old(p)[index] by {"),
@@ -2983,7 +2852,7 @@ fn theorem_application_expands_with_a_recorded_historical_byte_premise() {
 #[ignore = "nightly: readable pointer alias mutations and expansion"]
 fn byte_pointer_view_alias_rewrites_refuse_missing_authority_and_expand() {
     let (click, sources) = loop_fixture("byte_pointer_view_alias_rewrite");
-    let sources = borrowed_sources(&sources);
+    let sources = crate::cli::source_refs(&sources);
     for forged in [
         click.replace("requires cursor == bytes;", ""),
         click.replace("views bytes[0..4];", ""),
@@ -3002,7 +2871,7 @@ fn byte_pointer_view_alias_rewrites_refuse_missing_authority_and_expand() {
 #[ignore = "nightly: pointer cursor invariant expansion and cold replay"]
 fn pointer_cursor_invariant_expands_and_replays() {
     let (click, sources) = loop_fixture("pointer_cursor_loop_expansion");
-    let sources = borrowed_sources(&sources);
+    let sources = crate::cli::source_refs(&sources);
     let verified = verify_c_sources(&click, &sources).unwrap();
     let expansion = expand_checked_grouped_claim_with_spans(&click, &verified, "f").unwrap();
     let expanded = &expansion.source;
@@ -3043,7 +2912,7 @@ fn pointer_cursor_invariant_expands_and_replays() {
 #[ignore = "nightly: 0.6s in the parallel gate"]
 fn nested_loop_cursor_alias_retains_enclosing_input_view() {
     let (click, sources) = loop_fixture("nested_loop_cursor_view_authority");
-    verify_c_sources(&click, &borrowed_sources(&sources)).unwrap();
+    verify_c_sources(&click, &crate::cli::source_refs(&sources)).unwrap();
 }
 
 #[test]
@@ -3051,7 +2920,7 @@ fn nested_loop_cursor_alias_retains_enclosing_input_view() {
 #[ignore = "nightly: nested cursor authority mutations and expansion"]
 fn nested_loop_cursor_views_refuse_forged_ranges_and_expand() {
     let (click, sources) = loop_fixture("nested_loop_cursor_view_authority");
-    let sources = borrowed_sources(&sources);
+    let sources = crate::cli::source_refs(&sources);
     for forged in [
         click.replacen("views bytes[0..8];", "", 1),
         click.replace("views chunk[0..4];", "views chunk[0..8];"),
@@ -3229,10 +3098,7 @@ fn a_pointer_field_read_at_a_loop_head_raises_at_the_next_recorded_point() {
     let (source, programs) = super::expansion_tests::mdtest_sources(
         "mdtests/loop_frame_keeps_a_two_hop_map_beside_a_written_array.md",
     );
-    let programs = programs
-        .iter()
-        .map(|(name, text)| (name.as_str(), text.as_str()))
-        .collect::<Vec<_>>();
+    let programs = crate::cli::source_refs(&programs);
     let lines = crate::surface::proof::capture_raise_lower_audit(|| {
         verify_c_sources(&source, &programs).unwrap();
     });
@@ -3267,10 +3133,7 @@ fn a_viewable_field_of_a_reassigned_parameter_never_raises_at_the_current_state(
     let (source, programs) = super::expansion_tests::mdtest_sources(
         "mdtests/a_viewable_field_of_a_reassigned_parameter_keeps_its_loop_head.md",
     );
-    let programs = programs
-        .iter()
-        .map(|(name, text)| (name.as_str(), text.as_str()))
-        .collect::<Vec<_>>();
+    let programs = crate::cli::source_refs(&programs);
     let lines = crate::surface::proof::capture_raise_lower_audit(|| {
         verify_c_sources(&source, &programs).unwrap();
     });
@@ -3295,10 +3158,7 @@ fn a_pure_call_argument_raises_by_the_local_holding_it_exactly() {
     let (source, programs) = super::expansion_tests::mdtest_sources(
         "mdtests/a_pure_call_argument_names_the_local_holding_it_exactly.md",
     );
-    let programs = programs
-        .iter()
-        .map(|(name, text)| (name.as_str(), text.as_str()))
-        .collect::<Vec<_>>();
+    let programs = crate::cli::source_refs(&programs);
     let lines = crate::surface::proof::capture_raise_lower_audit(|| {
         verify_c_sources(&source, &programs).unwrap();
     });
@@ -3331,10 +3191,7 @@ fn a_pure_call_argument_raises_by_the_local_holding_it_exactly() {
 fn a_field_of_a_reassigned_struct_pointer_raises_as_the_field() {
     let (source, programs) =
         super::expansion_tests::mdtest_sources("mdtests/loop_ascending_walk_to_root.md");
-    let programs = programs
-        .iter()
-        .map(|(name, text)| (name.as_str(), text.as_str()))
-        .collect::<Vec<_>>();
+    let programs = crate::cli::source_refs(&programs);
     let lines = crate::surface::proof::capture_raise_lower_audit(|| {
         verify_c_sources(&source, &programs).unwrap();
     });
@@ -3509,7 +3366,7 @@ test_batches! {
 #[ignore = "nightly: 0.6s focused, expansion and false-result control"]
 fn shared_post_test_after_switch_continue_expands_and_rejects_a_false_result() {
     let (click, sources) = loop_fixture("do_while_switch_continue");
-    let sources = borrowed_sources(&sources);
+    let sources = crate::cli::source_refs(&sources);
     let checked = verify_c_sources(&click, &sources).expect("shared post-test verifies");
     let expanded =
         expand_checked_grouped_claim(&click, &checked, "do_while_switch_continue_rejected")
@@ -3529,7 +3386,7 @@ fn shared_post_test_after_switch_continue_expands_and_rejects_a_false_result() {
 #[ignore = "nightly: 2.3s focused, expands and rechecks two ranked shared-phase proofs"]
 fn shared_test_and_update_ranking_expands_and_rechecks() {
     let (click, sources) = loop_fixture("shared_loop_test_and_update");
-    let sources = borrowed_sources(&sources);
+    let sources = crate::cli::source_refs(&sources);
     let checked = verify_c_sources(&click, &sources).expect("ranked shared phases verify");
     for function in ["shared_for", "shared_do"] {
         let expanded = expand_checked_grouped_claim(&click, &checked, function)
@@ -3543,7 +3400,7 @@ fn shared_test_and_update_ranking_expands_and_rechecks() {
 #[ignore = "nightly: 0.8s focused, live and expired inline-reader storage controls"]
 fn shared_post_test_scope_retires_storage_after_a_switch_continue() {
     let (click, sources) = loop_fixture("shared_loop_post_test_ends_body_scope");
-    let sources = borrowed_sources(&sources);
+    let sources = crate::cli::source_refs(&sources);
     let live = click.split("int32 expired_post_test()").next().unwrap();
     verify_c_sources(live, &sources).expect("the inline reader accepts live local storage");
     let error = verify_c_sources(&click, &sources).expect_err("the expired array is refused");

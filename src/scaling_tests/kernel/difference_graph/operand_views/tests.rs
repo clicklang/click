@@ -37,10 +37,7 @@ fn graph_overflow_queries_visit_shared_dag_nodes_once() {
         assert_eq!(KernelTermExport::machine_export_count(), before);
         samples.push((size, work));
     }
-    for pair in samples.windows(2) {
-        let [(small, sw), (large, lw)] = pair else {
-            unreachable!()
-        };
+    for [(small, sw), (large, lw)] in samples.array_windows() {
         assert!(lw * small * 4 <= sw * large * 5, "{samples:?}");
     }
 }

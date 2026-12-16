@@ -66,10 +66,7 @@ fn resource_parameters_refuse_numeric_arguments() {
 )]
 fn resource_parameters_prove_field_separation_without_search() {
     let (source, sources) = mdtest_sources("mdtests/resource_theorem_parameters.md");
-    let sources = sources
-        .iter()
-        .map(|(name, text)| (name.as_str(), text.as_str()))
-        .collect::<Vec<_>>();
+    let sources = crate::cli::source_refs(&sources);
     without_implicit_solve(|| verify_c_sources(&source, &sources)).unwrap();
 }
 
@@ -208,10 +205,7 @@ fn generic_pointer_parameters_require_consistent_element_types() {
 )]
 fn generic_pointer_struct_parameters_apply_and_expand() {
     let (source, sources) = mdtest_sources("mdtests/generic_pointer_struct_parameters.md");
-    let sources = sources
-        .iter()
-        .map(|(name, text)| (name.as_str(), text.as_str()))
-        .collect::<Vec<_>>();
+    let sources = crate::cli::source_refs(&sources);
     without_implicit_solve(|| verify_c_sources(&source, &sources)).unwrap();
     for label in [
         "have p == p by { apply(identity(p)); close(); }",
@@ -304,10 +298,7 @@ fn elements_separation_applies_and_expands_without_implicit_search() {
         ),
     ] {
         let (source, sources) = mdtest_sources(fixture);
-        let sources = sources
-            .iter()
-            .map(|(name, text)| (name.as_str(), text.as_str()))
-            .collect::<Vec<_>>();
+        let sources = crate::cli::source_refs(&sources);
         without_implicit_solve(|| verify_c_sources(&source, &sources)).unwrap();
         for label in labels {
             let expanded = expand_c_claim_source_by_label(
@@ -350,10 +341,7 @@ fn elements_separation_requires_distinct_indices() {
 #[ignore = "nightly: 6.8s in the parallel gate"]
 fn equal_array_base_separation_restricts_and_replays_without_search() {
     let (source, sources) = mdtest_sources("mdtests/separation_restricts_equal_array_bases.md");
-    let sources = sources
-        .iter()
-        .map(|(name, text)| (name.as_str(), text.as_str()))
-        .collect::<Vec<_>>();
+    let sources = crate::cli::source_refs(&sources);
     without_implicit_solve(|| verify_c_sources(&source, &sources)).unwrap();
     let expanded = expand_c_claim_source_by_label(
         &source,
@@ -399,10 +387,7 @@ fn elements_separation_does_not_widen_byte_cells() {
 #[ignore = "nightly: 0.5s in the parallel gate"]
 fn separating_conjunction_laws_expand_without_implicit_search() {
     let (source, inputs) = mdtest_sources("mdtests/separation_conjunction.md");
-    let inputs = inputs
-        .iter()
-        .map(|(name, text)| (name.as_str(), text.as_str()))
-        .collect::<Vec<_>>();
+    let inputs = crate::cli::source_refs(&inputs);
     without_implicit_solve(|| verify_c_sources(&source, &inputs)).unwrap();
     for claim in [
         "ensures separate(E, C) by {",
@@ -454,10 +439,7 @@ fn recursive_call_resource_bound_is_explicit_and_replays() {
         "recursive_call_result_footprint_containment",
     ] {
         let (source, inputs) = mdtest_sources(&format!("mdtests/{fixture}.md"));
-        let inputs = inputs
-            .iter()
-            .map(|(name, text)| (name.as_str(), text.as_str()))
-            .collect::<Vec<_>>();
+        let inputs = crate::cli::source_refs(&inputs);
         with_proof_trace("caller", || {
             let verified = verify_c_sources(&source, &inputs).unwrap_or_else(|error| {
                 panic!(

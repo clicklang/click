@@ -33,10 +33,7 @@ fn cross_width_observation_registration_keeps_shared_prefixes() {
         });
         measurements.push((size, work));
     }
-    for pair in measurements.windows(2) {
-        let [(small, sw), (large, lw)] = pair else {
-            unreachable!()
-        };
+    for [(small, sw), (large, lw)] in measurements.array_windows() {
         assert!(lw * small * 4 <= sw * large * 5, "{measurements:?}");
     }
 }
@@ -103,10 +100,7 @@ fn comparison_nodes_reuse_shared_prefixes() {
         });
         measurements.push((size, work));
     }
-    for pair in measurements.windows(2) {
-        let [(small, sw), (large, lw)] = pair else {
-            unreachable!()
-        };
+    for [(small, sw), (large, lw)] in measurements.array_windows() {
         assert!(lw * small * 4 <= sw * large * 5, "{measurements:?}");
     }
 }
@@ -165,10 +159,7 @@ fn shared_cast_registration_and_readings_reuse_growing_prefixes() {
         });
         samples.push((size, work));
     }
-    for pair in samples.windows(2) {
-        let [(small, sw), (large, lw)] = pair else {
-            unreachable!()
-        };
+    for [(small, sw), (large, lw)] in samples.array_windows() {
         assert!(lw * small * 4 <= sw * large * 5, "{samples:?}");
     }
 }
@@ -208,10 +199,7 @@ fn shared_read_registration_visits_each_distinct_prefix_once() {
             assert_eq!(KernelTermExport::machine_export_count(), exports);
             (cold, warm)
         });
-        for pair in samples.windows(2) {
-            let [(small, warm), (large, repeated)] = pair else {
-                unreachable!()
-            };
+        for [(small, warm), (large, repeated)] in samples.array_windows() {
             assert!(*small > 0 && *large <= *small * 5, "{format:?} {samples:?}");
             assert_eq!(warm, repeated, "{format:?} {samples:?}");
         }

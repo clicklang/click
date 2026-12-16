@@ -165,10 +165,7 @@ fn admitting_modular_equalities_does_not_export_shared_operands() {
         });
         samples.push((size, work));
     }
-    for pair in samples.windows(2) {
-        let [(small, sw), (large, lw)] = pair else {
-            unreachable!()
-        };
+    for [(small, sw), (large, lw)] in samples.array_windows() {
         assert!(lw * small * 4 <= sw * large * 5, "{samples:?}");
     }
 }
@@ -234,10 +231,7 @@ fn inverse_operation_mapping_retains_shared_prefixes() {
                 });
                 samples.push((size, work));
             }
-            for pair in samples.windows(2) {
-                let [(small, sw), (large, lw)] = pair else {
-                    unreachable!()
-                };
+            for [(small, sw), (large, lw)] in samples.array_windows() {
                 assert!(lw * small * 4 <= sw * large * 5, "{samples:?}");
             }
         }
@@ -384,10 +378,7 @@ fn shared_contradiction_admission_updates_only_new_additive_structure() {
         });
         (size as usize, work)
     });
-    for pair in samples.windows(2) {
-        let [(small, sw), (large, lw)] = pair else {
-            unreachable!()
-        };
+    for [(small, sw), (large, lw)] in samples.array_windows() {
         assert!(lw * small * 2 <= sw * large * 3, "{samples:?}");
     }
 }
@@ -419,10 +410,7 @@ fn repeated_shared_comparison_admission_is_near_linear() {
         });
         (size, work)
     });
-    for pair in samples.windows(2) {
-        let [(small, sw), (large, lw)] = pair else {
-            unreachable!()
-        };
+    for [(small, sw), (large, lw)] in samples.array_windows() {
         assert!(lw * small * 2 <= sw * large * 3, "{samples:?}");
     }
 }

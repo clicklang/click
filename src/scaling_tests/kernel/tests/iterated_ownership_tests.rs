@@ -36,10 +36,7 @@ fn a_loop_taking_m_elements_is_linear_in_m() {
         samples.push((claimed, work));
     }
     eprintln!("claiming M elements (M, units): {samples:?}");
-    for window in samples.windows(2) {
-        let [(small, small_work), (large, large_work)] = window else {
-            unreachable!()
-        };
+    for [(small, small_work), (large, large_work)] in samples.array_windows() {
         // Twice the elements may cost at most two and a half times the
         // work: a quadratic loop would cost four.
         let ratio = *large_work as f64 / *small_work as f64;

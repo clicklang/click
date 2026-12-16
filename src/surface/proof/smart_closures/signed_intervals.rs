@@ -182,7 +182,7 @@ fn have_applied(
     arguments: Vec<SyntaxTerm>,
     premises: Vec<SyntaxProposition>,
 ) -> ProofStep {
-    super::super::wide_arithmetic::have(
+    have(
         proposition,
         vec![
             integer_application(name, arguments, premises),
@@ -377,7 +377,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 else {
                     return Ok(None);
                 };
-                use super::super::wide_arithmetic::have;
+                use have;
                 let bound = le(add(lower.clone(), number(1)), upper.clone());
                 let strict_bound = SyntaxProposition::Comparison {
                     left: lower.clone(),
@@ -533,7 +533,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_bounded_observation_identity_using");
-        use super::super::wide_arithmetic::have;
+        use have;
         let goal_spelling = input.goal_spelling();
         let (Some(goal), Some(surface)) = (input.goal(), goal_spelling.as_ref()) else {
             return Ok(None);
@@ -691,7 +691,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_int32_add_sub_using");
-        use super::super::wide_arithmetic::have;
+        use have;
         let Some((operator, [left, right], true)) = &input
             .goal()
             .and_then(Proposition::written_integer_comparison)
@@ -993,8 +993,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_signed_countdown_using");
-        use super::super::wide_arithmetic::have;
         use crate::kernel::IntegerTerm;
+        use have;
 
         const MAX_PREMISES: usize = 16;
         if premises.len() < 2 || premises.len() > MAX_PREMISES {
@@ -1665,10 +1665,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     for guard in [positive.clone(), nonzero.clone()] {
                         proof = proof
                             .driver()
-                            .apply_step(super::super::wide_arithmetic::have(
-                                guard,
-                                vec![ProofStep::CloseByFact],
-                            ))?;
+                            .apply_step(have(guard, vec![ProofStep::CloseByFact]))?;
                     }
                     let math_old =
                         truncating("truncating_remainder", observed(&base), observed(&d));
@@ -1687,13 +1684,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                             expression: native.clone(),
                         };
                         for guard in [dividend_domain.clone(), domain.clone()] {
-                            proof =
-                                proof
-                                    .driver()
-                                    .apply_step(super::super::wide_arithmetic::have(
-                                        guard,
-                                        vec![ProofStep::CloseByFact],
-                                    ))?;
+                            proof = proof
+                                .driver()
+                                .apply_step(have(guard, vec![ProofStep::CloseByFact]))?;
                         }
                         let identity = eq(observed(&native), mathematical);
                         proof = proof.driver().apply_step(have_applied(
@@ -1759,25 +1752,20 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     );
                     proof = proof
                         .driver()
-                        .apply_step(super::super::wide_arithmetic::have(
-                            residue_algebra.clone(),
-                            vec![ProofStep::CloseByFact],
-                        ))?;
+                        .apply_step(have(residue_algebra.clone(), vec![ProofStep::CloseByFact]))?;
                     let reconstruction = eq(
                         n.clone(),
                         add(mul(translated_q.clone(), d.clone()), residue.clone()),
                     );
-                    proof = proof
-                        .driver()
-                        .apply_step(super::super::wide_arithmetic::have(
-                            reconstruction.clone(),
-                            vec![
-                                ProofStep::Rewrite(expanded_product),
-                                ProofStep::Rewrite(observations[0].clone()),
-                                ProofStep::Rewrite(residue_algebra),
-                                ProofStep::CloseByFact,
-                            ],
-                        ))?;
+                    proof = proof.driver().apply_step(have(
+                        reconstruction.clone(),
+                        vec![
+                            ProofStep::Rewrite(expanded_product),
+                            ProofStep::Rewrite(observations[0].clone()),
+                            ProofStep::Rewrite(residue_algebra),
+                            ProofStep::CloseByFact,
+                        ],
+                    ))?;
                     let guards = vec![
                         nonzero,
                         positive,
@@ -1811,16 +1799,14 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         guards,
                     ))?;
                     let translated = eq(observed(&term), residue);
-                    proof = proof
-                        .driver()
-                        .apply_step(super::super::wide_arithmetic::have(
-                            translated.clone(),
-                            vec![
-                                ProofStep::Rewrite(observations[1].clone()),
-                                ProofStep::Rewrite(sum_identity),
-                                ProofStep::CloseByFact,
-                            ],
-                        ))?;
+                    proof = proof.driver().apply_step(have(
+                        translated.clone(),
+                        vec![
+                            ProofStep::Rewrite(observations[1].clone()),
+                            ProofStep::Rewrite(sum_identity),
+                            ProofStep::CloseByFact,
+                        ],
+                    ))?;
                     inputs.push(translated.clone());
                     identities.push(translated);
                 }

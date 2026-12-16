@@ -153,10 +153,7 @@ fn machine_comparison_alpha_keys_retain_shared_dags() {
         assert!(!operand.has_boxed_operand());
         (size, work)
     });
-    for pair in samples.windows(2) {
-        let [(small, sw), (large, lw)] = pair else {
-            unreachable!()
-        };
+    for [(small, sw), (large, lw)] in samples.array_windows() {
         assert!(lw * small <= sw * large * 2, "{samples:?}");
     }
 }
@@ -202,10 +199,7 @@ fn narrow_machine_comparison_alpha_keys_read_operand_roots_without_export() {
         assert_eq!(crate::omt_census::conversion_count(), conversions);
         (size, work)
     });
-    for pair in samples.windows(2) {
-        let [(small, sw), (large, lw)] = pair else {
-            unreachable!()
-        };
+    for [(small, sw), (large, lw)] in samples.array_windows() {
         assert!(lw * small <= sw * large * 2, "{samples:?}");
     }
 }

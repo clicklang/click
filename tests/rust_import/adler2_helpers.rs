@@ -946,6 +946,25 @@ fn compute_contract(source: &str) -> String {
     format!("{}‸by {{", &source[start..by])
 }
 
+#[cfg(not(feature = "fast-gate"))]
+#[track_caller]
+fn audit_borrow_site(p: &Project, source: &str, offset: usize) -> std::process::Output {
+    let line = source[..offset].bytes().filter(|&b| b == b'\n').count() + 1;
+    let cursor = format!("{}:{line}:2", p.root.join("borrow.click").display());
+    Command::new(env!("CARGO_BIN_EXE_click"))
+        .args([
+            "audit",
+            "expansion",
+            "--start-at",
+            &cursor,
+            "--max-sites",
+            "1",
+        ])
+        .arg(p.root.join("borrow.click"))
+        .output()
+        .unwrap()
+}
+
 /// The `compute` contract of `p`'s sidecar, as a `--claim` location.
 #[cfg(not(feature = "fast-gate"))]
 fn compute_claim(p: &Project) -> String {
@@ -1262,20 +1281,7 @@ fn charon_adler2_empty_compute_tools_recheck_original_contract() {
     }
     let source = fs::read_to_string(p.root.join("borrow.click")).unwrap();
     let offset = source.find("step_until(assignment(b, 4).entry)").unwrap();
-    let line = source[..offset].bytes().filter(|&b| b == b'\n').count() + 1;
-    let cursor = format!("{}:{line}:2", p.root.join("borrow.click").display());
-    let audit = Command::new(env!("CARGO_BIN_EXE_click"))
-        .args([
-            "audit",
-            "expansion",
-            "--start-at",
-            &cursor,
-            "--max-sites",
-            "1",
-        ])
-        .arg(p.root.join("borrow.click"))
-        .output()
-        .unwrap();
+    let audit = audit_borrow_site(&p, &source, offset);
     assert!(
         audit.status.success(),
         "{}",
@@ -1354,20 +1360,7 @@ fn recheck_compute_tools(contract: &str, bytes: usize) {
         "step_until(loop(5).statement(0).entry);"
     };
     let offset = source.rfind(site).unwrap();
-    let line = source[..offset].bytes().filter(|&b| b == b'\n').count() + 1;
-    let cursor = format!("{}:{line}:2", p.root.join("borrow.click").display());
-    let audit = Command::new(env!("CARGO_BIN_EXE_click"))
-        .args([
-            "audit",
-            "expansion",
-            "--start-at",
-            &cursor,
-            "--max-sites",
-            "1",
-        ])
-        .arg(p.root.join("borrow.click"))
-        .output()
-        .unwrap();
+    let audit = audit_borrow_site(&p, &source, offset);
     assert!(
         audit.status.success(),
         "{}",
@@ -2776,20 +2769,7 @@ fn charon_adler2_checksum_tools_recheck_original_contract() {
     // checks the expanded proofs. Avoid a duplicate original verification.
     assert_cli(&p, &["profile"]);
     let offset = source.find("have result == old(((self.b as u32)").unwrap();
-    let line = source[..offset].bytes().filter(|&b| b == b'\n').count() + 1;
-    let cursor = format!("{}:{line}:2", p.root.join("borrow.click").display());
-    let audit = Command::new(env!("CARGO_BIN_EXE_click"))
-        .args([
-            "audit",
-            "expansion",
-            "--start-at",
-            &cursor,
-            "--max-sites",
-            "1",
-        ])
-        .arg(p.root.join("borrow.click"))
-        .output()
-        .unwrap();
+    let audit = audit_borrow_site(&p, &source, offset);
     assert!(
         audit.status.success(),
         "{}",
@@ -2904,20 +2884,7 @@ fn charon_adler2_public_checksum_tools_recheck_original_contracts() {
     let offset = source
         .find("have to_integer(statement(2).call(0).result) == old(adler_spec_checksum_u64(data")
         .unwrap();
-    let line = source[..offset].bytes().filter(|&b| b == b'\n').count() + 1;
-    let cursor = format!("{}:{line}:2", p.root.join("borrow.click").display());
-    let audit = Command::new(env!("CARGO_BIN_EXE_click"))
-        .args([
-            "audit",
-            "expansion",
-            "--start-at",
-            &cursor,
-            "--max-sites",
-            "1",
-        ])
-        .arg(p.root.join("borrow.click"))
-        .output()
-        .unwrap();
+    let audit = audit_borrow_site(&p, &source, offset);
     assert!(
         audit.status.success(),
         "stdout:\n{}\nstderr:\n{}",
@@ -3405,20 +3372,7 @@ fn check_public_boundary_tools(lengths: &[usize]) {
             "have to_integer(statement(2).call(0).result) == old(adler_spec_checksum_u64(data.as_ptr(), {length}u64"
         );
         let offset = source.find(&needle).unwrap();
-        let line = source[..offset].bytes().filter(|&b| b == b'\n').count() + 1;
-        let cursor = format!("{}:{line}:2", p.root.join("borrow.click").display());
-        let audit = Command::new(env!("CARGO_BIN_EXE_click"))
-            .args([
-                "audit",
-                "expansion",
-                "--start-at",
-                &cursor,
-                "--max-sites",
-                "1",
-            ])
-            .arg(p.root.join("borrow.click"))
-            .output()
-            .unwrap();
+        let audit = audit_borrow_site(&p, &source, offset);
         assert!(
             audit.status.success(),
             "stdout:\n{}\nstderr:\n{}",
@@ -3574,20 +3528,7 @@ fn adler_deferred_batch_b_tools_expand_and_reverify() {
     // checks the expanded proofs. Avoid a duplicate original verification.
     assert_cli(&p, &["profile"]);
     let offset = source.find("have defined(pos + 4)").unwrap();
-    let line = source[..offset].bytes().filter(|&b| b == b'\n').count() + 1;
-    let cursor = format!("{}:{line}:2", p.root.join("borrow.click").display());
-    let audit = Command::new(env!("CARGO_BIN_EXE_click"))
-        .args([
-            "audit",
-            "expansion",
-            "--start-at",
-            &cursor,
-            "--max-sites",
-            "1",
-        ])
-        .arg(p.root.join("borrow.click"))
-        .output()
-        .unwrap();
+    let audit = audit_borrow_site(&p, &source, offset);
     assert!(
         audit.status.success(),
         "{}",
@@ -3728,20 +3669,7 @@ fn adler_native_vector_prefix_tools_expand_and_reverify() {
     let offset = source
         .find("have to_integer(total - remaining) <= 2147483643")
         .unwrap();
-    let line = source[..offset].bytes().filter(|&b| b == b'\n').count() + 1;
-    let cursor = format!("{}:{line}:2", p.root.join("borrow.click").display());
-    let audit = Command::new(env!("CARGO_BIN_EXE_click"))
-        .args([
-            "audit",
-            "expansion",
-            "--start-at",
-            &cursor,
-            "--max-sites",
-            "1",
-        ])
-        .arg(p.root.join("borrow.click"))
-        .output()
-        .unwrap();
+    let audit = audit_borrow_site(&p, &source, offset);
     assert!(
         audit.status.success(),
         "{}",

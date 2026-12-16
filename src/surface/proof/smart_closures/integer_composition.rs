@@ -147,9 +147,6 @@ fn compare(a: SyntaxTerm, equal: bool, b: SyntaxTerm) -> SyntaxProposition {
         right: b,
     }
 }
-fn have(claim: SyntaxProposition, steps: Vec<ProofStep>) -> ProofStep {
-    super::super::wide_arithmetic::have(claim, steps)
-}
 fn computational_fact(claim: SyntaxProposition) -> ProofStep {
     // An empty generated body asks run_scope to build a goal-local proof.
     have(claim, Vec::new())

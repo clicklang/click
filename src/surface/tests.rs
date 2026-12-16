@@ -2,6 +2,14 @@ use super::diagnostics::describe_contract_expression;
 use super::*;
 use crate::kernel::{AlgebraicValueType, int32};
 
+// Expansion fixtures use one-based byte columns.
+fn source_coordinates(source: &str, offset: usize) -> (usize, usize) {
+    let prefix = &source[..offset];
+    let line = prefix.bytes().filter(|byte| *byte == b'\n').count() + 1;
+    let start = prefix.rfind('\n').map_or(0, |newline| newline + 1);
+    (line, offset - start + 1)
+}
+
 /// Preserve the comparison a fixture supplied, even for literal or identical operands.
 pub(super) fn raw_root_comparison(
     format: crate::kernel::MachineIntegerType,
@@ -2924,11 +2932,7 @@ fn bounded_population_increment_expands_and_checks() {
     let loaded = crate::cli::load_target_inputs(&path, None).unwrap();
     let fixture = loaded.mdtest.as_ref().unwrap();
     let project = &loaded.project;
-    let inputs = fixture
-        .c_sources
-        .iter()
-        .map(|(name, body)| (name.as_str(), body.as_str()))
-        .collect::<Vec<_>>();
+    let inputs = crate::cli::source_refs(&fixture.c_sources);
     verify_c_project(project, &inputs).unwrap();
     let expanded = expand_project_claim_source_by_label(
         project,
@@ -2951,11 +2955,7 @@ fn aggregate_parameter_values_expand_and_check() {
         .join("mdtests/aggregate_parameter_value_fields.md");
     let fixture = crate::cli::read_mdtest(&path).unwrap();
     let source = fixture.click_source.as_deref().unwrap();
-    let inputs = fixture
-        .c_sources
-        .iter()
-        .map(|(name, body)| (name.as_str(), body.as_str()))
-        .collect::<Vec<_>>();
+    let inputs = crate::cli::source_refs(&fixture.c_sources);
     let verified_for_expansion = verify_c_sources(source, &inputs).unwrap();
     for (_, expanded) in
         expand_checked_grouped_claims(source, &verified_for_expansion, ["nested", "copy"])
@@ -2972,11 +2972,7 @@ fn aggregate_parameter_symbolic_index_expands_and_checks() {
         .join("mdtests/aggregate_parameter_symbolic_index.md");
     let fixture = crate::cli::read_mdtest(&path).unwrap();
     let source = fixture.click_source.as_deref().unwrap();
-    let inputs = fixture
-        .c_sources
-        .iter()
-        .map(|(name, body)| (name.as_str(), body.as_str()))
-        .collect::<Vec<_>>();
+    let inputs = crate::cli::source_refs(&fixture.c_sources);
     let verified_for_expansion = verify_c_sources(source, &inputs).unwrap();
     let expanded =
         expand_checked_grouped_claim(source, &verified_for_expansion, "indexed").unwrap();
@@ -3004,11 +3000,7 @@ fn resource_contract_regressions_expand_and_check() {
             .join(format!("mdtests/{fixture_name}.md"));
         let fixture = crate::cli::read_mdtest(&path).unwrap();
         let source = fixture.click_source.as_deref().unwrap();
-        let inputs = fixture
-            .c_sources
-            .iter()
-            .map(|(name, body)| (name.as_str(), body.as_str()))
-            .collect::<Vec<_>>();
+        let inputs = crate::cli::source_refs(&fixture.c_sources);
         let verified_for_expansion = verify_c_sources(source, &inputs).unwrap();
         let expanded =
             expand_checked_grouped_claim(source, &verified_for_expansion, function_name).unwrap();

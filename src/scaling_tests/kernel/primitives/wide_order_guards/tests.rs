@@ -56,10 +56,7 @@ fn wide_guards_retain_growing_shared_prefixes_without_export() {
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         (size, work)
     });
-    for pair in samples.windows(2) {
-        let [(small, sw), (large, lw)] = pair else {
-            unreachable!()
-        };
+    for [(small, sw), (large, lw)] in samples.array_windows() {
         assert!(lw * small <= sw * large * 2, "{samples:?}");
     }
 }

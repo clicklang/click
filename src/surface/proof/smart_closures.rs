@@ -13,6 +13,7 @@ use crate::kernel::{MachineCastSpelling, StoredConditionTerm};
 use crate::surface::planning::solve::{SolveEvidence, plan_solve_certificate};
 
 use super::selected_arithmetic::RewriteClosers;
+use super::wide_arithmetic::have;
 use super::*;
 use crate::kernel::proof::arithmetic_special::signed_definedness_operands;
 use crate::kernel::proof::integer_arithmetic::{

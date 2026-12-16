@@ -517,17 +517,7 @@ fn execute_step_records_a_state_checked_surface_expansion() {
     let execute_offset = click_source
         .find("step()")
         .expect("proof should contain execute_step");
-    let line = click_source[..execute_offset]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = execute_offset
-        - click_source[..execute_offset]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, execute_offset);
     let rewritten =
         expand_c_tactic_source_at(click_source, &[("increment.c", c_source)], line, column)
             .expect("the overflow-safe step should expand");
@@ -913,17 +903,7 @@ fn execute_step_omits_materialization_only_transport() {
     let execute_offset = click_source
         .find("step()")
         .expect("proof should contain execute_step");
-    let line = click_source[..execute_offset]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = execute_offset
-        - click_source[..execute_offset]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, execute_offset);
     let expanded_source =
         expand_c_tactic_source_at(click_source, &[("transport.c", c_source)], line, column)
             .expect("the statement expansion should print as surface Click");
@@ -973,17 +953,7 @@ fn execute_step_omits_materialized_mixed_state_transport() {
     let execute_offset = click_source
         .find("step()")
         .expect("proof should contain execute_step");
-    let line = click_source[..execute_offset]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = execute_offset
-        - click_source[..execute_offset]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, execute_offset);
     let expanded_source =
         expand_c_tactic_source_at(click_source, &[("transport.c", c_source)], line, column)
             .expect("the mixed-state statement should expand");
@@ -1037,17 +1007,7 @@ fn execute_step_omits_materialization_transport_across_statements() {
     let execute_offset = click_source
         .find("step()")
         .expect("proof should contain execute_step");
-    let line = click_source[..execute_offset]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = execute_offset
-        - click_source[..execute_offset]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, execute_offset);
     let expanded_source =
         expand_c_tactic_source_at(click_source, &[("transport.c", c_source)], line, column)
             .expect("the first multi-statement step should expand");
@@ -1103,17 +1063,7 @@ fn execute_step_expands_call_assign_fact_from_internal_state() {
         + click_source[caller_offset..]
             .find("step()")
             .expect("caller should execute its call");
-    let line = click_source[..execute_offset]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = execute_offset
-        - click_source[..execute_offset]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, execute_offset);
 
     let expanded = expand_c_tactic_source_at(
         click_source,

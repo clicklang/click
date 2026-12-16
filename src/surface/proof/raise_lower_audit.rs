@@ -320,11 +320,7 @@ mod tests {
     use crate::surface::tests::raw_root_comparison;
 
     fn source_pairs(fixture: &crate::cli::MdTest) -> Vec<(&str, &str)> {
-        fixture
-            .c_sources
-            .iter()
-            .map(|(name, source)| (name.as_str(), source.as_str()))
-            .collect()
+        crate::cli::source_refs(&fixture.c_sources)
     }
 
     fn compare(relation: CompareRelation, value: bool) -> KernelProposition {

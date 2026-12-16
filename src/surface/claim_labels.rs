@@ -237,6 +237,21 @@ pub(crate) fn claim_after_expansion(
     .to_string()
 }
 
+/// Recheck the entire expanded source with implicit solving disabled for the rewritten claim.
+#[cfg(test)]
+#[track_caller]
+pub(crate) fn replay_expanded_claim(
+    source: &str,
+    expanded: &str,
+    c_sources: &[(&str, &str)],
+    selected_claim: &str,
+) -> Result<Vec<super::VerifiedProgramTheorem>, String> {
+    let claim = claim_after_expansion(source, expanded, c_sources, selected_claim);
+    super::without_implicit_solve_for_claim(&claim, || {
+        super::verify_c_sources(expanded, c_sources).map_err(|error| error.report())
+    })
+}
+
 /// As [`claim`], in `project`'s entry module.
 #[cfg(test)]
 #[track_caller]

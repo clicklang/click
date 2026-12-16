@@ -196,10 +196,7 @@ fn sequential_stores_scale_as_n_log_n() {
             "{size} sequential stores charged {work} units, more than 64·N·log2(N): {samples:?}"
         );
     }
-    for pair in samples.windows(2) {
-        let [(small, small_work), (large, large_work)] = pair else {
-            unreachable!()
-        };
+    for [(small, small_work), (large, large_work)] in samples.array_windows() {
         let allowed = (*large as f64 * log2(*large)) / (*small as f64 * log2(*small)) * 1.25;
         let ratio = *large_work as f64 / *small_work as f64;
         assert!(
@@ -367,10 +364,7 @@ fn normalizing_allocation_tokens_in_distinct_heap_blocks_is_linear() {
         samples.push((size, work));
     }
     eprintln!("normalizing N allocation tokens (N, units): {samples:?}");
-    for pair in samples.windows(2) {
-        let [(small, small_work), (large, large_work)] = pair else {
-            unreachable!()
-        };
+    for [(small, small_work), (large, large_work)] in samples.array_windows() {
         assert!(
             *large_work <= small_work * (large / small) + 16,
             "normalization work grew from {small_work} to {large_work} units between \
@@ -401,10 +395,7 @@ fn normalizing_64_bit_allocation_tokens_in_distinct_heap_blocks_is_linear() {
         samples.push((size, work));
     }
     eprintln!("normalizing N 64-bit allocation tokens (N, units): {samples:?}");
-    for pair in samples.windows(2) {
-        let [(small, small_work), (large, large_work)] = pair else {
-            unreachable!()
-        };
+    for [(small, small_work), (large, large_work)] in samples.array_windows() {
         assert!(
             *large_work <= small_work * (large / small) + 16,
             "normalization work grew from {small_work} to {large_work} units between \
@@ -1061,10 +1052,7 @@ fn a_store_beside_owned_parameter_fields_is_linear_in_the_cached_cells() {
              above 20·N + 100: {samples:?}"
         );
     }
-    for pair in samples.windows(2) {
-        let [(small, small_work), (large, large_work)] = pair else {
-            unreachable!()
-        };
+    for [(small, small_work), (large, large_work)] in samples.array_windows() {
         let ratio = *large_work as f64 / *small_work as f64;
         assert!(
             ratio <= 2.25,
@@ -1702,10 +1690,7 @@ fn a_call_kept_instance_range_is_placed_in_work_linear_in_its_body() {
         samples.push((size, work));
     }
     eprintln!("placing a cell in an opened residual range (N, units): {samples:?}");
-    for pair in samples.windows(2) {
-        let [(small, small_work), (large, large_work)] = pair else {
-            unreachable!()
-        };
+    for [(small, small_work), (large, large_work)] in samples.array_windows() {
         assert!(
             (*large_work as f64) <= 1.5 * (*large as f64 / *small as f64) * *small_work as f64,
             "placement work grew faster than the instance body: {samples:?}"
@@ -2023,10 +2008,7 @@ fn an_unplaced_store_records_a_local_array_as_one_run() {
         samples.push((size, work));
     }
     eprintln!("unplaced-store forget work (N, units): {samples:?}");
-    for pair in samples.windows(2) {
-        let [(small, small_work), (large, large_work)] = pair else {
-            unreachable!()
-        };
+    for [(small, small_work), (large, large_work)] in samples.array_windows() {
         let allowed = (*large as f64 * log2(*large)) / (*small as f64 * log2(*small)) * 1.25;
         let ratio = *large_work as f64 / *small_work as f64;
         assert!(

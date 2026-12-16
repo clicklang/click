@@ -209,8 +209,7 @@ impl Words<'_, '_> {
         if a != b {
             self.written_steps = self.written_steps.saturating_add(body.len() + 2);
             self.charge(0)?;
-            self.steps
-                .push(super::super::wide_arithmetic::have(eq(a, b), body));
+            self.steps.push(have(eq(a, b), body));
         }
         Ok(())
     }
@@ -759,10 +758,7 @@ impl Words<'_, '_> {
             return Ok(Rewritten::Done(number(0)));
         }
         if let Some(fact) = self.aligned(&inner, mask)? {
-            self.steps.push(super::super::wide_arithmetic::have(
-                fact,
-                vec![ProofStep::CloseByFact],
-            ));
+            self.steps.push(have(fact, vec![ProofStep::CloseByFact]));
             return Ok(Rewritten::Done(number(0)));
         }
         if let E::BitwiseAnd(a, b) = &inner
@@ -1138,10 +1134,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 operator: ComparisonOperator::NotEqual,
                 right: cast_word(y.clone()),
             };
-            words.steps.push(super::super::wide_arithmetic::have(
-                distinct,
-                vec![ProofStep::CloseByFact],
-            ));
+            words
+                .steps
+                .push(have(distinct, vec![ProofStep::CloseByFact]));
             words.steps.push(ProofStep::ApplyPlannedTheorem {
                 application: TheoremApplication {
                     name: "click::integer::uint64_add_distinct".into(),

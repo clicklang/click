@@ -35,10 +35,7 @@ fn algebraic_storage_imports_shared_integer_dags_once_and_hands_off_roots() {
         assert_eq!(warm, 0, "size={size}");
         (size, cold)
     });
-    for pair in samples.windows(2) {
-        let [(small, sw), (large, lw)] = pair else {
-            unreachable!()
-        };
+    for [(small, sw), (large, lw)] in samples.array_windows() {
         assert!(lw * small <= sw * large * 2, "{samples:?}");
     }
 }
