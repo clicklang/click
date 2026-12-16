@@ -6955,20 +6955,11 @@ impl AnnotationLowerer<'_> {
             }
         };
         match lowered {
-            ProgramExpression::TypedLoad {
-                value_type:
-                    ProgramType::Int32Array(_)
-                    | ProgramType::UInt32Array(_)
-                    | ProgramType::Int8Array(_)
-                    | ProgramType::UInt8Array(_)
-                    | ProgramType::Float32Array(_)
-                    | ProgramType::Float64Array(_)
-                    | ProgramType::Int128Array(_)
-                    | ProgramType::Int64Array(_)
-                    | ProgramType::UInt128Array(_)
-                    | ProgramType::UInt64Array(_),
-                ..
-            } => Ok(pointer),
+            ProgramExpression::TypedLoad { value_type, .. }
+                if inline_array_element_type(*value_type).is_some() =>
+            {
+                Ok(pointer)
+            }
             ProgramExpression::TypedLoad { value_type, .. } => Ok(SpecExpression::MemoryLoad {
                 point: environment.current_point.clone(),
                 pointer: Box::new(pointer),
@@ -8293,24 +8284,8 @@ impl AnnotationLowerer<'_> {
             && let ProgramExpression::AddressOf(target)
             | ProgramExpression::CheckedObjectAddress(target) = expression
             && let ProgramExpression::Index(base, index) = target.as_ref()
-            && matches!(
-                base.as_ref(),
-                ProgramExpression::TypedLoad {
-                    value_type: ProgramType::Int32Array(_)
-                        | ProgramType::UInt32Array(_)
-                        | ProgramType::Int8Array(_)
-                        | ProgramType::UInt8Array(_)
-                        | ProgramType::Float32Array(_)
-                        | ProgramType::Float64Array(_)
-                        | ProgramType::Int128Array(_)
-                        | ProgramType::Int64Array(_)
-                        | ProgramType::UInt128Array(_)
-                        | ProgramType::UInt64Array(_),
-                    ..
-                }
-            )
-            && let Some(element_type) = self
-                .program_expression_array_element_type(base, &TypingEnvironment::of(environment))
+            && let ProgramExpression::TypedLoad { value_type, .. } = base.as_ref()
+            && let Some(element_type) = inline_array_element_type(*value_type)
             && let Some(pointer_type) = element_type.pointer_to()
         {
             // An inline array decays to its logical address without reading
@@ -8610,19 +8585,11 @@ impl AnnotationLowerer<'_> {
             }
             ProgramExpression::TypedLoad {
                 pointer,
-                value_type:
-                    ProgramType::Int32Array(_)
-                    | ProgramType::UInt32Array(_)
-                    | ProgramType::Int8Array(_)
-                    | ProgramType::UInt8Array(_)
-                    | ProgramType::Float32Array(_)
-                    | ProgramType::Float64Array(_)
-                    | ProgramType::Int128Array(_)
-                    | ProgramType::Int64Array(_)
-                    | ProgramType::UInt128Array(_)
-                    | ProgramType::UInt64Array(_),
+                value_type,
                 ..
-            } => self.lower_program_expression_to_spec(pointer, environment),
+            } if inline_array_element_type(*value_type).is_some() => {
+                self.lower_program_expression_to_spec(pointer, environment)
+            }
             ProgramExpression::TypedLoad {
                 pointer,
                 value_type,
@@ -8996,6 +8963,17 @@ pub(super) fn indexed_array_read(
     }
 }
 
+/// Inline field loads that decay to an address during specification lowering.
+/// The 16-bit and pointer array forms keep their ordinary load semantics.
+pub(super) fn inline_array_element_type(ty: ProgramType) -> Option<ProgramType> {
+    match ty {
+        ProgramType::Int16Array(_)
+        | ProgramType::UInt16Array(_)
+        | ProgramType::PointerArray(..) => None,
+        _ => ty.array_element_type(),
+    }
+}
+
 /// Only direct object projections qualify. Address-taking, casts and loaded
 /// pointers keep ordinary C memory semantics.
 pub(super) fn aggregate_projection_root(
@@ -9014,19 +8992,9 @@ pub(super) fn aggregate_projection_root(
         }
         ProgramExpression::TypedLoad {
             pointer,
-            value_type:
-                ProgramType::Int32Array(_)
-                | ProgramType::UInt32Array(_)
-                | ProgramType::Int8Array(_)
-                | ProgramType::UInt8Array(_)
-                | ProgramType::Float32Array(_)
-                | ProgramType::Float64Array(_)
-                | ProgramType::Int128Array(_)
-                | ProgramType::Int64Array(_)
-                | ProgramType::UInt128Array(_)
-                | ProgramType::UInt64Array(_),
+            value_type,
             ..
-        } => aggregate_projection_root(pointer),
+        } if inline_array_element_type(*value_type).is_some() => aggregate_projection_root(pointer),
         _ => None,
     }
 }
