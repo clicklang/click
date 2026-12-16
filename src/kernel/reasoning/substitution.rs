@@ -11490,6 +11490,9 @@ mod checked_singleton_substitution_tests {
         let witness = crate::kernel::test_terms::int32_variable(70_132);
         let instantiate =
             || try_substitute_bitvector_variable_in_proposition(&source, variable, &witness);
+        let candidate = crate::kernel::test_terms::stored(witness.clone());
+        let guided =
+            || crate::kernel::try_instantiate_guided_candidate(&source, variable, &candidate);
         let close = || {
             crate::kernel::quantifiers::close_forall(
                 Default::default(),
@@ -11498,7 +11501,11 @@ mod checked_singleton_substitution_tests {
                 &source,
             )
         };
-        for walk in [&instantiate as &dyn Fn() -> Option<Proposition>, &close] {
+        for walk in [
+            &instantiate as &dyn Fn() -> Option<Proposition>,
+            &guided,
+            &close,
+        ] {
             assert!(walk().is_some());
             for limit in [0, 4, 64] {
                 let (result, _) = instrumentation::with_tactic_work_limits(

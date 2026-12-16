@@ -13113,7 +13113,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         continue;
                     };
                     let instantiated =
-                        substitute_int32_variable_in_proposition(body, **var, value.clone());
+                        crate::kernel::try_instantiate_guided_candidate(body, **var, value)?;
                     let mut guard_facts = Vec::new();
                     let mut current = &instantiated;
                     let mut guards_available = true;
