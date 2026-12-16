@@ -864,25 +864,7 @@ impl TermRewrite<'_> {
             };
             Some((key, to))
         });
-        let mixed_source = source.and_then(|(from, to)| {
-            let producer = from.retained_observation_producer();
-            let identity = match producer.node() {
-                KernelTermNode::Call { .. } => producer.machine_call_identity()?,
-                KernelTermNode::MachineObservationInput { observation, .. } => {
-                    observation.captured_machine_application()?.identity()
-                }
-                node => {
-                    let WrittenWordSlot::MixedCall(call) = node.written_word_slot()? else {
-                        return None;
-                    };
-                    let (name, slots) = call.parts();
-                    SharedPureApplication::identity_for_written_slots(name, slots)
-                }
-            };
-            Some((identity, to))
-        });
-        // Keep the original child keys alongside the input iterators. Rebuilding
-        // a key at every possible hit would revisit long equal-name prefixes.
+        let mixed_source = source.and_then(|(from, to)| Some((from.machine_call_identity()?, to)));
         let candidate = word_source
             .as_ref()
             .map(|_| ScalarStorageKey::for_written_call(name, slots));

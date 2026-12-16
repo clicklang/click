@@ -91,12 +91,12 @@ fn shared_operand_leaf_pairs_with_policy(
                 pairs.insert(key, Some(Pairs::default()));
                 continue;
             }
-            if let (Some(a), Some(b)) = (captured_application(left), captured_application(right))
-                && a == b
-            {
-                // The existing native fallback also accepts equal application
-                // keys. Keep each captured producer and its selected slots.
-                pairs.insert(key, Some(Pairs::default()));
+            // Compare the applications before looking through any retained
+            // inputs. This keeps each call's selected argument payload private.
+            let call = left.machine_call_identity();
+            let other = right.machine_call_identity();
+            if call.is_some() || other.is_some() {
+                pairs.insert(key, (call == other).then(Pairs::default));
                 continue;
             }
             let (a, b) = (V(left), V(right));
@@ -156,30 +156,27 @@ fn shared_operand_leaf_pairs_with_policy(
             // Exact retained inputs can have different producer identities
             // to preserve metadata. Numeric syntax equality relates their
             // values without replacing either payload or consulting facts.
-            if let (Some(a), Some(b)) = (
-                left.machine_conversion_leaf(),
-                right.machine_conversion_leaf(),
+            if let (Some(a), Some(b)) = (a.integer_address(), b.integer_address()) {
+                pairs.insert(key, (a == b).then(Pairs::default));
+                continue;
+            }
+            if let (Some(a), Some(b)) = (a.counted_application(), b.counted_application()) {
+                pairs.insert(key, (a == b).then(Pairs::default));
+                continue;
+            }
+            if matches!(
+                left.node(),
+                KernelTermNode::MachineObservationInput { .. } | KernelTermNode::WrittenMachine(_)
+            ) && matches!(
+                right.node(),
+                KernelTermNode::MachineObservationInput { .. } | KernelTermNode::WrittenMachine(_)
             ) {
-                let equal = a == b
-                    || match (a, b) {
-                        (
-                            OldMachineTerm::ClickFunctionApplication {
-                                name: an,
-                                arguments: aa,
-                                ..
-                            },
-                            OldMachineTerm::ClickFunctionApplication {
-                                name: bn,
-                                arguments: ba,
-                                ..
-                            },
-                        ) if an == bn => {
-                            SharedPureApplication::identity_for(an, aa)
-                                == SharedPureApplication::identity_for(bn, ba)
-                        }
-                        _ => false,
-                    };
-                pairs.insert(key, equal.then(Pairs::default));
+                pairs.insert(
+                    key,
+                    machine_operand_syntax_cmp(a, b)
+                        .is_eq()
+                        .then(Pairs::default),
+                );
                 continue;
             }
             if matches!(left.node(), KernelTermNode::FloatConvert { .. })
@@ -758,6 +755,34 @@ mod tests {
             assert!(root.owned_integer_read().is_some());
             assert!(!root.has_cached_machine_leaf());
         }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
+    fn machine_correspondence_uses_argument_carriers_before_requesting_a_call_output() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let variable = Variable(1_008_016);
+        let call = |name: &str, result, input| {
+            KernelTerm::fixture_call(
+                KernelType::Program(result),
+                name.into(),
+                vec![KernelTerm::variable(KernelType::Program(input), variable)],
+            )
+        };
+        let signed = call("machine_arg", ProgramType::Int32, ProgramType::Int32);
+        let exports = KernelTermExport::machine_export_count();
+        for (name, ty, equal) in [
+            ("machine_arg", ProgramType::Int32, true),
+            ("machine_arg", ProgramType::UInt32, false),
+            ("other_arg", ProgramType::Int32, false),
+        ] {
+            let other = call(name, ProgramType::UInt32, ty);
+            assert_ne!(signed, other);
+            assert_eq!(shared_machine_syntax_equal(&signed, &other), equal);
+            assert_eq!(shared_machine_syntax_equal(&other, &signed), equal);
+            assert!(!other.has_cached_machine_leaf());
+        }
+        assert!(!signed.has_cached_machine_leaf());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 

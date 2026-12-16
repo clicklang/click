@@ -280,24 +280,26 @@ pub(in crate::kernel) struct PointerIntegerStorageKey {
     kind: PointerIntegerKind,
 }
 
+impl KernelTerm {
+    /// A field holding a machine call retains the argument carriers of the
+    /// captured application. An uncaptured call already has its typed inputs.
+    pub(crate) fn machine_call_result_key(&self) -> ScalarStorageKey {
+        match self.captured_machine_application() {
+            Some(application) => ScalarStorageKey::captured_call(application),
+            None => self.scalar_storage_key(),
+        }
+    }
+}
+
 impl ProgramStorageKey {
     pub(in crate::kernel) fn for_value(value: &ExecutionValue) -> Self {
         match value {
             ExecutionValue::Native(value) => Self::native(value),
             ExecutionValue::Shared(root) => {
-                // The execution handoff borrows the call's written carrier.
-                // Nested call arguments instead follow structural export.
                 if matches!(root.node(), KernelTermNode::Call { .. })
                     && MachineIntegerType::from_program_type(value.program_type()).is_some()
                 {
-                    if let Some(application) = root.captured_machine_application() {
-                        return Self::Scalar(
-                            value.program_type(),
-                            ScalarStorageKey::captured_call(application),
-                        );
-                    }
-                    let word = root.machine_conversion_leaf().expect("machine result call");
-                    return Self::Scalar(value.program_type(), ScalarStorageKey::native(word));
+                    return Self::Scalar(value.program_type(), root.machine_call_result_key());
                 }
                 Self::shared(root)
             }

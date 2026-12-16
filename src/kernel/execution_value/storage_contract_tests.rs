@@ -49,6 +49,44 @@ fn boxed_float_call_keys_leave_the_legacy_word_cold() {
 }
 
 #[test]
+fn typed_call_result_keys_keep_argument_carriers_without_a_written_call() {
+    use crate::kernel::{DeclaredResultType, KernelType, PureFunctionArgument};
+    let _session = VerificationSession::enter();
+    let name = "typed_storage_call";
+    let id = Variable(998916);
+    let application = crate::kernel::SharedPureApplication::intern_carried(
+        name.into(),
+        vec![PureFunctionArgument::Value(int32_value(int32_var(id)))],
+        DeclaredResultType::int32(),
+    );
+    let source = crate::kernel::KernelTermImport::click_call_root(
+        crate::kernel::MachineIntegerType::Int32,
+        &application,
+    );
+    let key = |root: &KernelTerm| {
+        storage_keys::ProgramStorageKey::for_value(&ExecutionValue::from(root.clone()))
+    };
+    let exports = KernelTermExport::machine_export_count();
+    let expected = key(&source);
+    for ty in [ProgramType::Int32, ProgramType::UInt32] {
+        let call = KernelTerm::fixture_call(
+            KernelType::Program(ProgramType::Int32),
+            name.into(),
+            vec![KernelTerm::variable(KernelType::Program(ty), id)],
+        );
+        assert_eq!(key(&call) == expected, ty == ProgramType::Int32);
+        assert!(!call.has_exported_machine_leaf());
+    }
+    assert!(
+        !source
+            .captured_machine_application()
+            .unwrap()
+            .has_native_call_output()
+    );
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+}
+
+#[test]
 fn captured_machine_call_keys_leave_each_complete_written_output_cold() {
     for exact_first in [false, true] {
         let _session = VerificationSession::enter();
