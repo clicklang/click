@@ -115,8 +115,8 @@ use crate::kernel::{CompareRelation, MachineIntegerType};
 // These operation tests also exercise kernel proposition search explicitly.
 use crate::kernel::{
     Address, AddressBase, AddressOffset, ComparisonOperator, CompositeResourceDefinition,
-    OldMachineTerm, ProgramType, ProgramValue, ResourceAccessMode, ResourceFact, ResourceSpec,
-    SpecExpression, SymbolicMemory, int32, program_function,
+    ProgramType, ProgramValue, ResourceAccessMode, ResourceFact, ResourceSpec, SpecExpression,
+    SymbolicMemory, int32, program_function,
 };
 
 /// One arm state holding a checked view rooted in a fresh borrow.
@@ -3192,16 +3192,13 @@ fn observation_names_the_declared_fields_at_the_input_point() {
     .into_observed_state();
     let point = before.program_point();
     assert_eq!(after.observation_point_id(), before.observation_point_id());
-    let name = |address: &Address, kind| {
-        OldMachineTerm::read_named(
-            point.entry_integer_version(address, kind).unwrap(),
-            Box::new(address.clone()),
-            kind,
-        )
-    };
+    let version = point.entry_integer_version(&base, LoadKind::Int32).unwrap();
     assert_eq!(
         after.memory().known_value(&base),
-        Some(int32_value(name(&base, LoadKind::Int32)))
+        Some(int32_value(crate::kernel::test_terms::int32_read(
+            version,
+            base.clone()
+        )))
     );
     assert_eq!(after.memory().known_value(&base.offset_by_bytes(4)), None);
     let slot = base.offset_by_bytes(8);

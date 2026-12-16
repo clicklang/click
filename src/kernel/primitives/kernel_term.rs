@@ -2765,11 +2765,12 @@ impl KernelTerm {
     }
 
     fn imported_scalar(ty: ProgramType, value: &OldMachineTerm) -> Self {
-        Self::owned_imported_scalar(ty, value.clone())
+        Self::exact_scalar_input(ty, WrittenWordInput::new(value.clone()))
     }
 
-    pub(in crate::kernel) fn owned_imported_scalar(ty: ProgramType, value: OldMachineTerm) -> Self {
-        Self::exact_scalar_input(ty, WrittenWordInput::new(value))
+    #[cfg(test)]
+    pub(in crate::kernel) fn owned_imported_scalar(ty: ProgramType, slot: WrittenWordSlot) -> Self {
+        Self::exact_scalar_input(ty, WrittenWordInput::Word(slot))
     }
 
     /// Keep an unrecognized floating signature opaque when a substitution

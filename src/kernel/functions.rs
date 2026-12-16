@@ -21935,7 +21935,7 @@ fn resource_quantity_nonnegativity(quantity: MachineOperandView<'_>) -> Proposit
             CompareRelation::GreaterEqual,
             [
                 quantity,
-                MachineOperandView::Old(&OldMachineTerm::constant(0)),
+                MachineOperandView::Shared(&KernelTerm::int32_literal(0)),
             ],
         ),
         true,
@@ -22171,15 +22171,11 @@ fn evaluate_function_declared_resource_spec(
                     ))));
                 }
             };
-            let Some(count) = count.export_written_word() else {
-                return Ok(Err(RuntimeError::FunctionContract(format!(
-                    "resource `{name}` has an invalid allocation element count"
-                ))));
-            };
-            ExecutionValue::Native(int32(OldMachineTerm::multiply(
-                count,
-                OldMachineTerm::constant(ProgramType::Int32.byte_width()),
-            )))
+            let width = KernelTerm::int32_literal(ProgramType::Int32.byte_width());
+            ExecutionValue::Shared(KernelTerm::machine_multiply_folded32(
+                MachineIntegerType::Int32,
+                [count.operand_view(), MachineOperandView::Shared(&width)],
+            ))
         } else {
             let mut diagnostic = None;
             let mut evaluated = super::loops::evaluate_resource_argument_value_retained(
@@ -24481,6 +24477,8 @@ fn exceptional_outcome_declaration_error(
     })
 }
 
+// TODO(M5-delete): remove with the remaining written test inputs.
+#[cfg(test)]
 impl From<u32> for OldMachineTerm {
     fn from(value: u32) -> Self {
         Self::constant(value)

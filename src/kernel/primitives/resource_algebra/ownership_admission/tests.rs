@@ -194,17 +194,16 @@ fn checked_output_composition_carries_the_sources_occurrences_and_projections() 
 
 #[test]
 fn certified_symbolic_quantities_use_empty_frame_and_block_boundaries() {
-    let quantity = OldMachineTerm::var(Variable(8_770_099));
+    use crate::kernel::test_terms::{int32_literal, int32_var, root_condition, stored};
+
+    let quantity = int32_var(Variable(8_770_099));
     let facts = PureFactContext::new().assume_condition_field(
-        StoredConditionTerm::int32_equal(quantity.clone(), 1u32.into()),
+        root_condition::int32_equal(quantity.clone(), int32_literal(1)),
         true,
     );
     let output = ResourceFact::Own(
         Resource::Memory(crate::kernel::test_terms::int32_width_range(at(0), 0, 4, 1)),
-        Box::new(crate::kernel::StoredMachineTerm::from_written_word(
-            crate::kernel::MachineIntegerType::Int32,
-            quantity,
-        )),
+        Box::new(stored(quantity)),
     );
     for retained in [
         ResourceFact::own_composite("frame".into(), Vec::new()),

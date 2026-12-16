@@ -1251,32 +1251,13 @@ impl EqualityGraph {
         successor: bool,
         width: u32,
     ) -> Option<u64> {
-        use crate::kernel::{
-            KernelTerm, KernelTermImport, MachineBinaryOp, MachineOperandView as V,
-        };
-        if let V::Old(index) = index {
-            let index = if successor {
-                OldMachineTerm::add(index.clone(), 1u32.into())
-            } else {
-                index.clone()
-            };
-            return self.address_class(
-                &base.offset_by_elements(crate::kernel::MachineOperandView::Old(&index), width),
-            );
-        }
-        let V::Shared(index) = index else {
-            unreachable!()
-        };
+        use crate::kernel::{KernelTerm, MachineOperandView as V};
+        let format = MachineIntegerType::Int32;
         let root = if successor {
-            let one = KernelTermImport::default()
-                .machine_arithmetic(MachineIntegerType::Int32, &1u32.into())?;
-            KernelTerm::machine_binary_shared(
-                MachineIntegerType::Int32,
-                MachineBinaryOp::Add,
-                [index.clone(), one],
-            )
+            let one = KernelTerm::int32_literal(1);
+            KernelTerm::machine_add_folded32(format, [index, V::Shared(&one)])
         } else {
-            index.clone()
+            KernelTerm::retained_machine_operand(format, index)
         };
         let observation =
             crate::kernel::IntegerTerm::Machine(V::Shared(&root).retain(MachineIntegerType::Int32));
@@ -5157,23 +5138,19 @@ mod tests {
             };
             let (memory, address) =
                 crate::kernel::eval::registered_load_origin_for_variable(variable).unwrap();
-            crate::kernel::OldMachineTerm::read_named(
-                ProgramPoint::at(&memory),
-                address,
-                crate::kernel::LoadKind::Int32,
-            )
+            crate::kernel::test_terms::int32_read(ProgramPoint::at(&memory), address)
         };
         assert!(!crate::kernel::reasoning::memory_resolution::bitvector_operands_proven_equal_for_memory_resolution(
-            MachineOperandView::Old(&load(&left)), MachineOperandView::Old(&load(&right)), &separated,
+            MachineOperandView::Shared(&load(&left)), MachineOperandView::Shared(&load(&right)), &separated,
         ));
         // Separation alone is not an implicit request to reconstruct a frame.
         // An explicit preservation proof supplies the read equality itself.
         let supplied = separated.assume_condition_field(
-            StoredConditionTerm::int32_equal(load(&left), load(&right)),
+            crate::kernel::test_terms::root_condition::int32_equal(load(&left), load(&right)),
             true,
         );
         assert!(crate::kernel::reasoning::memory_resolution::bitvector_operands_proven_equal_for_memory_resolution(
-            MachineOperandView::Old(&load(&left)), MachineOperandView::Old(&load(&right)), &supplied,
+            MachineOperandView::Shared(&load(&left)), MachineOperandView::Shared(&load(&right)), &supplied,
         ));
         assert!(!classes.are_equal(&left, &right));
         // A checked caller can contribute that conclusion explicitly.

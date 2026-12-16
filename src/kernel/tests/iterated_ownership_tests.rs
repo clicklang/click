@@ -294,13 +294,11 @@ fn indexed_slots_use_the_selected_clause_across_states() {
         Address::new(
             AddressBase::ExternalArgument,
             scaled_int32_node(
-                old_root(
+                machine_read(
                     MachineIntegerType::Int32,
-                    &OldMachineTerm::read_named(
-                        ProgramPoint::at(&(crate::kernel::intern_memory(memory.clone()))),
-                        Box::new(address.clone()),
-                        LoadKind::of_type(ProgramType::Int32Pointer).unwrap(),
-                    ),
+                    ProgramPoint::at(&crate::kernel::intern_memory(memory.clone())),
+                    address.clone(),
+                    LoadKind::of_type(ProgramType::Int32Pointer).unwrap(),
                 ),
                 4,
             ),

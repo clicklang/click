@@ -175,17 +175,10 @@ fn wide_scalar_rejects_legacy_carriers_and_unsupported_arithmetic() {
             assert!(IntegerTerm::from_machine(ty, view(&term)).is_none());
             // TODO(M5-delete): this refusal exercises the malformed inputs
             // the legacy value constructor still accepts at the outer type.
-            let word = old_word(&term);
-            let value = match ty {
-                MachineIntegerType::Int128 => {
-                    ProgramValue::Int128(crate::kernel::RetainedInt128::from_written_word(word))
-                }
-                MachineIntegerType::UInt128 => {
-                    ProgramValue::UInt128(crate::kernel::RetainedUInt128::from_written_word(word))
-                }
-                _ => unreachable!(),
-            };
-            assert_mismatch(ProgramExpression::value(value));
+            let observed = term.with_machine_observation_type(ty);
+            assert_mismatch(ProgramExpression::value(
+                crate::kernel::ExecutionValue::Shared(observed),
+            ));
         }
     }
     for expression in [

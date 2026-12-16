@@ -5531,16 +5531,7 @@ fn written_mixed_shift_result(
             .ok()
             .map(ProgramValue::Int64);
     }
-    ProgramValue::from_word32_root(&result).or_else(|| {
-        let word = result
-            .written_operator()
-            .or_else(|| result.written_machine_atom())?;
-        Some(match format {
-            MachineIntegerType::Int32 => int32(word),
-            MachineIntegerType::UInt32 => uint32(word),
-            _ => unreachable!("mixed shift result carrier"),
-        })
-    })
+    ProgramValue::from_word32_root(&result)
 }
 
 fn apply_program_shift_with_retained_count(

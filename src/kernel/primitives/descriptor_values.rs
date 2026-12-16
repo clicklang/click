@@ -4746,19 +4746,23 @@ mod term_payload_contract_tests {
             assert_eq!(stored.clone().root().map(KernelTerm::id), Some(root.id()));
             assert!(!root.has_cached_native_argument());
             assert_eq!(KernelTermExport::machine_export_count(), exports);
-            let native = OldMachineTerm::written_binary(
+            assert_eq!(stored.format(), format);
+            let (op_format, op, operands) = stored.operand_view().binary_roots().unwrap();
+            assert_eq!(op_format, format);
+            assert_eq!(op, MachineBinaryOp::Add);
+            let input = StoredMachineTerm::from_root(KernelTerm::machine_binary_shared_as(
+                MachineIntegerType::Int32,
                 format,
-                MachineBinaryOp::Add,
-                OldMachineTerm::var(variables[0]),
-                OldMachineTerm::var(variables[1]),
-            );
-            let input = crate::kernel::StoredMachineTerm::from_written_word(
-                crate::kernel::MachineIntegerType::Int32,
-                native.clone(),
-            );
-            assert_eq!(stored.old_form(), &native);
+                op,
+                operands.map(KernelTerm::clone),
+            ))
+            .unwrap();
+            assert_eq!(input.format(), MachineIntegerType::Int32);
             assert_eq!(stored, input);
-            assert_eq!(hash(&stored), hash(&native));
+            assert_eq!(hash(&stored), hash(&input));
+            assert!(!stored.has_written_output());
+            assert!(!input.has_written_output());
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
         }
         for ty in [KernelType::Bool, KernelType::Program(ProgramType::Float32)] {
             let root = KernelTerm::variable(ty, Variable(991712));
@@ -5271,10 +5275,11 @@ mod checked_uint64_constructor_tests {
         );
         assert_eq!(KernelTermExport::machine_export_count(), exports);
 
-        let wide = OldMachineTerm::machine_constant(
-            MachineIntegerConstant::from_bits(MachineIntegerType::UInt128.format(), 19).unwrap(),
+        let wide = KernelTerm::machine_word(MachineIntegerType::UInt128, 19);
+        let input = KernelTerm::owned_imported_scalar(
+            ProgramType::UInt64,
+            crate::kernel::primitives::WrittenWordSlot::rewritten_argument(wide).unwrap(),
         );
-        let input = KernelTerm::owned_imported_scalar(ProgramType::UInt64, wide);
         let KernelTermNode::ImportedScalar(imported) = input.node() else {
             unreachable!()
         };
