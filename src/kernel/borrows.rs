@@ -988,6 +988,25 @@ struct BorrowScopeRecord {
     holds: crate::persistent::PersistentSet<BorrowHoldId>,
 }
 
+impl BorrowScopeRecord {
+    fn root(
+        borrow: BorrowId,
+        root: BorrowShareId,
+        close_right: Option<BorrowParticipantId>,
+    ) -> Self {
+        Self {
+            borrow,
+            root,
+            close_right,
+            active: true,
+            parent: None,
+            parent_share: None,
+            dependencies: PersistentSet::default(),
+            holds: PersistentSet::default(),
+        }
+    }
+}
+
 fn origin_kind(origin: &BorrowOrigin) -> BorrowOriginKind {
     match origin {
         BorrowOrigin::Escrowed(_) => BorrowOriginKind::LentOwner,
@@ -1064,6 +1083,18 @@ struct BorrowShareRecord {
     children: Option<(BorrowShareId, BorrowShareId)>,
     holder: Option<BorrowParticipantId>,
     pinned_by: Option<BorrowScopeId>,
+}
+
+impl BorrowShareRecord {
+    fn root(scope: BorrowScopeId, holder: BorrowParticipantId) -> Self {
+        Self {
+            scope,
+            parent: None,
+            children: None,
+            holder: Some(holder),
+            pinned_by: None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -6814,16 +6845,7 @@ impl BorrowLedger {
             .ok_or(BorrowRefusal::WrongArena)
     }
 
-    fn install_lend(
-        data: &mut BorrowLedgerData,
-        borrow: BorrowId,
-        root: BorrowShareId,
-        lender: BorrowParticipantId,
-        borrower: BorrowParticipantId,
-        record: BorrowRecord,
-        protects_memory: bool,
-    ) -> Result<(), BorrowRefusal> {
-        let scope = record.scope;
+    fn advance_borrow_ids(data: &mut BorrowLedgerData) -> Result<(), BorrowRefusal> {
         data.next_scope = data
             .next_scope
             .checked_add(1)
@@ -6836,29 +6858,26 @@ impl BorrowLedger {
             .next_share
             .checked_add(1)
             .ok_or(BorrowRefusal::IdentitySpaceExhausted)?;
-        data.scopes = data.scopes.with_inserted(
-            scope,
-            BorrowScopeRecord {
-                borrow,
-                root,
-                close_right: Some(lender),
-                active: true,
-                parent: None,
-                parent_share: None,
-                dependencies: crate::persistent::PersistentSet::default(),
-                holds: crate::persistent::PersistentSet::default(),
-            },
-        );
-        data.shares = data.shares.with_inserted(
-            root,
-            BorrowShareRecord {
-                scope,
-                parent: None,
-                children: None,
-                holder: Some(borrower),
-                pinned_by: None,
-            },
-        );
+        Ok(())
+    }
+
+    fn install_lend(
+        data: &mut BorrowLedgerData,
+        borrow: BorrowId,
+        root: BorrowShareId,
+        lender: BorrowParticipantId,
+        borrower: BorrowParticipantId,
+        record: BorrowRecord,
+        protects_memory: bool,
+    ) -> Result<(), BorrowRefusal> {
+        let scope = record.scope;
+        Self::advance_borrow_ids(data)?;
+        data.scopes = data
+            .scopes
+            .with_inserted(scope, BorrowScopeRecord::root(borrow, root, Some(lender)));
+        data.shares = data
+            .shares
+            .with_inserted(root, BorrowShareRecord::root(scope, borrower));
         data.active_footprint = data
             .active_footprint
             .with_borrow(borrow, &record.memory_backing);
@@ -7086,31 +7105,10 @@ impl BorrowLedger {
                 {
                     return Err(BorrowRefusal::InvalidEvidence);
                 }
-                data.next_scope = data
-                    .next_scope
-                    .checked_add(1)
-                    .ok_or(BorrowRefusal::IdentitySpaceExhausted)?;
-                data.next_borrow = data
-                    .next_borrow
-                    .checked_add(1)
-                    .ok_or(BorrowRefusal::IdentitySpaceExhausted)?;
-                data.next_share = data
-                    .next_share
-                    .checked_add(1)
-                    .ok_or(BorrowRefusal::IdentitySpaceExhausted)?;
-                data.scopes = data.scopes.with_inserted(
-                    *scope,
-                    BorrowScopeRecord {
-                        borrow: *borrow,
-                        root: *root,
-                        close_right: None,
-                        active: true,
-                        parent: None,
-                        parent_share: None,
-                        dependencies: PersistentSet::default(),
-                        holds: PersistentSet::default(),
-                    },
-                );
+                Self::advance_borrow_ids(&mut data)?;
+                data.scopes = data
+                    .scopes
+                    .with_inserted(*scope, BorrowScopeRecord::root(*borrow, *root, None));
                 data.borrows = data.borrows.with_inserted(
                     *borrow,
                     BorrowRecord {
@@ -7127,16 +7125,9 @@ impl BorrowLedger {
                         memory_backing: Vec::new(),
                     },
                 );
-                data.shares = data.shares.with_inserted(
-                    *root,
-                    BorrowShareRecord {
-                        scope: *scope,
-                        parent: None,
-                        children: None,
-                        holder: Some(*holder),
-                        pinned_by: None,
-                    },
-                );
+                data.shares = data
+                    .shares
+                    .with_inserted(*root, BorrowShareRecord::root(*scope, *holder));
             }
             BorrowTransitionEvidence::BorrowedRoot {
                 local,
@@ -7185,30 +7176,14 @@ impl BorrowLedger {
                     .cloned()
                     .collect::<Vec<_>>();
                 let protects_memory = borrow_protects_memory(&memory_backing, permitted.iter());
-                data.next_scope = data
-                    .next_scope
-                    .checked_add(1)
-                    .ok_or(BorrowRefusal::IdentitySpaceExhausted)?;
-                data.next_borrow = data
-                    .next_borrow
-                    .checked_add(1)
-                    .ok_or(BorrowRefusal::IdentitySpaceExhausted)?;
-                data.next_share = data
-                    .next_share
-                    .checked_add(1)
-                    .ok_or(BorrowRefusal::IdentitySpaceExhausted)?;
+                Self::advance_borrow_ids(&mut data)?;
                 data.scopes = data.scopes.with_inserted(
                     *scope,
-                    BorrowScopeRecord {
-                        borrow: *borrow,
-                        root: *root,
-                        close_right: local.as_ref().map(|(lender, _)| *lender),
-                        active: true,
-                        parent: None,
-                        parent_share: None,
-                        dependencies: crate::persistent::PersistentSet::default(),
-                        holds: crate::persistent::PersistentSet::default(),
-                    },
+                    BorrowScopeRecord::root(
+                        *borrow,
+                        *root,
+                        local.as_ref().map(|(lender, _)| *lender),
+                    ),
                 );
                 data.borrows = data.borrows.with_inserted(
                     *borrow,
@@ -7230,16 +7205,9 @@ impl BorrowLedger {
                         memory_backing: memory_backing.clone(),
                     },
                 );
-                data.shares = data.shares.with_inserted(
-                    *root,
-                    BorrowShareRecord {
-                        scope: *scope,
-                        parent: None,
-                        children: None,
-                        holder: Some(*holder),
-                        pinned_by: None,
-                    },
-                );
+                data.shares = data
+                    .shares
+                    .with_inserted(*root, BorrowShareRecord::root(*scope, *holder));
                 data.active_footprint = data.active_footprint.with_borrow(*borrow, &memory_backing);
                 for range in &memory_backing {
                     update_indexed_memory_range(&mut data, range, *borrow, true)?;
@@ -7315,18 +7283,7 @@ impl BorrowLedger {
                 {
                     return Err(BorrowRefusal::MissingBorrowBinding);
                 }
-                data.next_scope = data
-                    .next_scope
-                    .checked_add(1)
-                    .ok_or(BorrowRefusal::IdentitySpaceExhausted)?;
-                data.next_borrow = data
-                    .next_borrow
-                    .checked_add(1)
-                    .ok_or(BorrowRefusal::IdentitySpaceExhausted)?;
-                data.next_share = data
-                    .next_share
-                    .checked_add(1)
-                    .ok_or(BorrowRefusal::IdentitySpaceExhausted)?;
+                Self::advance_borrow_ids(&mut data)?;
                 data.scopes = data.scopes.with_inserted(
                     parent.scope,
                     BorrowScopeRecord {
@@ -7371,16 +7328,9 @@ impl BorrowLedger {
                         memory_backing: memory_backing.clone(),
                     },
                 );
-                data.shares = data.shares.with_inserted(
-                    *root,
-                    BorrowShareRecord {
-                        scope: *scope,
-                        parent: None,
-                        children: None,
-                        holder: Some(*borrower),
-                        pinned_by: None,
-                    },
-                );
+                data.shares = data
+                    .shares
+                    .with_inserted(*root, BorrowShareRecord::root(*scope, *borrower));
                 // The parent remains pinned. Reuse its footprint for an
                 // exact repeat, retaining any other checked child spelling.
                 if !repeats_parent_footprint {
