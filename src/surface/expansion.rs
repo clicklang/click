@@ -269,10 +269,19 @@ fn expand_function_claim(
         find_claim_proof_edit(&tokens, &function, function_block, claim)?
     };
     let target = position_at_offset(click_source, edit.selector());
-    let verified = match project {
-        Some(project) => verify_project_at(project, inputs, target.line, target.column)?,
-        None => verify_sources_at(click_source, inputs, target.line, target.column)?,
-    };
+    // Selection and verification use the very same entry and imports.
+    // Only the rewritten source below needs a fresh resolution.
+    let (verified, _) = instrumentation::with_default_tactic_limits(|| {
+        let unit = verification_target_at_file(click_source, file, target.line, target.column)?;
+        crate::surface::verification::verify_program_with_context(
+            click_source,
+            sources,
+            Some(unit),
+            None,
+            None,
+            Some(file.clone()),
+        )
+    })?;
     let theorem = select_expansion_theorem(&verified, function_name, claim)?;
     let replacement = claim_expansion_source(click_source, theorem)?;
     let span = edit.span();
