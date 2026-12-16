@@ -11,6 +11,9 @@ pub(crate) struct WrittenCompound {
     /// One key per match part, in order, built when the compound is built.
     match_keys: Box<[MatchKey]>,
     has_written_source: bool,
+    /// Borrowed by views of the unsized argument. A typed parent can
+    /// still request a different reading with `opened`.
+    argument: OnceLock<KernelTerm>,
     native: OnceLock<OldMachineTerm>,
     exact_cast_key: OnceLock<Option<ExactCastKey>>,
 }
@@ -518,6 +521,7 @@ impl WrittenCompound {
             parts: parts.into_boxed_slice(),
             match_keys,
             has_written_source,
+            argument: OnceLock::new(),
             native: OnceLock::new(),
             exact_cast_key: OnceLock::new(),
         }
@@ -541,7 +545,11 @@ impl WrittenCompound {
     /// always binds Int32 words. A selection of bare names uses the
     /// canonical Int32 observation of a machine variable. The parent
     /// call's result type never enters this choice.
-    pub(in crate::kernel) fn argument_root(&self) -> KernelTerm {
+    pub(in crate::kernel) fn argument_root(&self) -> &KernelTerm {
+        self.argument.get_or_init(|| self.open_argument())
+    }
+
+    fn open_argument(&self) -> KernelTerm {
         use WrittenCompoundPart as Part;
         let format = self.parts.iter().find_map(|part| {
             crate::instrumentation::record_deterministic_work(1);
@@ -987,6 +995,53 @@ mod tests {
             atom(uint64_literal(4)),
         ];
         assert_eq!(check(parts), Ok(Some(CarrierWidth::Bits64)));
+    }
+
+    #[test]
+    fn a_compound_stays_closed_until_its_head_matches_then_uses_its_own_width() {
+        use MachineIntegerType::{Int32, UInt64};
+        use WrittenCompoundPart as Part;
+        let _session = crate::kernel::VerificationSession::enter();
+        let atom = |root: KernelTerm| Part::Atom(root.written_operand_leaf().unwrap());
+        let a = Variable(1_048_167);
+        let i = Variable(1_048_168);
+        let condition = StoredConditionTerm::variable(Variable(1_048_169));
+        let expression = Arc::new(WrittenCompound::from_parts(vec![
+            Part::Fold(a, i),
+            atom(int32_literal(3)),
+            atom(int32_literal(9)),
+            atom(int32_literal(0)),
+            Part::Choice(condition.clone()),
+            atom(int32_variable(a.0)),
+            atom(int32_variable(i.0)),
+        ]));
+        let input = KernelTerm::from_written_word_slot(
+            UInt64,
+            WrittenWordSlot::Compound(expression.clone()),
+        );
+        let view = MachineOperandView::Shared(&input);
+        let exports = KernelTermExport::machine_export_count();
+        assert!(view.cast().is_none());
+        assert!(view.conditional_view().is_none());
+        assert!(expression.argument.get().is_none());
+        let (accumulator, item, [start, end, initial, body]) = view.fold().unwrap();
+        assert_eq!((accumulator, item), (a, i));
+        assert_eq!(
+            [start, end, initial].map(|v| v.written_word32()),
+            [Some(3), Some(9), Some(0)]
+        );
+        assert_eq!(
+            expression.argument_root().ty(),
+            &KernelType::Program(Int32.program_type())
+        );
+        let (guard, [yes, no]) = body.conditional_view().unwrap();
+        assert!(
+            matches!(guard, BooleanOperandView::Shared(root) if root == &condition.kernel_operand())
+        );
+        assert_eq!(yes.variable(), Some(&a));
+        assert_eq!(no.variable(), Some(&i));
+        assert!(!expression.has_native_output());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]

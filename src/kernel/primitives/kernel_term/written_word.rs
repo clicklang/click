@@ -602,7 +602,7 @@ impl KernelTerm {
                 Step::Slot(slot) => {
                     let root = match slot {
                         Slot::Produced(producer) => producer.operand_root().clone(),
-                        Slot::Compound(compound) => compound.argument_root(),
+                        Slot::Compound(compound) => compound.argument_root().clone(),
                         Slot::Address(..) => slot.opened(MachineIntegerType::UInt64),
                         Slot::Leaf(WrittenOperandLeaf::Variable(_), _) => {
                             slot.opened(MachineIntegerType::Int32)

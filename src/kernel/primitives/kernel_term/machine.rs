@@ -395,20 +395,9 @@ impl KernelTerm {
                 return MachineOperandView::Shared(producer.written_operand_root()?)
                     .written_literal();
             }
+            return None;
         }
-        match self.node() {
-            KernelTermNode::MachineLiteral(_) => MachineOperandView::Shared(self).written_literal(),
-            node if node.written_word_slot().is_some() => {
-                MachineOperandView::Shared(self).written_literal()
-            }
-            node if node.written_word_slots().is_some() => None,
-            _ => {
-                let word = self
-                    .retained_non_call_input()
-                    .or_else(|| self.written_machine_input())?;
-                MachineOperandView::from(word).written_literal()
-            }
-        }
+        MachineOperandView::Shared(self).written_literal()
     }
 
     /// Borrow a selected operand already owned by its machine input.

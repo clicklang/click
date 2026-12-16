@@ -168,7 +168,7 @@ impl KernelMatch {
             }
             _ => {
                 field.ty() == &KernelType::Program(ProgramType::Int32)
-                    && MachineOperandView::Shared(field).literal().is_some()
+                    && MachineOperandView::Shared(field).direct_literal().is_some()
             }
         }) && self
             .arms
@@ -202,7 +202,7 @@ impl KernelMatch {
                 .iter()
                 .zip(&self.arguments[1..])
                 .all(|(arm, body)| {
-                    MachineOperandView::Shared(body).literal().is_some()
+                    MachineOperandView::Shared(body).direct_literal().is_some()
                         || arm.bindings.iter().any(|binding| binding == body)
                 })
     }

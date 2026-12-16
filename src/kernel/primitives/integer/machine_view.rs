@@ -3,7 +3,7 @@
 use super::*;
 use crate::kernel::constant_i64;
 use crate::kernel::constant_u32;
-use crate::kernel::{MachineCastSpelling, ProgramPoint};
+use crate::kernel::{IntegerReadForm, MachineCastSpelling, ProgramPoint, WrittenCompoundPart};
 
 // Only written machine variables are cached. Registered-load dependencies are
 // resolved by each collector against its current registry, never cached here.
@@ -783,7 +783,7 @@ impl<'a> MachineOperandView<'a> {
         {
             return slot.written_machine_leaf();
         }
-        let written = match self {
+        let written = match self.written_producer() {
             Self::Shared(root) => match root.node() {
                 KernelTermNode::ThreadHandle(id) => return Some(Leaf::ThreadHandle(*id)),
                 KernelTermNode::Variable(var) => return Some(Leaf::Variable(*var)),
@@ -792,8 +792,7 @@ impl<'a> MachineOperandView<'a> {
                     return Some(Leaf::Literal(format, bits));
                 }
                 node if let Some(slot) = node.written_word_slot() => return slot.written_leaf(),
-                node if node.written_word_slots().is_some() => return None,
-                _ => root.retained_non_call_input()?,
+                _ => return None,
             },
             Self::Old(written) => written,
         };
@@ -962,41 +961,37 @@ impl<'a> MachineOperandView<'a> {
         &'a SharedAddress,
         Option<&'a crate::kernel::effective_type::CAccessClass>,
     )> {
-        let native = match self {
-            Self::Old(value) => value,
+        match self.written_producer() {
             Self::Shared(root) => match root.node() {
                 KernelTermNode::IntegerAddress {
                     address,
                     object_class,
                     ..
-                } => return Some((address, object_class.as_ref())),
-                _ => root
-                    .written_machine_input()
-                    .or_else(|| root.retained_non_call_input())?,
+                } => Some((address, object_class.as_ref())),
+                node => {
+                    let WrittenWordSlot::Address(pointer, class, _) = node.written_word_slot()?
+                    else {
+                        return None;
+                    };
+                    Some((pointer.shared(), class.0.as_ref()))
+                }
             },
-        };
-        match native {
-            OldMachineTerm::IntegerAddress(pointer, class) => {
+            Self::Old(OldMachineTerm::IntegerAddress(pointer, class)) => {
                 Some((pointer.shared(), class.0.as_ref()))
             }
-            _ => None,
+            Self::Old(_) => None,
         }
     }
 
     /// Borrow the address of an explicit pointer-to-word operand.
     pub(in crate::kernel) fn written_integer_address(self) -> Option<&'a Address> {
-        let word = match self {
-            Self::Old(word) => word,
-            Self::Shared(root) => {
-                if let Some(address) = root.written_integer_address() {
-                    return Some(address);
-                }
-                root.retained_non_call_input()?
-            }
-        };
-        match word {
-            OldMachineTerm::IntegerAddress(address, _) => Some(address),
-            _ => None,
+        match self.written_producer() {
+            Self::Shared(root) => match root.node().written_word_slot() {
+                Some(slot) => slot.written_address(),
+                None => root.written_integer_address(),
+            },
+            Self::Old(OldMachineTerm::IntegerAddress(address, _)) => Some(address),
+            Self::Old(_) => None,
         }
     }
 
@@ -1080,10 +1075,7 @@ impl<'a> MachineOperandView<'a> {
             }
             Self::Shared(root) => match root.node() {
                 KernelTermNode::Match(matched) => matched.arguments[0].algebraic_native_term(),
-                _ => match root.written_machine_slot().and_then(|value| value.root()) {
-                    Some(producer) => Self::Shared(producer).match_scrutinee(),
-                    None => Self::Old(root.written_machine_input()?).match_scrutinee(),
-                },
+                _ => Self::Shared(root.written_machine_slot()?.root()?).match_scrutinee(),
             },
         }
     }
@@ -1106,40 +1098,31 @@ impl<'a> MachineOperandView<'a> {
 
     /// The exact written producer of a slice length.
     pub(crate) fn counted_application(self) -> Option<&'a SharedPureApplication> {
-        let written = match self {
-            Self::Shared(root) if root.owned_integer_read().is_some() => return None,
+        match self.written_producer() {
             Self::Shared(root) => match root.node() {
-                KernelTermNode::ApplicationCount(count) => return Some(&count.application),
-                node => {
-                    // A count travels in a produced slot. A read, cast, or
-                    // compound cannot be a count, regardless of its children.
-                    if matches!(
-                        node.written_word_slot(),
-                        Some(
-                            WrittenWordSlot::Read(..)
-                                | WrittenWordSlot::BoolCast(..)
-                                | WrittenWordSlot::Compound(_)
-                        )
-                    ) {
-                        return None;
-                    }
-                    root.written_machine_input()
-                        .or_else(|| root.retained_non_call_input())?
-                }
+                KernelTermNode::ApplicationCount(count) => Some(&count.application),
+                _ => None,
             },
-            Self::Old(written) => written,
-        };
-        match written {
-            OldMachineTerm::PureApplicationCount(application) => Some(application),
-            _ => None,
+            Self::Old(OldMachineTerm::PureApplicationCount(application)) => Some(application),
+            Self::Old(_) => None,
         }
     }
 
-    pub(crate) fn fold(self) -> Option<(Variable, Variable, [Self; 4])> {
-        if let Some(value) = self.retained_native_input() {
-            return Self::Old(value).fold();
+    /// A compound stores its operators in prefix order. Inspect its
+    /// first part before opening the selected children at their own widths.
+    fn compound_operand(self, select: fn(&WrittenCompoundPart) -> bool) -> Self {
+        let producer = self.written_producer();
+        if let Self::Shared(root) = producer
+            && let Some(WrittenWordSlot::Compound(word)) = root.node().written_word_slot()
+            && word.parts().first().is_some_and(select)
+        {
+            return Self::Shared(word.argument_root());
         }
-        match self {
+        producer
+    }
+
+    pub(crate) fn fold(self) -> Option<(Variable, Variable, [Self; 4])> {
+        match self.compound_operand(|head| matches!(head, WrittenCompoundPart::Fold(..))) {
             Self::Shared(root) => match root.node() {
                 KernelTermNode::Fold(fold) => Some((
                     fold.accumulator,
@@ -1172,17 +1155,18 @@ impl<'a> MachineOperandView<'a> {
 
     /// Borrow the guard and arms without exporting the guard's expression DAG.
     pub(crate) fn conditional_view(self) -> Option<(BooleanOperandView<'a>, [Self; 2])> {
-        match self {
+        match self.compound_operand(|head| matches!(head, WrittenCompoundPart::Choice(_))) {
             Self::Shared(root) => match root.node() {
                 KernelTermNode::If { arguments } => Some((
                     BooleanOperandView::Shared(&arguments[0]),
                     [Self::Shared(&arguments[1]), Self::Shared(&arguments[2])],
                 )),
-                node if node.written_word_slots().is_some() => None,
-                _ => root
-                    .retained_non_call_input()
-                    .or_else(|| root.written_machine_input())
-                    .and_then(|leaf| Self::Old(leaf).conditional_view()),
+                node => {
+                    let WrittenWordSlot::Float(value) = node.written_word_slot()? else {
+                        return None;
+                    };
+                    Self::Shared(value).conditional_view()
+                }
             },
             Self::Old(OldMachineTerm::If {
                 condition,
@@ -1196,17 +1180,9 @@ impl<'a> MachineOperandView<'a> {
         }
     }
 
-    /// Borrow an already-native operand embedded in a shared root.
-    fn retained_native_input(self) -> Option<&'a OldMachineTerm> {
-        let Self::Shared(root) = self else {
-            return None;
-        };
-        root.retained_non_call_input()
-    }
-
     /// Retain the guard as written, including the producer of a native input.
     pub(crate) fn boolean_conversion(self) -> Option<(MachineIntegerType, StoredConditionTerm)> {
-        match self {
+        match self.written_producer() {
             Self::Shared(root) => match root.node() {
                 KernelTermNode::BoolCast {
                     destination,
@@ -1215,7 +1191,9 @@ impl<'a> MachineOperandView<'a> {
                     *destination,
                     StoredConditionTerm::from_root(operand.clone())?,
                 )),
-                _ => Self::Old(self.retained_native_input()?).boolean_conversion(),
+                node => node
+                    .written_word_boolean_cast()
+                    .map(|(ty, guard)| (ty, guard.clone())),
             },
             Self::Old(OldMachineTerm::BoolCast { to, value }) => Some((*to, value.clone())),
             Self::Old(_) => None,
@@ -1224,13 +1202,20 @@ impl<'a> MachineOperandView<'a> {
 
     /// Read the written Integer handle, including an explicitly retained argument.
     pub(crate) fn integer_conversion(self) -> Option<(MachineIntegerType, &'a KernelTerm)> {
-        let (destination, operand) = match self {
+        let (destination, operand) = match self.written_producer() {
             Self::Shared(root) => match root.node() {
                 KernelTermNode::IntegerToMachine {
                     destination,
                     operand,
                 } => (*destination, operand),
-                _ => return Self::Old(self.retained_native_input()?).integer_conversion(),
+                node => {
+                    let WrittenWordSlot::IntegerConversion(value, destination, _) =
+                        node.written_word_slot()?
+                    else {
+                        return None;
+                    };
+                    (*destination, value.root())
+                }
             },
             Self::Old(OldMachineTerm::IntegerToMachine { destination, value }) => {
                 (*destination, value.root())
@@ -1287,44 +1272,45 @@ impl<'a> MachineOperandView<'a> {
 
     /// Read kind alone does not require a native address compatibility view.
     pub(crate) fn read_kind(self) -> Option<LoadKind> {
-        if let Some((_, kind)) = self.held_read_identity() {
-            return Some(kind);
-        }
-        match self {
-            Self::Shared(root) => match root.node() {
-                KernelTermNode::MemoryLoad { kind, .. } => Some(*kind),
-                KernelTermNode::MachineObservationInput { .. }
-                | KernelTermNode::WrittenMachine(_) => {
-                    Self::Old(self.retained_native_input()?).read_kind()
-                }
-                _ => None,
+        match self.written_producer() {
+            Self::Shared(root) => match root.integer_read_form()? {
+                IntegerReadForm::Descriptor { kind, .. } => Some(kind),
+                IntegerReadForm::Slot(read, _) => Some(read.kind()),
             },
             Self::Old(OldMachineTerm::MemoryLoad(read)) => Some(read.kind()),
             Self::Old(_) => None,
         }
     }
 
-    /// Native compatibility view of a selected read. Shared addresses are adapted
-    /// once at the read leaf; surrounding arithmetic is never exported.
+    /// Adapt the address at the selected read without exporting surrounding arithmetic.
     pub(crate) fn read(self) -> Option<(SharedMemory, &'a Address, LoadKind)> {
         let (point, address, kind) = self.read_point()?;
         Some((point.seen_memory(), address, kind))
     }
 
-    /// Inspect the original word inside a generic scalar or call argument.
-    /// A produced word slot retains the whole written operand, even if the
-    /// enclosing predicate observes it at a different width. Other slots
-    /// (for example a read) contribute their own spelling.
+    /// Follow selected occurrences through observation and operator slots.
+    /// An arithmetic key can be shared by several distinct producers.
     pub(crate) fn written_producer(mut self) -> Self {
-        while let Self::Shared(root) = self
-            && let Some(WrittenWordSlot::Produced(value)) = root.node().written_word_slot()
-        {
+        while let Self::Shared(root) = self {
+            self = match root.node() {
+                KernelTermNode::MachineObservationInput { observation, .. } => Self::Shared(
+                    observation
+                        .supplied_root()
+                        .unwrap_or_else(|| observation.producer()),
+                ),
+                node if let Some(WrittenWordSlot::Produced(value)) = node.written_word_slot() => {
+                    value.operand_view()
+                }
+                _ => break,
+            };
             crate::instrumentation::record_deterministic_work(1);
-            self = value.operand_view();
         }
         self
     }
 
+    /// Inspect the original word inside a generic scalar or call argument.
+    /// A produced word slot retains the whole written operand, even if the
+    /// enclosing predicate observes it at a different width.
     pub(crate) fn written_input_view(self) -> Self {
         if let Self::Shared(root) = self {
             if let Some(producer) = root.written_machine_slot()
@@ -1345,32 +1331,15 @@ impl<'a> MachineOperandView<'a> {
 
     /// Inspect a written load, including a scalar supplied by a call argument.
     pub(crate) fn written_read_point(self) -> Option<(&'a ProgramPoint, Address, LoadKind)> {
-        match self {
+        match self.written_producer() {
             Self::Shared(root) => {
                 if let Some(slot) = root.written_machine_slot() {
                     let (point, address, kind) = slot.written_read_parts()?;
                     return Some((point, address.clone(), kind));
                 }
-                if let Some(slot) = root.node().written_word_slot() {
-                    return slot.written_read_point();
-                }
-                // An owned read interned as its typed descriptor names its
-                // read without exporting a compatibility word.
-                if matches!(root.node(), KernelTermNode::MemoryLoad { .. })
-                    && root.owned_integer_read().is_some()
-                {
-                    return root.written_read_descriptor();
-                }
-                if root.node().written_word_slots().is_some() {
-                    return None;
-                }
-                if let Some(input) = root
-                    .written_machine_input()
-                    .or_else(|| root.retained_non_call_input())
-                {
-                    Self::Old(input).written_read_point()
-                } else {
-                    root.written_read_descriptor()
+                match root.node().written_word_slot() {
+                    Some(slot) => slot.written_read_point(),
+                    None => root.written_read_descriptor(),
                 }
             }
             Self::Old(OldMachineTerm::MemoryLoad(read)) => {
@@ -1403,33 +1372,19 @@ impl<'a> MachineOperandView<'a> {
     }
 
     pub(crate) fn written_read_parts(self) -> Option<(&'a ProgramPoint, &'a Address, LoadKind)> {
-        if let Self::Shared(root) = self {
-            if let Some(slot) = root.written_machine_slot() {
-                return slot.written_read_parts();
-            }
-            if let Some(crate::kernel::IntegerReadForm::Slot(read, _)) = root.integer_read_form() {
-                return Some(read.written_read_parts());
-            }
-            if let Some(input) = root.written_machine_input() {
-                return Self::Old(input).read_point();
-            }
-        }
         self.read_point()
     }
 
     pub(in crate::kernel) fn read_point(self) -> Option<(&'a ProgramPoint, &'a Address, LoadKind)> {
-        match self {
+        match self.written_producer() {
             Self::Shared(root) => {
                 if let Some(slot) = root.written_machine_slot() {
                     return slot.written_read_parts();
                 }
-                if let Some(crate::kernel::IntegerReadForm::Slot(read, _)) =
-                    root.integer_read_form()
-                {
-                    return Some(read.written_read_parts());
+                match root.integer_read_form()? {
+                    IntegerReadForm::Slot(read, _) => Some(read.written_read_parts()),
+                    IntegerReadForm::Descriptor { .. } => root.borrowed_read_descriptor(),
                 }
-                root.borrowed_read_descriptor()
-                    .or_else(|| Self::Old(root.retained_non_call_input()?).read_point())
             }
             Self::Old(OldMachineTerm::MemoryLoad(read)) => Some(read.written_read_parts()),
             Self::Old(_) => None,
@@ -1474,8 +1429,16 @@ impl<'a> MachineOperandView<'a> {
 
     pub(crate) fn accepts_cast_operand(mut self, mut ty: MachineIntegerType) -> bool {
         loop {
-            if let Some(value) = self.written_literal() {
-                return value.constant_at(ty).is_some();
+            if let Some((format, bits)) = self.written_literal_bits() {
+                let literal = KernelMachineLiteral::from_term_bits(format, bits);
+                // Execution preserves a direct unmasked input as an opaque
+                // term. It has no numeric reading. A written operand still
+                // has to fit its carrier before a cast can consume it.
+                if matches!(literal, KernelMachineLiteral::Unmasked(..)) {
+                    return ty.format().bits() != 128
+                        && matches!(self, Self::Shared(root) if matches!(root.node(), KernelTermNode::MachineLiteral(_)));
+                }
+                return literal.constant_at(ty).is_some();
             }
             if self.variable().is_some() {
                 return true;
@@ -1485,16 +1448,8 @@ impl<'a> MachineOperandView<'a> {
             {
                 return LoadKind::of_type(ty.program_type()) == Some(kind);
             }
-            if let Some(value) = self.retained_native_input() {
-                self = Self::Old(value);
-                continue;
-            }
             if let Self::Old(_) = self {
                 crate::instrumentation::record_deterministic_work(1);
-                // A literal whose high bits did not fit its carrier is not an opaque expression.
-                if self.written_literal_bits().is_some() {
-                    return false;
-                }
             }
             if let Some(destination) = self.integer_conversion_destination() {
                 if let Self::Shared(_) = self {
@@ -1540,14 +1495,7 @@ impl<'a> MachineOperandView<'a> {
         MachineIntegerType,
         Self,
     )> {
-        if PredicateWord::from_view(self).is_some() {
-            return None;
-        }
-        if let Some(value) = self.retained_native_input() {
-            return Self::Old(value).cast();
-        }
-
-        match self {
+        match self.compound_operand(|head| matches!(head, WrittenCompoundPart::Cast(..))) {
             Self::Shared(term) => match term.node() {
                 KernelTermNode::MachineCast {
                     encoding,
@@ -1568,35 +1516,21 @@ impl<'a> MachineOperandView<'a> {
     }
 
     pub(crate) fn variable(self) -> Option<&'a Variable> {
-        if let Self::Shared(root) = self {
-            if root.owned_integer_read().is_some() {
-                return None;
-            }
-            match root.node().written_word_slot() {
-                Some(WrittenWordSlot::Leaf(leaf, _)) => {
-                    return match leaf {
-                        crate::kernel::execution_value::WrittenOperandLeaf::Variable(variable) => {
-                            Some(variable.variable())
-                        }
-                        _ => None,
-                    };
-                }
-                Some(
-                    WrittenWordSlot::Read(..)
-                    | WrittenWordSlot::BoolCast(..)
-                    | WrittenWordSlot::Compound(_),
-                ) => return None,
-                _ => {}
-            }
-        }
-        if let Some(value) = self.retained_native_input() {
-            return Self::Old(value).variable();
-        }
-
-        match self {
-            Self::Shared(term) => match term.node() {
+        match self.written_producer() {
+            Self::Shared(root) => match root.node() {
                 KernelTermNode::Variable(variable) => Some(variable),
-                _ => None,
+                node => match node.written_word_slot()? {
+                    WrittenWordSlot::Leaf(
+                        crate::kernel::execution_value::WrittenOperandLeaf::Variable(variable),
+                        _,
+                    ) => Some(variable.variable()),
+                    WrittenWordSlot::Float(root)
+                        if let KernelTermNode::Variable(variable) = root.node() =>
+                    {
+                        Some(variable)
+                    }
+                    _ => None,
+                },
             },
             Self::Old(OldMachineTerm::RetainedVariable(leaf)) => Some(leaf.variable()),
             Self::Old(_) => None,
@@ -1631,11 +1565,7 @@ impl<'a> MachineOperandView<'a> {
     pub(in crate::kernel) fn binary_roots(
         self,
     ) -> Option<(MachineIntegerType, MachineBinaryOp, [&'a KernelTerm; 2])> {
-        if let Some(value) = self.retained_native_input() {
-            return Self::Old(value).binary_roots();
-        }
-
-        match self {
+        match self.written_producer() {
             Self::Shared(term) => match term.node() {
                 KernelTermNode::MachineBinary {
                     format,
@@ -1655,11 +1585,7 @@ impl<'a> MachineOperandView<'a> {
     }
 
     pub(crate) fn unary(self) -> Option<(MachineIntegerType, MachineUnaryOp, Self)> {
-        if let Some(value) = self.retained_native_input() {
-            return Self::Old(value).unary();
-        }
-
-        match self {
+        match self.written_producer() {
             Self::Shared(term) => match term.node() {
                 KernelTermNode::MachineUnary {
                     format,
@@ -1769,7 +1695,7 @@ impl<'a> MachineOperandView<'a> {
     /// A literal as written at this position, including an unmasked input.
     /// Do not evaluate a cast or project a literal from a call argument.
     pub(in crate::kernel) fn literal_root(self) -> Option<&'a KernelTerm> {
-        let input = match self {
+        let input = match self.written_producer() {
             Self::Shared(root) if matches!(root.node(), KernelTermNode::MachineLiteral(_)) => {
                 crate::instrumentation::record_deterministic_work(1);
                 return Some(root);
@@ -1783,7 +1709,7 @@ impl<'a> MachineOperandView<'a> {
                 crate::instrumentation::record_deterministic_work(1);
                 return Some(leaf.root());
             }
-            Self::Shared(root) => root.retained_non_call_input()?,
+            Self::Shared(_) => return None,
             Self::Old(word) => word,
         };
         let OldMachineTerm::RetainedLiteral(leaf) = input else {
@@ -1808,11 +1734,6 @@ impl<'a> MachineOperandView<'a> {
             MachineIntegerType::Int32 | MachineIntegerType::UInt32
         )
         .then_some(bits as u32)
-    }
-
-    // TODO(M5-delete): X — callers still comparing written words.
-    pub(crate) fn literal(self) -> Option<OldMachineTerm> {
-        self.literal_root()?.retained_machine_leaf()
     }
 
     /// Compare with the written endpoint constructed by the int32 segment
@@ -2140,6 +2061,49 @@ mod tests {
     }
 
     #[test]
+    fn inspecting_conversions_and_unrelated_heads_leaves_the_argument_slots_unopened() {
+        use crate::kernel::WrittenWordSlot as Slot;
+        let _session = crate::kernel::VerificationSession::enter();
+        let ty = MachineIntegerType::UInt32;
+        let guard = StoredConditionTerm::variable(Variable(1_048_164));
+        let value: SharedIntegerTerm = IntegerTerm::constant_i64(23).into();
+        let boolean = KernelTerm::from_written_word_slot(
+            ty,
+            Slot::BoolCast(ty, guard.clone(), Default::default()),
+        );
+        let integer = KernelTerm::from_written_word_slot(
+            ty,
+            Slot::IntegerConversion(value.clone(), ty, Default::default()),
+        );
+        let exports = KernelTermExport::machine_export_count();
+        for root in [&integer, &boolean] {
+            let operand = MachineOperandView::Shared(root);
+            assert!(operand.binary_roots().is_none());
+            assert!(operand.unary().is_none());
+            assert!(operand.literal_root().is_none());
+            assert!(operand.variable().is_none());
+            assert!(operand.counted_application().is_none());
+            assert!(operand.match_scrutinee().is_none());
+            assert!(root.machine_literal().is_none());
+            assert!(operand.fold().is_none());
+            assert!(operand.conditional_view().is_none());
+            assert!(operand.cast().is_none());
+            assert!(operand.accepts_cast_operand(ty));
+        }
+        let boolean_input = MachineOperandView::Shared(&boolean);
+        assert_eq!(boolean_input.boolean_conversion(), Some((ty, guard)));
+        assert!(boolean_input.integer_conversion().is_none());
+        let integer_input = MachineOperandView::Shared(&integer);
+        assert_eq!(integer_input.integer_conversion(), Some((ty, value.root())));
+        assert!(integer_input.boolean_conversion().is_none());
+        assert!(!boolean.node().written_boolean_cast_has_native_output());
+        assert!(
+            matches!(integer.node().written_word_slot(), Some(Slot::IntegerConversion(_, _, output)) if output.get().is_none())
+        );
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
     fn importing_a_written_literal_preserves_bits_above_its_format() {
         let _session = crate::kernel::VerificationSession::enter();
         let bits = (1u128 << 100) | 1;
@@ -2162,6 +2126,12 @@ mod tests {
                 (format == MachineIntegerType::UInt32).then_some(1)
             );
             assert!(view.written_literal().is_none());
+            let slot =
+                KernelTerm::from_written_word_slot(format, WrittenWordSlot::from(input.clone()));
+            assert!(!MachineOperandView::Shared(&slot).accepts_cast_operand(format));
+            assert!(MachineOperandView::from(&input).accepts_cast_operand(format));
+            assert!(view.accepts_cast_operand(format));
+            assert!(!view.accepts_cast_operand(MachineIntegerType::UInt128));
             assert!(root.machine_literal().is_none());
             assert!(root.machine_constant_reading().is_none());
             assert_eq!(

@@ -1563,7 +1563,7 @@ fn alpha_machine_key<const ALLOW_LOADS: bool>(
             }
             Slot::Compound(word) => {
                 return node::<ALLOW_LOADS>(
-                    V::Shared(&word.argument_root()),
+                    V::Shared(word.argument_root()),
                     bindings,
                     next_binder,
                     index,

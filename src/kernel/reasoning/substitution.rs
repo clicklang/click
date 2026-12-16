@@ -6752,7 +6752,7 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_common_condition(
                     )
                     && arguments.iter().all(|argument| {
                         crate::kernel::MachineOperandView::Shared(argument)
-                            .literal()
+                            .direct_literal()
                             .is_some()
                     });
                 if closed_order {
