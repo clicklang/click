@@ -79,13 +79,7 @@ fn stored_fold_predicate_orders_without_exporting_the_fold() {
                             }
                         )
                     );
-                    assert!(
-                        condition
-                            .root()
-                            .unwrap()
-                            .cached_predicate_operands()
-                            .is_none()
-                    );
+                    assert!(!condition.root().unwrap().has_cached_machine_leaf());
                 }
             });
             assert!(work <= 20 * size as usize + 150, "{size}: {work}");
@@ -148,13 +142,12 @@ fn stored_count_predicate_borrows_application_identity() {
         });
         work_counts.push(work);
         assert_eq!(KernelTermExport::machine_export_count(), exports);
-        assert!(conditions.iter().flatten().all(|condition| {
-            condition
-                .root()
-                .unwrap()
-                .cached_predicate_operands()
-                .is_none()
-        }));
+        assert!(
+            conditions
+                .iter()
+                .flatten()
+                .all(|condition| { !condition.root().unwrap().has_cached_machine_leaf() })
+        );
         for roots in &roots {
             assert_eq!(roots[0], roots[1]);
             assert!(!roots[1].has_cached_machine_leaf());

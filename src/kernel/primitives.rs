@@ -16800,22 +16800,6 @@ impl KernelProposition {
         Some((format, relation, operands, *truth))
     }
 
-    #[cfg(test)]
-    pub(crate) fn written_machine_comparison(
-        &self,
-    ) -> Option<(
-        MachineIntegerType,
-        CompareRelation,
-        [&OldMachineTerm; 2],
-        bool,
-    )> {
-        let Self::ConditionIs(condition, truth) = self else {
-            return None;
-        };
-        let (format, relation, operands) = condition.written_comparison_operands()?;
-        Some((format, relation, operands, *truth))
-    }
-
     pub(crate) fn written_algebraic_sides(&self) -> Option<(&AlgebraicTerm, &AlgebraicTerm)> {
         match self {
             Self::Equal(Term::Algebraic(a), Term::Algebraic(b)) => {

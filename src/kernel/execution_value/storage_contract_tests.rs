@@ -2210,7 +2210,7 @@ fn boolean_address_predicate_owners_keep_the_root_after_rendering() {
 #[test]
 fn boolean_value_owners_retain_and_release_the_machine_comparison_root() {
     use crate::kernel::{CompareRelation, StoredConditionTerm};
-    for warm in [false, true] {
+    for inspect_first in [false, true] {
         let weak = {
             let _session = VerificationSession::enter();
             let format = MachineIntegerType::Int32;
@@ -2222,13 +2222,15 @@ fn boolean_value_owners_retain_and_release_the_machine_comparison_root() {
                 [&left, &right].map(view),
             );
             let root = field.root().unwrap().clone();
-            if warm {
-                let (carrier, relation, operands) = field.written_comparison_operands().unwrap();
+            let exports = KernelTermExport::machine_export_count();
+            if inspect_first {
+                let (carrier, relation, operands) = field.producer_view().comparison().unwrap();
                 assert_eq!((carrier, relation), (format, CompareRelation::GreaterThan));
                 assert_eq!(
-                    operands.map(|value| MachineOperandView::from(value).written_leaf()),
+                    operands.map(|value| value.written_leaf()),
                     [&left, &right].map(|root| view(root).written_leaf()),
                 );
+                assert!(!root.has_cached_machine_leaf());
             }
             let execution = ExecutionValue::Shared(root.clone());
             let local = StoredExecutionValue::from(execution.clone());
@@ -2247,7 +2249,8 @@ fn boolean_value_owners_retain_and_release_the_machine_comparison_root() {
                 );
             }
 
-            assert_eq!(root.has_cached_machine_leaf(), warm);
+            assert!(!root.has_cached_machine_leaf());
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
             root.downgrade()
         };
         assert!(weak.upgrade().is_none());

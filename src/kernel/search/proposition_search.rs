@@ -2024,7 +2024,7 @@ mod condition_premise_tests {
                 let Proposition::ConditionIs(field, true) = equality else {
                     unreachable!()
                 };
-                assert!(field.root().unwrap().cached_predicate_operands().is_none());
+                assert!(!field.root().unwrap().has_cached_machine_leaf());
             }
         }
     }

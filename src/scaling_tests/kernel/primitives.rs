@@ -62,7 +62,7 @@ fn narrow_comparison_identity_is_constant_in_operand_size() {
         assert_eq!(hash(&native), hash(&promoted), "depth={depth}");
         for field in [&native, &promoted] {
             assert!(
-                field.root().unwrap().cached_predicate_operands().is_none(),
+                !field.root().unwrap().has_cached_machine_leaf(),
                 "ordering or hashing exported a comparison at depth {depth}",
             );
             let (ty, relation, operands) = field.producer_view().comparison().unwrap();

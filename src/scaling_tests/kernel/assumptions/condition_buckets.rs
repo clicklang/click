@@ -399,13 +399,7 @@ fn graph_questions_keep_shared_predicates_cold_and_ignore_unrelated_bounds() {
             }
         });
         for condition in [&comparison, &overflow] {
-            assert!(
-                condition
-                    .producer_view()
-                    .root()
-                    .cached_predicate_operands()
-                    .is_none()
-            );
+            assert!(!condition.producer_view().root().has_cached_machine_leaf());
         }
         assert!(!operand.has_cached_machine_leaf());
         assert_eq!(KernelTermExport::machine_export_count(), exports);

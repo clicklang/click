@@ -16594,13 +16594,7 @@ mod promotion_key_tests {
             test_terms::conditions::overflows(Ty::Int32, OverflowOperation::Add, &read, &bound);
         for condition in [less, overflow] {
             assert_eq!(facts.stored_difference_decision(&condition), Some(false));
-            assert!(
-                condition
-                    .producer_view()
-                    .root()
-                    .cached_predicate_operands()
-                    .is_none()
-            );
+            assert!(!condition.producer_view().root().has_cached_machine_leaf());
         }
         assert!(!read.has_cached_machine_leaf());
         assert_eq!(KernelTermExport::machine_export_count(), exports);

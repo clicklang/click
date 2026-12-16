@@ -3271,7 +3271,7 @@ fn interface_load_definition_checks_the_selected_read_without_exporting_the_pred
             assert!(checked.matches_goal_exactly(&fact));
         }
         assert_eq!(KernelTermExport::machine_export_count(), before);
-        assert!(root.cached_predicate_operands().is_none());
+        assert!(!root.has_cached_machine_leaf());
     };
     for format in [MachineIntegerType::Int32, MachineIntegerType::UInt32] {
         check(

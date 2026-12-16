@@ -614,8 +614,6 @@ enum MachineLeaf {
     Read(WrittenMachineRead),
     Application(SharedPureApplication),
     BooleanApplication(Arc<PureApplicationIdentity>),
-    #[cfg(test)]
-    PredicateOperands(BitvectorComparisonOp, Box<[OldMachineTerm; 2]>),
 }
 impl MachineLeafCache {
     fn get_or_init(&self, build: impl FnOnce() -> OldMachineTerm) -> &OldMachineTerm {
@@ -625,8 +623,6 @@ impl MachineLeafCache {
             MachineLeaf::BooleanApplication(_) | MachineLeaf::Read(_) | MachineLeaf::Address(_) => {
                 unreachable!("written leaf")
             }
-            #[cfg(test)]
-            MachineLeaf::PredicateOperands(..) => unreachable!("machine operand"),
         }
     }
     fn select_read(&self, build: impl FnOnce() -> WrittenMachineRead) -> &WrittenMachineRead {
@@ -638,16 +634,7 @@ impl MachineLeafCache {
 
     #[cfg(test)]
     fn has_export(&self) -> bool {
-        match self.0.get() {
-            Some(MachineLeaf::Old(_) | MachineLeaf::PredicateOperands(..)) => true,
-            Some(
-                MachineLeaf::Read(_)
-                | MachineLeaf::Address(_)
-                | MachineLeaf::Application(_)
-                | MachineLeaf::BooleanApplication(_),
-            )
-            | None => false,
-        }
+        matches!(self.0.get(), Some(MachineLeaf::Old(_)))
     }
     fn retain_application(&self, application: &SharedPureApplication) {
         crate::instrumentation::record_deterministic_work(1);

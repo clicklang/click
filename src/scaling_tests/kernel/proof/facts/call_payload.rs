@@ -49,7 +49,7 @@ fn call_payload_selection_skips_fold_syntax() {
         let Proposition::ConditionIs(stored, _) = proposition else {
             panic!("stored fold comparison");
         };
-        assert!(stored.root().unwrap().cached_predicate_operands().is_none());
+        assert!(!stored.root().unwrap().has_cached_machine_leaf());
         work
     });
     assert!(work.iter().all(|units| *units == work[0]), "{work:?}");

@@ -466,9 +466,10 @@ fn closed_order_lowering_ignores_unrelated_state_and_facts() {
                 )
                 .unwrap()
             });
-            assert!(
-                matches!(&lowered.0, condition_source_0 @ Proposition::ConditionIs(_, true) if condition_source_0.written_machine_comparison().is_some())
-            );
+            assert!(matches!(
+                lowered.0.machine_comparison_kind(),
+                Some((_, _, true))
+            ));
             assert!(work > 0);
             let expected = *baseline.get_or_insert(work);
             assert_eq!(work, expected, "{format:?}, unrelated={unrelated}");

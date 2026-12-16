@@ -3152,7 +3152,7 @@ fn retained_overflow_lookup_and_replay_preserve_ordered_call_slots() {
             Some(truth)
         );
         assert_eq!(KernelTermExport::machine_export_count(), before);
-        assert!(field.root().unwrap().cached_predicate_operands().is_none());
+        assert!(!field.root().unwrap().has_cached_machine_leaf());
 
         for other in [reversed, alternate] {
             assert_eq!(stated.exact_overflow_as_written(other), None);

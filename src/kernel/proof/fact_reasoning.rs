@@ -2836,13 +2836,7 @@ mod tests {
                 selected,
                 accepts.then_some((Some(Variable(1005261)), Some(Variable(1005260))))
             );
-            assert!(
-                condition
-                    .root()
-                    .unwrap()
-                    .cached_predicate_operands()
-                    .is_none()
-            );
+            assert!(!condition.root().unwrap().has_cached_machine_leaf());
             assert_eq!(KernelTermExport::machine_export_count(), exports);
         }
     }
@@ -2892,7 +2886,7 @@ mod tests {
             let Proposition::ConditionIs(field, _) = fact else {
                 unreachable!()
             };
-            assert!(field.root().unwrap().cached_predicate_operands().is_none());
+            assert!(!field.root().unwrap().has_cached_machine_leaf());
         }
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }

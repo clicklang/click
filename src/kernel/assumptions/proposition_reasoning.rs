@@ -4629,7 +4629,7 @@ fn borrowed_word32_equality_paths_keep_their_selected_edges() {
         let Proposition::ConditionIs(field, true) = goal else {
             unreachable!()
         };
-        assert!(field.root().unwrap().cached_predicate_operands().is_none());
+        assert!(!field.root().unwrap().has_cached_machine_leaf());
         assert_eq!(KernelTermExport::machine_export_count(), before);
     }
 }
@@ -5706,7 +5706,7 @@ mod retained_individual_order_tests {
         let Proposition::ConditionIs(field, true) = &query else {
             panic!("predecessor comparison")
         };
-        assert!(field.root().unwrap().cached_predicate_operands().is_none());
+        assert!(!field.root().unwrap().has_cached_machine_leaf());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 

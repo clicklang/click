@@ -2620,13 +2620,7 @@ mod stored_spelling_tests {
         assert!(matches!(operand, MachineOperandView::Shared(root) if root == &read));
         assert!(!read.has_cached_machine_leaf());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
-        assert!(
-            condition
-                .root()
-                .unwrap()
-                .cached_predicate_operands()
-                .is_none()
-        );
+        assert!(!condition.root().unwrap().has_cached_machine_leaf());
         assert!(!observation.has_boxed_operand());
         assert!(!read.has_cached_native_argument());
     }

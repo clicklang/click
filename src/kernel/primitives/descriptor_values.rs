@@ -3788,16 +3788,10 @@ mod protocol_value_tests {
                 Some(i128::from(bound))
             );
             assert!(matches!(retained, MachineOperandView::Shared(root) if root == &word));
-            assert!(guard.root().unwrap().cached_predicate_operands().is_none());
+            assert!(!guard.root().unwrap().has_cached_machine_leaf());
             let invalid = compare(&promotion, &t::int32_literal(outside as u32));
             assert!(invalid.native_narrow_comparison().is_none());
-            assert!(
-                invalid
-                    .root()
-                    .unwrap()
-                    .cached_predicate_operands()
-                    .is_none()
-            );
+            assert!(!invalid.root().unwrap().has_cached_machine_leaf());
             assert_eq!(KernelTermExport::machine_export_count(), exports);
         }
     }
@@ -4131,7 +4125,7 @@ mod protocol_value_tests {
                 comparison.producer_view().comparison_roots(),
                 Some((word, CompareRelation::LessThan, [&shift, &variable])),
             );
-            assert!(root.cached_predicate_operands().is_none());
+            assert!(!root.has_cached_machine_leaf());
         }
     }
 
@@ -4194,13 +4188,7 @@ mod protocol_value_tests {
                     written.producer_view().comparison_roots(),
                     Some((unsigned, relation, [left, right]))
                 );
-                assert!(
-                    written
-                        .root()
-                        .unwrap()
-                        .cached_predicate_operands()
-                        .is_none()
-                );
+                assert!(!written.root().unwrap().has_cached_machine_leaf());
             }
             assert_eq!(KernelTermExport::machine_export_count(), exports);
         }
@@ -4279,7 +4267,7 @@ mod protocol_value_tests {
                     written.producer_view().comparison_roots(),
                     Some((T::Int64, CompareRelation::Equal, [&left, &bound]))
                 );
-                assert!(root.cached_predicate_operands().is_none());
+                assert!(!root.has_cached_machine_leaf());
             };
             check(operand.clone());
             check(t::machine_cast(to, T::UInt64, operand));
@@ -4333,13 +4321,7 @@ mod protocol_value_tests {
             );
             assert!(!left.has_machine_reads());
             assert!(crate::kernel::eval::canonical_root(left).has_machine_reads());
-            assert!(
-                written
-                    .root()
-                    .unwrap()
-                    .cached_predicate_operands()
-                    .is_none()
-            );
+            assert!(!written.root().unwrap().has_cached_machine_leaf());
         }
     }
 
@@ -4408,7 +4390,7 @@ mod protocol_value_tests {
             assert_eq!(stored, written);
             let root = written.root().unwrap();
             assert!(!root.has_cached_native_argument());
-            assert!(root.cached_predicate_operands().is_none());
+            assert!(!root.has_cached_machine_leaf());
         }
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }

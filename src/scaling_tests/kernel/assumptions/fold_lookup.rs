@@ -40,13 +40,7 @@ fn known_fold_comparison_reads_the_graph_without_exporting_operands() {
         });
         assert!(known);
         assert_eq!(KernelTermExport::machine_export_count(), exports);
-        assert!(
-            condition
-                .root()
-                .unwrap()
-                .cached_predicate_operands()
-                .is_none()
-        );
+        assert!(!condition.root().unwrap().has_cached_machine_leaf());
         work
     });
     assert!(work.iter().all(|units| *units == work[0]), "{work:?}");
