@@ -1066,7 +1066,7 @@ fn retained_complement_in_a_written_sum_preserves_its_shared_operands() {
         assert_eq!(export_work, 1);
         assert_eq!(KernelTermExport::machine_export_count(), exports + 1);
         let operands = [
-            machine_word_root(ty, unary),
+            machine_word_root(ty, &unary),
             crate::kernel::test_terms::int32_literal(1),
         ]
         .map(crate::kernel::primitives::StoredBinaryOperand::new);

@@ -251,54 +251,44 @@ impl<'a> FloatOperandView<'a> {
         self.leaf_constant_bits()
     }
 
-    fn leaf_constant_bits(mut self) -> Option<u64> {
-        // Follow only the selected producer. In particular, a call argument
-        // can contain a shared If or arithmetic DAG without a written word.
+    fn leaf_constant_bits(self) -> Option<u64> {
+        let format = self.format();
+        let mut word = match self.producer() {
+            Self::Shared(root) => match root.node() {
+                KernelTermNode::FloatNegate { .. }
+                | KernelTermNode::FloatBinary { .. }
+                | KernelTermNode::If { .. } => return Self::selected_bits(root),
+                KernelTermNode::FloatLiteral { .. } | KernelTermNode::ImportedScalar(_) => {
+                    MachineOperandView::Shared(root)
+                }
+                _ => return None,
+            },
+            Self::Native(_, word) => MachineOperandView::Old(word),
+        };
+        // The selected branch may retain a literal with a different carrier.
+        // Decode its spelling only after selecting the guard.
         loop {
             crate::instrumentation::record_deterministic_work(1);
-            match self {
-                Self::Shared(root) => match root.node() {
-                    KernelTermNode::FloatLiteral { .. } => return self.literal_bits(),
-                    KernelTermNode::ImportedScalar(input) => {
-                        self = Self::Native(self.format(), input.value())
-                    }
-                    KernelTermNode::CallArgument(_) | KernelTermNode::ObservedArgument(_) => {
-                        self = Self::Shared(Self::argument_root(root)?);
-                    }
-                    KernelTermNode::FloatNegate { .. }
-                    | KernelTermNode::FloatBinary { .. }
-                    | KernelTermNode::If { .. } => return Self::selected_bits(root),
-                    _ => return None,
-                },
-                Self::Native(
-                    format,
-                    OldMachineTerm::If {
-                        condition,
-                        then_term,
-                        else_term,
-                    },
-                ) => {
-                    self = Self::Native(
-                        format,
-                        if condition.producer_view().constant()? {
-                            then_term
-                        } else {
-                            else_term
-                        },
-                    );
-                }
-                Self::Native(format, OldMachineTerm::FloatArithmetic(op))
-                    if op.format() == format =>
-                {
-                    return Self::selected_bits(&op.root());
-                }
-                Self::Native(..) => return self.literal_bits(),
+            word = word.written_producer();
+            if let Some((guard, [yes, no])) = word.conditional_view() {
+                word = if guard.constant()? { yes } else { no };
+                continue;
             }
+            if let Some((carrier, bits)) = word.written_literal_bits() {
+                return format.carrier_bits(carrier, bits);
+            }
+            return match word.float_operation()? {
+                Self::Shared(root) if root.ty() == &KernelType::Program(format.program_type()) => {
+                    Self::selected_bits(root)
+                }
+                Self::Native(actual, OldMachineTerm::FloatArithmetic(op)) if actual == format => {
+                    Self::selected_bits(&op.root())
+                }
+                _ => None,
+            };
         }
     }
 
-    /// Compute a closed arithmetic operand without unfolding a shared DAG.
-    /// Memoize the selected nodes, including symbolic results, for the verification.
     pub(crate) fn closed_arithmetic_bits(self) -> Option<u64> {
         if let Some(bits) = self.literal_bits() {
             return Some(bits);
@@ -688,6 +678,57 @@ impl KernelTermExport {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn imported_float_choices_check_the_selected_literal_carrier_without_export() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let exports = (
+            KernelTermExport::machine_export_count(),
+            KernelTermExport::float_export_count(),
+        );
+        for (format, carrier, invalid, bits) in [
+            (
+                KernelFloatType::Float32,
+                MachineIntegerType::UInt32,
+                MachineIntegerType::UInt64,
+                0x7fc0_0042_u64,
+            ),
+            (
+                KernelFloatType::Float64,
+                MachineIntegerType::UInt64,
+                MachineIntegerType::Int64,
+                0x8000_0000_0000_0000_u64,
+            ),
+        ] {
+            for (guard, expected) in [
+                (StoredConditionTerm::constant(true), Some(bits)),
+                (StoredConditionTerm::constant(false), None),
+                (StoredConditionTerm::variable(Variable(999946)), None),
+            ] {
+                let choice = KernelTerm::fixture_written_choice(
+                    carrier,
+                    guard,
+                    [carrier, invalid]
+                        .map(|ty| KernelTerm::written_machine_literal(ty, u128::from(bits))),
+                );
+                let input = KernelTerm::owned_imported_scalar(
+                    format.program_type(),
+                    choice.node().written_word_slot().unwrap().retained_input(),
+                );
+                let view = FloatOperandView::from_shared(&input).unwrap();
+                assert_eq!(view.constant_bits(), expected);
+                assert!(!choice.written_compound_has_native_output());
+                assert!(!input.written_compound_has_native_output());
+            }
+        }
+        assert_eq!(
+            (
+                KernelTermExport::machine_export_count(),
+                KernelTermExport::float_export_count()
+            ),
+            exports
+        );
+    }
 
     #[test]
     fn float_arithmetic_preserves_width_order_bits_and_raw_structure() {

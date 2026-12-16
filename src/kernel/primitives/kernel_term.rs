@@ -2954,9 +2954,14 @@ impl KernelTermImport {
                 None => self.algebraic(value),
             },
             PureFunctionArgument::Integer(value) => self.integer(value),
-            PureFunctionArgument::SharedMachine(value) => value
-                .call_operand()
-                .unwrap_or_else(|| self.machine(value.ty(), value.value())),
+            PureFunctionArgument::SharedMachine(value) => match value.call_operand() {
+                Some(root) => root,
+                // Exact word calls keep their slots until the argument is
+                // imported. Use this importer's read selection on those slots.
+                None => self
+                    .machine_operator_input(value.producer(), value.ty())
+                    .expect("retained machine call argument"),
+            },
             PureFunctionArgument::Value(value) => match value {
                 ProgramValue::Int64(word) => word.operand_root().clone(),
                 ProgramValue::UInt64(word) => word.operand_root().clone(),
@@ -3500,6 +3505,55 @@ mod tests {
                 Some(PureFunctionArgument::Value(value @ ProgramValue::PointerInteger(_))) if value == &complete));
         }
         assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
+    fn structural_arguments_open_retained_calls_without_materializing_their_words() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let result = MachineIntegerType::UInt64;
+        let literal = crate::kernel::test_terms::int32_literal(17);
+        let variable = Variable(1_047_044);
+        let bare = crate::kernel::test_terms::int32_var(variable);
+        for (child, typed) in [(literal.clone(), true), (bare, false)] {
+            let call = KernelTerm::written_word_call(
+                result,
+                "carry".into(),
+                [WrittenWordSlot::rewritten_argument(child).unwrap()],
+            );
+            let observation = SharedMachineIntegerTerm::from_retained_input(result, &call).unwrap();
+            let producer = observation.producer().clone();
+            let argument = PureFunctionArgument::SharedMachine(observation);
+            let exports = KernelTermExport::machine_export_count();
+            for mut import in [
+                KernelTermImport::default(),
+                KernelTermImport::for_exact_field_inputs(),
+            ] {
+                let root = import.structural_argument(&argument).unwrap();
+                assert_eq!(root.ty(), &KernelType::Program(result.program_type()));
+                if typed {
+                    assert_eq!(
+                        root,
+                        KernelTerm::machine_word_call(
+                            result,
+                            "carry".into(),
+                            vec![literal.clone()]
+                        )
+                    );
+                } else {
+                    let (name, slots) = root.node().written_word_slots().expect("unsized argument");
+                    assert_eq!(name, "carry");
+                    let [slot] = slots else {
+                        panic!("one retained argument")
+                    };
+                    let (width, arg) = slot.argument();
+                    assert_eq!(width, None);
+                    assert_eq!(arg.variable(), Some(&variable));
+                }
+                assert!(!producer.node().written_call_has_native_output());
+                assert!(!call.node().written_call_has_native_output());
+                assert_eq!(KernelTermExport::machine_export_count(), exports);
+            }
+        }
     }
 
     #[test]

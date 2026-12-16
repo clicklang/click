@@ -2338,10 +2338,6 @@ impl StoredProgramPayload {
         Self::Value(KernelTerm::from_owned_machine_read(carrier, read).into())
     }
 
-    fn from_machine_word(carrier: MachineIntegerType, word: OldMachineTerm) -> Self {
-        Self::Value(machine_word_root(carrier, word).into())
-    }
-
     fn value(&self) -> &ExecutionValue {
         match self {
             Self::PointerInteger { word, output } => output.get_or_init(|| word.output()),
@@ -2452,13 +2448,6 @@ impl RetainedProgramValue {
             value,
             key: Default::default(),
         }))
-    }
-
-    pub(in crate::kernel) fn from_machine_word(
-        carrier: MachineIntegerType,
-        word: OldMachineTerm,
-    ) -> Self {
-        Self::from_payload(StoredProgramPayload::from_machine_word(carrier, word))
     }
 
     pub(in crate::kernel) fn registered_read_value(&self) -> Option<ProgramValue> {
@@ -2982,7 +2971,7 @@ mod owned_integer_tests {
 /// declaration stays a name even when it also names a registered load.
 pub(in crate::kernel) fn machine_word_root(
     carrier: MachineIntegerType,
-    word: OldMachineTerm,
+    word: &OldMachineTerm,
 ) -> KernelTerm {
     let root = match word {
         OldMachineTerm::RetainedLiteral(leaf) | OldMachineTerm::SharedLeaf(leaf) => {
@@ -2994,7 +2983,7 @@ pub(in crate::kernel) fn machine_word_root(
             op,
             left,
             right,
-        } => KernelTerm::from_stored_binary(carrier, format, op, [&left, &right]),
+        } => KernelTerm::from_stored_binary(carrier, *format, *op, [left, right]),
         OldMachineTerm::RetainedUnary(unary) => unary.root(),
         OldMachineTerm::If {
             condition,
@@ -3002,11 +2991,8 @@ pub(in crate::kernel) fn machine_word_root(
             else_term,
         } => {
             let condition = condition.kernel_operand();
-            let [yes, no] = [then_term, else_term].map(|word| machine_word_root(carrier, *word));
+            let [yes, no] = [then_term, else_term].map(|word| machine_word_root(carrier, word));
             KernelTerm::machine_if_shared(carrier, [condition, yes, no])
-        }
-        OldMachineTerm::AlgebraicMatch { scrutinee, arms } => {
-            KernelMatch::from_written_machine_arms(carrier, &scrutinee, arms).into_term()
         }
         OldMachineTerm::RangeFold {
             start,
@@ -3016,35 +3002,36 @@ pub(in crate::kernel) fn machine_word_root(
             item,
             body,
         } => {
-            // Fold inputs are written int32 words. Preserve a bound's spelling
-            // even when a registered variable also names a read.
-            KernelFold::from_owned_machine_parts(
-                accumulator,
-                item,
-                [start, end, initial, body].map(|word| *word),
+            // Fold declarations retain literal spellings and registered names.
+            let words = [start, end, initial, body]
+                .map(|input| KernelTerm::written_machine_operand(MachineIntegerType::Int32, input));
+            KernelFold::new(
+                crate::kernel::KernelFoldIndex::Int32,
+                *accumulator,
+                *item,
+                words,
             )
+            .expect("int32 fold inputs")
             .into_term()
         }
         OldMachineTerm::PureApplicationCount(application) => {
-            KernelTerm::application_count(&application)
+            KernelTerm::application_count(application)
         }
-        OldMachineTerm::ClickFunctionApplication {
-            name,
-            arguments,
-            declared,
-        } => KernelTermImport::default().machine_call(
-            carrier,
-            &SharedPureApplication::intern_carried(name, arguments, declared),
-        ),
-        ref read @ OldMachineTerm::MemoryLoad(..) => {
-            KernelTermImport::default().machine(carrier, read)
+        OldMachineTerm::MemoryLoad(..)
+        | OldMachineTerm::AlgebraicMatch { .. }
+        | OldMachineTerm::ClickFunctionApplication { .. } => {
+            KernelTermImport::default().machine(carrier, word)
         }
         OldMachineTerm::IntegerToMachine { value, destination } => {
-            KernelTerm::integer_to_machine(destination, value.root().clone())
+            KernelTerm::integer_to_machine(*destination, value.root().clone())
                 .expect("Integer conversion operand")
         }
         OldMachineTerm::IntegerAddress(address, class) => {
-            KernelTerm::shared_pointer_address_observation(carrier, address.shared().clone(), class)
+            KernelTerm::shared_pointer_address_observation(
+                carrier,
+                address.shared().clone(),
+                class.clone(),
+            )
         }
         mut word @ OldMachineTerm::Cast { .. } => {
             // Cast chains can be deep. Keep the spelling of every conversion
@@ -3058,9 +3045,9 @@ pub(in crate::kernel) fn machine_word_root(
                 to,
             } = word
             {
-                casts.push((spelling, from, to, observed));
-                word = *value;
-                observed = from;
+                casts.push((*spelling, *from, *to, observed));
+                word = value;
+                observed = *from;
             }
             let mut root = machine_word_root(observed, word);
             for (spelling, from, to, observed) in casts.into_iter().rev() {
@@ -3070,19 +3057,17 @@ pub(in crate::kernel) fn machine_word_root(
             return root;
         }
         OldMachineTerm::BoolCast { to, value } => {
-            KernelTerm::bool_cast(to, value.kernel_operand()).expect("Bool operand")
+            KernelTerm::bool_cast(*to, value.kernel_operand()).expect("Bool operand")
         }
-        ref call @ OldMachineTerm::PureFunctionApplication {
-            ref name,
-            ref arguments,
-        } if arguments.len() == 1
-            && crate::kernel::primitives::float_conversion::numeric_float_conversion_types(
-                name,
-            )
-            .is_some_and(|(source, destination)| {
-                KernelFloatType::from_program_type(source).is_some()
-                    && MachineIntegerType::from_program_type(destination).is_some()
-            }) =>
+        call @ OldMachineTerm::PureFunctionApplication { name, arguments }
+            if arguments.len() == 1
+                && crate::kernel::primitives::float_conversion::numeric_float_conversion_types(
+                    name,
+                )
+                .is_some_and(|(source, destination)| {
+                    KernelFloatType::from_program_type(source).is_some()
+                        && MachineIntegerType::from_program_type(destination).is_some()
+                }) =>
         {
             KernelTermImport::default()
                 .float_to_machine(carrier, call)
@@ -3091,14 +3076,13 @@ pub(in crate::kernel) fn machine_word_root(
         // An opaque word call is its written call root, which the equality
         // graph identifies with a fact over the same written call, whatever
         // its arguments' formats.
-        word @ OldMachineTerm::PureFunctionApplication { .. } => {
-            KernelTerm::owned_written_machine_operand(carrier, word)
+        OldMachineTerm::PureFunctionApplication { .. } => {
+            KernelTerm::written_machine_operand(carrier, word)
         }
-        // TODO(M5-delete): X — float arithmetic keeps its written payload
-        // until FloatArithmetic leaves OldMachineTerm.
-        word @ OldMachineTerm::FloatArithmetic(_) => {
-            KernelTerm::owned_written_machine_operand(carrier, word)
-        }
+        OldMachineTerm::FloatArithmetic(operation) => KernelTerm::from_written_word_slot(
+            carrier,
+            crate::kernel::WrittenWordSlot::Float(operation.root()),
+        ),
     };
     root.with_machine_observation_type(carrier)
 }

@@ -108,27 +108,17 @@ impl KernelMatchArm {
         body: KernelTerm,
         binding_names: &BindingNames,
     ) -> (Self, KernelTerm) {
-        (
-            Self::import_declaration(import, variant.into(), bindings, binding_names.clone()),
-            body,
-        )
-    }
-
-    fn import_declaration(
-        import: &mut KernelTermImport,
-        variant: String,
-        bindings: &[AlgebraicValue],
-        binding_names: BindingNames,
-    ) -> Self {
-        Self {
-            variant,
+        let declaration = Self {
+            variant: variant.into(),
             bindings: bindings
                 .iter()
                 .map(|value| import_value(import, value))
                 .collect(),
-            binding_names,
-        }
+            binding_names: binding_names.clone(),
+        };
+        (declaration, body)
     }
+
     pub(in crate::kernel) fn export_binding(
         binding: &KernelTerm,
         export: &mut KernelTermExport,
@@ -266,69 +256,6 @@ impl KernelMatch {
             .collect();
         Some(Self::new(KernelType::Integer, scrutinee, arms).expect("native Integer match types"))
     }
-    pub(in crate::kernel) fn from_written_machine_arms(
-        format: MachineIntegerType,
-        scrutinee: &AlgebraicTerm,
-        arms: Vec<AlgebraicBitvectorMatchArm>,
-    ) -> Self {
-        enum Task {
-            Body(OldMachineTerm),
-            Finish(KernelTerm, Vec<KernelMatchArm>),
-        }
-        fn schedule(
-            import: &mut KernelTermImport,
-            scrutinee: &AlgebraicTerm,
-            arms: Vec<AlgebraicBitvectorMatchArm>,
-            pending: &mut Vec<Task>,
-        ) {
-            let scrutinee = import.algebraic(scrutinee);
-            let (declarations, bodies): (Vec<_>, Vec<_>) = arms
-                .into_iter()
-                .map(|arm| {
-                    let declaration = KernelMatchArm::import_declaration(
-                        import,
-                        arm.variant,
-                        &arm.bindings,
-                        arm.binding_names,
-                    );
-                    (declaration, Task::Body(arm.body))
-                })
-                .unzip();
-            pending.push(Task::Finish(scrutinee, declarations));
-            pending.extend(bodies.into_iter().rev());
-        }
-
-        // This path owns the written arms. Move each nested body into its
-        // own task so deep matches retain exact inputs without cloning a prefix.
-        let mut import = KernelTermImport::for_exact_field_inputs();
-        let mut pending = Vec::new();
-        let mut bodies = Vec::new();
-        let ty = KernelType::Program(format.program_type());
-        schedule(&mut import, scrutinee, arms, &mut pending);
-        while let Some(task) = pending.pop() {
-            match task {
-                Task::Body(OldMachineTerm::AlgebraicMatch { scrutinee, arms }) => {
-                    schedule(&mut import, &scrutinee, arms, &mut pending);
-                }
-                Task::Body(word) => bodies.push(import.machine(format, &word)),
-                Task::Finish(scrutinee, declarations) => {
-                    let children = bodies.split_off(bodies.len() - declarations.len());
-                    let matched = Self::new(
-                        ty.clone(),
-                        scrutinee,
-                        declarations.into_iter().zip(children).collect(),
-                    )
-                    .expect("written machine match types");
-                    if pending.is_empty() {
-                        return matched;
-                    }
-                    bodies.push(matched.into_term());
-                }
-            }
-        }
-        unreachable!("machine match root")
-    }
-
     pub(crate) fn import_machine(
         import: &mut KernelTermImport,
         format: MachineIntegerType,
@@ -688,16 +615,15 @@ mod tests {
         ))];
         let scrutinee =
             KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(ProgramType::Int32)]);
-        let matched = KernelMatch::from_written_machine_arms(
-            MachineIntegerType::Int32,
-            &scrutinee,
-            vec![AlgebraicBitvectorMatchArm {
-                variant: "Arm".into(),
-                bindings: bindings.clone(),
-                binding_names: names(),
-                body: OldMachineTerm::var(variable),
-            }],
-        );
+        let mut import = KernelTermImport::default();
+        let body = crate::kernel::test_terms::machine_variable(MachineIntegerType::Int32, variable);
+        let arm = KernelMatchArm::import(&mut import, "Arm", &bindings, body, &names());
+        let matched = KernelMatch::new(
+            KernelType::Program(ProgramType::Int32),
+            import.algebraic(&scrutinee),
+            vec![arm],
+        )
+        .unwrap();
         assert_eq!(
             matched.arms[0]
                 .export_bindings(&mut KernelTermExport::default())

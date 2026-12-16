@@ -1334,9 +1334,9 @@ impl StoredMachineTerm {
     ) -> Option<Self> {
         match operand {
             MachineOperandView::Shared(root) => Self::from_root(root.clone()),
-            MachineOperandView::Old(word) => {
-                Some(Self::from_written_word(written_format, word.clone()))
-            }
+            MachineOperandView::Old(word) => Self::from_root(
+                crate::kernel::execution_value::machine_word_root(written_format, word),
+            ),
         }
     }
 
@@ -1352,9 +1352,6 @@ impl StoredMachineTerm {
 
     /// Import a written word into its root at `ty`.
     // TODO(M5-delete): callers still holding written words.
-    pub(crate) fn from_written_word(ty: MachineIntegerType, value: OldMachineTerm) -> Self {
-        Self(RetainedProgramValue::from_machine_word(ty, value))
-    }
     pub(super) fn from_retained_value(value: &RetainedProgramValue) -> Option<Self> {
         MachineIntegerType::from_program_type(value.program_type())?;
         if value.is_pointer_integer()

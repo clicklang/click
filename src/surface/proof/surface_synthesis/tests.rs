@@ -9626,6 +9626,34 @@ fn raise_wide_written_word(
         .expect("the written slot raises")
 }
 
+#[test]
+fn wide_slots_raise_bound_variables_and_literal_spellings_without_export() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let _synthesis = SurfaceSynthesisScope::enter();
+    let variable = Variable(992_754);
+    let state = ExecutionState::new();
+    let names = BTreeMap::from([(variable, SurfaceBinder::from("idx"))]);
+    let exports = crate::kernel::KernelTermExport::machine_export_count();
+    for root in [
+        int32_var(variable),
+        crate::kernel::test_terms::int32_literal((-7i32) as u32),
+    ] {
+        let word =
+            crate::kernel::test_terms::written_slot(MachineIntegerType::UInt32, root.clone());
+        let raised = raise_wide_written_word(&word, &state, &names);
+        assert_eq!(
+            Some(raised),
+            raise_kernel_term(&root, ParameterBinding::default(), &state, &names)
+        );
+        assert!(!word.has_cached_machine_leaf());
+        assert!(!root.has_cached_machine_leaf());
+        assert_eq!(
+            crate::kernel::KernelTermExport::machine_export_count(),
+            exports
+        );
+    }
+}
+
 /// A wide written compound of a cast over a variable raises as the kernel
 /// cast of that variable, without its native word.
 #[test]
@@ -10422,6 +10450,16 @@ fn pthread_handle_words_use_c_names_and_retained_states() {
     use crate::kernel::ThreadHandleId;
     let _session = crate::kernel::VerificationSession::enter();
     let root = crate::kernel::KernelTerm::thread_handle(ThreadHandleId(1008820));
+    let exports = crate::kernel::KernelTermExport::machine_export_count();
+    assert!(
+        raise_kernel_term(
+            &root,
+            ParameterBinding::default(),
+            &ExecutionState::new(),
+            &BTreeMap::new()
+        )
+        .is_none()
+    );
     let saved =
         ExecutionState::new().with_local("h", ProgramValue::UInt64(retained_uint64(root.clone())));
     let now = saved
@@ -10439,6 +10477,11 @@ fn pthread_handle_words_use_c_names_and_retained_states() {
     assert!(matches!(&retained, SyntaxTerm::At { selector: actual, .. } if *actual == selector));
     let text = diagnostics::describe_contract_expression(&retained);
     assert_eq!(text, "at(created.entry, h)");
+    assert_eq!(
+        crate::kernel::KernelTermExport::machine_export_count(),
+        exports
+    );
+    assert!(!root.has_cached_machine_leaf());
     let parsed = parser::parse(&format!(
         "theorem probe() {{ requires {text} == 0; ensures true; }}"
     ))

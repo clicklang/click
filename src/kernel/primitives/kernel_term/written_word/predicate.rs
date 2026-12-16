@@ -182,6 +182,18 @@ impl<'a> PredicateWord<'a> {
                         }
                     }
                 }
+            } else if let KernelTermNode::FloatCall(call) = root.node() {
+                MIXED_CALL_RANK.hash(state);
+                call.name.hash(state);
+                call.arguments.len().hash(state);
+                for (root, carrier) in call.arguments.iter().zip(&call.shared_machine_arguments) {
+                    crate::instrumentation::record_deterministic_work(1);
+                    if let Some(selected) = carrier {
+                        PureFunctionArgument::SharedMachine(selected.clone()).hash(state);
+                    } else {
+                        ExactMixedCallKey::hash_argument_root(root, state);
+                    }
+                }
             } else if let KernelTermNode::Call { name, arguments } = root.node() {
                 MIXED_CALL_RANK.hash(state);
                 name.hash(state);
