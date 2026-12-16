@@ -9,21 +9,17 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_signed_definedness_bounds");
-        let Some((left, right)) = search_input.signed_definedness_surface_operands() else {
+        let Some(((_, _, subtract), [left, right])) =
+            search_input.signed_definedness_surface_operation()
+        else {
             return Ok(None);
         };
-        let Some(SyntaxProposition::Defined { expression }) = search_input.surface_goal() else {
-            return Ok(None);
-        };
+        let (left, right) = (&left, &right);
         let observe = |term: &SyntaxTerm| super::super::wide_arithmetic::to_integer(term);
-        let exact = match expression {
-            SyntaxTerm::Add(..) => {
-                SyntaxTerm::Add(Box::new(observe(left)), Box::new(observe(right)))
-            }
-            SyntaxTerm::Subtract(..) => {
-                SyntaxTerm::Subtract(Box::new(observe(left)), Box::new(observe(right)))
-            }
-            _ => return Ok(None),
+        let exact = if subtract {
+            SyntaxTerm::Subtract(Box::new(observe(left)), Box::new(observe(right)))
+        } else {
+            SyntaxTerm::Add(Box::new(observe(left)), Box::new(observe(right)))
         };
         let (minimum, maximum) = match width {
             SignedDefinedWidth::Int32 => (i64::from(i32::MIN), i64::from(i32::MAX)),
@@ -88,57 +84,40 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_signed_definedness_closure");
-        // Unary negation has the same exact domain as subtraction from
-        // zero. Retain that ordinary domain proof rather than invoking the
-        // signed interval compatibility checker.
-        if let Some(SyntaxProposition::Defined {
-            expression: SyntaxTerm::Negate(operand),
-        }) = search_input.surface_goal()
-        {
-            let domain = SyntaxProposition::Defined {
-                expression: SyntaxTerm::Subtract(Box::new(signed_literal(0)), operand.clone()),
-            };
-            let scope = search_input.driver().open_have(domain)?;
-            if let Some(closed) = scope.driver().try_signed_definedness_closure()? {
-                return Ok(Some(
-                    closed.join()?.driver().apply_step(ProofStep::CloseByFact)?,
-                ));
-            }
-            return Ok(None);
-        }
         let Some(goal) = search_input.goal() else {
             return Ok(None);
         };
-        let Some((surface_left, surface_right)) =
-            search_input.signed_definedness_surface_operands()
+        let Some(((width, operands, subtract), [surface_left, surface_right])) =
+            search_input.signed_definedness_surface_operation()
         else {
             return Ok(None);
         };
-        let Some((width, operands, _)) = signed_definedness_query(goal) else {
+        let [left, right] = operands.each_ref().map(|side| side.operand_view());
+        let operands = [(left, &surface_left), (right, &surface_right)];
+        if signed_definedness_query(goal).is_none() {
             // `defined(a + b)` over operands that carry definedness of their
             // own lowers to a conjunction; its outermost operation is the
             // overflow conjunct no other conjunct takes as an operand.
-            for (width, sides, _) in outermost_overflow_conjuncts(goal) {
-                let [left, right] = sides.each_ref().map(|side| side.operand_view());
-                let operands = [(left, surface_left), (right, surface_right)];
-                if let Some(closed) =
-                    crate::kernel::search::ProofSearch::try_signed_definedness_with_operand_definedness(search_input, width, operands)?
-                {
-                    return Ok(Some(closed));
-                }
-                if let Some(closed) =
-                    crate::kernel::search::ProofSearch::try_signed_definedness_after_operand_substitution(search_input, width, operands)?
-                {
-                    return Ok(Some(closed));
-                }
+            if let Some(closed) =
+                crate::kernel::search::ProofSearch::try_signed_definedness_with_operand_definedness(
+                    search_input,
+                    width,
+                    operands,
+                )?
+            {
+                return Ok(Some(closed));
             }
-            return Ok(None);
-        };
-        let [left, right] = operands.each_ref().map(|side| side.operand_view());
+            return crate::kernel::search::ProofSearch::try_signed_definedness_after_operand_substitution(
+                search_input,
+                width,
+                subtract,
+                operands,
+            );
+        }
         let premises = crate::kernel::search::ProofSearch::signed_operand_bound_premises(
             search_input,
             width,
-            [(left, surface_left), (right, surface_right)],
+            operands,
         );
         if let Some(closed) = Self::try_signed_definedness_bounds(search_input, width, premises)? {
             return Ok(Some(closed));
@@ -146,7 +125,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         crate::kernel::search::ProofSearch::try_signed_definedness_after_operand_substitution(
             search_input,
             width,
-            [(left, surface_left), (right, surface_right)],
+            subtract,
+            operands,
         )
     }
 
@@ -227,15 +207,13 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     pub(in crate::surface::proof) fn try_signed_definedness_after_operand_substitution(
         search_input: &Proof<'a>,
         width: SignedDefinedWidth,
+        subtract: bool,
         operands: [(MachineOperandView<'_>, &SyntaxTerm); 2],
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery(
             "try_signed_definedness_after_operand_substitution",
         );
-        let Some(SyntaxProposition::Defined { expression }) = search_input.surface_goal() else {
-            return Ok(None);
-        };
         let assumptions = search_input.facts().assumptions();
         let mut proof = search_input.clone();
         let mut equalities = Vec::new();
@@ -280,9 +258,10 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             .try_into()
             .expect("one restated spelling per operand");
         let defined = SyntaxProposition::Defined {
-            expression: match expression {
-                SyntaxTerm::Subtract(_, _) => SyntaxTerm::Subtract(Box::new(left), Box::new(right)),
-                _ => SyntaxTerm::Add(Box::new(left), Box::new(right)),
+            expression: if subtract {
+                SyntaxTerm::Subtract(Box::new(left), Box::new(right))
+            } else {
+                SyntaxTerm::Add(Box::new(left), Box::new(right))
             },
         };
         let Ok(scope) = proof.driver().open_have(defined) else {
@@ -312,26 +291,6 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_restricted_signed_definedness_closure");
-        // Negation shares subtraction-from-zero's domain. Keep the selected
-        // premises when proving that ordinary subtraction domain.
-        if let Some(SyntaxProposition::Defined {
-            expression: SyntaxTerm::Negate(operand),
-        }) = search_input.surface_goal()
-        {
-            let domain = SyntaxProposition::Defined {
-                expression: SyntaxTerm::Subtract(Box::new(signed_literal(0)), operand.clone()),
-            };
-            let scope = search_input.driver().open_have(domain)?;
-            let Some(closed) = scope
-                .driver()
-                .try_restricted_signed_definedness_closure(premise_pairs)?
-            else {
-                return Ok(None);
-            };
-            return Ok(Some(
-                closed.join()?.driver().apply_step(ProofStep::CloseByFact)?,
-            ));
-        }
         let Some(goal) = search_input.goal() else {
             return Ok(None);
         };

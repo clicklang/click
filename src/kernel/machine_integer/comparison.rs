@@ -1146,7 +1146,7 @@ impl ComparisonOperand {
 
     /// A predicate needs the producer's written operand, even when its
     /// observation identity is shared with a differently written read.
-    pub(in crate::kernel) fn written_operand_view(&self) -> MachineOperandView<'_> {
+    pub(crate) fn written_operand_view(&self) -> MachineOperandView<'_> {
         if let Self::Observation(machine) = self {
             if let Some(word) = machine.supplied_written_operand() {
                 return MachineOperandView::Old(word);
