@@ -2148,7 +2148,7 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                             }
                                                             have (tmp2->__rb_parent_color & 1) == color_bit(nc) by {
                                                                 rewrite(tmp2->__rb_parent_color, address(parent) + color_bit(nc));
-                                                                if color_bit(nc) == 0 { rewrite(color_bit(nc), 0); have aligned(parent, 2) by deduce(aligned(parent, 8)); close(); } else { apply(color_bit_nonzero_is_one(nc)); rewrite(color_bit(nc), 1); deduce(aligned(parent, 8)); }
+                                                                apply(aligned_parent_color_bit(parent, nc)); close();
                                                             }
                                                             have tmp2->__rb_parent_color == address(parent) + (tmp2->__rb_parent_color & 1) by { rewrite((tmp2->__rb_parent_color & 1), color_bit(nc)); close(); }
                                                             let near = fold(rb_at(tmp2), { model: RbTree::Node(nid, parent, nc, nlm, nrm), left: nl, right: nr });
@@ -3121,7 +3121,7 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                                     }
                                                                     have (tmp2->__rb_parent_color & 1) == color_bit(nc) by {
                                                                         rewrite(tmp2->__rb_parent_color, address(parent) + color_bit(nc));
-                                                                        if color_bit(nc) == 0 { rewrite(color_bit(nc), 0); have aligned(parent, 2) by deduce(aligned(parent, 8)); close(); } else { apply(color_bit_nonzero_is_one(nc)); rewrite(color_bit(nc), 1); deduce(aligned(parent, 8)); }
+                                                                        apply(aligned_parent_color_bit(parent, nc)); close();
                                                                     }
                                                                     have tmp2->__rb_parent_color == address(parent) + (tmp2->__rb_parent_color & 1) by { rewrite((tmp2->__rb_parent_color & 1), color_bit(nc)); close(); }
                                                                     let near = fold(rb_at(tmp2), { model: RbTree::Node(nid, parent, nc, nlm, nrm), left: nl, right: nr });
@@ -4048,7 +4048,7 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                             }
                                                             have (tmp2->__rb_parent_color & 1) == color_bit(nc) by {
                                                                 rewrite(tmp2->__rb_parent_color, address(parent) + color_bit(nc));
-                                                                if color_bit(nc) == 0 { rewrite(color_bit(nc), 0); have aligned(parent, 2) by deduce(aligned(parent, 8)); close(); } else { apply(color_bit_nonzero_is_one(nc)); rewrite(color_bit(nc), 1); deduce(aligned(parent, 8)); }
+                                                                apply(aligned_parent_color_bit(parent, nc)); close();
                                                             }
                                                             have tmp2->__rb_parent_color == address(parent) + (tmp2->__rb_parent_color & 1) by { rewrite((tmp2->__rb_parent_color & 1), color_bit(nc)); close(); }
                                                             let near = fold(rb_at(tmp2), { model: RbTree::Node(nid, parent, nc, nlm, nrm), right: nr, left: nl });
@@ -5018,7 +5018,7 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                                     }
                                                                     have (tmp2->__rb_parent_color & 1) == color_bit(nc) by {
                                                                         rewrite(tmp2->__rb_parent_color, address(parent) + color_bit(nc));
-                                                                        if color_bit(nc) == 0 { rewrite(color_bit(nc), 0); have aligned(parent, 2) by deduce(aligned(parent, 8)); close(); } else { apply(color_bit_nonzero_is_one(nc)); rewrite(color_bit(nc), 1); deduce(aligned(parent, 8)); }
+                                                                        apply(aligned_parent_color_bit(parent, nc)); close();
                                                                     }
                                                                     have tmp2->__rb_parent_color == address(parent) + (tmp2->__rb_parent_color & 1) by { rewrite((tmp2->__rb_parent_color & 1), color_bit(nc)); close(); }
                                                                     let near = fold(rb_at(tmp2), { model: RbTree::Node(nid, parent, nc, nlm, nrm), right: nr, left: nl });
