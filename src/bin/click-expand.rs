@@ -875,35 +875,8 @@ mod tests {
 
     #[test]
     fn exhausted_command_deadline_writes_no_artifact() {
-        let sequence = TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
-        let directory = env::temp_dir().join(format!(
-            "click-expand-deadline-{}-{sequence}",
-            std::process::id()
-        ));
-        fs::create_dir(&directory).unwrap();
-        let c_source = "int32 identity(int32 x) { return x; }";
-        let click_source = r#"verifying "identity.c";
-int32 identity(int32 x) {
-    ensures result == x;
-}
-"#;
-        let click_path = directory.join("project.click");
-        let output_path = directory.join("expanded.click");
-        fs::write(directory.join("identity.c"), c_source).unwrap();
-        fs::write(&click_path, click_source).unwrap();
-        let position = c_tactic_source_position(
-            click_source,
-            &[("identity.c", c_source)],
-            &claim(click_source, &[("identity.c", c_source)], "ensures"),
-            0,
-        )
-        .unwrap();
-        let location = format!(
-            "{}:{}:{}",
-            click_path.display(),
-            position.line,
-            position.column
-        );
+        let (directory, click_path, output_path, location, click_source) =
+            identity_expansion_target("deadline");
 
         let error = entry_with([
             "--time-limit".to_string(),
@@ -2253,10 +2226,10 @@ int32 identity(int32 x) {
 
     /// A directory holding the identity sidecar, its expansion's output
     /// path, and the location of its `ensures` tactic.
-    fn identity_expansion_target() -> (PathBuf, PathBuf, PathBuf, String, &'static str) {
+    fn identity_expansion_target(label: &str) -> (PathBuf, PathBuf, PathBuf, String, &'static str) {
         let sequence = TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
         let directory = env::temp_dir().join(format!(
-            "click-expand-work-limit-{}-{sequence}",
+            "click-expand-{label}-{}-{sequence}",
             std::process::id()
         ));
         fs::create_dir(&directory).unwrap();
@@ -2299,7 +2272,7 @@ int32 identity(int32 x) {
     #[test]
     fn an_exhausted_phase_work_budget_writes_no_artifact() {
         let (directory, click_path, output_path, location, click_source) =
-            identity_expansion_target();
+            identity_expansion_target("work-limit");
 
         let error = expand_identity(20, &output_path, &location)
             .expect_err("an exhausted work budget must fail before output");
@@ -2326,7 +2299,7 @@ int32 identity(int32 x) {
     /// is written.
     #[test]
     fn generation_and_checking_each_have_their_own_work_budget() {
-        let (directory, _, output_path, location, _) = identity_expansion_target();
+        let (directory, _, output_path, location, _) = identity_expansion_target("work-limit");
         let total = click::instrumentation::with_phase_work_limit("measure", usize::MAX, || {
             expand_identity(cli::DEFAULT_EXPANSION_WORK_LIMIT, &output_path, &location)
                 .expect("the identity expansion fits the default budgets");
