@@ -1107,7 +1107,7 @@ mod pointer_observation_tests {
             crate::kernel::float32(crate::kernel::FloatWord::uint32_bits(0x7f800123)),
             crate::kernel::float64(crate::kernel::FloatWord::uint64_bits(0x8000000000000000)),
         ] {
-            let expected = PureFunctionArgument::Value(value.clone());
+            let expected = PureFunctionArgument::from(value.clone());
             let root = KernelTermImport::default().argument(&expected);
             let shared = SpecValue::Shared(root.clone());
             assert_eq!(shared.clone().into_native(), value);

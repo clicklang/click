@@ -1004,7 +1004,7 @@ mod pointer_view_tests {
         for pointer in pointers() {
             let native = ProgramValue::Pointer(pointer.clone());
             let root =
-                KernelTermImport::default().argument(&PureFunctionArgument::Value(native.clone()));
+                KernelTermImport::default().argument(&PureFunctionArgument::from(native.clone()));
             let value = ExecutionValue::Shared(root.clone());
             let exported = value.clone().into_native();
             let ProgramValue::Pointer(expected) = &exported else {
@@ -1039,7 +1039,7 @@ mod pointer_view_tests {
         for pointer in pointers() {
             let native = ProgramValue::Pointer(pointer.clone());
             let root =
-                KernelTermImport::default().argument(&PureFunctionArgument::Value(native.clone()));
+                KernelTermImport::default().argument(&PureFunctionArgument::from(native.clone()));
             for fields in [
                 ResourceFieldValues::from(vec![AlgebraicValue::Program(native.clone())]),
                 ResourceFieldValues::from_stored([StoredResourceField::from_program(

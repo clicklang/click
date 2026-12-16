@@ -244,7 +244,7 @@ mod tests {
         }
         for value in values {
             let native = crate::kernel::AlgebraicValue::Program(value.clone());
-            let root = KernelTermImport::default().argument(&PureFunctionArgument::Value(value));
+            let root = KernelTermImport::default().argument(&PureFunctionArgument::from(value));
             let exports = crate::kernel::KernelTermExport::machine_export_count();
             assert_eq!(
                 carrier(shared_declaration_variable(&root)),
@@ -296,7 +296,7 @@ mod tests {
             ),
             (
                 AlgebraicValueType::Program(ProgramType::Int32),
-                PureFunctionArgument::Value(crate::kernel::int32(
+                PureFunctionArgument::from(crate::kernel::int32(
                     crate::kernel::StoredMachineTerm::variable(
                         crate::kernel::MachineIntegerType::Int32,
                         variable,
@@ -305,13 +305,13 @@ mod tests {
             ),
             (
                 AlgebraicValueType::Program(ProgramType::UInt64),
-                PureFunctionArgument::Value(crate::kernel::test_terms::uint64_value(
+                PureFunctionArgument::from(crate::kernel::test_terms::uint64_value(
                     crate::kernel::test_terms::uint64_var(variable),
                 )),
             ),
             (
                 AlgebraicValueType::Program(ProgramType::UInt128),
-                PureFunctionArgument::Value(
+                PureFunctionArgument::from(
                     crate::kernel::MachineIntegerType::UInt128.symbolic_value(variable),
                 ),
             ),
@@ -415,7 +415,7 @@ mod tests {
             panic!()
         };
         let scrutinee = import.argument(&PureFunctionArgument::algebraic(scrutinee));
-        let c = import.argument(&PureFunctionArgument::Value(crate::kernel::int32(
+        let c = import.argument(&PureFunctionArgument::from(crate::kernel::int32(
             crate::kernel::StoredMachineTerm::variable(
                 crate::kernel::MachineIntegerType::Int32,
                 id,

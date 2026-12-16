@@ -10194,7 +10194,7 @@ mod boolean_value_diagnostic_tests {
         let cell = Address::symbolic(Variable(985_404));
         let raw_bool = crate::kernel::test_terms::bool_byte_read(&point, &cell);
         let raw_read =
-            KernelTermImport::default().argument(&PureFunctionArgument::Value(raw_bool.clone()));
+            KernelTermImport::default().argument(&PureFunctionArgument::from(raw_bool.clone()));
         let (raw_match, native_match) = KernelMatch::test_boolean(raw_bool.clone());
         let stored = |root| StoredProgramValue::from(ExecutionValue::Shared(root));
         let exports = KernelTermExport::machine_export_count();

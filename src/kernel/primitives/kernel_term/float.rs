@@ -303,7 +303,7 @@ impl KernelTermExport {
 fn round_trip_float(root: &KernelTerm) -> KernelTerm {
     let before = KernelTermExport::float_export_count();
     let value = KernelTermExport::float(root).expect("floating program value");
-    let argument = PureFunctionArgument::Value(value);
+    let argument = PureFunctionArgument::from(value);
     let restored = KernelTermImport::for_exact_field_inputs().argument(&argument);
     assert_eq!(&restored, root);
     assert_eq!(KernelTermExport::float_export_count(), before);
@@ -346,7 +346,7 @@ mod tests {
             for carrier in carriers {
                 for bits in patterns {
                     let value = format.retain(format.written_literal(*carrier, *bits));
-                    let argument = PureFunctionArgument::Value(value.clone());
+                    let argument = PureFunctionArgument::from(value.clone());
                     let root = KernelTermImport::default().argument(&argument);
                     assert!(identities.insert(root.id()));
                     assert_eq!(root.ty(), &KernelType::Program(format.program_type()));

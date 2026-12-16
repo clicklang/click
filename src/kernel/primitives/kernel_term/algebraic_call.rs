@@ -141,10 +141,7 @@ mod tests {
                 algebraic_type: ty,
                 node: AlgebraicTermNode::PureFunctionApplication {
                     name: "numeric_arguments".into(),
-                    arguments: values
-                        .into_iter()
-                        .map(PureFunctionArgument::Value)
-                        .collect(),
+                    arguments: values.into_iter().map(PureFunctionArgument::from).collect(),
                 },
             },
         );

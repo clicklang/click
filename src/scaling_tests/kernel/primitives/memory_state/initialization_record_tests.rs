@@ -15,7 +15,7 @@ fn indexed_integer_reads_keep_symbolic_payloads_cold() {
             "indexed_count".into(),
             (0..arity)
                 .map(|index| {
-                    PureFunctionArgument::Value(crate::kernel::test_terms::int32_literal_value(
+                    PureFunctionArgument::from(crate::kernel::test_terms::int32_literal_value(
                         index,
                     ))
                 })

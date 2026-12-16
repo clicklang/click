@@ -4359,7 +4359,7 @@ mod tests {
             KernelMatch::test_boolean(condition).1,
         ] {
             let root =
-                KernelTermImport::default().argument(&PureFunctionArgument::Value(written.clone()));
+                KernelTermImport::default().argument(&PureFunctionArgument::from(written.clone()));
             let retained = StoredProgramValue::from(ExecutionValue::Shared(root.clone()));
             let written = StoredProgramValue::from(written);
             let exports = KernelTermExport::machine_export_count();

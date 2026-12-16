@@ -520,7 +520,7 @@ mod tests {
             pointer(3, class()),
             pointer(4, CAccessClass::Struct(CStructClass::opaque("other"))),
         ];
-        let mut descriptors = native.clone().map(PureFunctionArgument::Value);
+        let mut descriptors = native.clone().map(PureFunctionArgument::from);
         descriptors[1] = PureFunctionArgument::ArrayRef {
             point: None,
             pointer: native[1].clone(),

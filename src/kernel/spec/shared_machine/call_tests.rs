@@ -532,7 +532,7 @@ fn word64_mixed_spec_arguments_keep_exact_keys_through_selected_slots() {
         check_call_argument(selected.clone(), root);
         let argument = SpecCallArgument::from_value(SpecValue::Native(selected.clone()));
         let payload = call_arguments(vec![argument]).pop().unwrap();
-        let expected = PureFunctionArgument::Value(selected.clone());
+        let expected = PureFunctionArgument::from(selected.clone());
         assert_eq!(
             ArgumentKey::native(&payload),
             ArgumentKey::native(&expected)
@@ -586,7 +586,7 @@ fn word64_mixed_spec_arguments_keep_nested_signed_and_unsigned_keys() {
             let outer_call = root.node().written_word_mixed_call().unwrap();
             check_call_argument(value.clone(), root);
             let argument = StoredProgramValue::from(value.clone()).pure_call_argument();
-            let expected = PureFunctionArgument::Value(value.clone());
+            let expected = PureFunctionArgument::from(value.clone());
             assert_eq!(argument, expected);
             let hash = |arg: &PureFunctionArgument| {
                 let mut state = DefaultHasher::new();
@@ -1039,7 +1039,7 @@ fn pointer_call_producers_retain_nested_arguments_and_native_metadata() {
             }
             let value = ProgramValue::Pointer(input);
             let argument = if mode == 0 {
-                PureFunctionArgument::Value(value)
+                PureFunctionArgument::from(value)
             } else {
                 PureFunctionArgument::ArrayRef {
                     point: Some(state.program_point().for_exact_read()),

@@ -69,7 +69,7 @@ fn recorded_boolean_source_names_keep_raw_reads_without_exporting_matches() {
         ),
         LoadKind::UInt8,
     );
-    let read = KernelTermImport::default().argument(&PureFunctionArgument::Value(byte.clone()));
+    let read = KernelTermImport::default().argument(&PureFunctionArgument::from(byte.clone()));
     let (matched, _) = KernelMatch::test_boolean(byte);
     let exports = KernelTermExport::machine_export_count();
     let Some(DiagnosticSourceValue::Read(actual)) =

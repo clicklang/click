@@ -960,7 +960,7 @@ mod tests {
     /// `free`, and it has no Integer variable or binder. The program value
     /// `value` holding the root reports the same through its argument.
     fn assert_float_reader_modes(root: &KernelTerm, value: ProgramValue, free: &[u64]) {
-        let argument = PureFunctionArgument::Value(value);
+        let argument = PureFunctionArgument::from(value);
         for mode in [
             FoldVariableRead::IntegerFree,
             FoldVariableRead::ExpressionFree,
@@ -1542,7 +1542,7 @@ mod tests {
             collect_boolean_variables(comparison.producer_view(), mode, &mut actual);
             assert_eq!(actual, expected, "{mode:?}");
         }
-        let argument = PureFunctionArgument::Value(ProgramValue::int32_variable(Variable(970_004)));
+        let argument = PureFunctionArgument::from(ProgramValue::int32_variable(Variable(970_004)));
         let call =
             SharedPureApplication::intern("boolean_dependency_call".into(), vec![argument.clone()]);
         let binder = crate::kernel::StoredConditionTerm::variable(Variable(970_003));
@@ -1692,7 +1692,7 @@ mod tests {
     #[test]
     fn retained_fold_collectors_keep_call_connection_modes_query_local() {
         let value =
-            |n| PureFunctionArgument::Value(crate::kernel::test_terms::int32_variable_value(n));
+            |n| PureFunctionArgument::from(crate::kernel::test_terms::int32_variable_value(n));
         let integer = |n| PureFunctionArgument::Integer(IntegerTerm::Variable(Variable(n)).into());
         let source = IntegerTerm::RangeFold {
             index: IntegerRangeFoldIndex::Integer {
@@ -1986,7 +1986,7 @@ mod mixed_argument_tests {
         let arguments = [
             PureFunctionArgument::algebraic(value.clone()),
             PureFunctionArgument::from(ProgramValue::Parameter(Box::new(value))),
-            PureFunctionArgument::Value(pointer.clone()),
+            PureFunctionArgument::from(pointer.clone()),
             PureFunctionArgument::ArrayRef {
                 point: Some(crate::kernel::ProgramPoint::of_memory(
                     &SymbolicMemory::new(),

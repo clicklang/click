@@ -7214,7 +7214,7 @@ fn common_float_atoms_round_trip_printed_surface_bits() {
             .into_iter()
             .collect::<BTreeMap<_, _>>();
         let root = crate::kernel::KernelTermImport::default()
-            .argument(&crate::kernel::PureFunctionArgument::Value(value.clone()));
+            .argument(&crate::kernel::PureFunctionArgument::from(value.clone()));
         let surface =
             raise_kernel_term(&root, ParameterBinding::default(), &state, &bindings).unwrap();
         let text = diagnostics::describe_contract_expression(&surface);
@@ -8835,7 +8835,7 @@ fn shared_pointer_call_arguments_keep_exact_native_name_policy() {
         ProgramType::Int32Pointer,
     );
     let value = ProgramValue::Pointer(pointer);
-    let argument = crate::kernel::PureFunctionArgument::Value(value.clone());
+    let argument = crate::kernel::PureFunctionArgument::from(value.clone());
     let root = crate::kernel::KernelTermImport::default().argument(&argument);
     let state = ExecutionState::new().with_local("p", value.clone());
     let bound = BTreeMap::<Variable, SurfaceBinder>::new();

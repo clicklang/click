@@ -1391,7 +1391,7 @@ mod tests {
         }
         let opaque =
             ProgramValue::uint64_literal(37).complete_word(Address::symbolic(Variable(997_697)));
-        let bad = KernelTermImport::default().argument(&PureFunctionArgument::Value(opaque));
+        let bad = KernelTermImport::default().argument(&PureFunctionArgument::from(opaque));
         assert!(ExactMixedCallKey::for_roots("nested", &[pair(pair(bad))]).is_none());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
@@ -1415,7 +1415,7 @@ mod tests {
             };
             assert_eq!(word.ty(), MachineIntegerType::Int32);
             assert_eq!(word.producer().id(), original.id());
-            let expected = PureFunctionArgument::Value(crate::kernel::test_terms::int32_value(
+            let expected = PureFunctionArgument::from(crate::kernel::test_terms::int32_value(
                 original.clone(),
             ));
             assert_eq!(argument, &expected);

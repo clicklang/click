@@ -33,7 +33,7 @@ fn retained_raw_bool_join_preserves_the_word_and_uses_a_shared_guard() {
         10993757,
     )));
     let word = SpecValue::Shared(
-        KernelTermImport::default().argument(&PureFunctionArgument::Value(raw.clone())),
+        KernelTermImport::default().argument(&PureFunctionArgument::from(raw.clone())),
     );
     let guard = KernelTerm::float_classify(
         KernelFloatType::Float32,

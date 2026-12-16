@@ -151,7 +151,7 @@ fn nested_boolean_and_float_match_outputs_move_completed_arms_once() {
             float64_value(uint64_literal(1 << 63)),
         ] {
             let ty = KernelType::Program(leaf.program_type());
-            let mut root = import.argument(&PureFunctionArgument::Value(leaf));
+            let mut root = import.argument(&PureFunctionArgument::from(leaf));
             for _ in 0..depth {
                 let arm = KernelMatchArm {
                     variant: "Arm".into(),

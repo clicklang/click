@@ -369,7 +369,7 @@ fn boolean_lowering_preserves_logical_roots_and_exact_c_carriers() {
             assert_eq!(retained.value.shared().is_some(), logical, "{value:?}");
             if logical {
                 let expected = KernelTermImport::default()
-                    .argument(&PureFunctionArgument::Value(value.clone()));
+                    .argument(&PureFunctionArgument::from(value.clone()));
                 assert_eq!(retained.value.shared(), Some(&expected));
             }
             assert!(native.value.shared().is_none());

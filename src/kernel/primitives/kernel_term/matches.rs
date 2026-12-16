@@ -1129,7 +1129,7 @@ impl KernelMatch {
     pub(crate) fn test_boolean(body: ProgramValue) -> (KernelTerm, ProgramValue) {
         let mut import = KernelTermImport::for_exact_field_inputs();
         let scrutinee = import.algebraic(&Self::test_scrutinee(Vec::new()));
-        let body = import.argument(&PureFunctionArgument::Value(body));
+        let body = import.argument(&PureFunctionArgument::from(body));
         let arm = KernelMatchArm {
             variant: "Arm".into(),
             bindings: Vec::new(),

@@ -2892,7 +2892,7 @@ mod call_tests {
         let source = call(format, argument.clone());
         let mixed = WrittenWordSlot::mixed_call(
             "rewrite_call".into(),
-            [PureFunctionArgument::Value(int32_value(&argument))],
+            [PureFunctionArgument::from(int32_value(&argument))],
             crate::kernel::DeclaredResultType::int32(),
         );
         let replacement = int32_literal(42);

@@ -315,7 +315,7 @@ fn float_storage_keys_keep_the_selected_conditional_read() {
 }
 
 fn retained(value: &ProgramValue) -> StoredExecutionValue {
-    let root = KernelTermImport::default().argument(&PureFunctionArgument::Value(value.clone()));
+    let root = KernelTermImport::default().argument(&PureFunctionArgument::from(value.clone()));
     ExecutionValue::Shared(root).into()
 }
 
@@ -672,8 +672,9 @@ fn memory_matrix(values: &[ProgramValue]) {
                 ProgramValue::Pointer(value) => {
                     KernelTerm::shared_pointer_value(value.shared().clone())
                 }
-                _ => KernelTermImport::default()
-                    .argument(&PureFunctionArgument::Value(value.clone())),
+                _ => {
+                    KernelTermImport::default().argument(&PureFunctionArgument::from(value.clone()))
+                }
             };
             StoredMemoryValue::from(ExecutionValue::Shared(root))
         })
@@ -1791,7 +1792,7 @@ fn program_bool_storage_keys_use_the_written_call_slots() {
     .map(|value| crate::kernel::primitives::WrittenWordSlot::rewritten_argument(value).unwrap());
     let call = KernelTerm::written_word_call(byte, "boolean_storage_input".into(), slots);
     let value = ProgramValue::Bool(crate::kernel::RetainedBool::from_test_root(call.clone()));
-    let root = KernelTermImport::default().argument(&PureFunctionArgument::Value(value.clone()));
+    let root = KernelTermImport::default().argument(&PureFunctionArgument::from(value.clone()));
     let Some(PureFunctionArgument::Value(ProgramValue::Bool(stored_word))) =
         root.written_argument()
     else {
@@ -2553,7 +2554,7 @@ fn complete_word_keys_keep_numeric_carriers_provenance_and_tags() {
         .iter()
         .map(|value| {
             let root =
-                KernelTermImport::default().argument(&PureFunctionArgument::Value(value.clone()));
+                KernelTermImport::default().argument(&PureFunctionArgument::from(value.clone()));
             ProgramStorageKey::shared(&root)
         })
         .collect();
@@ -2745,8 +2746,7 @@ fn memory_hash_collisions_still_compare_values() {
     }
     assert_eq!(map.len(), values.len());
     for (i, value) in values.iter().enumerate() {
-        let root =
-            KernelTermImport::default().argument(&PureFunctionArgument::Value(value.clone()));
+        let root = KernelTermImport::default().argument(&PureFunctionArgument::from(value.clone()));
         assert_eq!(
             map.get(&StoredMemoryValue::from(ExecutionValue::Shared(root))),
             Some(&i)
@@ -3131,12 +3131,20 @@ fn shared_machine_arguments_keep_the_program_carrier_order_and_hash_fields() {
                 if let Some((format, root)) = value.written_integer_root() {
                     let word = SharedMachineIntegerTerm::from_shared(format, root.clone()).unwrap();
                     let expected = ArgumentKey::Program(ProgramStorageKey::native(value));
-                    (PureFunctionArgument::from(word), hash(&expected))
+                    let converted = PureFunctionArgument::from(value.clone());
+                    let PureFunctionArgument::SharedMachine(selected) = &converted else {
+                        panic!("expected a machine argument for {format:?}");
+                    };
+                    assert_eq!(selected.ty(), format);
+                    assert_eq!(selected.producer(), root);
+                    assert_eq!(converted, PureFunctionArgument::from(word));
+                    assert_eq!(ArgumentKey::native(&converted), expected);
+                    (converted, hash(&expected))
                 } else {
                     let mut state = DefaultHasher::new();
                     0isize.hash(&mut state);
                     value.hash(&mut state);
-                    (PureFunctionArgument::Value(value.clone()), state.finish())
+                    (PureFunctionArgument::from(value.clone()), state.finish())
                 };
             assert_eq!(hash(&argument), expected_hash, "{value:?}");
             if value.written_integer_root().is_some()

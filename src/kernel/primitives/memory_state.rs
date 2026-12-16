@@ -959,7 +959,7 @@ mod call_havoc_local_retention_tests {
             );
             let arguments = [
                 PureFunctionArgument::from(selected.clone()),
-                PureFunctionArgument::Value(format.retain(zero.clone())),
+                PureFunctionArgument::from(format.retain(zero.clone())),
             ];
             let mut fields = DefaultHasher::new();
             (7isize, name, &arguments).hash(&mut fields);

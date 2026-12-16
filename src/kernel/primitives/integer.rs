@@ -4154,7 +4154,7 @@ mod tests {
     fn full_argument_output_is_distinct_from_selecting_one_slot() {
         let _session = crate::kernel::VerificationSession::enter();
         let arguments = [998_977, 998_978].map(|id| {
-            PureFunctionArgument::Value(crate::kernel::test_terms::int32_variable_value(id))
+            PureFunctionArgument::from(crate::kernel::test_terms::int32_variable_value(id))
         });
         let application = SharedPureApplication::retained_slot_fixture(
             "check_slot_output".into(),

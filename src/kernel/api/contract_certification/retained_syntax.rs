@@ -1090,7 +1090,7 @@ mod tests {
         use MachineIntegerType::{Int32, UInt64};
         let _session = VerificationSession::enter();
         let held =
-            KernelTerm::observed_written_argument_for_test(A::Value(roots::int32_literal_value(9)));
+            KernelTerm::observed_written_argument_for_test(A::from(roots::int32_literal_value(9)));
         let opaque = KernelTerm::observed_written_argument_for_test(A::from(ProgramValue::Void));
         let literal = roots::int32_literal(9);
         let other = roots::int32_literal(10);
@@ -1180,7 +1180,7 @@ mod tests {
         let exact =
             WrittenMachineRead::named(point.for_exact_read(), Box::new(cell), LoadKind::Bits64);
         let boxed = |read| {
-            A::Value(ProgramValue::UInt64(
+            A::from(ProgramValue::UInt64(
                 RetainedUInt64::from_read(read).unwrap(),
             ))
         };
@@ -1693,7 +1693,7 @@ mod tests {
         ] {
             let root = format.written_literal(carrier, bits);
             let native =
-                |carrier, bits| A::Value(format.retain(format.written_literal(carrier, bits)));
+                |carrier, bits| A::from(format.retain(format.written_literal(carrier, bits)));
             let written = native(carrier, bits);
             let compare = |value: &A, expected| {
                 let retained = CallArgument::Shared(&root);
@@ -2297,7 +2297,7 @@ mod tests {
                 .unwrap()
         };
         let observed = |ty: crate::kernel::KernelFloatType| {
-            KernelTerm::observed_written_argument_for_test(A::Value(ty.retain(var(ty))))
+            KernelTerm::observed_written_argument_for_test(A::from(ty.retain(var(ty))))
         };
         let narrow =
             |value| KernelTerm::float_convert(Float32, Float64.program_type(), value).unwrap();
@@ -2717,7 +2717,7 @@ mod float_call_tests {
                 KernelTerm::float_convert(Float64, ProgramType::Float32, input.clone()).unwrap();
             let call = KernelTerm::float_call(Float64, "nested_value".into(), vec![(input, None)]);
             for root in [conversion, call] {
-                let value = A::Value(Float64.retain(root.clone()));
+                let value = A::from(Float64.retain(root.clone()));
                 assert_eq!(Comparison::default().argument(&value, &value), admitted);
                 let mixed = [CallArgument::Shared(&root), CallArgument::Native(&value)];
                 for [a, b] in [mixed, [mixed[1], mixed[0]]] {
@@ -2743,7 +2743,7 @@ mod float_call_tests {
                 KernelTerm::variable(KernelType::Program(format.program_type()), Variable(id));
             let root = KernelMatch::test_arm(scrutinee.clone(), vec![], Default::default(), body)
                 .into_term();
-            A::Value(format.retain(root))
+            A::from(format.retain(root))
         };
         let input = value(1_048_174);
         let exports = KernelTermExport::float_export_count();
@@ -2808,7 +2808,7 @@ mod float_call_tests {
         ));
         let negate = |value| KernelTerm::float_negate(format, value).unwrap();
         check(
-            A::Value(format.retain(negate(input))),
+            A::from(format.retain(negate(input))),
             negate(observed),
             false,
         );

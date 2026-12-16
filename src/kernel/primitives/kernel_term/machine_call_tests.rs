@@ -537,7 +537,7 @@ fn typed_mixed_call_identity_preserves_boolean_arguments_and_selected_reads() {
         &[
             PureFunctionArgument::from(ProgramValue::Bool(RetainedBool::literal(true))),
             PureFunctionArgument::from(ProgramValue::Bool(RetainedBool::byte_variable(variable))),
-            PureFunctionArgument::Value(ProgramValue::UInt64(
+            PureFunctionArgument::from(ProgramValue::UInt64(
                 crate::kernel::RetainedUInt64::from_read(read).unwrap(),
             )),
         ],
@@ -576,7 +576,7 @@ fn common_call_numeric_identity_preserves_supplied_arguments_at_every_width() {
         MachineIntegerType::Int128,
         MachineIntegerType::UInt128,
     ] {
-        let expected = PureFunctionArgument::Value(ProgramValue::UInt32(retained_uint32(
+        let expected = PureFunctionArgument::from(ProgramValue::UInt32(retained_uint32(
             uint32_var(Variable(995820)),
         )));
         let application =

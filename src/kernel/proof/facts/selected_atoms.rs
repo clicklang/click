@@ -807,7 +807,7 @@ mod tests {
         let expected = click_function_atom_key(
             "from_array",
             &[
-                PureFunctionArgument::Value(test_terms::int32_value(int32_var(variable))),
+                PureFunctionArgument::from(test_terms::int32_value(int32_var(variable))),
                 PureFunctionArgument::ArrayRef {
                     point: None,
                     pointer: ProgramValue::Pointer(pointer),

@@ -144,7 +144,7 @@ fn noncanonical_boolean_carriers_keep_exact_native_payloads() {
             &StoredConditionTerm::constant(true),
         )),
     ] {
-        let source = PureFunctionArgument::Value(value);
+        let source = PureFunctionArgument::from(value);
         let root = KernelTermImport::default().argument(&source);
         let Some(PureFunctionArgument::Value(ProgramValue::Bool(retained))) =
             root.written_argument()

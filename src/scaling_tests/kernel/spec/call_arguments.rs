@@ -132,7 +132,7 @@ fn retained_constant_call_arguments_keep_existing_decision_identity() {
     let SpecValue::Shared(root) = &calls[0].value else {
         panic!("scalar call");
     };
-    let expected = PureFunctionArgument::Value(roots::int32_literal_value(1));
+    let expected = PureFunctionArgument::from(roots::int32_literal_value(1));
     let crate::kernel::KernelTermNode::Call { name, arguments } = root.node() else {
         panic!("scalar call root")
     };

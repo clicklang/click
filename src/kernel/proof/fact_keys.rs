@@ -5956,7 +5956,7 @@ fn count_alpha_keys_use_ordered_arguments_in_the_enclosing_binder_scope() {
     let _session = VerificationSession::enter();
     let key = |name: &str, outer: Variable, free: Variable, swap: bool| {
         let word = |variable| {
-            PureFunctionArgument::Value(ProgramValue::UInt32(
+            PureFunctionArgument::from(ProgramValue::UInt32(
                 crate::kernel::test_terms::retained_uint32(crate::kernel::test_terms::uint32_var(
                     variable,
                 )),

@@ -1421,7 +1421,7 @@ mod tests {
         let open = || t::machine_if(&guard(), x(), constant(5));
         let read = || t::int32_read(point.clone(), cell.clone());
         let step = |count: u32, base: u32, name: &str| {
-            let argument = PureFunctionArgument::Value(t::int32_value(x()));
+            let argument = PureFunctionArgument::from(t::int32_value(x()));
             t::machine_if(
                 &t::root_condition::written_comparison(
                     format,

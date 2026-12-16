@@ -45,9 +45,8 @@ fn nested_application_registration_and_late_merge_scale_with_expression_size() {
             crate::kernel::DeclaredResultType::int32(),
         )
     };
-    let scalar = |term: KernelTerm| {
-        PureFunctionArgument::Value(crate::kernel::test_terms::int32_value(term))
-    };
+    let scalar =
+        |term: KernelTerm| PureFunctionArgument::from(crate::kernel::test_terms::int32_value(term));
     let mut costs = Vec::new();
     for size in [8usize, 32, 128, 512] {
         let nested = |mut value| {

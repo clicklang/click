@@ -10301,7 +10301,7 @@ mod tests {
                     vec![PureFunctionArgument::algebraic(value.clone())],
                     declared.clone(),
                 );
-                let argument = PureFunctionArgument::Value(int32_value(observed));
+                let argument = PureFunctionArgument::from(int32_value(observed));
                 Term::Bitvector32(stored(click_call(
                     "many",
                     vec![argument; size],
@@ -10917,9 +10917,9 @@ mod tests {
             let zero = t::int32_literal(0);
             for index in 0..depth as u64 {
                 let mut arguments = Vec::with_capacity(fanout + 1);
-                arguments.push(PureFunctionArgument::Value(t::int32_value(right)));
+                arguments.push(PureFunctionArgument::from(t::int32_value(right)));
                 arguments.extend(
-                    (0..fanout).map(|_| PureFunctionArgument::Value(t::int32_literal_value(0))),
+                    (0..fanout).map(|_| PureFunctionArgument::from(t::int32_literal_value(0))),
                 );
                 let call = t::click_call(
                     "wide_condition",
@@ -12200,7 +12200,7 @@ mod tests {
                                 SharedMachineIntegerTerm::registered_read_observation(format, read),
                             )
                         } else {
-                            PureFunctionArgument::Value(ProgramValue::Int32(
+                            PureFunctionArgument::from(ProgramValue::Int32(
                                 RetainedInt32::from_unselected_read(read.clone()),
                             ))
                         }
@@ -12322,7 +12322,7 @@ mod tests {
         let b = Address::symbolic(Variable(9912));
         let read = KernelTerm::float_read(format, point.clone(), a.shared().clone());
         use crate::kernel::test_terms::{int32_read, int32_value};
-        let word = PureFunctionArgument::Value(int32_value(int32_read(point, b.clone())));
+        let word = PureFunctionArgument::from(int32_value(int32_read(point, b.clone())));
         let nested = KernelTerm::float_call(
             format,
             "inner".into(),
@@ -12795,7 +12795,7 @@ mod tests {
                 assert_eq!(unchanged.float_root(FloatOperandView::Shared(root)), *root);
             }
             assert!(!unchanged.replaced_anything());
-            let slot = KernelTerm::observed_written_argument_for_test(PureFunctionArgument::Value(
+            let slot = KernelTerm::observed_written_argument_for_test(PureFunctionArgument::from(
                 format.retain(a.clone()),
             ));
             let mut exact = TermRewrite::for_typed_variables(&program_values, &integer, &algebraic);
@@ -13842,7 +13842,7 @@ mod tests {
                 IntegerTerm::constant(num_bigint::BigInt::from(1) << 512usize).into(),
             )];
             arguments.extend((1..arity).map(|_| {
-                PureFunctionArgument::Value(crate::kernel::test_terms::int32_value(&source_root))
+                PureFunctionArgument::from(crate::kernel::test_terms::int32_value(&source_root))
             }));
             let application =
                 SharedPureApplication::intern_fixture("checked_call".into(), arguments);

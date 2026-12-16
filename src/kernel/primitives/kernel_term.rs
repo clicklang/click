@@ -3938,7 +3938,7 @@ mod tests {
 
     #[test]
     fn checker_bridge_preserves_calls_and_machine_types() {
-        let input = PureFunctionArgument::Value(ProgramValue::UInt32(
+        let input = PureFunctionArgument::from(ProgramValue::UInt32(
             crate::kernel::RetainedUInt32::variable(Variable(70)),
         ));
         let call = IntegerTerm::PureFunctionApplication(SharedPureApplication::intern(

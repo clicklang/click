@@ -7431,9 +7431,8 @@ fn slice_count_substitution_preserves_the_unsigned_word() {
 fn allocation_size_substitution_keeps_the_typed_slice_application_count() {
     let _session = crate::kernel::VerificationSession::enter();
     let from = Variable(84003);
-    let argument = |term: KernelTerm| {
-        PureFunctionArgument::Value(crate::kernel::test_terms::int32_value(term))
-    };
+    let argument =
+        |term: KernelTerm| PureFunctionArgument::from(crate::kernel::test_terms::int32_value(term));
     let call = SharedPureApplication::intern_fixture(
         "bytes_of".into(),
         vec![argument(crate::kernel::test_terms::int32_var(from))],
