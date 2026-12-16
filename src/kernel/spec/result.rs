@@ -937,8 +937,17 @@ impl SpecCallArgument {
     /// A registered name is still a name here, even when used as a fold bound.
     fn integer_argument(value: &ProgramValue) -> Option<Self> {
         let (format, root) = value.written_integer_root()?;
-        // The 64-bit carriers can also own a separate exact producer key.
-        (format.format().bits() != 64 && root.is_shared_machine_operand())
+        // Mixed 64-bit calls own a separate key built before slot projection.
+        // A projected address still needs its descriptor on structural import.
+        if format.format().bits() == 64
+            && (matches!(
+                root.node(),
+                KernelTermNode::Call { .. } | KernelTermNode::IntegerAddress { .. }
+            ) || root.node().written_word_mixed_call().is_some())
+        {
+            return None;
+        }
+        root.is_shared_machine_operand()
             .then(|| Self::Shared(root.clone()))
     }
 
