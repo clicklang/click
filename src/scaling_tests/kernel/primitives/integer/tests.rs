@@ -260,8 +260,6 @@ fn widened_observations_are_one_affine_atom_with_their_operands() {
     assert_linear(&costs);
 }
 
-// TODO(M5-delete): import_arithmetic still takes a borrowed written word.
-// This measures its opposite-signed cache hit for checked_scalar_facts.
 #[test]
 fn importing_an_opposite_numeric_reading_reuses_the_retained_word_dag() {
     for (signed, unsigned) in [
@@ -270,20 +268,29 @@ fn importing_an_opposite_numeric_reading_reuses_the_retained_word_dag() {
     ] {
         for size in [16, 64, 256] {
             let _session = crate::kernel::VerificationSession::enter();
-            let mut native = OldMachineTerm::var(Variable(993281));
+            use crate::kernel::test_terms::{binary, machine_variable};
+            let mut root = machine_variable(signed, Variable(993281));
             for index in 0..size {
-                native = OldMachineTerm::written_binary(
+                root = binary(
                     signed,
                     MachineBinaryOp::Multiply,
-                    native,
-                    OldMachineTerm::var(Variable(993282 + index)),
+                    root,
+                    machine_variable(signed, Variable(993282 + index)),
                 );
             }
-            let original = SharedMachineIntegerTerm::intern(unsigned, native.clone());
+            let original = SharedMachineIntegerTerm::from_shared(
+                unsigned,
+                root.with_machine_observation_type(unsigned),
+            )
+            .unwrap();
+            let operand = original.shared_operand().unwrap();
             let exports = crate::kernel::KernelTermExport::machine_export_count();
+            // Checked scalar keys observe the retained root at the requested
+            // signedness without walking the operand or writing a second tree.
             let (reinterpreted, work) = crate::instrumentation::measure_deterministic_work(|| {
-                SharedMachineIntegerTerm::import_arithmetic(signed, &native).unwrap()
+                SharedMachineIntegerTerm::observe_shared_same_width(signed, operand).unwrap()
             });
+            assert_eq!(reinterpreted.ty(), signed);
             assert!(work <= 3, "{signed:?} depth {size}: {work}");
             assert_eq!(
                 reinterpreted.shared_operand().unwrap().node(),

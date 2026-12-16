@@ -2721,24 +2721,8 @@ fn literal_completion_key(outcome: &FunctionOutcome) -> Option<(bool, Completion
         match root.node() {
             KernelTermNode::MachineLiteral(literal) => {
                 let carrier = MachineIntegerType::from_program_type(value.program_type())?;
-                let (format, bits) = literal.written_bits();
-                if format != carrier
-                    && matches!(
-                        format,
-                        MachineIntegerType::Int32 | MachineIntegerType::UInt32
-                    )
-                {
-                    // Retagged words follow the execution carrier's existing
-                    // 32-bit and narrow constant conventions.
-                    let written = literal
-                        .old_term()
-                        .in_format32(carrier)
-                        .in_narrow_format(carrier);
-                    let (format, bits) = written.written_literal_bits()?;
-                    CompletionLiteral::Word(carrier.program_type(), format, bits)
-                } else {
-                    CompletionLiteral::Word(carrier.program_type(), format, bits)
-                }
+                let (format, bits) = literal.stored_value_bits(carrier);
+                CompletionLiteral::Word(carrier.program_type(), format, bits)
             }
             KernelTermNode::ImportedScalar(input) => {
                 let Some(crate::kernel::WrittenMachineLeaf::Literal(format, bits)) =

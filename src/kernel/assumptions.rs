@@ -8472,17 +8472,9 @@ impl PureFactContext {
                 if !matches_written(&sign_bit_clear) {
                     self = self.assume_stored_condition(sign_bit_clear, true, None);
                 }
-                let low_word = match term {
-                    MachineOperandView::Shared(root) => {
-                        MachineOperandView::Shared(&root.checking_low_word())
-                            .retain(MachineIntegerType::UInt32)
-                    }
-                    // TODO(M5-delete): a written 64-bit operand's low word.
-                    MachineOperandView::Old(word) => {
-                        MachineOperandView::Old(&OldMachineTerm::uint32_from_64(word.clone()))
-                            .retain(MachineIntegerType::UInt32)
-                    }
-                };
+                let word = KernelTerm::retained_machine_operand(MachineIntegerType::UInt64, term);
+                let low_word = MachineOperandView::Shared(&word.checking_low_word())
+                    .retain(MachineIntegerType::UInt32);
                 self = self.assume_unsigned_word_range(low_word.operand_view(), bound, strict);
             } else {
                 self = self.assume_unsigned_word_range(term, bound, strict);

@@ -6,8 +6,20 @@ use crate::kernel::{KernelAddressOffset, SharedAddressOffset};
 thread_local! {
     static OFFSET_ROOTS: std::cell::RefCell<HashMap<SharedAddressOffset, SharedAddressOffset>> = Default::default();
     static ROOTS: std::cell::RefCell<crate::id_hash::U64Map<KernelTerm>> = Default::default();
+    // The global interner holds weak references. Keep one strong reference
+    // to each observed arithmetic identity until this session ends.
+    static ARITHMETIC: std::cell::RefCell<crate::id_hash::U64Map<SharedMachineIntegerTerm>> = Default::default();
 }
+pub(super) fn retain_arithmetic(observation: &SharedMachineIntegerTerm) {
+    ARITHMETIC.with(|memo| {
+        memo.borrow_mut()
+            .entry(observation.id())
+            .or_insert_with(|| observation.clone());
+    });
+}
+
 pub(super) fn clear() {
+    ARITHMETIC.with(|memo| memo.borrow_mut().clear());
     ROOTS.with(|roots| roots.borrow_mut().clear());
     OFFSET_ROOTS.with(|roots| roots.borrow_mut().clear());
 }

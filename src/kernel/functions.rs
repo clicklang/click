@@ -24477,14 +24477,6 @@ fn exceptional_outcome_declaration_error(
     })
 }
 
-// TODO(M5-delete): remove with the remaining written test inputs.
-#[cfg(test)]
-impl From<u32> for OldMachineTerm {
-    fn from(value: u32) -> Self {
-        Self::constant(value)
-    }
-}
-
 impl From<bool> for StoredConditionTerm {
     fn from(value: bool) -> Self {
         Self::constant(value)

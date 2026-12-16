@@ -10,7 +10,6 @@ use crate::kernel::MachineCastSpelling;
 #[cfg(test)]
 use crate::kernel::constant_u32;
 use crate::kernel::execution_value::storage_keys::{AddressKey, ArgumentKey, ScalarStorageKey};
-mod arithmetic_imports;
 mod machine_view;
 mod operand_correspondence;
 #[cfg(test)]
@@ -1510,16 +1509,77 @@ impl std::hash::Hash for SharedMachineIntegerTerm {
 }
 
 pub(crate) fn clear_machine_observation_memo() {
-    arithmetic_imports::clear();
     observation_identity::clear();
 }
 
 pub(in crate::kernel::primitives) mod observation_identity;
 
 impl SharedMachineIntegerTerm {
-    /// Depth of a read-free arithmetic root, counting its leaves.
+    /// Depth of a read-free arithmetic root, counting its leaves. Reuse
+    /// cached depths and visit shared children at most once.
     pub(in crate::kernel) fn read_free_root_depth(root: &KernelTerm) -> Option<usize> {
-        arithmetic_imports::read_free_root_depth(root)
+        if !matches!(
+            root.node(),
+            KernelTermNode::MachineBinary { .. } | KernelTermNode::MachineUnary { .. }
+        ) {
+            return None;
+        }
+        enum Task<'a> {
+            Visit(MachineOperandView<'a>),
+            Finish(Option<u64>, usize),
+        }
+        let mut known = HashMap::new();
+        let mut heights = Vec::new();
+        let mut pending = vec![Task::Visit(MachineOperandView::Shared(root))];
+        while let Some(task) = pending.pop() {
+            match task {
+                Task::Visit(view) => {
+                    let id = match view {
+                        MachineOperandView::Shared(node) => {
+                            if let Some(height) = node.plain_word_depth() {
+                                heights.push(height);
+                                continue;
+                            }
+                            Some(node.id())
+                        }
+                        MachineOperandView::Old(_) => None,
+                    };
+                    if let Some(height) = id.and_then(|key| known.get(&key)) {
+                        heights.push(*height);
+                        continue;
+                    }
+                    if let Some((_, _, [left, right])) = view.binary() {
+                        pending.extend([
+                            Task::Finish(id, 2),
+                            Task::Visit(right),
+                            Task::Visit(left),
+                        ]);
+                    } else if let Some((_, _, child)) = view.unary() {
+                        pending.extend([Task::Finish(id, 1), Task::Visit(child)]);
+                    } else {
+                        if let WrittenMachineLeaf::Variable(name) = view.written_leaf()?
+                            && (crate::kernel::registered_load_kind_for_variable(&name).is_some()
+                                || crate::kernel::is_load_variable(&name))
+                        {
+                            return None;
+                        }
+                        heights.push(1);
+                        if let Some(key) = id {
+                            known.insert(key, 1);
+                        }
+                    }
+                }
+                Task::Finish(id, arity) => {
+                    let children = heights.len() - arity;
+                    let height = 1 + heights.drain(children..).max()?;
+                    if let Some(key) = id {
+                        known.insert(key, height);
+                    }
+                    heights.push(height);
+                }
+            }
+        }
+        heights.pop()
     }
 
     /// A Click function call is its shared call root: every entry that
@@ -1880,85 +1940,17 @@ impl SharedMachineIntegerTerm {
             let root = KernelTerm::written_machine_operand(ty, &value);
             return Self::with_exact_word(Self::opaque_identity(ty, root), value);
         }
-        let probe = arithmetic_imports::Probe::new(&value);
-        let shared = if let Some(known) = probe.as_ref().and_then(|probe| probe.get(ty)) {
-            known
-        } else {
-            // Observation always imports the complete syntax. Arithmetic
-            // admissibility is a separate check in `import_arithmetic`.
-            let root = KernelTermImport::default().machine(ty, &value);
-            if root.node().written_word_slots().is_some() {
-                return Self::word_call_identity(ty, &root);
-            }
-            // This import includes opaque calls. A call beneath an operator
-            // has the same observation key as the call on its own, even in
-            // the absence of a read or conditional.
-            let shared = Self::observe_shared(ty, root).expect("machine observation");
-            if let Some(probe) = probe {
-                probe.remember(&shared);
-            }
-            shared
-        };
+        // Observe the complete syntax, including calls below operators.
+        // Arithmetic admission is checked separately by the caller.
+        let root = KernelTermImport::default().machine(ty, &value);
+        if root.node().written_word_slots().is_some() {
+            return Self::word_call_identity(ty, &root);
+        }
+        let shared = Self::observe_shared(ty, root).expect("machine observation");
         if let MachineIntegerOperand::Shared { native_source, .. } = &shared.0.operand {
             retain_supplied_machine_word(native_source, value);
         }
         shared
-    }
-
-    /// Import only the arithmetic fragment. An unsupported payload must not
-    /// become admissible merely because a caller observed the same spelling.
-    pub(crate) fn import_arithmetic(
-        ty: MachineIntegerType,
-        value: &OldMachineTerm,
-    ) -> Option<Self> {
-        if let OldMachineTerm::PureApplicationCount(application) = value {
-            return Self::from_shared(
-                ty,
-                KernelTerm::application_count(application).with_machine_observation_type(ty),
-            );
-        }
-        // A completed read already carries its selected version. Build the
-        // numeric node directly, without first interning the written descriptor
-        // that normalization would immediately strip. Full-width slot imports
-        // still pass through the ordinary admission check.
-        if ty.format().bits() != 128
-            && let Some((point, address, kind)) = MachineOperandView::Old(value).read_point()
-            && point.read_version_id().is_some()
-        {
-            let root = observation_identity::read(
-                KernelType::Program(ty.program_type()),
-                point,
-                address.shared(),
-                kind,
-            );
-            return Self::from_shared(ty, root);
-        }
-        // Signed and unsigned observations retain the same word syntax.
-        // Admission may already have imported the opposite reading; retag its
-        // root instead of walking the explicitly supplied tree a second time.
-        let format = ty.format();
-        let alternate = MachineIntegerType::of_format(MachineIntegerFormat::new(
-            format.width(),
-            !format.is_signed(),
-        ));
-        let probe = arithmetic_imports::Probe::new(value);
-        if let Some(shared) = probe.as_ref().and_then(|probe| probe.get(ty)) {
-            return Some(shared);
-        }
-        let root = probe
-            .as_ref()
-            .and_then(|probe| probe.get(alternate))
-            .and_then(|retained| {
-                retained
-                    .shared_operand()
-                    .map(|root| root.with_machine_observation_type(ty))
-            })
-            .or_else(|| KernelTermImport::default().machine_arithmetic(ty, value))?;
-        let shared = Self::arithmetic_observation(ty, root)?;
-        if let Some(probe) = probe {
-            probe.remember(&shared);
-        }
-        Some(shared)
     }
 
     /// Observe retained arithmetic without exporting prefixes. Opaque producer
@@ -1966,6 +1958,16 @@ impl SharedMachineIntegerTerm {
     pub(crate) fn observe_shared(ty: MachineIntegerType, term: KernelTerm) -> Option<Self> {
         let normalized = observation_identity::normalize(&term);
         let identity = Self::from_shared(ty, normalized.clone())?;
+        if matches!(
+            normalized.node(),
+            KernelTermNode::MachineBinary { .. }
+                | KernelTermNode::MachineUnary { .. }
+                | KernelTermNode::MachineCast { .. }
+        ) && !normalized.has_machine_reads()
+            && !normalized.has_opaque_observation_boundary()
+        {
+            observation_identity::retain_arithmetic(&identity);
+        }
         if term != normalized && matches!(term.node(), KernelTermNode::ApplicationCount(_)) {
             return Some(Self(Arc::new(SharedMachineIntegerNode {
                 id: identity.id(),
@@ -4834,6 +4836,14 @@ mod tests {
             // Dropping a caller must not make later imports in this session
             // depend on the weak interner's cleanup order.
             assert!(previous.upgrade().is_some());
+            let format = MachineIntegerType::Int64;
+            let root = KernelTermImport::default().machine(format, &value);
+            assert_eq!(
+                SharedMachineIntegerTerm::observe_shared(format, root)
+                    .unwrap()
+                    .id(),
+                id
+            );
             assert_eq!(
                 SharedMachineIntegerTerm::intern(MachineIntegerType::Int64, value.clone()).id(),
                 id
@@ -5973,7 +5983,11 @@ mod explicit_input_after_lookup_tests {
                 first_observation
             );
             // Interning the opaque call cannot give its variable a format.
-            assert!(SharedMachineIntegerTerm::import_arithmetic(first, &word).is_none());
+            assert!(
+                KernelTermImport::default()
+                    .machine_arithmetic(first, &word)
+                    .is_none()
+            );
             // Keep the earlier session's observation alive across the arena change.
             previous = Some(second_observation);
         }
@@ -6063,9 +6077,9 @@ mod explicit_input_after_lookup_tests {
         let root = KernelTermImport::default()
             .machine_arithmetic(ty, &native)
             .unwrap();
-        let observation = SharedMachineIntegerTerm::from_shared(ty, root).unwrap();
+        let observation = SharedMachineIntegerTerm::from_shared(ty, root.clone()).unwrap();
         let exports = crate::kernel::KernelTermExport::machine_export_count();
-        let lookup = SharedMachineIntegerTerm::import_arithmetic(ty, &native).unwrap();
+        let lookup = SharedMachineIntegerTerm::observe_shared_same_width(ty, &root).unwrap();
         assert!(lookup == observation);
         assert!(!observation.has_boxed_operand());
         let supplied = SharedMachineIntegerTerm::intern(ty, native.clone());

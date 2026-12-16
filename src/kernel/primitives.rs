@@ -263,10 +263,8 @@ mod integer_node;
 pub(crate) use integer_node::{IntegerFoldNode, IntegerNode};
 mod kernel_term;
 
-/// The trailing `± literal` chain the low-word constructors
-/// (`OldMachineTerm::uint32_from_64` and `KernelTerm::checking_low_word`)
-/// peel from a 64-bit operand: its first piece, its length and its net
-/// 32-bit offset.
+/// The first piece, length and net 32-bit offset of the trailing literals
+/// peeled by [`KernelTerm::checking_low_word`].
 #[derive(Clone, Copy, Default)]
 struct TrailingLiterals {
     first: Option<TrailingLiteral>,
@@ -1485,10 +1483,7 @@ pub enum OldMachineTerm {
     /// spelling fixes its formats ([`MachineCastSpelling::legacy_formats`]):
     /// the low word ([`MachineCastSpelling::UInt32From64`]) reads its operand
     /// as the 64 bits of a `uint64`, whatever the operand's signedness.
-    /// Build it with [`OldMachineTerm::cast_node`] or the smart
-    /// constructors (`machine_integer_cast`, `int64_from_32`,
-    /// `uint32_from_64`, ...); match it with `cast_term!`. `spelling`
-    /// precedes the formats so the derived order of the conversions is the
+    /// The spelling precedes the formats so the derived order of the conversions is the
     /// order their per-pair variants had (`design/machine-integers.md`,
     /// "Stage 3").
     Cast {
