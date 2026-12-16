@@ -590,6 +590,24 @@ fn viewability_transport_expands_to_ordinary_restriction() {
     without_implicit_solve(|| verify_c_sources(&expanded, &sources)).unwrap();
 }
 
+#[track_caller]
+fn assert_separation_transport_replays(source: &str, sources: &[(&str, &str)]) -> String {
+    let expanded = expand_c_claim_source_by_label(
+        source,
+        sources,
+        &crate::surface::claim_labels::claim(
+            source,
+            sources,
+            "have separate(statement(0).footprint, memory(*q)) by {",
+        ),
+    )
+    .unwrap();
+    assert!(!expanded.contains("transport("), "{expanded}");
+    assert!(!expanded.contains("transport_certificate"), "{expanded}");
+    without_implicit_solve(|| verify_c_sources(&expanded, sources)).unwrap();
+    expanded
+}
+
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by transport_batch_04")]
 fn single_write_transport_expansion_replays_without_search() {
@@ -599,19 +617,7 @@ fn single_write_transport_expansion_replays_without_search() {
         .map(|(n, s)| (n.as_str(), s.as_str()))
         .collect::<Vec<_>>();
     verify_c_sources(&source, &sources).unwrap();
-    let expanded = expand_c_claim_source_by_label(
-        &source,
-        &sources,
-        &crate::surface::claim_labels::claim(
-            &source,
-            &sources,
-            "have separate(statement(0).footprint, memory(*q)) by {",
-        ),
-    )
-    .unwrap();
-    assert!(!expanded.contains("transport("), "{expanded}");
-    assert!(!expanded.contains("transport_certificate"), "{expanded}");
-    without_implicit_solve(|| verify_c_sources(&expanded, &sources)).unwrap();
+    assert_separation_transport_replays(&source, &sources);
     let overlap = source.replace(
         "have *q == at(statement(0).entry, *q)",
         "have *p == at(statement(0).entry, *p)",
@@ -684,19 +690,7 @@ fn multiple_write_transport_expands_to_ordinary_equalities() {
         .map(|(n, s)| (n.as_str(), s.as_str()))
         .collect::<Vec<_>>();
     verify_c_sources(&source, &sources).unwrap();
-    let expanded = expand_c_claim_source_by_label(
-        &source,
-        &sources,
-        &crate::surface::claim_labels::claim(
-            &source,
-            &sources,
-            "have separate(statement(0).footprint, memory(*q)) by {",
-        ),
-    )
-    .unwrap();
-    assert!(!expanded.contains("transport("), "{expanded}");
-    assert!(!expanded.contains("transport_certificate"), "{expanded}");
-    without_implicit_solve(|| verify_c_sources(&expanded, &sources)).unwrap();
+    assert_separation_transport_replays(&source, &sources);
 }
 
 #[test]
@@ -768,19 +762,7 @@ fn inequality_transport_expands_to_ordinary_steps() {
         .collect::<Vec<_>>();
     for relation in [">", ">=", "<", "<=", "!="] {
         let source = source.replace("> 0", &format!("{relation} 0"));
-        let expanded = expand_c_claim_source_by_label(
-            &source,
-            &sources,
-            &crate::surface::claim_labels::claim(
-                &source,
-                &sources,
-                "have separate(statement(0).footprint, memory(*q)) by {",
-            ),
-        )
-        .unwrap();
-        assert!(!expanded.contains("transport("), "{expanded}");
-        assert!(!expanded.contains("transport_certificate"), "{expanded}");
-        without_implicit_solve(|| verify_c_sources(&expanded, &sources)).unwrap();
+        assert_separation_transport_replays(&source, &sources);
     }
     let missing_source = source.replace("    requires *q > 0;\n", "");
     assert!(verify_c_sources(&missing_source, &sources).is_err());
@@ -840,19 +822,7 @@ fn known_value_transport_expands_to_ordinary_steps() {
         .collect::<Vec<_>>();
     let reversed = source.replace("*q == 7", "7 == *q");
     for source in [source.clone(), reversed] {
-        let expanded = expand_c_claim_source_by_label(
-            &source,
-            &sources,
-            &crate::surface::claim_labels::claim(
-                &source,
-                &sources,
-                "have separate(statement(0).footprint, memory(*q)) by {",
-            ),
-        )
-        .unwrap();
-        assert!(!expanded.contains("transport("), "{expanded}");
-        assert!(!expanded.contains("transport_certificate"), "{expanded}");
-        without_implicit_solve(|| verify_c_sources(&expanded, &sources)).unwrap();
+        assert_separation_transport_replays(&source, &sources);
     }
     let missing_source = source.replace("    requires *q == 7;\n", "");
     assert!(verify_c_sources(&missing_source, &sources).is_err());
@@ -907,19 +877,7 @@ fn state_comparison_transport_expansion_replays_without_search() {
         .collect::<Vec<_>>();
     for relation in ["==", "!=", "<", "<=", ">", ">="] {
         let source = source.replace("== 7", &format!("{relation} 7"));
-        let expanded = expand_c_claim_source_by_label(
-            &source,
-            &sources,
-            &crate::surface::claim_labels::claim(
-                &source,
-                &sources,
-                "have separate(statement(0).footprint, memory(*q)) by {",
-            ),
-        )
-        .unwrap();
-        assert!(!expanded.contains("transport("), "{expanded}");
-        assert!(!expanded.contains("transport_certificate"), "{expanded}");
-        without_implicit_solve(|| verify_c_sources(&expanded, &sources)).unwrap();
+        assert_separation_transport_replays(&source, &sources);
     }
     let reversed = source.replace("*q == 7", "7 == *q");
     let expanded = expand_c_claim_source_by_label(
@@ -952,19 +910,7 @@ fn state_comparison_transport_retains_the_other_operands_state() {
             "    requires *q == 7;\n    requires *p == 7;",
         )
         .replace("have *q == 7", "have *q == at(statement(0).entry, *p)");
-    let expanded = expand_c_claim_source_by_label(
-        &source,
-        &sources,
-        &crate::surface::claim_labels::claim(
-            &source,
-            &sources,
-            "have separate(statement(0).footprint, memory(*q)) by {",
-        ),
-    )
-    .unwrap();
-    assert!(!expanded.contains("transport("), "{expanded}");
-    assert!(!expanded.contains("transport_certificate"), "{expanded}");
-    without_implicit_solve(|| verify_c_sources(&expanded, &sources)).unwrap();
+    assert_separation_transport_replays(&source, &sources);
     // The write changes p from 7 to 0. Its old value may not become its current value.
     let wrong = source.replace("have *q == at(statement(0).entry, *p)", "have *q == *p");
     assert!(verify_c_sources(&wrong, &sources).is_err());
@@ -1026,19 +972,7 @@ fn two_read_transport_expansion_replays_without_search() {
         "at(statement(0).entry, *q) == at(statement(0).entry, *r)",
     ));
     for source in variants {
-        let expanded = expand_c_claim_source_by_label(
-            &source,
-            &sources,
-            &crate::surface::claim_labels::claim(
-                &source,
-                &sources,
-                "have separate(statement(0).footprint, memory(*q)) by {",
-            ),
-        )
-        .unwrap();
-        assert!(!expanded.contains("transport("), "{expanded}");
-        assert!(!expanded.contains("transport_certificate"), "{expanded}");
-        without_implicit_solve(|| verify_c_sources(&expanded, &sources)).unwrap();
+        assert_separation_transport_replays(&source, &sources);
     }
 }
 
@@ -1123,19 +1057,7 @@ fn conjunction_transport_expands_to_ordinary_steps() {
         ),
     ];
     for source in variants {
-        let expanded = expand_c_claim_source_by_label(
-            &source,
-            &sources,
-            &crate::surface::claim_labels::claim(
-                &source,
-                &sources,
-                "have separate(statement(0).footprint, memory(*q)) by {",
-            ),
-        )
-        .unwrap();
-        assert!(!expanded.contains("transport("), "{expanded}");
-        assert!(!expanded.contains("transport_certificate"), "{expanded}");
-        without_implicit_solve(|| verify_c_sources(&expanded, &sources)).unwrap();
+        assert_separation_transport_replays(&source, &sources);
     }
 }
 
@@ -1781,19 +1703,7 @@ fn computed_scalar_transport_expands_to_ordinary_steps() {
         .iter()
         .map(|(n, s)| (n.as_str(), s.as_str()))
         .collect::<Vec<_>>();
-    let expanded = expand_c_claim_source_by_label(
-        &source,
-        &sources,
-        &crate::surface::claim_labels::claim(
-            &source,
-            &sources,
-            "have separate(statement(0).footprint, memory(*q)) by {",
-        ),
-    )
-    .unwrap();
-    assert!(!expanded.contains("transport("), "{expanded}");
-    assert!(!expanded.contains("transport_certificate"), "{expanded}");
-    without_implicit_solve(|| verify_c_sources(&expanded, &sources)).unwrap();
+    let expanded = assert_separation_transport_replays(&source, &sources);
     let missing = source.replace("    requires *q + 1 == 8;\n", "");
     assert!(verify_c_sources(&missing, &sources).is_err());
     let changed = expanded.replacen(
