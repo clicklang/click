@@ -70,7 +70,7 @@ fn normalize_slot(format: MachineIntegerType, slot: &WrittenWordSlot) -> Option<
         // A UInt64 leaf already denotes its own observation, even when its
         // written variable also names a load.
         Slot::Leaf(..) if format == MachineIntegerType::UInt64 => return Some(slot.opened(format)),
-        Slot::Leaf(WrittenOperandLeaf::Variable(binding), _)
+        Slot::Leaf(WrittenOperandLeaf::Variable(binding), ..)
             if crate::kernel::eval::is_load_variable(binding.variable()) =>
         {
             crate::kernel::eval::registered_scalar_read_term(binding.variable(), format)
@@ -600,13 +600,12 @@ mod recursive_call_tests {
             assert!(!*exact);
             assert_eq!(observation.producer(), &producer);
             assert_eq!(normalize(&held), result);
-            let output = match held.node().written_word_slot().unwrap() {
-                WrittenWordSlot::Leaf(_, output)
-                | WrittenWordSlot::IntegerConversion(_, _, output)
-                | WrittenWordSlot::BoolCast(_, _, output) => output,
+            match held.node().written_word_slot().unwrap() {
+                WrittenWordSlot::Leaf(_, output) => assert!(output.get().is_none()),
+                WrittenWordSlot::IntegerConversion(_, _, root)
+                | WrittenWordSlot::BoolCast(_, _, root) => assert!(root.get().is_none()),
                 _ => panic!("expected an integer or conversion slot"),
-            };
-            assert!(output.get().is_none());
+            }
         }
 
         let address = t::integer_address(&Address::symbolic(Variable(995_017)));

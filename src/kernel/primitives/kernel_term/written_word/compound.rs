@@ -214,8 +214,7 @@ impl WrittenWordSlot {
                                         Task::Match(ty, scrutinee, arms)
                                     }
                                     Part::Atom(atom) => Task::Ready(
-                                        Self::Leaf(atom.clone(), OnceLock::new())
-                                            .float_input(format),
+                                        Self::leaf_slot(atom.clone()).float_input(format),
                                     ),
                                     Part::Leaf(slot) => Task::Input(ty, slot),
                                     Part::Cast(..) | Part::Fold(..) => Task::Ready(
@@ -269,7 +268,7 @@ impl WrittenWordSlot {
             Self::Produced(producer) => producer.operand_root().observed_machine_constant(),
             Self::Address(address, ..) if address.shared().is_null() => Some(Literal::UInt64(0)),
             Self::Compound(compound) => compound.constant_reading(),
-            Self::Leaf(atom, _) => written_constant(atom),
+            Self::Leaf(atom, ..) => written_constant(atom),
             Self::Float(root) => {
                 let mut input = root;
                 loop {
@@ -566,7 +565,7 @@ impl WrittenCompound {
                     WrittenWordSlot::IntegerConversion(_, format, _)
                     | WrittenWordSlot::BoolCast(format, _, _) => Some(*format),
                     WrittenWordSlot::Produced(producer) => Some(producer.format()),
-                    WrittenWordSlot::Leaf(leaf, _) => leaf.argument().0,
+                    WrittenWordSlot::Leaf(leaf, ..) => leaf.argument().0,
                     WrittenWordSlot::Call(call)
                         if crate::kernel::layout_term_spelling(
                             call.parts().0,
@@ -700,7 +699,7 @@ impl WrittenCompound {
                             .collect(),
                     },
                     Part::Atom(leaf) => leaf.word(),
-                    Part::Leaf(slot) => slot.word().clone(),
+                    Part::Leaf(slot) => slot.word(),
                 };
                 values.push(word);
             }
@@ -741,7 +740,7 @@ impl WrittenWordSlot {
         body: KernelTerm,
     ) -> Self {
         let body = match Self::rewritten_argument(body).expect("written match body") {
-            Self::Leaf(atom, _) => WrittenCompoundPart::Atom(atom),
+            Self::Leaf(atom, ..) => WrittenCompoundPart::Atom(atom),
             slot => WrittenCompoundPart::Leaf(slot),
         };
         let parts = vec![

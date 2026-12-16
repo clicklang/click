@@ -288,7 +288,7 @@ fn collect_slots(
             return;
         }
         match slot {
-            Slot::Leaf(leaf, _) => atom(leaf.leaf(), atoms),
+            Slot::Leaf(leaf, ..) => atom(leaf.leaf(), atoms),
             Slot::Produced(producer) => pending.push(producer.operand_root().clone()),
             Slot::Float(root) => pending.push(root.clone()),
             Slot::Read(read, _) => {

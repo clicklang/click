@@ -3968,10 +3968,10 @@ impl WordVariables<'_, '_> {
             }
             match slot {
                 Slot::Produced(producer) => self.root(producer.operand_root()),
-                Slot::Leaf(WrittenOperandLeaf::Variable(variable), _) => {
+                Slot::Leaf(WrittenOperandLeaf::Variable(variable), ..) => {
                     self.variable(variable.variable())
                 }
-                Slot::Leaf(WrittenOperandLeaf::Literal(_) | WrittenOperandLeaf::Shared(_), _) => {}
+                Slot::Leaf(WrittenOperandLeaf::Literal(_) | WrittenOperandLeaf::Shared(_), ..) => {}
                 Slot::Read(read, _) => {
                     let (point, pointer, kind) = read.written_read_parts();
                     if let Self::Expression(out) = self {

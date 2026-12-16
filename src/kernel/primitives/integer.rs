@@ -1908,7 +1908,7 @@ impl SharedMachineIntegerTerm {
         let mut read_or_call = false;
         for slot in slots {
             crate::instrumentation::record_deterministic_work(1);
-            if let WrittenWordSlot::Leaf(leaf, _) = slot {
+            if let WrittenWordSlot::Leaf(leaf, ..) = slot {
                 has_variable |= matches!(
                     leaf,
                     crate::kernel::execution_value::WrittenOperandLeaf::Variable(_)
@@ -2401,7 +2401,7 @@ impl SharedMachineIntegerTerm {
                     structural.get().map(MachineWordSpelling::written)
                 }
             },
-            MachineIntegerOperand::ExactWritten { .. } => Some(self.written_slot()?.written()),
+            MachineIntegerOperand::ExactWritten { root, .. } => root.retained_machine_input(),
         }
     }
 
@@ -2477,10 +2477,9 @@ impl SharedMachineIntegerTerm {
                     )
                 })
                 .written(),
-            MachineIntegerOperand::ExactWritten { .. } => self
-                .written_slot()
-                .expect("written producer slot")
-                .written(),
+            MachineIntegerOperand::ExactWritten { root, .. } => root
+                .retained_machine_input()
+                .expect("written producer slot"),
         }
     }
 

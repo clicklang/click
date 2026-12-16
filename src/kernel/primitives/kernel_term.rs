@@ -362,10 +362,6 @@ impl KernelImportedScalar {
         self.carrier
     }
 
-    pub(crate) fn value(&self) -> &OldMachineTerm {
-        self.source.value()
-    }
-
     /// Borrow an owned exact read with its outer machine carrier. The read
     /// still owns its original point, cell and load kind.
     pub(in crate::kernel) fn exact_machine_read(
@@ -382,7 +378,7 @@ impl KernelImportedScalar {
     }
 
     #[cfg(test)]
-    pub(in crate::kernel) fn has_cached_exact_read_word(&self) -> bool {
+    pub(in crate::kernel) fn has_cached_exact_read_argument(&self) -> bool {
         self.is_exact()
             && matches!(self.source.input.as_ref(),
             WrittenWordInput::Word(WrittenWordSlot::Read(_, word)) if word.get().is_some())
@@ -490,10 +486,6 @@ impl KernelWrittenMachine {
             format,
             source: Arc::new(value),
         }
-    }
-
-    pub(crate) fn value(&self) -> &OldMachineTerm {
-        self.source.value()
     }
 
     pub(crate) fn format(&self) -> MachineIntegerType {
@@ -1254,7 +1246,7 @@ impl NodeKey {
             _ if matches!(node.written_word_slot(), Some(WrittenWordSlot::Read(..))) => {
                 OnceLock::from(None)
             }
-            _ if let Some(WrittenWordSlot::Leaf(leaf, _)) = node.written_word_slot() => {
+            _ if let Some(WrittenWordSlot::Leaf(leaf, ..)) = node.written_word_slot() => {
                 OnceLock::from(leaf.argument().1.written_literal())
             }
             _ if node.written_word_slots().is_some() => OnceLock::from(None),
@@ -2597,7 +2589,7 @@ impl KernelTerm {
         format: MachineIntegerType,
         leaf: WrittenOperandLeaf,
     ) -> Self {
-        Self::from_written_word_slot(format, WrittenWordSlot::Leaf(leaf, OnceLock::new()))
+        Self::from_written_word_slot(format, WrittenWordSlot::leaf_slot(leaf))
     }
 
     /// The formats whose owned reads are interned as typed descriptors, not
@@ -3142,13 +3134,14 @@ mod tests {
             (format, bits)
         );
         let stored = StoredMachineTerm::from_root(root.clone()).unwrap();
-        let output = stored.old_form();
+        let output = stored.export_word();
         assert_eq!(output.written_literal_bits(), Some((format, bits)));
         assert_eq!(
-            KernelTermImport::default().machine(MachineIntegerType::Int128, output),
+            KernelTermImport::default().machine(MachineIntegerType::Int128, &output),
             root
         );
         assert!(!root.has_cached_native_argument());
+        drop(output);
         drop(root);
         assert!(weak.upgrade().is_some());
         drop(stored);

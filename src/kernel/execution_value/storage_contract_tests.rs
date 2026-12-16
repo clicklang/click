@@ -1229,7 +1229,7 @@ fn storing_imported_exact_reads_reuses_the_selected_load_without_export() {
             .program_truth_claim()
             .is_ok()
     );
-    assert!(!input.has_cached_exact_read_word());
+    assert!(!input.has_cached_exact_read_argument() && !root.has_exported_machine_leaf());
     assert!(!root.has_cached_native_argument());
     for (registry, loads, has_observation) in [
         (&empty, &empty_loads, false),
@@ -1268,7 +1268,7 @@ fn storing_imported_exact_reads_reuses_the_selected_load_without_export() {
         let (selected, address, actual_kind) = read.written_read_parts();
         assert!(selected.written_read_key() == point.written_read_key());
         assert_eq!((address, actual_kind), (&source, kind));
-        assert!(!input.has_cached_exact_read_word());
+        assert!(!input.has_cached_exact_read_argument() && !root.has_exported_machine_leaf());
         assert!(!root.has_cached_native_argument());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         // Keying an unregistered read's root interns its load; a registered
@@ -1454,7 +1454,7 @@ fn canonical_slice_count_keeps_its_own_checked_read_after_registry_restore() {
     let registered = capture_load_variable_registry();
     let registered_loads = crate::kernel::interned_load_contents();
     assert!(
-        !input.has_cached_exact_read_word(),
+        !input.has_cached_exact_read_argument() && !count.has_exported_machine_leaf(),
         "the store keeps the count cold"
     );
     let exports = KernelTermExport::machine_export_count();
@@ -1478,7 +1478,7 @@ fn canonical_slice_count_keeps_its_own_checked_read_after_registry_restore() {
             observed_scalar_read_width(selected_point, selected_cell, selected_kind),
             recorded_width
         );
-        assert!(!input.has_cached_exact_read_word());
+        assert!(!input.has_cached_exact_read_argument() && !count.has_exported_machine_leaf());
         assert!(!count.has_cached_native_argument());
         assert!(!whole.has_cached_native_argument());
         assert_eq!(KernelTermExport::machine_export_count(), exports);

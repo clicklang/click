@@ -487,7 +487,7 @@ mod shared_query_tests {
         // TODO(M5-delete): remove this warm-cache check when the two
         // descriptor output caches disappear.
         machine.value();
-        literal.old_form();
+        let _output = literal.export_word();
         assert!(machine.has_boxed_operand());
         assert!(literal.has_written_output());
         let exports = KernelTermExport::machine_export_count();

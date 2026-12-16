@@ -544,7 +544,8 @@ fn typed_mixed_call_identity_preserves_boolean_arguments_and_selected_reads() {
         assert!(!call.has_cached_machine_leaf());
     }
     assert!(!raw.has_cached_native_argument());
-    assert!(!input.has_cached_exact_read_word());
+    assert!(!input.has_cached_exact_read_argument());
+    assert!(!root.has_exported_machine_leaf());
     assert_eq!(KernelTermExport::machine_export_count(), exports);
 }
 

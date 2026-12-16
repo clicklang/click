@@ -4,14 +4,6 @@ use super::*;
 use crate::kernel::MachineCastSpelling;
 use crate::kernel::primitives::{TrailingLiteral, TrailingLiterals};
 
-fn retained_machine_input(node: &KernelTermNode) -> Option<&OldMachineTerm> {
-    match node {
-        KernelTermNode::MachineObservationInput { observation, .. } => Some(observation.value()),
-        KernelTermNode::WrittenMachine(value) => Some(value.value()),
-        _ => None,
-    }
-}
-
 impl KernelTerm {
     /// Borrow the selected producer behind an observation without asking for
     /// its written output. An observation that holds only a native input
@@ -400,9 +392,17 @@ impl KernelTerm {
         MachineOperandView::Shared(self).written_literal()
     }
 
-    /// Borrow a selected operand already owned by its machine input.
+    /// Materialize a complete input only for a borrowed compatibility output.
     pub(crate) fn retained_machine_input(&self) -> Option<&OldMachineTerm> {
-        retained_machine_input(self.node())
+        match self.node() {
+            KernelTermNode::MachineObservationInput { observation, .. } => {
+                Some(observation.value())
+            }
+            KernelTermNode::WrittenMachine(value) => {
+                Some(self.0.machine_leaf.get_or_init(|| value.source.export()))
+            }
+            _ => None,
+        }
     }
 
     pub(crate) fn has_retained_machine_call_input(&self) -> bool {
@@ -1899,11 +1899,11 @@ impl KernelTermExport {
                 value: Box::new(Self::machine(operand)?),
             },
             Node::MachineObservationInput { observation, .. } => observation.value().clone(),
-            Node::WrittenMachine(value) => value.value().clone(),
+            Node::WrittenMachine(value) => value.source.export(),
             Node::ImportedScalar(input)
                 if MachineIntegerType::from_program_type(input.carrier()).is_some() =>
             {
-                input.value().clone()
+                input.source.export()
             }
             Node::ImportedScalar(_) | Node::ObservedArgument(_) | Node::CallArgument(_) => {
                 return Err("expected a machine integer payload");

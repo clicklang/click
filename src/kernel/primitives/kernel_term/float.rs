@@ -205,11 +205,6 @@ impl<'a> FloatOperandView<'a> {
             }
         }
     }
-    fn selected_operand(root: &'a KernelTerm) -> Option<Self> {
-        root.written_scalar_slot()?.value().float()
-    }
-
-    /// The selected floating producer of a retained argument slot.
     pub(in crate::kernel) fn argument_root(root: &'a KernelTerm) -> Option<&'a KernelTerm> {
         let selected = if let Some(slot) = root.written_scalar_slot() {
             slot.value().float()?
@@ -448,44 +443,16 @@ mod scaling_tests {
 }
 
 impl KernelTerm {
-    fn float_written_atom(&self) -> Option<&OldMachineTerm> {
+    fn float_written_atom(&self) -> Option<OldMachineTerm> {
         let format = FloatOperandView::from_shared(self)?.format();
         match self.node() {
-            KernelTermNode::FloatLiteral { carrier, bits } => Some(
-                self.0
-                    .machine_leaf
-                    .get_or_init(|| OldMachineTerm::literal_word(*carrier, *bits)),
-            ),
-            KernelTermNode::ImportedScalar(input) => Some(input.value()),
-            KernelTermNode::Variable(variable) => Some(
-                self.0
-                    .machine_leaf
-                    .get_or_init(|| OldMachineTerm::var(*variable)),
-            ),
-            KernelTermNode::FloatRead(read) => Some(
-                self.0
-                    .machine_leaf
-                    .get_or_init(|| read.written_scalar(format.load_kind())),
-            ),
+            KernelTermNode::FloatLiteral { carrier, bits } => {
+                Some(OldMachineTerm::literal_word(*carrier, *bits))
+            }
+            KernelTermNode::ImportedScalar(input) => Some(input.source.export()),
+            KernelTermNode::Variable(variable) => Some(OldMachineTerm::var(*variable)),
+            KernelTermNode::FloatRead(read) => Some(read.written_scalar(format.load_kind())),
             _ => None,
         }
-    }
-
-    /// Explicit legacy spelling for consumers still operating on machine words.
-    pub(super) fn float_written_word(&self) -> Option<&OldMachineTerm> {
-        FloatOperandView::from_shared(self)?;
-        if let Some(producer) = FloatOperandView::selected_operand(self) {
-            return producer.written_operand();
-        }
-        if let Some(PureFunctionArgument::Value(value)) = self.written_argument() {
-            return FloatOperandView::from_value(value)?.written_operand();
-        }
-        self.float_written_atom().or_else(|| {
-            Some(
-                self.0.machine_leaf.get_or_init(|| {
-                    KernelTermExport::float_machine(self).expect("float word output")
-                }),
-            )
-        })
     }
 }

@@ -38,9 +38,9 @@ fn untyped_nested_call_lends_one_slot_with_whole_call_and_sibling_outputs_cold()
             panic!("ordered arguments of g")
         };
         let assert_cold_calls = || {
-            assert!(f.native.get().is_none());
-            assert!(g.native.get().is_none());
-            assert!(large.native.get().is_none());
+            assert!(!f.has_native_output());
+            assert!(!g.has_native_output());
+            assert!(!large.has_native_output());
             assert!(large.slots.iter().all(
                 |slot| matches!(slot, WrittenWordSlot::Leaf(WrittenOperandLeaf::Variable(_), word) if word.get().is_none())
             ));

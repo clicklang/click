@@ -10,11 +10,11 @@ use super::*;
 /// reads as `MemoryLoad`.
 #[derive(Clone, Copy)]
 pub(crate) enum IntegerReadForm<'a> {
-    /// An owned read in a written machine word, with its compatibility word.
+    /// An owned read and its lazy call argument.
     Slot(
         &'a WrittenMachineRead,
-        // Unit tests check that the read's output cell is still empty.
-        #[cfg_attr(not(test), expect(dead_code))] &'a OnceLock<OldMachineTerm>,
+        // Tests check that inspecting a read leaves the argument unopened.
+        #[cfg_attr(not(test), expect(dead_code))] &'a OnceLock<KernelTerm>,
     ),
     /// A typed read descriptor.
     Descriptor {

@@ -306,8 +306,8 @@ fn selecting_an_unsized_word_slot_is_constant_work_and_leaves_native_outputs_col
                 assert_eq!(*word.variable(), variable(index));
                 assert!(output.get().is_none());
             }
-            let output = stored.old_form();
-            let (name, arguments) = MachineOperandView::from(output).word_call().unwrap();
+            let output = stored.export_word();
+            let (name, arguments) = MachineOperandView::from(&output).word_call().unwrap();
             assert_eq!((name, arguments.len()), ("unsized", arity));
             for i in 0..arity {
                 assert_eq!(arguments.get(i).unwrap().variable(), Some(&variable(i)));

@@ -3134,7 +3134,7 @@ fn hash_held_slot<'a>(
         break match slot {
             Slot::Produced(value) => return Some(value.operand_root()),
             Slot::Float(root) => return Some(root),
-            Slot::Leaf(leaf, _) => {
+            Slot::Leaf(leaf, ..) => {
                 leaf.leaf().hash(hash);
                 return None;
             }
