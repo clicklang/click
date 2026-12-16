@@ -497,10 +497,7 @@ struct ExternalEntryWrites {
 impl ExternalEntryWrites {
     /// The record at `from`: its own, or a fresh one when `from` is the
     /// function entry. `source` is the view the next step starts from.
-    fn at(from: &PathLink, source: &SharedMemory) -> Option<Self> {
-        if !from.matches_indexed_view(source) {
-            return None;
-        }
+    fn at_verified_view(from: &PathLink, source: &SharedMemory) -> Option<Self> {
         let node = from.node()?;
         if node.function_entry {
             return Some(Self {
@@ -514,28 +511,13 @@ impl ExternalEntryWrites {
         node.external_entry_writes.clone()
     }
 
-    fn after(
-        predecessors: &[PathLink],
-        steps: Option<&StepLog>,
-        memory: &SharedMemory,
-        id: ProgramPointId,
-        transition: PointTransition,
-    ) -> Option<Self> {
-        let [from] = predecessors else {
-            return None;
-        };
-        let source = match steps {
-            Some(log)
-                if log.contiguous
-                    && log.produced.arena_id() == memory.arena_id()
-                    && (transition != PointTransition::Provisional || log.previous.is_none()) =>
-            {
-                &log.first_base
-            }
-            Some(_) => return None,
-            None => memory,
-        };
-        let mut record = Self::at(from, source)?;
+    fn after(edge: IndexedTransition<'_>, id: ProgramPointId) -> Option<Self> {
+        let IndexedTransition {
+            from,
+            source,
+            steps,
+        } = edge;
+        let mut record = Self::at_verified_view(from, source)?;
         if let Some(log) = steps {
             if log.previous.is_none() {
                 record.record(log, id)?;
@@ -585,7 +567,13 @@ impl ExternalEntryWrites {
 
     /// Keep the record only when every arm holds the same one.
     fn joining(points: &[ProgramPoint]) -> Option<Self> {
-        let at = |point: &ProgramPoint| Self::at(&point.path, &point.seen_memory());
+        let at = |point: &ProgramPoint| {
+            let memory = point.seen_memory();
+            if !point.path.matches_indexed_view(&memory) {
+                return None;
+            }
+            Self::at_verified_view(&point.path, &memory)
+        };
         let (first, rest) = points.split_first()?;
         let record = at(first)?;
         for point in rest {
@@ -718,30 +706,12 @@ impl ArrayBlockVersions {
         Some(result)
     }
 
-    fn after(
-        predecessors: &[PathLink],
-        steps: Option<&StepLog>,
-        memory: &SharedMemory,
-        id: ProgramPointId,
-        transition: PointTransition,
-    ) -> Option<Self> {
-        let [from] = predecessors else {
-            return None;
-        };
-        let source = match steps {
-            Some(log)
-                if log.contiguous
-                    && log.produced.arena_id() == memory.arena_id()
-                    && (transition != PointTransition::Provisional || log.previous.is_none()) =>
-            {
-                &log.first_base
-            }
-            Some(_) => return None,
-            None => memory,
-        };
-        if !from.matches_indexed_view(source) {
-            return None;
-        }
+    fn after(edge: IndexedTransition<'_>, id: ProgramPointId) -> Option<Self> {
+        let IndexedTransition {
+            from,
+            source,
+            steps,
+        } = edge;
         let mut versions = Self::at_verified_view(from, source).unwrap_or_else(|| Self {
             generation: id,
             static_entry: None,
@@ -1472,29 +1442,20 @@ impl PathLink {
         let array_version_after_call =
             array_version_across_call(&predecessors, steps.as_deref(), &memory);
         let node = Arc::new({
-            let point_read_index =
-                point_read_index(&predecessors, steps.as_deref(), &memory, id, transition);
+            let edge = indexed_transition(&predecessors, steps.as_deref(), &memory, transition);
+            let point_read_index = point_read_index(edge, id, transition);
             let depth = path_depth(&predecessors);
             // A loop's iteration writes come before its head point, whose
             // step already stands for them, so recording them at an exit
             // changes nothing a later read is named at.
-            let replayable =
-                touch_history_replayable(&predecessors, steps.as_deref(), &memory, transition);
             let touch_index = touches::after_steps(
                 &predecessors,
                 steps.as_deref(),
                 &touches::Touch::at(id, depth),
-                replayable,
+                edge.is_some(),
             );
-            let array_block_versions =
-                ArrayBlockVersions::after(&predecessors, steps.as_deref(), &memory, id, transition);
-            let external_entry_writes = ExternalEntryWrites::after(
-                &predecessors,
-                steps.as_deref(),
-                &memory,
-                id,
-                transition,
-            );
+            let array_block_versions = edge.and_then(|edge| ArrayBlockVersions::after(edge, id));
+            let external_entry_writes = edge.and_then(|edge| ExternalEntryWrites::after(edge, id));
             // Inspect only the newly recorded edge. A join, a loop or
             // thread record, or any unclassified effect ends the suffix.
             let nonstatic_origin = match predecessors.as_ref() {
@@ -1813,56 +1774,58 @@ fn joined_external_entry(points: &[ProgramPoint]) -> Option<ReadVersionPoint> {
     Some(entry)
 }
 
-/// Whether a point's steps lead from its one predecessor's memory to its own,
-/// so the predecessor's history of changes continues through them.
-fn touch_history_replayable(
-    predecessors: &[PathLink],
-    steps: Option<&StepLog>,
-    memory: &SharedMemory,
-    transition: PointTransition,
-) -> bool {
-    let [from @ PathLink(Some(_), _, _)] = predecessors else {
-        return false;
-    };
-    let Some(step) = steps else {
-        return from.matches_indexed_view(memory);
-    };
-    !(transition == PointTransition::Provisional && step.previous.is_some())
-        && step.contiguous
-        && from.matches_indexed_view(&step.first_base)
-        && step.produced.arena_id() == memory.arena_id()
+/// A single predecessor whose indexed memory is the source of this transition.
+#[derive(Clone, Copy)]
+struct IndexedTransition<'a> {
+    from: &'a PathLink,
+    source: &'a SharedMemory,
+    steps: Option<&'a StepLog>,
 }
 
-/// Apply the explicit effects once, when execution seals the point. A read
-/// of a provisional point may index a single effect but never replays a batch.
+/// A provisional point may index a single effect but never replays a batch.
+fn indexed_transition<'a>(
+    predecessors: &'a [PathLink],
+    steps: Option<&'a StepLog>,
+    memory: &'a SharedMemory,
+    transition: PointTransition,
+) -> Option<IndexedTransition<'a>> {
+    let [from @ PathLink(Some(_), _, _)] = predecessors else {
+        return None;
+    };
+    let source = match steps {
+        Some(log)
+            if log.contiguous
+                && log.produced.arena_id() == memory.arena_id()
+                && (transition != PointTransition::Provisional || log.previous.is_none()) =>
+        {
+            &log.first_base
+        }
+        Some(_) => return None,
+        None => memory,
+    };
+    from.matches_indexed_view(source)
+        .then_some(IndexedTransition {
+            from,
+            source,
+            steps,
+        })
+}
+
 fn point_read_index(
-    predecessors: &[PathLink],
-    steps: Option<&StepLog>,
-    memory: &SharedMemory,
+    edge: Option<IndexedTransition<'_>>,
     id: ProgramPointId,
     transition: PointTransition,
 ) -> PointReadIndex {
-    let [from] = predecessors else {
+    let Some(edge) = edge else {
         return PointReadIndex::empty(id);
     };
-    let Some(before) = from.node() else {
+    let Some(before) = edge.from.node() else {
         return PointReadIndex::empty(id);
     };
-    let Some(step) = steps else {
-        return if from.matches_indexed_view(memory) {
-            before.point_read_index.clone()
-        } else {
-            PointReadIndex::empty(id)
-        };
-    };
-    if (transition == PointTransition::Provisional && step.previous.is_some())
-        || !step.contiguous
-        || !from.matches_indexed_view(&step.first_base)
-        || step.produced.arena_id() != memory.arena_id()
-    {
-        return PointReadIndex::empty(id);
-    }
     let mut index = before.point_read_index.clone();
+    let Some(step) = edge.steps else {
+        return index;
+    };
     let record_writes = transition != PointTransition::LoopHead;
     if step.previous.is_none() {
         record_point_read_effect(&mut index, &step.step, 0, id, record_writes);
