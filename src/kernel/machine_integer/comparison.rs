@@ -1148,10 +1148,11 @@ impl ComparisonOperand {
     /// observation identity is shared with a differently written read.
     pub(crate) fn written_operand_view(&self) -> MachineOperandView<'_> {
         if let Self::Observation(machine) = self {
-            if let Some(word) = machine.supplied_written_operand() {
-                return MachineOperandView::Old(word);
-            }
-            return MachineOperandView::Shared(machine.producer());
+            return MachineOperandView::Shared(
+                machine
+                    .supplied_root()
+                    .unwrap_or_else(|| machine.producer()),
+            );
         }
         self.operand_view()
     }

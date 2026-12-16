@@ -10334,14 +10334,11 @@ impl ResourceNormalizationIndex {
                 let roots = related_pointer_roots(range.base(), assumptions);
                 let owned = fact.is_own();
                 let start_members = assumptions.bitvector_equality_class_of(range.start_operand());
-                for start in std::iter::once(range.start_operand()).chain(start_members.iter().map(
-                    |member| {
-                        member
-                            .retained_written_operand()
-                            .map(MachineOperandView::Old)
-                            .unwrap_or_else(|| member.operand_view())
-                    },
-                )) {
+                for start in std::iter::once(range.start_operand()).chain(
+                    start_members
+                        .iter()
+                        .map(SharedMachineIntegerTerm::evidence_operand),
+                ) {
                     for root in &roots {
                         if self.byte_endpoints
                             && let Some(byte) =
@@ -10361,14 +10358,11 @@ impl ResourceNormalizationIndex {
                     }
                 }
                 let end_members = assumptions.bitvector_equality_class_of(range.end_operand());
-                for end in
-                    std::iter::once(range.end_operand()).chain(end_members.iter().map(|member| {
-                        member
-                            .retained_written_operand()
-                            .map(MachineOperandView::Old)
-                            .unwrap_or_else(|| member.operand_view())
-                    }))
-                {
+                for end in std::iter::once(range.end_operand()).chain(
+                    end_members
+                        .iter()
+                        .map(SharedMachineIntegerTerm::evidence_operand),
+                ) {
                     for root in &roots {
                         if self.byte_endpoints
                             && let Some(byte) =

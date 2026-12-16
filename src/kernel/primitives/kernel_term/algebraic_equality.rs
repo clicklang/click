@@ -178,20 +178,20 @@ impl KernelTerm {
     }
 }
 
-/// Whether two calls' SharedMachine carriers are the same native arguments:
-/// by the word's storage key ([`ArgumentKey::shared_machine`]), so pointer
-/// declaration metadata is payload, not identity, as in native equality.
-/// Transitional with that key; see `roadmap/kernel-term-split.md`.
+/// Shared arguments can have distinct producers for the same word.
+/// Compare the stored carrier and scalar key when their identities differ.
 fn same_carriers(
     left: &[Option<SharedMachineIntegerTerm>],
     right: &[Option<SharedMachineIntegerTerm>],
 ) -> bool {
-    use crate::kernel::execution_value::storage_keys::ArgumentKey;
+    use crate::kernel::execution_value::storage_keys::ProgramStorageKey;
     left.len() == right.len()
         && left.iter().zip(right).all(|pair| match pair {
             (None, None) => true,
             (Some(a), Some(b)) => {
-                a == b || ArgumentKey::shared_machine(a) == ArgumentKey::shared_machine(b)
+                a == b
+                    || ProgramStorageKey::machine(a.ty(), a.arithmetic_root())
+                        == ProgramStorageKey::machine(b.ty(), b.arithmetic_root())
             }
             _ => false,
         })

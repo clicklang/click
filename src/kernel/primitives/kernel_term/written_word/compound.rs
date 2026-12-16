@@ -233,7 +233,155 @@ impl WrittenWordSlot {
     }
 }
 
+impl WrittenCompoundPart {
+    fn arity(&self) -> usize {
+        match self {
+            Self::Cast(..) => 1,
+            Self::Choice(_) => 2,
+            Self::Match(_, arms) => arms.len(),
+            Self::Fold(..) => 4,
+            Self::Atom(_) | Self::Leaf(_) => 0,
+        }
+    }
+
+    fn literal(&self) -> Option<(MachineIntegerType, u128)> {
+        let leaf = match self {
+            Self::Atom(atom) => atom.leaf(),
+            Self::Leaf(slot) => slot.written_leaf()?,
+            _ => return None,
+        };
+        match leaf {
+            WrittenMachineLeaf::Literal(ty, bits) => Some((ty, bits)),
+            _ => None,
+        }
+    }
+}
+
+impl WrittenWordSlot {
+    pub(in crate::kernel::primitives::kernel_term) fn constant_reading(
+        &self,
+    ) -> Option<KernelMachineLiteral> {
+        use KernelMachineLiteral as Literal;
+        match self {
+            Self::Produced(producer) => producer.operand_root().observed_machine_constant(),
+            Self::Address(address, ..) if address.shared().is_null() => Some(Literal::UInt64(0)),
+            Self::Compound(compound) => compound.constant_reading(),
+            Self::Leaf(atom, _) => written_constant(atom),
+            Self::Float(root) => {
+                let mut input = root;
+                loop {
+                    crate::instrumentation::record_deterministic_work(1);
+                    match input.node() {
+                        KernelTermNode::If { arguments } => {
+                            let KernelTermNode::BoolLiteral(condition) = arguments[0].node() else {
+                                return None;
+                            };
+                            input = &arguments[if *condition { 1 } else { 2 }];
+                        }
+                        KernelTermNode::ImportedScalar(_) => {
+                            return input.node().written_word_slot()?.constant_reading();
+                        }
+                        KernelTermNode::CallArgument(_) | KernelTermNode::ObservedArgument(_) => {
+                            input = FloatOperandView::argument_root(input)?
+                        }
+                        KernelTermNode::FloatLiteral { carrier, bits } => {
+                            return written_literal_constant(*carrier, *bits);
+                        }
+                        _ => return None,
+                    }
+                }
+            }
+            Self::Address(..)
+            | Self::Read(..)
+            | Self::Call(_)
+            | Self::MixedCall(_)
+            | Self::BoolCast(..)
+            | Self::IntegerConversion(..) => None,
+        }
+    }
+}
+
+fn written_literal_constant(
+    format: MachineIntegerType,
+    bits: u128,
+) -> Option<KernelMachineLiteral> {
+    use MachineIntegerType as T;
+    Some(match format {
+        T::Int32 | T::UInt32 => KernelMachineLiteral::Word32(bits as u32),
+        T::Int64 => KernelMachineLiteral::Int64(bits as i64),
+        T::UInt64 => KernelMachineLiteral::UInt64(bits as u64),
+        _ => return None,
+    })
+}
+
+fn written_constant(atom: &WrittenOperandLeaf) -> Option<KernelMachineLiteral> {
+    let WrittenMachineLeaf::Literal(ty, bits) = atom.leaf() else {
+        return None;
+    };
+    if matches!(atom, WrittenOperandLeaf::Shared(_)) && ty.format().bits() == 32 {
+        return None;
+    }
+    written_literal_constant(ty, bits)
+}
+
 impl WrittenCompound {
+    // A widening can extend an immediate literal, or reuse an existing
+    // 64-bit reading. A computed 32-bit value is never an immediate literal.
+    fn constant_reading(&self) -> Option<KernelMachineLiteral> {
+        use KernelMachineLiteral as Literal;
+        use MachineCastSpelling as Cast;
+        use MachineIntegerType as T;
+        use WrittenCompoundPart as Part;
+        let mut parts = self.parts.iter().peekable();
+        let mut casts = Vec::new();
+        let mut value = loop {
+            crate::instrumentation::record_deterministic_work(1);
+            match parts.next()? {
+                Part::Cast(encoding, ..) => match (encoding, parts.peek()?.literal()) {
+                    (Cast::Int64From32, Some((T::Int32 | T::UInt32, bits))) => {
+                        break Literal::Int64(i64::from(bits as i32));
+                    }
+                    (Cast::Int64FromUInt32, Some((T::Int32 | T::UInt32, bits))) => {
+                        break Literal::Int64(i64::from(bits as u32));
+                    }
+                    (Cast::UInt64FromInt32, Some((T::Int32 | T::UInt32, bits))) => {
+                        break Literal::UInt64(i64::from(bits as i32) as u64);
+                    }
+                    (Cast::UInt64From32, Some((T::Int32 | T::UInt32, bits))) => {
+                        break Literal::UInt64(u64::from(bits as u32));
+                    }
+                    (Cast::UInt64FromInt64, Some((T::Int64, bits))) => {
+                        break Literal::UInt64(bits as u64);
+                    }
+                    (Cast::Generic | Cast::UInt32From64, _) => return None,
+                    _ => casts.push(*encoding),
+                },
+                Part::Choice(guard) => {
+                    if !guard.producer_view().constant()? {
+                        let mut remaining = 1;
+                        while remaining != 0 {
+                            crate::instrumentation::record_deterministic_work(1);
+                            remaining = remaining - 1 + parts.next()?.arity();
+                        }
+                    }
+                }
+                Part::Match(..) | Part::Fold(..) => return None,
+                Part::Atom(atom) => break written_constant(atom)?,
+                Part::Leaf(slot) => break slot.constant_reading()?,
+            }
+        };
+        for encoding in casts.into_iter().rev() {
+            value = match encoding {
+                Cast::Int64From32 | Cast::Int64FromUInt32 => Literal::Int64(value.signed64()?),
+                Cast::UInt64FromInt32 | Cast::UInt64From32 | Cast::UInt64FromInt64 => {
+                    Literal::UInt64(value.unsigned64()?)
+                }
+                Cast::Generic | Cast::UInt32From64 => return None,
+            };
+        }
+        Some(value)
+    }
+
     fn numeric_match(
         ty: ProgramType,
         scrutinee: &StoredAlgebraicTerm,
@@ -273,24 +421,12 @@ impl WrittenCompound {
         let mut subtree = Vec::new();
         for part in std::iter::once(first).chain(parts) {
             crate::instrumentation::record_deterministic_work(1);
-            remaining -= 1;
+            remaining = remaining - 1 + part.arity();
             subtree.push(match part {
-                Part::Cast(encoding, source, target) => {
-                    remaining += 1;
-                    Part::Cast(*encoding, *source, *target)
-                }
-                Part::Choice(guard) => {
-                    remaining += 2;
-                    Part::Choice(guard.clone())
-                }
-                Part::Fold(accumulator, item) => {
-                    remaining += 4;
-                    Part::Fold(*accumulator, *item)
-                }
-                Part::Match(scrutinee, arms) => {
-                    remaining += arms.len();
-                    Part::Match(scrutinee.clone(), arms.clone())
-                }
+                Part::Cast(encoding, source, target) => Part::Cast(*encoding, *source, *target),
+                Part::Choice(guard) => Part::Choice(guard.clone()),
+                Part::Fold(accumulator, item) => Part::Fold(*accumulator, *item),
+                Part::Match(scrutinee, arms) => Part::Match(scrutinee.clone(), arms.clone()),
                 Part::Atom(atom) => Part::Atom(atom.clone()),
                 Part::Leaf(slot) => Part::Leaf(slot.retained_input()),
             });
@@ -646,6 +782,74 @@ impl KernelTerm {
 mod tests {
     use super::*;
     use crate::kernel::test_terms::{int32_literal, int32_variable};
+
+    #[test]
+    fn constant_selection_reads_only_the_chosen_branch_and_immediate_literal() {
+        use KernelMachineLiteral as Literal;
+        use MachineCastSpelling as Cast;
+        use MachineIntegerType::{Int32, UInt64};
+        use WrittenCompoundPart as Part;
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let exports = KernelTermExport::machine_export_count();
+        let read = |parts| {
+            let root = KernelTerm::from_written_word_slot(
+                UInt64,
+                WrittenWordSlot::Compound(Arc::new(WrittenCompound::from_parts(parts))),
+            );
+            let value = root.machine_constant_reading().cloned();
+            assert!(!root.written_compound_has_native_output());
+            value
+        };
+        let literal = || {
+            let bits = (1u128 << 87) | u128::from(u32::MAX);
+            Part::Atom(
+                KernelTerm::written_machine_literal(Int32, bits)
+                    .written_operand_leaf()
+                    .unwrap(),
+            )
+        };
+        let cast = |encoding: Cast| {
+            let (source, target) = encoding.legacy_formats().unwrap();
+            Part::Cast(encoding, source, target)
+        };
+        for (encoding, expected) in [
+            (Cast::Int64From32, Literal::Int64(-1)),
+            (Cast::Int64FromUInt32, Literal::Int64(i64::from(u32::MAX))),
+            (Cast::UInt64From32, Literal::UInt64(u64::from(u32::MAX))),
+            (Cast::UInt64FromInt32, Literal::UInt64(u64::MAX)),
+        ] {
+            let selected = read(vec![
+                Part::Choice(StoredConditionTerm::constant(false)),
+                Part::Choice(StoredConditionTerm::variable(Variable(997668))),
+                cast(encoding),
+                literal(),
+                cast(encoding),
+                literal(),
+                cast(encoding),
+                literal(),
+            ]);
+            assert_eq!(selected, Some(expected));
+            assert!(
+                read(vec![
+                    cast(encoding),
+                    Part::Choice(StoredConditionTerm::constant(true)),
+                    literal(),
+                    literal()
+                ])
+                .is_none()
+            );
+        }
+        assert!(
+            read(vec![
+                Part::Choice(StoredConditionTerm::variable(Variable(997669))),
+                literal(),
+                literal()
+            ])
+            .is_none()
+        );
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
 
     #[test]
     fn float_conversion_opens_choices_and_matches_but_keeps_integer_branches_opaque() {

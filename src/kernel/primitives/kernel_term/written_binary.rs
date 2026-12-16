@@ -9,7 +9,6 @@ pub struct StoredBinaryOperand(Arc<BinaryOperandData>);
 
 struct BinaryOperandData {
     root: KernelTerm,
-    written: OnceLock<OldMachineTerm>,
     key: OnceLock<ScalarStorageKey>,
 }
 
@@ -17,30 +16,12 @@ impl StoredBinaryOperand {
     pub(in crate::kernel) fn new(root: KernelTerm) -> Self {
         Self(Arc::new(BinaryOperandData {
             root,
-            written: OnceLock::new(),
             key: OnceLock::new(),
         }))
     }
 
     pub(crate) fn root(&self) -> &KernelTerm {
         &self.0.root
-    }
-
-    pub(crate) fn written(&self) -> &OldMachineTerm {
-        let root = self.root();
-        if let Some(input) = root.retained_machine_input() {
-            return input;
-        }
-        self.0.written.get_or_init(|| {
-            root.written_atom_or_address()
-                .or_else(|| {
-                    root.cache_descriptor_read()
-                        .map(|read| read.clone().into_word())
-                })
-                .or_else(|| root.written_machine_input().cloned())
-                .or_else(|| root.written_operator())
-                .unwrap_or_else(|| KernelTermExport::machine(root).expect("written binary operand"))
-        })
     }
 
     pub(in crate::kernel) fn compare_roots(left: &KernelTerm, right: &KernelTerm) -> Ordering {
@@ -85,7 +66,7 @@ impl StoredBinaryOperand {
 }
 impl std::fmt::Debug for StoredBinaryOperand {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.written().fmt(f)
+        MachineOperandView::Shared(self.root()).fmt(f)
     }
 }
 impl PartialEq for StoredBinaryOperand {
@@ -325,7 +306,9 @@ mod tests {
         );
         assert_eq!(survivor, base);
         assert_eq!(&survivor, left.root());
-        assert!(left.0.written.get().is_none() && right.0.written.get().is_none());
+        assert!(
+            !left.root().has_exported_machine_leaf() && !right.root().has_exported_machine_leaf()
+        );
         assert_eq!(KernelTermExport::machine_export_count(), exports);
 
         let sum = roots::binary(
@@ -343,11 +326,15 @@ mod tests {
         // deliberately truncates them and lends the original base.
         let view = MachineOperandView::Old(&sum);
         assert!(view.int32_add_const_base(3).is_none());
-        assert!(left.0.written.get().is_none() && right.0.written.get().is_none());
+        assert!(
+            !left.root().has_exported_machine_leaf() && !right.root().has_exported_machine_leaf()
+        );
         let (survivor, bits) = view.int32_add_const_parts().unwrap();
         assert_eq!(bits, 3);
         assert!(matches!(survivor, MachineOperandView::Shared(base) if base == left.root()));
-        assert!(left.0.written.get().is_none() && right.0.written.get().is_none());
+        assert!(
+            !left.root().has_exported_machine_leaf() && !right.root().has_exported_machine_leaf()
+        );
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
@@ -382,7 +369,7 @@ mod tests {
     }
 
     #[test]
-    fn written_shift_projects_only_the_selected_operand_at_its_original_width() {
+    fn written_shift_inspects_both_operands_at_their_original_widths() {
         let _session = crate::kernel::VerificationSession::enter();
         for (format, count_format) in [
             (MachineIntegerType::Int32, MachineIntegerType::UInt64),
@@ -412,15 +399,17 @@ mod tests {
                 KernelTermImport::for_exact_field_inputs().machine(format, &word),
                 root
             );
-            assert!(left.0.written.get().is_none());
-            assert!(right.0.written.get().is_none());
+            assert!(!left.root().has_exported_machine_leaf());
+            assert!(!right.root().has_exported_machine_leaf());
             assert_eq!(KernelTermExport::machine_export_count(), exports + 1);
             assert_eq!(
-                right.written().written_literal_bits(),
+                MachineOperandView::Shared(right.root()).written_literal_bits(),
                 Some((count_format, 5))
             );
-            assert!(left.0.written.get().is_none());
-
+            assert!(format!("{word:?}").contains("ShiftRight"));
+            assert!(!left.root().has_exported_machine_leaf());
+            assert!(!right.root().has_exported_machine_leaf());
+            assert_eq!(KernelTermExport::machine_export_count(), exports + 1);
             let nonword = KernelTerm::integer_literal(5.into());
             let err = KernelTermExport::machine(&nonword).unwrap_err();
             let invalid = KernelTerm::machine_binary_shared(format, op, [variable, nonword]);

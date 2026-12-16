@@ -1445,7 +1445,7 @@ enum MachineIntegerNativeSource {
 }
 
 enum MachineWordSpelling {
-    Supplied(Box<WrittenWordSlot>),
+    Supplied(KernelTerm),
     Output(OldMachineTerm),
     // TODO(M5): a Click call keeps its supplied application beside its call
     // root; this is a second form of the same value and goes with the
@@ -1454,13 +1454,9 @@ enum MachineWordSpelling {
 }
 
 impl MachineWordSpelling {
-    fn supplied(word: OldMachineTerm) -> Self {
-        Self::Supplied(Box::new(word.into()))
-    }
-
     fn written(&self) -> &OldMachineTerm {
         match self {
-            Self::Supplied(slot) => slot.written(),
+            Self::Supplied(input) => input.retained_machine_input().expect("supplied word slot"),
             Self::Output(word) => word,
             Self::Application(producer) => producer.native_call(),
         }
@@ -1469,11 +1465,12 @@ impl MachineWordSpelling {
 
 fn retain_supplied_machine_word(
     source: &OnceLock<MachineIntegerNativeSource>,
+    ty: MachineIntegerType,
     word: OldMachineTerm,
 ) {
     if source.get().is_none() {
         let _ = source.set(MachineIntegerNativeSource::Written(
-            MachineWordSpelling::supplied(word),
+            MachineWordSpelling::Supplied(KernelTerm::from_written_word_slot(ty, word.into())),
         ));
     }
 }
@@ -1936,7 +1933,7 @@ impl SharedMachineIntegerTerm {
             let MachineIntegerOperand::Shared { native_source, .. } = &shared.0.operand else {
                 unreachable!("literal observation")
             };
-            retain_supplied_machine_word(native_source, value);
+            retain_supplied_machine_word(native_source, ty, value);
             return shared;
         }
         if let OldMachineTerm::PureApplicationCount(application) = &value {
@@ -1959,7 +1956,7 @@ impl SharedMachineIntegerTerm {
         }
         let shared = Self::observe_shared(ty, root).expect("machine observation");
         if let MachineIntegerOperand::Shared { native_source, .. } = &shared.0.operand {
-            retain_supplied_machine_word(native_source, value);
+            retain_supplied_machine_word(native_source, ty, value);
         }
         shared
     }
@@ -2313,8 +2310,7 @@ impl SharedMachineIntegerTerm {
             MachineIntegerOperand::ExactWritten { .. } => None,
         }
     }
-    /// Recover a supplied written operand or a compatibility output that
-    /// already exists. A shared root alone does not require an export here.
+    #[cfg(test)]
     pub(crate) fn retained_written_operand(&self) -> Option<&OldMachineTerm> {
         match &self.0.operand {
             MachineIntegerOperand::Selected { word, .. } => word.get(),
@@ -2359,24 +2355,32 @@ impl SharedMachineIntegerTerm {
     }
     /// A native spelling supplied during import, independent of whether a
     /// compatibility reader has since materialized the retained producer.
-    pub(in crate::kernel) fn supplied_written_operand(&self) -> Option<&OldMachineTerm> {
-        match &self.0.operand {
+    /// A structural read can recover a declaration supplied alongside a
+    /// numeric observation even if extra compatibility outputs were requested.
+    pub(in crate::kernel) fn supplied_root(&self) -> Option<&KernelTerm> {
+        let root = match &self.0.operand {
             MachineIntegerOperand::Shared { native_source, .. } => match native_source.get()? {
-                MachineIntegerNativeSource::Written(MachineWordSpelling::Supplied(slot)) => {
-                    Some(slot.written())
-                }
-                _ => None,
+                MachineIntegerNativeSource::Written(MachineWordSpelling::Supplied(input)) => input,
+                _ => return None,
             },
-            MachineIntegerOperand::ExactShared { producer, .. } => {
-                producer.supplied_written_operand()
-            }
-            _ => None,
-        }
+            MachineIntegerOperand::ExactShared { producer, .. } => return producer.supplied_root(),
+            _ => return None,
+        };
+        Some(match root.node().written_word_slot()? {
+            WrittenWordSlot::Produced(operator) => operator.operand_root(),
+            _ => root,
+        })
     }
 
-    /// Explicit legacy structural output. May expand shared arithmetic; checked
-    /// consumers must use `operand_view` instead. The
-    /// separate written-input cache can contain a registered read name.
+    /// Evidence order follows the supplied syntax when available. Computing
+    /// another output for this observation cannot change the selected root.
+    pub(in crate::kernel) fn evidence_operand(&self) -> MachineOperandView<'_> {
+        MachineOperandView::Shared(
+            self.supplied_root()
+                .unwrap_or_else(|| self.arithmetic_root()),
+        )
+    }
+
     pub(crate) fn structural_value(&self) -> &OldMachineTerm {
         match &self.0.operand {
             MachineIntegerOperand::Selected { producer, word, .. } => {
@@ -4828,6 +4832,25 @@ mod tests {
         ];
         for (ty, (tree, root)) in cases.into_iter().chain(reads) {
             let boxed = SharedMachineIntegerTerm::intern(ty, tree.clone());
+            if let Some(supplied) = boxed.supplied_root() {
+                assert!(
+                    matches!(boxed.evidence_operand(), MachineOperandView::Shared(selected)
+                    if selected == supplied)
+                );
+                if matches!(
+                    supplied.node().written_word_slot(),
+                    Some(WrittenWordSlot::Compound(_))
+                ) {
+                    assert!(!supplied.written_compound_has_native_output());
+                }
+                assert_eq!(
+                    crate::kernel::machine_operand_syntax_cmp(
+                        boxed.evidence_operand(),
+                        MachineOperandView::Old(&tree)
+                    ),
+                    std::cmp::Ordering::Equal
+                );
+            }
             let shared = SharedMachineIntegerTerm::observe_shared(
                 ty,
                 root.with_machine_observation_type(ty),

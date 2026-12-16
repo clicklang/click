@@ -1621,16 +1621,30 @@ mod tests {
             });
             assert_eq!(roots[0].scalar_storage_key(), roots[1].scalar_storage_key());
             for (root, exact) in [(&roots[1], !exact_first), (&roots[0], exact_first)] {
-                let Some(OldMachineTerm::Cast { value, .. }) = root.retained_machine_input() else {
-                    panic!("written cast");
+                let opened = root.opened_written_machine().unwrap();
+                let KernelTermNode::MachineCast {
+                    source: MachineIntegerType::Int32,
+                    destination: MachineIntegerType::UInt64,
+                    operand,
+                    ..
+                } = opened.node()
+                else {
+                    panic!("selected cast");
                 };
-                let OldMachineTerm::RetainedUnary(unary) = value.as_ref() else {
-                    panic!("written complement");
+                let KernelTermNode::MachineUnary {
+                    operator: MachineUnaryOp::BitwiseNot,
+                    operand: read,
+                    ..
+                } = operand.node()
+                else {
+                    panic!("selected complement");
                 };
-                let OldMachineTerm::MemoryLoad(point, cell, _) = unary.written_child() else {
-                    panic!("written read");
-                };
-                assert_eq!(cell.as_ref(), &address);
+                let (point, cell, kind) = MachineOperandView::Shared(read)
+                    .written_read_point()
+                    .unwrap();
+                assert_eq!(cell, address);
+                assert_eq!(kind, LoadKind::Int32);
+                assert!(!root.written_compound_has_native_output());
                 assert_eq!(point.is_exact_read(), exact);
             }
         }
