@@ -723,7 +723,8 @@ fn defer_post_execution_case_split<'a>(
     };
     let deferred = DeferredPostExecutionTactic {
         lexical_bindings: None,
-        reads_deferred_binding: tactic.reads_deferred_binding(bindings),
+        reads_deferred_binding: tactic.reads_deferred_binding(bindings)
+            && (disjunction || !proof.resumes_return_join()),
         tactic_index: index,
         source_index,
         tactic,

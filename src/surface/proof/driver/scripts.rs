@@ -87,7 +87,7 @@ impl ReturnJoinFacts {
         self.include_with_case(entry, end, None)
     }
 
-    fn include_with_case(
+    pub(in crate::surface::proof) fn include_with_case(
         &mut self,
         entry: &Proof<'_>,
         end: &Proof<'_>,
@@ -1554,7 +1554,7 @@ impl Proof<'_> {
         if self.facts().holds_false() {
             Ok(())
         } else {
-            Err(self.step_error("this joining arm has no goal for `close()`; use `finish()` to prove the contract here, or establish `false` to rule out the arm"))
+            Err(self.step_error("this joining arm has no goal for `close()` because the split arm is still possible; use `finish()` to prove the contract here, or establish `false` to rule out the arm"))
         }
     }
 }

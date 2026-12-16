@@ -116,6 +116,7 @@ src/surface/proof/driver/scopes.rs	driver	ProofDriver::apply_expanded_execution_
 src/surface/proof/driver/scopes.rs	driver	ProofDriver::apply_step	driver	1
 src/surface/proof/driver/scopes.rs	driver	ProofDriver::apply_step_then_close	driver	1
 src/surface/proof/driver/scopes.rs	driver	ProofDriver::complete_nested_scope	driver	1
+src/surface/proof/driver/scopes.rs	driver	Proof::check_return_scope	driver	1
 src/surface/proof/driver/scopes.rs	driver	ProofDriver::complete_scope	driver	1
 src/surface/proof/driver/scopes.rs	driver	ProofDriver::open_contract_claim	driver	1
 src/surface/proof/driver/scopes.rs	driver	ProofDriver::open_have	driver	1

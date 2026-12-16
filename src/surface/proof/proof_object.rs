@@ -1109,14 +1109,31 @@ fn new_terminal_execution_route() -> Result<usize, ClickError> {
         .map_err(|_| ClickError::new("terminal execution route identities exhausted"))
 }
 
+pub(in crate::surface::proof) struct ReturnStepEvidence {
+    pub(in crate::surface::proof) certificate: ProofCertificate,
+    locals: Arc<ProofLocals>,
+}
+impl ReturnStepEvidence {
+    pub(in crate::surface::proof) fn new(
+        proof: &Proof<'_>,
+        certificate: ProofCertificate,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            locals: Arc::new(proof.state.locals().clone()),
+            certificate,
+        })
+    }
+}
+
 /// Keeps source order for certificate stitching and an exact-condition index
 /// for case selection. Looking up one condition never walks path history.
 #[derive(Clone, Default)]
 struct ExecutionBranchDecisions {
-    /// A checked outcome may stand for several paths through one logical split.
-    joined: PersistentMap<usize, Arc<Vec<Vec<bool>>>>,
+    /// Edges taken in this partition, including paths with no continuation.
+    return_sites: PersistentSequence<(usize, bool)>,
     checked_joins: PersistentMap<usize, SurfacePathSelector>,
-    sequence_steps: PersistentMap<usize, Arc<ProofCertificate>>,
+    sequence_steps: PersistentMap<usize, Arc<ReturnStepEvidence>>,
+    sequence_locals: Option<Arc<ProofLocals>>,
     departed: bool,
     ordered: PersistentSequence<ExecutionBranchDecision>,
     /// The arm each terminal route's split took, recorded when the arm

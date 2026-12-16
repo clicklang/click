@@ -142,6 +142,9 @@ impl CheckedFrontierRefutation {
 /// Cloning or extending a path never searches its history for an endpoint.
 #[derive(Clone, Default)]
 pub(crate) struct ExecutionEvidence {
+    // An exchange shared by a subsequent logical split is part of the
+    // input to every successor, including the one with no private guard.
+    shared_return_end: usize,
     // Case alternatives closed at a fixed outcome. Their guards count for
     // coverage only. No individual guard authorizes the common suffix.
     joined_outcome_cases: PersistentSequence<Arc<[CheckedExecutionEvent]>>,
@@ -401,6 +404,7 @@ impl CheckedReturnContext {
 /// path when the completion is used by a subsequent resource fold.
 #[derive(Clone)]
 pub(crate) struct CheckedReturnProposition {
+    openings: PersistentSequence<super::object::CheckedOpening>,
     proof: super::CheckedProposition,
     base: PureFactStore,
     context: Arc<CheckedReturnContext>,
@@ -467,6 +471,7 @@ impl CheckedReturnProposition {
             return Err("return proof has a different program state".into());
         }
         Ok(Self {
+            openings: Default::default(),
             proof,
             base: base.clone(),
             context,
@@ -6119,10 +6124,16 @@ pub(crate) struct ExecutionProofCore {
     pub(crate) borrow_evidence: crate::kernel::borrows::CheckedBorrowCallEvidenceSequence,
     /// One kernel publication shared by post-return proofs on each path.
     return_proof_contexts: crate::persistent::PersistentMap<usize, Arc<CheckedReturnContext>>,
+    return_openings:
+        crate::persistent::PersistentMap<usize, PersistentSequence<super::object::CheckedOpening>>,
     /// Completed pure proofs awaiting a resource exchange that needs them.
     return_pending_propositions: crate::persistent::PersistentMap<
         usize,
-        PersistentSequence<(super::CheckedProposition, PureFactStore)>,
+        PersistentSequence<(
+            super::CheckedProposition,
+            PureFactStore,
+            PersistentSequence<super::object::CheckedOpening>,
+        )>,
     >,
     /// Post-return exchanges indexed by the selected outcome. Forking a
     /// focused outcome must not copy or modify its sibling traces.
@@ -6982,6 +6993,15 @@ fn trace_completion_from_entry<E: std::borrow::Borrow<CheckedExecutionEvent>>(
                     &retained.context,
                     &mut return_context,
                 )?;
+                for opening in retained.openings.iter() {
+                    if !executed_under.settles_exactly(&opening.source) {
+                        return Err("return witness requires an available existential");
+                    }
+                    for body in &opening.bodies {
+                        *executed_under =
+                            std::mem::take(executed_under).assume_proposition(body.clone());
+                    }
+                }
                 let proof = &retained.proof;
                 let delta = match proposition_base {
                     Some(base) => retained
@@ -7564,6 +7584,7 @@ impl ExecutionProofCore {
             return_resource_rewrites: Default::default(),
             return_producers: Default::default(),
             return_proof_contexts: Default::default(),
+            return_openings: Default::default(),
             return_pending_propositions: Default::default(),
             checked_call_events: CheckedCallEvents::new(),
             function_entry: None,
@@ -10089,7 +10110,8 @@ impl ExecutionProofCore {
                     }
                     let mut children = Vec::new();
                     append(trace, fork, &mut children, false)?;
-                    if continuing.len() < 2
+                    if children.len() < 2
+                        || continuing.is_empty()
                         || continuing.windows(2).any(|w| w[0] >= w[1])
                         || continuing.last().is_some_and(|i| *i >= children.len())
                     {
@@ -10113,7 +10135,11 @@ impl ExecutionProofCore {
                         {
                             return Err("only logical alternatives of one outcome can rejoin");
                         }
-                        joined.joined_outcome_cases.push(cases.into());
+                        if continuing.len() == 1 {
+                            joined = child;
+                        } else {
+                            joined.joined_outcome_cases.push(cases.into());
+                        }
                     }
                     traces.push(joined);
                 }
@@ -11145,6 +11171,20 @@ impl ExecutionProofCore {
         .map_err(|error| error.message)
     }
 
+    /// A producer accepts the checked goal delta directly. Before publication
+    /// retain the existential eliminations for the next proposition event.
+    pub(crate) fn record_return_opening(
+        &mut self,
+        path: usize,
+        opening: super::object::CheckedOpening,
+    ) {
+        if self.evidence_completed && self.return_producers.get(&path).is_none() {
+            let mut openings = self.return_openings.get(&path).cloned().unwrap_or_default();
+            openings.push(opening);
+            self.return_openings.insert(path, openings);
+        }
+    }
+
     pub(crate) fn record_return_proposition(
         &mut self,
         path_index: usize,
@@ -11170,7 +11210,13 @@ impl ExecutionProofCore {
             .get(&path_index)
             .cloned()
             .unwrap_or_default();
-        pending.push((proof, base.clone()));
+        let openings = self
+            .return_openings
+            .get(&path_index)
+            .cloned()
+            .unwrap_or_default();
+        self.return_openings = self.return_openings.without_key(&path_index);
+        pending.push((proof, base.clone(), openings));
         self.return_pending_propositions = self
             .return_pending_propositions
             .with_inserted(path_index, pending);
@@ -11222,12 +11268,13 @@ impl ExecutionProofCore {
             .get(&path_index)
             .unwrap_or(&self.execution_evidence[path_index])
             .clone();
-        for (proof, base) in pending.iter() {
-            let retained = if let Some(producer) = self.return_producers.get(&path_index) {
+        for (proof, base, openings) in pending.iter() {
+            let mut retained = if let Some(producer) = self.return_producers.get(&path_index) {
                 let mut next = producer.clone();
                 next.accept_proposition(proof, base)?;
                 self.return_producers.insert(path_index, next);
                 CheckedReturnProposition {
+                    openings: Default::default(),
                     proof: proof.clone(),
                     base: base.clone(),
                     context: context.clone(),
@@ -11235,6 +11282,7 @@ impl ExecutionProofCore {
             } else {
                 CheckedReturnProposition::check(proof.clone(), base, context.clone())?
             };
+            retained.openings = openings.clone();
             trace.push(CheckedExecutionEvent::ReturnProposition(Box::new(retained)));
         }
         self.return_resource_rewrites = self
@@ -11864,6 +11912,59 @@ impl ExecutionProofCore {
             .finish()
     }
 
+    /// Hand off the checked return prefix. A private descendant also
+    /// retains the logical case edges from the parent to its exit.
+    pub(crate) fn advance_shared_return(
+        &mut self,
+        index: usize,
+        source: &Self,
+        parent: usize,
+        base: &ExecutionEvidence,
+        candidate: &crate::kernel::FunctionExecutionCandidate,
+    ) -> Result<crate::kernel::FunctionExecutionCandidate, &'static str> {
+        let Some(checked) = source.return_resource_rewrites.get(&parent) else {
+            return Ok(candidate.clone());
+        };
+        let target = &self.execution_evidence[index];
+        let mut trace = if target.shares_tail_with(base) {
+            if !base.shares_tail_with(&source.execution_evidence[parent]) {
+                return Err("shared return belongs to a different execution path");
+            }
+            checked.clone()
+        } else {
+            let cases = target
+                .suffix_since(base)
+                .ok_or("return exit lost its parent")?;
+            if cases
+                .iter()
+                .any(|e| !matches!(e, CheckedExecutionEvent::ProofCase(_)))
+            {
+                return Err("private return crossed an execution step");
+            }
+            let mut trace = target.clone();
+            for event in checked
+                .suffix_since(base)
+                .ok_or("shared return lost its prefix")?
+            {
+                trace.push(event);
+            }
+            trace
+        };
+        let mut next = candidate.clone();
+        if let Some(presented) = &trace.presented {
+            let data = Arc::make_mut(&mut next.data);
+            match Arc::make_mut(&mut data.outcome) {
+                FunctionOutcome::Return { state, .. } | FunctionOutcome::Throw { state, .. } => {
+                    **state = presented.as_ref().clone()
+                }
+                _ => return Err("shared return exchange requires a function outcome"),
+            }
+        }
+        trace.shared_return_end = trace.len();
+        self.execution_evidence[index] = trace;
+        Ok(next)
+    }
+
     /// Whether this path retains a kernel-checked exchange after its C return.
     pub(crate) fn has_checked_return_resource_rewrite(&self, path_index: usize) -> bool {
         self.return_resource_rewrites.get(&path_index).is_some()
@@ -12007,7 +12108,7 @@ impl ExecutionProofCore {
                             | CheckedExecutionEvent::PopulationMemberRewrite(_)
                     )
                 })
-                .map_or(0, |index| index + 1);
+                .map_or(0, |index| index + 1).max(trace.shared_return_end);
             let publication_completed = if publication_end < events.len() {
                 trace_completion(
                     function,

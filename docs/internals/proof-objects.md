@@ -380,6 +380,20 @@ entry premises, and contract registration consumes the retained clause and
 producer-path identities. It does not lower the ensure again, including
 quantified ensures whose binders belong to the original obligation.
 
+A logical `if` on one returned outcome has one proof state up to each
+fork. The branching interpreter checks the operations in source order,
+including local bindings and resource exchanges. A nested `finish()`
+inherits the prefix that led to it and takes its own contract cursor. A
+single survivor keeps its case assumptions. When several arms rejoin, each
+restores the resource state from the fork and only their common facts pass
+to the continuation. Expansion places the retained steps at their source
+occurrences without executing the shared prefix on each contract cursor.
+
+The resource state and its trace advance together before the next split.
+An `obtain` used by a subsequent return proof retains the kernel's fresh
+witness bodies. The trace checks the source existential on that path
+before admitting those bodies as local assumptions.
+
 Post-return `have` completions used by a later named resource fold remain
 on that returned path's checked trace. The kernel binds them to its published
 program state, checks their root assumptions against the retained path,

@@ -279,6 +279,10 @@ fn descend_outcome_case(
     fact: Option<Proposition>,
 ) -> Result<ArmResult<(), OutcomeEvidenceFork>, ClickError> {
     let mut child = outcome_evidence;
+    child
+        .branch_decisions
+        .return_sites
+        .push((node.occurrence, take_then));
     child.branch_decisions.push(ExecutionBranchDecision {
         disjunction_arm: None,
         fingerprint: std::sync::OnceLock::from(ExecutionBranchDecisions::key(arm_case.surface)),
@@ -441,6 +445,10 @@ fn partition_outcome_cases(
         }
     };
     if let Some(value) = recorded {
+        outcome_evidence
+            .branch_decisions
+            .return_sites
+            .push((node.occurrence, value));
         return partition_outcome_cases(
             partitioner,
             node.arms[usize::from(!value)],
@@ -1024,9 +1032,9 @@ impl<'a> Proof<'a> {
             }
         }
         let source = self.lower_surface_proposition(&binding.proposition, "let-satisfy source")?;
-        let opened = self
+        let (opened, opening) = self
             .state
-            .check_exists_bindings(
+            .open_exists_bindings(
                 &source,
                 binding.bindings.len(),
                 Variable(self.state().locals().next_choice_variable),
@@ -1183,6 +1191,14 @@ impl<'a> Proof<'a> {
             }
         }
         let mut transition = self.checked_fact_transition(locals, facts, false, added, checked);
+        if let Some(Obligation::FunctionOutcome(outcome)) = self.focused_obligation()
+            && let Some(branch) = transition.branch.as_mut()
+            && let Some(execution) = branch.state.execution.as_mut()
+        {
+            Arc::make_mut(execution)
+                .core
+                .record_return_opening(outcome.path_index, opening);
+        }
         // Every machine-integer witness projects as `int32` does: a C string's
         // `size_t` length is chosen the same way as an `int32` index.
         if let Some((chosen_body, variable, sort)) = first_opened
@@ -2650,27 +2666,54 @@ impl<'a> Proof<'a> {
             .cloned()
     }
 
+    pub(in crate::surface::proof) fn resumes_return_join(&self) -> bool {
+        let Some(execution) = self.execution() else {
+            return false;
+        };
+        let Some(index) = execution
+            .core
+            .frontier
+            .execution()
+            .and_then(|paths| paths.paths().len().checked_sub(1))
+        else {
+            return false;
+        };
+        if index == 0
+            && execution
+                .presentation
+                .partitioned_post_execution_tactics
+                .is_empty()
+        {
+            return true;
+        }
+        let ev = execution.evidence_for_outcome(index);
+        let presentation = &execution.presentation;
+        presentation
+            .post_execution_tactics
+            .suffix_since(&presentation.partitioned_post_execution_tactics)
+            .is_some_and(|pending| {
+                pending.first().is_some_and(|first| {
+                    ev.branch_decisions
+                        .checked_joins
+                        .get(&first.source_index)
+                        .is_some()
+                })
+            })
+    }
+
     pub(in crate::surface::proof) fn checked_sequence_step(
         &self,
         site: usize,
-    ) -> Option<Arc<ProofCertificate>> {
-        self.focused_outcome_data()?
+    ) -> Option<(Self, ProofCertificate)> {
+        let checked = self
+            .focused_outcome_data()?
             .branch_decisions
             .sequence_steps
-            .get(&site)
-            .cloned()
-    }
-
-    /// The alternatives sharing this outcome at a completed logical join.
-    pub(in crate::surface::proof) fn joined_outcome_routes(
-        &self,
-        site: usize,
-    ) -> Option<Arc<Vec<Vec<bool>>>> {
-        self.focused_outcome_data()?
-            .branch_decisions
-            .joined
-            .get(&site)
-            .cloned()
+            .get(&site)?;
+        Some((
+            self.with_kernel_state(self.state.with_locals((*checked.locals).clone())),
+            checked.certificate.clone(),
+        ))
     }
 
     /// The arm the `match` deferred at `occurrence` took on the focused
