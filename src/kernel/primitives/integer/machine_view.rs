@@ -1779,6 +1779,15 @@ impl<'a> MachineOperandView<'a> {
                 crate::instrumentation::record_deterministic_work(1);
                 return Some(root);
             }
+            Self::Shared(root)
+                if let Some(WrittenWordSlot::Leaf(
+                    crate::kernel::execution_value::WrittenOperandLeaf::Literal(leaf),
+                    _,
+                )) = root.node().written_word_slot() =>
+            {
+                crate::instrumentation::record_deterministic_work(1);
+                return Some(leaf.root());
+            }
             Self::Shared(root) => root.retained_non_call_input()?,
             Self::Old(word) => word,
         };

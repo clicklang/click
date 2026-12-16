@@ -4,7 +4,7 @@
 //! and a count, owing nothing.
 use super::*;
 use crate::kernel::VerificationSession;
-use crate::kernel::test_terms::{uint64_var, uint64_variable_value};
+use crate::kernel::test_terms::{int32_variable_value, uint64_var, uint64_variable_value};
 
 fn bytes() -> ProgramType {
     ProgramType::SlicePointer(SliceElement::UInt8)
@@ -16,10 +16,6 @@ fn value(value: ProgramValue) -> Box<SpecExpression> {
 
 fn thin(id: u64) -> ProgramValue {
     crate::kernel::symbolic_call_result(ProgramType::UInt8Pointer, Variable(id))
-}
-
-fn count(id: u64) -> OldMachineTerm {
-    OldMachineTerm::var(Variable(id))
 }
 
 fn named_slice(id: u64) -> ProgramValue {
@@ -261,7 +257,7 @@ fn slice_operations_refuse_operands_of_the_wrong_kind() {
     assert_eq!(
         evaluated(&from_raw_parts(
             thin(968_026),
-            crate::kernel::int32(count(968_027))
+            int32_variable_value(968_027)
         )),
         Err(RuntimeError::TypeMismatch)
     );
@@ -275,7 +271,7 @@ fn a_slice_application_has_its_components() {
     let call = SpecExpression::PureFunctionApplication {
         name: "bytes_of".into(),
         arguments: vec![SpecPureFunctionArgument::Value(SpecExpression::value(
-            crate::kernel::int32(count(968_030)),
+            int32_variable_value(968_030),
         ))],
         result_type: bytes(),
         pointer_result: None,
@@ -283,9 +279,7 @@ fn a_slice_application_has_its_components() {
     };
     let application = SharedPureApplication::intern_fixture(
         "bytes_of".into(),
-        vec![PureFunctionArgument::Value(crate::kernel::int32(count(
-            968_030,
-        )))],
+        vec![PureFunctionArgument::Value(int32_variable_value(968_030))],
     );
     let length = evaluated_value(&SpecExpression::SliceLength(Box::new(call.clone()))).unwrap();
     let Some(KernelTermNode::ApplicationCount(count)) = length.shared().map(KernelTerm::node)

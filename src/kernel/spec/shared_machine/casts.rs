@@ -323,7 +323,10 @@ fn execution_cast_keeps_the_registered_word_slot_cold() {
     let address = Address::symbolic(Variable(997_660));
     let kind = LoadKind::of_type(ProgramType::UInt64).unwrap();
     let read = KernelMemoryRead::at(point.clone(), &address).written_read(kind);
-    let root = KernelTerm::owned_written_machine_operand(T::UInt64, read.clone().into_word());
+    let root = crate::kernel::test_terms::written_slot(
+        T::UInt64,
+        KernelTerm::from_owned_machine_read(T::UInt64, read.clone()),
+    );
     let input = ExecutionValue::Shared(root.clone());
     let exports = KernelTermExport::machine_export_count();
     for (destination, mode, spelling) in [
@@ -347,7 +350,7 @@ fn execution_cast_keeps_the_registered_word_slot_cold() {
         assert_eq!(operand, &root);
     }
     let signed = ExecutionValue::Native(ProgramValue::Int64(
-        crate::kernel::RetainedInt64::from_test_word(read.clone().into_word()),
+        crate::kernel::RetainedInt64::from_read(read.clone()).unwrap(),
     ));
     let widened = execution_machine_cast(&signed, T::UInt64, IntegerCastMode::Modulo).unwrap();
     let KernelTermNode::MachineCast {

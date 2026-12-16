@@ -71,18 +71,12 @@ fn nested_program_slice_constructions_grow_linearly() {
     let costs = sizes.map(|depth| {
         let mut expression = from_raw_parts(
             pointer(&thin(976_950)),
-            value(ProgramValue::UInt64(
-                crate::kernel::RetainedUInt64::from_test_word(old_word(&count(976_951))),
-            )),
+            value(uint64_variable_value(976_951)),
         );
         for level in 0..depth {
             expression = from_raw_parts(
                 Box::new(ProgramExpression::SliceData(Box::new(expression))),
-                value(ProgramValue::UInt64(
-                    crate::kernel::RetainedUInt64::from_test_word(old_word(&count(
-                        977_000 + level,
-                    ))),
-                )),
+                value(uint64_variable_value(977_000 + level)),
             );
         }
         let expression = ProgramExpression::SliceLength(Box::new(expression));
@@ -90,11 +84,7 @@ fn nested_program_slice_constructions_grow_linearly() {
             crate::instrumentation::measure_deterministic_work(|| evaluated(&expression));
         assert_eq!(
             outcome,
-            ExpressionOutcome::Value(ProgramValue::UInt64(
-                crate::kernel::RetainedUInt64::from_test_word(old_word(&count(
-                    977_000 + depth - 1
-                )))
-            ))
+            ExpressionOutcome::Value(uint64_variable_value(977_000 + depth - 1))
         );
         work
     });

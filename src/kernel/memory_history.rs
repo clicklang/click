@@ -1285,15 +1285,9 @@ fn canonicalize_retained_word64<const SIGNED: bool>(
         return retained;
     }
     let canonical = structural_root(word.operand_root());
-    RetainedWord64::from_exact_root(&canonical)
-        .or_else(|| {
-            RetainedWord64::from_exact_word(
-                MachineOperandView::Shared(&canonical)
-                    .written_predicate_operand()
-                    .into_owned(),
-            )
-        })
-        .unwrap_or_else(|| word.clone())
+    // The structural walk preserves the carrier. If the new producer cannot
+    // be stored under the original read contract, keep that original word.
+    RetainedWord64::from_exact_root(&canonical).unwrap_or_else(|| word.clone())
 }
 
 /// The structural pass of the root walk over a stored root.
@@ -5566,6 +5560,42 @@ fn retained_arithmetic_canonicalizes_one_read_and_preserves_the_other() {
     assert_eq!(arguments[0], KernelTerm::machine_word(format, 13));
     let held = arguments[1].held_written_machine_read().unwrap();
     assert!(canonical_written_read_key(&held) == canonical_written_read_key(&selected_right));
+
+    // Calls take the full structural walk, outside the arithmetic fast path.
+    fn check_call<const SIGNED: bool>(left: &WrittenMachineRead, right: &WrittenMachineRead) {
+        use crate::kernel::{WrittenMachineLeaf, WrittenWordSlot};
+        let format = RetainedWord64::<SIGNED>::FORMAT;
+        let call = KernelTerm::written_word_call(
+            format,
+            "canonical_pair".into(),
+            [left, right].map(|read| {
+                WrittenWordSlot::rewritten_argument(KernelTerm::from_owned_machine_read(
+                    format,
+                    read.clone(),
+                ))
+                .unwrap()
+            }),
+        );
+        let exports = KernelTermExport::machine_export_count();
+        let input = RetainedWord64::<SIGNED>::from_exact_root(&call).unwrap();
+        let output = canonicalize_retained_word64(&input, false);
+        let root = output.operand_root();
+        assert_eq!(root.ty(), call.ty());
+        let ("canonical_pair", [resolved, kept]) = root.node().written_word_slots().unwrap() else {
+            panic!("the call keeps both arguments");
+        };
+        assert!(matches!(
+            resolved.written_leaf(),
+            Some(WrittenMachineLeaf::Literal(_, 13))
+        ));
+        let (at, cell, kind) = right.written_read_parts();
+        assert_eq!(kept.written_read_point(), Some((at, cell.clone(), kind)));
+        assert!(!call.node().written_call_has_native_output());
+        assert!(!root.node().written_call_has_native_output());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+    check_call::<true>(&left, &right);
+    check_call::<false>(&left, &right);
 }
 
 #[test]

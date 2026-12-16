@@ -1019,6 +1019,36 @@ fn fixed_range_transfers_preserve_typed_widths_and_partial_frames() {
 }
 
 #[test]
+fn fixed_memory_bounds_retain_literal_spelling_and_decline_computed_values() {
+    use crate::kernel::{ExecutionValue, KernelTermExport, MachineIntegerType as T};
+    let _session = crate::kernel::VerificationSession::enter();
+    let bound = |root| fixed_memory_bound(&ProgramExpression::value(ExecutionValue::Shared(root)));
+    let exports = KernelTermExport::machine_export_count();
+    for (format, written) in [
+        (T::Int32, T::Int32),
+        (T::Int32, T::UInt32),
+        (T::Int64, T::Int64),
+        (T::UInt64, T::UInt64),
+    ] {
+        let root = t::machine_literal(written, written.format().mask())
+            .with_machine_observation_type(format);
+        let result = bound(root.clone()).expect("a fixed range endpoint");
+        assert_eq!(result.written_integer_root(), Some((format, &root)));
+        assert!(!root.has_cached_machine_leaf());
+    }
+    for root in [
+        t::int64_literal(1).with_machine_observation_type(T::UInt64),
+        t::uint64_literal(1).with_machine_observation_type(T::Int64),
+        t::machine_literal(T::UInt32, 1),
+        t::int32_add(t::int32_literal(1), t::int32_literal(2)),
+        t::uint64_var(Variable(8_910_005)),
+    ] {
+        assert!(bound(root).is_none());
+    }
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+}
+
+#[test]
 fn fixed_range_matching_retains_bound_types_width_and_single_use() {
     use crate::kernel::program_expression::{int32_literal, uint64_literal, variable};
     let _session = crate::kernel::VerificationSession::enter();

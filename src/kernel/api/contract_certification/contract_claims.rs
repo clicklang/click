@@ -752,7 +752,7 @@ fn matching_signed_store_values_borrow_the_read_across_carriers() {
             .expect("retained signed read");
     let retained = CertifiedStoreValue::RegisteredInt64Read(selected);
     let native = CertifiedStoreValue::Native(ProgramValue::Int64(
-        crate::kernel::RetainedInt64::from_test_word(indexed.clone().into_word()),
+        crate::kernel::RetainedInt64::from_read(indexed.clone()).unwrap(),
     ));
     let unsigned = CertifiedStoreValue::Native(ProgramValue::UInt64(
         crate::kernel::RetainedUInt64::from_read(indexed).unwrap(),

@@ -938,6 +938,7 @@ impl<const SIGNED: bool> RetainedWord64<SIGNED> {
 
     /// Admit an already-written word without changing its constructor or the
     /// selected read. The word is consumed only at this compatibility ingress.
+    #[cfg(test)]
     pub(in crate::kernel) fn from_exact_word(word: OldMachineTerm) -> Option<Self> {
         let format = Self::FORMAT;
         if matches!(word, OldMachineTerm::If { .. }) {
@@ -5074,12 +5075,11 @@ fn retained_uint64_program_value_loans_the_same_read_to_modular_casts() {
         };
         assert_eq!(operand, &root);
     }
-    let signed = ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(
-        RetainedUInt64::from_exact_root(&root)
-            .and_then(|word| word.written_read().cloned())
-            .expect("an admitted read")
-            .into_word(),
-    ));
+    let admitted = RetainedUInt64::from_exact_root(&root)
+        .and_then(|word| word.written_read().cloned())
+        .expect("an admitted read");
+    assert!(admitted.identity() == identity);
+    let signed = ProgramValue::Int64(crate::kernel::RetainedInt64::from_read(admitted).unwrap());
     let Some(ProgramValue::UInt64(converted)) =
         crate::kernel::machine_integer::conversion::convert_value(signed, carrier)
     else {
