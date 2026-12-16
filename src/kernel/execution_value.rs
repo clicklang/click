@@ -385,7 +385,7 @@ impl ExecutionValue {
                 let format = MachineIntegerType::from_program_type(slot.program_type())?;
                 return Some((format, MachineOperandView::Shared(producer)));
             }
-            if let Some(PureFunctionArgument::Value(value)) = root.written_argument() {
+            if let Some(value) = root.written_program_argument() {
                 return value.written_integer_operand();
             }
             if let KernelTermNode::ImportedScalar(input) = root.node() {
@@ -1203,10 +1203,7 @@ impl std::hash::Hash for StoredMemoryValue {
             StoredProgramPayload::PointerInteger { word, .. } => return word.hash_native(state),
             StoredProgramPayload::Value(ExecutionValue::Native(value)) => Some(value),
             StoredProgramPayload::Value(ExecutionValue::Shared(root)) => {
-                match root.written_argument() {
-                    Some(PureFunctionArgument::Value(value)) => Some(value),
-                    _ => None,
-                }
+                root.written_program_argument()
             }
         };
         if let Some(value @ ProgramValue::PointerInteger(_)) = complete_word {
@@ -2543,10 +2540,7 @@ impl RetainedProgramValue {
             ExecutionValue::Shared(root) if root.written_machine_slot().is_some() => {
                 return self.clone();
             }
-            ExecutionValue::Shared(root) => match root.written_argument() {
-                Some(PureFunctionArgument::Value(value)) => Some(value),
-                _ => None,
-            },
+            ExecutionValue::Shared(root) => root.written_program_argument(),
         };
         match written {
             Some(value @ ProgramValue::PointerInteger(_)) => value.numeric_value().clone().into(),
@@ -2713,11 +2707,14 @@ impl RetainedProgramValue {
                 word.hash_native(state);
             }
             StoredProgramPayload::Value(ExecutionValue::Native(value)) => {
-                PureFunctionArgument::Value(value.clone()).hash(state);
+                PureFunctionArgument::hash_program_input(value, state);
             }
             StoredProgramPayload::Value(ExecutionValue::Shared(root)) => {
                 if let Some(view) = FloatOperandView::from_shared(root) {
-                    PureFunctionArgument::Value(view.format().retain(root.clone())).hash(state);
+                    PureFunctionArgument::hash_program_input(
+                        &view.format().retain(root.clone()),
+                        state,
+                    );
                 } else {
                     storage_keys::ArgumentKey::Program(self.storage_key().clone()).hash(state);
                 }

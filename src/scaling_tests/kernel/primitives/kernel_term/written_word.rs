@@ -2,6 +2,39 @@ use super::*;
 use crate::kernel::execution_value::storage_keys::ScalarStorageKey;
 use crate::kernel::test_terms as roots;
 
+/// Both slots of a call point to the same child. Computing the written key
+/// must not recursively reselect every path through this shared graph.
+#[test]
+fn mixed_call_keys_admit_each_shared_uint64_producer_once() {
+    let _session = crate::kernel::VerificationSession::enter();
+    for depth in [4usize, 32, 256] {
+        let mut levels = vec![roots::uint64_literal(depth as u64)];
+        for _ in 0..depth {
+            let child = levels.last().unwrap();
+            levels.push(KernelTerm::fixture_call(
+                KernelType::Program(ProgramType::UInt64),
+                "pair".into(),
+                vec![child.clone(), child.clone()],
+            ));
+        }
+        let exports = KernelTermExport::machine_export_count();
+        let (key, work) = crate::instrumentation::measure_deterministic_work(|| {
+            levels.last().unwrap().exact_written_scalar_atom()
+        });
+        assert!(matches!(key, Some(ExactWrittenKey::MixedCall(_))));
+        assert!(
+            work >= depth && work <= depth * 8 + 24,
+            "depth {depth}: {work}"
+        );
+        assert!(
+            levels
+                .iter()
+                .all(|root| !root.has_cached_native_argument() && !root.has_cached_machine_leaf())
+        );
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+}
+
 #[test]
 fn untyped_nested_call_lends_one_slot_with_whole_call_and_sibling_outputs_cold() {
     let _session = crate::kernel::VerificationSession::enter();

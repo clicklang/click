@@ -189,7 +189,11 @@ impl<'a> PredicateWord<'a> {
                 for (root, carrier) in call.arguments.iter().zip(&call.shared_machine_arguments) {
                     crate::instrumentation::record_deterministic_work(1);
                     if let Some(selected) = carrier {
-                        PureFunctionArgument::SharedMachine(selected.clone()).hash(state);
+                        PureFunctionArgument::hash_machine_input(
+                            selected.ty(),
+                            selected.arithmetic_root(),
+                            state,
+                        );
                     } else {
                         ExactMixedCallKey::hash_argument_root(root, state);
                     }

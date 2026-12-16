@@ -3141,6 +3141,21 @@ fn shared_machine_arguments_keep_the_program_carrier_order_and_hash_fields() {
                     (PureFunctionArgument::Value(value.clone()), state.finish())
                 };
             assert_eq!(hash(&argument), expected_hash, "{value:?}");
+            if value.written_integer_root().is_some()
+                || matches!(
+                    value,
+                    ProgramValue::Float32(_)
+                        | ProgramValue::Float64(_)
+                        | ProgramValue::PointerInteger(_)
+                )
+            {
+                let slot = RetainedProgramValue::boxed_scalar(value.clone());
+                let mut state = DefaultHasher::new();
+                slot.hash_scalar_argument(&mut state);
+                assert_eq!(state.finish(), expected_hash, "{value:?}");
+                assert!(!slot.has_written_machine_output());
+                assert!(!slot.has_pointer_integer_output());
+            }
             assert!(argument < integer);
             argument
         })

@@ -350,7 +350,7 @@ impl ProgramStorageKey {
         if let Some(producer) = root.written_machine_slot() {
             return producer.storage_key().clone();
         }
-        if let Some(PureFunctionArgument::Value(value)) = root.written_argument() {
+        if let Some(value) = root.written_program_argument() {
             return Self::native(value);
         }
         if root.pointer_payload().is_some() {

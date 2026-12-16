@@ -1640,7 +1640,7 @@ impl KernelTerm {
             // An output word retains this root. Its owner provides the cache.
             return None;
         }
-        if let Some(PureFunctionArgument::Value(value)) = self.written_argument() {
+        if let Some(value) = self.written_program_argument() {
             return Some(Cow::Borrowed(value));
         }
         if let Some(value) = self
@@ -1797,6 +1797,13 @@ impl KernelTerm {
     pub(in crate::kernel) fn call_application_identity(
         &self,
     ) -> Option<&Arc<crate::kernel::PureApplicationIdentity>> {
+        self.call_identity_with_inputs(None)
+    }
+
+    fn call_identity_with_inputs(
+        &self,
+        inputs: Option<&HashMap<&KernelTerm, PureFunctionArgument>>,
+    ) -> Option<&Arc<crate::kernel::PureApplicationIdentity>> {
         let KernelTermNode::Call { name, arguments } = self.node() else {
             return None;
         };
@@ -1804,12 +1811,7 @@ impl KernelTerm {
             .key
             .0
             .call_identity
-            .get_or_init(|| {
-                SharedPureApplication::identity_for_argument_roots(
-                    name,
-                    arguments.iter().map(|root| (root, None)),
-                )
-            })
+            .get_or_init(|| SharedPureApplication::identity_for_call(name, arguments, inputs))
             .as_ref()
     }
 
@@ -2823,6 +2825,18 @@ impl KernelTerm {
     }
 
     /// Borrow an explicitly written argument or a still-native input.
+    /// A program reader requests the value from its owner. The same slot
+    /// can independently supply a machine argument without a program output.
+    pub(crate) fn written_program_argument(&self) -> Option<&ProgramValue> {
+        if let Some(slot) = self.written_scalar_slot() {
+            return Some(slot.old_form());
+        }
+        match self.written_argument()? {
+            PureFunctionArgument::Value(value) => Some(value),
+            _ => None,
+        }
+    }
+
     pub(crate) fn written_argument(&self) -> Option<&PureFunctionArgument> {
         match self.node() {
             KernelTermNode::CallArgument(argument) => Some(argument.value()),
@@ -2897,15 +2911,50 @@ impl KernelTermImport {
     /// Ordinary integers already own their exact written root. Complete pointer
     /// words and other descriptors still need the current import context.
     pub(in crate::kernel) fn program_value(&mut self, value: &ProgramValue) -> KernelTerm {
-        if let Some((_, root)) = value.written_integer_root() {
-            return root.clone();
-        }
-        self.argument(&PureFunctionArgument::Value(value.clone()))
+        self.structural_program_value(value).unwrap_or_else(|| {
+            KernelTerm::native_descriptor(PureFunctionArgument::Value(value.clone()))
+        })
     }
 
-    /// Every supported expression imports through its own shape. Opaque
-    /// descriptor input retains the exact C record or the invalid array
-    /// descriptor for compatibility with the existing refusal route.
+    /// Import a borrowed value directly. Only an opaque descriptor needs
+    /// to own the supplied program value at the argument boundary.
+    fn structural_program_value(&mut self, value: &ProgramValue) -> Option<KernelTerm> {
+        Some(match value {
+            integer_c_value!(_) => value
+                .written_integer_root()
+                .expect("machine producer")
+                .1
+                .clone(),
+            ProgramValue::Float32(bits) => bits.root().clone(),
+            ProgramValue::Float64(bits) => bits.root().clone(),
+            ProgramValue::Bool(word) => {
+                if let Some(bit) = word.bool_constant_value() {
+                    KernelTerm::boolean_literal(bit)
+                } else if let Some(variable) = word.written_variable() {
+                    KernelTerm::variable(KernelType::Program(ProgramType::Bool), *variable)
+                } else if let Some((MachineIntegerType::UInt8, condition)) = word.cast_operand()
+                    && BooleanOperandView::Shared(condition).constant().is_none()
+                {
+                    condition.clone()
+                } else if let MachineOperandView::Shared(root) = word.operand_view()
+                    && matches!(root.node(), KernelTermNode::Match(_))
+                {
+                    root.clone()
+                } else {
+                    // Raw C words preserve their own width and syntax.
+                    return None;
+                }
+            }
+            ProgramValue::Parameter(value) => KernelTerm::program_parameter(self.algebraic(value)),
+            ProgramValue::Pointer(value) => {
+                KernelTerm::shared_pointer_value(value.shared().clone())
+            }
+            // Void has no expression. The complete pointer word must retain
+            // the pointer record along with the numeric projection.
+            ProgramValue::Void | ProgramValue::PointerInteger(_) => return None,
+        })
+    }
+
     pub(crate) fn argument(&mut self, argument: &PureFunctionArgument) -> KernelTerm {
         if let Some(root) = self.structural_argument(argument) {
             return root;
@@ -2938,47 +2987,7 @@ impl KernelTermImport {
                     .machine_operator_input(value.producer(), value.ty())
                     .expect("retained machine call argument"),
             },
-            PureFunctionArgument::Value(value) => match value {
-                ProgramValue::Int64(word) => word.operand_root().clone(),
-                ProgramValue::UInt64(word) => word.operand_root().clone(),
-                ProgramValue::Int8(word) => word.operand_root().clone(),
-                ProgramValue::UInt8(word) => word.operand_root().clone(),
-                ProgramValue::Int16(word) => word.operand_root().clone(),
-                ProgramValue::UInt16(word) => word.operand_root().clone(),
-                ProgramValue::Int32(word) => word.operand_root().clone(),
-                ProgramValue::UInt32(word) => word.operand_root().clone(),
-                ProgramValue::Int128(word) => word.operand_root().clone(),
-                ProgramValue::UInt128(word) => word.operand_root().clone(),
-                ProgramValue::Float32(bits) => bits.root().clone(),
-                ProgramValue::Float64(bits) => bits.root().clone(),
-                ProgramValue::Bool(word) => {
-                    if let Some(bit) = word.bool_constant_value() {
-                        KernelTerm::boolean_literal(bit)
-                    } else if let Some(variable) = word.written_variable() {
-                        KernelTerm::variable(KernelType::Program(ProgramType::Bool), *variable)
-                    } else if let Some((MachineIntegerType::UInt8, condition)) = word.cast_operand()
-                        && BooleanOperandView::Shared(condition).constant().is_none()
-                    {
-                        condition.clone()
-                    } else if let MachineOperandView::Shared(root) = word.operand_view()
-                        && matches!(root.node(), KernelTermNode::Match(_))
-                    {
-                        root.clone()
-                    } else {
-                        // Raw C words preserve their own width and syntax.
-                        return None;
-                    }
-                }
-                ProgramValue::Parameter(value) => {
-                    KernelTerm::program_parameter(self.algebraic(value))
-                }
-                ProgramValue::Pointer(value) => {
-                    KernelTerm::shared_pointer_value(value.shared().clone())
-                }
-                // Void has no expression. A complete pointer/integer record is
-                // the package-7 value descriptor, not its numeric projection.
-                ProgramValue::Void | ProgramValue::PointerInteger(_) => return None,
-            },
+            PureFunctionArgument::Value(value) => return self.structural_program_value(value),
             PureFunctionArgument::ArrayRef {
                 point,
                 pointer,
@@ -3490,6 +3499,32 @@ mod tests {
                 let root = import.program_value(read);
                 assert!(Arc::ptr_eq(&root.0, &word.operand_root().0));
             }
+            let pointer = Pointer::new(
+                Address::symbolic(Variable(1_047_045)),
+                ProgramType::Int32Pointer,
+            );
+            for value in [
+                ProgramValue::bool_constant(false),
+                ProgramValue::bool_constant(true),
+                ProgramValue::Pointer(pointer),
+                crate::kernel::float32(crate::kernel::FloatWord::uint32_bits(0x8000_0000)),
+                crate::kernel::float64(crate::kernel::FloatWord::uint64_bits(
+                    0x7ff8_0000_0000_0001,
+                )),
+            ] {
+                let root = import.program_value(&value);
+                let ty = match value {
+                    ProgramValue::Bool(_) => KernelType::Bool,
+                    _ => KernelType::Program(value.program_type()),
+                };
+                assert_eq!(root.ty(), &ty);
+                assert_eq!(root, import.argument(&PureFunctionArgument::Value(value)));
+                assert!(root.written_argument().is_none());
+            }
+            assert!(matches!(
+                import.program_value(&ProgramValue::Void).written_argument(),
+                Some(PureFunctionArgument::Value(ProgramValue::Void))
+            ));
             let descriptor = import.program_value(&complete);
             assert!(matches!(descriptor.written_argument(),
                 Some(PureFunctionArgument::Value(value @ ProgramValue::PointerInteger(_))) if value == &complete));
@@ -3624,6 +3659,66 @@ mod tests {
     }
 
     #[test]
+    fn scalar_slot_outputs_keep_the_same_producer_in_either_request_order() {
+        use crate::kernel::RetainedProgramValue;
+        use crate::kernel::primitives::integer::ApplicationSlot;
+        use MachineIntegerType::{
+            Int8, Int16, Int32, Int64, Int128, UInt8, UInt16, UInt32, UInt64, UInt128,
+        };
+
+        let _session = crate::kernel::VerificationSession::enter();
+        for format in [
+            Int8, UInt8, Int16, UInt16, Int32, UInt32, Int64, UInt64, Int128, UInt128,
+        ] {
+            for program_first in [false, true] {
+                let value = format.symbolic_value(Variable(1_047_046));
+                let (_, expected) = value.written_integer_root().unwrap();
+                let slot = |value| ApplicationSlot::Scalar {
+                    producer: RetainedProgramValue::boxed_scalar(value),
+                    output: Default::default(),
+                };
+                let application = SharedPureApplication::from_written_slots(
+                    "selected_slot_output".into(),
+                    &[
+                        slot(value.clone()),
+                        slot(format.symbolic_value(Variable(1_047_047))),
+                    ],
+                    DeclaredResultType::int32(),
+                );
+                let root = KernelTerm::written_call_argument(&application, 0);
+                let producer = root.written_machine_slot().unwrap();
+                assert!(!producer.has_written_machine_output());
+                if program_first {
+                    assert_eq!(root.written_program_argument(), Some(&value));
+                }
+                assert!(!application.has_written_scalar_argument_output(0));
+                let exports = KernelTermExport::machine_export_count();
+                let typed = KernelTermExport::default().argument(&root).unwrap();
+                let PureFunctionArgument::SharedMachine(argument) = &typed else {
+                    panic!("expected a machine argument for {format:?}");
+                };
+                assert_eq!(argument.ty(), format);
+                assert_eq!(argument.producer(), expected);
+                assert_eq!(KernelTermExport::machine_export_count(), exports);
+                if !program_first {
+                    assert!(!producer.has_written_machine_output());
+                }
+                assert_eq!(root.written_program_argument(), Some(&value));
+                assert_eq!(argument.producer(), expected);
+                assert!(!application.has_written_scalar_argument_output(0));
+                let PureFunctionArgument::Value(original) = application.argument(0) else {
+                    panic!("expected the original program slot for {format:?}");
+                };
+                assert_eq!(original, &value);
+                assert_eq!(original.written_integer_root(), Some((format, expected)));
+                assert!(application.has_written_scalar_argument_output(0));
+                assert!(!application.has_written_scalar_argument_output(1));
+                assert!(!application.has_native_call_output());
+            }
+        }
+    }
+
+    #[test]
     fn boxed_uint64_literal_keeps_its_slot_and_does_not_open_written_output() {
         let _session = crate::kernel::VerificationSession::enter();
         let payload = RetainedUInt64::literal(u64::MAX);
@@ -3641,6 +3736,16 @@ mod tests {
             let literal = root.machine_literal().expect("UInt64 literal slot");
             assert_eq!(literal.unsigned64(), Some(u64::MAX));
             assert!(matches!(root.node(), KernelTermNode::CallArgument(_)));
+            let stored = root
+                .written_machine_slot()
+                .unwrap()
+                .stored_native_value()
+                .unwrap();
+            assert!(std::ptr::eq(
+                root.written_program_argument().unwrap(),
+                stored
+            ));
+            assert!(matches!(stored, ProgramValue::UInt64(value) if value == &payload));
             assert!(!app.has_written_scalar_argument_output(0));
         }
         assert!(matches!(
@@ -4062,8 +4167,7 @@ impl KernelTermExport {
     ) -> Result<ProgramValue, &'static str> {
         debug_assert_eq!(term.ty(), &KernelType::Program(format.program_type()));
         if format == MachineIntegerType::UInt64
-            && let Some(PureFunctionArgument::Value(value @ ProgramValue::PointerInteger(_))) =
-                term.written_argument()
+            && let Some(value @ ProgramValue::PointerInteger(_)) = term.written_program_argument()
         {
             let _conversion = crate::omt_census::enter("argument_pointer_word");
             return Ok(value.clone());
@@ -4082,7 +4186,7 @@ impl KernelTermExport {
         if matches!(
             format,
             MachineIntegerType::Int32 | MachineIntegerType::UInt32
-        ) && let Some(PureFunctionArgument::Value(value)) = term.written_argument()
+        ) && let Some(value) = term.written_program_argument()
         {
             return Ok(value.clone());
         }
@@ -4106,7 +4210,7 @@ impl KernelTermExport {
                 machine::wrap_root(*format, term).ok_or("unsupported written machine observation")
             }
             _ => {
-                if let Some(PureFunctionArgument::Value(value)) = term.written_argument() {
+                if let Some(value) = term.written_program_argument() {
                     return Ok(value.clone());
                 }
                 machine::wrap_root(format, term).ok_or("unsupported written machine output")
@@ -4124,6 +4228,23 @@ impl KernelTermExport {
         {
             // Boolean calls retain opaque words on their descriptors.
             // Export the original carrier even when it has no call slot.
+            // A request for a typed argument can borrow the selected slot.
+            // The application still owns its original descriptor for readers
+            // that explicitly request the written call.
+            if let Some(slot) = term.written_machine_slot() {
+                let selected = if let Some(value) = slot.stored_native_value() {
+                    value.shared_call_root()
+                } else {
+                    MachineIntegerType::from_program_type(slot.program_type()).zip(slot.root())
+                };
+                if let Some((source, root)) = selected
+                    && source == format
+                    && let Some(argument) =
+                        PureFunctionArgument::selected_machine_input(format, root)
+                {
+                    return Ok(argument);
+                }
+            }
             if let KernelTermNode::NativeDescriptor(descriptor) = term.node()
                 && let argument @ PureFunctionArgument::SharedMachine(_) = descriptor.0.as_ref()
             {
