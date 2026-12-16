@@ -4097,6 +4097,20 @@ pub enum ComparisonOperator {
     GreaterThan,
     GreaterEqual,
 }
+impl ComparisonOperator {
+    /// The machine relation a comparison builds and the truth
+    /// value it asserts: `!=` is a false equality.
+    pub(in crate::kernel) fn relation_and_truth(self) -> (CompareRelation, bool) {
+        match self {
+            Self::Equal => (CompareRelation::Equal, true),
+            Self::NotEqual => (CompareRelation::Equal, false),
+            Self::LessThan => (CompareRelation::LessThan, true),
+            Self::LessEqual => (CompareRelation::LessEqual, true),
+            Self::GreaterThan => (CompareRelation::GreaterThan, true),
+            Self::GreaterEqual => (CompareRelation::GreaterEqual, true),
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub enum FloatBinaryOperator {

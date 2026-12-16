@@ -1233,13 +1233,7 @@ fn apply_program_wide_comparison(
         return Vec::new();
     };
     let [left, right] = [&left, &right].map(MachineOperandView::Shared);
-    let relation = match operator {
-        ComparisonOperator::LessThan => CompareRelation::LessThan,
-        ComparisonOperator::LessEqual => CompareRelation::LessEqual,
-        ComparisonOperator::GreaterThan => CompareRelation::GreaterThan,
-        ComparisonOperator::GreaterEqual => CompareRelation::GreaterEqual,
-        ComparisonOperator::Equal | ComparisonOperator::NotEqual => CompareRelation::Equal,
-    };
+    let (relation, asserted) = operator.relation_and_truth();
     let condition = match width {
         _ if relation == CompareRelation::Equal => {
             StoredConditionTerm::word64_equal_views([left, right])
@@ -1250,7 +1244,7 @@ fn apply_program_wide_comparison(
         }
         ScalarWidth::Int32 | ScalarWidth::UInt32 => unreachable!(),
     };
-    if operator == ComparisonOperator::NotEqual {
+    if !asserted {
         return condition_as_program_int32_not_paths(condition, facts, obligations, assumptions);
     }
     condition_as_program_int32_paths(condition, facts, obligations, assumptions)

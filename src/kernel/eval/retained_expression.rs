@@ -1521,13 +1521,7 @@ fn retained_promoted_integer_comparison(
     let Some((format, [left, right])) = promoted_integer_operands(left, right) else {
         return Err(facts);
     };
-    let relation = match operator {
-        ComparisonOperator::Equal | ComparisonOperator::NotEqual => CompareRelation::Equal,
-        ComparisonOperator::LessThan => CompareRelation::LessThan,
-        ComparisonOperator::LessEqual => CompareRelation::LessEqual,
-        ComparisonOperator::GreaterThan => CompareRelation::GreaterThan,
-        ComparisonOperator::GreaterEqual => CompareRelation::GreaterEqual,
-    };
+    let (relation, asserted) = operator.relation_and_truth();
     let (Some((_, left)), Some((_, right))) = (left.machine(), right.machine()) else {
         return Err(facts);
     };
@@ -1541,7 +1535,7 @@ fn retained_promoted_integer_comparison(
         facts,
         obligations.to_vec(),
         assumptions,
-        operator == ComparisonOperator::NotEqual,
+        !asserted,
     )
     .into_iter()
     .map(ExecutionValuePath::from)

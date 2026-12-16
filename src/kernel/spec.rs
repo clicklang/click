@@ -11349,7 +11349,7 @@ pub(super) fn program_value_comparison_proposition(
         return program_float_comparison(left, operator, right);
     }
 
-    let (relation, value) = comparison_relation(operator);
+    let (relation, value) = operator.relation_and_truth();
     // A 64-bit comparison reads each operand at its format: its own word,
     // or its C conversion built on its root.
     let either = |test: fn(&ProgramValue) -> bool| test(left) || test(right);
@@ -11407,19 +11407,6 @@ pub(super) fn program_value_comparison_proposition(
         StoredConditionTerm::word32_compare_views(format, relation, [left.view(), right.view()]),
         value,
     ))
-}
-
-/// The machine relation a specification comparison builds and the truth
-/// value it asserts: `!=` is a false equality.
-fn comparison_relation(operator: ComparisonOperator) -> (CompareRelation, bool) {
-    match operator {
-        ComparisonOperator::Equal => (CompareRelation::Equal, true),
-        ComparisonOperator::NotEqual => (CompareRelation::Equal, false),
-        ComparisonOperator::LessThan => (CompareRelation::LessThan, true),
-        ComparisonOperator::LessEqual => (CompareRelation::LessEqual, true),
-        ComparisonOperator::GreaterThan => (CompareRelation::GreaterThan, true),
-        ComparisonOperator::GreaterEqual => (CompareRelation::GreaterEqual, true),
-    }
 }
 
 /// A specification comparison uses the value's own operand at its format

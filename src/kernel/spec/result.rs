@@ -378,13 +378,7 @@ impl SpecValue {
                 (None, None) => {}
             }
         }
-        let relation = match op {
-            ComparisonOperator::Equal | ComparisonOperator::NotEqual => CompareRelation::Equal,
-            ComparisonOperator::LessThan => CompareRelation::LessThan,
-            ComparisonOperator::LessEqual => CompareRelation::LessEqual,
-            ComparisonOperator::GreaterThan => CompareRelation::GreaterThan,
-            ComparisonOperator::GreaterEqual => CompareRelation::GreaterEqual,
-        };
+        let (relation, asserted) = op.relation_and_truth();
         let narrow_read_bound = |read: &Self, bound: &Self| {
             let (MachineIntegerType::Int32, bound) = bound.machine()? else {
                 return None;
@@ -420,7 +414,7 @@ impl SpecValue {
                         MachineOperandView::Shared(&right),
                     ],
                 ),
-                op != ComparisonOperator::NotEqual,
+                asserted,
             )));
         }
         // Compare a narrower or signed integer with a retained UInt64 through
@@ -496,7 +490,7 @@ impl SpecValue {
             let condition = crate::kernel::machine_integer::comparison::stored_logical_comparison(
                 MachineIntegerType::Int64, relation, [left, right], conditional_guard,
             );
-            return Ok(Some(Proposition::condition_is(condition, op != ComparisonOperator::NotEqual)));
+            return Ok(Some(Proposition::condition_is(condition, asserted)));
         }
         let promoted_left = promoted_to_uint64(right, left_operand);
         let promoted_right = promoted_to_uint64(self, right_operand);
@@ -583,7 +577,7 @@ impl SpecValue {
                 );
                 return Ok(Some(Proposition::condition_is(
                     StoredConditionTerm::from_root(root).expect("machine comparison"),
-                    op != ComparisonOperator::NotEqual,
+                    asserted,
                 )));
             }
             let condition = comparison::stored_logical_comparison(
@@ -592,10 +586,7 @@ impl SpecValue {
                 [left, right],
                 conditional_guard,
             );
-            return Ok(Some(Proposition::condition_is(
-                condition,
-                op != ComparisonOperator::NotEqual,
-            )));
+            return Ok(Some(Proposition::condition_is(condition, asserted)));
         }
         if matches!(op, ComparisonOperator::Equal | ComparisonOperator::NotEqual) {
             let literal = |value: &Self| match value {
@@ -904,13 +895,7 @@ fn retained_word_comparison(
     {
         return None;
     }
-    let relation = match op {
-        ComparisonOperator::Equal | ComparisonOperator::NotEqual => CompareRelation::Equal,
-        ComparisonOperator::LessThan => CompareRelation::LessThan,
-        ComparisonOperator::LessEqual => CompareRelation::LessEqual,
-        ComparisonOperator::GreaterThan => CompareRelation::GreaterThan,
-        ComparisonOperator::GreaterEqual => CompareRelation::GreaterEqual,
-    };
+    let (relation, asserted) = op.relation_and_truth();
     let condition = crate::kernel::machine_integer::comparison::stored_logical_comparison(
         format,
         relation,
@@ -921,7 +906,7 @@ fn retained_word_comparison(
         .operand_view()
         .constant()
         .is_none()
-        .then(|| Proposition::condition_is(condition, op != ComparisonOperator::NotEqual))
+        .then(|| Proposition::condition_is(condition, asserted))
 }
 
 /// Call assembly retains machine results while subsequent arguments branch.
