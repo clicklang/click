@@ -65,6 +65,12 @@ pub(in crate::kernel) fn execution_machine_cast(
                 encoding: E::UInt64FromInt64 | E::UInt64From32 | E::UInt64FromInt32,
                 ..
             } => Some(cast_root(root, T::UInt64, T::Int64)),
+            // A binary producer records its own operation format. Read its
+            // result at the signed type just as an explicit proof cast does,
+            // without wrapping the same bits in a second conversion.
+            _ if MachineOperandView::Shared(root).binary().is_some() => {
+                Some(cast_root(root, T::UInt64, T::Int64))
+            }
             KernelTermNode::MachineLiteral(_)
             | KernelTermNode::Variable(_)
             | KernelTermNode::MemoryLoad { .. } => {
@@ -296,6 +302,26 @@ fn cast_wide(value: &SpecValue, target: ProgramType) -> Option<KernelTerm> {
         conversion_operand(root, source)
             .checking_machine_cast_preserving_sign_pairs(source, destination),
     )
+}
+
+#[test]
+fn signed_quotient_reading_matches_the_explicit_cast() {
+    use crate::kernel::{ExecutionValue, MachineBinaryOp, test_terms};
+    use MachineIntegerType as T;
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let value = test_terms::uint64_binary(
+        MachineBinaryOp::Divide,
+        test_terms::uint64_var(Variable(995_854)),
+        test_terms::uint64_literal(3),
+    );
+    let expected = cast_root(&value, T::UInt64, T::Int64);
+    let result = execution_machine_cast(
+        &ExecutionValue::Shared(value),
+        T::Int64,
+        IntegerCastMode::UInt64BitsToInt64,
+    );
+    assert_eq!(result, Some(expected));
 }
 
 #[test]

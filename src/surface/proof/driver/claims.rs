@@ -3875,8 +3875,15 @@ fn close_post_execution_claims_with_solve<'a, 'e, 'f>(
                             )
                         })
                         .unwrap_or_default();
+                    // step_error already names the current proof. Keep a
+                    // separate origin only when the outcome came from another one.
+                    let origin = if scope.body().claim_label().printed() == proof_label {
+                        String::new()
+                    } else {
+                        format!("`{proof_label}` ")
+                    };
                     return Err(scope.body().step_error(format!(
-                        "`{proof_label}` path {path_index}, tactic {tactic_index}: checked outcome `{closer_name}` search did not retain a complete proof for `{claim_label}`{detail}{transition_detail}",
+                        "{origin}path {path_index}, tactic {tactic_index}: checked outcome `{closer_name}` search did not retain a complete proof for `{claim_label}`{detail}{transition_detail}",
                     )).with_proof_refusal(crate::surface::ProofRefusal::UnsuccessfulSearch).with_check_observations(checks).with_search_failures(search.finish()));
                 };
                 search.succeed();
