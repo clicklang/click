@@ -159,6 +159,7 @@ struct tree_node* tree_root_of(struct tree_node* node, struct tree_node* parent)
             match c.model {
                 Context::Top => { close(); },
                 Context::Left(identity, grandparent, value, sibling_model, up_model) => {
+                    finish();
                     have plug(up_model,
                               HeapTree::Node(identity, value, t.model, sibling_model))
                         == plug(old(c.model), old(t.model)) by {
@@ -180,6 +181,7 @@ struct tree_node* tree_root_of(struct tree_node* node, struct tree_node* parent)
                     });
                 },
                 Context::Right(identity, grandparent, value, sibling_model, up_model) => {
+                    finish();
                     have plug(up_model,
                               HeapTree::Node(identity, value, sibling_model, t.model))
                         == plug(old(c.model), old(t.model)) by {

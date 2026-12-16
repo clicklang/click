@@ -41,11 +41,13 @@ int32 recursive_loop(int32 n) {
         initialize by close();
         maintain by {
             if n > 0 {
+                finish();
                 step();
                 step();
                 close();
                 step();
             } else {
+                finish();
                 step();
                 step();
                 close();

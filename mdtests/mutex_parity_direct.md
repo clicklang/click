@@ -73,6 +73,7 @@ int32 alternate_mutex(struct parity_mutex *object, int32 n) {
             maintain by {
                 have i < 2147483647 by { deduce(i < n); }
                 if i % 2 == 0 {
+                    finish();
                     have (i + 1) % 2 == 1 by apply(even_successor(i));
                     have i % 2 != 1 by close();
                     step();
@@ -80,6 +81,7 @@ int32 alternate_mutex(struct parity_mutex *object, int32 n) {
                     step();
                     have i % 2 == 1 by close();
                 } else {
+                    finish();
                     have (i + 1) % 2 == 0 by apply(odd_successor(i));
                     have 0 <= i % 2 by { deduce(0 <= i); }
                     have 1 <= i % 2 by apply(nonzero_nonnegative(i % 2));

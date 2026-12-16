@@ -165,12 +165,14 @@ void chain_countdown_decided(int32 n) {
                     let { rest: r } = unfold(c);
                     match r.model {
                         Chain::Nil => {
+                            finish();
                             unfold(r);
                             step();
                             branch { true => { step(); } false => { step(); } }
                             let c = fold(chain(n), { model: Chain::Nil });
                         },
                         Chain::Link(rest2_model) => {
+                            finish();
                             let { rest: r2 } = unfold(r);
                             step();
                             branch { true => { step(); } false => { step(); } }

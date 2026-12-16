@@ -23,9 +23,11 @@ int32 sometimes_stuck(int32 n, int32 choose) {
         invariant n >= 0;
         maintain by {
             if choose == 0 {
+                finish();
                 have 0 <= to_integer(n - 1);
                 step(); step();
             } else {
+                finish();
                 step(); step();
             }
         }

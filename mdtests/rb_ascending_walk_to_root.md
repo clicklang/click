@@ -325,6 +325,7 @@ struct rb_node* rb_root_of(struct rb_node* node, struct rb_node* parent,
                     close();
                 },
                 Context::Left(identity, grandparent, color, sibling_model, up_model) => {
+                    finish();
                     have ctx_reroot(Context::Left(identity, grandparent, color,
                                                   sibling_model, up_model), parent)
                         == Context::Left(parent, grandparent, color,
@@ -373,6 +374,7 @@ struct rb_node* rb_root_of(struct rb_node* node, struct rb_node* parent,
                     });
                 },
                 Context::Right(identity, grandparent, color, sibling_model, up_model) => {
+                    finish();
                     have ctx_reroot(Context::Right(identity, grandparent, color,
                                                    sibling_model, up_model), parent)
                         == Context::Right(parent, grandparent, color,

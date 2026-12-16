@@ -202,6 +202,7 @@ struct rb_node* rb_up_while_right_child(struct rb_node* node, struct rb_node* pa
             match c.model {
                 Context::Top => { close(); },
                 Context::Left(identity, grandparent, color, sibling_model, up_model) => {
+                    finish();
                     have plug(up_model,
                               RbTree::Node(identity, color, t.model, sibling_model))
                         == plug(old(c.model), old(t.model)) by {
@@ -223,6 +224,7 @@ struct rb_node* rb_up_while_right_child(struct rb_node* node, struct rb_node* pa
                     });
                 },
                 Context::Right(identity, grandparent, color, sibling_model, up_model) => {
+                    finish();
                     have plug(up_model,
                               RbTree::Node(identity, color, sibling_model, t.model))
                         == plug(old(c.model), old(t.model)) by {

@@ -24,8 +24,10 @@ int32 fill(uint32 x) {
         initialize by { close(); }
         maintain by {
             if x == 3u32 {
+                finish();
                 step();
             } else {
+                finish();
                 step();
             }
         }

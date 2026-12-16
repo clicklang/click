@@ -37,12 +37,14 @@ int32 phase_count(int32 n) {
         initialize by close();
         maintain by {
             if j > 0 {
+                finish();
                 have 0 <= to_integer(j - 1);
                 step();
                 step();
                 have j >= 0 by { deduce(0 <= j); }
                 close();
             } else {
+                finish();
                 have 0 <= to_integer(i - 1);
                 step();
                 step();
