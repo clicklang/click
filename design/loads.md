@@ -27,12 +27,13 @@ is a load decoded at a pointer type.
 
 ## Problem
 
-A value loaded from memory has six encodings today, each with its own identity,
-store lookup and raising:
+The original inventory found six encodings of a load. They differed in
+identity, store lookup and raising.
 
-1. `OldMachineTerm::MemoryLoad(point, address, LoadKind)`, with fourteen kinds:
-   every integer width and signedness, `Bits64`, both floats and
-   `Abstract(T)`.
+1. A written scalar load carried a point, an address and a `LoadKind`.
+   The fourteen kinds included every integer width and signedness,
+   `Bits64`, both floats and `Abstract(T)`. The selected read is now
+   retained by `WrittenMachineRead` with the producer's point and address.
 2. `AlgebraicTermNode::MemoryLoad`, for specification values held in memory.
 3. `KernelTermNode::MemoryLoad`, the shared mirror.
 4. `AddressBase::LoadedPointer(PointerLoadId)`, for pointer loads, with

@@ -318,16 +318,14 @@ refers to one through a state form such as `at(region(3).entry, x)` or
   the sanctioned display direction: rendering a variable as source syntax
   is the printer's job, distinct from the forbidden comparison-side
   expansion.
-- **Naming cells makes terms a DAG, so rewriting must follow identity.** A
-  load term carries a whole state and a state's cells hold further load
-  terms, so one named cell per unfolded child nests states one level per
-  child. Rewriting a variable therefore visits each *interned* state once,
-  not once per path that reaches it: states are interned, so the rewrite of
-  one is a pure function of its arena id and the substituted pair, and
-  `substitute_bitvector_variable_in_shared_memory` keys this substitution's
-  answers on that id. The curve is pinned by
-  `variable_substitution_visits_each_state_once_per_rewrite`, and
-  `click profile` charges the work to the named operation
+- **Reuse results for shared memory states.** A named load carries a
+  state whose cells can refer to further loads. A quantified address
+  such as `m[p + j]` can mention the binder `j` even when the state does
+  not. `substitute_bitvector_variable_in_memory` checks
+  `MEMORY_LACKS_VARIABLE` using the interned state's arena identity and
+  the variable. If a rewrite leaves the interned state unchanged,
+  subsequent substitutions can skip it. Restoring the arena clears
+  these entries. `click profile` charges each traversal to
   `substitution: state rewrite`.
 
 Deep memory canonicalization preserves numeric seeded and state-copy runs
