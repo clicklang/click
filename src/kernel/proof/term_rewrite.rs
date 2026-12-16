@@ -8,8 +8,6 @@ use crate::kernel::reasoning::variable_collection::conversion_leaf;
 
 use crate::kernel::IntegerReadForm;
 use crate::kernel::MachineCastSpelling;
-#[cfg(test)]
-use crate::kernel::OldMachineTerm;
 use crate::kernel::*;
 use crate::kernel::{
     AlgebraicResultMatchArm, AlgebraicTerm, AlgebraicTermNode, AlgebraicValue, PureFunctionArgument,
@@ -9753,21 +9751,22 @@ mod tests {
     fn written_call_keys_skip_unselected_arguments_without_export() {
         let _session = VerificationSession::enter();
         let format = MachineIntegerType::Int32;
-        let call = |name: &str, arguments| OldMachineTerm::PureFunctionApplication {
-            name: name.into(),
-            arguments,
-        };
+        use crate::kernel::test_terms::{int32_variable, selected_word_call};
         let work = [2, 256].map(|arity| {
-            let variable = |id| OldMachineTerm::var(Variable(id));
-            let large = call("large", vec![variable(996_040); arity]);
-            let outer = |id| call("f", vec![call("g", vec![variable(id), large.clone()])]);
-            let native = outer(996_041);
+            let variable = |id| WrittenWordSlot::rewritten_argument(int32_variable(id)).unwrap();
+            let outer = |id| {
+                let large = WrittenWordSlot::untyped_call(
+                    "large".into(),
+                    (0..arity).map(|_| variable(996_040)),
+                );
+                let nested = WrittenWordSlot::untyped_call("g".into(), [variable(id), large]);
+                KernelTerm::written_word_call(format, "f".into(), [nested])
+            };
+            let written = outer(996_041);
             let other = outer(996_042);
-            let written = KernelTerm::owned_written_machine_operand(format, native.clone());
-            let observed = KernelTerm::machine_observation_leaf(
-                format,
-                SharedMachineIntegerTerm::intern(format, native.clone()),
-            );
+            let observed =
+                KernelTerm::machine_observation_leaf(format, selected_word_call(format, &written));
+            let (other_name, other_slots) = other.node().written_word_slots().unwrap();
             let exports = KernelTermExport::machine_export_count();
             [written, observed].map(|root| {
                 let operand = MachineOperandView::Shared(&root);
@@ -9784,10 +9783,13 @@ mod tests {
                 };
                 let key = ScalarStorageKey::for_written_call(name, slots);
                 let (matched, work) = crate::instrumentation::measure_deterministic_work(|| {
-                    key.matches_native(&other)
+                    key.matches_written_call(other_name, other_slots)
                 });
-                assert!(!matched);
-                assert!(key.matches_native(&native));
+                assert_eq!(matched, Some(false));
+                assert_eq!(key.matches_written_call(name, slots), Some(true));
+                assert_eq!(key.matches_written_call(name, &[]), Some(false));
+                assert_eq!(key.matches_written_call("different", slots), Some(false));
+                assert!(!other.node().written_call_has_native_output());
                 assert!(!root.node().written_call_has_native_output());
                 assert!(!inner.has_native_output());
                 assert!(!large.has_native_output());
@@ -9863,16 +9865,19 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let format = MachineIntegerType::Int32;
         let ty = KernelType::Program(format.program_type());
-        let application = |name: &str| {
-            SharedPureApplication::intern_fixture(
-                name.into(),
-                vec![PureFunctionArgument::Value(crate::kernel::int32(
-                    crate::kernel::StoredMachineTerm::variable(
-                        crate::kernel::MachineIntegerType::Int32,
-                        Variable(10_993_711),
-                    ),
-                ))],
+        use crate::kernel::execution_value::storage_keys::ScalarAtom;
+        use crate::kernel::primitives::ApplicationArgumentView;
+        let argument = |id| {
+            PureFunctionArgument::SharedMachine(
+                SharedMachineIntegerTerm::from_shared(
+                    format,
+                    crate::kernel::test_terms::int32_variable(id),
+                )
+                .unwrap(),
             )
+        };
+        let application = |name: &str| {
+            SharedPureApplication::intern_fixture(name.into(), vec![argument(10_993_711)])
         };
         let count = KernelTerm::application_count(&application("counted"))
             .with_machine_observation_type(format);
@@ -9883,36 +9888,20 @@ mod tests {
         );
         let exports = KernelTermExport::machine_export_count();
 
-        for (root, same, other) in [
-            (
-                &count,
-                OldMachineTerm::PureApplicationCount(application("counted")),
-                OldMachineTerm::PureApplicationCount(application("other")),
-            ),
-            (
-                &call,
-                OldMachineTerm::ClickFunctionApplication {
-                    name: "matched_call".into(),
-                    arguments: KernelTermExport::default().machine_call_arguments(
-                        match call.node() {
-                            KernelTermNode::Call { arguments, .. } => arguments,
-                            _ => unreachable!(),
-                        },
-                    ),
-                    declared: crate::kernel::DeclaredResultType::int32(),
-                },
-                OldMachineTerm::ClickFunctionApplication {
-                    name: "other_call".into(),
-                    arguments: Vec::new(),
-                    declared: crate::kernel::DeclaredResultType::int32(),
-                },
-            ),
-        ] {
-            let key = root.scalar_storage_key();
-            assert!(key.matches_native(&same));
-            assert!(!key.matches_native(&other));
-            assert!(!root.has_cached_machine_leaf());
+        let key = count.scalar_storage_key();
+        for (name, expected) in [("counted", true), ("other", false)] {
+            let atom = ScalarAtom::ApplicationCount(application(name).identity());
+            assert_eq!(key.atom() == Some(&atom), expected);
         }
+
+        let key = call.scalar_storage_key();
+        let arguments = [argument(10_993_712)];
+        let inputs = || arguments.iter().map(ApplicationArgumentView::Descriptor);
+        assert!(key.matches_call("matched_call", inputs()));
+        assert!(!key.matches_call("other_call", inputs()));
+        assert!(!key.matches_call("matched_call", std::iter::empty()));
+        assert!(!count.has_cached_machine_leaf());
+        assert!(!call.has_cached_machine_leaf());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 

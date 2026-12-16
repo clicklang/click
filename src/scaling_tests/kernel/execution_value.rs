@@ -834,13 +834,20 @@ fn call_key_checks_compare_algebraic_arguments_without_reimport() {
         let call =
             crate::kernel::SharedPureApplication::intern_fixture("probe".into(), args.to_vec());
         let key = ScalarStorageKey::captured_call(&call);
+        let matches = |name: &str, args: &[PureFunctionArgument]| {
+            key.matches_call(
+                name,
+                args.iter()
+                    .map(crate::kernel::primitives::ApplicationArgumentView::Descriptor),
+            )
+        };
         let (matched, again) = crate::instrumentation::measure_deterministic_work(|| {
-            (0..32).all(|_| key.matches_call("probe", &args.clone()))
+            (0..32).all(|_| matches("probe", &args.clone()))
         });
         assert!(matched, "size {size}: the call matches its own key");
-        assert!(!key.matches_call("other", &args));
-        assert!(!key.matches_call("probe", &[]));
-        assert!(!key.matches_call("probe", &[PureFunctionArgument::algebraic(leaf)]));
+        assert!(!matches("other", &args));
+        assert!(!matches("probe", &[]));
+        assert!(!matches("probe", &[PureFunctionArgument::algebraic(leaf)]));
         assert!(!call.has_native_call_output());
         assert_eq!(
             *repeated.get_or_insert(again),

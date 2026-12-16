@@ -653,11 +653,7 @@ impl<'a> BooleanOperandView<'a> {
         Some((
             *format,
             *operation,
-            arguments.each_ref().map(|root| {
-                root.predicate_operand_view(crate::kernel::BitvectorComparisonOp::Overflows(
-                    *format, *operation,
-                ))
-            }),
+            arguments.each_ref().map(MachineOperandView::Shared),
         ))
     }
 
@@ -703,63 +699,7 @@ impl<'a> BooleanOperandView<'a> {
         [MachineOperandView<'a>; 2],
     )> {
         let (format, relation, roots) = self.comparison_roots()?;
-        let operator = crate::kernel::BitvectorComparisonOp::Compare(format, relation);
-        Some((
-            format,
-            relation,
-            roots.map(|root| root.predicate_operand_view(operator)),
-        ))
-    }
-}
-
-fn graph_predicate_operand(
-    root: &KernelTerm,
-    supports_nested_call: bool,
-) -> MachineOperandView<'_> {
-    if supports_nested_call
-        && root.ty() == &KernelType::Program(ProgramType::Int32)
-        && root.node().nested_int32_word_call_key().is_some()
-    {
-        return MachineOperandView::Shared(root);
-    }
-    written_predicate_operand(root)
-}
-
-fn written_predicate_operand(root: &KernelTerm) -> MachineOperandView<'_> {
-    if root.ty() == &KernelType::Program(ProgramType::UInt64)
-        && matches!(
-            root.integer_read_form(),
-            Some(crate::kernel::IntegerReadForm::Slot(..))
-        )
-    {
-        return MachineOperandView::Shared(root);
-    }
-    match root.node() {
-        KernelTermNode::WrittenMachine(input) => MachineOperandView::Old(input.value()),
-        _ => MachineOperandView::Shared(root),
-    }
-}
-
-impl KernelTerm {
-    pub(in crate::kernel) fn predicate_operand_view(
-        &self,
-        operator: crate::kernel::BitvectorComparisonOp,
-    ) -> MachineOperandView<'_> {
-        use crate::kernel::BitvectorComparisonOp;
-        let supports_nested_call = matches!(
-            operator,
-            BitvectorComparisonOp::Overflows(
-                MachineIntegerType::Int32,
-                crate::kernel::OverflowOperation::Add,
-            ) | BitvectorComparisonOp::Compare(
-                MachineIntegerType::Int32,
-                CompareRelation::LessThan
-                    | CompareRelation::LessEqual
-                    | CompareRelation::GreaterThan
-                    | CompareRelation::GreaterEqual,
-            )
-        );
-        graph_predicate_operand(self, supports_nested_call)
+        Some((format, relation, roots.map(MachineOperandView::Shared)))
     }
 }
 

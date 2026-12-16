@@ -207,7 +207,9 @@ impl<'a> ApplicationInputs<'a> {
         })
     }
 
-    fn iter(self) -> impl ExactSizeIterator<Item = ApplicationArgumentView<'a>> {
+    fn iter(
+        self,
+    ) -> impl ExactSizeIterator<Item = ApplicationArgumentView<'a>> + DoubleEndedIterator {
         (0..self.len()).map(move |index| self.get(index).expect("index within call arity"))
     }
 }
@@ -222,7 +224,7 @@ pub(in crate::kernel) enum ApplicationSlot {
 }
 
 impl ApplicationSlot {
-    pub(in crate::kernel::primitives) fn view(&self) -> ApplicationArgumentView<'_> {
+    pub(in crate::kernel) fn view(&self) -> ApplicationArgumentView<'_> {
         match self {
             Self::Scalar { producer, .. } => ApplicationArgumentView::Scalar(producer),
             Self::Input(argument) => ApplicationArgumentView::Descriptor(argument),
@@ -943,7 +945,7 @@ impl SharedPureApplication {
     }
     pub(crate) fn argument_views(
         &self,
-    ) -> impl ExactSizeIterator<Item = ApplicationArgumentView<'_>> {
+    ) -> impl ExactSizeIterator<Item = ApplicationArgumentView<'_>> + DoubleEndedIterator {
         self.inputs().iter()
     }
     pub(in crate::kernel) fn written_scalar_argument(

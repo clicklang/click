@@ -317,6 +317,93 @@ fn selecting_an_unsized_word_slot_is_constant_work_and_leaves_native_outputs_col
 }
 
 #[test]
+fn predicate_views_leave_both_word_calls_cold_at_every_arity() {
+    use crate::kernel::{
+        BooleanOperandView, CompareRelation, OverflowOperation, VerificationSession,
+    };
+    for format in [MachineIntegerType::Int32, MachineIntegerType::UInt64] {
+        for arity in [2, 32, 512] {
+            let _session = VerificationSession::enter();
+            let calls = ["predicate_left", "predicate_right"].map(|name| {
+                KernelTerm::written_word_call(
+                    format,
+                    name.into(),
+                    (0..arity).map(|i| {
+                        let root = roots::machine_variable(format, Variable(1_002_010 + i));
+                        WrittenWordSlot::rewritten_argument(root).unwrap()
+                    }),
+                )
+            });
+            let predicates = [
+                KernelTerm::boolean_comparison_raw(format, CompareRelation::Equal, calls.clone()),
+                KernelTerm::boolean_overflow_raw(
+                    format,
+                    OverflowOperation::Subtract,
+                    calls.clone(),
+                ),
+            ];
+            let exports = KernelTermExport::machine_export_count();
+            for predicate in &predicates {
+                let ((_, views), work) = crate::instrumentation::measure_deterministic_work(|| {
+                    BooleanOperandView::Shared(predicate)
+                        .machine_predicate()
+                        .unwrap()
+                });
+                assert_eq!(work, 0, "{format:?}, arity {arity}");
+                for (view, expected) in views.into_iter().zip(&calls) {
+                    assert!(
+                        matches!(view, MachineOperandView::Shared(root) if root.id() == expected.id())
+                    );
+                    assert!(!expected.node().written_call_has_native_output());
+                }
+            }
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+        }
+    }
+}
+
+#[test]
+fn machine_syntax_order_stops_at_the_first_unequal_call_argument() {
+    use crate::kernel::{VerificationSession, machine_operand_syntax_cmp};
+    let mut prefix_work = None;
+    for size in [2, 32, 512] {
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let call = |first, len| {
+            let slots = (0..len).map(|i| {
+                let name = if i == 0 { first } else { 1_002_605 + i };
+                let argument = roots::machine_variable(format, Variable(name));
+                WrittenWordSlot::untyped_call(
+                    "inner_order".into(),
+                    [WrittenWordSlot::rewritten_argument(argument).unwrap()],
+                )
+            });
+            KernelTerm::written_word_call(format, "outer_order".into(), slots)
+        };
+        let left = call(1_002_601, size + 1);
+        let right = call(1_002_602, size);
+        let shorter = call(1_002_601, size);
+        let order = |a, b| {
+            machine_operand_syntax_cmp(MachineOperandView::Shared(a), MachineOperandView::Shared(b))
+        };
+        let exports = KernelTermExport::machine_export_count();
+        let (result, work) =
+            crate::instrumentation::measure_deterministic_work(|| order(&left, &right));
+        assert!(result.is_lt());
+        assert_eq!(work, *prefix_work.get_or_insert(work));
+        assert!(order(&right, &left).is_gt());
+        assert!(order(&left, &shorter).is_gt());
+        for root in [&left, &right, &shorter] {
+            assert!(!root.node().written_call_has_native_output());
+            for slot in root.node().written_word_slots().unwrap().1 {
+                assert!(matches!(slot, WrittenWordSlot::Call(inner) if !inner.has_native_output()));
+            }
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+}
+
+#[test]
 fn nested_word_argument_selection_leaves_sibling_calls_cold() {
     use crate::kernel::{StoredMachineTerm, VerificationSession};
     let _session = VerificationSession::enter();

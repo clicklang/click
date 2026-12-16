@@ -81,48 +81,6 @@ impl AlgebraicStorageKey {
     pub(in crate::kernel) fn fingerprint(&self) -> u64 {
         self.0.fingerprint
     }
-    pub(super) fn matches_native_variable(&self, ty: &AlgebraicType, variable: Variable) -> bool {
-        let Node::List(parts) = &self.0.node else {
-            return false;
-        };
-        let [key_type, kind, key_var] = parts.as_slice() else {
-            return false;
-        };
-        matches!(&key_type.0.node, Node::Atom(Atom::Type(found)) if found == ty)
-            && matches!(&kind.0.node, Node::Atom(Atom::Tag(0)))
-            && matches!(&key_var.0.node, Node::Atom(Atom::Variable(found)) if *found == variable)
-    }
-
-    pub(in crate::kernel) fn matches_native_term(&self, value: &AlgebraicTerm) -> bool {
-        match &value.node {
-            AlgebraicTermNode::Variable(variable) => {
-                self.matches_native_variable(&value.algebraic_type, *variable)
-            }
-            _ => *self == Self::native(value),
-        }
-    }
-
-    pub(in crate::kernel) fn matches_native_field(&self, value: &AlgebraicValue) -> bool {
-        if let Some((ty, variable)) = Self::native_program_variable(value) {
-            let Node::List(parts) = &self.0.node else {
-                return false;
-            };
-            let [tag, payload] = parts.as_slice() else {
-                return false;
-            };
-            let Node::List(payload) = &payload.0.node else {
-                return false;
-            };
-            let [_, key] = payload.as_slice() else {
-                return false;
-            };
-            return matches!(tag.0.node, Node::Atom(Atom::Tag(0)))
-                && matches!(&key.0.node, Node::Atom(Atom::Program(ProgramStorageKey::Scalar(carrier, key)))
-                    if *carrier == ty && key.atom() == Some(&ScalarAtom::Variable(variable)));
-        }
-        *self == Self::native_field(value)
-    }
-
     fn native_program_variable(value: &AlgebraicValue) -> Option<(ProgramType, Variable)> {
         let AlgebraicValue::Program(program) = value else {
             return None;

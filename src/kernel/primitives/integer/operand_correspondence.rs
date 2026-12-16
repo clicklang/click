@@ -537,6 +537,7 @@ pub(crate) fn machine_operand_syntax_cmp(
 
     enum Task<'a, 'b> {
         Pair(V<'a>, V<'b>),
+        CallArguments(MachineCallWords<'a>, MachineCallWords<'b>, usize),
         MatchArms(V<'a>, V<'b>, usize),
         Order(Ordering),
     }
@@ -546,6 +547,31 @@ pub(crate) fn machine_operand_syntax_cmp(
         let (a, b) = match task {
             Task::Order(order) if !order.is_eq() => return order,
             Task::Order(_) => continue,
+            Task::CallArguments(left, right, index) => {
+                if index == left.len().min(right.len()) {
+                    let order = left.len().cmp(&right.len());
+                    if !order.is_eq() {
+                        return order;
+                    }
+                    continue;
+                }
+                // Leave later slots unopened until this pair compares equal.
+                if let (Some((a, children_a)), Some((b, children_b))) = (
+                    left.retained_untyped_call(index),
+                    right.retained_untyped_call(index),
+                ) {
+                    let order = a.cmp(b);
+                    if !order.is_eq() {
+                        return order;
+                    }
+                    pending.push(Task::CallArguments(left, right, index + 1));
+                    pending.push(Task::CallArguments(children_a, children_b, 0));
+                    continue;
+                }
+                let pair = (left.get(index).unwrap(), right.get(index).unwrap());
+                pending.push(Task::CallArguments(left, right, index + 1));
+                pair
+            }
             Task::MatchArms(left, right, index) => {
                 let left_arm = match_arm(left, index);
                 let right_arm = match_arm(right, index);
@@ -640,13 +666,7 @@ pub(crate) fn machine_operand_syntax_cmp(
             if !order.is_eq() {
                 return order;
             }
-            pending.push(Task::Order(aa.len().cmp(&ba.len())));
-            pending.extend(
-                aa.iter()
-                    .zip(ba.iter())
-                    .rev()
-                    .map(|(a, b)| Task::Pair(a, b)),
-            );
+            pending.push(Task::CallArguments(aa, ba, 0));
             continue;
         }
         if a.is_match() && b.is_match() {
