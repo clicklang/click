@@ -5301,13 +5301,10 @@ fn mirrored_order_goal(goal: &Proposition) -> Option<Proposition> {
         ));
     }
     let (format, relation, [left, right]) = condition.producer_view().comparison()?;
-    let reversed = match relation {
-        CompareRelation::LessThan => CompareRelation::GreaterThan,
-        CompareRelation::LessEqual => CompareRelation::GreaterEqual,
-        CompareRelation::GreaterThan => CompareRelation::LessThan,
-        CompareRelation::GreaterEqual => CompareRelation::LessEqual,
-        CompareRelation::Equal => return None,
-    };
+    if relation == CompareRelation::Equal {
+        return None;
+    }
+    let reversed = relation.mirrored();
     Some(Proposition::condition_is(
         StoredConditionTerm::written_machine_comparison(format, reversed, [right, left]),
         *value,

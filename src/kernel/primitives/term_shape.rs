@@ -250,7 +250,7 @@ impl Ord for BitvectorComparisonOp {
 
 impl CompareRelation {
     /// The same comparison with its operands exchanged.
-    pub(in crate::kernel) fn mirrored(self) -> Self {
+    pub(crate) fn mirrored(self) -> Self {
         match self {
             Self::Equal => Self::Equal,
             Self::LessThan => Self::GreaterThan,
@@ -258,6 +258,17 @@ impl CompareRelation {
             Self::GreaterThan => Self::LessThan,
             Self::GreaterEqual => Self::LessEqual,
         }
+    }
+
+    /// Equality has no complement in this relation set.
+    pub(in crate::kernel) fn order_complement(self) -> Option<Self> {
+        Some(match self {
+            Self::LessThan => Self::GreaterEqual,
+            Self::LessEqual => Self::GreaterThan,
+            Self::GreaterThan => Self::LessEqual,
+            Self::GreaterEqual => Self::LessThan,
+            Self::Equal => return None,
+        })
     }
 
     pub(crate) fn holds<T: Ord>(self, left: T, right: T) -> bool {
