@@ -9,6 +9,30 @@ use crate::kernel::test_terms::{
 };
 use crate::kernel::{CompareRelation, MachineIntegerType, OverflowOperation};
 
+#[track_caller]
+fn elaborate_test_expression(
+    expression: &SyntaxTerm,
+    state: &ExecutionState,
+) -> crate::kernel::SpecExpression {
+    crate::surface::lowering::elaborate_fixed_state_expression(
+        expression,
+        BTreeMap::new(),
+        state,
+        None,
+        ProgramValueBindings::new(),
+        ProgramValueBindings::new(),
+        None,
+        &RecordedStates::new(),
+        SpecDefinitions::new(
+            &PredicateEnvironment::new(&[]),
+            &ClickFunctionEnvironment::new(&[]),
+        ),
+        BTreeSet::new(),
+        BTreeMap::new(),
+    )
+    .unwrap()
+}
+
 /// The comparison kept as written over two roots.
 fn root_comparison(
     format: MachineIntegerType,
@@ -7129,23 +7153,7 @@ fn float_bit_literals_round_trip_exact_native_values() {
                     "{text}, rust={rust}"
                 );
             }
-            let spec = crate::surface::lowering::elaborate_fixed_state_expression(
-                expression,
-                BTreeMap::new(),
-                &state,
-                None,
-                ProgramValueBindings::new(),
-                ProgramValueBindings::new(),
-                None,
-                &RecordedStates::new(),
-                SpecDefinitions::new(
-                    &PredicateEnvironment::new(&[]),
-                    &ClickFunctionEnvironment::new(&[]),
-                ),
-                BTreeSet::new(),
-                BTreeMap::new(),
-            )
-            .unwrap();
+            let spec = elaborate_test_expression(expression, &state);
             let (restored, obligations) = crate::kernel::evaluate_checked_resource_value(
                 &state,
                 &spec,
@@ -7327,23 +7335,10 @@ fn float_pointer_casts_round_trip_native_load_spelling() {
                 "function probe(p: uint8*) -> {spelling} {{ {text} }}"
             ))
             .unwrap_or_else(|error| panic!("{text}: {error}"));
-            let spec = crate::surface::lowering::elaborate_fixed_state_expression(
+            let spec = elaborate_test_expression(
                 parsed.click_function_definitions()[0].body().unwrap(),
-                BTreeMap::new(),
                 &state,
-                None,
-                ProgramValueBindings::new(),
-                ProgramValueBindings::new(),
-                None,
-                &RecordedStates::new(),
-                SpecDefinitions::new(
-                    &PredicateEnvironment::new(&[]),
-                    &ClickFunctionEnvironment::new(&[]),
-                ),
-                BTreeSet::new(),
-                BTreeMap::new(),
-            )
-            .unwrap();
+            );
             let (value, _) = crate::kernel::evaluate_checked_resource_value(
                 &state,
                 &spec,
@@ -7438,23 +7433,7 @@ fn a_boolean_cell_read_round_trips_as_a_typed_load() {
     let parsed = parser::parse(&format!("function probe(p: uint8[]) -> Bool {{ {text} }}"))
         .expect("typed Boolean load parses");
     let expression = parsed.click_function_definitions()[0].body().unwrap();
-    let spec = crate::surface::lowering::elaborate_fixed_state_expression(
-        expression,
-        BTreeMap::new(),
-        &state,
-        None,
-        ProgramValueBindings::new(),
-        ProgramValueBindings::new(),
-        None,
-        &RecordedStates::new(),
-        SpecDefinitions::new(
-            &PredicateEnvironment::new(&[]),
-            &ClickFunctionEnvironment::new(&[]),
-        ),
-        BTreeSet::new(),
-        BTreeMap::new(),
-    )
-    .unwrap();
+    let spec = elaborate_test_expression(expression, &state);
     let (value, _) = crate::kernel::evaluate_checked_resource_value(
         &state,
         &spec,
@@ -7582,23 +7561,7 @@ fn common_float_reads_round_trip_existing_cast_dereference_syntax() {
         ))
         .unwrap();
         let expression = parsed.click_function_definitions()[0].body().unwrap();
-        let spec = crate::surface::lowering::elaborate_fixed_state_expression(
-            expression,
-            BTreeMap::new(),
-            &state,
-            None,
-            ProgramValueBindings::new(),
-            ProgramValueBindings::new(),
-            None,
-            &RecordedStates::new(),
-            SpecDefinitions::new(
-                &PredicateEnvironment::new(&[]),
-                &ClickFunctionEnvironment::new(&[]),
-            ),
-            BTreeSet::new(),
-            BTreeMap::new(),
-        )
-        .unwrap();
+        let spec = elaborate_test_expression(expression, &state);
         let (value, _) = crate::kernel::evaluate_checked_resource_value(
             &state,
             &spec,
@@ -7725,23 +7688,10 @@ fn click_float_unary_negation_preserves_positive_zero_sign() {
         let parsed =
             parser::parse(&format!("function negate_zero() -> {ty} {{ -{bits}(0) }}")).unwrap();
         let state = ExecutionState::new();
-        let spec = crate::surface::lowering::elaborate_fixed_state_expression(
+        let spec = elaborate_test_expression(
             parsed.click_function_definitions()[0].body().unwrap(),
-            BTreeMap::new(),
             &state,
-            None,
-            ProgramValueBindings::new(),
-            ProgramValueBindings::new(),
-            None,
-            &RecordedStates::new(),
-            SpecDefinitions::new(
-                &PredicateEnvironment::new(&[]),
-                &ClickFunctionEnvironment::new(&[]),
-            ),
-            BTreeSet::new(),
-            BTreeMap::new(),
-        )
-        .unwrap();
+        );
         let (value, _) = crate::kernel::evaluate_checked_resource_value(
             &state,
             &spec,
@@ -7807,23 +7757,7 @@ fn click_float_unary_negation_preserves_bits_and_symbolic_operands() {
             let value = KernelTermExport::float(&source).unwrap();
             let expected = KernelTermExport::float(&expected).unwrap();
             let state = ExecutionState::new().with_local("x", value);
-            let spec = crate::surface::lowering::elaborate_fixed_state_expression(
-                body,
-                BTreeMap::new(),
-                &state,
-                None,
-                ProgramValueBindings::new(),
-                ProgramValueBindings::new(),
-                None,
-                &RecordedStates::new(),
-                SpecDefinitions::new(
-                    &PredicateEnvironment::new(&[]),
-                    &ClickFunctionEnvironment::new(&[]),
-                ),
-                BTreeSet::new(),
-                BTreeMap::new(),
-            )
-            .unwrap();
+            let spec = elaborate_test_expression(body, &state);
             for expression in [spec, SpecExpression::ProgramExpression(program.clone())] {
                 let (actual, obligations) = crate::kernel::evaluate_checked_resource_value(
                     &state,
@@ -7938,23 +7872,10 @@ fn common_float_arithmetic_round_trips_existing_operators() {
                 "function probe(x: {spelling}) -> {spelling} {{ {text} }}"
             ))
             .unwrap_or_else(|error| panic!("{text}: {error}"));
-            let spec = crate::surface::lowering::elaborate_fixed_state_expression(
+            let spec = elaborate_test_expression(
                 parsed.click_function_definitions()[0].body().unwrap(),
-                BTreeMap::new(),
                 &state,
-                None,
-                ProgramValueBindings::new(),
-                ProgramValueBindings::new(),
-                None,
-                &RecordedStates::new(),
-                SpecDefinitions::new(
-                    &PredicateEnvironment::new(&[]),
-                    &ClickFunctionEnvironment::new(&[]),
-                ),
-                BTreeSet::new(),
-                BTreeMap::new(),
-            )
-            .unwrap();
+            );
             let (value, _) = crate::kernel::evaluate_checked_resource_value(
                 &state,
                 &spec,
@@ -8341,23 +8262,7 @@ fn numeric_float_cast_spellings_match_native_conversions_and_round_trip() {
                 ))
                 .unwrap();
                 let expression = parsed.click_function_definitions()[0].body().unwrap();
-                let spec = crate::surface::lowering::elaborate_fixed_state_expression(
-                    expression,
-                    BTreeMap::new(),
-                    &state,
-                    None,
-                    ProgramValueBindings::new(),
-                    ProgramValueBindings::new(),
-                    None,
-                    &RecordedStates::new(),
-                    SpecDefinitions::new(
-                        &PredicateEnvironment::new(&[]),
-                        &ClickFunctionEnvironment::new(&[]),
-                    ),
-                    BTreeSet::new(),
-                    BTreeMap::new(),
-                )
-                .unwrap();
+                let spec = elaborate_test_expression(expression, &state);
                 let actual = crate::kernel::evaluate_checked_resource_value(
                     &state,
                     &spec,
@@ -8492,23 +8397,10 @@ fn common_float_conversions_round_trip_existing_casts() {
                     "function probe(x: {source_spelling}) -> {target_spelling} {{ {text} }}"
                 ))
                 .unwrap_or_else(|error| panic!("{text}: {error}"));
-                let spec = crate::surface::lowering::elaborate_fixed_state_expression(
+                let spec = elaborate_test_expression(
                     parsed.click_function_definitions()[0].body().unwrap(),
-                    BTreeMap::new(),
                     &state,
-                    None,
-                    ProgramValueBindings::new(),
-                    ProgramValueBindings::new(),
-                    None,
-                    &RecordedStates::new(),
-                    SpecDefinitions::new(
-                        &PredicateEnvironment::new(&[]),
-                        &ClickFunctionEnvironment::new(&[]),
-                    ),
-                    BTreeSet::new(),
-                    BTreeMap::new(),
-                )
-                .unwrap();
+                );
                 let (value, _) = crate::kernel::evaluate_checked_resource_value(
                     &state,
                     &spec,
@@ -8572,23 +8464,10 @@ fn common_float_to_integer_conversions_round_trip_with_definedness() {
                 "function probe(x: {source_spelling}) -> {target_spelling} {{ {text} }}"
             ))
             .unwrap_or_else(|error| panic!("{text}: {error}"));
-            let spec = crate::surface::lowering::elaborate_fixed_state_expression(
+            let spec = elaborate_test_expression(
                 parsed.click_function_definitions()[0].body().unwrap(),
-                BTreeMap::new(),
                 &state,
-                None,
-                ProgramValueBindings::new(),
-                ProgramValueBindings::new(),
-                None,
-                &RecordedStates::new(),
-                SpecDefinitions::new(
-                    &PredicateEnvironment::new(&[]),
-                    &ClickFunctionEnvironment::new(&[]),
-                ),
-                BTreeSet::new(),
-                BTreeMap::new(),
-            )
-            .unwrap();
+            );
             let (value, obligations) = crate::kernel::evaluate_checked_resource_value(
                 &state,
                 &spec,

@@ -480,18 +480,7 @@ fn check_trivial_record_parameter_copy(tools: bool) {
             3 => argument["span"]["file"] = "unlocked.cpp".into(),
             _ => unreachable!(),
         }
-        let bytes = serde_json::to_vec_pretty(&forged).unwrap();
-        use sha2::{Digest, Sha256};
-        let mut forged_lock = lock.clone();
-        lock_source_mut(&mut forged_lock)["artifact"]["sha256"] =
-            format!("{:x}", Sha256::digest(&bytes)).into();
-        lock_source_mut(&mut forged_lock)["artifact"]["bytes"] = bytes.len().into();
-        fs::write(project.artifact(), bytes).unwrap();
-        fs::write(
-            project.lock(),
-            serde_json::to_vec_pretty(&forged_lock).unwrap(),
-        )
-        .unwrap();
+        project.write_forged_artifact(&forged, &lock);
         assert!(
             load_import(&project.config()).is_err(),
             "mutation {mutation}"
@@ -552,7 +541,6 @@ struct View copy(const struct View& input) {
         let parsed = read_click_project(&path, &invalid).unwrap();
         assert!(verify_program_prepared_project(&parsed, &import).is_err());
     }
-    use sha2::{Digest, Sha256};
     let artifact: serde_json::Value =
         serde_json::from_slice(&fs::read(project.artifact()).unwrap()).unwrap();
     let lock: serde_json::Value =
@@ -580,17 +568,7 @@ struct View copy(const struct View& input) {
             }
             _ => unreachable!(),
         }
-        let bytes = serde_json::to_vec_pretty(&forged).unwrap();
-        let mut forged_lock = lock.clone();
-        lock_source_mut(&mut forged_lock)["artifact"]["sha256"] =
-            format!("{:x}", Sha256::digest(&bytes)).into();
-        lock_source_mut(&mut forged_lock)["artifact"]["bytes"] = bytes.len().into();
-        fs::write(project.artifact(), bytes).unwrap();
-        fs::write(
-            project.lock(),
-            serde_json::to_vec_pretty(&forged_lock).unwrap(),
-        )
-        .unwrap();
+        project.write_forged_artifact(&forged, &lock);
         let error = load_import(&project.config()).unwrap_err();
         if mutation == 3 {
             assert!(
@@ -811,7 +789,6 @@ int32 probe(struct View& target, const struct View& source) {
     fs::write(&path, source).unwrap();
     let click_project = read_click_project(&path, source).unwrap();
     verify_program_prepared_project(&click_project, &import).unwrap();
-    use sha2::{Digest, Sha256};
     let artifact: serde_json::Value =
         serde_json::from_slice(&fs::read(project.artifact()).unwrap()).unwrap();
     let lock: serde_json::Value =
@@ -827,17 +804,7 @@ int32 probe(struct View& target, const struct View& source) {
             2 => forged["functions"][0]["body"][0]["span"]["file"] = "unlocked.cpp".into(),
             _ => unreachable!(),
         }
-        let bytes = serde_json::to_vec_pretty(&forged).unwrap();
-        let mut forged_lock = lock.clone();
-        lock_source_mut(&mut forged_lock)["artifact"]["sha256"] =
-            format!("{:x}", Sha256::digest(&bytes)).into();
-        lock_source_mut(&mut forged_lock)["artifact"]["bytes"] = bytes.len().into();
-        fs::write(project.artifact(), bytes).unwrap();
-        fs::write(
-            project.lock(),
-            serde_json::to_vec_pretty(&forged_lock).unwrap(),
-        )
-        .unwrap();
+        project.write_forged_artifact(&forged, &lock);
         assert!(
             load_import(&project.config()).is_err(),
             "mutation {mutation}"
@@ -1190,6 +1157,22 @@ impl Project {
         .expect("lock the fixture's project");
     }
 
+    // Keep the lock consistent so loading exercises the mutated artifact itself.
+    fn write_forged_artifact(&self, forged: &serde_json::Value, lock: &serde_json::Value) {
+        use sha2::{Digest, Sha256};
+        let bytes = serde_json::to_vec_pretty(forged).unwrap();
+        let mut forged_lock = lock.clone();
+        lock_source_mut(&mut forged_lock)["artifact"]["sha256"] =
+            format!("{:x}", Sha256::digest(&bytes)).into();
+        lock_source_mut(&mut forged_lock)["artifact"]["bytes"] = bytes.len().into();
+        fs::write(self.artifact(), bytes).unwrap();
+        fs::write(
+            self.lock(),
+            serde_json::to_vec_pretty(&forged_lock).unwrap(),
+        )
+        .unwrap();
+    }
+
     fn artifact(&self) -> PathBuf {
         cpp_description::artifact(&self.config())
     }
@@ -1528,7 +1511,6 @@ uint64 probe(const struct Count& count) {
                 .is_err()
         );
     }
-    use sha2::{Digest, Sha256};
     let artifact: serde_json::Value =
         serde_json::from_slice(&fs::read(project.artifact()).unwrap()).unwrap();
     let lock: serde_json::Value =
@@ -1543,17 +1525,7 @@ uint64 probe(const struct Count& count) {
             3 => forged["reachable_functions"][0]["declared_noexcept"] = false.into(),
             _ => unreachable!(),
         }
-        let bytes = serde_json::to_vec_pretty(&forged).unwrap();
-        let mut forged_lock = lock.clone();
-        lock_source_mut(&mut forged_lock)["artifact"]["sha256"] =
-            format!("{:x}", Sha256::digest(&bytes)).into();
-        lock_source_mut(&mut forged_lock)["artifact"]["bytes"] = bytes.len().into();
-        fs::write(project.artifact(), bytes).unwrap();
-        fs::write(
-            project.lock(),
-            serde_json::to_vec_pretty(&forged_lock).unwrap(),
-        )
-        .unwrap();
+        project.write_forged_artifact(&forged, &lock);
         assert!(
             load_import(&project.config()).is_err(),
             "mutation {mutation}"
@@ -1933,7 +1905,6 @@ fn runtime_constant_evaluation_keeps_manifest_branch_selection_distinct_offline(
 
 #[test]
 fn boolean_primitive_artifacts_refuse_forged_types_contexts_and_locations() {
-    use sha2::{Digest, Sha256};
     for cpp in [
         "bool probe() noexcept { return __builtin_is_constant_evaluated(); }",
         "bool probe(int value) noexcept { return !value; }",
@@ -1954,17 +1925,7 @@ fn boolean_primitive_artifacts_refuse_forged_types_contexts_and_locations() {
                 2 => expression["span"]["file"] = "unlocked.h".into(),
                 _ => unreachable!(),
             }
-            let bytes = serde_json::to_vec_pretty(&forged).unwrap();
-            let mut forged_lock = lock.clone();
-            lock_source_mut(&mut forged_lock)["artifact"]["sha256"] =
-                format!("{:x}", Sha256::digest(&bytes)).into();
-            lock_source_mut(&mut forged_lock)["artifact"]["bytes"] = bytes.len().into();
-            fs::write(project.artifact(), bytes).unwrap();
-            fs::write(
-                project.lock(),
-                serde_json::to_vec_pretty(&forged_lock).unwrap(),
-            )
-            .unwrap();
+            project.write_forged_artifact(&forged, &lock);
             assert!(
                 load_import(&project.config()).is_err(),
                 "accepted mutation {mutation}"
@@ -4824,24 +4785,8 @@ fn mutable_pointer_dereference_and_reference_address_verify_offline() {
         .expect("verify pointer load/store and reference address through shared rules");
     assert_eq!(verified.len(), 6);
 
-    let execute = project_tactic_source_position(
-        &click_project,
-        &ProgramInputs::program(&import),
-        &claims::claim_in_project(
-            &click_project,
-            &ProgramInputs::program(&import),
-            "owns value;\n    ‸ensures",
-        ),
-        0,
-    )
-    .unwrap();
-    let expanded = expand_project_tactic_source_at(
-        &click_project,
-        &ProgramInputs::program(&import),
-        execute.line,
-        execute.column,
-    )
-    .expect("expand the pointer caller proof");
+    let expanded = expand_first_claim_tactic(&click_project, &import, "owns value;\n    ‸ensures")
+        .expect("expand the pointer caller proof");
     verify_program_prepared_project(&click_project.with_entry_source(expanded), &import)
         .expect("the expanded pointer proof must reverify");
 
@@ -4934,24 +4879,8 @@ fn record_reference_member_loads_and_stores_verify_offline() {
         .expect("verify field access and the loaded pointer through shared memory rules");
     assert_eq!(verified.len(), 7);
 
-    let execute = project_tactic_source_position(
-        &click_project,
-        &ProgramInputs::program(&import),
-        &claims::claim_in_project(
-            &click_project,
-            &ProgramInputs::program(&import),
-            "owns value;\n    ‸ensures",
-        ),
-        0,
-    )
-    .unwrap();
-    let expanded = expand_project_tactic_source_at(
-        &click_project,
-        &ProgramInputs::program(&import),
-        execute.line,
-        execute.column,
-    )
-    .expect("expand the record execution proof");
+    let expanded = expand_first_claim_tactic(&click_project, &import, "owns value;\n    ‸ensures")
+        .expect("expand the record execution proof");
     verify_program_prepared_project(&click_project.with_entry_source(expanded), &import)
         .expect("the expanded record proof must reverify");
 
@@ -5040,24 +4969,8 @@ fn brace_initialized_local_aggregate_verifies_offline() {
         .expect("verify local aggregate initialization and later field reads");
     assert_eq!(verified.len(), 3);
 
-    let execute = project_tactic_source_position(
-        &click_project,
-        &ProgramInputs::program(&import),
-        &claims::claim_in_project(
-            &click_project,
-            &ProgramInputs::program(&import),
-            "owns value;\n    ‸ensures",
-        ),
-        0,
-    )
-    .unwrap();
-    let expanded = expand_project_tactic_source_at(
-        &click_project,
-        &ProgramInputs::program(&import),
-        execute.line,
-        execute.column,
-    )
-    .expect("expand the local aggregate execution proof");
+    let expanded = expand_first_claim_tactic(&click_project, &import, "owns value;\n    ‸ensures")
+        .expect("expand the local aggregate execution proof");
     verify_program_prepared_project(&click_project.with_entry_source(expanded), &import)
         .expect("the expanded local aggregate proof must reverify");
 
@@ -5190,24 +5103,8 @@ fn explicit_constructor_local_verifies_as_a_modular_call() {
     verify_program_prepared_project(&click_project, &import)
         .expect("verify the constructor body and its implicit local invocation modularly");
 
-    let execute = project_tactic_source_position(
-        &click_project,
-        &ProgramInputs::program(&import),
-        &claims::claim_in_project(
-            &click_project,
-            &ProgramInputs::program(&import),
-            "owns value;\n    ‸ensures",
-        ),
-        0,
-    )
-    .unwrap();
-    let expanded = expand_project_tactic_source_at(
-        &click_project,
-        &ProgramInputs::program(&import),
-        execute.line,
-        execute.column,
-    )
-    .expect("expand the caller proof across construction");
+    let expanded = expand_first_claim_tactic(&click_project, &import, "owns value;\n    ‸ensures")
+        .expect("expand the caller proof across construction");
     verify_program_prepared_project(&click_project.with_entry_source(expanded), &import)
         .expect("the expanded constructor caller proof must reverify");
 
@@ -5335,24 +5232,8 @@ fn terminal_return_captures_value_before_checked_destructor_cleanup() {
     verify_program_prepared_project(&click_project, &import)
         .expect("verify captured result and restored caller memory");
 
-    let execute = project_tactic_source_position(
-        &click_project,
-        &ProgramInputs::program(&import),
-        &claims::claim_in_project(
-            &click_project,
-            &ProgramInputs::program(&import),
-            "owns value;\n    ‸ensures",
-        ),
-        0,
-    )
-    .unwrap();
-    let expanded = expand_project_tactic_source_at(
-        &click_project,
-        &ProgramInputs::program(&import),
-        execute.line,
-        execute.column,
-    )
-    .expect("expand the proof across terminal cleanup");
+    let expanded = expand_first_claim_tactic(&click_project, &import, "owns value;\n    ‸ensures")
+        .expect("expand the proof across terminal cleanup");
     assert!(!expanded.contains("__click_cpp_return_value"), "{expanded}");
     assert!(!expanded.contains("__click_cpp_nested_value"), "{expanded}");
     assert!(!expanded.contains("<temporary storage>"), "{expanded}");
@@ -5534,24 +5415,8 @@ fn every_return_after_construction_runs_the_checked_destructor() {
         "both caller return paths must certify ownership, the captured result, and restoration: {ensure_indices:?}"
     );
 
-    let execute = project_tactic_source_position(
-        &click_project,
-        &ProgramInputs::program(&import),
-        &claims::claim_in_project(
-            &click_project,
-            &ProgramInputs::program(&import),
-            "owns value;\n    ‸ensures",
-        ),
-        0,
-    )
-    .unwrap();
-    let expanded = expand_project_tactic_source_at(
-        &click_project,
-        &ProgramInputs::program(&import),
-        execute.line,
-        execute.column,
-    )
-    .expect("expand the proof across both cleanup edges");
+    let expanded = expand_first_claim_tactic(&click_project, &import, "owns value;\n    ‸ensures")
+        .expect("expand the proof across both cleanup edges");
     verify_program_prepared_project(&click_project.with_entry_source(expanded), &import)
         .expect("the expanded early-return cleanup proof must reverify");
 
@@ -5830,24 +5695,8 @@ fn nested_scope_destroys_its_object_on_return_and_fallthrough() {
     verify_program_prepared_project(&click_project, &import)
         .expect("verify early exit and normal exit from the nested scope");
 
-    let execute = project_tactic_source_position(
-        &click_project,
-        &ProgramInputs::program(&import),
-        &claims::claim_in_project(
-            &click_project,
-            &ProgramInputs::program(&import),
-            "owns value;\n    ‸ensures",
-        ),
-        0,
-    )
-    .unwrap();
-    let expanded = expand_project_tactic_source_at(
-        &click_project,
-        &ProgramInputs::program(&import),
-        execute.line,
-        execute.column,
-    )
-    .expect("expand the proof across both nested-scope cleanup edges");
+    let expanded = expand_first_claim_tactic(&click_project, &import, "owns value;\n    ‸ensures")
+        .expect("expand the proof across both nested-scope cleanup edges");
     verify_program_prepared_project(&click_project.with_entry_source(expanded), &import)
         .expect("the expanded nested-scope proof must reverify");
 
@@ -5963,24 +5812,8 @@ fn sibling_scopes_reuse_a_local_name_with_independent_cleanup() {
     verify_program_prepared_project(&click_project, &import)
         .expect("verify independent cleanup and restoration in both sibling scopes");
 
-    let execute = project_tactic_source_position(
-        &click_project,
-        &ProgramInputs::program(&import),
-        &claims::claim_in_project(
-            &click_project,
-            &ProgramInputs::program(&import),
-            "owns value;\n    ‸ensures",
-        ),
-        0,
-    )
-    .unwrap();
-    let expanded = expand_project_tactic_source_at(
-        &click_project,
-        &ProgramInputs::program(&import),
-        execute.line,
-        execute.column,
-    )
-    .expect("expand the proof across both sibling lifetime boundaries");
+    let expanded = expand_first_claim_tactic(&click_project, &import, "owns value;\n    ‸ensures")
+        .expect("expand the proof across both sibling lifetime boundaries");
     verify_program_prepared_project(&click_project.with_entry_source(expanded), &import)
         .expect("the expanded sibling-scope proof must reverify");
 
@@ -6668,24 +6501,8 @@ fn cpp_profile_expansion_and_audit_session_share_the_locked_input() {
             .collect::<Vec<_>>(),
         vec![click::instrumentation::IMPLICIT_TAIL_TACTIC]
     );
-    let execute = project_tactic_source_position(
-        &click_project,
-        &ProgramInputs::program(&import),
-        &claims::claim_in_project(
-            &click_project,
-            &ProgramInputs::program(&import),
-            "owns value;\n    ‸ensures",
-        ),
-        0,
-    )
-    .unwrap();
-    let expanded = expand_project_tactic_source_at(
-        &click_project,
-        &ProgramInputs::program(&import),
-        execute.line,
-        execute.column,
-    )
-    .unwrap();
+    let expanded =
+        expand_first_claim_tactic(&click_project, &import, "owns value;\n    ‸ensures").unwrap();
     assert_ne!(expanded, click_source);
     let rewritten = click_project.with_entry_source(expanded.clone());
     verify_program_prepared_project(&rewritten, &import).expect("expanded proof must reverify");
@@ -7092,7 +6909,6 @@ fn cpp_fixed_byte_enum_converted_call_results_verify_offline() {
 // Equal backing widths cannot erase distinct enum declarations in a converted
 // call result. Only the retained explicit numeric conversion crosses them.
 fn cpp_fixed_byte_enum_call_conversions_cannot_erase_nominal_identity() {
-    use sha2::{Digest, Sha256};
     let project = Project::with_fixture(
         "enum.cpp",
         "probe",
@@ -7120,24 +6936,13 @@ fn cpp_fixed_byte_enum_call_conversions_cannot_erase_nominal_identity() {
             3 => cast["source_type"]["declaration_id"] = "c:@E@Other".into(),
             _ => unreachable!(),
         }
-        let bytes = serde_json::to_vec_pretty(&forged).unwrap();
-        let mut forged_lock = lock.clone();
-        lock_source_mut(&mut forged_lock)["artifact"]["sha256"] =
-            format!("{:x}", Sha256::digest(&bytes)).into();
-        lock_source_mut(&mut forged_lock)["artifact"]["bytes"] = bytes.len().into();
-        fs::write(project.artifact(), bytes).unwrap();
-        fs::write(
-            project.lock(),
-            serde_json::to_vec_pretty(&forged_lock).unwrap(),
-        )
-        .unwrap();
+        project.write_forged_artifact(&forged, &lock);
         assert!(load_import(&project.config()).is_err());
     }
 }
 
 #[test]
 fn cpp_fixed_byte_enum_artifacts_reject_identity_backing_and_source_forgery() {
-    use sha2::{Digest, Sha256};
     let project = Project::with_fixture(
         "enum.cpp",
         "probe",
@@ -7163,17 +6968,7 @@ fn cpp_fixed_byte_enum_artifacts_reject_identity_backing_and_source_forgery() {
             7 => ty["span"]["file"] = "unlocked.hpp".into(),
             _ => unreachable!(),
         }
-        let bytes = serde_json::to_vec_pretty(&forged).unwrap();
-        let mut forged_lock = lock.clone();
-        lock_source_mut(&mut forged_lock)["artifact"]["sha256"] =
-            format!("{:x}", Sha256::digest(&bytes)).into();
-        lock_source_mut(&mut forged_lock)["artifact"]["bytes"] = bytes.len().into();
-        fs::write(project.artifact(), bytes).unwrap();
-        fs::write(
-            project.lock(),
-            serde_json::to_vec_pretty(&forged_lock).unwrap(),
-        )
-        .unwrap();
+        project.write_forged_artifact(&forged, &lock);
         let error = load_import(&project.config()).unwrap_err();
         assert!(
             error.contains("scalar load")
@@ -8019,6 +7814,18 @@ fn check_return_call_sidecar(
 ) {
     let function = click::languages::cpp::names::path_name(&import.export().functions[0].path);
     check_sidecar_tactic(project, import, source, Some(&function));
+}
+
+#[track_caller]
+fn expand_first_claim_tactic(
+    project: &click::surface::ClickProject,
+    import: &click::languages::cpp::PreparedCppImport,
+    marker: &str,
+) -> Result<String, click::surface::ClickError> {
+    let inputs = ProgramInputs::program(import);
+    let claim = claims::claim_in_project(project, &inputs, marker);
+    let position = project_tactic_source_position(project, &inputs, &claim, 0).unwrap();
+    expand_project_tactic_source_at(project, &inputs, position.line, position.column)
 }
 
 fn check_sidecar_tactic(
@@ -16086,7 +15893,6 @@ fn condition_calls_preserve_inherited_receiver_and_sibling_frames() {
 
 #[test]
 fn condition_calls_validate_target_result_arguments_and_metadata() {
-    use sha2::{Digest, Sha256};
     let project = Project::with_fixture("condition.cpp", "choose", CONDITION_CALL_SOURCE);
     refresh_import(&project.config()).unwrap();
     let artifact: serde_json::Value =
@@ -16111,17 +15917,7 @@ fn condition_calls_validate_target_result_arguments_and_metadata() {
             7 => call["callee"]["name"] = "wrong".into(),
             _ => unreachable!(),
         }
-        let bytes = serde_json::to_vec_pretty(&forged).unwrap();
-        let mut forged_lock = lock.clone();
-        lock_source_mut(&mut forged_lock)["artifact"]["sha256"] =
-            format!("{:x}", Sha256::digest(&bytes)).into();
-        lock_source_mut(&mut forged_lock)["artifact"]["bytes"] = bytes.len().into();
-        fs::write(project.artifact(), bytes).unwrap();
-        fs::write(
-            project.lock(),
-            serde_json::to_vec_pretty(&forged_lock).unwrap(),
-        )
-        .unwrap();
+        project.write_forged_artifact(&forged, &lock);
         let error = load_import(&project.config()).unwrap_err();
         assert!(error.len() < 8000, "{error}");
     }
@@ -17774,7 +17570,6 @@ int32* run(int32* data) { ensures result == data; }
         .is_err()
     );
     // Recompute the lock so these exercise semantic validation, not only hashes.
-    use sha2::{Digest, Sha256};
     let artifact: serde_json::Value =
         serde_json::from_slice(&fs::read(project.artifact()).unwrap()).unwrap();
     let lock: serde_json::Value =
@@ -17788,17 +17583,7 @@ int32* run(int32* data) { ensures result == data; }
             3 => forged["reachable_functions"][0]["return_type"]["pointee"]["bits"] = 64.into(),
             _ => unreachable!(),
         }
-        let bytes = serde_json::to_vec_pretty(&forged).unwrap();
-        let mut forged_lock = lock.clone();
-        lock_source_mut(&mut forged_lock)["artifact"]["sha256"] =
-            format!("{:x}", Sha256::digest(&bytes)).into();
-        lock_source_mut(&mut forged_lock)["artifact"]["bytes"] = bytes.len().into();
-        fs::write(project.artifact(), bytes).unwrap();
-        fs::write(
-            project.lock(),
-            serde_json::to_vec_pretty(&forged_lock).unwrap(),
-        )
-        .unwrap();
+        project.write_forged_artifact(&forged, &lock);
         let error = load_import(&project.config()).unwrap_err();
         assert!(error.contains("C++"), "{error}");
     }
@@ -17855,7 +17640,6 @@ int32& run(int32& value) { ensures &result == &value; }
             "{hostile}"
         );
     }
-    use sha2::{Digest, Sha256};
     let artifact: serde_json::Value =
         serde_json::from_slice(&fs::read(project.artifact()).unwrap()).unwrap();
     let lock: serde_json::Value =
@@ -17878,17 +17662,7 @@ int32& run(int32& value) { ensures &result == &value; }
             }
             _ => unreachable!(),
         }
-        let bytes = serde_json::to_vec_pretty(&forged).unwrap();
-        let mut forged_lock = lock.clone();
-        lock_source_mut(&mut forged_lock)["artifact"]["sha256"] =
-            format!("{:x}", Sha256::digest(&bytes)).into();
-        lock_source_mut(&mut forged_lock)["artifact"]["bytes"] = bytes.len().into();
-        fs::write(project.artifact(), bytes).unwrap();
-        fs::write(
-            project.lock(),
-            serde_json::to_vec_pretty(&forged_lock).unwrap(),
-        )
-        .unwrap();
+        project.write_forged_artifact(&forged, &lock);
         assert!(
             load_import(&project.config()).is_err(),
             "accepted mutation {mutation}"
@@ -19104,7 +18878,6 @@ fn construction_return_refuses_address_and_memory_sensitive_constructors_offline
         "struct View { int* data; View(int* p) noexcept : data(p) {} }; View make(int* p) noexcept { return View(p); }",
     );
     refresh_import(&valid.config()).expect("parenthesized prvalue construction remains admitted");
-    use sha2::{Digest, Sha256};
     let artifact: serde_json::Value =
         serde_json::from_slice(&fs::read(valid.artifact()).unwrap()).unwrap();
     let lock: serde_json::Value = serde_json::from_slice(&fs::read(valid.lock()).unwrap()).unwrap();
@@ -19126,17 +18899,7 @@ fn construction_return_refuses_address_and_memory_sensitive_constructors_offline
             }
             _ => unreachable!(),
         }
-        let bytes = serde_json::to_vec_pretty(&forged).unwrap();
-        let mut forged_lock = lock.clone();
-        lock_source_mut(&mut forged_lock)["artifact"]["sha256"] =
-            format!("{:x}", Sha256::digest(&bytes)).into();
-        lock_source_mut(&mut forged_lock)["artifact"]["bytes"] = bytes.len().into();
-        fs::write(valid.artifact(), bytes).unwrap();
-        fs::write(
-            valid.lock(),
-            serde_json::to_vec_pretty(&forged_lock).unwrap(),
-        )
-        .unwrap();
+        valid.write_forged_artifact(&forged, &lock);
         assert!(
             load_import(&valid.config()).is_err(),
             "accepted returned-construction metadata mutation {mutation}"
@@ -19631,7 +19394,6 @@ fn locked_unsigned_header_constants_verify_and_reject_forged_values_offline() {
             .iter()
             .all(|constant| constant.span.file == "limits.h")
     );
-    use sha2::{Digest, Sha256};
     let artifact: serde_json::Value =
         serde_json::from_slice(&fs::read(project.artifact()).unwrap()).unwrap();
     let lock: serde_json::Value =
@@ -19650,17 +19412,7 @@ fn locked_unsigned_header_constants_verify_and_reject_forged_values_offline() {
             3 => sentinel["initializer"]["value_type"]["signed"] = true.into(),
             _ => unreachable!(),
         }
-        let bytes = serde_json::to_vec_pretty(&forged).unwrap();
-        let mut forged_lock = lock.clone();
-        lock_source_mut(&mut forged_lock)["artifact"]["sha256"] =
-            format!("{:x}", Sha256::digest(&bytes)).into();
-        lock_source_mut(&mut forged_lock)["artifact"]["bytes"] = bytes.len().into();
-        fs::write(project.artifact(), bytes).unwrap();
-        fs::write(
-            project.lock(),
-            serde_json::to_vec_pretty(&forged_lock).unwrap(),
-        )
-        .unwrap();
+        project.write_forged_artifact(&forged, &lock);
         assert!(
             load_import(&project.config()).is_err(),
             "mutation {mutation}"
