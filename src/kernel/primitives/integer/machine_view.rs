@@ -1947,7 +1947,14 @@ impl<'a> MachineOperandView<'a> {
                 | KernelTermNode::Fold(_)
                 | KernelTermNode::Match(_) => None,
                 KernelTermNode::MemoryLoad { kind, .. } => Some(CarrierWidth::of_load(*kind)),
-                _ => Self::Old(term.retained_non_call_input()?).root_width(),
+                KernelTermNode::MachineObservationInput { observation, .. } => {
+                    let producer = observation
+                        .supplied_root()
+                        .unwrap_or_else(|| observation.producer());
+                    Self::Shared(producer).root_width()
+                }
+                KernelTermNode::WrittenMachine(_) => term.node().written_word_slot()?.root_width(),
+                _ => None,
             },
         }
     }

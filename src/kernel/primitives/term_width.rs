@@ -186,7 +186,15 @@ fn expect_operand(
     if let Some(variable) = operand.variable() {
         return note_variable(*variable, expected);
     }
-    match term_width(operand)? {
+    check_width(site, expected, term_width(operand)?)
+}
+
+fn check_width(
+    site: &'static str,
+    expected: CarrierWidth,
+    found: Option<CarrierWidth>,
+) -> Result<(), WidthMismatch> {
+    match found {
         Some(found) if found != expected => Err(WidthMismatch {
             site,
             expected,
@@ -202,9 +210,19 @@ fn cast_width(
     destination: MachineIntegerType,
     operand: MachineOperandView<'_>,
 ) -> WidthResult {
+    let (site, input, output) = cast_widths(spelling, source, destination);
+    expect_operand(site, input, operand)?;
+    Ok(Some(output))
+}
+
+fn cast_widths(
+    spelling: MachineCastSpelling,
+    source: MachineIntegerType,
+    destination: MachineIntegerType,
+) -> (&'static str, CarrierWidth, CarrierWidth) {
     use CarrierWidth::{Bits32, Bits64};
     use MachineCastSpelling::*;
-    let (site, input, output) = match spelling {
+    match spelling {
         Generic => (
             "MachineIntegerCast operand",
             CarrierWidth::of_machine_type(source),
@@ -215,9 +233,7 @@ fn cast_width(
         }
         UInt32From64 => ("64-to-32-bit conversion", Bits64, Bits32),
         UInt64FromInt64 => ("64-bit conversion", Bits64, Bits64),
-    };
-    expect_operand(site, input, operand)?;
-    Ok(Some(output))
+    }
 }
 
 fn choice_width(
@@ -225,12 +241,20 @@ fn choice_width(
     [yes, no]: [MachineOperandView<'_>; 2],
 ) -> WidthResult {
     condition_width_mismatch(condition).map_or(Ok(()), Err)?;
-    let width = unify("If arms", term_width(yes)?, term_width(no)?)?;
+    choice_result(
+        [term_width(yes)?, term_width(no)?],
+        [yes, no].map(|arm| arm.variable().copied()),
+    )
+}
+
+fn choice_result(
+    [yes, no]: [Option<CarrierWidth>; 2],
+    variables: [Option<Variable>; 2],
+) -> WidthResult {
+    let width = unify("If arms", yes, no)?;
     if let Some(width) = width {
-        for arm in [yes, no] {
-            if let Some(variable) = arm.variable() {
-                note_variable(*variable, width)?;
-            }
+        for variable in variables.into_iter().flatten() {
+            note_variable(variable, width)?;
         }
     }
     Ok(width)
@@ -773,7 +797,23 @@ pub(crate) fn term_width(operand: MachineOperandView<'_>) -> WidthResult {
         node if let Some(slot) = node.written_word_slot() => slot_width(slot),
         node if let Some((_, slots)) = node.written_word_slots() => call_width(slots),
         // TODO(M5-delete): opaque machine inputs still supply written operands.
-        _ => written_width(&operand.written_predicate_operand()),
+        KernelTermNode::MachineObservationInput { observation, .. } => {
+            let producer = observation
+                .supplied_root()
+                .unwrap_or_else(|| observation.producer());
+            term_width(MachineOperandView::Shared(producer))
+        }
+        KernelTermNode::ObservedArgument(_) | KernelTermNode::CallArgument(_) => {
+            let input = if let Some(slot) = root.written_machine_slot() {
+                slot.written_operand_root().expect("machine slot")
+            } else {
+                root.captured_machine_argument()
+                    .expect("machine argument")
+                    .producer()
+            };
+            term_width(MachineOperandView::Shared(input))
+        }
+        _ => unreachable!("expected a machine operand"),
     }
 }
 
@@ -782,6 +822,39 @@ fn call_width(slots: &[crate::kernel::WrittenWordSlot]) -> WidthResult {
         slot_width(slot)?;
     }
     Ok(None)
+}
+
+impl crate::kernel::WrittenWordSlot {
+    // Only a cast contributes a fixed width at the head of a compound.
+    // Looking through a choice here would give it a width too early.
+    pub(in crate::kernel::primitives) fn root_width(&self) -> Option<CarrierWidth> {
+        if let Some(leaf) = self.written_leaf() {
+            return match leaf {
+                WrittenMachineLeaf::Variable(_) => None,
+                WrittenMachineLeaf::Literal(ty, _) => Some(CarrierWidth::of_machine_type(ty)),
+                WrittenMachineLeaf::ThreadHandle(_) => Some(CarrierWidth::Bits64),
+            };
+        }
+        match self {
+            Self::Produced(value) => value.operand_view().root_width(),
+            Self::Compound(compound) => {
+                let WrittenCompoundPart::Cast(spelling, from, to) = compound.parts().first()?
+                else {
+                    return None;
+                };
+                Some(cast_widths(*spelling, *from, *to).2)
+            }
+            Self::Read(read, _) => Some(CarrierWidth::of_load(read.kind())),
+            Self::IntegerConversion(_, format, _) | Self::BoolCast(format, ..) => {
+                Some(CarrierWidth::of_machine_type(*format))
+            }
+            Self::Float(root) if matches!(root.node(), KernelTermNode::FloatRead(_)) => Some(
+                CarrierWidth::of_load(FloatOperandView::Shared(root).format().load_kind()),
+            ),
+            Self::Address(..) | Self::Call(_) | Self::MixedCall(_) | Self::Float(_) => None,
+            Self::Leaf(..) => unreachable!("written leaf"),
+        }
+    }
 }
 
 fn slot_width(slot: &crate::kernel::WrittenWordSlot) -> WidthResult {
@@ -804,8 +877,107 @@ fn slot_width(slot: &crate::kernel::WrittenWordSlot) -> WidthResult {
             Ok(Some(CarrierWidth::of_machine_type(*destination)))
         }
         Slot::Float(root) => term_width(MachineOperandView::Shared(root)),
-        Slot::Compound(_) => written_width(slot.written()),
+        Slot::Compound(compound) => compound_width(compound.parts()),
     }
+}
+
+// Parts are in prefix order. Visit the guard before either arm and report a
+// bad fold bound before looking at the body. A match itself has no width.
+fn compound_width(parts: &[WrittenCompoundPart]) -> WidthResult {
+    use WrittenCompoundPart as Part;
+    use WrittenMachineLeaf as Leaf;
+    enum Task {
+        Read,
+        Cast(&'static str, CarrierWidth, CarrierWidth),
+        Choice,
+        Bounds,
+        Fold,
+    }
+    let mut parts = parts.iter();
+    let mut pending = vec![Task::Read];
+    let mut values: Vec<(Option<CarrierWidth>, Option<Variable>)> = Vec::new();
+    while let Some(task) = pending.pop() {
+        let width = match task {
+            Task::Read => {
+                crate::instrumentation::record_deterministic_work(1);
+                note_width_read();
+                match parts.next().expect("compound operand") {
+                    Part::Cast(spelling, from, to) => {
+                        let (site, input, output) = cast_widths(*spelling, *from, *to);
+                        pending.extend([Task::Cast(site, input, output), Task::Read]);
+                        continue;
+                    }
+                    Part::Choice(guard) => {
+                        stored_condition_width_mismatch(guard).map_or(Ok(()), Err)?;
+                        pending.extend([Task::Choice, Task::Read, Task::Read]);
+                        continue;
+                    }
+                    Part::Fold(..) => {
+                        pending.extend([
+                            Task::Fold,
+                            Task::Read,
+                            Task::Read,
+                            Task::Bounds,
+                            Task::Read,
+                            Task::Read,
+                        ]);
+                        continue;
+                    }
+                    Part::Match(_, arms) => {
+                        let mut remaining = arms.len();
+                        while remaining != 0 {
+                            crate::instrumentation::record_deterministic_work(1);
+                            remaining = remaining - 1 + parts.next().expect("match arm").arity();
+                        }
+                        None
+                    }
+                    Part::Atom(leaf) => match leaf.leaf() {
+                        Leaf::Literal(format, _) => Some(CarrierWidth::of_machine_type(format)),
+                        Leaf::ThreadHandle(_) => Some(CarrierWidth::Bits64),
+                        Leaf::Variable(variable) => {
+                            values.push((None, Some(variable)));
+                            continue;
+                        }
+                    },
+                    Part::Leaf(slot) => {
+                        if let Some(Leaf::Variable(variable)) = slot.written_leaf() {
+                            values.push((None, Some(variable)));
+                            continue;
+                        }
+                        slot_width(slot)?
+                    }
+                }
+            }
+            Task::Cast(site, input, output) => {
+                let (width, variable) = values.pop().expect("cast input");
+                if let Some(variable) = variable {
+                    note_variable(variable, input)?;
+                } else {
+                    check_width(site, input, width)?;
+                }
+                Some(output)
+            }
+            Task::Choice => {
+                let (no, b) = values.pop().expect("else arm");
+                let (yes, a) = values.pop().expect("then arm");
+                choice_result([yes, no], [a, b])?
+            }
+            Task::Bounds => {
+                let (end, _) = values.pop().expect("end");
+                let (start, _) = values.pop().expect("start");
+                unify("RangeFold bounds", start, end)?;
+                continue;
+            }
+            Task::Fold => {
+                let (body, _) = values.pop().expect("body");
+                let (initial, _) = values.pop().expect("initial");
+                unify("RangeFold value", initial, body)?
+            }
+        };
+        values.push((width, None));
+    }
+    debug_assert!(parts.next().is_none() && values.len() == 1);
+    Ok(values.pop().expect("compound result").0)
 }
 
 fn operator_width(operand: MachineOperandView<'_>) -> WidthResult {

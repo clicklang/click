@@ -234,7 +234,7 @@ impl WrittenWordSlot {
 }
 
 impl WrittenCompoundPart {
-    fn arity(&self) -> usize {
+    pub(in crate::kernel::primitives) fn arity(&self) -> usize {
         match self {
             Self::Cast(..) => 1,
             Self::Choice(_) => 2,
@@ -930,6 +930,63 @@ mod tests {
             ),
             before
         );
+    }
+
+    #[test]
+    fn a_stored_fold_checks_bounds_before_value_widths_and_skips_opaque_match_arms() {
+        use crate::kernel::test_terms::uint64_literal;
+        use crate::kernel::{CarrierWidth, WidthMismatch, term_width};
+        use MachineIntegerType::{Int32, UInt64};
+        use WrittenCompoundPart as Part;
+        let _session = crate::kernel::VerificationSession::enter();
+        let atom = |root: KernelTerm| Part::Atom(root.written_operand_leaf().unwrap());
+        let fold = || Part::Fold(Variable(1_048_155), Variable(1_048_156));
+        let check = |parts| {
+            let root = KernelTerm::from_written_word_slot(
+                UInt64,
+                WrittenWordSlot::Compound(Arc::new(WrittenCompound::from_parts(parts))),
+            );
+            let result = term_width(MachineOperandView::Shared(&root));
+            assert!(!root.written_compound_has_native_output());
+            result
+        };
+        for (end, site) in [
+            (uint64_literal(2), "RangeFold bounds"),
+            (int32_literal(2), "RangeFold value"),
+        ] {
+            let input = vec![
+                fold(),
+                atom(int32_literal(0)),
+                atom(end),
+                atom(int32_literal(1)),
+                atom(uint64_literal(4)),
+            ];
+            assert_eq!(
+                check(input),
+                Err(WidthMismatch {
+                    site,
+                    expected: CarrierWidth::Bits32,
+                    found: CarrierWidth::Bits64
+                })
+            );
+        }
+        // The cast in the match arm would fail if it were inspected.
+        let scrutinee = KernelMatch::test_scrutinee(vec![]);
+        let arm = WrittenMatchDeclaration {
+            variant: "Arm".into(),
+            bindings: Vec::new(),
+            binding_names: BindingNames::written(&[]),
+        };
+        let parts = vec![
+            fold(),
+            atom(int32_literal(0)),
+            atom(int32_literal(2)),
+            Part::Match(scrutinee.into(), Box::new([arm])),
+            Part::Cast(MachineCastSpelling::Generic, UInt64, Int32),
+            atom(int32_literal(3)),
+            atom(uint64_literal(4)),
+        ];
+        assert_eq!(check(parts), Ok(Some(CarrierWidth::Bits64)));
     }
 
     #[test]
