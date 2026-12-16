@@ -115,6 +115,48 @@ pub(crate) fn lower(
     }
 }
 
+/// C integer formats after promotion, excluding unsupported 128-bit operands.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::kernel) enum PromotedInteger {
+    Int32,
+    UInt32,
+    Int64,
+    UInt64,
+}
+
+impl PromotedInteger {
+    pub(in crate::kernel) fn promote(format: MachineIntegerType) -> Option<Self> {
+        use MachineIntegerType as T;
+        Some(match format {
+            T::Int8 | T::UInt8 | T::Int16 | T::UInt16 | T::Int32 => Self::Int32,
+            T::UInt32 => Self::UInt32,
+            T::Int64 => Self::Int64,
+            T::UInt64 => Self::UInt64,
+            T::Int128 | T::UInt128 => return None,
+        })
+    }
+
+    pub(in crate::kernel) fn format(self) -> MachineIntegerType {
+        match self {
+            Self::Int32 => MachineIntegerType::Int32,
+            Self::UInt32 => MachineIntegerType::UInt32,
+            Self::Int64 => MachineIntegerType::Int64,
+            Self::UInt64 => MachineIntegerType::UInt64,
+        }
+    }
+
+    pub(in crate::kernel) fn common(self, other: Self) -> Self {
+        use PromotedInteger::*;
+        match (self, other) {
+            (UInt64, _) | (_, UInt64) => UInt64,
+            // On LP64, long can represent every unsigned int.
+            (Int64, _) | (_, Int64) => Int64,
+            (UInt32, _) | (_, UInt32) => UInt32,
+            (Int32, Int32) => Int32,
+        }
+    }
+}
+
 /// C11 6.3.1.8, the usual arithmetic conversions, over formats in the LP64
 /// model Click targets: the format two integer operands of formats `left`
 /// and `right` are converted to. Each is first promoted (6.3.1.1): a format
@@ -129,39 +171,11 @@ pub(crate) fn usual_arithmetic_format(
     left: MachineIntegerType,
     right: MachineIntegerType,
 ) -> Option<MachineIntegerType> {
-    let promote = |ty: MachineIntegerType| {
-        if ty.format().bits() < 32 {
-            MachineIntegerType::Int32
-        } else {
-            ty
-        }
-    };
-    let (left, right) = (promote(left), promote(right));
-    let (l, r) = (left.format(), right.format());
-    if l.bits() > 64 || r.bits() > 64 {
-        return None;
-    }
-    if left == right {
-        return Some(left);
-    }
-    if l.is_signed() == r.is_signed() {
-        return Some(if l.bits() >= r.bits() { left } else { right });
-    }
-    let (signed, unsigned) = if l.is_signed() {
-        (left, right)
-    } else {
-        (right, left)
-    };
-    Some(if unsigned.format().bits() >= signed.format().bits() {
-        unsigned
-    } else if signed.format().contains(unsigned.format()) {
-        signed
-    } else {
-        match signed {
-            MachineIntegerType::Int32 => MachineIntegerType::UInt32,
-            _ => MachineIntegerType::UInt64,
-        }
-    })
+    Some(
+        PromotedInteger::promote(left)?
+            .common(PromotedInteger::promote(right)?)
+            .format(),
+    )
 }
 
 /// The typed extension node of a 32-to-64-bit conversion from `source` to

@@ -229,13 +229,7 @@ impl Words<'_, '_> {
             a,
             b,
             vec![
-                ProofStep::ApplyPlannedTheorem {
-                    application: TheoremApplication {
-                        name: format!("click::integer::{name}"),
-                        arguments,
-                    },
-                    premises,
-                },
+                integer_application(name, arguments, premises),
                 ProofStep::CloseByFact,
             ],
         )

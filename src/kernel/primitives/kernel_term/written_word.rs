@@ -1445,24 +1445,7 @@ mod tests {
 
     #[test]
     fn exact_word_slot_leaves_preserve_the_written_constructor_in_all_traits() {
-        #[derive(Default)]
-        struct HashWrites(Vec<Vec<u8>>);
-
-        impl Hasher for HashWrites {
-            fn write(&mut self, bytes: &[u8]) {
-                self.0.push(bytes.to_vec());
-            }
-
-            fn finish(&self) -> u64 {
-                0
-            }
-        }
-
-        fn hash_writes(value: &impl Hash) -> Vec<Vec<u8>> {
-            let mut writes = HashWrites::default();
-            value.hash(&mut writes);
-            writes.0
-        }
+        use crate::kernel::test_terms::hash_writes;
 
         let _session = crate::kernel::VerificationSession::enter();
         use crate::kernel::test_terms::{int32_variable, uint64_literal};

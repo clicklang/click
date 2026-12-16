@@ -439,42 +439,12 @@ impl<'a> Proof<'a> {
         )
     }
 
-    #[cfg(test)]
+    /// A frontier over the source's facts. Planning lists retain their indexed store.
     #[allow(clippy::too_many_arguments)]
     pub(in crate::surface::proof) fn for_fixed_state_frontier(
         claim_label: &'a crate::surface::ClaimId,
         tactic_index: usize,
-        available: &'a [Proposition],
-        parameter_binding: ParameterBinding<'a>,
-        fixed_state: FixedStateFrame<'a>,
-        surface_propositions: &'a SurfacePropositionMap,
-        spec_definitions: SpecDefinitions<'a>,
-        theorem_environment: &'a TheoremEnvironment,
-        effect_facts: &(impl ExecutionFactSource + ?Sized),
-    ) -> Self {
-        Self::for_fixed_state(
-            claim_label,
-            tactic_index,
-            available.fact_store(),
-            OpenBranch::frontier,
-            parameter_binding,
-            fixed_state,
-            None,
-            surface_propositions,
-            spec_definitions,
-            theorem_environment,
-            effect_facts,
-        )
-    }
-
-    /// A frontier proof over a planning path's facts. The proof facts the
-    /// list was copied from are extended by the facts it gained since,
-    /// rather than every fact being indexed again.
-    #[allow(clippy::too_many_arguments)]
-    pub(in crate::surface::proof) fn for_fixed_state_frontier_of_list(
-        claim_label: &'a crate::surface::ClaimId,
-        tactic_index: usize,
-        available: &'a PureFactList,
+        available: &'a (impl crate::kernel::proof::PropositionSource + ?Sized),
         parameter_binding: ParameterBinding<'a>,
         fixed_state: FixedStateFrame<'a>,
         surface_propositions: &'a SurfacePropositionMap,

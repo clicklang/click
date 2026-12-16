@@ -2738,27 +2738,7 @@ fn pure_ranking_measure_term(
 const RANKING_MEASURE_TYPE_MESSAGE: &str = "termination measures must be int32, int64 or \
      unsigned integer (uint8, uint16, uint32, uint64) expressions";
 
-/// The machine type C gives a measure subexpression after the integer
-/// promotions: every type narrower than `int` -- `_Bool`, `int8`, `int16`,
-/// `uint8`, `uint16` -- is an `int32`.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum RankingMachineType {
-    Int32,
-    UInt32,
-    Int64,
-    UInt64,
-}
-
-impl RankingMachineType {
-    fn format(self) -> MachineIntegerType {
-        match self {
-            Self::Int32 => MachineIntegerType::Int32,
-            Self::UInt32 => MachineIntegerType::UInt32,
-            Self::Int64 => MachineIntegerType::Int64,
-            Self::UInt64 => MachineIntegerType::UInt64,
-        }
-    }
-}
+use crate::kernel::machine_integer::conversion::PromotedInteger;
 
 /// One measure subexpression's value and its promoted C type.
 ///
@@ -2767,7 +2747,7 @@ impl RankingMachineType {
 /// wrapped uint32 difference, and division, remainder, right shift, and
 /// comparison take the signedness of that common type.
 struct RankingMachineTerm {
-    machine_type: RankingMachineType,
+    machine_type: PromotedInteger,
     /// The value's root, typed at `machine_type`'s format.
     term: KernelTerm,
 }
@@ -2782,7 +2762,7 @@ impl RankingMachineTerm {
                     return None;
                 };
                 return Some(Self {
-                    machine_type: RankingMachineType::Int32,
+                    machine_type: PromotedInteger::Int32,
                     term: KernelTerm::boolean_cast(MachineIntegerType::Int32, word.truth()),
                 });
             }
@@ -2803,37 +2783,24 @@ impl RankingMachineTerm {
                 written.numeric_value().written_integer_operand()?.1
             }
         };
-        let machine_type = match format {
-            MachineIntegerType::Int8
-            | MachineIntegerType::Int16
-            | MachineIntegerType::UInt8
-            | MachineIntegerType::UInt16 => {
-                return Some(Self {
-                    machine_type: RankingMachineType::Int32,
-                    term: KernelTerm::machine_cast_folded(
-                        MachineCastSpelling::Generic,
-                        format,
-                        MachineIntegerType::Int32,
-                        word,
-                    ),
-                });
-            }
-            MachineIntegerType::Int32 => RankingMachineType::Int32,
-            MachineIntegerType::UInt32 => RankingMachineType::UInt32,
-            MachineIntegerType::Int64 => RankingMachineType::Int64,
-            MachineIntegerType::UInt64 => RankingMachineType::UInt64,
-            MachineIntegerType::Int128 | MachineIntegerType::UInt128 => return None,
+        let machine_type = PromotedInteger::promote(format)?;
+        let term = if format == machine_type.format() {
+            KernelTerm::written_machine_operand_view(format, word)
+        } else {
+            KernelTerm::machine_cast_folded(
+                MachineCastSpelling::Generic,
+                format,
+                machine_type.format(),
+                word,
+            )
         };
-        Some(Self {
-            machine_type,
-            term: KernelTerm::written_machine_operand_view(machine_type.format(), word),
-        })
+        Some(Self { machine_type, term })
     }
 
     /// This value converted to `target`, as C converts an integer.
-    fn convert(self, target: RankingMachineType) -> KernelTerm {
+    fn convert(self, target: PromotedInteger) -> KernelTerm {
         use MachineCastSpelling as E;
-        use RankingMachineType::*;
+        use PromotedInteger::*;
         let source = self.machine_type.format();
         let destination = target.format();
         let cast = |encoding| {
@@ -2876,19 +2843,6 @@ impl RankingMachineTerm {
         MachineOperandView::Shared(&self.term)
     }
 
-    /// The common type C's usual arithmetic conversions give two promoted
-    /// operands of the ranked types.
-    fn common_type(left: &Self, right: &Self) -> RankingMachineType {
-        use RankingMachineType::*;
-        match (left.machine_type, right.machine_type) {
-            (UInt64, _) | (_, UInt64) => UInt64,
-            // `long` holds every `int` and every `unsigned int`.
-            (Int64, _) | (_, Int64) => Int64,
-            (UInt32, _) | (_, UInt32) => UInt32,
-            (Int32, Int32) => Int32,
-        }
-    }
-
     /// The carrier this value ranks in. A 32-bit value is read as one affine
     /// form, so the member is a stable function of the declaration rather
     /// than of the assignment order that produced the state; the two 32-bit
@@ -2896,16 +2850,14 @@ impl RankingMachineTerm {
     /// modulo 2^32.
     fn folded_measure_value(self) -> RankingMeasureValue {
         match self.machine_type {
-            RankingMachineType::Int32 => RankingMeasureValue::Machine(stored_measure(
+            PromotedInteger::Int32 => RankingMeasureValue::Machine(stored_measure(
                 canonical_ranking_term(MachineIntegerType::Int32, &self.term),
             )),
-            RankingMachineType::UInt32 => RankingMeasureValue::Unsigned32(stored_measure(
+            PromotedInteger::UInt32 => RankingMeasureValue::Unsigned32(stored_measure(
                 canonical_ranking_term(MachineIntegerType::UInt32, &self.term),
             )),
-            RankingMachineType::Int64 => RankingMeasureValue::Signed64(stored_measure(self.term)),
-            RankingMachineType::UInt64 => {
-                RankingMeasureValue::Unsigned64(stored_measure(self.term))
-            }
+            PromotedInteger::Int64 => RankingMeasureValue::Signed64(stored_measure(self.term)),
+            PromotedInteger::UInt64 => RankingMeasureValue::Unsigned64(stored_measure(self.term)),
         }
     }
 }
@@ -2964,7 +2916,7 @@ fn ranking_measure_term_unfolded(
     reader: &mut RankingMeasureReader<'_>,
 ) -> Result<RankingMachineTerm, String> {
     use ProgramExpression::*;
-    use RankingMachineType::*;
+    use PromotedInteger::*;
     /// One arithmetic operator, as C applies it at the common type, whose
     /// signedness selects division, remainder and right shift.
     fn binary(
@@ -2976,7 +2928,7 @@ fn ranking_measure_term_unfolded(
     ) -> Result<RankingMachineTerm, String> {
         let left = ranking_measure_term_unfolded(left, state, reader)?;
         let right = ranking_measure_term_unfolded(right, state, reader)?;
-        let machine_type = RankingMachineTerm::common_type(&left, &right);
+        let machine_type = left.machine_type.common(right.machine_type);
         Ok(RankingMachineTerm {
             machine_type,
             term: KernelTerm::folded_word(
@@ -3067,7 +3019,7 @@ fn ranking_measure_term_unfolded(
             let (condition, value) = ranking_measure_condition_term(condition, state, reader)?;
             let then_value = ranking_measure_term_unfolded(then_branch, state, reader)?;
             let else_value = ranking_measure_term_unfolded(else_branch, state, reader)?;
-            let machine_type = RankingMachineTerm::common_type(&then_value, &else_value);
+            let machine_type = then_value.machine_type.common(else_value.machine_type);
             if matches!(machine_type, UInt64 | Int64) {
                 return Err(
                     "termination measures may not choose between 64-bit values with `?:`".into(),
@@ -3157,7 +3109,7 @@ fn ranking_measure_condition_term(
     reader: &mut RankingMeasureReader<'_>,
 ) -> Result<(crate::kernel::StoredConditionTerm, bool), String> {
     use ProgramExpression::*;
-    use RankingMachineType::*;
+    use PromotedInteger::*;
     /// The relation `left < right` (or `<=`, or `==`) at the operands' common
     /// type, so an unsigned pair compares as C compares it.
     #[derive(Clone, Copy)]
@@ -3177,7 +3129,7 @@ fn ranking_measure_condition_term(
     ) -> Result<crate::kernel::StoredConditionTerm, String> {
         let left = ranking_measure_term_unfolded(left, state, reader)?;
         let right = ranking_measure_term_unfolded(right, state, reader)?;
-        let machine_type = RankingMachineTerm::common_type(&left, &right);
+        let machine_type = left.machine_type.common(right.machine_type);
         let (left, right) = (left.convert(machine_type), right.convert(machine_type));
         let views = [
             MachineOperandView::Shared(&left),
@@ -7191,7 +7143,7 @@ mod local_descent_tests {
                 let mut anchor = anchor_for("selected_measure");
                 anchor.measure = vec![
                     RankingMachineTerm {
-                        machine_type: RankingMachineType::UInt64,
+                        machine_type: PromotedInteger::UInt64,
                         term,
                     }
                     .folded_measure_value(),

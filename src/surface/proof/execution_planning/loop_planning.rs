@@ -503,7 +503,7 @@ pub(in crate::surface::proof) fn verify_loop_initialization_pure_proof(
         .with_kind(ClickErrorKind::Internal));
     }
     let layout = initialize_script_layout(proof, &invariant_items, initialize_source_index);
-    let mut phase = Proof::for_fixed_state_frontier_of_list(
+    let mut phase = Proof::for_fixed_state_frontier(
         &claim_label,
         0,
         &context.pure_facts,
@@ -924,7 +924,7 @@ fn loop_exit_scope<'a>(
     context: &'a PlanningExecutionContext,
     environment: &'a ExecutionProofEnvironment<'a>,
 ) -> Proof<'a> {
-    Proof::for_fixed_state_frontier_of_list(
+    Proof::for_fixed_state_frontier(
         &environment.frontier_loop_source.claim_label,
         0,
         facts,
@@ -1097,7 +1097,7 @@ pub(in crate::surface::proof) fn verify_loop_otherwise(
     }
     let mut available = context.pure_facts.clone();
     available.extend(exit_facts.iter().map(|fact| fact.proposition().clone()));
-    let mut phase = Proof::for_fixed_state_frontier_of_list(
+    let mut phase = Proof::for_fixed_state_frontier(
         &source.claim_label,
         0,
         &available,

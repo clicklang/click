@@ -9609,10 +9609,22 @@ impl Parser {
             object.prepare_static_binding();
         }
         for object in self.static_aggregates.values() {
-            object.prepare_static_binding();
+            prepare_aggregate_binding(
+                &object.kernel_name,
+                &object.layout,
+                &object.struct_name,
+                object.constant,
+                None,
+            );
         }
         for object in self.static_aggregate_arrays.values() {
-            object.prepare_static_binding();
+            prepare_aggregate_binding(
+                &object.kernel_name,
+                &object.layout,
+                &object.struct_name,
+                object.constant,
+                Some(object.length),
+            );
         }
         let static_locals = std::mem::take(&mut self.static_locals);
         let static_arrays = std::mem::take(&mut self.static_arrays);
@@ -21959,45 +21971,27 @@ impl CGlobalArray {
     }
 }
 
-impl CGlobalAggregate {
-    fn prepare_static_binding(&self) {
-        let Some(id) = self.kernel_name.static_id() else {
-            return;
-        };
-
-        id.initialize_metadata(StaticBindingMetadata {
-            program_type: InterfaceType::UInt8Array(self.layout.size_bytes()).to_kernel_type(),
-            array_shape: None,
-            struct_name: Some(std::sync::Arc::from(self.struct_name.as_str())),
-            aggregate: true,
-            volatile: false,
-            pointee_volatile: false,
-            constant: self.constant,
-            pointee_constant: false,
-        });
-    }
-}
-
-impl CGlobalAggregateArray {
-    fn prepare_static_binding(&self) {
-        let Some(id) = self.kernel_name.static_id() else {
-            return;
-        };
-        let Some(length) = self.length else {
-            return;
-        };
-        id.initialize_metadata(StaticBindingMetadata {
-            program_type: InterfaceType::UInt8Array(length * self.layout.size_bytes())
-                .to_kernel_type(),
-            array_shape: Some(std::sync::Arc::from(&[length][..])),
-            struct_name: Some(std::sync::Arc::from(self.struct_name.as_str())),
-            aggregate: true,
-            volatile: false,
-            pointee_volatile: false,
-            constant: self.constant,
-            pointee_constant: false,
-        });
-    }
+fn prepare_aggregate_binding(
+    binding: &BindingName,
+    layout: &RecordLayout,
+    name: &str,
+    constant: bool,
+    length: Option<u32>,
+) {
+    let Some(id) = binding.static_id() else {
+        return;
+    };
+    id.initialize_metadata(StaticBindingMetadata {
+        program_type: InterfaceType::UInt8Array(length.unwrap_or(1) * layout.size_bytes())
+            .to_kernel_type(),
+        array_shape: length.map(|n| std::sync::Arc::from([n])),
+        struct_name: Some(std::sync::Arc::from(name)),
+        aggregate: true,
+        volatile: false,
+        pointee_volatile: false,
+        constant,
+        pointee_constant: false,
+    });
 }
 
 impl CStaticLocal {
@@ -22044,45 +22038,6 @@ impl CStaticArray {
     }
 }
 
-impl CStaticAggregate {
-    fn prepare_static_binding(&self) {
-        let Some(id) = self.kernel_name.static_id() else {
-            return;
-        };
-
-        id.initialize_metadata(StaticBindingMetadata {
-            program_type: InterfaceType::UInt8Array(self.layout.size_bytes()).to_kernel_type(),
-            array_shape: None,
-            struct_name: Some(std::sync::Arc::from(self.struct_name.as_str())),
-            aggregate: true,
-            volatile: false,
-            pointee_volatile: false,
-            constant: self.constant,
-            pointee_constant: false,
-        });
-    }
-}
-
-impl CStaticAggregateArray {
-    fn prepare_static_binding(&self) {
-        let Some(id) = self.kernel_name.static_id() else {
-            return;
-        };
-
-        id.initialize_metadata(StaticBindingMetadata {
-            program_type: InterfaceType::UInt8Array(self.length * self.layout.size_bytes())
-                .to_kernel_type(),
-            array_shape: Some(std::sync::Arc::from(&[self.length][..])),
-            struct_name: Some(std::sync::Arc::from(self.struct_name.as_str())),
-            aggregate: true,
-            volatile: false,
-            pointee_volatile: false,
-            constant: self.constant,
-            pointee_constant: false,
-        });
-    }
-}
-
 impl Parser {
     fn prepare_file_static_bindings(&self) {
         for object in self.globals.values() {
@@ -22092,10 +22047,24 @@ impl Parser {
             object.prepare_static_binding();
         }
         for object in self.global_aggregates.values() {
-            object.prepare_static_binding();
+            prepare_aggregate_binding(
+                &object.kernel_name,
+                &object.layout,
+                &object.struct_name,
+                object.constant,
+                None,
+            );
         }
         for object in self.global_aggregate_arrays.values() {
-            object.prepare_static_binding();
+            if let Some(length) = object.length {
+                prepare_aggregate_binding(
+                    &object.kernel_name,
+                    &object.layout,
+                    &object.struct_name,
+                    object.constant,
+                    Some(length),
+                );
+            }
         }
     }
 }
