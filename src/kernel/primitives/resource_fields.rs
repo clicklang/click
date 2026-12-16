@@ -75,8 +75,7 @@ impl StoredResourceField {
     pub(crate) fn from_minted(value: AlgebraicValue) -> Self {
         match value {
             AlgebraicValue::Program(value) => {
-                let root =
-                    KernelTermImport::default().argument(&PureFunctionArgument::Value(value));
+                let root = KernelTermImport::default().program_value(&value);
                 Self::from_program(ExecutionValue::Shared(root))
             }
             AlgebraicValue::Integer(value) => {

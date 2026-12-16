@@ -110,9 +110,7 @@ impl WrittenMatchBinding {
         match self {
             Self::Program(value) => match value.value() {
                 crate::kernel::ExecutionValue::Shared(root) => root.clone(),
-                crate::kernel::ExecutionValue::Native(value) => {
-                    import.argument(&PureFunctionArgument::Value(value.clone()))
-                }
+                crate::kernel::ExecutionValue::Native(value) => import.program_value(value),
             },
             Self::Integer(value) => value.clone().into_shared().root().clone(),
             Self::Algebraic(value) => value.kernel_operand(),

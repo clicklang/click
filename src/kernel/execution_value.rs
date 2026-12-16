@@ -532,9 +532,7 @@ impl ExecutionValue {
                 KernelTerm::retained_pointer_read(pointer)
                     .unwrap_or_else(|| KernelTerm::shared_pointer_value(pointer.shared().clone()))
             }
-            Self::Native(value) => {
-                KernelTermImport::default().argument(&PureFunctionArgument::Value(value.clone()))
-            }
+            Self::Native(value) => KernelTermImport::default().program_value(value),
         }
     }
 

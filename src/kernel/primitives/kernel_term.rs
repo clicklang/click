@@ -2930,6 +2930,15 @@ impl KernelTermImport {
         }
     }
 
+    /// Ordinary integers already own their exact written root. Complete pointer
+    /// words and other descriptors still need the current import context.
+    pub(in crate::kernel) fn program_value(&mut self, value: &ProgramValue) -> KernelTerm {
+        if let Some((_, root)) = value.written_integer_root() {
+            return root.clone();
+        }
+        self.argument(&PureFunctionArgument::Value(value.clone()))
+    }
+
     /// Every supported expression imports through its own shape. Opaque
     /// descriptor input retains the exact C record or the invalid array
     /// descriptor for compatibility with the existing refusal route.
@@ -3417,6 +3426,51 @@ mod tests {
             }
             assert_eq!(KernelTermExport::machine_export_count(), exports);
         }
+    }
+
+    #[test]
+    fn program_value_import_keeps_exact_integer_roots_and_complete_pointer_words() {
+        use crate::kernel::test_terms::{int32_read_value, machine_literal_value};
+        use MachineIntegerType::{
+            Int8, Int16, Int32, Int64, Int128, UInt8, UInt16, UInt32, UInt64, UInt128,
+        };
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let point = crate::kernel::ExecutionState::new()
+            .begin_function_entry_memory()
+            .program_point();
+        let cell = Address::symbolic(Variable(1_047_044));
+        let reads = [
+            int32_read_value(point.clone().for_exact_read(), cell.clone()),
+            int32_read_value(point.for_indexed_cell_read(), cell.clone()),
+        ];
+        let complete = ProgramValue::uint64_literal(7).complete_word(cell);
+        let exports = KernelTermExport::machine_export_count();
+        for mut import in [
+            KernelTermImport::default(),
+            KernelTermImport::for_exact_field_inputs(),
+        ] {
+            for format in [
+                Int8, UInt8, Int16, UInt16, Int32, UInt32, Int64, UInt64, Int128, UInt128,
+            ] {
+                let value = machine_literal_value(format, 7);
+                let root = import.program_value(&value);
+                assert_eq!(root.ty(), &KernelType::Program(format.program_type()));
+                let (_, producer) = value.written_integer_root().unwrap();
+                assert!(Arc::ptr_eq(&root.0, &producer.0));
+            }
+            for read in &reads {
+                let ProgramValue::Int32(word) = read else {
+                    unreachable!()
+                };
+                let root = import.program_value(read);
+                assert!(Arc::ptr_eq(&root.0, &word.operand_root().0));
+            }
+            let descriptor = import.program_value(&complete);
+            assert!(matches!(descriptor.written_argument(),
+                Some(PureFunctionArgument::Value(value @ ProgramValue::PointerInteger(_))) if value == &complete));
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]
