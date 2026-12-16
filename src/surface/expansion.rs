@@ -2300,8 +2300,11 @@ fn splice_source_with_span(
 /// tactic's expansion writes out the library theorems the tactic applied,
 /// and the expanded sidecar must still name their modules.
 fn with_cited_library_imports(source: String, replacement: &str, original: &str) -> String {
+    // Only the last component can name a theorem. In particular,
+    // `slice::from_raw_parts` does not cite the `utf8::slice` theorem.
     let cited = replacement
-        .split(|character: char| !(character.is_alphanumeric() || character == '_'))
+        .split(|character: char| !(character.is_alphanumeric() || matches!(character, '_' | ':')))
+        .filter_map(|path| path.rsplit("::").next())
         .filter(|word| !word.is_empty());
     let mut imported = names::SymbolTable::for_source(&source)
         .map(|symbols| symbols.visible_modules())

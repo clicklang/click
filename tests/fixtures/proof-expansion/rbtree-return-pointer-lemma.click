@@ -515,10 +515,25 @@ executes sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                                         let left = fold(sized_at(old(rb_old->rb_left)), { model: SizedTree::Empty });
                                         unfold(r);
                                         let rm = fold(size_metadata(rid), { value: rv });
-                                        have ((rid->__rb_parent_color & ~3) as (struct rb_node *)) == rp by {
+                                        have ((rid->__rb_parent_color & ~3) as (struct rb_node *)) == rp by close();
+                                        have rm.value == rv by { close(); }
+                                        have rleft.model == rl by { close(); }
+                                        have rright.model == rr by { close(); }
+                                        have rid->rb_left != rid by { close(); }
+                                        have rid->rb_right != rid by { close(); }
+                                        have aligned(rid, 8) by { close(); }
+                                        have aligned(rp, 8) by { close(); }
+                                        have rid->__rb_parent_color == address(rp) + (rid->__rb_parent_color & 1) by {
                                             rewrite(rid->__rb_parent_color, at(before_rotate, rid->__rb_parent_color));
                                             close();
                                         }
+                                        have (rid->__rb_parent_color & 1) == color_bit(rc) by {
+                                            rewrite(rid->__rb_parent_color, at(before_rotate, rid->__rb_parent_color));
+                                            close();
+                                        }
+                                        have sized_parent_is(rl, rid) == 1 by { close(); }
+                                        have sized_parent_is(rr, rid) == 1 by { close(); }
+                                        have to_integer(rv) == 1 + to_integer(sized_value(rl)) + to_integer(sized_value(rr)) by { close(); }
                                         let right = fold(sized_at(rid), { model: SizedTree::Node(rid, rp, rc, rv, rl, rr), metadata: rm, left: rleft, right: rright });
                                         have to_integer(metadata.value) == 1 + to_integer(sized_value(left_model)) + to_integer(sized_value(right_model)) by {
                                             rewrite(metadata.value, 1 + rv);
@@ -727,10 +742,25 @@ executes sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                                         }
                                         unfold(l);
                                         let lm = fold(size_metadata(lid), { value: lv });
-                                        have ((lid->__rb_parent_color & ~3) as (struct rb_node *)) == lp by {
+                                        have ((lid->__rb_parent_color & ~3) as (struct rb_node *)) == lp by close();
+                                        have lm.value == lv by { close(); }
+                                        have lleft.model == ll by { close(); }
+                                        have lright.model == lr by { close(); }
+                                        have lid->rb_left != lid by { close(); }
+                                        have lid->rb_right != lid by { close(); }
+                                        have aligned(lid, 8) by { close(); }
+                                        have aligned(lp, 8) by { close(); }
+                                        have lid->__rb_parent_color == address(lp) + (lid->__rb_parent_color & 1) by {
                                             rewrite(lid->__rb_parent_color, at(before_rotate, lid->__rb_parent_color));
                                             close();
                                         }
+                                        have (lid->__rb_parent_color & 1) == color_bit(lc) by {
+                                            rewrite(lid->__rb_parent_color, at(before_rotate, lid->__rb_parent_color));
+                                            close();
+                                        }
+                                        have sized_parent_is(ll, lid) == 1 by { close(); }
+                                        have sized_parent_is(lr, lid) == 1 by { close(); }
+                                        have to_integer(lv) == 1 + to_integer(sized_value(ll)) + to_integer(sized_value(lr)) by { close(); }
                                         let left = fold(sized_at(lid), { model: SizedTree::Node(lid, lp, lc, lv, ll, lr), metadata: lm, left: lleft, right: lright });
                                         unfold(r);
                                         let right = fold(sized_at(old(rb_old->rb_right)), { model: SizedTree::Empty });
@@ -739,7 +769,6 @@ executes sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                                             reveal(sized_value(SizedTree::Node(lid, lp, lc, lv, ll, lr)));
                                             rewrite(right_model, SizedTree::Empty);
                                             reveal(sized_value(SizedTree::Empty));
-                                            close();
                                             close();
                                         }
                                         have to_integer(metadata.value) == 1 + to_integer(sized_value(left_model)) + to_integer(sized_value(right_model)) by {
@@ -945,24 +974,53 @@ executes sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                                         }
                                         unfold(l);
                                         let lm = fold(size_metadata(lid), { value: lv });
-                                        have ((lid->__rb_parent_color & ~3) as (struct rb_node *)) == lp by {
+                                        have ((lid->__rb_parent_color & ~3) as (struct rb_node *)) == lp by close();
+                                        have lm.value == lv by { close(); }
+                                        have lleft.model == ll by { close(); }
+                                        have lright.model == lr by { close(); }
+                                        have lid->rb_left != lid by { close(); }
+                                        have lid->rb_right != lid by { close(); }
+                                        have aligned(lid, 8) by { close(); }
+                                        have aligned(lp, 8) by { close(); }
+                                        have lid->__rb_parent_color == address(lp) + (lid->__rb_parent_color & 1) by {
                                             rewrite(lid->__rb_parent_color, at(before_rotate, lid->__rb_parent_color));
                                             close();
                                         }
+                                        have (lid->__rb_parent_color & 1) == color_bit(lc) by {
+                                            rewrite(lid->__rb_parent_color, at(before_rotate, lid->__rb_parent_color));
+                                            close();
+                                        }
+                                        have sized_parent_is(ll, lid) == 1 by { close(); }
+                                        have sized_parent_is(lr, lid) == 1 by { close(); }
+                                        have to_integer(lv) == 1 + to_integer(sized_value(ll)) + to_integer(sized_value(lr)) by { close(); }
                                         let left = fold(sized_at(lid), { model: SizedTree::Node(lid, lp, lc, lv, ll, lr), metadata: lm, left: lleft, right: lright });
                                         unfold(r);
                                         let rm = fold(size_metadata(rid), { value: rv });
-                                        have ((rid->__rb_parent_color & ~3) as (struct rb_node *)) == rp by {
+                                        have ((rid->__rb_parent_color & ~3) as (struct rb_node *)) == rp by close();
+                                        have rm.value == rv by { close(); }
+                                        have rleft.model == rl by { close(); }
+                                        have rright.model == rr by { close(); }
+                                        have rid->rb_left != rid by { close(); }
+                                        have rid->rb_right != rid by { close(); }
+                                        have aligned(rid, 8) by { close(); }
+                                        have aligned(rp, 8) by { close(); }
+                                        have rid->__rb_parent_color == address(rp) + (rid->__rb_parent_color & 1) by {
                                             rewrite(rid->__rb_parent_color, at(before_rotate, rid->__rb_parent_color));
                                             close();
                                         }
+                                        have (rid->__rb_parent_color & 1) == color_bit(rc) by {
+                                            rewrite(rid->__rb_parent_color, at(before_rotate, rid->__rb_parent_color));
+                                            close();
+                                        }
+                                        have sized_parent_is(rl, rid) == 1 by { close(); }
+                                        have sized_parent_is(rr, rid) == 1 by { close(); }
+                                        have to_integer(rv) == 1 + to_integer(sized_value(rl)) + to_integer(sized_value(rr)) by { close(); }
                                         let right = fold(sized_at(rid), { model: SizedTree::Node(rid, rp, rc, rv, rl, rr), metadata: rm, left: rleft, right: rright });
                                         have to_integer(1 + lv + rv) == 1 + to_integer(sized_value(left_model)) + to_integer(sized_value(right_model)) by {
                                             rewrite(left_model, SizedTree::Node(lid, lp, lc, lv, ll, lr));
                                             reveal(sized_value(SizedTree::Node(lid, lp, lc, lv, ll, lr)));
                                             rewrite(right_model, SizedTree::Node(rid, rp, rc, rv, rl, rr));
                                             reveal(sized_value(SizedTree::Node(rid, rp, rc, rv, rl, rr)));
-                                            close();
                                             close();
                                         }
                                         have to_integer(metadata.value) == 1 + to_integer(sized_value(left_model)) + to_integer(sized_value(right_model)) by {

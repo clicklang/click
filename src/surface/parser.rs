@@ -18167,6 +18167,22 @@ impl Parser {
                 self.expect(Token::RParen)?;
                 return Ok(SyntaxTerm::RegionParameter { region, name });
             }
+            // A generated Rust proof may refer to the slice returned by a
+            // call directly, without binding its result to a local first.
+            if !allocation
+                && self.verifies_rust()
+                && let Some(length) = self.take_slice_projection()
+            {
+                return Ok(SyntaxTerm::Call {
+                    name: if length {
+                        RUST_SLICE_LEN
+                    } else {
+                        RUST_SLICE_AS_PTR
+                    }
+                    .into(),
+                    arguments: vec![SyntaxTerm::RegionResult(region)],
+                });
+            }
             return Ok(if allocation {
                 SyntaxTerm::RegionAllocation(region)
             } else {
