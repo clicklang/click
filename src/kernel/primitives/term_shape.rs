@@ -87,21 +87,6 @@ impl OldMachineTerm {
 }
 
 impl OldMachineTerm {
-    /// The bare legacy-spelled conversion node of `value`, at the formats
-    /// its spelling fixes ([`MachineCastSpelling::legacy_formats`]).
-    #[cfg(test)]
-    pub(crate) fn legacy_cast(spelling: MachineCastSpelling, value: Box<Self>) -> Self {
-        let (from, to) = spelling
-            .legacy_formats()
-            .expect("a legacy conversion spelling");
-        Self::Cast {
-            spelling,
-            value,
-            from,
-            to,
-        }
-    }
-
     /// The bare conversion node of `value` with this spelling, without
     /// folding. A legacy spelling takes its own formats, whatever `from` and
     /// `to` say ([`MachineCastSpelling::legacy_formats`]).

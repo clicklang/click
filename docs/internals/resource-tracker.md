@@ -631,23 +631,17 @@ equals no C scalar read of its cell. A pointer read is an `Int32` read, because 
 pointer value by the four-byte word at its address, as a materialized
 pointer field's cells hold it.
 
-**One byte, one name.** A byte has a single load term: its unsigned (`UInt8`)
-read. A signed (`Int8`) read of the byte is not a load term of its own; it is
-the two's-complement conversion of that one term,
-the generic `Cast { UInt8 -> Int8 }`, built only by
-`OldMachineTerm::memory_read` (and `canonical_form_of_load`, which delegates
-to it for the `Int8` kind). So a signed and an unsigned read of the same byte
-are related by construction: `s[i] == -1` names the same unknown as
-`u[i] == 255`. A `MemoryLoad` of kind `Int8` is never formed; the load
-registry refuses to name one (`load_variable_for_term`), so a producer that
-bypassed `memory_read` gets no name and no fact rather than a second, unrelated
-value of the byte. A cell stored with the other signedness is read the same
-way (`ProgramType::read_cell`, `LoadKind::read_cell`): C11 6.5p7 lets any character
-type read an object's bytes, and the reinterpretation is the same modular
-conversion.
+**Signed and unsigned byte reads.** The `Int8` and `UInt8` reads of a
+single byte share an interned load. Their kinds distinguish the two terms.
+The equality graph relates the signed read to the sign cast of the unsigned
+one (`enqueue_signed_read` in `src/kernel/equality_graph/terms.rs`). For
+example, the same bits represent signed −1 and unsigned 255.
+`ProgramType::read_cell` and `LoadKind::read_cell` apply the corresponding
+modular conversion when a character load reads a stored cell of the other
+signedness (C11 6.5p7).
 
 **A load term's identity is its load and its kind** (`design/loads.md`, step
-3a). `OldMachineTerm::MemoryLoad(point, cell, kind)` holds a `ReadPoint`, the
+3a). `WrittenMachineRead` holds a `ReadPoint`, the
 point its producer selected, and a `LoadCell`, the address as the producer
 spelled it together with its interned `Load` (`src/kernel/primitives/load.rs`),
 keyed by the point's read key and the cell. Equality and hashing compare the
@@ -665,8 +659,8 @@ Two reads of one cell at one read key are one term whichever selection (exact,
 indexed write, indexed cell) built each, and each keeps its own selection:
 consumers branch on the term's `ReadPoint`, never on `Load::point`, which is the
 first selection of that key. Reads of one cell at two kinds share the load and
-are two terms. `OldMachineTerm::read_named` is the only builder, through
-`read_operands`; a substitution or rewrite that changes the address builds a
+are two terms. `WrittenMachineRead::named` builds a named read through
+`read_operands`. A substitution or rewrite that changes the address builds a
 new read and so interns the load of the new cell
 (`build_support/read_construction.rs`). Because the fields compare as a whole
 term, compare `point.point()` or `cell.address()` when code means the

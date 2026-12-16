@@ -1,7 +1,4 @@
-//! Root builders for the scalar leaves tests write most: a variable or a
-//! literal at one machine format. Each builds the root the old constructor of
-//! the same name retained (`OldMachineTerm::var` is an `int32` variable,
-//! `OldMachineTerm::constant` an `int32` literal, and so on).
+//! Typed fixtures for scalar operands, operators, calls and folds.
 
 use super::machine_variable;
 use crate::kernel::{KernelTerm, MachineIntegerType, Variable};
@@ -16,9 +13,7 @@ pub(crate) fn int64_var(variable: Variable) -> KernelTerm {
     machine_variable(MachineIntegerType::Int64, variable)
 }
 
-/// The root of a read of `kind` at `address` in `point`'s memory, observed
-/// at `format`: the root an `OldMachineTerm::read_named` word imports to at
-/// that format.
+/// A read of `kind` at the selected point and address, observed at `format`.
 pub(crate) fn read_root(
     format: MachineIntegerType,
     point: impl Into<crate::kernel::ProgramPoint>,
@@ -105,7 +100,7 @@ pub(crate) fn folded_add(left: KernelTerm, right: KernelTerm) -> KernelTerm {
     KernelTerm::machine_add_folded32(MachineIntegerType::Int32, [Shared(&left), Shared(&right)])
 }
 
-/// The folding `int32` difference, the root `OldMachineTerm::subtract` builds.
+/// An `int32` difference with constant folding and identity simplifications.
 pub(crate) fn folded_subtract(left: KernelTerm, right: KernelTerm) -> KernelTerm {
     use crate::kernel::MachineOperandView::Shared;
     KernelTerm::machine_subtract_folded32(
@@ -114,7 +109,7 @@ pub(crate) fn folded_subtract(left: KernelTerm, right: KernelTerm) -> KernelTerm
     )
 }
 
-/// The folding `int32` product, the root `OldMachineTerm::multiply` builds.
+/// An `int32` product with constant folding and identity simplifications.
 pub(crate) fn folded_multiply(left: KernelTerm, right: KernelTerm) -> KernelTerm {
     use crate::kernel::MachineOperandView::Shared;
     KernelTerm::machine_multiply_folded32(
@@ -123,8 +118,7 @@ pub(crate) fn folded_multiply(left: KernelTerm, right: KernelTerm) -> KernelTerm
     )
 }
 
-/// [`read_root`] at the format `kind` decodes to (`int64` for a 64-bit
-/// read): the root an `OldMachineTerm::read_named` word stands for.
+/// A read at its decoded format. A 64-bit read uses `int64`.
 pub(crate) fn read_word(
     point: impl Into<crate::kernel::ProgramPoint>,
     address: impl Into<Box<crate::kernel::Address>>,
@@ -185,8 +179,7 @@ pub(crate) fn integer_to_machine(
         .expect("an Integer operand")
 }
 
-/// The choice `if condition { then_term } else { else_term }` at the format
-/// of `then_term`, the root `OldMachineTerm::If` imports to.
+/// A conditional with the declared format of its first branch.
 pub(crate) fn machine_if(
     condition: &crate::kernel::StoredConditionTerm,
     then_term: KernelTerm,
@@ -206,8 +199,7 @@ pub(crate) fn machine_if(
     )
 }
 
-/// The conversion node of `value` with a legacy per-pair `spelling`, unfolded:
-/// the root `OldMachineTerm::legacy_cast` retained.
+/// Build the cast at the source and destination fixed by its spelling.
 pub(crate) fn legacy_cast(
     spelling: crate::kernel::MachineCastSpelling,
     value: KernelTerm,
@@ -223,9 +215,7 @@ pub(crate) fn legacy_cast(
     )
 }
 
-/// The machine call `name(arguments)` of a Click function declared at
-/// `declared`, the root `OldMachineTerm::ClickFunctionApplication` imports to
-/// at its declared format.
+/// A Click call observed at the declared result format.
 pub(crate) fn click_call(
     name: impl Into<String>,
     arguments: Vec<crate::kernel::PureFunctionArgument>,
@@ -324,8 +314,7 @@ pub(crate) fn word_call(
     KernelTerm::machine_word_call(format, name.into(), arguments)
 }
 
-/// The `int32` fold `fold accumulator, item in start..end from initial: body`,
-/// the root an `OldMachineTerm::RangeFold` of `int32` operands imports to.
+/// An unreduced fold whose bounds, initial value and body are observed at `int32`.
 pub(crate) fn int32_range_fold(
     accumulator: Variable,
     item: Variable,

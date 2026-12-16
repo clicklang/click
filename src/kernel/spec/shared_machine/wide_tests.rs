@@ -104,13 +104,11 @@ fn wide_reads_keep_type_and_state_in_casts_and_observations() {
     for format in [MachineIntegerType::Int128, MachineIntegerType::UInt128] {
         let kind = crate::kernel::LoadKind::of_type(format.program_type()).unwrap();
         let roots = [before.clone(), after.clone()].map(|memory| {
-            KernelTermImport::default().machine(
+            crate::kernel::test_terms::read_root(
                 format,
-                &OldMachineTerm::read_named(
-                    ProgramPoint::at(&memory),
-                    Box::new(address.clone()),
-                    kind,
-                ),
+                ProgramPoint::at(&memory),
+                address.clone(),
+                kind,
             )
         });
         assert_ne!(roots[0], roots[1]);
@@ -126,14 +124,12 @@ fn wide_reads_keep_type_and_state_in_casts_and_observations() {
                 );
             }
         }
-        let bad = KernelTermImport::default().machine(
-            format,
-            &OldMachineTerm::read_named(
-                ProgramPoint::at(&before),
-                Box::new(address.clone()),
-                crate::kernel::LoadKind::Int32,
-            ),
-        );
+        let bad = crate::kernel::WrittenMachineRead::named(
+            ProgramPoint::at(&before),
+            Box::new(address.clone()),
+            LoadKind::Int32,
+        )
+        .producer(format);
         assert!(MachineOperandView::Shared(&bad).observe(format).is_none());
         assert!(cast(&bad.into(), ProgramType::Int32).is_none());
     }

@@ -612,9 +612,8 @@ Progress:
   its operand as `uint64` bits, the kernel's convention (maintainer
   direction, 2026-11-04: it reads the 64-bit operand's bits, so a fixed
   source is principled, and no source signedness is recorded). The
-  builders keep their names (`machine_integer_cast`, `int64_from_32`,
-  `uint32_from_64`, ...) beside the bare `OldMachineTerm::legacy_cast`
-  and `cast_node`; patterns use `cast_term!(Spelling, value)` and
+  typed builder is `KernelTerm::machine_cast_shared`. The compatibility
+  patterns use `cast_term!(Spelling, value)` and
   `cast_op!(Spelling)`. `spelling` precedes the formats, so the derived
   order of conversions is the old one. Discriminant-based comparisons and
   hashes read the spelling (`machine_operator()` returns it, and the

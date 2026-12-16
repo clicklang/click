@@ -1450,8 +1450,7 @@ pub enum OldMachineTerm {
     /// branch on, and compares equal to every other. The kind is part of the
     /// identity: two reads of one address that differ in width or, below
     /// four bytes, in signedness return different values, so they are
-    /// different terms. See [`LoadKind`]. Built only by
-    /// [`OldMachineTerm::read_named`].
+    /// different terms. See [`LoadKind`] and [`WrittenMachineRead`].
     MemoryLoad(WrittenMachineRead),
     /// The physical LP64 address bits of an object pointer. This numeric
     /// observation carries no provenance or selected bounds. Complete C
@@ -2145,11 +2144,8 @@ impl MachineCastSpelling {
     }
 }
 
-/// Matches a legacy-spelled [`OldMachineTerm::Cast`], binding its boxed
-/// operand: `cast_term!(Int64From32, value)`. A legacy spelling fixes its
-/// formats ([`MachineCastSpelling::legacy_formats`]); build one with
-/// [`OldMachineTerm::legacy_cast`]. A generic conversion is the struct
-/// `Cast { spelling: Generic, .. }`.
+/// Match a cast by spelling and optionally bind its child.
+/// [`MachineCastSpelling::legacy_formats`] fixes the formats of each legacy spelling.
 macro_rules! cast_term {
     ($spelling:ident, _ $(,)?) => {
         $crate::kernel::OldMachineTerm::Cast {

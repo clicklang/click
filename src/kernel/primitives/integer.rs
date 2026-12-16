@@ -1,8 +1,7 @@
 //! Exact mathematical integer terms.
 //!
-//! `IntegerTerm` is deliberately separate from `OldMachineTerm`: the latter
-//! is also the arena for C machine values and therefore carries machine-width
-//! and overflow semantics.  Mathematical integers have no C representation.
+//! Mathematical integers have no C representation. A machine observation
+//! keeps the width and signedness of the C value it observes.
 
 use super::*;
 #[cfg(test)]
@@ -76,9 +75,8 @@ pub enum IntegerTerm {
         scrutinee: Box<AlgebraicTerm>,
         arms: Vec<AlgebraicIntegerMatchArm>,
     },
-    /// A conditional Integer value, the counterpart of the machine
-    /// `OldMachineTerm::If`. Built by [`IntegerTerm::if_then_else`], so a
-    /// constant condition or equal branches never stand.
+    /// A conditional Integer value. [`IntegerTerm::if_then_else`] simplifies
+    /// constant conditions and identical branches at construction.
     If {
         condition: crate::kernel::StoredConditionTerm,
         then_term: SharedIntegerTerm,
@@ -4100,14 +4098,17 @@ mod tests {
             Address::symbolic(Variable(995_812)),
             ProgramType::Int32Pointer,
         );
-        let call = SharedMachineIntegerTerm::intern(
-            format,
-            OldMachineTerm::ClickFunctionApplication {
-                name: "pointer_consistent".into(),
-                arguments: vec![PureFunctionArgument::Value(ProgramValue::Pointer(pointer))],
-                declared: crate::kernel::DeclaredResultType::int32(),
-            },
+        let application = SharedPureApplication::intern_carried(
+            "pointer_consistent".into(),
+            vec![PureFunctionArgument::Value(ProgramValue::Pointer(pointer))],
+            crate::kernel::DeclaredResultType::int32(),
         );
+        let call = SharedMachineIntegerTerm::from_click_application(format, application.clone());
+        assert_eq!(
+            call.captured_machine_application().unwrap().payload_id(),
+            application.payload_id()
+        );
+        assert!(!application.has_native_call_output());
         let root = call
             .identity_root()
             .expect("a Click call is its root")
@@ -4138,7 +4139,7 @@ mod tests {
             vec![PureFunctionArgument::Value(
                 crate::kernel::test_terms::int32_variable_value(997_731),
             )],
-            declared.clone(),
+            declared,
         );
         let ty = MachineIntegerType::Int32;
         let expected = SharedMachineIntegerTerm::from_shared(
@@ -4146,17 +4147,16 @@ mod tests {
             KernelTermImport::default().machine_call(ty, &application),
         )
         .expect("call root");
-        let word = OldMachineTerm::ClickFunctionApplication {
-            name: application.name().to_owned(),
-            arguments: application.arguments().to_vec(),
-            declared,
-        };
-        let stored_call = SharedMachineIntegerTerm::intern(ty, word.clone());
+        let stored_call = SharedMachineIntegerTerm::from_click_application(ty, application.clone());
         assert_eq!(stored_call, expected);
         for stored in [
             stored_call.clone(),
             crate::kernel::SharedAddressOffset::exact_index(expected.shared_operand().unwrap()),
-            SharedMachineIntegerTerm::click_call(ty, &word).expect("Click call"),
+            SharedMachineIntegerTerm::observe_shared(
+                ty,
+                expected.shared_operand().unwrap().clone(),
+            )
+            .unwrap(),
         ] {
             assert_eq!(stored.id(), stored_call.id());
             assert_eq!(stored.shared_operand(), expected.shared_operand());
@@ -4164,27 +4164,33 @@ mod tests {
                 stored.operand_view(),
                 MachineOperandView::Shared(_)
             ));
-            assert_eq!(stored.retained_written_operand(), Some(&word));
+            let selected = stored
+                .captured_machine_application()
+                .expect("selected call");
+            assert_eq!(selected.payload_id(), application.payload_id());
+            assert_eq!(selected.name(), "stored_click_call");
+            assert_eq!(selected.argument(0), application.argument(0));
+            assert!(!selected.has_native_call_output());
         }
     }
 
     #[test]
     fn a_click_call_of_a_fold_binder_is_its_own_shared_root() {
         let _session = crate::kernel::VerificationSession::enter();
-        let word = OldMachineTerm::ClickFunctionApplication {
-            name: "binder_click_call".into(),
-            arguments: vec![PureFunctionArgument::Value(crate::kernel::int32(
+        let application = SharedPureApplication::intern_carried(
+            "binder_click_call".into(),
+            vec![PureFunctionArgument::Value(crate::kernel::int32(
                 crate::kernel::StoredMachineTerm::variable(
-                    crate::kernel::MachineIntegerType::Int32,
+                    MachineIntegerType::Int32,
                     Variable::spec_fold_binder(0),
                 ),
             ))],
-            declared: crate::kernel::DeclaredResultType::int32(),
-        };
-        let stored = SharedMachineIntegerTerm::intern(MachineIntegerType::Int32, word);
-        // A call naming a binder is a shared call root keyed by the root
-        // itself, not by its application identity, which does not
-        // distinguish binder scopes.
+            crate::kernel::DeclaredResultType::int32(),
+        );
+        let stored = SharedMachineIntegerTerm::from_click_application(
+            MachineIntegerType::Int32,
+            application,
+        );
         assert!(matches!(
             stored.operand_view(),
             MachineOperandView::Shared(_)
@@ -4297,41 +4303,41 @@ mod tests {
     /// supplies it as a boxed tree or as a shared root, so a comparison can
     /// hold the observation handle and compare operands by id.
     #[test]
-    fn stored_read_guards_keep_the_native_conditional_observation() {
+    fn stored_read_guards_keep_the_selected_conditional_observation() {
+        use crate::kernel::{MachineOperandView::Shared, test_terms::int32_literal};
         let _session = crate::kernel::VerificationSession::enter();
         let format = MachineIntegerType::Int32;
-        let memory = crate::kernel::intern_memory(SymbolicMemory::new());
-        let read = OldMachineTerm::read_named(
+        let memory = intern_memory(SymbolicMemory::new());
+        let read = WrittenMachineRead::named(
             ProgramPoint::at(&memory),
-            Address::symbolic(Variable(954004)),
+            Box::new(Address::symbolic(Variable(954004))),
             LoadKind::Int32,
         );
-        let zero = OldMachineTerm::constant(0);
-        let native = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+        let selected = read.producer(format);
+        let zero = int32_literal(0);
+        let before = KernelTermExport::machine_export_count();
+        let explicit = StoredConditionTerm::from_written_machine_comparison(
             format,
             CompareRelation::Equal,
-            [
-                crate::kernel::MachineOperandView::Old(&read),
-                crate::kernel::MachineOperandView::Old(&zero),
-            ],
+            [Shared(&selected), Shared(&zero)],
         );
-        let stored = StoredConditionTerm::written_machine_comparison(
-            format,
-            CompareRelation::Equal,
-            [&read, &zero].map(MachineOperandView::Old),
-        );
-        let observe = |condition| {
-            IntegerTerm::from_machine(
+        let stored = StoredConditionTerm::written_read_equality(format, &read, Shared(&zero));
+        let observe = |condition: StoredConditionTerm| {
+            let choice = KernelTerm::machine_if_shared(
                 format,
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::If {
-                    condition,
-                    then_term: Box::new(OldMachineTerm::constant(1)),
-                    else_term: Box::new(zero.clone()),
-                }),
-            )
-            .expect("conditional observation")
+                [condition.kernel_operand(), int32_literal(1), zero.clone()],
+            );
+            let IntegerTerm::Machine(observed) = IntegerTerm::from_machine(format, Shared(&choice))
+                .expect("conditional observation")
+            else {
+                panic!("symbolic choice")
+            };
+            assert_eq!(observed.ty(), format);
+            observed
         };
-        assert_eq!(observe(stored), observe(native));
+        assert_eq!(observe(stored), observe(explicit));
+        assert!(!selected.has_cached_machine_leaf());
+        assert_eq!(KernelTermExport::machine_export_count(), before);
     }
 
     #[test]
@@ -4538,22 +4544,16 @@ mod tests {
         assert_eq!(KernelTermExport::machine_export_count(), exports);
 
         assert_eq!(call.payload_id(), application.payload_id());
-        let written = call.native_call();
-        assert!(std::ptr::eq(written, application.native_call()));
-        let OldMachineTerm::ClickFunctionApplication {
-            name, arguments, ..
-        } = written
-        else {
-            panic!("explicit whole-call output")
-        };
-        assert_eq!(name, call.name());
-        assert_eq!(arguments.as_slice(), call.arguments());
-
-        let observation =
-            SharedMachineIntegerTerm::intern(MachineIntegerType::UInt64, written.clone());
+        let observation = SharedMachineIntegerTerm::from_click_application(
+            MachineIntegerType::UInt64,
+            call.clone(),
+        );
         let observed_call = observation.captured_machine_application().unwrap();
         assert_eq!(observed_call.name(), call.name());
-        assert_eq!(observed_call.argument(1), argument);
+        assert_eq!(observed_call.payload_id(), application.payload_id());
+        assert!(std::ptr::eq(observed_call.argument(1), argument));
+        assert_eq!(observed_call.arguments(), call.arguments());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
         let observed_call = observed_call.clone();
         let integer: SharedIntegerTerm = IntegerTerm::Machine(observation).into();
         let observed_root = &integer.root().children()[0];
@@ -4814,173 +4814,152 @@ mod tests {
     }
 
     #[test]
-    fn boxed_and_shared_producers_get_one_observation_identity() {
-        use MachineBinaryOp as O;
+    fn retained_inputs_preserve_observation_identity_and_selected_evidence() {
+        use crate::kernel::test_terms::{
+            binary, int32_literal, int32_variable, int64_literal, machine_variable, uint64_literal,
+        };
+        use MachineBinaryOp as Op;
         use MachineIntegerType as Ty;
         let _session = crate::kernel::VerificationSession::enter();
-        use crate::kernel::test_terms::{
-            int32_literal, int64_literal, machine_variable, uint64_literal,
-        };
-        // Construct both producers at each node. Walking the boxed result
-        // to obtain the expected children would itself open their words.
-        let variable = |ty, id| {
-            (
-                OldMachineTerm::var(Variable(id)),
-                machine_variable(ty, Variable(id)),
-            )
-        };
-        let signed = |id| variable(Ty::Int64, id);
-        let binary = |format, op, (left, a), (right, b)| {
-            (
-                OldMachineTerm::written_binary(format, op, left, right),
-                KernelTerm::machine_binary_shared(format, op, [a, b]),
-            )
-        };
-        let (word, operand) = variable(Ty::Int32, 954003);
-        let cast = (
-            OldMachineTerm::legacy_cast(MachineCastSpelling::Int64From32, Box::new(word)),
-            KernelTerm::machine_cast_shared(
-                MachineCastSpelling::Int64From32,
-                Ty::Int32,
-                Ty::Int64,
-                operand,
-            ),
+        let signed = |id| machine_variable(Ty::Int64, Variable(id));
+        let cast = KernelTerm::machine_cast_shared(
+            MachineCastSpelling::Int64From32,
+            Ty::Int32,
+            Ty::Int64,
+            int32_variable(954003),
         );
-        let opaque = OldMachineTerm::opaque_conversion(
-            "observed_leaf",
-            OldMachineTerm::var(Variable(954004)),
+        let call = KernelTerm::written_word_call(
+            Ty::UInt64,
+            "observed_leaf".into(),
+            [WrittenWordSlot::rewritten_argument(int32_variable(954004)).unwrap()],
         );
-        let opaque_root = KernelTerm::retained_native_machine_operand(Ty::UInt64, &opaque);
-        let one = || (OldMachineTerm::constant(1), int32_literal(1));
+        let memory = intern_memory(SymbolicMemory::new().with_block("cells", 16));
+        let read = WrittenMachineRead::named(
+            ProgramPoint::at(&memory),
+            Box::new(Address::new(
+                AddressBase::Concrete("cells".into()),
+                AddressOffset::constant(4),
+            )),
+            LoadKind::Int32,
+        )
+        .producer(Ty::Int32);
+        let sum = binary(Ty::Int64, Op::Add, signed(954000), signed(954001));
+        let product = binary(Ty::Int64, Op::Multiply, sum, int64_literal(3));
         let cases = [
             (Ty::Int64, signed(954000)),
             (
                 Ty::Int64,
-                binary(
-                    Ty::Int64,
-                    O::Add,
-                    signed(954000),
-                    (OldMachineTerm::int64_constant(1), int64_literal(1)),
-                ),
+                binary(Ty::Int64, Op::Add, signed(954000), int64_literal(1)),
             ),
             (
                 Ty::Int64,
-                binary(
-                    Ty::Int64,
-                    O::Subtract,
-                    binary(
-                        Ty::Int64,
-                        O::Multiply,
-                        binary(Ty::Int64, O::Add, signed(954000), signed(954001)),
-                        (OldMachineTerm::int64_constant(3), int64_literal(3)),
-                    ),
-                    signed(954002),
-                ),
+                binary(Ty::Int64, Op::Subtract, product, signed(954002)),
             ),
-            (Ty::Int64, binary(Ty::Int64, O::Add, cast, signed(954000))),
+            (Ty::Int64, binary(Ty::Int64, Op::Add, cast, signed(954000))),
             (
                 Ty::UInt64,
-                binary(
-                    Ty::UInt64,
-                    O::Add,
-                    (opaque, opaque_root),
-                    (OldMachineTerm::uint64_constant(1), uint64_literal(1)),
-                ),
+                binary(Ty::UInt64, Op::Add, call, uint64_literal(1)),
             ),
             (
                 Ty::UInt32,
-                binary(Ty::Int32, O::Add, variable(Ty::Int32, 954005), one()),
+                binary(Ty::Int32, Op::Add, int32_variable(954005), int32_literal(1)),
             ),
-        ];
-        let memory = crate::kernel::intern_memory(
-            crate::kernel::SymbolicMemory::new().with_block("cells", 16),
-        );
-        let read = OldMachineTerm::read_named(
-            crate::kernel::ProgramPoint::at(&memory),
-            Box::new(Address::new(
-                crate::kernel::AddressBase::Concrete("cells".into()),
-                AddressOffset::constant(4),
-            )),
-            crate::kernel::LoadKind::Int32,
-        );
-        let selected = KernelTerm::retained_native_machine_operand(Ty::Int32, &read);
-        let reads = [
-            (Ty::Int32, (read.clone(), selected.clone())),
+            (Ty::Int32, read.clone()),
             (
                 Ty::Int32,
-                binary(Ty::Int32, O::Subtract, (read, selected), one()),
+                binary(Ty::Int32, Op::Subtract, read, int32_literal(1)),
             ),
         ];
-        for (ty, (tree, root)) in cases.into_iter().chain(reads) {
-            let boxed = SharedMachineIntegerTerm::intern(ty, tree.clone());
-            if let Some(supplied) = boxed.supplied_root() {
-                assert!(
-                    matches!(boxed.evidence_operand(), MachineOperandView::Shared(selected)
-                    if selected == supplied)
-                );
-                if matches!(
-                    supplied.node().written_word_slot(),
-                    Some(WrittenWordSlot::Compound(_))
-                ) {
-                    assert!(!supplied.written_compound_has_native_output());
-                }
-                assert_eq!(
-                    crate::kernel::machine_operand_syntax_cmp(
-                        boxed.evidence_operand(),
-                        MachineOperandView::Old(&tree)
-                    ),
-                    std::cmp::Ordering::Equal
-                );
-            }
-            let shared = SharedMachineIntegerTerm::observe_shared(
+        let exports = KernelTermExport::machine_export_count();
+        for (ty, root) in cases {
+            let input = KernelTerm::owned_imported_scalar(
+                ty.program_type(),
+                WrittenWordSlot::rewritten_argument(root.clone()).unwrap(),
+            );
+            let supplied = SharedMachineIntegerTerm::from_retained_input(ty, &input).unwrap();
+            let observed = SharedMachineIntegerTerm::observe_shared(
                 ty,
                 root.with_machine_observation_type(ty),
             )
-            .expect("shared observation");
-            assert_eq!(boxed.id(), shared.id(), "{ty:?} {tree:?}");
+            .unwrap();
+            assert_eq!(supplied.id(), observed.id(), "{ty:?} {root:?}");
+            let selected = supplied.written_producer();
+            if let Some(read) = MachineOperandView::Shared(&root).written_read_point() {
+                // A selected read keeps its exact point on the producer. Its
+                // arithmetic identity need not be the same interned node.
+                assert_eq!(selected, &root);
+                assert_eq!(supplied.evidence_operand().written_read_point(), Some(read));
+            } else {
+                assert!(
+                    matches!(supplied.evidence_operand(), MachineOperandView::Shared(term) if term == selected),
+                    "{ty:?} {root:?}"
+                );
+            }
+            if matches!(
+                selected.node().written_word_slot(),
+                Some(WrittenWordSlot::Compound(_))
+            ) {
+                assert!(!selected.written_compound_has_native_output());
+            }
             assert_eq!(
-                SharedMachineIntegerTerm::intern(ty, tree.clone()).id(),
-                boxed.id(),
-                "{ty:?} {tree:?}"
+                machine_operand_syntax_cmp(
+                    supplied.evidence_operand(),
+                    MachineOperandView::Shared(&root)
+                ),
+                std::cmp::Ordering::Equal
             );
+            assert_eq!(
+                SharedMachineIntegerTerm::from_retained_input(ty, &input)
+                    .unwrap()
+                    .id(),
+                observed.id()
+            );
+            assert!(!root.has_cached_machine_leaf());
         }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]
-    fn boxed_observation_imports_are_session_local_and_released_on_reset() {
-        let value = OldMachineTerm::written_binary(
-            MachineIntegerType::Int64,
+    fn retained_observations_are_session_local_and_released_on_reset() {
+        use crate::kernel::test_terms::{binary, int64_literal, machine_variable};
+        let ty = MachineIntegerType::Int64;
+        let root = binary(
+            ty,
             MachineBinaryOp::Add,
-            OldMachineTerm::var(Variable(953000)),
-            OldMachineTerm::int64_constant(1),
+            machine_variable(ty, Variable(953000)),
+            int64_literal(1),
+        );
+        let input = KernelTerm::owned_imported_scalar(
+            ty.program_type(),
+            WrittenWordSlot::rewritten_argument(root.clone()).unwrap(),
         );
         let mut costs = Vec::new();
         let mut previous = Weak::<SharedMachineIntegerNode>::new();
         for _ in 0..3 {
             let _session = crate::kernel::VerificationSession::enter();
             assert!(previous.upgrade().is_none());
+            let exports = KernelTermExport::machine_export_count();
             let (observation, work) = crate::instrumentation::measure_deterministic_work(|| {
-                SharedMachineIntegerTerm::intern(MachineIntegerType::Int64, value.clone())
+                SharedMachineIntegerTerm::from_retained_input(ty, &input).unwrap()
             });
-            assert_eq!(observation.value(), &value);
+            assert_eq!(observation.written_producer(), &root);
             let id = observation.id();
             previous = Arc::downgrade(&observation.0);
             drop(observation);
-            // Dropping a caller must not make later imports in this session
-            // depend on the weak interner's cleanup order.
             assert!(previous.upgrade().is_some());
-            let format = MachineIntegerType::Int64;
-            let root = KernelTermImport::default().machine(format, &value);
             assert_eq!(
-                SharedMachineIntegerTerm::observe_shared(format, root)
+                SharedMachineIntegerTerm::observe_shared(ty, root.clone())
                     .unwrap()
                     .id(),
                 id
             );
             assert_eq!(
-                SharedMachineIntegerTerm::intern(MachineIntegerType::Int64, value.clone()).id(),
+                SharedMachineIntegerTerm::from_retained_input(ty, &input)
+                    .unwrap()
+                    .id(),
                 id
             );
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
             costs.push(work);
         }
         assert!(costs[0] > 0);
@@ -5574,10 +5553,13 @@ mod tests {
             };
             let body = IntegerTerm::add(
                 IntegerTerm::var(accumulator),
-                IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
-                    MachineIntegerType::Int32,
-                    OldMachineTerm::var(item),
-                )),
+                IntegerTerm::Machine(
+                    SharedMachineIntegerTerm::from_shared(
+                        MachineIntegerType::Int32,
+                        crate::kernel::test_terms::int32_var(item),
+                    )
+                    .unwrap(),
+                ),
             );
             let theorem = crate::kernel::prove_integer_range_fold_append(
                 index,
@@ -6080,38 +6062,55 @@ mod explicit_input_after_lookup_tests {
 
     #[test]
     fn compound_observation_probes_keep_their_format_and_arena() {
-        let word = OldMachineTerm::PureFunctionApplication {
-            name: "selected_compound_observation".into(),
-            arguments: vec![OldMachineTerm::var(Variable(993279))],
-        };
         let signed = MachineIntegerType::Int32;
         let unsigned = MachineIntegerType::UInt32;
         let mut previous = None;
         for [first, second] in [[signed, unsigned], [unsigned, signed]] {
             let _session = crate::kernel::VerificationSession::enter();
-            let lookup = |ty| {
-                let root = KernelTerm::written_machine_operand(ty, &word);
-                let key = MachineIntegerKey::word_call(ty, &root);
-                SharedMachineIntegerTerm::find_existing(&key)
+            let call = |ty| {
+                KernelTerm::written_word_call(
+                    ty,
+                    "selected_compound_observation".into(),
+                    [WrittenWordSlot::rewritten_argument(
+                        crate::kernel::test_terms::int32_variable(993279),
+                    )
+                    .unwrap()],
+                )
             };
+            let lookup = |ty| {
+                SharedMachineIntegerTerm::find_existing(&MachineIntegerKey::word_call(
+                    ty,
+                    &call(ty),
+                ))
+            };
+            let observe =
+                |ty| SharedMachineIntegerTerm::from_selected_word_call(ty, &call(ty)).unwrap();
+            let exports = KernelTermExport::machine_export_count();
             assert!(lookup(first).is_none());
-            let first_observation = SharedMachineIntegerTerm::intern(first, word.clone());
+            let first_observation = observe(first);
             assert_eq!(lookup(first).as_ref(), Some(&first_observation));
             assert!(lookup(second).is_none());
-            let second_observation = SharedMachineIntegerTerm::intern(second, word.clone());
+            let second_observation = observe(second);
             assert_ne!(first_observation, second_observation);
             assert_ne!(previous.as_ref(), Some(&first_observation));
-            assert_eq!(
-                SharedMachineIntegerTerm::intern(first, word.clone()),
-                first_observation
-            );
-            // Interning the opaque call cannot give its variable a format.
+            assert_eq!(observe(first), first_observation);
+            let (name, arguments) = first_observation.written_call_parts().unwrap();
+            let words = MachineCallWords::Written(arguments);
+            assert_eq!(words.argument(0).unwrap().0, None);
             assert!(
                 KernelTermImport::default()
-                    .machine_arithmetic(first, &word)
+                    .machine_word_call(first, name, words)
                     .is_none()
             );
-            // Keep the earlier session's observation alive across the arena change.
+            for observation in [&first_observation, &second_observation] {
+                assert!(
+                    !observation
+                        .written_producer()
+                        .node()
+                        .written_call_has_native_output()
+                );
+            }
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
             previous = Some(second_observation);
         }
     }
@@ -6132,30 +6131,39 @@ mod explicit_input_after_lookup_tests {
                 }
             });
             let address = Address::symbolic(Variable(993280));
+            let exports = KernelTermExport::machine_export_count();
             let observations = points.each_ref().map(|point| {
-                SharedMachineIntegerTerm::intern(
+                let read = WrittenMachineRead::named(
+                    point.clone(),
+                    Box::new(address.clone()),
+                    LoadKind::Int32,
+                );
+                let call = KernelTerm::written_word_call(
                     ty,
-                    OldMachineTerm::PureFunctionApplication {
-                        name: "read_argument_observation".into(),
-                        arguments: vec![OldMachineTerm::read_named(
-                            point.clone(),
-                            address.clone(),
-                            LoadKind::Int32,
-                        )],
-                    },
-                )
+                    "read_argument_observation".into(),
+                    [WrittenWordSlot::Read(read, Default::default())],
+                );
+                SharedMachineIntegerTerm::from_selected_word_call(ty, &call).unwrap()
             });
             assert_eq!(observations[0], observations[1]);
             for (observation, point) in observations.iter().zip(&points).rev() {
-                let OldMachineTerm::PureFunctionApplication { arguments, .. } = observation.value()
+                let Some(("read_argument_observation", [WrittenWordSlot::Read(read, output)])) =
+                    observation.written_call_parts()
                 else {
-                    panic!("written call");
+                    panic!("one selected read")
                 };
-                let (retained, _, _) = MachineOperandView::Old(&arguments[0])
-                    .written_read_point()
-                    .expect("selected argument read");
-                assert!(retained.written_read_key() == point.written_read_key());
+                assert_eq!(read.address(), &address);
+                assert_eq!(read.kind(), LoadKind::Int32);
+                assert!(read.point().written_read_key() == point.written_read_key());
+                assert!(output.get().is_none());
+                assert!(
+                    !observation
+                        .written_producer()
+                        .node()
+                        .written_call_has_native_output()
+                );
             }
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
         }
     }
 
@@ -6163,55 +6171,56 @@ mod explicit_input_after_lookup_tests {
     fn default_observation_output_borrows_the_existing_structural_value() {
         let _session = crate::kernel::VerificationSession::enter();
         let ty = MachineIntegerType::Int32;
-        let native = OldMachineTerm::written_binary(
-            ty,
-            MachineBinaryOp::Multiply,
-            OldMachineTerm::var(Variable(993273)),
-            OldMachineTerm::var(Variable(993274)),
-        );
-        let observation = SharedMachineIntegerTerm::from_shared(
-            ty,
-            crate::kernel::test_terms::binary(
-                ty,
-                MachineBinaryOp::Multiply,
-                crate::kernel::test_terms::int32_variable(993273),
-                crate::kernel::test_terms::int32_variable(993274),
-            ),
-        )
-        .unwrap();
+        let children = [993273, 993274].map(crate::kernel::test_terms::int32_variable);
+        let root =
+            KernelTerm::machine_binary_shared(ty, MachineBinaryOp::Multiply, children.clone());
+        let observation = SharedMachineIntegerTerm::from_shared(ty, root.clone()).unwrap();
         let structural = observation.structural_value();
-        assert_eq!(structural, &native);
+        assert_eq!(
+            MachineOperandView::from(structural).binary_roots(),
+            Some((ty, MachineBinaryOp::Multiply, children.each_ref()))
+        );
         assert!(std::ptr::eq(structural, observation.value()));
-        let supplied = SharedMachineIntegerTerm::intern(ty, native);
+        let input = KernelTerm::owned_imported_scalar(
+            ty.program_type(),
+            WrittenWordSlot::rewritten_argument(root).unwrap(),
+        );
+        let supplied = SharedMachineIntegerTerm::from_retained_input(ty, &input).unwrap();
         assert_eq!(supplied, observation);
         assert!(std::ptr::eq(structural, supplied.value()));
     }
 
     #[test]
-    fn native_lookup_keeps_shared_storage_until_a_boxed_input_is_supplied() {
+    fn shared_observation_keeps_a_supplied_operand_without_opening_its_output() {
         let _session = crate::kernel::VerificationSession::enter();
         let ty = MachineIntegerType::Int32;
-        let native = OldMachineTerm::written_binary(
+        let root = KernelTerm::machine_binary_shared(
             ty,
             MachineBinaryOp::Multiply,
-            OldMachineTerm::var(Variable(993271)),
-            OldMachineTerm::var(Variable(993272)),
+            [993271, 993272].map(crate::kernel::test_terms::int32_variable),
         );
-        let root = KernelTermImport::default()
-            .machine_arithmetic(ty, &native)
-            .unwrap();
         let observation = SharedMachineIntegerTerm::from_shared(ty, root.clone()).unwrap();
-        let exports = crate::kernel::KernelTermExport::machine_export_count();
+        let exports = KernelTermExport::machine_export_count();
         let lookup = SharedMachineIntegerTerm::observe_shared_same_width(ty, &root).unwrap();
-        assert!(lookup == observation);
+        assert_eq!(lookup, observation);
+        assert!(lookup.supplied_root().is_none());
         assert!(!observation.has_boxed_operand());
-        let supplied = SharedMachineIntegerTerm::intern(ty, native.clone());
-        assert!(supplied == observation);
-        assert!(supplied.has_boxed_operand());
-        assert_eq!(supplied.value(), &native);
-        assert_eq!(
-            crate::kernel::KernelTermExport::machine_export_count(),
-            exports
+        let input = KernelTerm::owned_imported_scalar(
+            ty.program_type(),
+            WrittenWordSlot::rewritten_argument(root.clone()).unwrap(),
         );
+        let supplied = SharedMachineIntegerTerm::from_retained_input(ty, &input).unwrap();
+        assert_eq!(supplied, observation);
+        assert_eq!(supplied.supplied_root(), Some(&root));
+        assert_eq!(lookup.written_producer(), &root);
+        assert_eq!(
+            lookup.operand_view().binary_roots(),
+            supplied.evidence_operand().binary_roots()
+        );
+        let Some(WrittenWordSlot::Produced(producer)) = input.node().written_word_slot() else {
+            panic!("retained arithmetic producer")
+        };
+        assert!(!producer.has_written_output());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 }

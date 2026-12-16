@@ -1,6 +1,17 @@
 use super::*;
 use crate::kernel::test_terms::*;
 
+fn selected_call_arguments(root: &KernelTerm, expected: &str) -> Vec<PureFunctionArgument> {
+    let KernelTermNode::Call { name, arguments } = root.node() else {
+        panic!("typed mixed call")
+    };
+    assert_eq!(name, expected);
+    let before = KernelTermExport::machine_export_count();
+    let selected = KernelTermExport::default().machine_call_arguments(arguments);
+    assert_eq!(KernelTermExport::machine_export_count(), before);
+    selected
+}
+
 /// Builds the exact and indexed widened mixed calls of
 /// `cast_of_equal_mixed_calls_keeps_each_written_array_read` in a fresh
 /// session and returns their cast roots.
@@ -161,17 +172,16 @@ fn cast_of_equal_mixed_calls_keeps_each_written_array_read() {
         assert!(!producer.has_native_call_output());
     }
     assert_eq!(KernelTermExport::machine_export_count(), exports);
+    drop(calls);
     for (cast, point) in casts.iter().zip(&points) {
-        let OldMachineTerm::Cast { value, .. } = cast.value() else {
-            panic!("written widening cast");
-        };
-        let OldMachineTerm::ClickFunctionApplication {
-            name, arguments, ..
-        } = value.as_ref()
+        let (_, _, _, MachineOperandView::Shared(call)) =
+            MachineOperandView::Shared(cast.written_producer())
+                .cast()
+                .unwrap()
         else {
-            panic!("written mixed call");
+            panic!("written widening cast")
         };
-        assert_eq!(name, "cast_observed_array_element");
+        let arguments = selected_call_arguments(call, "cast_observed_array_element");
         let PureFunctionArgument::ArrayRef {
             point: Some(selected),
             ..
@@ -184,7 +194,7 @@ fn cast_of_equal_mixed_calls_keeps_each_written_array_read() {
 }
 
 #[test]
-fn machine_call_roots_preserve_types_arguments_and_native_roundtrips() {
+fn machine_call_roots_preserve_types_arguments_and_selected_payloads() {
     let _session = crate::kernel::VerificationSession::enter();
     let input = KernelTerm::variable(KernelType::Program(ProgramType::UInt32), Variable(995800));
     let native = SharedPureApplication::intern_fixture(
@@ -222,14 +232,7 @@ fn machine_call_roots_preserve_types_arguments_and_native_roundtrips() {
         assert_eq!(root.ty(), &KernelType::Program(format.program_type()));
         assert_eq!(root.children(), std::slice::from_ref(&input));
         assert_eq!(KernelTermExport::machine_export_count(), exports);
-        assert_eq!(
-            KernelTermExport::machine(&root).unwrap(),
-            OldMachineTerm::ClickFunctionApplication {
-                name: "f".into(),
-                arguments: native.arguments().to_vec(),
-                declared: crate::kernel::DeclaredResultType::int32(),
-            }
-        );
+        assert_eq!(selected_call_arguments(&root, "f"), native.arguments());
         assert!(root.is_shared_machine_operand());
         roots.push(root);
     }
@@ -301,14 +304,7 @@ fn mixed_call_construction_reuses_retained_match_arguments() {
             before
         );
         for call in [normal, exact] {
-            assert_eq!(
-                KernelTermExport::machine(&call).unwrap(),
-                OldMachineTerm::ClickFunctionApplication {
-                    name: "use_match".into(),
-                    arguments: arguments.clone(),
-                    declared: crate::kernel::DeclaredResultType::int32(),
-                }
-            );
+            assert_eq!(selected_call_arguments(&call, "use_match"), arguments);
         }
     }
 }
@@ -395,12 +391,8 @@ fn mixed_call_construction_borrows_boxed_word_call_producers() {
         assert!(!application.has_written_scalar_argument_output(0));
         for call in [normal, exact] {
             assert_eq!(
-                KernelTermExport::machine(&call).unwrap(),
-                OldMachineTerm::ClickFunctionApplication {
-                    name: application.name().into(),
-                    arguments: arguments.clone(),
-                    declared: crate::kernel::DeclaredResultType::int32(),
-                }
+                selected_call_arguments(&call, application.name()),
+                arguments
             );
         }
     }
@@ -451,22 +443,14 @@ fn machine_call_roots_preserve_opaque_producer_payloads() {
         assert!(!producer.has_native_call_output());
     }
     for (call, expected) in [(&root, None), (&second_root, Some(class))] {
-        let OldMachineTerm::ClickFunctionApplication { arguments, .. } =
-            KernelTermExport::machine(call).unwrap()
-        else {
-            panic!()
-        };
+        let arguments = selected_call_arguments(call, "pointer_arg");
         let PureFunctionArgument::Value(ProgramValue::Pointer(pointer)) = &arguments[0] else {
             panic!()
         };
         assert_eq!(pointer.object_class(), expected);
     }
     drop(application);
-    let OldMachineTerm::ClickFunctionApplication { arguments, .. } =
-        KernelTermExport::machine(&root).unwrap()
-    else {
-        panic!()
-    };
+    let arguments = selected_call_arguments(&root, "pointer_arg");
     assert_eq!(
         arguments,
         vec![PureFunctionArgument::Value(ProgramValue::Pointer(pointer))]
@@ -565,7 +549,7 @@ fn typed_mixed_call_identity_preserves_boolean_arguments_and_selected_reads() {
 }
 
 #[test]
-fn common_call_numeric_identity_matches_native_without_changing_payloads() {
+fn common_call_numeric_identity_preserves_supplied_arguments_at_every_width() {
     let _session = crate::kernel::VerificationSession::enter();
     for format in [
         MachineIntegerType::Int8,
@@ -586,19 +570,19 @@ fn common_call_numeric_identity_matches_native_without_changing_payloads() {
             ))],
         );
         let root = KernelTermImport::default().machine_call(format, &application);
-        let native = OldMachineTerm::ClickFunctionApplication {
-            name: application.name().into(),
-            arguments: application.arguments().to_vec(),
-            declared: crate::kernel::DeclaredResultType::int32(),
-        };
         let exports = KernelTermExport::machine_export_count();
+        let observed = SharedMachineIntegerTerm::observe_shared(format, root.clone()).unwrap();
+        let supplied =
+            SharedMachineIntegerTerm::from_click_application(format, application.clone());
+        assert_eq!(observed, supplied);
+        assert_eq!(observed.ty(), format);
+        assert_eq!(observed.shared_operand(), Some(&root));
         assert_eq!(
-            SharedMachineIntegerTerm::observe_shared(format, root.clone()).unwrap(),
-            SharedMachineIntegerTerm::intern(format, native.clone())
+            selected_call_arguments(&root, application.name()),
+            application.arguments()
         );
+        assert!(!application.has_native_call_output());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
-        assert!(matches!(root.node(), KernelTermNode::Call { .. }));
-        assert_eq!(KernelTermExport::machine(&root).unwrap(), native);
     }
 }
 

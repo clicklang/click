@@ -428,17 +428,38 @@ mod tests {
             changed.item = Variable(13);
             assert_ne!(common, changed);
         }
-        let native = OldMachineTerm::RangeFold {
-            start: Box::new(OldMachineTerm::constant(9)),
-            end: Box::new(OldMachineTerm::constant(2)),
-            initial: Box::new(OldMachineTerm::constant(7)),
-            accumulator: Variable(11),
-            item: Variable(12),
-            body: Box::new(OldMachineTerm::var(Variable(11))),
-        };
-        let common =
-            KernelFold::import_machine_in(&mut KernelTermImport::default(), &native).unwrap();
-        assert_eq!(common.export_machine().unwrap(), native);
+        use crate::kernel::test_terms::{int32_literal, int32_var};
+        let exports = KernelTermExport::machine_export_count();
+        let args = [
+            int32_literal(9),
+            int32_literal(2),
+            int32_literal(7),
+            int32_var(Variable(11)),
+        ];
+        let common = KernelFold::new(
+            KernelFoldIndex::Int32,
+            Variable(11),
+            Variable(12),
+            args.clone(),
+        )
+        .unwrap();
+        let root = common.clone().into_term();
+        let (accumulator, item, inputs) = MachineOperandView::Shared(&root).fold().unwrap();
+        assert_eq!((accumulator, item), (Variable(11), Variable(12)));
+        let restored = inputs.map(|input| {
+            let MachineOperandView::Shared(term) = input else {
+                panic!("shared fold child")
+            };
+            term.clone()
+        });
+        assert_eq!(restored, args);
+        assert_eq!(
+            KernelFold::new(KernelFoldIndex::Int32, accumulator, item, restored)
+                .unwrap()
+                .into_term(),
+            root
+        );
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
         assert!(
             common
                 .integer_compatibility(&mut KernelTermExport::default())

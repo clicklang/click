@@ -589,47 +589,6 @@ impl MachineIntegerType {
     }
 }
 
-impl OldMachineTerm {
-    /// Construct the exact read of `kind` at `pointer` in `memory`. The
-    /// supplied memory is retained unchanged: this does not select a version
-    /// point, publish an observation, or look up a stored value. Comparison
-    /// identity selection and legacy selected-version retention live in
-    /// `eval::memory_loads`, separately from this descriptor constructor.
-    ///
-    /// Every read is its own load at its own type (maintainer direction,
-    /// 2026-10-30): the `int8` and `uint8` reads of one byte are two loads,
-    /// neither a conversion of the other, related by the 8-bit sign cast
-    /// when they read the same byte (R-mem).
-    ///
-    /// The read is named by `memory` itself, the legacy naming: its callers
-    /// are the reads still to move to a point version
-    /// (`design/point-named-reads.md`).
-    #[cfg(test)]
-    #[track_caller]
-    pub fn memory_read(
-        memory: crate::kernel::SharedMemory,
-        pointer: crate::kernel::Address,
-        kind: crate::kernel::LoadKind,
-    ) -> Self {
-        Self::read_named(
-            crate::kernel::ProgramPoint::unplaced(&memory),
-            pointer,
-            kind,
-        )
-    }
-
-    /// A written test input with exactly the point and load kind selected by its caller.
-    #[cfg(test)]
-    #[track_caller]
-    pub(crate) fn read_named(
-        point: impl Into<crate::kernel::ProgramPoint>,
-        pointer: impl Into<Box<crate::kernel::Address>>,
-        kind: crate::kernel::LoadKind,
-    ) -> Self {
-        WrittenMachineRead::named(point.into(), pointer.into(), kind).into_word()
-    }
-}
-
 /// Whether a conversion from `source` to `destination` widens an 8- or
 /// 16-bit value into `int32` or `uint32`. Where the widening is a node (a
 /// value at rest; the constructors still peel it inside an operator,
