@@ -509,14 +509,10 @@ fn push_havoc_machine(
         let producer = operand.written_producer();
         if producer.is_click_function_call() || producer.integer_conversion().is_some() {
             PredicateWord::from_operand(producer).hash(&mut hasher);
+        } else if producer.is_written_match() {
+            PredicateWord::hash_structural_operand(producer, &mut hasher);
         } else {
-            // TODO(M5-delete): X — the havoc encoding hashes each match arm
-            // structurally. Predicate matches instead use scalar storage keys.
-            let word = operand.written_predicate_operand();
-            match word.as_ref() {
-                OldMachineTerm::AlgebraicMatch { .. } => word.hash(&mut hasher),
-                _ => unreachable!("missing havoc identity for machine producer"),
-            }
+            unreachable!("missing havoc identity for machine producer");
         }
         let _ = write!(identity, "click:{:x};", hasher.finish());
     }
@@ -812,6 +808,42 @@ mod call_havoc_local_retention_tests {
         integer.hash(&mut fields);
         format.hash(&mut fields);
         check(&conversion, fields);
+        assert_eq!(KernelTermExport::machine_export_count(), before);
+    }
+
+    #[test]
+    fn havoc_match_hash_includes_declarations_and_nested_choice_fields() {
+        use crate::kernel::{KernelMatch, VerificationSession, test_terms as roots};
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::UInt64;
+        let scrutinee =
+            KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(ProgramType::UInt64)]);
+        let guard = StoredConditionTerm::variable(Variable(719_082));
+        let before = KernelTermExport::machine_export_count();
+        for id in [Variable(719_083), Variable(719_084)] {
+            let binding = roots::uint64_var(id);
+            let body = roots::machine_if(&guard, binding.clone(), roots::uint64_literal(7));
+            let root = KernelMatch::test_arm(
+                KernelTermImport::default().algebraic(&scrutinee),
+                vec![binding.clone()],
+                Default::default(),
+                body.clone(),
+            )
+            .into_term();
+            let key = write_havoc_identity(
+                String::new(),
+                vec![HavocIdentityTask::Machine(root.clone())],
+            );
+            let mut fields = DefaultHasher::new();
+            let bindings = [AlgebraicValue::Program(format.symbolic_value(id))];
+            let branch = (4isize, &guard, (1isize, id), (0isize, format, 7u128));
+            (8isize, &scrutinee, [("Arm", bindings, branch)]).hash(&mut fields);
+            assert_eq!(key, format!("click:{:x};", fields.finish()));
+            for term in [root, body, binding] {
+                assert!(!term.has_exported_machine_leaf());
+            }
+        }
         assert_eq!(KernelTermExport::machine_export_count(), before);
     }
 
