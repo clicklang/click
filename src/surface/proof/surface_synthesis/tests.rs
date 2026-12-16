@@ -13336,12 +13336,8 @@ fn a_slice_application_and_its_count_raise_from_the_application() {
         panic!("`len` reads the application: {arguments:?}");
     };
     assert_eq!(slice, "bytes_of");
-    assert_eq!(
-        values.as_slice(),
-        &[SyntaxTerm::ProgramExpression(ProgramExpression::value(
-            crate::kernel::test_terms::int32_literal_value(3),
-        ))]
-    );
+    // An `int32` literal argument is written bare, as source writes it.
+    assert_eq!(values.as_slice(), &[SyntaxTerm::IntegerLiteral("3".into())]);
     let value = crate::kernel::pure_slice_application_value(
         &application,
         crate::kernel::SliceElement::UInt8,
