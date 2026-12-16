@@ -4226,7 +4226,7 @@ mod tests {
         );
         let application = SharedPureApplication::intern_carried(
             "pointer_consistent".into(),
-            vec![PureFunctionArgument::Value(ProgramValue::Pointer(pointer))],
+            vec![PureFunctionArgument::from(ProgramValue::Pointer(pointer))],
             crate::kernel::DeclaredResultType::int32(),
         );
         let call = SharedMachineIntegerTerm::from_click_application(format, application.clone());
@@ -4344,7 +4344,7 @@ mod tests {
             "rebuild_mixed_slots".into(),
             vec![
                 PureFunctionArgument::Value(read),
-                PureFunctionArgument::SharedMachine(
+                PureFunctionArgument::from(
                     SharedMachineIntegerTerm::from_shared(
                         MachineIntegerType::UInt64,
                         crate::kernel::test_terms::uint64_literal(1 << 63),
@@ -4611,7 +4611,7 @@ mod tests {
         let pointer = Pointer::new(address.clone(), ProgramType::Int32Pointer)
             .with_declared_object_class(Some(class.clone()));
         let arguments = vec![
-            PureFunctionArgument::SharedMachine(
+            PureFunctionArgument::from(
                 SharedMachineIntegerTerm::from_selected_read_root(
                     MachineIntegerType::UInt16,
                     crate::kernel::test_terms::machine_read(
@@ -4824,7 +4824,7 @@ mod tests {
                 assert!(!recovered.has_boxed_operand());
                 assert!(!recovered.producer().has_cached_native_argument());
                 assert_eq!(recovered.id(), selected.id());
-                let argument = PureFunctionArgument::SharedMachine(selected.clone());
+                let argument = PureFunctionArgument::from(selected.clone());
                 let imported = KernelTermImport::default().argument(&argument);
                 assert_eq!(imported.id(), root.id());
                 let expected = SharedPureApplication::identity_for_argument_roots(
@@ -4848,7 +4848,7 @@ mod tests {
                 )
                 .unwrap();
                 let signed = KernelTermImport::default()
-                    .argument(&PureFunctionArgument::SharedMachine(other.clone()));
+                    .argument(&PureFunctionArgument::from(other.clone()));
                 assert_eq!(signed.ty(), &KernelType::Program(ProgramType::Int64));
                 assert!(!other.has_boxed_operand());
                 assert!(!other.producer().has_cached_native_argument());

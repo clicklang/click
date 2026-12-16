@@ -16,7 +16,7 @@ fn call(name: &str, arguments: Vec<PureFunctionArgument>) -> KernelTerm {
     )
 }
 fn scalar(term: KernelTerm) -> PureFunctionArgument {
-    PureFunctionArgument::SharedMachine(int32_index(term))
+    PureFunctionArgument::from(int32_index(term))
 }
 fn eq(a: KernelTerm, b: KernelTerm) -> Proposition {
     Proposition::condition_is(root_condition::int32_equal(a, b), true)
@@ -206,7 +206,7 @@ fn fact_lookup_uses_pointer_read_congruence_after_a_late_address_alias() {
     let f = |address: &Address| {
         call(
             "tag",
-            vec![PureFunctionArgument::Value(ProgramValue::Pointer(
+            vec![PureFunctionArgument::from(ProgramValue::Pointer(
                 Pointer::new(
                     Address::loaded_value(&memory, address),
                     ProgramType::Int32Pointer,
@@ -510,14 +510,11 @@ fn selected_cursor_chain() -> (Proposition, Vec<Proposition>) {
         call(
             "prefix",
             vec![
-                PureFunctionArgument::SharedMachine(shared_machine(
+                PureFunctionArgument::from(shared_machine(
                     MachineIntegerType::UInt64,
                     total.clone(),
                 )),
-                PureFunctionArgument::SharedMachine(shared_machine(
-                    MachineIntegerType::UInt64,
-                    remaining,
-                )),
+                PureFunctionArgument::from(shared_machine(MachineIntegerType::UInt64, remaining)),
             ],
         )
     };
@@ -824,7 +821,7 @@ fn native_and_shared_word_arguments_have_the_same_typed_call_congruence() {
     let _session = VerificationSession::enter();
     let word = folded_add(var(998_730), int32_literal(3));
     let root = word.clone();
-    let shared = PureFunctionArgument::SharedMachine(
+    let shared = PureFunctionArgument::from(
         crate::kernel::SharedMachineIntegerTerm::from_shared(
             crate::kernel::MachineIntegerType::Int32,
             root.clone(),
@@ -850,7 +847,7 @@ fn native_and_shared_word_arguments_have_the_same_typed_call_congruence() {
     let context = PureFactContext::new().assume_proposition(held);
     let exports = crate::kernel::KernelTermExport::machine_export_count();
     assert!(context.contains_known(&eq(call("typed_call", vec![shared]), var(998_731))));
-    let unsigned = PureFunctionArgument::SharedMachine(
+    let unsigned = PureFunctionArgument::from(
         crate::kernel::SharedMachineIntegerTerm::from_shared(
             crate::kernel::MachineIntegerType::UInt32,
             root.with_machine_observation_type(crate::kernel::MachineIntegerType::UInt32),

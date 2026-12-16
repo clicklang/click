@@ -3039,7 +3039,7 @@ impl Address {
         Address::new(
             AddressBase::PureFunctionApplication(SharedPureApplication::intern(
                 "$integer-address".into(),
-                vec![PureFunctionArgument::SharedMachine(word)],
+                vec![PureFunctionArgument::from(word)],
             )),
             AddressOffset::constant(0),
         )

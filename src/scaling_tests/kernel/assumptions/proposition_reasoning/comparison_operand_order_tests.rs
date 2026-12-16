@@ -13,7 +13,7 @@ fn rejecting_comparison_bound_ignores_unrelated_getter_payload() {
             let y = roots::int32_variable(9_991_012);
             let arguments = (0..size)
                 .map(|index| {
-                    PureFunctionArgument::Value(ProgramValue::typed_pointer(
+                    PureFunctionArgument::from(ProgramValue::typed_pointer(
                         Address::symbolic(Variable(9_992_000 + size * 1000 + index)),
                         ProgramType::Int32Pointer,
                     ))

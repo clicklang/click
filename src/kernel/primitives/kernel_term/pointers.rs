@@ -521,7 +521,7 @@ impl KernelTerm {
         let value = self.pointer_payload()?;
         Some(self.0.argument_leaf.get_or_init(|| {
             let _conversion = crate::omt_census::enter("old_pointer_value");
-            Box::new(PureFunctionArgument::Value(ProgramValue::Pointer(
+            Box::new(PureFunctionArgument::from(ProgramValue::Pointer(
                 value.export().expect("retained pointer result"),
             )))
         }))
@@ -690,7 +690,7 @@ mod tests {
                     .with_object_type_evidence(Some(ObjectTypeEvidence::from(class.clone())));
                 let root = crate::kernel::test_terms::click_call(
                     "pointer_weight",
-                    vec![PureFunctionArgument::Value(ProgramValue::Pointer(argument))],
+                    vec![PureFunctionArgument::from(ProgramValue::Pointer(argument))],
                     DeclaredResultType::int32(),
                 );
                 SharedMachineIntegerTerm::observe_call_root(MachineIntegerType::Int32, root)

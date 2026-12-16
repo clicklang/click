@@ -1005,7 +1005,7 @@ mod tests {
             "mixed_constant_query".into(),
             vec![
                 PureFunctionArgument::Integer(IntegerTerm::constant_i64(4).into()),
-                PureFunctionArgument::Value(ProgramValue::bool_constant(true)),
+                PureFunctionArgument::from(ProgramValue::bool_constant(true)),
             ],
             crate::kernel::DeclaredResultType::int32(),
         );

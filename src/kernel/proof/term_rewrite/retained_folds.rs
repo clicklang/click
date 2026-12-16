@@ -90,7 +90,7 @@ mod tests {
             "mixed_integer_body".into(),
             vec![
                 PureFunctionArgument::Value(int32_value(source.clone())),
-                PureFunctionArgument::SharedMachine(int32_index(replacement.clone())),
+                PureFunctionArgument::from(int32_index(replacement.clone())),
                 PureFunctionArgument::Value(int32_value(read)),
             ],
         );

@@ -53,7 +53,7 @@ fn resource_argument_arrays_keep_native_identity_order_hash_and_debug() {
         call(PureFunctionArgument::Value(roots::uint32_value(
             word.clone(),
         ))),
-        call(PureFunctionArgument::SharedMachine(roots::shared_machine(
+        call(PureFunctionArgument::from(roots::shared_machine(
             MachineIntegerType::UInt32,
             word,
         ))),

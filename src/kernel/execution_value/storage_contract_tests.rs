@@ -111,7 +111,7 @@ fn captured_machine_call_keys_leave_each_complete_written_output_cold() {
                 point.clone().for_indexed_cell_read()
             };
             let arguments = vec![
-                PureFunctionArgument::Value(crate::kernel::float64(
+                PureFunctionArgument::from(crate::kernel::float64(
                     crate::kernel::FloatWord::uint64_bits(0x7ff8_0000_0000_0021),
                 )),
                 PureFunctionArgument::ArrayRef {
@@ -1882,32 +1882,32 @@ fn nonnumeric_storage_keys_preserve_native_pairwise_order_and_hash_classes() {
     memory_matrix(&values);
 }
 
-/// A machine word is the same call argument as a `Value` and as a
-/// `SharedMachine`: the two float calls are one value in every layer.
-fn float_call_with_word(name: &str, argument: PureFunctionArgument) -> ProgramValue {
-    let producer = KernelTermImport::for_exact_field_inputs().argument(&argument);
-    let shared = match argument {
-        PureFunctionArgument::SharedMachine(value) => Some(value),
-        PureFunctionArgument::Value(_) => None,
-        _ => panic!("machine argument"),
-    };
+/// A float call can store its argument root alone or also retain the
+/// observation. Exercise both carriers even when both inputs select the
+/// same machine argument.
+fn float_calls_with_word(
+    name: &str,
+    value: &ProgramValue,
+    word: &crate::kernel::SharedMachineIntegerTerm,
+) -> [ProgramValue; 2] {
+    let mut import = KernelTermImport::for_exact_field_inputs();
+    let plain = import.program_value(value);
+    let carried = import.argument(&PureFunctionArgument::from(word.clone()));
+    assert_eq!(plain, carried);
     let format = KernelFloatType::Float32;
-    format.retain(KernelTerm::float_call(
-        format,
-        name.into(),
-        vec![(producer, shared)],
-    ))
+    [(plain, None), (carried, Some(word.clone()))]
+        .map(|input| format.retain(KernelTerm::float_call(format, name.into(), vec![input])))
 }
 
 #[test]
 fn float_calls_over_the_two_word_argument_forms_are_one_value() {
     let _session = VerificationSession::enter();
     let word = int32_var(Variable(998610));
-    let arguments = [
-        PureFunctionArgument::Value(uint32_value(word.clone())),
-        PureFunctionArgument::SharedMachine(shared_machine(MachineIntegerType::UInt32, word)),
-    ];
-    let values = arguments.map(|argument| float_call_with_word("storage_contract", argument));
+    let values = float_calls_with_word(
+        "storage_contract",
+        &uint32_value(word.clone()),
+        &shared_machine(MachineIntegerType::UInt32, word),
+    );
     assert_eq!(values[0], values[1]);
     assert_eq!(hash(&values[0]), hash(&values[1]));
     for a in &values {
@@ -2404,9 +2404,9 @@ fn algebraic_storage_keys_preserve_native_order_and_carrier_classes() {
     let word = int32_var(Variable(998735));
     for arg in [
         PureFunctionArgument::Value(int32_value(word.clone())),
-        PureFunctionArgument::SharedMachine(shared_machine(MachineIntegerType::Int32, word)),
+        PureFunctionArgument::from(shared_machine(MachineIntegerType::Int32, word)),
         PureFunctionArgument::algebraic(variable.clone()),
-        PureFunctionArgument::Value(ProgramValue::Parameter(Box::new(variable.clone()))),
+        PureFunctionArgument::from(ProgramValue::Parameter(Box::new(variable.clone()))),
     ] {
         values.push(make(AlgebraicTermNode::PureFunctionApplication {
             name: "key_call".into(),
@@ -2698,9 +2698,7 @@ fn memory_cells_over_the_two_word_argument_forms_are_one_cell() {
         ))
     };
     let a = call(PureFunctionArgument::Value(uint32_value(word.clone())));
-    let b = call(PureFunctionArgument::SharedMachine(shared_machine(
-        format, word,
-    )));
+    let b = call(PureFunctionArgument::from(shared_machine(format, word)));
     assert_eq!(a, b);
     assert_eq!(
         StoredExecutionValue::from(a.clone()),
@@ -3133,7 +3131,7 @@ fn shared_machine_arguments_keep_the_program_carrier_order_and_hash_fields() {
                 if let Some((format, root)) = value.written_integer_root() {
                     let word = SharedMachineIntegerTerm::from_shared(format, root.clone()).unwrap();
                     let expected = ArgumentKey::Program(ProgramStorageKey::native(value));
-                    (PureFunctionArgument::SharedMachine(word), hash(&expected))
+                    (PureFunctionArgument::from(word), hash(&expected))
                 } else {
                     let mut state = DefaultHasher::new();
                     0isize.hash(&mut state);
@@ -3169,10 +3167,9 @@ fn shared_machine_arguments_keep_the_program_carrier_order_and_hash_fields() {
     assert_eq!(KernelTermExport::machine_export_count(), exports);
 }
 
-/// At every machine format, a word is one argument whether written as a
-/// `Value` or as a `SharedMachine`: equal, hashed alike, and placed alike
-/// among the other arguments, so the order stays total. A call over either
-/// form is one value.
+/// At every integer format, a program value and a machine observation
+/// must produce the same argument. Check their order against every other
+/// format and the keys of calls with and without a retained observation.
 #[test]
 fn word_arguments_are_one_argument_in_both_forms_at_every_format() {
     use std::cmp::Ordering;
@@ -3192,16 +3189,19 @@ fn word_arguments_are_one_argument_in_both_forms_at_every_format() {
     let mut pairs = Vec::new();
     for (index, format) in formats.into_iter().enumerate() {
         for variable in [998_960 + 2 * index as u64, 998_961 + 2 * index as u64] {
-            let value = PureFunctionArgument::Value(format.symbolic_value(Variable(variable)));
-            let shared = PureFunctionArgument::SharedMachine(shared_machine(
-                format,
-                machine_variable(format, Variable(variable)),
-            ));
+            let input = format.symbolic_value(Variable(variable));
+            let machine = shared_machine(format, machine_variable(format, Variable(variable)));
+            let value = PureFunctionArgument::from(input.clone());
+            let shared = PureFunctionArgument::from(machine.clone());
+            let PureFunctionArgument::SharedMachine(selected) = &value else {
+                panic!("expected a shared word at {format:?}");
+            };
+            assert_eq!(selected.ty(), format);
+            assert_eq!(selected.producer(), machine.producer());
             assert_eq!(value, shared, "{format:?}");
             assert_eq!(value.cmp(&shared), Ordering::Equal, "{format:?}");
             assert_eq!(hash(&value), hash(&shared), "{format:?}");
-            let call = |argument| float_call_with_word("word_argument_forms", argument);
-            let calls = [call(value.clone()), call(shared.clone())];
+            let calls = float_calls_with_word("word_argument_forms", &input, &machine);
             assert_eq!(calls[0], calls[1], "{format:?}");
             assert_eq!(hash(&calls[0]), hash(&calls[1]), "{format:?}");
             assert_eq!(

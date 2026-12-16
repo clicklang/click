@@ -424,7 +424,7 @@ fn nested_operators_register_the_pointer_arguments_they_use() {
     let call = |pointer| {
         click_call(
             "pointer_getter",
-            vec![PureFunctionArgument::Value(ProgramValue::Pointer(
+            vec![PureFunctionArgument::from(ProgramValue::Pointer(
                 crate::kernel::Pointer::new(pointer, ProgramType::Int32Pointer),
             ))],
             crate::kernel::DeclaredResultType::int32(),
@@ -512,7 +512,7 @@ fn common_call_operands_register_complete_pointer_arguments() {
             M::Int32,
             &SharedPureApplication::intern_fixture(
                 "common_pointer_getter".into(),
-                vec![PureFunctionArgument::Value(ProgramValue::Pointer(pointer))],
+                vec![PureFunctionArgument::from(ProgramValue::Pointer(pointer))],
             ),
         )
     };

@@ -205,7 +205,7 @@ fn machine_call_roots_preserve_types_arguments_and_selected_payloads() {
     );
     let retained = SharedPureApplication::intern_fixture(
         "f".into(),
-        vec![PureFunctionArgument::SharedMachine(
+        vec![PureFunctionArgument::from(
             SharedMachineIntegerTerm::from_shared(MachineIntegerType::UInt32, input.clone())
                 .unwrap(),
         )],
@@ -407,7 +407,7 @@ fn machine_call_roots_preserve_opaque_producer_payloads() {
     );
     let application = SharedPureApplication::intern_fixture(
         "pointer_arg".into(),
-        vec![PureFunctionArgument::Value(ProgramValue::Pointer(
+        vec![PureFunctionArgument::from(ProgramValue::Pointer(
             pointer.clone(),
         ))],
     );
@@ -422,7 +422,7 @@ fn machine_call_roots_preserve_opaque_producer_payloads() {
     );
     let second = SharedPureApplication::intern_fixture(
         application.name().into(),
-        vec![PureFunctionArgument::Value(ProgramValue::Pointer(
+        vec![PureFunctionArgument::from(ProgramValue::Pointer(
             pointer
                 .clone()
                 .with_declared_object_class(Some(class.clone())),
@@ -453,7 +453,7 @@ fn machine_call_roots_preserve_opaque_producer_payloads() {
     let arguments = selected_call_arguments(&root, "pointer_arg");
     assert_eq!(
         arguments,
-        vec![PureFunctionArgument::Value(ProgramValue::Pointer(pointer))]
+        vec![PureFunctionArgument::from(ProgramValue::Pointer(pointer))]
     );
 }
 
@@ -523,8 +523,8 @@ fn typed_mixed_call_identity_preserves_boolean_arguments_and_selected_reads() {
     let expected = SharedPureApplication::identity_for(
         "read_guard",
         &[
-            PureFunctionArgument::Value(ProgramValue::Bool(RetainedBool::literal(true))),
-            PureFunctionArgument::Value(ProgramValue::Bool(RetainedBool::byte_variable(variable))),
+            PureFunctionArgument::from(ProgramValue::Bool(RetainedBool::literal(true))),
+            PureFunctionArgument::from(ProgramValue::Bool(RetainedBool::byte_variable(variable))),
             PureFunctionArgument::Value(ProgramValue::UInt64(
                 crate::kernel::RetainedUInt64::from_read(read).unwrap(),
             )),
@@ -615,7 +615,7 @@ fn native_call_import_before_shared_production_keeps_argument_handles() {
         let child = imported.children()[0].clone();
         let retained = SharedPureApplication::intern_fixture(
             application.name().into(),
-            vec![PureFunctionArgument::SharedMachine(
+            vec![PureFunctionArgument::from(
                 SharedMachineIntegerTerm::from_shared(format, child.clone()).unwrap(),
             )],
         );
@@ -1092,7 +1092,7 @@ fn calls_differing_only_in_declared_object_class_share_one_identity_and_keep_eac
             MachineIntegerType::Int32,
             SharedPureApplication::intern_carried(
                 "classed_pointer_call".into(),
-                vec![PureFunctionArgument::Value(ProgramValue::Pointer(pointer))],
+                vec![PureFunctionArgument::from(ProgramValue::Pointer(pointer))],
                 crate::kernel::DeclaredResultType::int32(),
             ),
         )

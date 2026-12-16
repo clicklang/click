@@ -4874,7 +4874,7 @@ fn literal_float_predicate_operand(
         operand.literal_bits()?;
         Some((
             operand.format(),
-            KernelTermImport::default().argument(&PureFunctionArgument::Value(value.clone())),
+            KernelTermImport::default().program_value(value),
         ))
     }
 

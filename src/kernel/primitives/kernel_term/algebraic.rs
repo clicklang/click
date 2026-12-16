@@ -177,7 +177,7 @@ impl KernelTerm {
             .0
             .argument_leaf
             .get_or_init(|| {
-                Box::new(PureFunctionArgument::Value(ProgramValue::Parameter(
+                Box::new(PureFunctionArgument::from(ProgramValue::Parameter(
                     Box::new(
                         if let (KernelType::Algebraic(ty), KernelTermNode::Variable(variable)) =
                             (self.ty(), self.node())
@@ -341,7 +341,7 @@ impl KernelTermExport {
                 Task::ProgramParameter => {
                     let operand =
                         algebraic(values.pop().ok_or("missing program parameter operand")?)?;
-                    values.push(PureFunctionArgument::Value(ProgramValue::Parameter(
+                    values.push(PureFunctionArgument::from(ProgramValue::Parameter(
                         Box::new(operand),
                     )));
                 }
@@ -351,7 +351,7 @@ impl KernelTermExport {
                     )?));
                 }
                 Task::SharedMachine(value) => {
-                    values.push(PureFunctionArgument::SharedMachine(value.clone()));
+                    values.push(PureFunctionArgument::from(value.clone()));
                 }
                 Task::Call(call) => {
                     let arguments = values.split_off(

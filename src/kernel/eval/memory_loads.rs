@@ -13453,7 +13453,7 @@ mod structural_read_connective_tests {
             "canonical_captured_call".into(),
             vec![
                 PureFunctionArgument::Integer(IntegerTerm::constant_i64(4).into()),
-                PureFunctionArgument::SharedMachine(
+                PureFunctionArgument::from(
                     SharedMachineIntegerTerm::from_shared(narrow, read).unwrap(),
                 ),
             ],
@@ -13626,7 +13626,7 @@ mod structural_read_connective_tests {
             );
             let application = SharedPureApplication::intern_fixture(
                 "guard_load".into(),
-                vec![PureFunctionArgument::Value(ProgramValue::Pointer(pointer))],
+                vec![PureFunctionArgument::from(ProgramValue::Pointer(pointer))],
             );
             KernelTermImport::for_exact_field_inputs().boolean_call(&application)
         };
@@ -14478,9 +14478,8 @@ mod canonical_root_tests {
         let exports = KernelTermExport::machine_export_count();
         let shared = SharedMachineIntegerTerm::from_shared(format, input.clone()).unwrap();
         let observation = KernelTerm::machine_observation_leaf(format, shared.clone());
-        let argument = KernelTerm::observed_written_argument_for_test(
-            PureFunctionArgument::SharedMachine(shared),
-        );
+        let argument =
+            KernelTerm::observed_written_argument_for_test(PureFunctionArgument::from(shared));
         let value = KernelTerm::observed_written_argument_for_test(PureFunctionArgument::Value(
             ProgramValue::from_word32_root(&input).unwrap(),
         ));

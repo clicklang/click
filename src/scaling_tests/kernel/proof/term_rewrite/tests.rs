@@ -1903,7 +1903,7 @@ fn nested_float_call_carriers_keep_shared_arguments_in_linear_work() {
         let word = Variable(982811);
         let integer = Variable(982812);
         let machine = shared_machine(MachineIntegerType::Int32, int32_var(word));
-        let argument = PureFunctionArgument::SharedMachine(machine.clone());
+        let argument = PureFunctionArgument::from(machine.clone());
         let mut root = KernelTerm::float_call(
             format,
             "mixed".into(),
@@ -2556,7 +2556,7 @@ fn compound_exact_replacement_ignores_only_call_argument_carrier() {
         KernelTermImport::default().machine_call(format, &application)
     };
     let boxed_call = call(PureFunctionArgument::Value(int32_value(argument.clone())));
-    let shared_call = call(PureFunctionArgument::SharedMachine(
+    let shared_call = call(PureFunctionArgument::from(
         SharedMachineIntegerTerm::from_shared(format, argument).unwrap(),
     ));
     let compound = |operation, value| {
@@ -2672,7 +2672,7 @@ fn pointer_comparison_offset_canonicalization_keeps_count_output_cold() {
         let _session = crate::kernel::VerificationSession::enter();
         let application = SharedPureApplication::intern(
             "count_for_offset_canonicalization".into(),
-            vec![PureFunctionArgument::Value(ProgramValue::Void); arity],
+            vec![PureFunctionArgument::from(ProgramValue::Void); arity],
         );
         let wide = Pointer::new(
             Address::symbolic(Variable(1_006_499)),
@@ -2708,7 +2708,7 @@ fn pointer_count_rewrite_reads_retained_application_slots_directly() {
         let to = int32_literal(8);
         let mut args = vec![PureFunctionArgument::Value(int32_value(from.clone()))];
         args.extend(std::iter::repeat_n(
-            PureFunctionArgument::Value(ProgramValue::Void),
+            PureFunctionArgument::from(ProgramValue::Void),
             arity - 1,
         ));
         let application = SharedPureApplication::intern("rewrite_written_count".into(), args);

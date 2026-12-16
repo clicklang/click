@@ -475,7 +475,7 @@ mod tests {
     fn returned_alternatives_combine_origins_without_demanding_equal_origin_ids() {
         let values: Vec<_> = (0..2)
             .map(|index| {
-                PureFunctionArgument::Value(
+                PureFunctionArgument::from(
                     ProgramValue::typed_pointer(
                         Address::symbolic(Variable(900_002 + index as u64)),
                         ProgramType::Int32Pointer,

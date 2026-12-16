@@ -204,7 +204,7 @@ fn slice_data_resolution_does_not_read_the_selected_counts_application_slots() {
         let read = Pointer::slice_read(point, &cell, stored.program_type());
         let application = SharedPureApplication::intern(
             "selected_count".into(),
-            vec![PureFunctionArgument::Value(ProgramValue::Void); arity],
+            vec![PureFunctionArgument::from(ProgramValue::Void); arity],
         );
         let count = KernelTerm::application_count(&application);
         let side = read.clone().with_replaced_element_count(count.clone());

@@ -502,7 +502,7 @@ mod tests {
         let read = crate::kernel::KernelMemoryRead::at(point.clone(), &cell)
             .scalar_operand(MachineIntegerType::UInt16, LoadKind::UInt16);
         let arguments = [
-            PureFunctionArgument::SharedMachine(
+            PureFunctionArgument::from(
                 S::from_shared(MachineIntegerType::UInt16, read.clone()).expect("typed read"),
             ),
             PureFunctionArgument::Value(ProgramValue::UInt16(

@@ -2560,7 +2560,7 @@ mod call_tests {
     fn call(format: MachineIntegerType, argument: KernelTerm) -> KernelTerm {
         let application = SharedPureApplication::intern_fixture(
             "rewrite_call".into(),
-            vec![PureFunctionArgument::SharedMachine(
+            vec![PureFunctionArgument::from(
                 SharedMachineIntegerTerm::from_shared(MachineIntegerType::Int32, argument).unwrap(),
             )],
         );
@@ -2642,7 +2642,7 @@ mod call_tests {
                 PureFunctionArgument::Value(int32_value(&from)),
                 PureFunctionArgument::Integer(integer.clone()),
                 PureFunctionArgument::Value(ProgramValue::UInt64(sibling.clone())),
-                PureFunctionArgument::SharedMachine(
+                PureFunctionArgument::from(
                     SharedMachineIntegerTerm::from_shared(MachineIntegerType::Int32, from.clone())
                         .unwrap(),
                 ),
@@ -3284,7 +3284,7 @@ mod call_tests {
         let application = SharedPureApplication::intern_fixture(
             name.into(),
             vec![
-                PureFunctionArgument::SharedMachine(
+                PureFunctionArgument::from(
                     SharedMachineIntegerTerm::from_shared(format, from.clone()).unwrap(),
                 ),
                 PureFunctionArgument::Integer(integer.clone()),

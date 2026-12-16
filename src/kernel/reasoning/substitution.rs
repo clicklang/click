@@ -1989,7 +1989,7 @@ fn walk_pure_function_argument<S: VariableSubstitution + ?Sized>(
             PureFunctionArgument::Integer(s.integer(value.as_ref()).into())
         }
         PureFunctionArgument::SharedMachine(value) => {
-            PureFunctionArgument::SharedMachine(substitute_machine_operand(value, s))
+            PureFunctionArgument::from(substitute_machine_operand(value, s))
         }
         PureFunctionArgument::Value(value) => {
             // The boxed integer walk already substitutes the stored root. It
@@ -7392,7 +7392,7 @@ fn count_argument_bound_variables_keep_both_nested_fold_binders() {
         "rows".into(),
         vec![
             PureFunctionArgument::Value(t::int32_value(first)),
-            PureFunctionArgument::SharedMachine(t::int32_index(second)),
+            PureFunctionArgument::from(t::int32_index(second)),
         ],
     );
     let typed = KernelTerm::application_count(&call);
@@ -9660,7 +9660,7 @@ mod integer_function_traversal_tests {
                 let input = roots::machine_value(format, original.clone());
                 for argument in [
                     PureFunctionArgument::Value(input.clone()),
-                    PureFunctionArgument::from_program_value(input),
+                    PureFunctionArgument::from(input),
                 ] {
                     let result = walk_pure_function_argument(&argument, &substitution);
                     let PureFunctionArgument::SharedMachine(word) = &result else {
@@ -9710,7 +9710,7 @@ mod integer_function_traversal_tests {
             let expected_key = ArgumentKey::native(&expected);
             for input in [
                 PureFunctionArgument::Value(original.clone()),
-                PureFunctionArgument::from_program_value(original.clone()),
+                PureFunctionArgument::from(original.clone()),
             ] {
                 let result = walk_pure_function_argument(&input, &substitution);
                 let PureFunctionArgument::SharedMachine(word) = &result else {

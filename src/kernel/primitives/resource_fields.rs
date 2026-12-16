@@ -607,7 +607,7 @@ mod tests {
             call(PureFunctionArgument::Value(roots::uint32_value(
                 word.clone(),
             ))),
-            call(PureFunctionArgument::SharedMachine(roots::shared_machine(
+            call(PureFunctionArgument::from(roots::shared_machine(
                 MachineIntegerType::UInt32,
                 word,
             ))),
@@ -832,7 +832,7 @@ mod tests {
             ),
             (
                 "call result over a shared word",
-                call(PureFunctionArgument::SharedMachine(roots::shared_machine(
+                call(PureFunctionArgument::from(roots::shared_machine(
                     MachineIntegerType::UInt32,
                     word,
                 ))),
@@ -870,7 +870,7 @@ mod tests {
         for (case, argument) in [
             (
                 "captured call result",
-                PureFunctionArgument::SharedMachine(word.clone()),
+                PureFunctionArgument::from(word.clone()),
             ),
             (
                 "written call result",
@@ -978,7 +978,7 @@ mod pointer_view_tests {
         let _session = crate::kernel::VerificationSession::enter();
         let mut borrowed = 0;
         for pointer in pointers() {
-            let root = KernelTermImport::default().argument(&PureFunctionArgument::Value(
+            let root = KernelTermImport::default().argument(&PureFunctionArgument::from(
                 ProgramValue::Pointer(pointer.clone()),
             ));
             let shared = root.pointer_payload().expect("retained pointer");

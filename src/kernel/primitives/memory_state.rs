@@ -767,7 +767,7 @@ mod call_havoc_local_retention_tests {
         let _session = crate::kernel::VerificationSession::enter();
         let format = MachineIntegerType::Int32;
         let name = "havoc_call";
-        let argument = PureFunctionArgument::SharedMachine(
+        let argument = PureFunctionArgument::from(
             SharedMachineIntegerTerm::from_shared(format, roots::int32_literal(7)).unwrap(),
         );
         let application =
@@ -960,7 +960,7 @@ mod call_havoc_local_retention_tests {
                 ],
             );
             let arguments = [
-                PureFunctionArgument::SharedMachine(selected.clone()),
+                PureFunctionArgument::from(selected.clone()),
                 PureFunctionArgument::Value(format.retain(zero.clone())),
             ];
             let mut fields = DefaultHasher::new();
@@ -14160,7 +14160,7 @@ mod local_variable_spelling_tests {
         let word = t::int32_variable(971_030);
         let applications = [
             PureFunctionArgument::Value(t::int32_value(word.clone())),
-            PureFunctionArgument::SharedMachine(
+            PureFunctionArgument::from(
                 SharedMachineIntegerTerm::from_shared(MachineIntegerType::Int32, word).unwrap(),
             ),
         ]

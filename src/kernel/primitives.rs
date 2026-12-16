@@ -5837,21 +5837,29 @@ impl SharedMachineIntegerTerm {
     }
 }
 
-impl PureFunctionArgument {
-    /// The caller has already selected the exact producer, including any
-    /// mixed-call key. Keep its spelling even when an observation is interned.
-    fn selected_machine_input(format: MachineIntegerType, root: &KernelTerm) -> Option<Self> {
-        let word = SharedMachineIntegerTerm::from_shared(format, root.clone())?;
-        (word.producer() == root).then_some(Self::SharedMachine(word))
-    }
-
-    pub(in crate::kernel) fn from_program_value(value: ProgramValue) -> Self {
+impl From<ProgramValue> for PureFunctionArgument {
+    fn from(value: ProgramValue) -> Self {
         if let Some((format, root)) = value.shared_call_root()
             && let Some(argument) = Self::selected_machine_input(format, root)
         {
             return argument;
         }
         Self::Value(value)
+    }
+}
+
+impl From<SharedMachineIntegerTerm> for PureFunctionArgument {
+    fn from(word: SharedMachineIntegerTerm) -> Self {
+        Self::SharedMachine(word)
+    }
+}
+
+impl PureFunctionArgument {
+    /// The caller has already selected the exact producer, including any
+    /// mixed-call key. Keep its spelling even when an observation is interned.
+    fn selected_machine_input(format: MachineIntegerType, root: &KernelTerm) -> Option<Self> {
+        let word = SharedMachineIntegerTerm::from_shared(format, root.clone())?;
+        (word.producer() == root).then_some(Self::from(word))
     }
 
     /// Rewriting a program argument must preserve an unchanged producer.
@@ -5866,7 +5874,7 @@ impl PureFunctionArgument {
         {
             Self::Value(original.clone())
         } else {
-            Self::from_program_value(next)
+            Self::from(next)
         }
     }
 

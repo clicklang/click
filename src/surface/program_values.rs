@@ -222,7 +222,7 @@ mod tests {
             ))
         };
         let a = call(PureFunctionArgument::Value(t::uint32_value(word.clone())));
-        let b = call(PureFunctionArgument::SharedMachine(
+        let b = call(PureFunctionArgument::from(
             SharedMachineIntegerTerm::from_shared(MachineIntegerType::UInt32, word).unwrap(),
         ));
         assert_eq!(a, b);

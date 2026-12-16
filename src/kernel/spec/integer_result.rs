@@ -245,7 +245,7 @@ mod conditional_contract_tests {
         let call = |constant: bool| {
             IntegerTerm::PureFunctionApplication(SharedPureApplication::intern(
                 "integer_conditional_pointer".into(),
-                vec![PureFunctionArgument::Value(ProgramValue::Pointer(
+                vec![PureFunctionArgument::from(ProgramValue::Pointer(
                     pointer
                         .clone()
                         .with_declared_object_class(constant.then_some(

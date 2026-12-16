@@ -12,7 +12,7 @@ fn call(name: &str, arguments: Vec<PureFunctionArgument>) -> Address {
     )
 }
 fn argument(pointer: Address) -> PureFunctionArgument {
-    PureFunctionArgument::Value(ProgramValue::typed_pointer(
+    PureFunctionArgument::from(ProgramValue::typed_pointer(
         pointer,
         ProgramType::Int32Pointer,
     ))

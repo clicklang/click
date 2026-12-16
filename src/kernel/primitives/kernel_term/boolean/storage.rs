@@ -412,7 +412,7 @@ impl KernelTerm {
                     .argument_leaf
                     .get_or_init(|| {
                         let _conversion = crate::omt_census::enter("old_boolean_variable");
-                        Box::new(PureFunctionArgument::Value(ProgramValue::Bool(
+                        Box::new(PureFunctionArgument::from(ProgramValue::Bool(
                             crate::kernel::RetainedBool::byte_variable(*variable),
                         )))
                     })
@@ -431,7 +431,7 @@ impl KernelTerm {
                     .argument_leaf
                     .get_or_init(|| {
                         let _conversion = crate::omt_census::enter("old_boolean_literal");
-                        Box::new(PureFunctionArgument::Value(ProgramValue::bool_constant(
+                        Box::new(PureFunctionArgument::from(ProgramValue::bool_constant(
                             *value,
                         )))
                     })

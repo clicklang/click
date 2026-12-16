@@ -1802,7 +1802,7 @@ impl KernelTermExport {
                     && let Some(value) =
                         SharedMachineIntegerTerm::from_shared(format, argument.clone())
                 {
-                    PureFunctionArgument::SharedMachine(value)
+                    PureFunctionArgument::from(value)
                 } else if crate::kernel::AlgebraicArgument::is_root_argument(argument) {
                     // An algebraic argument keeps its root; its old form is
                     // exported only for a reader that asks for it.

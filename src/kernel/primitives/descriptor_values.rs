@@ -1851,7 +1851,7 @@ mod tests {
                 matches!(result.operand_view(), MachineOperandView::Shared(view) if view == &root)
             );
             assert_eq!(result.into_value().shared(), Some(&root));
-            let argument = PureFunctionArgument::SharedMachine(
+            let argument = PureFunctionArgument::from(
                 SharedMachineIntegerTerm::from_shared(format, root.clone()).unwrap(),
             );
             assert_eq!(KernelTermImport::default().argument(&argument), root);
@@ -5561,7 +5561,7 @@ mod leaf_identity_tests {
         let x = t::int32_variable(10_994_301);
         let sum = t::int32_sum(x.clone(), t::int32_literal(1));
         let observed = |ty| {
-            PureFunctionArgument::SharedMachine(
+            PureFunctionArgument::from(
                 SharedMachineIntegerTerm::from_shared(ty, sum.with_machine_observation_type(ty))
                     .unwrap(),
             )

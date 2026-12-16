@@ -81,7 +81,7 @@ mod tests {
                 let retained = pointer.shared().clone();
                 let read_root = crate::kernel::KernelTerm::retained_pointer_read(&pointer);
                 let root = crate::kernel::KernelTermImport::default().argument(
-                    &crate::kernel::PureFunctionArgument::Value(ProgramValue::Pointer(
+                    &crate::kernel::PureFunctionArgument::from(ProgramValue::Pointer(
                         pointer.clone(),
                     )),
                 );

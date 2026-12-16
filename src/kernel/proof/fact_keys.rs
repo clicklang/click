@@ -5112,7 +5112,7 @@ mod memory_state_alpha_tests {
             PureFunctionArgument::Value(ProgramValue::uint64_literal(17)),
             PureFunctionArgument::Integer(IntegerTerm::constant_i64(23).into()),
             PureFunctionArgument::Value(ProgramValue::int64_literal(29)),
-            PureFunctionArgument::Value(ProgramValue::Bool(crate::kernel::RetainedBool::cast(
+            PureFunctionArgument::from(ProgramValue::Bool(crate::kernel::RetainedBool::cast(
                 MachineIntegerType::UInt8,
                 &StoredConditionTerm::constant(true),
             ))),

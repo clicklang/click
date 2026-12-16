@@ -4240,7 +4240,7 @@ mod tests {
             ),
         ] {
             let word = SharedMachineIntegerTerm::from_shared(carrier, root).unwrap();
-            renderer.pure_argument(&PureFunctionArgument::SharedMachine(word.clone()));
+            renderer.pure_argument(&PureFunctionArgument::from(word.clone()));
             assert_eq!(renderer.output, expected);
             assert!(!word.has_boxed_operand());
             renderer.output.clear();

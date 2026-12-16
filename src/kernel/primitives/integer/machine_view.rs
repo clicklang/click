@@ -2729,8 +2729,7 @@ mod tests {
                 let exports = KernelTermExport::machine_export_count();
                 let arithmetic =
                     SharedMachineIntegerTerm::arithmetic_observation(format, root.clone()).unwrap();
-                let argument =
-                    crate::kernel::PureFunctionArgument::SharedMachine(arithmetic.clone());
+                let argument = crate::kernel::PureFunctionArgument::from(arithmetic.clone());
                 let imported = KernelTermImport::default().argument(&argument);
                 let observed =
                     KernelTerm::retained_machine_operand(format, MachineOperandView::Shared(&root));

@@ -1057,7 +1057,7 @@ mod tests {
         let (site, address, kind) = selected.operand_view().written_read_point().unwrap();
         assert!(site.written_read_key() == point.written_read_key());
         assert_eq!((&address, kind), (read.address(), LoadKind::UInt16));
-        let argument = PureFunctionArgument::SharedMachine(selected);
+        let argument = PureFunctionArgument::from(selected);
         let application = SharedPureApplication::intern_fixture(
             "captured_registration".into(),
             vec![

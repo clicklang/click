@@ -711,7 +711,7 @@ mod recursive_call_tests {
             ))))
         };
         let native = call(boxed(7));
-        let retained = call(PureFunctionArgument::SharedMachine(shared));
+        let retained = call(PureFunctionArgument::from(shared));
         let guard = |call: &KernelTerm| {
             let observation = KernelTerm::intern(
                 KernelType::Integer,
@@ -805,7 +805,7 @@ mod recursive_call_tests {
         let inner_argument = SharedMachineIntegerTerm::from_shared(format, inner_root).unwrap();
         let outer = SharedPureApplication::intern_fixture(
             "opaque_outer_application".into(),
-            vec![PureFunctionArgument::SharedMachine(inner_argument)],
+            vec![PureFunctionArgument::from(inner_argument)],
         );
         let root = KernelTermImport::click_call_root(format, &outer);
         let first = SharedMachineIntegerTerm::observe_shared(format, root.clone()).unwrap();
@@ -835,7 +835,7 @@ mod recursive_call_tests {
             SharedPureApplication::intern_fixture("exact_call_carriers".into(), arguments)
         };
         let native_argument = PureFunctionArgument::Value(ProgramValue::int32_literal(7));
-        let shared_argument = PureFunctionArgument::SharedMachine(retained);
+        let shared_argument = PureFunctionArgument::from(retained);
         let marker = PureFunctionArgument::Integer(IntegerTerm::constant(9.into()).into());
         let native = call(vec![native_argument.clone(), marker.clone()]);
         let shared = call(vec![shared_argument.clone(), marker.clone()]);

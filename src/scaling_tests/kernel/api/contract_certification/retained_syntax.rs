@@ -57,7 +57,7 @@ fn algebraic_call_certification_visits_retained_numeric_pairs_once() {
                 algebraic_type: variable.algebraic_type.clone(),
                 node: AlgebraicTermNode::PureFunctionApplication {
                     name: "wrap".into(),
-                    arguments: vec![A::SharedMachine(
+                    arguments: vec![A::from(
                         SharedMachineIntegerTerm::from_shared(MachineIntegerType::UInt64, root)
                             .unwrap(),
                     )],
@@ -90,7 +90,7 @@ fn numeric_call_certification_refuses_unsupported_float_syntax_without_exporting
         }
         let application = crate::kernel::SharedPureApplication::intern_carried(
             "numeric_boundary".into(),
-            vec![A::Value(crate::kernel::float32(source))],
+            vec![A::from(crate::kernel::float32(source))],
             crate::kernel::DeclaredResultType::int32(),
         );
         let ty = MachineIntegerType::Int32;
@@ -177,7 +177,7 @@ fn logical_argument_refusals_do_not_convert_growing_boolean_or_algebraic_trees()
         }
         let boolean = condition.kernel_operand();
         let root = crate::kernel::KernelTermImport::default().algebraic(&algebraic);
-        let native = A::Value(ProgramValue::of_stored_bool(condition));
+        let native = A::from(ProgramValue::of_stored_bool(condition));
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             assert!(!Comparison::default().call_argument(
                 CallArgument::Shared(&boolean),

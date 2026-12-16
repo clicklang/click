@@ -920,6 +920,20 @@ impl Comparison {
         }
     }
 
+    fn program_inputs(&mut self, a: &ProgramValue, b: &ProgramValue) -> bool {
+        if a.program_type() != b.program_type() {
+            return false;
+        }
+        match (scalar(a), scalar(b)) {
+            (Some(a), Some(b)) => self.machine_operands_at_boundary(a, b, false, [true; 2]),
+            _ => match (a, b) {
+                (ProgramValue::Void, ProgramValue::Void) => true,
+                (ProgramValue::Pointer(a), ProgramValue::Pointer(b)) => self.pointer_value(a, b),
+                _ => false,
+            },
+        }
+    }
+
     fn argument(&mut self, left: &A, right: &A) -> bool {
         match (left, right) {
             (A::SharedMachine(a), A::SharedMachine(b)) => {
@@ -931,21 +945,7 @@ impl Comparison {
                         self.machine_operands_at_boundary(a.operand_view(), b, false, [false, true])
                     })
             }
-            (A::Value(a), A::Value(b)) => {
-                if a.program_type() != b.program_type() {
-                    return false;
-                }
-                match (scalar(a), scalar(b)) {
-                    (Some(a), Some(b)) => self.machine_operands_at_boundary(a, b, false, [true; 2]),
-                    _ => match (a, b) {
-                        (ProgramValue::Void, ProgramValue::Void) => true,
-                        (ProgramValue::Pointer(a), ProgramValue::Pointer(b)) => {
-                            self.pointer_value(a, b)
-                        }
-                        _ => false,
-                    },
-                }
-            }
+            (A::Value(a), A::Value(b)) => self.program_inputs(a, b),
             (
                 A::ArrayRef {
                     point: am,
@@ -961,7 +961,7 @@ impl Comparison {
                 at == bt
                     && am.as_ref().map(ProgramPoint::read_key)
                         == bm.as_ref().map(ProgramPoint::read_key)
-                    && self.argument(&A::Value(ap.clone()), &A::Value(bp.clone()))
+                    && self.program_inputs(ap, bp)
             }
             (A::Algebraic(a), A::Algebraic(b)) => self.algebraic(a, b),
             // Unsupported Integer payloads retain the existing alpha route;
@@ -1091,7 +1091,7 @@ mod tests {
         let _session = VerificationSession::enter();
         let held =
             KernelTerm::observed_written_argument_for_test(A::Value(roots::int32_literal_value(9)));
-        let opaque = KernelTerm::observed_written_argument_for_test(A::Value(ProgramValue::Void));
+        let opaque = KernelTerm::observed_written_argument_for_test(A::from(ProgramValue::Void));
         let literal = roots::int32_literal(9);
         let other = roots::int32_literal(10);
         let cast = KernelTerm::fixture_written_cast(Int32, UInt64, literal.clone());
@@ -1192,7 +1192,7 @@ mod tests {
         let exports = KernelTermExport::machine_export_count();
         assert!(Comparison::default().call_argument(slot, CallArgument::Native(&native)));
         assert!(Comparison::default().width_call_argument(CallArgument::Native(&native), slot));
-        let nonword = A::Value(ProgramValue::Void);
+        let nonword = A::from(ProgramValue::Void);
         assert!(!Comparison::default().width_call_argument(slot, CallArgument::Native(&nonword)));
         assert!(!application.has_written_scalar_argument_output(0));
         assert_eq!(KernelTermExport::machine_export_count(), exports);
@@ -1255,7 +1255,7 @@ mod tests {
     fn imported_scalar_call_arguments_compare_through_borrowed_carriers() {
         let _session = VerificationSession::enter();
         let word = |bits| {
-            A::Value(crate::kernel::test_terms::bool_literal_value(
+            A::from(crate::kernel::test_terms::bool_literal_value(
                 crate::kernel::MachineIntegerType::UInt8,
                 bits,
             ))
@@ -1384,8 +1384,8 @@ mod tests {
                     KernelTerm::shared_pointer_value(b.shared().clone()),
                 );
                 let (an, bn) = (
-                    A::Value(ProgramValue::Pointer(a.clone())),
-                    A::Value(ProgramValue::Pointer(b.clone())),
+                    A::from(ProgramValue::Pointer(a.clone())),
+                    A::from(ProgramValue::Pointer(b.clone())),
                 );
                 for (a, b) in [
                     (CallArgument::Shared(&ar), CallArgument::Shared(&br)),
@@ -1982,13 +1982,13 @@ mod tests {
             ),
         ] {
             let root = condition.kernel_operand();
-            let native = A::Value(ProgramValue::of_stored_bool(condition));
+            let native = A::from(ProgramValue::of_stored_bool(condition));
             cases.push((root, native));
         }
         let binder = crate::kernel::StoredConditionTerm::variable(Variable(999983));
         cases.push((
             binder.kernel_operand(),
-            A::Value(ProgramValue::of_stored_bool(binder)),
+            A::from(ProgramValue::of_stored_bool(binder)),
         ));
         let conditional = crate::kernel::StoredConditionTerm::boolean_if_raw(
             crate::kernel::StoredConditionTerm::variable(Variable(999983)),
@@ -1997,15 +1997,15 @@ mod tests {
         );
         cases.push((
             conditional.kernel_operand(),
-            A::Value(ProgramValue::of_stored_bool(conditional)),
+            A::from(ProgramValue::of_stored_bool(conditional)),
         ));
         cases.push((
             KernelTerm::variable(KernelType::Program(ProgramType::Bool), Variable(999983)),
-            A::Value(ProgramValue::Bool(
+            A::from(ProgramValue::Bool(
                 crate::kernel::RetainedBool::byte_variable(Variable(999983)),
             )),
         ));
-        let raw = A::Value(crate::kernel::test_terms::bool_literal_value(
+        let raw = A::from(crate::kernel::test_terms::bool_literal_value(
             crate::kernel::MachineIntegerType::UInt8,
             2,
         ));
@@ -2111,7 +2111,7 @@ mod tests {
         }
         // Keep the negation as arithmetic on both sides. Distinct variable
         // producers prevent an identity shortcut without exporting the argument.
-        let observed = KernelTerm::observed_written_argument_for_test(A::Value(
+        let observed = KernelTerm::observed_written_argument_for_test(A::from(
             crate::kernel::float32(variable),
         ));
         let negate = |value| KernelTerm::float_negate(Float32, value).unwrap();
@@ -2218,7 +2218,7 @@ mod tests {
                             crate::kernel::wrap_machine_root(format, &matched)
                                 .expect("machine match"),
                         ),
-                        A::Value(ProgramValue::bool_constant(true)),
+                        A::from(ProgramValue::bool_constant(true)),
                     ],
                     crate::kernel::DeclaredResultType::int32(),
                 );
@@ -2349,7 +2349,7 @@ mod tests {
         let right = roots::written_mixed_call(
             format,
             "strict_digit",
-            vec![A::SharedMachine(
+            vec![A::from(
                 SharedMachineIntegerTerm::from_shared(MachineIntegerType::UInt64, argument)
                     .unwrap(),
             )],
@@ -2375,7 +2375,7 @@ mod tests {
                 name: name.into(),
                 arguments: vec![
                     A::algebraic(argument),
-                    A::SharedMachine(
+                    A::from(
                         SharedMachineIntegerTerm::from_shared(MachineIntegerType::UInt64, root)
                             .unwrap(),
                     ),
@@ -2517,8 +2517,8 @@ mod tests {
             ),
         ));
         assert!(!Comparison::default().argument(
-            &A::Value(ProgramValue::Pointer(pointer)),
-            &A::Value(ProgramValue::Pointer(qualified))
+            &A::from(ProgramValue::Pointer(pointer)),
+            &A::from(ProgramValue::Pointer(qualified))
         ));
     }
     #[test]
@@ -2532,7 +2532,7 @@ mod tests {
             )
         };
         let argument = |value| {
-            A::SharedMachine(
+            A::from(
                 SharedMachineIntegerTerm::from_shared(
                     MachineIntegerType::UInt64,
                     retained_leaf(value),
@@ -2772,20 +2772,20 @@ mod float_call_tests {
         };
         for (argument, expected) in [
             (
-                A::Value(ProgramValue::Bool(
+                A::from(ProgramValue::Bool(
                     crate::kernel::RetainedBool::byte_variable(Variable(1008213)),
                 )),
                 true,
             ),
-            (A::Value(ProgramValue::bool_constant(true)), true),
+            (A::from(ProgramValue::bool_constant(true)), true),
             (
-                A::Value(crate::kernel::test_terms::bool_literal_value(
+                A::from(crate::kernel::test_terms::bool_literal_value(
                     MachineIntegerType::UInt32,
                     1,
                 )),
                 true,
             ),
-            (A::Value(crate::kernel::float32(Variable(1008210))), true),
+            (A::from(crate::kernel::float32(Variable(1008210))), true),
             (
                 A::Integer(crate::kernel::IntegerTerm::Variable(Variable(1008211)).into()),
                 false,
@@ -2797,7 +2797,7 @@ mod float_call_tests {
         let format = KernelFloatType::Float32;
         let variable = Variable(1008212);
         let input = KernelTerm::variable(KernelType::Program(format.program_type()), variable);
-        let observed = KernelTerm::observed_written_argument_for_test(A::Value(
+        let observed = KernelTerm::observed_written_argument_for_test(A::from(
             crate::kernel::float32(variable),
         ));
         let negate = |value| KernelTerm::float_negate(format, value).unwrap();

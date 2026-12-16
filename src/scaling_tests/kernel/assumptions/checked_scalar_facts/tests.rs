@@ -142,12 +142,8 @@ fn promoted_call_endpoint_keys_preserve_typed_argument_identity() {
         roots::machine_cast(source, T::Int32, operand)
     };
     let value = |bits| PureFunctionArgument::Value(ProgramValue::uint64_literal(bits));
-    let shared = || {
-        PureFunctionArgument::SharedMachine(roots::shared_machine(
-            T::UInt64,
-            roots::uint64_literal(7),
-        ))
-    };
+    let shared =
+        || PureFunctionArgument::from(roots::shared_machine(T::UInt64, roots::uint64_literal(7)));
     let native = call(T::UInt8, value(7), true);
     let retained = call(T::UInt8, shared(), true);
     let root = call(T::UInt8, shared(), false);
@@ -174,10 +170,7 @@ fn arithmetic_call_endpoint_keys_preserve_argument_identity_and_opaque_refusal()
     use MachineIntegerType as T;
     let argument = |shared: bool| {
         if shared {
-            PureFunctionArgument::SharedMachine(roots::shared_machine(
-                T::UInt64,
-                roots::uint64_literal(7),
-            ))
+            PureFunctionArgument::from(roots::shared_machine(T::UInt64, roots::uint64_literal(7)))
         } else {
             PureFunctionArgument::Value(ProgramValue::uint64_literal(7))
         }

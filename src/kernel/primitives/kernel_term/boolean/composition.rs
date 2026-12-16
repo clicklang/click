@@ -140,7 +140,7 @@ mod tests {
         let roots = [pointer(), pointer()].map(|pointer| {
             let application = SharedPureApplication::intern(
                 "cast_bool_identity".into(),
-                vec![PureFunctionArgument::Value(ProgramValue::Pointer(pointer))],
+                vec![PureFunctionArgument::from(ProgramValue::Pointer(pointer))],
             );
             KernelTerm::boolean_cast(
                 MachineIntegerType::Int32,

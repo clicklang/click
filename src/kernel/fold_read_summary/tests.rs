@@ -446,8 +446,8 @@ fn application(
                 )),
                 element_type: ProgramType::Int32,
             },
-            PureFunctionArgument::SharedMachine(int32_index(start)),
-            PureFunctionArgument::SharedMachine(int32_index(end)),
+            PureFunctionArgument::from(int32_index(start)),
+            PureFunctionArgument::from(int32_index(end)),
         ],
     )
 }
@@ -690,7 +690,7 @@ fn fold_interval_resolves_a_named_bound_at_its_selected_site_without_export() {
         "unmarked".into(),
         vec![
             array.clone(),
-            PureFunctionArgument::SharedMachine(start.clone()),
+            PureFunctionArgument::from(start.clone()),
             PureFunctionArgument::Value(int32_value(int32_var(name))),
         ],
     );
@@ -1054,8 +1054,8 @@ fn byte_fold_framing_refuses_overlap_and_counts_byte_endpoints() {
                     pointer: ProgramValue::typed_pointer(base.clone(), ProgramType::UInt8Pointer),
                     element_type,
                 },
-                PureFunctionArgument::SharedMachine(int32_index(int32_literal(0))),
-                PureFunctionArgument::SharedMachine(int32_index(int32_literal(2))),
+                PureFunctionArgument::from(int32_index(int32_literal(0))),
+                PureFunctionArgument::from(int32_index(int32_literal(2))),
             ],
         )
     };

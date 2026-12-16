@@ -366,7 +366,7 @@ fn shared_call_argument_readers_keep_dags_through_collection_and_rewrite() {
         }
         let exports = KernelTermExport::machine_export_count();
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
-            let argument = PureFunctionArgument::SharedMachine(
+            let argument = PureFunctionArgument::from(
                 SharedMachineIntegerTerm::from_shared(format, root.clone()).unwrap(),
             );
             let application =
@@ -421,7 +421,7 @@ fn repeated_call_payloads_share_identity_without_accumulating_versions() {
         let native = PureFunctionArgument::Value(crate::kernel::test_terms::uint32_value(
             crate::kernel::test_terms::uint32_var(variable),
         ));
-        let shared = PureFunctionArgument::SharedMachine(
+        let shared = PureFunctionArgument::from(
             SharedMachineIntegerTerm::from_shared(
                 MachineIntegerType::UInt32,
                 KernelTerm::variable(KernelType::Program(ProgramType::UInt32), variable),

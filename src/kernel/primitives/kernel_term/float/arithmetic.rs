@@ -633,7 +633,7 @@ impl KernelTermExport {
                 }
                 Task::Argument(root, carrier) => {
                     if let Some(carrier) = carrier {
-                        arguments.push(PureFunctionArgument::SharedMachine(carrier.clone()));
+                        arguments.push(PureFunctionArgument::from(carrier.clone()));
                     } else {
                         arguments.push(Self::default().argument(root)?);
                     }

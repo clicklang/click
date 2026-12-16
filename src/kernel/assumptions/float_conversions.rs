@@ -143,8 +143,7 @@ pub(super) fn fingerprint(root: FloatOperandView<'_>, policy: OperandFingerprint
                         } else {
                             0u8.hash(&mut hash);
                             if let Some(carrier) = carrier {
-                                PureFunctionArgument::SharedMachine(carrier.clone())
-                                    .hash(&mut hash);
+                                PureFunctionArgument::from(carrier.clone()).hash(&mut hash);
                             } else {
                                 // Selected mixed-family exact-payload adapter;
                                 // typed float children above never export.

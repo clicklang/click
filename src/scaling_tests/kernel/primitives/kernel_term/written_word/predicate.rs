@@ -98,7 +98,7 @@ fn stored_count_predicate_borrows_application_identity() {
     let hashes = RandomState::new();
     let mut work_counts = Vec::new();
     for size in [4, 16, 64] {
-        let arguments = vec![PureFunctionArgument::Value(ProgramValue::Void); size];
+        let arguments = vec![PureFunctionArgument::from(ProgramValue::Void); size];
         let [first, second] = ["count-first", "count-second"]
             .map(|name| SharedPureApplication::intern(name.into(), arguments.clone()));
         let roots = [&first, &second].map(|application| {

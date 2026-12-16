@@ -716,7 +716,7 @@ mod tests {
         for constant in [false, true] {
             let call = SharedPureApplication::intern(
                 "read_address".into(),
-                vec![PureFunctionArgument::Value(ProgramValue::Pointer(
+                vec![PureFunctionArgument::from(ProgramValue::Pointer(
                     pointer
                         .clone()
                         .with_declared_object_class(constant.then_some(

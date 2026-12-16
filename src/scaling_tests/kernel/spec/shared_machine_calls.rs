@@ -16,7 +16,7 @@ fn common_call_numeric_consumers_keep_growing_arguments_shared() {
                     SharedMachineIntegerTerm::from_shared(format, value.clone()).unwrap();
                 let application = SharedPureApplication::intern_fixture(
                     "nested_call".into(),
-                    vec![PureFunctionArgument::SharedMachine(observed)],
+                    vec![PureFunctionArgument::from(observed)],
                 );
                 let call = KernelTermImport::default().machine_call(format, &application);
                 let widened = cast(&call.clone().into(), ProgramType::Int64).unwrap();
@@ -103,7 +103,7 @@ fn casting_a_descriptor_only_call_keeps_its_first_read_independent_of_arity() {
         let mut arguments = (1..arity)
             .map(|n| PureFunctionArgument::Integer(IntegerTerm::constant_i64(n).into()))
             .collect::<Vec<_>>();
-        arguments.push(PureFunctionArgument::SharedMachine(read));
+        arguments.push(PureFunctionArgument::from(read));
         let name = "cast_observed_call".to_string();
         let original = crate::kernel::SharedPureApplication::intern_carried(
             name,

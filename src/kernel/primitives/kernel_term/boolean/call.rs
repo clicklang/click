@@ -74,7 +74,7 @@ impl KernelTerm {
         &self,
     ) -> Result<PureFunctionArgument, &'static str> {
         if let Some(machine) = self.boolean_call_machine_argument() {
-            Ok(PureFunctionArgument::SharedMachine(machine))
+            Ok(PureFunctionArgument::from(machine))
         } else {
             KernelTermExport::default().argument(self)
         }
@@ -166,7 +166,7 @@ mod tests {
         let application = SharedPureApplication::intern("key_inner".into(), vec![]);
         let described = |width| {
             let word =
-                PureFunctionArgument::Value(ProgramValue::Bool(crate::kernel::RetainedBool::cast(
+                PureFunctionArgument::from(ProgramValue::Bool(crate::kernel::RetainedBool::cast(
                     width,
                     &StoredConditionTerm::from_written_call(&application),
                 )));
@@ -317,7 +317,7 @@ mod tests {
         .expect("typed word call");
         let application = SharedPureApplication::intern(
             "opaque_guard".into(),
-            vec![PureFunctionArgument::SharedMachine(shared)],
+            vec![PureFunctionArgument::from(shared)],
         );
         let root = KernelTermImport::for_exact_field_inputs().boolean_call(&application);
         let seven = terms::uint32_literal(7);
@@ -347,7 +347,7 @@ mod tests {
             );
             let application = SharedPureApplication::intern(
                 "repeated_boolean_call".into(),
-                vec![PureFunctionArgument::Value(ProgramValue::Pointer(pointer))],
+                vec![PureFunctionArgument::from(ProgramValue::Pointer(pointer))],
             );
             let root = KernelTermImport::for_exact_field_inputs().boolean_call(&application);
             StoredConditionTerm::from_root(root).unwrap()
@@ -457,7 +457,7 @@ mod tests {
         let applications = [pointer(), pointer()].map(|pointer| {
             SharedPureApplication::intern(
                 "boolean_exact_arguments".into(),
-                vec![PureFunctionArgument::Value(ProgramValue::Pointer(pointer))],
+                vec![PureFunctionArgument::from(ProgramValue::Pointer(pointer))],
             )
         });
         assert_eq!(applications[0], applications[1]);

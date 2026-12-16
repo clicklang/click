@@ -69,7 +69,7 @@ fn rewrite_integer_application(
                 if next.producer() == value.producer() {
                     Action::Keep
                 } else {
-                    Action::Descriptor(PureFunctionArgument::SharedMachine(next))
+                    Action::Descriptor(PureFunctionArgument::from(next))
                 }
             }
             Slot::Scalar(value)
@@ -2048,7 +2048,7 @@ fn rewrite_atomic_proposition_by_exact_equality(
                         .map(|argument| {
                             Ok(match argument {
                                 PureFunctionArgument::SharedMachine(value) => {
-                                    PureFunctionArgument::SharedMachine(
+                                    PureFunctionArgument::from(
                                         rewrite_shared_pointer_reads(value, scope, rewrite_pointer)
                                             .ok_or(POINTER_REWRITE_REFUSAL)?,
                                     )

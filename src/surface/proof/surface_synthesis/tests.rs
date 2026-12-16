@@ -5197,7 +5197,7 @@ fn a_shared_numeric_argument_keeps_its_local_name_and_refuses_an_opaque_pointer_
             &BTreeMap::new(),
         )
     };
-    let raised = raise(&Argument::SharedMachine(shared.clone())).expect("named shared integer");
+    let raised = raise(&Argument::from(shared.clone())).expect("named shared integer");
     assert_eq!(
         crate::surface::diagnostics::describe_contract_expression(&raised),
         "n"
@@ -5216,7 +5216,7 @@ fn wide_boolean_argument_raises_its_nested_call_without_exporting_the_condition(
     };
     let _session = VerificationSession::enter();
     let inner = KernelTerm::fixture_call(KernelType::Bool, "ready".into(), vec![]);
-    let word = PureFunctionArgument::Value(ProgramValue::Bool(crate::kernel::RetainedBool::cast(
+    let word = PureFunctionArgument::from(ProgramValue::Bool(crate::kernel::RetainedBool::cast(
         MachineIntegerType::UInt32,
         &StoredConditionTerm::from_root(inner.clone()).unwrap(),
     )));
@@ -13480,7 +13480,7 @@ fn a_slice_parameter_with_a_different_count_producer_does_not_hide_its_arguments
     let word = int32_literal(3);
     let descriptors = [
         PureFunctionArgument::Value(int32_value(word.clone())),
-        PureFunctionArgument::SharedMachine(shared_machine(MachineIntegerType::Int32, word)),
+        PureFunctionArgument::from(shared_machine(MachineIntegerType::Int32, word)),
     ];
     let [first, second] = descriptors
         .map(|argument| SharedPureApplication::intern_fixture("bytes_of".into(), vec![argument]));

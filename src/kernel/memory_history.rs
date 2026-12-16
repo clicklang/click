@@ -4027,7 +4027,7 @@ fn borrowed_atomic_loads_preserve_recorded_read_evidence() {
         let producer =
             crate::kernel::SharedMachineIntegerTerm::from_shared(format, right.clone()).unwrap();
         let argument = KernelTerm::observed_written_argument_for_test(
-            crate::kernel::PureFunctionArgument::SharedMachine(producer.clone()),
+            crate::kernel::PureFunctionArgument::from(producer.clone()),
         );
         let field = StoredConditionTerm::written_machine_comparison(
             format,
