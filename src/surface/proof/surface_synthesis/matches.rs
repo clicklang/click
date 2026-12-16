@@ -114,8 +114,8 @@ fn shared_declaration_variable(term: &KernelTerm) -> Option<(BindingCarrier, Var
             view.variable()?
         }
         N::ImportedScalar(_) | N::NativeDescriptor(_) | N::ObservedArgument(_) => {
-            let value = term.program_value_native_compat()?;
-            crate::kernel::proof::term_rewrite::program_declaration_variable(value)?
+            let value = term.program_value_output()?;
+            crate::kernel::proof::term_rewrite::program_declaration_variable(value.as_ref())?
         }
         _ => return None,
     };

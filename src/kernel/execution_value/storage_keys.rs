@@ -375,8 +375,9 @@ impl ProgramStorageKey {
                 Self::Scalar(*ty, root.scalar_storage_key())
             }
             _ => Self::native(
-                root.program_value_native_compat()
-                    .expect("program storage key"),
+                root.program_value_output()
+                    .expect("program storage key")
+                    .as_ref(),
             ),
         }
     }

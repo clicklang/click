@@ -874,8 +874,7 @@ impl TermClasses {
                     };
                     let symbol =
                         SharedPureApplication::intern(application.name().to_owned(), vec![]);
-                    let arguments = application.arguments();
-                    let arity = arguments.len();
+                    let arity = application.arity();
                     let head = self.intern_node(match identity {
                         CallHead::PointerIdentity => Node::PointerFunctionValue(symbol, arity),
                         CallHead::Pointer => Node::PointerFunction(symbol, arity),
@@ -883,7 +882,7 @@ impl TermClasses {
                         CallHead::Machine(_) => unreachable!("captured machine call"),
                     });
                     pending.push(Work::Call(head, arity));
-                    pending.extend(arguments.iter().rev().map(Work::Argument));
+                    pending.extend(application.argument_views().rev().map(Work::CallArgument));
                     continue;
                 }
                 Work::RememberInteger(term) => {
@@ -1021,13 +1020,11 @@ impl TermClasses {
                                 application.name().to_owned(),
                                 vec![],
                             );
-                            let head = self.intern_node(Node::IntegerFunction(
-                                symbol,
-                                application.arguments().len(),
-                            ));
-                            pending.push(Work::Call(head, application.arguments().len()));
+                            let arity = application.arity();
+                            let head = self.intern_node(Node::IntegerFunction(symbol, arity));
+                            pending.push(Work::Call(head, arity));
                             pending
-                                .extend(application.arguments().iter().rev().map(Work::Argument));
+                                .extend(application.argument_views().rev().map(Work::CallArgument));
                             continue;
                         }
                         // As the native match arm: filed under its
@@ -1102,13 +1099,11 @@ impl TermClasses {
                                 application.name().to_owned(),
                                 vec![],
                             );
-                            let head = self.intern_node(Node::IntegerFunction(
-                                symbol,
-                                application.arguments().len(),
-                            ));
-                            pending.push(Work::Call(head, application.arguments().len()));
+                            let arity = application.arity();
+                            let head = self.intern_node(Node::IntegerFunction(symbol, arity));
+                            pending.push(Work::Call(head, arity));
                             pending
-                                .extend(application.arguments().iter().rev().map(Work::Argument));
+                                .extend(application.argument_views().rev().map(Work::CallArgument));
                             continue;
                         }
                         I::RangeFold {

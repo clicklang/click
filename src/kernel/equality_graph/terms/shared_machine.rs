@@ -920,6 +920,7 @@ mod tests {
             assert_eq!(shared, retained);
             assert!(!cast.has_cached_machine_leaf());
             assert!(!application.has_native_call_output());
+            assert!(!application.has_written_scalar_argument_output(0));
             shared
         };
         let x = crate::kernel::test_terms::int32_variable(995851);

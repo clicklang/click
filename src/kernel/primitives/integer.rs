@@ -1006,6 +1006,10 @@ impl SharedPureApplication {
     #[cfg(test)]
     pub(crate) fn has_native_call_output(&self) -> bool {
         self.0.native_output.get().is_some()
+            || matches!(
+                &self.0.arguments,
+                ApplicationArguments::Slots { written, .. } if written.get().is_some()
+            )
     }
 
     #[cfg(test)]
@@ -2425,7 +2429,25 @@ impl SharedMachineIntegerTerm {
 
     #[cfg(test)]
     pub(crate) fn has_boxed_operand(&self) -> bool {
-        self.retained_written_operand().is_some()
+        if self.retained_written_operand().is_some() {
+            return true;
+        }
+        // Do not prepare a selected operand or a same-width reading to
+        // inspect its cache.
+        match &self.0.operand {
+            MachineIntegerOperand::Shared { root, .. } => {
+                root.source.has_boxed_machine_output()
+                    || root
+                        .typed
+                        .get()
+                        .is_some_and(KernelTerm::has_boxed_machine_output)
+            }
+            MachineIntegerOperand::Selected { root, .. } => {
+                root.get().is_some_and(KernelTerm::has_boxed_machine_output)
+            }
+            MachineIntegerOperand::ExactShared { producer, .. } => producer.has_boxed_operand(),
+            MachineIntegerOperand::ExactWritten { root, .. } => root.has_boxed_machine_output(),
+        }
     }
 
     pub fn id(&self) -> u64 {
@@ -4074,6 +4096,70 @@ impl StoredConditionTerm {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn full_argument_output_is_distinct_from_selecting_one_slot() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let arguments = [998_977, 998_978].map(|id| {
+            PureFunctionArgument::Value(crate::kernel::test_terms::int32_variable_value(id))
+        });
+        let application =
+            SharedPureApplication::intern("check_slot_output".into(), arguments.to_vec());
+        assert!(!application.has_native_call_output());
+        assert_eq!(application.argument(1), &arguments[1]);
+        assert!(!application.has_native_call_output());
+        assert_eq!(application.arguments(), &arguments);
+        assert!(application.has_native_call_output());
+    }
+
+    #[test]
+    fn machine_output_counters_detect_the_first_boxed_argument_only() {
+        use crate::kernel::{ExecutionValue, RetainedProgramValue, test_terms as roots};
+        let _session = crate::kernel::VerificationSession::enter();
+        for format in [
+            MachineIntegerType::Int8,
+            MachineIntegerType::UInt16,
+            MachineIntegerType::Int64,
+            MachineIntegerType::UInt128,
+        ] {
+            let weak = {
+                // Use an admitted widening cast for the 128-bit output.
+                // Both shapes own their input root.
+                let root = if format == MachineIntegerType::UInt128 {
+                    KernelTerm::machine_cast_shared(
+                        MachineCastSpelling::Generic,
+                        MachineIntegerType::UInt16,
+                        format,
+                        roots::machine_variable(MachineIntegerType::UInt16, Variable(998_972)),
+                    )
+                } else {
+                    roots::machine_binary(
+                        format,
+                        MachineBinaryOp::Add,
+                        roots::machine_variable(format, Variable(998_972)),
+                        roots::machine_literal(format, 3),
+                    )
+                };
+                let observed = SharedMachineIntegerTerm::from_shared(format, root.clone()).unwrap();
+                let owner = RetainedProgramValue::from(ExecutionValue::Shared(root.clone()));
+                let before = KernelTermExport::machine_export_count();
+                assert!(!observed.has_boxed_operand());
+                assert!(!root.has_exported_machine_leaf());
+                let first = owner.old_form();
+                assert_eq!(first.program_type(), format.program_type());
+                assert!(observed.has_boxed_operand());
+                assert!(root.has_exported_machine_leaf());
+                assert!(!root.has_cached_native_argument());
+                assert!(std::ptr::eq(first, owner.old_form()));
+                assert_eq!(KernelTermExport::machine_export_count(), before + 1);
+                root.downgrade()
+            };
+            assert!(
+                weak.upgrade().is_none(),
+                "output retained its own root for {format:?}"
+            );
+        }
+    }
 
     #[test]
     fn observation_storage_keys_follow_shared_operands_before_native_output() {

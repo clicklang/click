@@ -257,15 +257,34 @@ impl ExecutionValue {
                     ) =>
             {
                 let _conversion = crate::omt_census::enter_if(output.get().is_none(), "old_form");
-                output.get_or_init(|| Box::new(self.clone().into_native()))
+                output.get_or_init(|| {
+                    let value = self.clone().into_native();
+                    #[cfg(test)]
+                    if matches!(value, ProgramValue::Float32(_) | ProgramValue::Float64(_)) {
+                        crate::kernel::KernelTermExport::record_float_output();
+                    }
+                    Box::new(value)
+                })
             }
             Self::Shared(root) if root.requires_stored_boolean() => {
                 let _conversion = crate::omt_census::enter_if(output.get().is_none(), "old_form");
                 output.get_or_init(|| Box::new(root.boolean_value().expect("logical Bool")))
             }
-            Self::Shared(root) => root
-                .program_value_native_compat()
-                .expect("stored program value"),
+            Self::Shared(root) => {
+                if let Some(value) = output.get() {
+                    return value;
+                }
+                match root.program_value_output().expect("stored program value") {
+                    std::borrow::Cow::Borrowed(value) => value,
+                    std::borrow::Cow::Owned(value) => output.get_or_init(|| {
+                        #[cfg(test)]
+                        if value.written_integer_root().is_some() {
+                            root.record_boxed_machine_output();
+                        }
+                        Box::new(value)
+                    }),
+                }
+            }
         }
     }
     /// The pointer this value holds. A shared handle whose export is itself
@@ -1025,6 +1044,12 @@ impl StoredMemoryValue {
     /// Read the width implied by a producer that fixes its complete carrier.
     /// Compound terms and mismatches still go through the full width checker.
     pub(in crate::kernel) fn store_width_mismatch(&self) -> Option<String> {
+        if let Some(root) = self.0.value.root()
+            && let Some(float) = FloatOperandView::from_shared(root)
+        {
+            return crate::kernel::retained_float_width_mismatch(float.format(), root)
+                .map(|mismatch| mismatch.to_string());
+        }
         let width = match &self.0.value {
             StoredProgramPayload::Value(ExecutionValue::Shared(root))
                 if let Some(read) = root.owned_integer_read() =>
@@ -1527,6 +1552,32 @@ mod tests {
         assert_eq!(record.pointer.address(), &address);
         assert_eq!(record.pointer.provenance(), &provenance);
         assert_eq!(record.kind, kind);
+    }
+
+    #[test]
+    fn stored_scalar_output_probes_distinguish_retention_from_materialization() {
+        use crate::kernel::KernelTermExport;
+        let _session = crate::kernel::VerificationSession::enter();
+        for (id, ty) in [
+            (998_979, ProgramType::Float32),
+            (998_980, ProgramType::Float64),
+            (998_981, ProgramType::Int32),
+        ] {
+            let root = KernelTerm::variable(KernelType::Program(ty), Variable(id));
+            let before = KernelTermExport::float_export_count();
+            let value = RetainedProgramValue::from(ExecutionValue::Shared(root));
+            let machine = ty == ProgramType::Int32;
+            assert!(!value.has_written_machine_output());
+            assert_eq!(KernelTermExport::float_export_count(), before);
+            let first = value.old_form();
+            assert_eq!(first.program_type(), ty);
+            assert!(std::ptr::eq(first, value.old_form()));
+            assert_eq!(value.has_written_machine_output(), machine);
+            assert_eq!(
+                KernelTermExport::float_export_count(),
+                before + usize::from(!machine)
+            );
+        }
     }
 
     #[test]
@@ -2690,6 +2741,11 @@ impl RetainedProgramValue {
     #[cfg(test)]
     pub(crate) fn has_written_machine_output(&self) -> bool {
         self.0.written_machine_output.get().is_some()
+            || self
+                .0
+                .word_output
+                .get()
+                .is_some_and(|value| value.written_integer_root().is_some())
     }
 
     #[cfg(test)]

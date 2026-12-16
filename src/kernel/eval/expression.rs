@@ -2803,10 +2803,8 @@ pub(super) fn evaluate_program_enum_field_paths(
                     && !matches!(field.node(), KernelTermNode::ImportedScalar(input)
                         if crate::kernel::KernelFloatType::from_program_type(input.carrier()).is_some())
                 {
-                    let value = field
-                        .program_value_native_compat()
-                        .expect("program enum field");
-                    ExpressionOutcome::Value(ExecutionValue::retain_native(value.clone()))
+                    let value = field.program_value_output().expect("program enum field");
+                    ExpressionOutcome::Value(ExecutionValue::retain_native(value.into_owned()))
                 } else {
                     ExpressionOutcome::Value(field.clone().into())
                 }
