@@ -2418,19 +2418,27 @@ impl ClauseLowering<'_> {
                     [value] => value.pointer(),
                     _ => None,
                 };
-                if name == "mutex_guard" {
+                if name == "mutex_guard" || name == "mutex_live" {
                     let Some(mutex) = only_pointer() else {
-                        return Err(ClickError::new("mutex_guard expects one mutex pointer"));
+                        return Err(ClickError::new(format!("{name} expects one mutex pointer")));
                     };
-                    let guard = crate::kernel::program_mutex_guard_resource(
-                        state,
-                        mutex.address(),
-                        self.allow_symbolic_resource_arguments,
-                    )
-                    .ok_or_else(|| ClickError::new("mutex_guard requires a live acquisition"))?;
+                    let symbolic = self.allow_symbolic_resource_arguments;
+                    let resource = if name == "mutex_guard" {
+                        crate::kernel::program_mutex_guard_resource(
+                            state,
+                            mutex.address(),
+                            symbolic,
+                        )
+                        .ok_or_else(|| ClickError::new("mutex_guard requires a live acquisition"))?
+                    } else {
+                        crate::kernel::program_mutex_live_resource(state, mutex.address(), symbolic)
+                            .ok_or_else(|| {
+                                ClickError::new("mutex_live requires a live initialization")
+                            })?
+                    };
                     return Ok(match access {
-                        ResourceAccessMode::Own => guard,
-                        ResourceAccessMode::View => ResourceFact::View(guard.resource().clone()),
+                        ResourceAccessMode::Own => resource,
+                        ResourceAccessMode::View => ResourceFact::View(resource.resource().clone()),
                     });
                 }
                 if name == "authority" {
@@ -2454,21 +2462,6 @@ impl ClauseLowering<'_> {
                         )
                         .map_err(ClickError::new)?,
                     ));
-                }
-                if name == "mutex_live" {
-                    let Some(mutex) = only_pointer() else {
-                        return Err(ClickError::new("mutex_live expects one mutex pointer"));
-                    };
-                    let guard = crate::kernel::program_mutex_live_resource(
-                        state,
-                        mutex.address(),
-                        self.allow_symbolic_resource_arguments,
-                    )
-                    .ok_or_else(|| ClickError::new("mutex_live requires a live initialization"))?;
-                    return Ok(match access {
-                        ResourceAccessMode::Own => guard,
-                        ResourceAccessMode::View => ResourceFact::View(guard.resource().clone()),
-                    });
                 }
                 if let Some(side) = crate::kernel::PublicationSide::for_keyword(name) {
                     let Some(flag) = only_pointer() else {
