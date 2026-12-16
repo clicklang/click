@@ -542,7 +542,7 @@ fn partition_outcome_cases(
             .record_lowering(node.condition, &kernel)?;
         outcome_evidence.case_obligations = outcome_evidence
             .case_obligations
-            .with_inserted(node.occurrence, Arc::new(have));
+            .with_inserted(node.occurrence, Arc::new((kernel.clone(), have)));
         facts.push(kernel.clone());
         proved_authority = authority.with_kernel_checked_fact(kernel.clone());
         proved_query = query.with_kernel_checked_fact(kernel);

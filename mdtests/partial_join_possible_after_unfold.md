@@ -28,5 +28,5 @@ int32 id(int32 x) {
 ```
 
 ```expect
-fail: the split arm is still possible
+fail: return if arm must restore its resource state before rejoining
 ```

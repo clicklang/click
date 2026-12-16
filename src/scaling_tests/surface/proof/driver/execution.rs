@@ -368,3 +368,49 @@ fn returned_partial_joins_run_the_shared_suffix_once() {
         assert_eq!(visited.len(), if sequential { size } else { 1 });
     }
 }
+
+/// A written cases block has one continuation regardless of the number
+/// or positions of private exits, including exits nested inside an if.
+#[test]
+fn returned_cases_run_the_shared_suffix_once() {
+    for width in [2, 3, 6] {
+        let cover = (0..width)
+            .map(|i| format!("x == {i}"))
+            .collect::<Vec<_>>()
+            .join(" or ");
+        let arms = (0..width)
+            .map(|i| {
+                let body = match i {
+                    0 => "if y == 0 { finish(); close(); } else {}",
+                    _ if i % 2 == 1 && i + 1 < width => "finish(); close();",
+                    _ => "",
+                };
+                format!("x == {i} => {{ {body} }}")
+            })
+            .collect::<Vec<_>>()
+            .join(",\n");
+        let source = format!(
+            r#"verifying "id.c";
+        int32 id(int32 x, int32 y) {{
+            requires {cover};
+            ensures result == x;
+        }} by {{
+            step();
+            cases {{ {arms} }}
+            have result == x by close();
+            close();
+        }}"#
+        );
+        let (result, events) = crate::instrumentation::collect(|| {
+            crate::surface::verify_c_sources(
+                &source,
+                &[("id.c", "int id(int x, int y) { return x; }")],
+            )
+        });
+        result.unwrap_or_else(|error| panic!("width {width}: {}", error.report()));
+        let visits = events.iter().filter(|event| {
+            matches!(event, VerificationEvent::TacticFinished { tactic, .. } if tactic.tactic_name == "have")
+        }).count();
+        assert_eq!(visits, 1, "width {width}");
+    }
+}

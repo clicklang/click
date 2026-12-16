@@ -151,22 +151,21 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             (!evidence.branch_decisions.departed).then_some(evidence)
         });
         let sole = incoming.next().filter(|_| incoming.next().is_none());
-        let logical_if = matches!(
+        let logical_split = matches!(
             split.tactic,
             PostExecutionTactic::If {
-                disjunction: false,
                 execution_route: None,
                 ..
             }
         );
-        let logical_block = logical_if
+        let logical_block = logical_split
             && nodes.iter().all(|node| match node {
-                OutcomeNode::Case(case) => !case.disjunction && case.execution_route.is_none(),
+                OutcomeNode::Case(case) => case.execution_route.is_none(),
                 OutcomeNode::Match(_) => false,
                 OutcomeNode::Finish | OutcomeNode::Have { .. } => true,
             });
         let resumed = sole.as_ref().is_some_and(|ev| {
-            if logical_if
+            if logical_split
                 && execution
                     .presentation
                     .partitioned_post_execution_tactics
@@ -530,12 +529,18 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 && logical_block
                 && let Some((common, mut joined)) = original
             {
+                let mut coverage = BTreeMap::new();
                 let mut survivors = live.iter().copied().peekable();
                 let routes = outcome_evidence[first_output..]
                     .iter()
                     .enumerate()
                     .map(|(i, ev)| {
                         let continues = survivors.next_if_eq(&i).is_some();
+                        for (site, _) in ev.branch_decisions.return_sites.iter() {
+                            if let Some(proved) = ev.case_obligations.get(site) {
+                                coverage.entry(*site).or_insert_with(|| proved.clone());
+                            }
+                        }
                         (
                             continues,
                             ev.branch_decisions.return_sites.iter().copied().collect(),
@@ -571,6 +576,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     &entry.at_source_tactic(split.source_index),
                     split,
                     &routes,
+                    &coverage,
                     &mut prefixes,
                 )
                 .map_err(OutcomeSplitFailure::Obligation)?;

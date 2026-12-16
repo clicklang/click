@@ -1490,7 +1490,7 @@ pub(super) struct OutcomeEvidence {
     branch_decisions: ExecutionBranchDecisions,
     match_arms: OutcomeMatchArms,
     /// Ordinary exhaustiveness proofs completed before either case arm.
-    case_obligations: PersistentMap<usize, Arc<ProofCertificate>>,
+    case_obligations: PersistentMap<usize, Arc<(Proposition, ProofCertificate)>>,
     /// Explicit source haves already checked while preparing a later split.
     checked_haves: PersistentMap<usize, Arc<ProofCertificate>>,
     surface_propositions: SurfacePropositionMap,
@@ -2944,7 +2944,8 @@ pub(in crate::surface::proof) struct OutcomeProofPresentation {
     /// The arm each `match` deferred after execution took on this path, by
     /// the match's source occurrence, with that arm's field bindings.
     pub(in crate::surface::proof) match_arms: OutcomeMatchArms,
-    pub(in crate::surface::proof) case_obligations: PersistentMap<usize, Arc<ProofCertificate>>,
+    pub(in crate::surface::proof) case_obligations:
+        PersistentMap<usize, Arc<(Proposition, ProofCertificate)>>,
     pub(in crate::surface::proof) checked_haves: PersistentMap<usize, Arc<ProofCertificate>>,
 }
 

@@ -33,8 +33,6 @@ pub(in crate::surface::proof) enum Decline {
     OutcomesAfterExit,
     /// A terminal model match has a written continuation.
     TerminalMatchContinuation(usize),
-    /// A terminal proposition split has a written continuation.
-    TerminalCasesContinuation(usize),
 }
 
 /// A driver's result: the checked value, a typed decline, or a terminal
@@ -152,7 +150,9 @@ pub(in crate::surface::proof) fn return_interface_facts(
         .unwrap_or_else(|| crate::surface::bool_truth(crate::surface::bool_literal(true)))
 }
 
-fn return_interface_resource_check(assertions: &[ProofAssertion]) -> Option<PostExecutionTactic> {
+pub(in crate::surface::proof) fn return_interface_resource_check(
+    assertions: &[ProofAssertion],
+) -> Option<PostExecutionTactic> {
     let resources: Vec<_> = assertions
         .iter()
         .filter(|assertion| matches!(assertion, ProofAssertion::Resource(_)))
@@ -443,10 +443,6 @@ fn return_match_fact_join(
     ))
 }
 
-/// Defers a proof `if` or `cases` reached at function exit onto the outcome
-/// paths. Where its case is open on some path, the paths fork, one per arm;
-/// a fork with tactics written after the split is refused, since they would
-/// be checked once per arm.
 /// The ordinary closer proves the written interface in the actual arm.
 fn close_return_group_arm_interface(
     arm: &InternalProofNode,
@@ -485,123 +481,6 @@ fn close_return_group_arm_interface(
     }
 }
 
-/// Preserve the alternatives of a wide written `cases` while routing the
-/// finishing group around the ordinary join. Cases can overlap, so the
-/// two groups keep disjunctive coverage even after being reordered.
-fn group_return_case_arms(
-    index: usize,
-    occurrence: usize,
-    condition: &SyntaxProposition,
-    ensuring: Option<&[ProofAssertion]>,
-    then_branch: &InternalProofNode,
-    else_branch: &InternalProofNode,
-) -> Option<(SyntaxProposition, InternalProofNode, InternalProofNode)> {
-    if occurrence >= SYNTHETIC_SOURCE_INDEX_BASE {
-        return None;
-    }
-    let synthetic_base = SYNTHETIC_CASES_SOURCE_INDEX_BASE
-        .checked_add(occurrence.checked_mul(MAX_SYNTHETIC_CASES_DEPTH)?)?;
-    synthetic_base.checked_add(MAX_SYNTHETIC_CASES_DEPTH)?;
-    let mut alternatives = Vec::new();
-    let (mut condition, mut then_branch, mut else_branch) = (condition, then_branch, else_branch);
-    loop {
-        let SyntaxProposition::Or(left, right) = condition else {
-            return None;
-        };
-        alternatives.push((right.as_ref(), else_branch));
-        if let InternalProofNode::Cases {
-            source_index,
-            disjunction,
-            then_branch: inner_left,
-            else_branch: inner_right,
-            continuation,
-            ..
-        } = then_branch
-            && *source_index >= SYNTHETIC_CASES_SOURCE_INDEX_BASE
-            && matches!(continuation.as_ref(), InternalProofNode::Done)
-        {
-            condition = disjunction;
-            then_branch = inner_left;
-            else_branch = inner_right;
-        } else {
-            alternatives.push((left.as_ref(), then_branch));
-            break;
-        }
-    }
-    if alternatives.len() <= 2 {
-        return None;
-    }
-    alternatives.reverse();
-    let (finishing, continuing): (Vec<_>, Vec<_>) = alternatives
-        .into_iter()
-        .enumerate()
-        .partition(|(_, (_, arm))| arm.effect().direct);
-    if finishing.is_empty()
-        || continuing.is_empty()
-        || continuing
-            .iter()
-            .any(|(_, (_, arm))| return_proposition_script(arm, ensuring.is_some()).is_none())
-    {
-        return None;
-    }
-    let single_finishing_arm = finishing.len() == 1;
-    let join_group = |arms: Vec<(usize, (&SyntaxProposition, &InternalProofNode))>,
-                      finishes: bool| {
-        let mut arms = arms.into_iter();
-        let checked_arm = |position, body: &InternalProofNode| {
-            if finishes {
-                return body.clone();
-            }
-            close_return_group_arm_interface(
-                body,
-                ensuring,
-                index,
-                SYNTHETIC_SOURCE_INDEX_BASE + occurrence + position,
-            )
-        };
-        let (position, (first, body)) = arms.next().expect("a case group is nonempty");
-        arms.fold(
-            (first.clone(), checked_arm(position, body)),
-            |(disjunction, left), (position, (right, body))| {
-                let disjunction =
-                    SyntaxProposition::Or(Box::new(disjunction), Box::new(right.clone()));
-                let branch = InternalProofNode::Cases {
-                    index,
-                    source_index: synthetic_base + position,
-                    disjunction: disjunction.clone(),
-                    ensuring: ensuring.map(<[_]>::to_vec),
-                    then_branch: Box::new(left),
-                    else_branch: Box::new(checked_arm(position, body)),
-                    continuation: ProofContinuation::end(),
-                };
-                (disjunction, branch)
-            },
-        )
-    };
-    let (finishes, private) = join_group(finishing, true);
-    let (continues, shared) = join_group(continuing, false);
-    // A single arm already has the marker that leaves the shared suffix.
-    // A group needs an outer route, but its inner arms retain the written
-    // interface for tactics that precede their own finish.
-    let private = if single_finishing_arm {
-        private
-    } else {
-        InternalProofNode::Linear {
-            tactics: vec![IndexedTactic {
-                index,
-                source_index: SYNTHETIC_SOURCE_INDEX_BASE + occurrence,
-                tactic: ProofTactic::Finish,
-            }],
-            continuation: ProofContinuation::new(private, true),
-        }
-    };
-    Some((
-        SyntaxProposition::Or(Box::new(finishes), Box::new(continues)),
-        private,
-        shared,
-    ))
-}
-
 #[allow(clippy::too_many_arguments)]
 fn defer_post_execution_case_split<'a>(
     proof: Proof<'a>,
@@ -614,85 +493,16 @@ fn defer_post_execution_case_split<'a>(
     else_branch: &InternalProofNode,
     expansion_capture: Option<&mut ExpansionCapture>,
 ) -> Driven<Proof<'a>> {
-    if disjunction
-        && let Some((condition, finishing, continuing)) = group_return_case_arms(
-            index,
-            source_index,
-            condition,
-            ensuring,
-            then_branch,
-            else_branch,
-        )
+    if !disjunction
+        && ensuring.is_none()
+        && let Some(join) = return_if_fact_join(condition, None, then_branch, else_branch)
     {
-        return defer_post_execution_case_split(
-            proof,
-            index,
-            source_index,
-            &condition,
-            true,
-            Some(ensuring.unwrap_or_default()),
-            &finishing,
-            &continuing,
-            expansion_capture,
-        );
-    }
-    let cases_finish = disjunction
-        && [then_branch, else_branch]
-            .into_iter()
-            .any(|arm| arm.effect().direct);
-    // A nested logical split on a fixed outcome can leave both a
-    // discharged case and an open claim. Keep it on that claim's proof.
-    if disjunction
-        && !cases_finish
-        && return_fact_assertions(ensuring).is_some()
-        && (then_branch.effect().nested || else_branch.effect().nested)
-        && let (Some(left), Some(right)) = (
-            lower_return_script(then_branch, ensuring.is_some(), true),
-            lower_return_script(else_branch, ensuring.is_some(), true),
-        )
-    {
-        let tactic = ProofTactic::Cases(ProofCases::from_binary_with_ensuring(
-            condition,
-            ensuring.map(<[_]>::to_vec),
-            left,
-            right,
-        ));
-        return Ok(Ok(proof.defer_post_execution_source_tactic(
-            index,
-            source_index,
-            PostExecutionTactic::Leaf(tactic),
-            expansion_capture,
-        )?));
-    }
-    if ensuring.is_none() {
-        let join = if disjunction {
-            return_cases_fact_join(condition, None, then_branch, else_branch)
-        } else {
-            return_if_fact_join(condition, None, then_branch, else_branch)
-        };
-        if let Some(join) = join {
-            return Ok(Ok(defer_return_interface_join(
-                &proof,
-                index,
-                source_index,
-                join,
-                &[],
-                expansion_capture,
-            )?));
-        }
-    }
-    if disjunction
-        && !cases_finish
-        && let Some(assertions) = ensuring
-    {
-        let join = return_cases_fact_join(condition, Some(assertions), then_branch, else_branch)
-            .ok_or_else(cases_ensuring_after_exit_error)?;
         return Ok(Ok(defer_return_interface_join(
             &proof,
             index,
             source_index,
             join,
-            assertions,
+            &[],
             expansion_capture,
         )?));
     }
@@ -724,7 +534,7 @@ fn defer_post_execution_case_split<'a>(
     let deferred = DeferredPostExecutionTactic {
         lexical_bindings: None,
         reads_deferred_binding: tactic.reads_deferred_binding(bindings)
-            && (disjunction || !proof.resumes_return_join()),
+            && !proof.resumes_return_join(),
         tactic_index: index,
         source_index,
         tactic,
@@ -742,7 +552,8 @@ fn defer_post_execution_case_split<'a>(
             }
             _ => false,
         };
-    if needs_join
+    if !disjunction
+        && needs_join
         && let Some(assertions) = ensuring
         && let Some(join) =
             return_if_fact_join(condition, Some(assertions), then_branch, else_branch)
@@ -760,17 +571,13 @@ fn defer_post_execution_case_split<'a>(
         match split {
             Ok(result) => {
                 let (split, forked) = result.evidence;
-                let private = if disjunction {
-                    cases_finish
-                } else {
-                    result.departures.finished
-                };
+                let private = result.departures.finished;
                 if forked && !private && ensuring.is_some() {
                     return Err(split
                         .at_source_tactic(source_index)
                         .attach_step_diagnostic(post_execution_if_forks_the_proof()));
                 }
-                terminal = (!disjunction && result.continuation.is_none()) || (forked && !private);
+                terminal = result.continuation.is_none() || (forked && !private);
                 proof = split;
             }
             Err(OutcomeSplitFailure::Obligation(error)) => return Err(error),
@@ -790,13 +597,11 @@ fn defer_post_execution_case_split<'a>(
         deferred.tactic,
         expansion_capture,
     )?;
-    Ok(Ok(
-        if terminal || (disjunction && then_branch.effect().direct && else_branch.effect().direct) {
-            scheduled.finish_execution_split(if disjunction { "cases" } else { "if" })?
-        } else {
-            scheduled
-        },
-    ))
+    Ok(Ok(if terminal {
+        scheduled.finish_execution_split(if disjunction { "cases" } else { "if" })?
+    } else {
+        scheduled
+    }))
 }
 
 // Group finishing constructors before joining the remaining cases. Both
@@ -1037,14 +842,6 @@ pub(in crate::surface::proof) fn terminal_match_continuation_error() -> ClickErr
         "this `match` has no shared continuation. Put the remaining tactics inside the arms or establish a common interface with `ensuring`",
     )
     .with_failed_tactic("match")
-    .with_proof_refusal(ProofRefusal::Tactic)
-}
-
-pub(in crate::surface::proof) fn terminal_cases_continuation_error() -> ClickError {
-    ClickError::new(
-        "this `cases` has no shared continuation. Put the remaining tactics inside the arms or establish a common interface with `ensuring`",
-    )
-    .with_failed_tactic("cases")
     .with_proof_refusal(ProofRefusal::Tactic)
 }
 
@@ -1477,37 +1274,10 @@ fn deferred_region_with_bindings(
                 else_branch,
                 continuation,
             } => {
-                // Keep the synthetic left spine of a resource-changing split
-                // intact until the outcome checker has all the written arms.
-                if (!in_open_scope || *source_index < SYNTHETIC_CASES_SOURCE_INDEX_BASE)
-                    && let Some(join) = return_cases_fact_join(
-                        disjunction,
-                        ensuring.as_deref(),
-                        then_branch,
-                        else_branch,
-                    )
-                {
-                    let assertions = ensuring.as_deref().unwrap_or_default();
-                    push_deferred_return_interface(
-                        &mut deferred,
-                        *index,
-                        *source_index,
-                        join,
-                        assertions,
-                        &bindings,
-                    );
-                    node = continuation;
-                    continue;
-                }
-                let has_finishing_arm = [then_branch.as_ref(), else_branch.as_ref()]
-                    .into_iter()
-                    .any(|arm| arm.effect().direct);
-                if !in_open_scope && !has_finishing_arm && ensuring.is_some() {
-                    return Err(Decline::Shape);
-                }
-                if !in_open_scope && !has_finishing_arm {
-                    terminal = Some(Decline::TerminalCasesContinuation(*source_index));
-                }
+                let local_join = in_open_scope
+                    && ![then_branch.as_ref(), else_branch.as_ref()]
+                        .into_iter()
+                        .any(|arm| arm.effect().direct);
                 deferred.push(DeferredPostExecutionTactic {
                     lexical_bindings: None,
                     reads_deferred_binding: false,
@@ -1517,7 +1287,7 @@ fn deferred_region_with_bindings(
                         condition: disjunction.clone(),
                         disjunction: true,
                         execution_route: None,
-                        local_join: in_open_scope && !has_finishing_arm,
+                        local_join,
                         ensuring: DeferredPostExecutionTactic::interface_check(
                             ensuring.as_deref(),
                             *index,
@@ -1646,10 +1416,6 @@ fn post_execution_open(
     )
     .map(|open| open.tactic)
     .map_err(|reason| match reason {
-        Decline::TerminalCasesContinuation(site) => proof
-            .clone()
-            .at_source_tactic(site)
-            .attach_step_diagnostic(terminal_cases_continuation_error()),
         Decline::TerminalMatchContinuation(site) => proof
             .clone()
             .at_source_tactic(site)
@@ -3299,12 +3065,7 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a>(
         check_verification_deadline()?;
         if proof.is_at_function_exit() && !matches!(node, InternalProofNode::Done) {
             let tactics = deferred_post_execution_region(node).map_err(|reason| {
-                if let Decline::TerminalCasesContinuation(site) = reason {
-                    proof
-                        .clone()
-                        .at_source_tactic(site)
-                        .attach_step_diagnostic(terminal_cases_continuation_error())
-                } else if let Decline::TerminalMatchContinuation(site) = reason {
+                if let Decline::TerminalMatchContinuation(site) = reason {
                     proof
                         .clone()
                         .at_source_tactic(site)
@@ -3610,9 +3371,6 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a>(
                                             "the checked execution region nesting limit is {MAX_CHECKED_EXECUTION_REGION_DEPTH}",
                                         ))
                                         .with_kind(ClickErrorKind::Unsupported),
-                                    Err(Decline::TerminalCasesContinuation(site)) => proof.clone()
-                                        .at_source_tactic(site)
-                                        .attach_step_diagnostic(terminal_cases_continuation_error()),
                                     Err(Decline::TerminalMatchContinuation(site)) => proof.clone()
                                         .at_source_tactic(site)
                                         .attach_step_diagnostic(terminal_match_continuation_error()),

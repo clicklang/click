@@ -623,7 +623,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         )
     }
 
-    fn check_interface_arm(
+    pub(in crate::surface::proof) fn check_interface_arm(
         &self,
         proposition: SyntaxProposition,
         tactics: &[ProofTactic],
@@ -1554,7 +1554,7 @@ impl Proof<'_> {
         if self.facts().holds_false() {
             Ok(())
         } else {
-            Err(self.step_error("this joining arm has no goal for `close()` because the split arm is still possible; use `finish()` to prove the contract here, or establish `false` to rule out the arm"))
+            Err(self.step_error("this joining arm has no goal for `close()`; use `finish()` to prove the contract here, or establish `false` to rule out the arm"))
         }
     }
 }
