@@ -101,7 +101,7 @@ pub(crate) fn uint64_binary(
     )
 }
 
-/// The folding `int32` sum, the root `OldMachineTerm::add` builds.
+/// An `int32` sum with constant folding and identity simplifications.
 pub(crate) fn folded_add(left: KernelTerm, right: KernelTerm) -> KernelTerm {
     use crate::kernel::MachineOperandView::Shared;
     KernelTerm::machine_add_folded32(MachineIntegerType::Int32, [Shared(&left), Shared(&right)])

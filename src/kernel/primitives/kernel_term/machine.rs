@@ -1772,9 +1772,9 @@ mod word_call_tests {
     fn pure_word_calls_preserve_written_formats_and_replay_as_the_same_producer() {
         let _session = crate::kernel::VerificationSession::enter();
         let format = MachineIntegerType::UInt64;
-        use crate::kernel::test_terms::{int32_literal, int32_value, int32_variable};
+        use crate::kernel::test_terms::{int32_add, int32_literal, int32_value, int32_variable};
         let source_root = int32_variable(1_006_321);
-        let source = OldMachineTerm::var(Variable(1_006_321));
+        let sum = int32_add(source_root.clone(), int32_literal(1));
         let handle = KernelTerm::thread_handle(ThreadHandleId(17));
         let slice = SharedPureApplication::intern_fixture(
             "slice".into(),
@@ -1786,7 +1786,7 @@ mod word_call_tests {
                 .with_machine_observation_type(format)
                 .retained_machine_leaf()
                 .unwrap(),
-            OldMachineTerm::add(source.clone(), OldMachineTerm::constant(1)),
+            sum.written_operator().unwrap(),
             handle.retained_machine_leaf().unwrap(),
             OldMachineTerm::PureApplicationCount(slice.clone()),
         ];
@@ -1801,6 +1801,7 @@ mod word_call_tests {
         };
         assert_eq!(arguments[0], literal);
         assert_eq!(arguments[0].ty(), &KernelType::Program(ProgramType::UInt32));
+        assert_eq!(arguments[1], sum);
         assert_eq!(arguments[1].ty(), &KernelType::Program(ProgramType::Int32));
         assert_eq!(arguments[2], handle);
         assert_eq!(arguments[3], KernelTerm::application_count(&slice));
@@ -1853,16 +1854,12 @@ mod word_call_tests {
             )
         );
         assert_eq!(KernelTermExport::machine_export_count(), exports);
-        let ambiguous = OldMachineTerm::PureFunctionApplication {
-            name: "sample".into(),
-            arguments: vec![source.clone()],
-        };
-        // An unsized argument has no machine format: the call imports to its
-        // written call root, the root storage holds for it.
-        assert_eq!(
-            import.machine(format, &ambiguous),
-            KernelTerm::owned_written_machine_operand(format, ambiguous.clone())
-        );
+        // An unsized argument has no machine format. It stays in its written slot.
+        let variable = crate::kernel::WrittenWordSlot::rewritten_argument(source_root.clone())
+            .expect("unsized variable");
+        let ambiguous = KernelTerm::written_word_call(format, "sample".into(), [variable]);
+        let written = KernelTermExport::machine(&ambiguous).unwrap();
+        assert_eq!(import.machine(format, &written), ambiguous);
     }
 }
 

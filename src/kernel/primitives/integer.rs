@@ -5582,15 +5582,17 @@ mod tests {
 
     #[test]
     fn typed_machine_observations_are_canonical_but_signedness_is_distinct() {
-        let value = OldMachineTerm::var(Variable(77));
-        let signed = SharedMachineIntegerTerm::intern(MachineIntegerType::Int32, value.clone());
-        let signed_again =
-            SharedMachineIntegerTerm::intern(MachineIntegerType::Int32, value.clone());
-        let unsigned = SharedMachineIntegerTerm::intern(MachineIntegerType::UInt32, value);
+        let observe = |ty| {
+            let value = crate::kernel::test_terms::machine_variable(ty, Variable(77));
+            SharedMachineIntegerTerm::observe_shared(ty, value).unwrap()
+        };
+        let signed = observe(MachineIntegerType::Int32);
+        let signed_again = observe(MachineIntegerType::Int32);
+        let unsigned = observe(MachineIntegerType::UInt32);
         assert_eq!(signed.id(), signed_again.id());
         assert_ne!(signed.id(), unsigned.id());
         assert_eq!(signed.ty(), MachineIntegerType::Int32);
-        assert_eq!(signed.value(), signed_again.value());
+        assert_eq!(signed.producer(), signed_again.producer());
     }
 
     /// Interned identities are allocation counters, so a term's id depends on
@@ -5604,28 +5606,26 @@ mod tests {
             value.hash(&mut hasher);
             hasher.finish()
         }
+        use crate::kernel::test_terms as t;
+        let sum = |id, bits| {
+            let root = t::int32_add(t::int32_variable(id), t::int32_literal(bits));
+            SharedMachineIntegerTerm::observe_shared(MachineIntegerType::Int32, root).unwrap()
+        };
         let build = || {
-            let index = OldMachineTerm::add(
-                OldMachineTerm::var(Variable(912_001)),
-                OldMachineTerm::constant(3),
-            );
-            let call = SharedPureApplication::intern(
-                "stable_hash_call".into(),
-                vec![PureFunctionArgument::Value(
-                    crate::kernel::test_terms::int32_variable_value(912_002),
-                )],
-            );
-            let observed = SharedMachineIntegerTerm::intern(
+            let index = sum(912_001, 3);
+            let arguments = vec![PureFunctionArgument::Value(t::int32_variable_value(
+                912_002,
+            ))];
+            let name = "stable_hash_call";
+            let call = SharedPureApplication::intern(name.into(), arguments.clone());
+            let observed = SharedMachineIntegerTerm::from_click_application(
                 MachineIntegerType::Int32,
-                OldMachineTerm::ClickFunctionApplication {
-                    name: "stable_hash_call".into(),
-                    arguments: vec![PureFunctionArgument::Value(
-                        crate::kernel::test_terms::int32_variable_value(912_002),
-                    )],
-                    declared: crate::kernel::DeclaredResultType::int32(),
-                },
+                SharedPureApplication::intern_carried(
+                    name.into(),
+                    arguments,
+                    crate::kernel::DeclaredResultType::int32(),
+                ),
             );
-            let index = SharedMachineIntegerTerm::intern(MachineIntegerType::Int32, index);
             let root = index.shared_operand().cloned();
             (index, call, observed, root)
         };
@@ -5650,13 +5650,7 @@ mod tests {
         let unrelated: Vec<_> = (0..64)
             .map(|value| {
                 (
-                    SharedMachineIntegerTerm::intern(
-                        MachineIntegerType::Int32,
-                        OldMachineTerm::add(
-                            OldMachineTerm::var(Variable(913_000 + value)),
-                            OldMachineTerm::constant(1),
-                        ),
-                    ),
+                    sum(913_000 + value, 1),
                     SharedPureApplication::intern(format!("unrelated_{value}"), Vec::new()),
                 )
             })
@@ -5681,44 +5675,30 @@ mod tests {
 
     #[test]
     fn machine_conversion_preserves_width_and_signedness_for_constants() {
-        assert_eq!(
-            IntegerTerm::from_machine(
+        use crate::kernel::{MachineOperandView, test_terms as t};
+        let observe =
+            |ty, root: KernelTerm| IntegerTerm::from_machine(ty, MachineOperandView::Shared(&root));
+        for (ty, root, expected) in [
+            (
                 MachineIntegerType::Int32,
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(u32::MAX))
-            )
-            .and_then(|v| v.as_const().cloned()),
-            Some(BigInt::from(-1))
-        );
-        assert_eq!(
-            IntegerTerm::from_machine(
+                t::int32_literal(u32::MAX),
+                BigInt::from(-1),
+            ),
+            (
                 MachineIntegerType::UInt32,
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(u32::MAX))
-            )
-            .and_then(|v| v.as_const().cloned()),
-            Some(BigInt::from(u32::MAX))
-        );
-        assert_eq!(
-            IntegerTerm::from_machine(
+                t::int32_literal(u32::MAX),
+                BigInt::from(u32::MAX),
+            ),
+            (
                 MachineIntegerType::UInt64,
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(u64::MAX))
-            )
-            .and_then(|v| v.as_const().cloned()),
-            Some(BigInt::from(u64::MAX))
-        );
-        assert!(
-            IntegerTerm::from_machine(
-                MachineIntegerType::UInt8,
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(256))
-            )
-            .is_none()
-        );
-        assert!(
-            IntegerTerm::from_machine(
-                MachineIntegerType::Int32,
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::int64_constant(i64::MAX))
-            )
-            .is_none()
-        );
+                t::uint64_literal(u64::MAX),
+                BigInt::from(u64::MAX),
+            ),
+        ] {
+            assert_eq!(observe(ty, root).unwrap().as_const(), Some(&expected));
+        }
+        assert!(observe(MachineIntegerType::UInt8, t::int32_literal(256)).is_none());
+        assert!(observe(MachineIntegerType::Int32, t::int64_literal(i64::MAX)).is_none());
     }
 
     #[test]

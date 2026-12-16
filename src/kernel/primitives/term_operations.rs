@@ -829,12 +829,6 @@ impl OldMachineTerm {
             })
     }
 
-    // TODO(M5-delete): remaining written fixtures need a symbolic sum.
-    #[cfg(test)]
-    pub(crate) fn add(left: Self, right: Self) -> Self {
-        Self::written_binary(MachineIntegerType::Int32, MachineBinaryOp::Add, left, right)
-    }
-
     pub fn if_then_else(condition: StoredConditionTerm, then_term: Self, else_term: Self) -> Self {
         Self::if_then_else_stored(condition, then_term, else_term)
     }
