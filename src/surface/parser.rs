@@ -6218,104 +6218,92 @@ impl Parser {
                     requirement_positions.push(clause_start.clone());
                     requires.push(Requirement::Resource(resource));
                 }
-                // `allocates(result, n)` is `produces allocation(result, n)`
-                // of an allocation the call creates: no pointer that existed
-                // before the call reaches it, as none reaches `malloc`'s.
-                Some("allocates") if self.peek_next() == Some(&Token::LParen) => {
-                    let at = self.position;
-                    if !matches!(self.tokens.get(at + 2), Some(Token::Ident(word)) if word == "result")
-                        || self.tokens.get(at + 3) != Some(&Token::Comma)
-                    {
-                        return Err(self.error(
-                            "`allocates` names the allocation the function returns: `allocates(result, n)`",
-                        ));
-                    }
-                    if allocates_result {
-                        return Err(self.error("a function states `allocates` once"));
-                    }
-                    allocates_result = true;
-                    self.tokens[at] = Token::Ident("allocation".to_string());
-                    let resource = self.parse_function_contract_memory_binding();
-                    self.tokens[at] = Token::Ident("allocates".to_string());
-                    let resource = resource?;
-                    let proof = self.parse_proof_clause_or_default()?;
-                    let resource = apply_contract_lets_to_resource_clause(resource, &contract_lets)
-                        .map_err(|message| self.error(message))?;
-                    self.record_callee_resource_binder(
-                        signature.name(),
-                        &resource,
-                        &parameter_names_in_order,
-                        CalleeResourceBinderKind::Produced,
-                    );
-                    ensure_kinds.push(ClaimClauseKind::Produces);
-                    clause_positions.push(clause_start.clone());
-                    ensures.push(resource_ensure(
-                        resource,
-                        proof,
-                        &contract_lets,
-                        false,
-                        None,
-                    ));
-                }
-                Some("produces") => {
-                    self.position += 1;
-                    if self.peek_ident() == Some("view") && self.peek_next() == Some(&Token::LParen)
-                    {
-                        let explicit_source = self.matching_parentheses[self.position + 1]
-                            .is_some_and(|close| matches!(self.tokens.get(close + 1), Some(Token::Ident(keyword)) if keyword == "from"));
-                        let declared_resource = self
-                            .symbols
-                            .declares(names::DeclarationKind::Resource, "view")
-                            || self.declared_resource_fields.contains_key("view");
-                        if explicit_source || !declared_resource {
-                            self.position += 2;
-                            let resource = self.parse_resource_target(ResourceAccessMode::View)?;
-                            if !matches!(resource, ResourceClause::ViewMemory(_)) {
-                                return Err(
-                                    self.error("a produced view must name one memory range")
-                                );
-                            }
-                            self.expect(Token::RParen)?;
-                            let source = if explicit_source {
-                                self.expect_ident_spelling("from")?;
-                                Some(self.parse_view_source(&view_inputs, shared_object_view)?)
-                            } else {
-                                None
-                            };
-                            let proof = self.parse_proof_clause_or_default()?;
-                            ensure_kinds.push(ClaimClauseKind::Produces);
-                            clause_positions.push(clause_start.clone());
-                            ensures.push(
-                                apply_contract_lets_to_ensure_clause(
-                                    EnsureClause {
-                                        refinement: None,
-                                        proof_bindings: Vec::new(),
-                                        proof_goal: None,
-                                        name: None,
-                                        ensure: Ensure::Resource(resource),
-                                        proof,
-                                        borrowed: false,
-                                        view_source: source,
-                                        condition: None,
-                                    },
-                                    &contract_lets,
-                                )
-                                .map_err(|message| self.error(message))?,
-                            );
-                            continue;
-                        }
-                    }
-                    let resource = self.parse_function_contract_memory_binding()?;
-                    let view_source = if self.peek_ident() == Some("from") {
-                        if !matches!(resource, ResourceClause::Declared { .. }) {
+                Some(keyword @ ("allocates" | "produces"))
+                    if keyword == "produces" || self.peek_next() == Some(&Token::LParen) =>
+                {
+                    let (resource, view_source) = if keyword == "allocates" {
+                        // `allocates(result, n)` is `produces allocation(result, n)`
+                        // of an allocation the call creates: no pointer that existed
+                        // before the call reaches it, as none reaches `malloc`'s.
+                        let at = self.position;
+                        if !matches!(self.tokens.get(at + 2), Some(Token::Ident(word)) if word == "result")
+                            || self.tokens.get(at + 3) != Some(&Token::Comma)
+                        {
                             return Err(self.error(
-                                "`from` requires a produced view or an unnamed composite resource",
+                                "`allocates` names the allocation the function returns: `allocates(result, n)`",
                             ));
                         }
-                        self.position += 1;
-                        Some(self.parse_view_source(&view_inputs, shared_object_view)?)
+                        if allocates_result {
+                            return Err(self.error("a function states `allocates` once"));
+                        }
+                        allocates_result = true;
+                        self.tokens[at] = Token::Ident("allocation".to_string());
+                        let resource = self.parse_function_contract_memory_binding();
+                        self.tokens[at] = Token::Ident("allocates".to_string());
+                        (resource?, None)
                     } else {
-                        None
+                        self.position += 1;
+                        if self.peek_ident() == Some("view")
+                            && self.peek_next() == Some(&Token::LParen)
+                        {
+                            let explicit_source = self.matching_parentheses[self.position + 1]
+                                .is_some_and(|close| matches!(self.tokens.get(close + 1), Some(Token::Ident(keyword)) if keyword == "from"));
+                            let declared_resource = self
+                                .symbols
+                                .declares(names::DeclarationKind::Resource, "view")
+                                || self.declared_resource_fields.contains_key("view");
+                            if explicit_source || !declared_resource {
+                                self.position += 2;
+                                let resource =
+                                    self.parse_resource_target(ResourceAccessMode::View)?;
+                                if !matches!(resource, ResourceClause::ViewMemory(_)) {
+                                    return Err(
+                                        self.error("a produced view must name one memory range")
+                                    );
+                                }
+                                self.expect(Token::RParen)?;
+                                let source = if explicit_source {
+                                    self.expect_ident_spelling("from")?;
+                                    Some(self.parse_view_source(&view_inputs, shared_object_view)?)
+                                } else {
+                                    None
+                                };
+                                let proof = self.parse_proof_clause_or_default()?;
+                                ensure_kinds.push(ClaimClauseKind::Produces);
+                                clause_positions.push(clause_start.clone());
+                                ensures.push(
+                                    apply_contract_lets_to_ensure_clause(
+                                        EnsureClause {
+                                            refinement: None,
+                                            proof_bindings: Vec::new(),
+                                            proof_goal: None,
+                                            name: None,
+                                            ensure: Ensure::Resource(resource),
+                                            proof,
+                                            borrowed: false,
+                                            view_source: source,
+                                            condition: None,
+                                        },
+                                        &contract_lets,
+                                    )
+                                    .map_err(|message| self.error(message))?,
+                                );
+                                continue;
+                            }
+                        }
+                        let resource = self.parse_function_contract_memory_binding()?;
+                        let view_source = if self.peek_ident() == Some("from") {
+                            if !matches!(resource, ResourceClause::Declared { .. }) {
+                                return Err(self.error(
+                                    "`from` requires a produced view or an unnamed composite resource",
+                                ));
+                            }
+                            self.position += 1;
+                            Some(self.parse_view_source(&view_inputs, shared_object_view)?)
+                        } else {
+                            None
+                        };
+                        (resource, view_source)
                     };
                     let proof = self.parse_proof_clause_or_default()?;
                     let resource = apply_contract_lets_to_resource_clause(resource, &contract_lets)

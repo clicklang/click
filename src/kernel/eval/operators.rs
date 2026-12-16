@@ -518,29 +518,13 @@ pub(in crate::kernel) fn evaluate_program_add_paths(
     for mut left_path in evaluate_expression_value_paths(state, left, assumptions, budget)? {
         retained_expression::refuse_freed_pointer(state, &mut left_path, assumptions);
         let ExpressionPath {
-            outcome: left_outcome,
+            outcome: ExpressionOutcome::Value(left),
             facts: left_facts,
             obligations: left_obligations,
-        } = left_path;
-
-        let left = match left_outcome {
-            ExpressionOutcome::Value(value) => value,
-            ExpressionOutcome::UndefinedBehavior(undefined_behavior) => {
-                paths.push(ExpressionPath {
-                    outcome: ExpressionOutcome::UndefinedBehavior(undefined_behavior),
-                    facts: left_facts,
-                    obligations: left_obligations,
-                });
-                continue;
-            }
-            ExpressionOutcome::RuntimeError(error) => {
-                paths.push(ExpressionPath {
-                    outcome: ExpressionOutcome::RuntimeError(error),
-                    facts: left_facts,
-                    obligations: left_obligations,
-                });
-                continue;
-            }
+        } = left_path
+        else {
+            paths.push(left_path.into_native());
+            continue;
         };
 
         let right_assumptions =
@@ -560,24 +544,16 @@ pub(in crate::kernel) fn evaluate_program_add_paths(
                 continue;
             };
 
-            let right = match right_path.outcome {
-                ExpressionOutcome::Value(value) => value,
-                ExpressionOutcome::UndefinedBehavior(undefined_behavior) => {
-                    paths.push(ExpressionPath {
-                        outcome: ExpressionOutcome::UndefinedBehavior(undefined_behavior),
+            let ExpressionOutcome::Value(right) = right_path.outcome else {
+                paths.push(
+                    ExpressionPath {
                         facts,
                         obligations,
-                    });
-                    continue;
-                }
-                ExpressionOutcome::RuntimeError(error) => {
-                    paths.push(ExpressionPath {
-                        outcome: ExpressionOutcome::RuntimeError(error),
-                        facts,
-                        obligations,
-                    });
-                    continue;
-                }
+                        ..right_path
+                    }
+                    .into_native(),
+                );
+                continue;
             };
 
             if let Some((pointer, offset, step_width)) = retained_match_pointer_add_operands(
@@ -1040,28 +1016,13 @@ pub(in crate::kernel) fn evaluate_program_value_binary_paths(
     let mut paths = Vec::new();
     for left_path in evaluate_program_expression_paths(state, left, assumptions, budget)? {
         let ExpressionPath {
-            outcome: left_outcome,
+            outcome: ExpressionOutcome::Value(left),
             facts: left_facts,
             obligations: left_obligations,
-        } = left_path;
-        let left = match left_outcome {
-            ExpressionOutcome::Value(value) => value,
-            ExpressionOutcome::UndefinedBehavior(undefined_behavior) => {
-                paths.push(ExpressionPath {
-                    outcome: ExpressionOutcome::UndefinedBehavior(undefined_behavior),
-                    facts: left_facts,
-                    obligations: left_obligations,
-                });
-                continue;
-            }
-            ExpressionOutcome::RuntimeError(error) => {
-                paths.push(ExpressionPath {
-                    outcome: ExpressionOutcome::RuntimeError(error),
-                    facts: left_facts,
-                    obligations: left_obligations,
-                });
-                continue;
-            }
+        } = left_path
+        else {
+            paths.push(left_path);
+            continue;
         };
 
         // A binary operator operating on a freed pointer uses its
@@ -1091,24 +1052,14 @@ pub(in crate::kernel) fn evaluate_program_value_binary_paths(
                 continue;
             };
 
-            match right_path.outcome {
-                ExpressionOutcome::Value(value) => {
-                    paths.extend(apply(left.clone(), value, facts, obligations));
-                }
-                ExpressionOutcome::UndefinedBehavior(undefined_behavior) => {
-                    paths.push(ExpressionPath {
-                        outcome: ExpressionOutcome::UndefinedBehavior(undefined_behavior),
-                        facts,
-                        obligations,
-                    });
-                }
-                ExpressionOutcome::RuntimeError(error) => {
-                    paths.push(ExpressionPath {
-                        outcome: ExpressionOutcome::RuntimeError(error),
-                        facts,
-                        obligations,
-                    });
-                }
+            if let ExpressionOutcome::Value(value) = right_path.outcome {
+                paths.extend(apply(left.clone(), value, facts, obligations));
+            } else {
+                paths.push(ExpressionPath {
+                    facts,
+                    obligations,
+                    ..right_path
+                });
             }
         }
     }
