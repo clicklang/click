@@ -334,13 +334,7 @@ fn pointer_types_compatible(left: &Pointer, right: &Pointer) -> bool {
         || right.is_null()
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum ScalarWidth {
-    Int32,
-    UInt32,
-    Int64,
-    UInt64,
-}
+use crate::kernel::machine_integer::conversion::PromotedInteger as ScalarWidth;
 
 #[derive(Clone, Copy)]
 pub(in crate::kernel) enum BitwiseOperation {
@@ -350,7 +344,7 @@ pub(in crate::kernel) enum BitwiseOperation {
 }
 
 /// The format of a C integer operation on `left` and `right`: the usual
-/// arithmetic conversions (`conversion::usual_arithmetic_format`), a
+/// arithmetic conversions (the shared promoted integer rules), a
 /// `_Bool` operand read as its 0-or-1 `uint8` value. `None` unless both are
 /// integers of at most 64 bits.
 fn scalar_width(left: &ProgramValue, right: &ProgramValue) -> Option<ScalarWidth> {
@@ -361,30 +355,7 @@ fn scalar_width(left: &ProgramValue, right: &ProgramValue) -> Option<ScalarWidth
         }
         _ => None,
     };
-    Some(
-        match crate::kernel::machine_integer::conversion::usual_arithmetic_format(
-            format(left)?,
-            format(right)?,
-        )? {
-            MachineIntegerType::Int32 => ScalarWidth::Int32,
-            MachineIntegerType::UInt32 => ScalarWidth::UInt32,
-            MachineIntegerType::Int64 => ScalarWidth::Int64,
-            MachineIntegerType::UInt64 => ScalarWidth::UInt64,
-            _ => unreachable!("the usual arithmetic conversions give a 32- or 64-bit format"),
-        },
-    )
-}
-
-impl ScalarWidth {
-    /// The format an operation at this width converts its operands to.
-    fn format(self) -> MachineIntegerType {
-        match self {
-            Self::Int32 => MachineIntegerType::Int32,
-            Self::UInt32 => MachineIntegerType::UInt32,
-            Self::Int64 => MachineIntegerType::Int64,
-            Self::UInt64 => MachineIntegerType::UInt64,
-        }
-    }
+    Some(ScalarWidth::promote(format(left)?)?.common(ScalarWidth::promote(format(right)?)?))
 }
 
 // Integer promotions turn a boolean rvalue into int before an ordinary
