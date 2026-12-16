@@ -358,10 +358,7 @@ fn byte_range_containment_expands_constant_stride_arithmetic() {
     let index_is_nonnegative = PureFactContext::new().assume_condition_field(
         root_condition::signed_less_equal(
             int32_literal(0),
-            pointer.offset.scaled_operands()[0]
-                .written_root()
-                .cloned()
-                .expect("a rooted index"),
+            pointer.offset.scaled_operands()[0].producer().clone(),
         ),
         true,
     );
@@ -2518,8 +2515,8 @@ fn integer_range_fold_endpoint_congruence_rejects_a_free_binder_occurrence() {
 
     let assumptions = PureFactContext::new().assume_condition_field(
         root_condition::int32_equal(
-            a.machine_operand().written_root().cloned().unwrap(),
-            b.machine_operand().written_root().cloned().unwrap(),
+            a.machine_operand().producer().clone(),
+            b.machine_operand().producer().clone(),
         ),
         true,
     );

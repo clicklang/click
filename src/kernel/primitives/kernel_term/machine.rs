@@ -18,10 +18,8 @@ impl KernelTerm {
     /// remains the selected operand.
     pub(in crate::kernel) fn retained_observation_producer(&self) -> &Self {
         let mut term = self;
-        while let KernelTermNode::MachineObservationInput { observation, .. } = term.node()
-            && let Some(producer) = observation.written_root()
-        {
-            term = producer;
+        while let KernelTermNode::MachineObservationInput { observation, .. } = term.node() {
+            term = observation.producer();
         }
         term
     }
@@ -1083,7 +1081,7 @@ pub(super) fn constant_reading(node: &KernelTermNode) -> Option<KernelMachineLit
         KernelTermNode::MachineObservationInput { observation, .. } => {
             // An observation reuses the producer's checked reading. Opening its
             // numeric output here would export even symbolic Integer conversions.
-            observation.written_root()?.observed_machine_constant()
+            observation.producer().observed_machine_constant()
         }
         node if node.written_word_slots().is_some()
             || matches!(

@@ -1662,7 +1662,7 @@ mod retained_tag_tests {
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         assert_eq!(tags[0], tags[1]);
         let expected = KernelTerm::machine_binary_shared(ty, MachineBinaryOp::Add, [opaque, y]);
-        assert_eq!(tags[0].written_root(), Some(&expected));
+        assert_eq!(tags[0].producer(), &expected);
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 

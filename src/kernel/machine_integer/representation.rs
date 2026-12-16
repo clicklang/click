@@ -460,6 +460,10 @@ mod mixed_observation_tests {
         let operand = SharedMachineIntegerTerm::intern(ty, opaque());
         assert!(operand.shared_operand().is_none());
         let exports = KernelTermExport::machine_export_count();
+        let producer = operand.producer();
+        assert!(producer.node().written_word_slots().is_some());
+        assert_opaque(operand.operand_view());
+        assert!(!producer.node().written_call_has_native_output());
         let Some(IntegerTerm::Machine(result)) =
             operation_observation(ty, Operation::Subtract, &operand, &operand)
         else {
@@ -474,8 +478,40 @@ mod mixed_observation_tests {
         for child in children {
             assert_opaque(child);
         }
+        assert!(std::ptr::eq(producer, operand.producer()));
+        assert!(!producer.node().written_call_has_native_output());
         assert!(!result.has_boxed_operand());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
+    fn checked_and_written_casts_borrow_the_opaque_call_without_output() {
+        use MachineIntegerType as T;
+        let _session = VerificationSession::enter();
+        let call = SharedMachineIntegerTerm::intern(T::Int32, opaque());
+        let exports = KernelTermExport::machine_export_count();
+        for (to, spelling) in [
+            (T::Int16, MachineCastSpelling::Generic),
+            (T::Int64, MachineCastSpelling::Int64From32),
+            (T::UInt64, MachineCastSpelling::UInt64FromInt32),
+        ] {
+            for converted in [call.cast_operand(to), call.checking_cast_operand(to)] {
+                let KernelTermNode::MachineCast {
+                    encoding,
+                    source,
+                    destination,
+                    operand,
+                } = converted.producer().node()
+                else {
+                    panic!("a symbolic conversion")
+                };
+                assert_eq!((*encoding, *source, *destination), (spelling, T::Int32, to));
+                assert_eq!(operand, call.producer());
+                assert_opaque(MachineOperandView::Shared(operand));
+                assert!(!operand.node().written_call_has_native_output());
+                assert_eq!(KernelTermExport::machine_export_count(), exports);
+            }
+        }
     }
 
     #[test]

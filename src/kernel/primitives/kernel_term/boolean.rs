@@ -937,13 +937,7 @@ impl KernelTermExport {
     ) -> Result<OldMachineTerm, &'static str> {
         let _conversion = crate::omt_census::enter("condition_machine_operand");
         while let Some(argument) = term.captured_machine_argument() {
-            let Some(producer) = argument.written_root() else {
-                return argument
-                    .retained_written_operand()
-                    .cloned()
-                    .ok_or("captured machine argument");
-            };
-            term = producer;
+            term = argument.producer();
         }
         // Fixed-size atoms have their exact written form already. Only a
         // compound guard operand needs the remaining Boolean export boundary.

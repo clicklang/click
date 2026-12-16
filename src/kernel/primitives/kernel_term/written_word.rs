@@ -169,13 +169,6 @@ impl WrittenWordInput {
         Self::Call(WrittenWordCall::new(name, slots))
     }
 
-    pub(super) fn call(&self) -> Option<(&str, &[WrittenWordSlot])> {
-        match self {
-            Self::Call(call) => Some(call.parts()),
-            Self::Word(_) => None,
-        }
-    }
-
     /// Only a caller that requests the whole legacy word needs this output.
     pub(super) fn value(&self) -> &OldMachineTerm {
         match self {
@@ -891,11 +884,14 @@ impl KernelTermNode {
         if let Self::MachineObservationInput { observation, .. } = self {
             return matches!(observation.written_call_slot(), Some(WrittenWordSlot::Call(call)) if call.native.get().is_some());
         }
-        matches!(self.written_word_input(), Some(WrittenWordInput::Call(call)) if call.native.get().is_some())
+        self.written_word_call_input()
+            .is_some_and(WrittenWordCall::has_native_output)
     }
 
+    /// An observation may retain a call as a single argument slot. In either
+    /// position its name and operands are available without opening output.
     pub(crate) fn written_word_slots(&self) -> Option<(&str, &[WrittenWordSlot])> {
-        self.written_word_input()?.call()
+        Some(self.written_word_call_input()?.parts())
     }
 
     pub(in crate::kernel::primitives) fn nested_int32_word_call_key(

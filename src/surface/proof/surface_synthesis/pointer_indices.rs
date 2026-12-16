@@ -11,9 +11,7 @@ pub(super) enum SourceIndex {
 impl SourceIndex {
     pub(super) fn operand_view(&self) -> V<'_> {
         match self {
-            Self::Shared(term) => term
-                .written_root()
-                .map_or_else(|| term.operand_view(), V::Shared),
+            Self::Shared(term) => V::Shared(term.producer()),
         }
     }
     #[cfg(test)]

@@ -1362,9 +1362,10 @@ enum MachineIntegerOperand {
         root: OnceLock<KernelTerm>,
         word: OnceLock<OldMachineTerm>,
     },
-    // Keep this producer's written payload beside its numeric identity.
+    // A call or floating operand retains its own slot. It can supply a
+    // producer even when its numeric identity has no arithmetic operand.
     ExactWritten {
-        value: Box<WrittenWordSlot>,
+        root: KernelTerm,
         _identity: SharedMachineIntegerTerm,
     },
 }
@@ -1568,7 +1569,7 @@ impl SharedMachineIntegerTerm {
             fingerprint: identity.0.fingerprint,
             ty: identity.ty(),
             operand: MachineIntegerOperand::ExactWritten {
-                value: Box::new(value.into()),
+                root: KernelTerm::from_written_word_slot(identity.ty(), value.into()),
                 _identity: identity,
             },
             reading: OnceLock::new(),
@@ -2115,8 +2116,8 @@ impl SharedMachineIntegerTerm {
                 producer: WrittenObservation::Address(address, _),
                 ..
             } => address.export().ok(),
-            MachineIntegerOperand::ExactWritten { value: slot, .. } => {
-                slot.written_address().cloned()
+            MachineIntegerOperand::ExactWritten { .. } => {
+                self.written_slot()?.written_address().cloned()
             }
             _ => None,
         }
@@ -2149,7 +2150,7 @@ impl SharedMachineIntegerTerm {
     /// identity for it must not replace its stored producer.
     pub(in crate::kernel) fn written_slot(&self) -> Option<&WrittenWordSlot> {
         match &self.0.operand {
-            MachineIntegerOperand::ExactWritten { value, .. } => Some(value),
+            MachineIntegerOperand::ExactWritten { root, .. } => root.node().written_word_slot(),
             MachineIntegerOperand::Selected { .. }
             | MachineIntegerOperand::Shared { .. }
             | MachineIntegerOperand::ExactShared { .. } => None,
@@ -2186,8 +2187,8 @@ impl SharedMachineIntegerTerm {
 
     pub(crate) fn match_scrutinee(&self) -> Option<&AlgebraicTerm> {
         match &self.0.operand {
-            MachineIntegerOperand::ExactWritten { value: slot, .. } => {
-                Some(slot.match_scrutinee()?.old_form())
+            MachineIntegerOperand::ExactWritten { .. } => {
+                Some(self.written_slot()?.match_scrutinee()?.old_form())
             }
             MachineIntegerOperand::Shared { root, .. } => {
                 MachineOperandView::Shared(root.get(self.ty())).match_scrutinee()
@@ -2205,34 +2206,24 @@ impl SharedMachineIntegerTerm {
         }
     }
 
-    /// A stored Integer or a raising consumer needs the producer's declared
-    /// address and written point. Numeric queries can keep the existing root.
-    pub(crate) fn written_root(&self) -> Option<&KernelTerm> {
-        if let MachineIntegerOperand::Selected { producer, root, .. } = &self.0.operand {
-            return Some(root.get_or_init(|| producer.root(self.ty())));
-        }
-        self.shared_operand()
-    }
-
-    /// The observation's producer, including the selected point of a read.
-    /// Only a written slot needs to build a root before traversal.
-    pub(crate) fn producer_root(&self) -> std::borrow::Cow<'_, KernelTerm> {
-        use std::borrow::Cow;
+    /// The exact selected producer. A written call borrows the same slot
+    /// across traversals without opening its arguments or constructing output.
+    pub(crate) fn producer(&self) -> &KernelTerm {
         match &self.0.operand {
-            MachineIntegerOperand::ExactWritten { value: slot, .. } => {
-                Cow::Owned(slot.opened(self.ty()))
+            MachineIntegerOperand::ExactWritten { root, .. } => root,
+            MachineIntegerOperand::Selected { producer, root, .. } => {
+                root.get_or_init(|| producer.root(self.ty()))
             }
-            MachineIntegerOperand::Shared { .. }
-            | MachineIntegerOperand::ExactShared { .. }
-            | MachineIntegerOperand::Selected { .. } => {
-                Cow::Borrowed(self.written_root().expect("retained machine producer"))
-            }
+            MachineIntegerOperand::Shared { root, .. } => root.get(self.ty()),
+            MachineIntegerOperand::ExactShared { producer, .. } => producer.producer(),
         }
     }
 
-    /// The root that carries this value's identity; a differently spelled
-    /// producer of the same value (`ExactShared`) answers with the root its
-    /// identity stores.
+    // TODO(M5-delete): move callers that previously opened an owned slot to `producer`.
+    pub(crate) fn producer_root(&self) -> std::borrow::Cow<'_, KernelTerm> {
+        std::borrow::Cow::Borrowed(self.producer())
+    }
+
     pub(in crate::kernel) fn identity_root(&self) -> Option<&KernelTerm> {
         match &self.0.operand {
             MachineIntegerOperand::ExactShared { _identity, .. } => _identity.shared_operand(),
@@ -2268,7 +2259,7 @@ impl SharedMachineIntegerTerm {
                     structural.get().map(MachineWordSpelling::written)
                 }
             },
-            MachineIntegerOperand::ExactWritten { value, .. } => Some(value.written()),
+            MachineIntegerOperand::ExactWritten { .. } => Some(self.written_slot()?.written()),
         }
     }
 
@@ -2330,7 +2321,10 @@ impl SharedMachineIntegerTerm {
                     )
                 })
                 .written(),
-            MachineIntegerOperand::ExactWritten { value, .. } => value.written(),
+            MachineIntegerOperand::ExactWritten { .. } => self
+                .written_slot()
+                .expect("written producer slot")
+                .written(),
         }
     }
 
@@ -2357,7 +2351,7 @@ impl SharedMachineIntegerTerm {
                     MachineIntegerNativeSource::Structural => self.structural_value(),
                 }
             }
-            MachineIntegerOperand::ExactWritten { value, .. } => value.written(),
+            MachineIntegerOperand::ExactWritten { .. } => self.structural_value(),
         }
     }
 
@@ -3619,7 +3613,7 @@ impl IntegerTerm {
         let (start, end) = match index {
             IntegerRangeFoldIndex::Int32 { start, end } => {
                 let literal = |endpoint: &SharedIntegerRangeEndpoint| {
-                    let root = endpoint.machine_operand().written_root()?;
+                    let root = endpoint.machine_operand().producer();
                     MachineOperandView::Shared(root)
                         .written_word32()
                         .map(|bits| i64::from(bits as i32))
@@ -3628,7 +3622,7 @@ impl IntegerTerm {
             }
             IntegerRangeFoldIndex::UInt64 { start, end } => {
                 let constant = |endpoint: &SharedIntegerRangeEndpoint| {
-                    let root = endpoint.machine_operand().written_root()?;
+                    let root = endpoint.machine_operand().producer();
                     i64::try_from(MachineOperandView::Shared(root).written_unsigned64_constant()?)
                         .ok()
                 };
@@ -4585,7 +4579,7 @@ mod tests {
             for (selected, class) in [(&second, classes[1]), (&first, classes[0])] {
                 let ty = Some(CAccessClass::Scalar(class));
                 let exports = KernelTermExport::machine_export_count();
-                let root = selected.written_root().expect("selected address");
+                let root = selected.producer();
                 let integer = SharedIntegerTerm::intern(IntegerTerm::Machine(selected.clone()));
                 let Some(IntegerTerm::Machine(recovered)) = integer.root().integer_native_compat()
                 else {
@@ -4595,7 +4589,7 @@ mod tests {
                 assert!(selected.retained_written_operand().is_none());
                 assert!(recovered.retained_written_operand().is_none());
                 assert_eq!(recovered.id(), selected.id());
-                for producer in [root, recovered.written_root().expect("recovered address")] {
+                for producer in [root, recovered.producer()] {
                     let KernelTermNode::IntegerAddress {
                         address: pointer,
                         object_class,
@@ -4664,7 +4658,7 @@ mod tests {
                     panic!("counted slice")
                 };
                 assert_eq!(at.is_exact_read(), exact);
-                let written = stored.written_root().expect("selected count");
+                let written = stored.producer();
                 let KernelTermNode::ApplicationCount(count) = written.node() else {
                     panic!("selected count payload");
                 };

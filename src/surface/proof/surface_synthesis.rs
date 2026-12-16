@@ -8323,13 +8323,10 @@ fn raise_kernel_term_dispatch(
                 raise_machine_word_call(MachineOperandView::Shared(term), inputs)?
             } else if let Some(address) = observation.written_address() {
                 raise_integer_address(&address, parameter_binding, state, bound_variables)?
-            } else if let Some(root) = observation.written_root()
-                && matches!(root.node(), Node::BoolCast { .. })
-            {
-                recurse(root)?
-            } else if let Some((destination, guard)) = observation
-                .written_root()
-                .and_then(|root| root.node().written_word_boolean_cast())
+            } else if matches!(observation.producer().node(), Node::BoolCast { .. }) {
+                recurse(observation.producer())?
+            } else if let Some((destination, guard)) =
+                observation.producer().node().written_word_boolean_cast()
             {
                 synthesize_observation_operand(recurse(guard.root()?)?, destination.program_type())?
             } else {

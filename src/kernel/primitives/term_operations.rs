@@ -2298,8 +2298,7 @@ impl AddressOffset {
                 // `to_integer(a) + to_integer(b) <= 18446744073709551615`:
                 // the sum's integer value fits a `uint64`.
                 let integer = |term: &SharedMachineIntegerTerm| {
-                    term.written_root()
-                        .map_or_else(|| term.operand_view(), MachineOperandView::Shared)
+                    MachineOperandView::Shared(term.producer())
                         .observe(MachineIntegerType::UInt64)
                         .map(SharedIntegerTerm::from)
                 };

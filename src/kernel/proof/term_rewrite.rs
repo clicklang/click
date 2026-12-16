@@ -94,7 +94,7 @@ fn collect_machine_carriers(machine: &SharedMachineIntegerTerm, variables: &mut 
         collect_shared_address_carriers(address, variables);
         return;
     }
-    let root = machine.written_root().expect("shared machine producer");
+    let root = machine.producer();
     collect_machine_operand_carriers(root, variables);
 }
 
@@ -5422,8 +5422,7 @@ impl<'a> TermRewrite<'a> {
                         PureFunctionArgument::SharedMachine(word)
                             if word
                                 .shared_operand()
-                                .zip(word.written_root())
-                                .is_some_and(|(shared, written)| shared.id() == written.id()) => {}
+                                .is_some_and(|shared| shared.id() == word.producer().id()) => {}
                         _ => return None,
                     }
                     descriptors = true;
@@ -5461,10 +5460,7 @@ impl<'a> TermRewrite<'a> {
                     (
                         PureFunctionArgument::SharedMachine(before),
                         PureFunctionArgument::SharedMachine(after),
-                    ) => before
-                        .written_root()
-                        .zip(after.written_root())
-                        .is_some_and(|(before, after)| before.id() == after.id()),
+                    ) => before.producer().id() == after.producer().id(),
                     _ => unreachable!("admitted mixed Integer argument"),
                 };
                 if same_producer {

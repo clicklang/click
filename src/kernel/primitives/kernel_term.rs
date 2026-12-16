@@ -2704,10 +2704,7 @@ impl KernelTerm {
     /// The index retains its machine root, including the written root of
     /// a selected observation such as `(uint64)p`.
     pub(super) fn retain_address_index(index: &SharedMachineIntegerTerm) -> Self {
-        index
-            .written_root()
-            .unwrap_or_else(|| unreachable!("address index {index:?} is not a machine root"))
-            .clone()
+        index.producer().clone()
     }
 
     /// Numeric observation identity is distinct from a producer's exact payload
@@ -3031,9 +3028,7 @@ impl KernelTermImport {
             IntegerTerm::Machine(machine) => {
                 KernelTerm::intern_native_integer(KernelTermNode::MachineObservation {
                     format: machine.ty(),
-                    operand: machine.written_root().cloned().unwrap_or_else(|| {
-                        KernelTerm::machine_observation_input(machine.ty(), machine.clone(), true)
-                    }),
+                    operand: machine.producer().clone(),
                 })
             }
             IntegerTerm::Negate(inner) => {

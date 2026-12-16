@@ -185,14 +185,12 @@ pub(in crate::kernel) fn normalize_exact_index(
     if value
         .written_slot()
         .is_some_and(|slot| slot.written_leaf().is_some())
-        || value.written_root().is_some_and(|root| {
-            matches!(
-                root.node(),
-                KernelTermNode::Variable(_)
-                    | KernelTermNode::MachineLiteral(_)
-                    | KernelTermNode::ThreadHandle(_)
-            )
-        })
+        || matches!(
+            value.producer().node(),
+            KernelTermNode::Variable(_)
+                | KernelTermNode::MachineLiteral(_)
+                | KernelTermNode::ThreadHandle(_)
+        )
     {
         return Some(value.clone());
     }
@@ -905,13 +903,13 @@ mod tests {
             let exports = KernelTermExport::machine_export_count();
             let exact = crate::kernel::SharedAddressOffset::exact_index(&root);
             assert_eq!(exact, value);
-            assert_eq!(exact.written_root(), Some(&root));
+            assert_eq!(exact.producer(), &root);
             assert!(!root.node().written_call_has_native_output());
             let normalized = normalize_exact_index(&value, &PureFactContext::new()).unwrap();
-            assert_eq!(normalized.written_root(), Some(&root));
+            assert_eq!(normalized.producer(), &root);
             assert!(!root.node().written_call_has_native_output());
             let framed = transport_framed_index(&value, &point, None).unwrap();
-            assert_eq!(framed.written_root(), Some(&root));
+            assert_eq!(framed.producer(), &root);
             assert!(!root.node().written_call_has_native_output());
             let wide = (format != MachineIntegerType::Int32)
                 .then_some(format == MachineIntegerType::UInt64);

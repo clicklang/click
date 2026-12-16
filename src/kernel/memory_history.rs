@@ -6756,9 +6756,7 @@ fn collect_input_read_points(
             collect_written_call_read_points(std::slice::from_ref(slot), points, seen);
         } else {
             collect_operand_read_points(
-                MachineOperandView::Shared(
-                    observation.written_root().expect("selected observation"),
-                ),
+                MachineOperandView::Shared(observation.producer()),
                 points,
                 seen,
             );

@@ -3961,11 +3961,7 @@ impl WordVariables<'_, '_> {
             if let Some(slot) = observation.written_slot() {
                 self.slots(std::slice::from_ref(slot));
             } else {
-                self.root(
-                    observation
-                        .written_root()
-                        .expect("selected observation producer"),
-                );
+                self.root(observation.producer());
             }
         } else if let Some(slot) = root.node().written_word_slot() {
             self.slots(std::slice::from_ref(slot));

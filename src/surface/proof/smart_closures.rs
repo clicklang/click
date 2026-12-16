@@ -2016,16 +2016,11 @@ impl<'a> Proof<'a> {
                 .operands
                 .each_ref()
                 .map(|operand| operand.operand_view().retain(view.format));
-            // TODO(M5-delete): a written operand goes with `MachineOperandView::Old`.
-            let roots = operands.each_ref().map(|operand| {
-                operand.written_root().cloned().unwrap_or_else(|| {
-                    crate::kernel::KernelTermImport::default().machine(view.format, operand.value())
-                })
-            });
+            let [left, right] = operands.each_ref().map(|operand| operand.producer());
             generated_goal = Some(SyntaxProposition::Comparison {
-                left: native(term(&roots[0])?),
+                left: native(term(left)?),
                 operator: ComparisonOperator::LessEqual,
-                right: native(term(&roots[1])?),
+                right: native(term(right)?),
             });
             generated_goal.as_ref()?
         } else {
@@ -2908,15 +2903,11 @@ impl<'a> Proof<'a> {
                     view.fixed_state.recorded_states,
                 );
             let unsigned = machine.ty() == crate::kernel::MachineIntegerType::UInt32;
-            // The observation's own root, or its written word imported at its
-            // type; never a written-payload value.
-            let root = machine.written_root().cloned().unwrap_or_else(|| {
-                crate::kernel::KernelTermImport::default().machine(machine.ty(), machine.value())
-            });
+            let root = machine.producer();
             let value = if unsigned {
-                crate::kernel::RetainedUInt32::from_exact_root(&root).map(ProgramValue::UInt32)
+                crate::kernel::RetainedUInt32::from_exact_root(root).map(ProgramValue::UInt32)
             } else {
-                crate::kernel::RetainedInt32::from_exact_root(&root).map(ProgramValue::Int32)
+                crate::kernel::RetainedInt32::from_exact_root(root).map(ProgramValue::Int32)
             };
             if let Some(value) = value
                 && let Some(value) =

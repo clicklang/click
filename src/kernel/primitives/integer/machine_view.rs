@@ -545,17 +545,12 @@ impl SharedMachineIntegerTerm {
     /// The existing machine-cast constructor used for a generated checking
     /// premise. Stored terms use the structural `cast_operand` constructor.
     pub(crate) fn checking_cast_operand(&self, destination: MachineIntegerType) -> Self {
-        let Some(root) = self.shared_operand() else {
-            return Self::intern(
-                destination,
-                OldMachineTerm::machine_integer_cast(self.ty(), destination, self.value().clone()),
-            );
-        };
         Self::from_shared(
             destination,
-            root.checking_machine_cast_preserving_sign_pairs(self.ty(), destination),
+            self.producer()
+                .checking_machine_cast_preserving_sign_pairs(self.ty(), destination),
         )
-        .expect("checked cast over shared arithmetic")
+        .expect("checked cast over a machine producer")
     }
 
     /// Add the written cast root without invoking a folding constructor. A
@@ -564,41 +559,16 @@ impl SharedMachineIntegerTerm {
     pub(crate) fn cast_operand(&self, destination: MachineIntegerType) -> Self {
         let extension =
             crate::kernel::machine_integer::conversion::extension_encoding(self.ty(), destination);
-        let root = self.shared_operand().cloned().or_else(|| {
-            self.captured_machine_application()
-                .map(|_| KernelTerm::machine_observation_input(self.ty(), self.clone(), true))
-        });
-        if let Some(root) = root {
-            Self::from_shared(
+        Self::from_shared(
+            destination,
+            KernelTerm::machine_cast_shared(
+                extension.unwrap_or(MachineCastSpelling::Generic),
+                self.ty(),
                 destination,
-                KernelTerm::machine_cast_shared(
-                    extension.unwrap_or(MachineCastSpelling::Generic),
-                    self.ty(),
-                    destination,
-                    root,
-                ),
-            )
-            .expect("cast over shared operand")
-        } else if extension.is_some() {
-            Self::intern(
-                destination,
-                crate::kernel::machine_integer::conversion::convert_term(
-                    self.ty(),
-                    destination,
-                    self.value().clone(),
-                ),
-            )
-        } else {
-            Self::intern(
-                destination,
-                OldMachineTerm::Cast {
-                    spelling: MachineCastSpelling::Generic,
-                    value: Box::new(self.value().clone()),
-                    from: self.ty(),
-                    to: destination,
-                },
-            )
-        }
+                self.producer().clone(),
+            ),
+        )
+        .expect("cast over a machine producer")
     }
 
     /// Keep the stored Integer or Boolean input for readers that traverse
@@ -656,7 +626,7 @@ impl SharedMachineIntegerTerm {
                         .unwrap_or(MachineOperandView::Shared(term))
                 }
             }
-            MachineIntegerOperand::ExactWritten { value, .. } => value.written().into(),
+            MachineIntegerOperand::ExactWritten { root, .. } => MachineOperandView::Shared(root),
         }
     }
 }
@@ -2269,30 +2239,32 @@ mod tests {
         let _session = VerificationSession::enter();
         let integer: SharedIntegerTerm = IntegerTerm::Variable(Variable(990320)).into();
         let guard = StoredConditionTerm::variable(Variable(990321));
-        for destination in [Ty::UInt8, Ty::Int32, Ty::UInt64, Ty::Int128, Ty::UInt128] {
-            for (root, written) in [
-                (
-                    KernelTerm::integer_to_machine(destination, integer.root().clone()).unwrap(),
-                    OldMachineTerm::IntegerToMachine {
-                        destination,
-                        value: integer.clone(),
-                    },
-                ),
-                (
-                    KernelTerm::bool_cast(destination, guard.kernel_operand()).unwrap(),
-                    OldMachineTerm::BoolCast {
-                        to: destination,
-                        value: guard.clone(),
-                    },
-                ),
-            ] {
-                for observation in [Ty::UInt8, Ty::Int32, Ty::UInt64, Ty::Int128, Ty::UInt128] {
-                    let expected = MachineOperandView::Old(&written).observe(observation);
-                    let exports = KernelTermExport::integer_export_count();
-                    assert_eq!(
-                        MachineOperandView::Shared(&root).observe(observation),
-                        expected
-                    );
+        let formats = [Ty::UInt8, Ty::Int32, Ty::UInt64, Ty::Int128, Ty::UInt128];
+        let exports = KernelTermExport::integer_export_count();
+        for destination in formats {
+            let conversions = [
+                KernelTerm::integer_to_machine(destination, integer.root().clone()).unwrap(),
+                KernelTerm::bool_cast(destination, guard.kernel_operand()).unwrap(),
+            ];
+            for root in conversions {
+                for observation in formats {
+                    let observed = MachineOperandView::Shared(&root).observe(observation);
+                    let integer_conversion =
+                        matches!(root.node(), KernelTermNode::IntegerToMachine { .. });
+                    if observation.format().bits() == 128
+                        && !(integer_conversion && observation == destination)
+                    {
+                        assert!(observed.is_none());
+                    } else {
+                        let Some(IntegerTerm::Machine(machine)) = observed else {
+                            panic!("expected a symbolic conversion at {observation:?}")
+                        };
+                        assert_eq!(machine.ty(), observation);
+                        assert_eq!(
+                            machine.producer(),
+                            &root.with_machine_observation_type(observation)
+                        );
+                    }
                     assert_eq!(KernelTermExport::integer_export_count(), exports);
                     assert!(!root.has_cached_machine_leaf());
                 }
@@ -2301,53 +2273,59 @@ mod tests {
     }
 
     #[test]
-    fn checking_casts_preserve_native_composition_without_exporting() {
-        use crate::kernel::{KernelTermExport, KernelTermImport, MachineBinaryOp};
+    fn checking_casts_preserve_sign_pairs_and_compose_narrowings_without_export() {
+        use crate::kernel::{KernelTermExport, test_terms as t};
+        use MachineIntegerType::{Int16, Int32, Int64, UInt32};
         let _session = crate::kernel::VerificationSession::enter();
-        let value = OldMachineTerm::written_binary(
-            MachineIntegerType::Int32,
-            MachineBinaryOp::Add,
-            OldMachineTerm::var(Variable(990301)),
-            OldMachineTerm::var(Variable(990302)),
+        let sum = t::int32_add(
+            t::int32_var(Variable(990301)),
+            t::int32_var(Variable(990302)),
         );
-        for original in [
-            MachineIntegerType::Int16,
-            MachineIntegerType::UInt32,
-            MachineIntegerType::Int32,
-            MachineIntegerType::Int64,
+        let cast = |from, to, operand| {
+            KernelTerm::machine_cast_shared(MachineCastSpelling::Generic, from, to, operand)
+        };
+        enum Shape {
+            Keep,
+            Chain,
+            Direct,
+            Original,
+        }
+        use Shape::*;
+        // Expected results for destinations UInt32, Int32 and Int16.
+        for (original, source, shapes) in [
+            (Int16, UInt32, [Keep, Direct, Original]),
+            (Int16, Int32, [Direct, Keep, Original]),
+            (UInt32, UInt32, [Keep, Direct, Direct]),
+            (UInt32, Int32, [Chain, Keep, Direct]),
+            (Int32, UInt32, [Keep, Chain, Direct]),
+            (Int32, Int32, [Direct, Keep, Direct]),
+            (Int64, UInt32, [Keep, Chain, Chain]),
+            (Int64, Int32, [Chain, Keep, Chain]),
         ] {
-            for source in [MachineIntegerType::UInt32, MachineIntegerType::Int32] {
-                for destination in [
-                    MachineIntegerType::UInt32,
-                    MachineIntegerType::Int32,
-                    MachineIntegerType::Int16,
-                ] {
-                    let child = if matches!(
-                        original,
-                        MachineIntegerType::Int32 | MachineIntegerType::UInt32
-                    ) {
-                        value.clone()
-                    } else {
-                        OldMachineTerm::var(Variable(990303))
-                    };
-                    let value = OldMachineTerm::Cast {
-                        spelling: MachineCastSpelling::Generic,
-                        from: original,
-                        to: source,
-                        value: Box::new(child),
-                    };
-                    let root = KernelTermImport::default()
-                        .machine_arithmetic(source, &value)
-                        .unwrap();
-                    let shared = SharedMachineIntegerTerm::from_shared(source, root).unwrap();
-                    let exports = KernelTermExport::machine_export_count();
-                    let result = shared.checking_cast_operand(destination);
-                    assert_eq!(KernelTermExport::machine_export_count(), exports);
-                    assert_eq!(
-                        *result.value(),
-                        OldMachineTerm::machine_integer_cast(source, destination, value)
-                    );
-                }
+            let child = if matches!(original, Int32 | UInt32) {
+                sum.with_machine_observation_type(original)
+            } else {
+                t::machine_variable(original, Variable(990303))
+            };
+            let root = cast(original, source, child.clone());
+            let shared = SharedMachineIntegerTerm::from_shared(source, root.clone()).unwrap();
+            for (destination, shape) in [UInt32, Int32, Int16].into_iter().zip(shapes) {
+                let expected = match shape {
+                    Keep => root.clone(),
+                    Chain => cast(source, destination, root.clone()),
+                    Direct => cast(original, destination, child.clone()),
+                    Original => child.clone(),
+                };
+                let exports = KernelTermExport::machine_export_count();
+                let result = shared.checking_cast_operand(destination);
+                assert_eq!(result.ty(), destination);
+                assert_eq!(
+                    result.producer(),
+                    &expected,
+                    "{original:?} -> {source:?} -> {destination:?}"
+                );
+                assert!(!result.has_boxed_operand());
+                assert_eq!(KernelTermExport::machine_export_count(), exports);
             }
         }
     }
@@ -2356,78 +2334,102 @@ mod tests {
     fn checking_literal_casts_preserve_the_destination_carrier() {
         use crate::kernel::machine_integer::FORMATS;
         let _session = crate::kernel::VerificationSession::enter();
+        let exports = KernelTermExport::machine_export_count();
         for written in FORMATS {
-            let constant =
-                MachineIntegerConstant::from_bits(written.format(), written.format().mask())
-                    .unwrap();
-            let literal = written.constant_term(constant).unwrap();
+            let literal = KernelTerm::machine_word(written, written.format().mask());
             for source in FORMATS {
-                let root = KernelTermImport::default().machine(source, &literal);
+                let root = literal.with_machine_observation_type(source);
                 let KernelTermNode::MachineLiteral(value) = root.node() else {
                     panic!("expected literal")
                 };
-                assert_eq!(
-                    value.constant_at(source),
-                    source.constant_from_term(&literal)
-                );
-                if value.constant_at(source).is_none() {
-                    continue;
-                }
+                // Only the two 32-bit types accept one another's literal spelling.
+                let admitted = written == source
+                    || (written.format().bits() == 32 && source.format().bits() == 32);
+                let reading = value.constant_at(source);
+                assert_eq!(reading.is_some(), admitted, "{written:?} at {source:?}");
+                let Some(reading) = reading else { continue };
+                assert_eq!(reading.bits(), source.format().mask());
                 for destination in FORMATS {
                     let cast = root.checking_machine_cast(source, destination);
+                    let expected_format = if source == destination {
+                        written
+                    } else {
+                        destination
+                    };
+                    let expected_bits = if source.format().is_signed() {
+                        destination.format().mask()
+                    } else {
+                        source.format().mask() & destination.format().mask()
+                    };
+                    assert_eq!(cast.ty(), &KernelType::Program(destination.program_type()));
                     assert_eq!(
-                        KernelTermExport::machine(&cast).unwrap(),
-                        OldMachineTerm::machine_integer_cast(source, destination, literal.clone()),
+                        MachineOperandView::Shared(&cast).written_literal_bits(),
+                        Some((expected_format, expected_bits)),
                         "{written:?} read as {source:?} converted to {destination:?}"
                     );
                 }
             }
         }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]
-    fn cached_machine_constants_match_legacy_readings() {
-        let _session = crate::kernel::VerificationSession::enter();
+    fn cached_machine_constants_follow_operator_width_and_literal_shift_rules() {
+        use crate::kernel::test_terms as t;
         use MachineBinaryOp::*;
+        use MachineIntegerType as Ty;
+        let _session = crate::kernel::VerificationSession::enter();
+        let exports = KernelTermExport::machine_export_count();
         for ty in crate::kernel::machine_integer::FORMATS {
-            let literal = |n: i64| {
-                ty.constant_term(
-                    MachineIntegerConstant::from_bits(
-                        ty.format(),
-                        (n as u128) & ty.format().mask(),
-                    )
-                    .unwrap(),
-                )
-                .unwrap()
-            };
-            let check = |boxed: OldMachineTerm| {
-                let shared = KernelTermImport::default().machine(ty, &boxed);
-                let cached = MachineOperandView::Shared(&shared);
-                assert_eq!(cached.word32_constant(), boxed.as_const(), "{boxed:?}");
-                assert_eq!(cached.int64_constant(), boxed.int64_as_const(), "{boxed:?}");
-                assert_eq!(
-                    cached.uint64_constant(),
-                    boxed.uint64_as_const(),
-                    "{boxed:?}"
-                );
+            let literal = |n: i64| KernelTerm::machine_word(ty, n as u128);
+            // Exercise each public reading of the cache independently of
+            // the operands' written syntax.
+            let check = |term: &KernelTerm, bits: Option<u64>| {
+                let view = MachineOperandView::Shared(term);
+                let (word, signed, unsigned) = match ty {
+                    Ty::Int32 | Ty::UInt32 => (bits.map(|n| n as u32), None, None),
+                    Ty::Int64 => (None, bits.map(|n| n as i64), None),
+                    Ty::UInt64 => (None, bits.map(|n| n as i64), bits),
+                    _ => (None, None, None),
+                };
+                assert_eq!(view.word32_constant(), word, "{term:?}");
+                assert_eq!(view.int64_constant(), signed, "{term:?}");
+                assert_eq!(view.uint64_constant(), unsigned, "{term:?}");
                 assert!(matches!(
-                    shared.node(),
+                    term.node(),
                     KernelTermNode::MachineBinary { .. } | KernelTermNode::MachineUnary { .. }
                 ));
             };
-            // A signed 64-bit operator may read an unsigned word's bits.
-            // The converse and cross-width operands retain their refusal.
-            for operand in [
-                OldMachineTerm::constant(u32::MAX),
-                OldMachineTerm::int64_constant(-1),
-                OldMachineTerm::uint64_constant(u64::MAX),
-            ] {
-                check(OldMachineTerm::written_unary(
+            let complement = |operand: KernelTerm| {
+                KernelTerm::machine_unary_shared(
                     ty,
                     MachineUnaryOp::BitwiseNot,
-                    operand,
-                ));
+                    operand.with_machine_observation_type(ty),
+                )
+            };
+            for (operand, accepts) in [
+                (
+                    t::int32_literal(u32::MAX),
+                    matches!(ty, Ty::Int32 | Ty::UInt32),
+                ),
+                (t::int64_literal(-1), ty == Ty::Int64),
+                (
+                    t::uint64_literal(u64::MAX),
+                    matches!(ty, Ty::Int64 | Ty::UInt64),
+                ),
+            ] {
+                check(&complement(operand), accepts.then_some(0));
             }
+            let evaluate = |op: MachineBinaryOp, a: i64, b: i64| -> Option<u64> {
+                match ty {
+                    Ty::Int32 | Ty::UInt32 => {
+                        op.evaluate_word32(ty, a as u32, b as u32).map(u64::from)
+                    }
+                    Ty::Int64 => op.evaluate_int64(a, b).map(|n| n as u64),
+                    Ty::UInt64 => op.evaluate_uint64(a as u64, b as u64),
+                    _ => None,
+                }
+            };
             for a in [
                 0,
                 1,
@@ -2437,29 +2439,35 @@ mod tests {
                 i64::MIN,
                 i64::MAX,
             ] {
-                check(OldMachineTerm::written_unary(
-                    ty,
-                    MachineUnaryOp::BitwiseNot,
-                    literal(a),
-                ));
+                check(&complement(literal(a)), Some(!a as u64));
                 for b in [0, 1, -1, 31, 32, 63, 64] {
                     for op in [
                         Add, Subtract, Multiply, Divide, Remainder, ShiftLeft, ShiftRight,
                         BitwiseAnd, BitwiseOr, BitwiseXor,
                     ] {
-                        let inner = OldMachineTerm::written_binary(ty, op, literal(a), literal(b));
-                        check(inner.clone());
-                        check(OldMachineTerm::written_binary(
-                            ty,
-                            ShiftRight,
-                            literal(a),
-                            inner.clone(),
-                        ));
-                        check(OldMachineTerm::written_binary(ty, Add, inner, literal(1)));
+                        let inner = t::binary(ty, op, literal(a), literal(b));
+                        let bits = evaluate(op, a, b);
+                        check(&inner, bits);
+                        // At 64 bits a computed shift count is never a literal.
+                        let shifted = match ty {
+                            Ty::Int32 | Ty::UInt32 => {
+                                bits.and_then(|n| evaluate(ShiftRight, a, n as i64))
+                            }
+                            _ => None,
+                        };
+                        check(
+                            &t::binary(ty, ShiftRight, literal(a), inner.clone()),
+                            shifted,
+                        );
+                        check(
+                            &t::binary(ty, Add, inner, literal(1)),
+                            bits.and_then(|n| evaluate(Add, n as i64, 1)),
+                        );
                     }
                 }
             }
         }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]

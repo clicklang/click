@@ -654,7 +654,7 @@ mod tests {
 
         let exports = KernelTermExport::machine_export_count();
         let value = facts.simplify_machine_operand_under_assumptions(V::Shared(&root), T::UInt64);
-        let result = value.written_root().expect("retained written call");
+        let result = value.producer();
         let KernelTermNode::MachineWordCall { name, arguments } = result.node() else {
             panic!("expected a typed word call");
         };

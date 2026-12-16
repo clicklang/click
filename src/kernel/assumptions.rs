@@ -3322,7 +3322,7 @@ impl<'a> MemoryLoadCollector<'a> {
         if let Some(slot) = value.written_slot() {
             return self.word_slot(slot, width);
         }
-        let root = value.written_root().expect("selected machine producer");
+        let root = value.producer();
         self.shared_machine_root(root, width)
     }
 
