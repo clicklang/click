@@ -3219,9 +3219,12 @@ The arms can use nested logical splits and point aliases. See
 `mdtests/return_join_with_nested_splits_and_alias.md` and
 [the checked return example](https://github.com/clicklang/click/blob/master/mdtests/if_ensuring_after_return.md).
 
-After return, an arm of `if`, `cases` or `match` can prove `false`
-with `have false by close();`. A following `close();` retires that
-impossible arm. The surviving arms can still rejoin and continue
+When `if`, `cases` or `match` splits a proof after return, the continuation
+keeps all outstanding postconditions. A joining arm can add facts and
+prove its `ensuring` obligations. Without an interface, `close()` in
+that arm requires a checked contradiction. For example, after
+`have false by close();` or `apply` of a theorem establishing `false`,
+`close();` retires the impossible arm. The surviving arms can still rejoin and continue
 ([`partial_join_return_bare_close.md`](https://github.com/clicklang/click/blob/master/mdtests/partial_join_return_bare_close.md)).
 
 An arm can also unfold a resource to prove `false` and end with
@@ -3233,7 +3236,7 @@ After execution, arms that establish facts over the same outcome state can
 rejoin. An arm can use local bindings from `obtain` to prove those facts.
 The bindings themselves end at the arm. This also applies to `cases` and
 `match` (`mdtests/return_joins_keep_arm_witnesses_local.md`). Arms can
-also close their claims separately
+also use `finish()` to prove all outstanding claims separately
 (`mdtests/a_proof_if_after_execution_closes_its_claims_in_each_arm.md`).
 A `threw` arm can split on the payload binding or on `exception`.
 See [the checked thrown-outcome example](https://github.com/clicklang/click/blob/master/mdtests/if_and_cases_in_a_threw_arm.md).

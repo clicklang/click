@@ -18,9 +18,11 @@ int32 check(int32 x) {
     step();
     if x > 3 {
         have result == 1;
+        finish();
         close();
     } else {
         have result == 0;
+        finish();
         close();
     }
 }

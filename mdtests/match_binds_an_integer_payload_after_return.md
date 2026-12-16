@@ -24,9 +24,9 @@ int read(int* p) {
 } by {
     step_until(function.exit);
     match old(c.model) {
-        Tri::Zero => { close(); },
-        Tri::One => { close(); },
-        Tri::Other(value) => { have old(c.model) == Tri::Other(value); },
+        Tri::Zero => { finish(); close(); },
+        Tri::One => { finish(); close(); },
+        Tri::Other(value) => { finish(); have old(c.model) == Tri::Other(value); },
     }
 }
 ```

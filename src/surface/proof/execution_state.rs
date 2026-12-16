@@ -1619,15 +1619,26 @@ fn synthesize_surface_cursors(paths: Vec<SurfacePathCursor<'_>>) -> Result<Vec<P
             path.terminal_choices
                 .is_some_and(|choices| !matches!(choices, Ok(choices) if choices.is_empty()))
         }) {
+            // The generated return-expression cases each carry a complete
+            // contract suffix. All their guards precede that suffix.
+            let suffixes = paths
+                .iter()
+                .map(|path| {
+                    let mut steps = vec![ProofStep::Finish];
+                    steps.extend_from_slice(path.steps());
+                    steps
+                })
+                .collect::<Vec<_>>();
             let paths = paths
                 .into_iter()
-                .map(|path| {
+                .zip(&suffixes)
+                .map(|(path, steps)| {
                     let choices = path
                         .terminal_choices
                         .map_or(Ok(&[][..]), |choices| choices.as_deref())
                         .map_err(Clone::clone)?;
                     Ok(SurfacePathCursor {
-                        steps: path.steps(),
+                        steps,
                         choices,
                         terminal_choices: None,
                         step: 0,
@@ -1915,7 +1926,10 @@ pub(super) fn boolean_return_split<'a>(
         return None;
     };
     let admit = |steps: &[ProofStep]| {
-        ProofCertificate::from_steps_checking_arithmetic_later(steps.to_vec())
+        // These are complete outcome proofs, including the contract closers.
+        let mut arm = vec![ProofStep::Finish];
+        arm.extend_from_slice(steps);
+        ProofCertificate::from_steps_checking_arithmetic_later(arm)
             .map(Box::new)
             .map_err(|error| error.raw_summary().to_string())
     };

@@ -23,6 +23,7 @@ int32 read(int32 n) {
             Model::Missing => {},
             Model::Here(value) => {
                 have value == k by close();
+                finish();
                 witness(k);
                 close();
             },

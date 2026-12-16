@@ -15,13 +15,14 @@ int read(int* p) {
 } by {
     step_until(function.exit);
     match old(c.model) {
-        Tri::Zero => { close(); },
-        Tri::One => { close(); },
+        Tri::Zero => { finish(); close(); },
+        Tri::One => { finish(); close(); },
         Tri::Other(payload) => {
+            finish();
             have old(c.model) == Tri::Other(payload) by { close(); }
             cases {
-                payload == 0 => { close(); }
-                payload != 0 => { close(); }
+                payload == 0 => { finish(); close(); }
+                payload != 0 => { finish(); close(); }
             }
         },
     }

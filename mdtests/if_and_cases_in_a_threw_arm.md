@@ -30,9 +30,11 @@ int by_if(int x) throws int32 {
         threw(error) => {
             if x == error {
                 have x == 7;
+                finish();
                 close();
             } else {
                 have x != 7;
+                finish();
                 close();
             }
         }
@@ -47,8 +49,8 @@ int by_cases(int x) throws int32 {
         returned => { step(); close(); }
         threw => {
             cases {
-                x < exception => { have x < 7; close(); },
-                x >= exception => { have x >= 7; close(); },
+                x < exception => { have x < 7; finish(); close(); },
+                x >= exception => { have x >= 7; finish(); close(); },
             }
         }
     }

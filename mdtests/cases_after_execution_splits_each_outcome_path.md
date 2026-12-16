@@ -17,9 +17,9 @@ int32 f(int32 x) {
 } by {
     step_until(function.exit);
     cases {
-        x == 1 => { close(); }
-        x == 2 => { close(); }
-        x == 3 => { close(); }
+        x == 1 => { finish(); close(); }
+        x == 2 => { finish(); close(); }
+        x == 3 => { finish(); close(); }
     }
 }
 ```

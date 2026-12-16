@@ -308,6 +308,11 @@ still determines its arms from its own source of alternatives.
   current facts. The arm can step through shared code as needed. Its proof
   still checks any intervening resource scope restores. It does not
   contribute facts to a join that it leaves.
+- A logical split after return leaves the enclosing obligations intact
+  for the shared continuation. A joining arm without an interface can
+  use `close()` only to retire a checked contradiction. After `finish()`
+  the arm owes every remaining obligation, including any discharged by
+  the implicit closer.
 
 A `have` body, a loop's `maintain` proof, and a function proof each own
 their own goals. Nested branching arms leave that goal boundary in place.

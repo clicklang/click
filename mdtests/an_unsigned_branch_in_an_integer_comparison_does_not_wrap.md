@@ -20,9 +20,11 @@ uint32 keep_unsigned(uint32 u, int32 c) {
         step_until(function.exit);
         if c > 0 {
             have (if c > 0 { u + 1 } else { u }) == u + 1 by close();
+            finish();
             close();
         } else {
             have (if c > 0 { u + 1 } else { u }) == u by close();
+            finish();
             close();
         }
     }

@@ -1,6 +1,6 @@
 # A `match` after execution finishes each arm
 
-After execution a proof `match` splits the outcome paths into one path per live constructor arm, and with nothing written after it each arm finishes its own path. The `Other` arm proves a fact about its own field binding before the implicit closer closes its claims.
+Each arm uses `finish()` to prove the contract separately. The `Other` arm proves a fact about its own field binding before the implicit closer closes its claims.
 
 ```c filename=match_after_execution_finishes_each_arm.c
 int read(int* p) { return *p; }
@@ -23,9 +23,9 @@ int read(int* p) {
 } by {
     step_until(function.exit);
     match old(c.model) {
-        Tri::Zero => { close(); },
-        Tri::One => { close(); },
-        Tri::Other(value) => { have old(c.model) == Tri::Other(value); },
+        Tri::Zero => { finish(); close(); },
+        Tri::One => { finish(); close(); },
+        Tri::Other(value) => { finish(); have old(c.model) == Tri::Other(value); },
     }
 }
 ```

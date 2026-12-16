@@ -22,9 +22,11 @@ int32 keep(int32 a, int32 c) {
         step_until(function.exit);
         if c > 0 {
             have (if c > 0 { a + 1 } else { a }) == a + 1 by close();
+            finish();
             close();
         } else {
             have (if c > 0 { a + 1 } else { a }) == a by close();
+            finish();
             close();
         }
     }

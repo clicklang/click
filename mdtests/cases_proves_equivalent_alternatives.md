@@ -43,8 +43,8 @@ int32 choose_after(int32 x, int32 y) {
 } by {
     step_until(function.exit);
     cases {
-        result == 0 => { close(); }
-        result == 1 => { close(); }
+        result == 0 => { finish(); close(); }
+        result == 1 => { finish(); close(); }
     }
 }
 
@@ -56,8 +56,8 @@ int32 choose_explicit(int32 x, int32 y) {
     step_until(function.exit);
     have x == 0 or x == 1 by close();
     cases {
-        x == 0 => { close(); }
-        x == 1 => { close(); }
+        x == 0 => { finish(); close(); }
+        x == 1 => { finish(); close(); }
     }
 }
 ```

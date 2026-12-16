@@ -38,11 +38,13 @@ theorem lift(acquire: int32* (*)()) executes acquire() {
     ensures Boxed(acquire) by {
         step(Raw);
         if result != 0 {
+            finish();
             unfold(MaybeRaw(result));
             fold(Cell(result));
             fold(MaybeCell(result));
             close();
         } else {
+            finish();
             unfold(MaybeRaw(result));
             fold(MaybeCell(result));
             close();

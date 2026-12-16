@@ -223,7 +223,7 @@ fn lower_return_script(
     explicit: bool,
     claim: bool,
 ) -> Option<Vec<ProofTactic>> {
-    ReturnScriptLowering::new(claim).arm(body, explicit, false)
+    ReturnScriptLowering::new(claim).arm(body, explicit)
 }
 
 struct ReturnScriptLowering {
@@ -242,8 +242,7 @@ impl ReturnScriptLowering {
     fn arm(
         &mut self,
         mut body: &InternalProofNode,
-        explicit: bool,
-        mut refuting: bool,
+        mut has_goal: bool,
     ) -> Option<Vec<ProofTactic>> {
         let mut script = Vec::new();
         loop {
@@ -258,30 +257,20 @@ impl ReturnScriptLowering {
                             if !self.claim {
                                 return None;
                             }
+                            has_goal = true;
                         } else if SourceContext::requires_outcome_resource(&step.tactic) {
-                            // A local outcome operation commits this path to proving
-                            // impossibility. Its proof may itself contain splits.
-                            refuting = true;
                             self.borrows_outcome = true;
-                        } else if let ProofTactic::Have(have) = &step.tactic
-                            && let SyntaxProposition::Value(value) = &have.proposition
-                            && crate::surface::bool_literal_value(value) == Some(false)
-                        {
-                            // The proposition runner checks this proof of false.
-                            // A subsequent close retires this arm without taking
-                            // over the contract obligations of its siblings.
-                            refuting = true;
-                        } else if refuting
+                        } else if !has_goal
                             && matches!(
                                 step.tactic,
                                 ProofTactic::Close | ProofTactic::CloseUnreachable
                             )
                         {
-                            // Close the refuted path, even without an interface.
-                        } else if !SourceContext::admits_return_arm_step(
-                            &step.tactic,
-                            explicit || self.claim,
-                        ) {
+                            // A joining arm has no contract goal. Check the
+                            // contradiction at this step, after its premises.
+                            script.push(ProofTactic::CloseUnreachable);
+                            continue;
+                        } else if !SourceContext::admits_return_arm_step(&step.tactic, has_goal) {
                             return None;
                         }
                         script.push(step.tactic.clone());
@@ -300,8 +289,8 @@ impl ReturnScriptLowering {
                     script.push(ProofTactic::If(ProofIf {
                         condition: condition.clone(),
                         ensuring: ensuring.map(<[_]>::to_vec),
-                        then_tactics: self.arm(then_branch, ensuring.is_some(), refuting)?,
-                        else_tactics: self.arm(else_branch, ensuring.is_some(), refuting)?,
+                        then_tactics: self.arm(then_branch, ensuring.is_some())?,
+                        else_tactics: self.arm(else_branch, ensuring.is_some())?,
                     }));
                     continuation
                 }
@@ -317,8 +306,8 @@ impl ReturnScriptLowering {
                     script.push(ProofTactic::Cases(ProofCases::from_binary_with_ensuring(
                         disjunction,
                         ensuring.map(<[_]>::to_vec),
-                        self.arm(then_branch, ensuring.is_some(), refuting)?,
-                        self.arm(else_branch, ensuring.is_some(), refuting)?,
+                        self.arm(then_branch, ensuring.is_some())?,
+                        self.arm(else_branch, ensuring.is_some())?,
                     )));
                     continuation
                 }
@@ -338,7 +327,7 @@ impl ReturnScriptLowering {
                                 type_name: arm.type_name.clone(),
                                 variant: arm.variant.clone(),
                                 bindings: arm.bindings.clone(),
-                                tactics: self.arm(body, ensuring.is_some(), refuting)?,
+                                tactics: self.arm(body, ensuring.is_some())?,
                             })
                         })
                         .collect::<Option<_>>()?;
@@ -659,8 +648,8 @@ fn defer_post_execution_case_split<'a>(
     if !has_finishing_arm && return_fact_assertions(ensuring).is_some() {
         if (then_branch.effect().nested || else_branch.effect().nested)
             && let (Some(left), Some(right)) = (
-                lower_return_script(then_branch, true, true),
-                lower_return_script(else_branch, true, true),
+                lower_return_script(then_branch, ensuring.is_some(), true),
+                lower_return_script(else_branch, ensuring.is_some(), true),
             )
         {
             let tactic = if disjunction {
@@ -821,11 +810,13 @@ fn defer_post_execution_case_split<'a>(
         deferred.tactic,
         expansion_capture,
     )?;
-    Ok(Ok(if terminal {
-        scheduled.finish_execution_split(if disjunction { "cases" } else { "if" })?
-    } else {
-        scheduled
-    }))
+    Ok(Ok(
+        if terminal || (then_branch.effect().direct && else_branch.effect().direct) {
+            scheduled.finish_execution_split(if disjunction { "cases" } else { "if" })?
+        } else {
+            scheduled
+        },
+    ))
 }
 
 // Group finishing constructors before joining the remaining cases. Both
@@ -968,7 +959,7 @@ fn defer_post_execution_match<'a>(
         && return_fact_assertions(proof_match.ensuring.as_deref()).is_some()
         && let Some(scripts) = arms
             .iter()
-            .map(|body| lowering.arm(body, true, false))
+            .map(|body| lowering.arm(body, proof_match.ensuring.is_some()))
             .collect::<Option<Vec<_>>>()
         && (nested || lowering.borrows_outcome)
     {
@@ -1051,11 +1042,13 @@ fn defer_post_execution_match<'a>(
         deferred.tactic,
         expansion_capture,
     )?;
-    Ok(Ok(if terminal {
-        scheduled.finish_execution_split("match")?
-    } else {
-        scheduled
-    }))
+    Ok(Ok(
+        if terminal || arms.iter().all(|arm| arm.effect().direct) {
+            scheduled.finish_execution_split("match")?
+        } else {
+            scheduled
+        },
+    ))
 }
 
 pub(in crate::surface::proof) fn terminal_match_continuation_error() -> ClickError {
