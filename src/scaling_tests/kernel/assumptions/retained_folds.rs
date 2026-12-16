@@ -123,7 +123,7 @@ fn boolean_fold_dependencies_use_the_written_carrier_and_read_point() {
         LoadKind::Int8,
     );
     let value = ProgramValue::Bool(crate::kernel::RetainedBool::from_test_root(read.clone()));
-    let root = KernelTermImport::default().argument(&PureFunctionArgument::Value(value));
+    let root = KernelTermImport::default().argument(&PureFunctionArgument::from(value));
     let Some(PureFunctionArgument::Value(ProgramValue::Bool(argument))) = root.written_argument()
     else {
         panic!("Boolean descriptor")

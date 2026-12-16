@@ -881,10 +881,16 @@ mod tests {
         }));
         let arguments = [
             word,
-            PureFunctionArgument::Value(roots::int32_literal_value(21)),
+            PureFunctionArgument::from(roots::int32_literal_value(21)),
         ];
         let name = "keeps_complete_pointer";
-        let application = SharedPureApplication::intern_fixture(name.into(), arguments.to_vec());
+        let application = SharedPureApplication::slot_fixture(
+            name.into(),
+            &[
+                crate::kernel::ApplicationSlot::new(arguments[0].clone()),
+                crate::kernel::ApplicationSlot::scalar_fixture(roots::int32_literal_value(21)),
+            ],
+        );
         let root = KernelTermImport::for_exact_field_inputs().machine_call(format, &application);
         let ordinary = KernelTermImport::default().machine_call(format, &application);
         assert!(!application.has_written_scalar_argument_output(0));
@@ -894,10 +900,13 @@ mod tests {
                 .unwrap()
                 .has_pointer_integer_output()
         );
-        let written = roots::written_mixed_call(
+        let written = roots::written_mixed_slots(
             format,
             name,
-            arguments.to_vec(),
+            [
+                crate::kernel::ApplicationSlot::new(arguments[0].clone()),
+                crate::kernel::ApplicationSlot::scalar_fixture(roots::int32_literal_value(21)),
+            ],
             DeclaredResultType::int32(),
         );
         let before = KernelTermExport::machine_export_count();
@@ -1287,7 +1296,7 @@ mod tests {
                     kind,
                 );
                 let argument =
-                    PureFunctionArgument::Value(roots::machine_value(format, read.clone()));
+                    PureFunctionArgument::from(roots::machine_value(format, read.clone()));
                 let expected =
                     ExactWrittenKey::mixed_call("read_key", std::slice::from_ref(&argument))
                         .unwrap();
@@ -1302,7 +1311,29 @@ mod tests {
                 let actual = root.exact_written_scalar_atom().expect("selected read key");
                 assert_eq!(actual, expected, "{format:?}");
                 assert_eq!(hash_writes(&actual), hash_writes(&expected), "{format:?}");
-                let ExactWrittenKey::MixedCall(key) = &actual else {
+                let held = roots::written_mixed_slots(
+                    MachineIntegerType::UInt64,
+                    "read_key",
+                    [crate::kernel::ApplicationSlot::scalar_fixture(
+                        roots::machine_value(format, read.clone()),
+                    )],
+                    crate::kernel::DeclaredResultType::declared(
+                        crate::kernel::KernelType::Program(crate::kernel::ProgramType::UInt64),
+                    ),
+                );
+                let selected = held
+                    .exact_written_scalar_atom()
+                    .expect("selected scalar key");
+                assert_eq!(actual, selected, "{format:?}");
+                assert_eq!(hash_writes(&actual), hash_writes(&selected), "{format:?}");
+                assert!(
+                    !held
+                        .node()
+                        .written_word_mixed_call()
+                        .unwrap()
+                        .has_native_output()
+                );
+                let ExactWrittenKey::MixedCall(key) = &selected else {
                     panic!("mixed key")
                 };
                 let [PureFunctionArgument::SharedMachine(word)] = key.arguments.as_ref() else {
@@ -1360,7 +1391,7 @@ mod tests {
         }
         let opaque =
             ProgramValue::uint64_literal(37).complete_word(Address::symbolic(Variable(997_697)));
-        let bad = KernelTermImport::default().argument(&PureFunctionArgument::Value(opaque));
+        let bad = KernelTermImport::default().argument(&PureFunctionArgument::from(opaque));
         assert!(ExactMixedCallKey::for_roots("nested", &[pair(pair(bad))]).is_none());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
@@ -1384,7 +1415,7 @@ mod tests {
             };
             assert_eq!(word.ty(), MachineIntegerType::Int32);
             assert_eq!(word.producer().id(), original.id());
-            let expected = PureFunctionArgument::Value(crate::kernel::test_terms::int32_value(
+            let expected = PureFunctionArgument::from(crate::kernel::test_terms::int32_value(
                 original.clone(),
             ));
             assert_eq!(argument, &expected);

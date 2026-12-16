@@ -5222,7 +5222,7 @@ mod retained_value_acceptance_tests {
         ];
         for value in values {
             let shared = ExecutionValue::Shared(
-                KernelTermImport::default().argument(&PureFunctionArgument::Value(value.clone())),
+                KernelTermImport::default().argument(&PureFunctionArgument::from(value.clone())),
             );
             assert!(
                 matches!(shared, ExecutionValue::Shared(_)),

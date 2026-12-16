@@ -256,9 +256,12 @@ mod tests {
         };
         let argument = typed(UInt64, root.clone());
         let shared = SharedPureApplication::intern(name.into(), vec![argument.clone()]);
-        let written = SharedPureApplication::intern(
+        let written = SharedPureApplication::retained_slot_fixture(
             name.into(),
-            vec![PureFunctionArgument::Value(ProgramValue::UInt64(value))],
+            &[crate::kernel::ApplicationSlot::scalar_fixture(
+                ProgramValue::UInt64(value),
+            )],
+            crate::kernel::DeclaredResultType::none(),
         );
         let slot = written.written_machine_argument(0).unwrap();
         let exports = KernelTermExport::machine_export_count();

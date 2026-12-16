@@ -417,6 +417,19 @@ impl WrittenWordSlot {
         )
     }
 
+    #[cfg(test)]
+    pub(in crate::kernel) fn mixed_slot_fixture(
+        name: String,
+        slots: impl IntoIterator<Item = ApplicationSlot>,
+        declared: DeclaredResultType,
+    ) -> Self {
+        Self::MixedCall(WrittenMixedCall::new(
+            name,
+            slots.into_iter().collect(),
+            declared,
+        ))
+    }
+
     pub(in crate::kernel) fn mixed_call(
         name: String,
         arguments: impl IntoIterator<Item = PureFunctionArgument>,

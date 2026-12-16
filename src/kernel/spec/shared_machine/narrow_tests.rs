@@ -15,8 +15,7 @@ const OPS: [MachineBinaryOp; 3] = [
 
 fn input(value: &ProgramValue, shared: bool) -> SpecValue {
     if shared {
-        let root =
-            KernelTermImport::default().argument(&PureFunctionArgument::Value(value.clone()));
+        let root = KernelTermImport::default().argument(&PureFunctionArgument::from(value.clone()));
         root.into()
     } else {
         value.clone().into()
@@ -38,16 +37,12 @@ fn annotated_narrow_results_match_native_modular_arithmetic() {
         let (low, high) = format.format().bounds();
         let mut operands = vec![
             value_of(format, roots::int32_var(Variable(995460))),
-            value_of(
-                format,
-                opaque(format, "narrow_operand", Variable(995461)),
-            ),
+            value_of(format, opaque(format, "narrow_operand", Variable(995461))),
         ];
         for n in [low.clone(), high.clone(), 0.into(), 1.into()] {
-            operands.push(value_of(format, constant_word(format, &n).unwrap(),));
+            operands.push(value_of(format, constant_word(format, &n).unwrap()));
             operands.push(roots::int32_value(
-                constant_word(MachineIntegerType::Int32, &n)
-                    .unwrap(),
+                constant_word(MachineIntegerType::Int32, &n).unwrap(),
             ));
         }
         for op in OPS {
@@ -71,19 +66,13 @@ fn annotated_narrow_results_match_native_modular_arithmetic() {
                 }
             }
         }
-        let native = SpecValue::Native(
-            value_of(format, roots::int32_var(Variable(995462))),
-        );
+        let native = SpecValue::Native(value_of(format, roots::int32_var(Variable(995462))));
         for n in [low - 1u8, high + 1u8] {
-            let outside = roots::int32_value(
-                constant_word(MachineIntegerType::Int32, &n)
-                    .unwrap(),
-            )
-            .into();
+            let outside =
+                roots::int32_value(constant_word(MachineIntegerType::Int32, &n).unwrap()).into();
             assert!(narrow::apply(format, MachineBinaryOp::Add, &native, &outside).is_none());
         }
-        let different =
-            SpecValue::Native(crate::kernel::test_terms::int32_variable_value(995463));
+        let different = SpecValue::Native(crate::kernel::test_terms::int32_variable_value(995463));
         assert!(narrow::apply(format, MachineBinaryOp::Add, &native, &different).is_none());
         assert!(narrow::apply(format, MachineBinaryOp::Divide, &native, &native).is_none());
     }
@@ -93,9 +82,7 @@ fn annotated_narrow_results_match_native_modular_arithmetic() {
 fn annotated_narrow_evaluator_retains_nested_results() {
     for format in FORMATS {
         for op in OPS {
-            let leaf = SpecExpression::value(
-                value_of(format, roots::int32_var(Variable(995464))),
-            );
+            let leaf = SpecExpression::value(value_of(format, roots::int32_var(Variable(995464))));
             let inner = SpecExpression::NarrowArithmetic(
                 Box::new(expression(op, leaf.clone(), leaf.clone())),
                 format,

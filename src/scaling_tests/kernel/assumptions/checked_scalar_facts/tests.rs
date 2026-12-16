@@ -154,7 +154,7 @@ fn promoted_call_endpoint_keys_preserve_typed_argument_identity() {
     assert_eq!(KernelTermExport::machine_export_count(), exports);
     let different = call(T::UInt8, value(8), true);
     assert_ne!(key(&native), key(&different));
-    let signed = PureFunctionArgument::Value(roots::int64_value(roots::int64_literal(7)));
+    let signed = PureFunctionArgument::from(roots::int64_value(roots::int64_literal(7)));
     let different_sort = call(T::UInt8, signed, true);
     assert_ne!(key(&native), key(&different_sort));
     let different_cast = call(T::Int8, value(7), true);
@@ -172,7 +172,7 @@ fn arithmetic_call_endpoint_keys_preserve_argument_identity_and_opaque_refusal()
         if shared {
             PureFunctionArgument::from(roots::shared_machine(T::UInt64, roots::uint64_literal(7)))
         } else {
-            PureFunctionArgument::Value(ProgramValue::uint64_literal(7))
+            PureFunctionArgument::from(ProgramValue::uint64_literal(7))
         }
     };
     let name = "arithmetic_digit";

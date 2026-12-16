@@ -8954,7 +8954,7 @@ mod tests {
             kind: PointerIntegerKind::Exact,
         });
         let descriptor = KernelTermImport::for_exact_field_inputs()
-            .argument(&PureFunctionArgument::Value(written.clone()));
+            .argument(&PureFunctionArgument::from(written.clone()));
         let ty = ProgramType::UInt64;
         for value in [written.clone().into(), ExecutionValue::Shared(descriptor)] {
             let memory = SymbolicMemory::new().store_retained(cell.clone(), value);
@@ -14480,7 +14480,7 @@ mod canonical_root_tests {
         let observation = KernelTerm::machine_observation_leaf(format, shared.clone());
         let argument =
             KernelTerm::observed_written_argument_for_test(PureFunctionArgument::from(shared));
-        let value = KernelTerm::observed_written_argument_for_test(PureFunctionArgument::Value(
+        let value = KernelTerm::observed_written_argument_for_test(PureFunctionArgument::from(
             ProgramValue::from_word32_root(&input).unwrap(),
         ));
         for operand in [&observation, &argument, &value] {

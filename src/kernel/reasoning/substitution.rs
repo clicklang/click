@@ -7431,9 +7431,8 @@ fn slice_count_substitution_preserves_the_unsigned_word() {
 fn allocation_size_substitution_keeps_the_typed_slice_application_count() {
     let _session = crate::kernel::VerificationSession::enter();
     let from = Variable(84003);
-    let argument = |term: KernelTerm| {
-        PureFunctionArgument::Value(crate::kernel::test_terms::int32_value(term))
-    };
+    let argument =
+        |term: KernelTerm| PureFunctionArgument::from(crate::kernel::test_terms::int32_value(term));
     let call = SharedPureApplication::intern_fixture(
         "bytes_of".into(),
         vec![argument(crate::kernel::test_terms::int32_var(from))],
@@ -12696,7 +12695,7 @@ mod scalar_producer_bound_variable_tests {
         let mut shared = 0;
         let mut bound_found = false;
         for value in &arguments {
-            let slot = ApplicationSlot::new(PureFunctionArgument::Value(value.clone()));
+            let slot = ApplicationSlot::scalar_fixture(value.clone());
             let ApplicationSlot::Scalar { producer, .. } = &slot else {
                 panic!("scalar slot {value:?}");
             };
@@ -12718,14 +12717,11 @@ mod scalar_producer_bound_variable_tests {
             "the algebraic variable argument was not visited"
         );
 
-        let call = crate::kernel::test_terms::written_mixed_call(
+        let call = crate::kernel::test_terms::written_mixed_slots(
             MachineIntegerType::UInt8,
             "scalar_observe",
-            arguments
-                .into_iter()
-                .map(PureFunctionArgument::Value)
-                .collect(),
-            crate::kernel::DeclaredResultType::int32(),
+            arguments.into_iter().map(ApplicationSlot::scalar_fixture),
+            DeclaredResultType::int32(),
         );
         let stored = RetainedProgramValue::from(ProgramValue::UInt8(
             crate::kernel::RetainedUInt8::from_built_root(&call).unwrap(),

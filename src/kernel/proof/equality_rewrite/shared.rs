@@ -1947,7 +1947,7 @@ mod tests {
         let _session = VerificationSession::enter();
         let [x, y, unrelated] = [1006270, 1006271, 1006272].map(int32_variable);
         let argument =
-            |id| PureFunctionArgument::Value(crate::kernel::test_terms::int32_variable_value(id));
+            |id| PureFunctionArgument::from(crate::kernel::test_terms::int32_variable_value(id));
         let root = KernelTerm::written_mixed_call(
             T::Int32,
             "call_leaf".into(),

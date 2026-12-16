@@ -265,23 +265,29 @@ fn mixed_call_construction_reuses_retained_match_arguments() {
             machine_variable(format, Variable(996_108)),
         )
         .into_term();
+        let first = match format {
+            MachineIntegerType::Int32 => {
+                ProgramValue::Int32(crate::kernel::RetainedInt32::from_match_root(matched).unwrap())
+            }
+            MachineIntegerType::Int128 => ProgramValue::Int128(
+                crate::kernel::RetainedInt128::from_match_root(matched).unwrap(),
+            ),
+            MachineIntegerType::UInt128 => ProgramValue::UInt128(
+                crate::kernel::RetainedUInt128::from_match_root(matched).unwrap(),
+            ),
+            _ => unreachable!(),
+        };
         let arguments = vec![
-            PureFunctionArgument::Value(match format {
-                MachineIntegerType::Int32 => ProgramValue::Int32(
-                    crate::kernel::RetainedInt32::from_match_root(matched).unwrap(),
-                ),
-                MachineIntegerType::Int128 => ProgramValue::Int128(
-                    crate::kernel::RetainedInt128::from_match_root(matched).unwrap(),
-                ),
-                MachineIntegerType::UInt128 => ProgramValue::UInt128(
-                    crate::kernel::RetainedUInt128::from_match_root(matched).unwrap(),
-                ),
-                _ => unreachable!(),
-            }),
+            PureFunctionArgument::from(first.clone()),
             PureFunctionArgument::Integer(IntegerTerm::constant_i64(7).into()),
         ];
-        let application =
-            SharedPureApplication::intern_fixture("use_match".into(), arguments.clone());
+        let application = SharedPureApplication::slot_fixture(
+            "use_match".into(),
+            &[
+                crate::kernel::ApplicationSlot::scalar_fixture(first),
+                crate::kernel::ApplicationSlot::new(arguments[1].clone()),
+            ],
+        );
         let producer = application
             .written_machine_argument(0)
             .unwrap()
@@ -336,12 +342,18 @@ fn mixed_call_construction_borrows_boxed_word_call_producers() {
         );
         let word =
             ProgramValue::Int32(crate::kernel::RetainedInt32::from_built_root(&root).unwrap());
+        let first = word;
         let arguments = vec![
-            PureFunctionArgument::Value(word),
+            PureFunctionArgument::from(first.clone()),
             PureFunctionArgument::Integer(IntegerTerm::constant_i64(7).into()),
         ];
-        let application =
-            SharedPureApplication::intern_fixture("mixed_caller".into(), arguments.clone());
+        let application = SharedPureApplication::slot_fixture(
+            "mixed_caller".into(),
+            &[
+                crate::kernel::ApplicationSlot::scalar_fixture(first),
+                crate::kernel::ApplicationSlot::new(arguments[1].clone()),
+            ],
+        );
         let producer = application
             .written_machine_argument(0)
             .unwrap()
@@ -469,9 +481,9 @@ fn machine_call_argument_order_and_read_states_remain_distinct() {
     let roots = [before, after].map(|memory| {
         let point = ProgramPoint::at(&memory);
         let read = int32_read_value(point.clone(), pointer.clone());
-        let application = SharedPureApplication::intern_fixture(
+        let application = SharedPureApplication::slot_fixture(
             "read_arg".into(),
-            vec![PureFunctionArgument::Value(read)],
+            &[crate::kernel::ApplicationSlot::scalar_fixture(read)],
         );
         let exact = KernelTermImport::for_exact_field_inputs()
             .machine_call(MachineIntegerType::Int32, &application);
@@ -490,7 +502,7 @@ fn machine_call_argument_order_and_read_states_remain_distinct() {
     assert_ne!(roots[0], roots[1]);
     assert_eq!(KernelTermExport::machine_export_count(), exports);
 
-    let args = [1u32, 2].map(|x| PureFunctionArgument::Value(int32_literal_value(x)));
+    let args = [1u32, 2].map(|x| PureFunctionArgument::from(int32_literal_value(x)));
     let a = SharedPureApplication::intern_fixture("ordered".into(), args.to_vec());
     let b =
         SharedPureApplication::intern_fixture("ordered".into(), args.into_iter().rev().collect());
@@ -525,7 +537,7 @@ fn typed_mixed_call_identity_preserves_boolean_arguments_and_selected_reads() {
         &[
             PureFunctionArgument::from(ProgramValue::Bool(RetainedBool::literal(true))),
             PureFunctionArgument::from(ProgramValue::Bool(RetainedBool::byte_variable(variable))),
-            PureFunctionArgument::Value(ProgramValue::UInt64(
+            PureFunctionArgument::from(ProgramValue::UInt64(
                 crate::kernel::RetainedUInt64::from_read(read).unwrap(),
             )),
         ],
@@ -564,7 +576,7 @@ fn common_call_numeric_identity_preserves_supplied_arguments_at_every_width() {
         MachineIntegerType::Int128,
         MachineIntegerType::UInt128,
     ] {
-        let expected = PureFunctionArgument::Value(ProgramValue::UInt32(retained_uint32(
+        let expected = PureFunctionArgument::from(ProgramValue::UInt32(retained_uint32(
             uint32_var(Variable(995820)),
         )));
         let application =
@@ -598,9 +610,11 @@ fn native_call_import_before_shared_production_keeps_argument_handles() {
             int32_var(Variable(995942)),
             int32_literal(1),
         );
-        let application = SharedPureApplication::intern_fixture(
+        let application = SharedPureApplication::slot_fixture(
             "native_then_shared".into(),
-            vec![PureFunctionArgument::Value(int32_value(argument))],
+            &[crate::kernel::ApplicationSlot::scalar_fixture(int32_value(
+                argument,
+            ))],
         );
         let imported = KernelTermImport::default().machine_call(format, &application);
         if warm {

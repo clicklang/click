@@ -3602,9 +3602,14 @@ mod tests {
                 LoadKind::Bits64,
             );
             let payload = RetainedUInt64::from_read(read.clone()).expect("registered UInt64");
-            let direct = PureFunctionArgument::Value(ProgramValue::UInt64(payload.clone()));
-            let application =
-                SharedPureApplication::intern("read_argument".into(), vec![direct.clone()]);
+            let direct = PureFunctionArgument::from(ProgramValue::UInt64(payload.clone()));
+            let application = SharedPureApplication::retained_slot_fixture(
+                "read_argument".into(),
+                &[crate::kernel::ApplicationSlot::scalar_fixture(
+                    ProgramValue::UInt64(payload.clone()),
+                )],
+                crate::kernel::DeclaredResultType::none(),
+            );
             let input = KernelTermImport::default()
                 .structural_argument(&direct)
                 .unwrap();
@@ -3635,7 +3640,7 @@ mod tests {
             let signed = crate::kernel::RetainedInt64::from_read(read).expect("registered Int64");
             assert_ne!(
                 key,
-                call_key(PureFunctionArgument::Value(ProgramValue::Int64(signed)))
+                call_key(PureFunctionArgument::from(ProgramValue::Int64(signed)))
             );
             keys.push(key);
             assert!(!application.has_written_scalar_argument_output(0));
@@ -3649,7 +3654,7 @@ mod tests {
         }
         assert_eq!(keys[0], keys[1]);
         let complete = ProgramValue::uint64_literal(7).complete_word(cell);
-        let complete = PureFunctionArgument::Value(complete);
+        let complete = PureFunctionArgument::from(complete);
         assert!(
             KernelTermImport::default()
                 .structural_argument(&complete)
@@ -3722,14 +3727,20 @@ mod tests {
     fn boxed_uint64_literal_keeps_its_slot_and_does_not_open_written_output() {
         let _session = crate::kernel::VerificationSession::enter();
         let payload = RetainedUInt64::literal(u64::MAX);
-        let argument = PureFunctionArgument::Value(ProgramValue::UInt64(payload.clone()));
+        let argument = PureFunctionArgument::from(ProgramValue::UInt64(payload.clone()));
         let numeric = SharedMachineIntegerTerm::from_shared(
             MachineIntegerType::UInt64,
             roots::uint64_literal(u64::MAX),
         )
         .unwrap();
         assert_eq!(argument.machine_identity(), Some(numeric));
-        let app = SharedPureApplication::intern("literal_argument".into(), vec![argument]);
+        let app = SharedPureApplication::retained_slot_fixture(
+            "literal_argument".into(),
+            &[crate::kernel::ApplicationSlot::scalar_fixture(
+                ProgramValue::UInt64(payload.clone()),
+            )],
+            crate::kernel::DeclaredResultType::none(),
+        );
         let root = KernelTerm::written_call_argument(&app, 0);
         let exports = KernelTermExport::machine_export_count();
         for _ in 0..64 {
@@ -3759,12 +3770,15 @@ mod tests {
     #[test]
     fn closed_comparisons_read_literals_inside_producer_arguments() {
         let word = WrittenWordSlot::rewritten_argument(roots::int32_literal(u32::MAX)).unwrap();
-        let application = SharedPureApplication::intern(
+        let application = SharedPureApplication::retained_slot_fixture(
             "closed_arguments".into(),
-            vec![
-                PureFunctionArgument::Value(crate::kernel::int32(u32::MAX)),
-                PureFunctionArgument::Integer(IntegerTerm::constant(0.into()).into()),
+            &[
+                crate::kernel::ApplicationSlot::scalar_fixture(crate::kernel::int32(u32::MAX)),
+                crate::kernel::ApplicationSlot::new(PureFunctionArgument::Integer(
+                    IntegerTerm::constant(0.into()).into(),
+                )),
             ],
+            crate::kernel::DeclaredResultType::none(),
         );
         let format = MachineIntegerType::Int32;
         let zero = KernelTerm::integer_to_machine(
@@ -3924,7 +3938,7 @@ mod tests {
 
     #[test]
     fn checker_bridge_preserves_calls_and_machine_types() {
-        let input = PureFunctionArgument::Value(ProgramValue::UInt32(
+        let input = PureFunctionArgument::from(ProgramValue::UInt32(
             crate::kernel::RetainedUInt32::variable(Variable(70)),
         ));
         let call = IntegerTerm::PureFunctionApplication(SharedPureApplication::intern(

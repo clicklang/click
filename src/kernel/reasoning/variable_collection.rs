@@ -8540,7 +8540,7 @@ mod float_scope_summary_tests {
                     max,
                     "{format:?} {kind}: root"
                 );
-                let argument = PureFunctionArgument::Value(value);
+                let argument = PureFunctionArgument::from(value);
                 for mode in MODES {
                     let expected = variables(match mode {
                         FoldVariableRead::IntegerFree => &integer,
@@ -8606,7 +8606,7 @@ mod expression_pointer_value_tests {
         ));
         let slots = [WrittenWordSlot::mixed_call(
             "fields".into(),
-            [recorded, floating, converted].map(PureFunctionArgument::Value),
+            [recorded, floating, converted].map(PureFunctionArgument::from),
             DeclaredResultType::int32(),
         )];
         let exports = crate::omt_census::conversion_count();
@@ -8659,7 +8659,7 @@ mod expression_pointer_value_tests {
         ] {
             let native = ProgramValue::Pointer(pointer);
             let value = ExecutionValue::Shared(
-                KernelTermImport::default().argument(&PureFunctionArgument::Value(native.clone())),
+                KernelTermImport::default().argument(&PureFunctionArgument::from(native.clone())),
             );
             let mut retained = BTreeSet::new();
             collect_expression_value_bitvector_variables(&value, &mut retained);

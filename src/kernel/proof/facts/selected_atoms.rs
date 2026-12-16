@@ -807,7 +807,7 @@ mod tests {
         let expected = click_function_atom_key(
             "from_array",
             &[
-                PureFunctionArgument::Value(test_terms::int32_value(int32_var(variable))),
+                PureFunctionArgument::from(test_terms::int32_value(int32_var(variable))),
                 PureFunctionArgument::ArrayRef {
                     point: None,
                     pointer: ProgramValue::Pointer(pointer),
@@ -950,11 +950,11 @@ mod tests {
             &pointer,
             AddressObjectClass::NONE,
         );
-        let application = SharedPureApplication::intern_fixture(
+        let application = SharedPureApplication::slot_fixture(
             "opaque_body".into(),
-            vec![PureFunctionArgument::Value(ProgramValue::int32_variable(
-                Variable(1005397),
-            ))],
+            &[crate::kernel::ApplicationSlot::scalar_fixture(
+                ProgramValue::int32_variable(Variable(1005397)),
+            )],
         );
         let mut import = KernelTermImport::default();
         let call = import.machine_call(int32, &application);

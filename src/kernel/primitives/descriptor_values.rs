@@ -5010,7 +5010,7 @@ mod checked_uint64_constructor_tests {
         let _session = VerificationSession::enter();
         let origin = Address::symbolic(Variable(994_610));
         let source = ProgramValue::uint64_literal(u64::MAX).complete_word(origin.clone());
-        let argument = PureFunctionArgument::Value(source.clone());
+        let argument = PureFunctionArgument::from(source.clone());
         let term = KernelTermImport::default().argument(&argument);
 
         let exports = KernelTermExport::machine_export_count();

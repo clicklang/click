@@ -17229,7 +17229,7 @@ mod float_value_tests {
             ),
         )
         .into_term();
-        let observed = KernelTerm::observed_written_argument_for_test(PureFunctionArgument::Value(
+        let observed = KernelTerm::observed_written_argument_for_test(PureFunctionArgument::from(
             KernelTermExport::float(&root).unwrap(),
         ));
         for term in [&root, &observed] {

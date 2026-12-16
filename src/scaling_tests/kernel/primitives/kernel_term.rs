@@ -118,7 +118,7 @@ fn machine_term_bridge_is_linear_in_explicit_tree_size() {
                     roots::int32_literal(1),
                 );
             }
-            let source = PureFunctionArgument::Value(roots::int32_value(bits));
+            let source = PureFunctionArgument::from(roots::int32_value(bits));
             let (restored, work) = crate::instrumentation::measure_deterministic_work(|| {
                 let term = KernelTermImport::default().argument(&source);
                 KernelTermExport::default().argument(&term).unwrap()
@@ -146,7 +146,7 @@ fn specialized_cast_bridge_is_linear_beside_unrelated_terms() {
                     roots::legacy_cast(MachineCastSpelling::UInt64From32, bits),
                 );
             }
-            let source = PureFunctionArgument::Value(roots::uint32_value(bits));
+            let source = PureFunctionArgument::from(roots::uint32_value(bits));
             let (restored, work) = crate::instrumentation::measure_deterministic_work(|| {
                 let term = KernelTermImport::default().argument(&source);
                 KernelTermExport::default().argument(&term).unwrap()
@@ -207,9 +207,10 @@ fn integer_conversion_bridge_scales_with_shared_operand() {
             for _ in 0..size {
                 value = IntegerTerm::Add(value.clone(), value).into();
             }
-            let source = PureFunctionArgument::Value(roots::int32_value(
-                roots::integer_to_machine(MachineIntegerType::Int32, value),
-            ));
+            let source = PureFunctionArgument::from(roots::int32_value(roots::integer_to_machine(
+                MachineIntegerType::Int32,
+                value,
+            )));
             let (restored, work) = crate::instrumentation::measure_deterministic_work(|| {
                 let term = KernelTermImport::default().argument(&source);
                 KernelTermExport::default().argument(&term).unwrap()
@@ -238,7 +239,7 @@ fn boolean_conversion_bridge_is_linear_in_explicit_conditions() {
                     crate::kernel::StoredConditionTerm::constant(false),
                 );
             }
-            let source = PureFunctionArgument::Value(roots::int32_value(
+            let source = PureFunctionArgument::from(roots::int32_value(
                 KernelTerm::bool_cast(MachineIntegerType::Int32, condition.kernel_operand())
                     .unwrap(),
             ));

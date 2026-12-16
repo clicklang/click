@@ -259,7 +259,7 @@ mod tests {
                 ),
             );
             let root =
-                KernelTermImport::default().argument(&PureFunctionArgument::Value(value.clone()));
+                KernelTermImport::default().argument(&PureFunctionArgument::from(value.clone()));
             let expression =
                 raise_kernel_term(&root, ParameterBinding::default(), &state, &BTreeMap::new())
                     .unwrap();

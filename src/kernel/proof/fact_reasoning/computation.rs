@@ -2191,7 +2191,7 @@ mod tests {
             Some(variable)
         );
         // The numeric projection of a pointer record is not a scalar binder.
-        let projection = KernelTermImport::default().argument(&PureFunctionArgument::Value(
+        let projection = KernelTermImport::default().argument(&PureFunctionArgument::from(
             scalar.complete_word(Address::symbolic(variable)),
         ));
         assert_eq!(constructor_payload_variable(&projection), None);

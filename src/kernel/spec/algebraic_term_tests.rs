@@ -1639,12 +1639,15 @@ fn enum_projection_keeps_exact_and_fact_selected_scalar_fields() {
         panic!("owned scalar field");
     };
     let direct = construct(direct_field.clone());
-    let application = SharedPureApplication::intern(
+    let application = SharedPureApplication::retained_slot_fixture(
         "enum_field_read".into(),
-        vec![
-            PureFunctionArgument::Value(crate::kernel::int32(word)),
-            PureFunctionArgument::Value(crate::kernel::test_terms::int32_literal_value(23)),
+        &[
+            crate::kernel::ApplicationSlot::scalar_fixture(crate::kernel::int32(word)),
+            crate::kernel::ApplicationSlot::scalar_fixture(
+                crate::kernel::test_terms::int32_literal_value(23),
+            ),
         ],
+        crate::kernel::DeclaredResultType::none(),
     );
     let call = KernelTermImport::for_exact_field_inputs().boolean_call(&application);
     let field = &call.children()[0];

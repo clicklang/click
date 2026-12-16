@@ -5600,7 +5600,7 @@ mod boolean_cast_dependency_tests {
         );
         let exports = KernelTermExport::machine_export_count();
         for argument in [
-            PureFunctionArgument::Value(crate::kernel::test_terms::int32_value(&root)),
+            PureFunctionArgument::from(crate::kernel::test_terms::int32_value(&root)),
             PureFunctionArgument::from(
                 SharedMachineIntegerTerm::from_shared(MachineIntegerType::Int32, root).unwrap(),
             ),

@@ -1954,7 +1954,7 @@ mod tests {
             )
             .into();
             let root = crate::kernel::test_terms::integer_to_machine(destination, operand);
-            let source = PureFunctionArgument::Value(
+            let source = PureFunctionArgument::from(
                 wrap_root(destination, &root).expect("integer conversion"),
             );
             let common = KernelTermImport::default().argument(&source);
@@ -2066,7 +2066,7 @@ mod tests {
                     operator,
                     [variable.clone(), constant.clone()],
                 );
-                let source = PureFunctionArgument::Value(
+                let source = PureFunctionArgument::from(
                     wrap_root(format, &root).expect("machine operation"),
                 );
                 let common = KernelTermImport::default().argument(&source);
@@ -2091,7 +2091,7 @@ mod tests {
                 KernelTerm::written_machine_literal(MachineIntegerType::UInt32, 1),
             ],
         );
-        let source = PureFunctionArgument::Value(
+        let source = PureFunctionArgument::from(
             wrap_root(MachineIntegerType::UInt32, &root)
                 .expect("unsigned result of int32 addition"),
         );
@@ -2117,7 +2117,7 @@ mod tests {
         for (spelling, source, destination) in casts {
             let operand = t::machine_variable(source, Variable(991103));
             let cast = t::legacy_cast(spelling, operand.clone());
-            let value = PureFunctionArgument::Value(
+            let value = PureFunctionArgument::from(
                 wrap_root(destination, &cast).expect("specialized cast"),
             );
             let common = KernelTermImport::default().argument(&value);
@@ -2140,9 +2140,8 @@ mod tests {
             );
             assert_eq!(KernelTermImport::default().argument(&value), common);
             let generic = t::machine_cast(source, destination, operand);
-            let generic = PureFunctionArgument::Value(
-                wrap_root(destination, &generic).expect("generic cast"),
-            );
+            let generic =
+                PureFunctionArgument::from(wrap_root(destination, &generic).expect("generic cast"));
             assert_ne!(KernelTermImport::default().argument(&generic), common);
         }
     }
@@ -2154,7 +2153,7 @@ mod tests {
                 .expect("declared variable"),
         )
         .complete_word(Address::symbolic(Variable(991102)));
-        let source = PureFunctionArgument::Value(value);
+        let source = PureFunctionArgument::from(value);
         let term = KernelTermImport::default().argument(&source);
         assert!(matches!(term.node(), KernelTermNode::NativeDescriptor(_)));
         assert_eq!(KernelTermExport::default().argument(&term).unwrap(), source);
@@ -2168,7 +2167,7 @@ mod tests {
             MachineIntegerType::UInt64,
             t::int32_literal(u32::MAX),
         );
-        let source = PureFunctionArgument::Value(t::uint64_value(cast.clone()));
+        let source = PureFunctionArgument::from(t::uint64_value(cast.clone()));
         let term = KernelTermImport::default().argument(&source);
         assert_eq!(term, cast);
         assert_eq!(

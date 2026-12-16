@@ -121,7 +121,7 @@ fn float_arithmetic_machine_boundaries_reuse_the_typed_operands() {
                 input = KernelTerm::float_negate(format, input).unwrap();
             }
             let exports = KernelTermExport::float_export_count();
-            let argument = PureFunctionArgument::Value(format.retain(input.clone()));
+            let argument = PureFunctionArgument::from(format.retain(input.clone()));
             let (root, import_work) = crate::instrumentation::measure_deterministic_work(|| {
                 KernelTermImport::default().argument(&argument)
             });
@@ -213,7 +213,7 @@ fn float_conversion_chains_preserve_shared_operands_without_exports() {
         });
         assert!(export_work <= 3 * size + 4, "{size}: {export_work}");
         let (again, import_work) = crate::instrumentation::measure_deterministic_work(|| {
-            KernelTermImport::default().argument(&PureFunctionArgument::Value(native))
+            KernelTermImport::default().argument(&PureFunctionArgument::from(native))
         });
         assert_eq!(again, root);
         assert!(import_work <= 5 * size + 8, "{size}: {import_work}");
@@ -372,7 +372,7 @@ fn float_call_import_and_export_reuse_each_typed_argument() {
         }
         let call = KernelTerm::float_call(format, "step".into(), vec![(child.clone(), None)]);
         let exports = KernelTermExport::float_export_count();
-        let argument = PureFunctionArgument::Value(format.retain(call.clone()));
+        let argument = PureFunctionArgument::from(format.retain(call.clone()));
         let (root, import_work) = crate::instrumentation::measure_deterministic_work(|| {
             KernelTermImport::default().argument(&argument)
         });
