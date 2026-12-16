@@ -375,40 +375,9 @@ pub(crate) fn resources_directly_match(
                     .zip(right.arguments().roots().chain(right.fields().roots()))
                     .all(|(a, b)| resource_field_roots_proven_equal(a, b, assumptions))
         }
-        (
-            Resource::Composite {
-                name: left_name,
-                arguments: left_arguments,
-            },
-            Resource::Composite {
-                name: right_name,
-                arguments: right_arguments,
-            },
-        )
-        | (
-            Resource::Token {
-                name: left_name,
-                arguments: left_arguments,
-            },
-            Resource::Token {
-                name: right_name,
-                arguments: right_arguments,
-            },
-        ) => {
-            left_name == right_name
-                && left_arguments.len() == right_arguments.len()
-                && left_arguments
-                    .iter()
-                    .zip(right_arguments.iter())
-                    .all(|(left, right)| match (left, right) {
-                        (
-                            crate::kernel::ResourceFieldValue::Program(left),
-                            crate::kernel::ResourceFieldValue::Program(right),
-                        ) => values_match(left, right),
-                        _ => resource_field_values_proven_equal(left, right, assumptions),
-                    })
-        }
-        _ => false,
+        _ => left.composite_or_token_matches(right, values_match, |a, b| {
+            resource_field_values_proven_equal(a, b, assumptions)
+        }),
     }
 }
 

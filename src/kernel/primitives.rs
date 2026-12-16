@@ -14318,6 +14318,44 @@ impl Resource {
         Self::Star(super::resource_conjunction::intern(left, right))
     }
 
+    pub(in crate::kernel) fn composite_or_token_matches(
+        &self,
+        other: &Self,
+        program_matches: impl Fn(&ProgramValue, &ProgramValue) -> bool,
+        other_matches: impl Fn(ResourceFieldValue<'_>, ResourceFieldValue<'_>) -> bool,
+    ) -> bool {
+        let (left, right) = match (self, other) {
+            (
+                Self::Composite {
+                    name: a,
+                    arguments: left,
+                },
+                Self::Composite {
+                    name: b,
+                    arguments: right,
+                },
+            )
+            | (
+                Self::Token {
+                    name: a,
+                    arguments: left,
+                },
+                Self::Token {
+                    name: b,
+                    arguments: right,
+                },
+            ) if a == b => (left, right),
+            _ => return false,
+        };
+        left.len() == right.len()
+            && left.iter().zip(right.iter()).all(|(a, b)| match (a, b) {
+                (ResourceFieldValue::Program(a), ResourceFieldValue::Program(b)) => {
+                    program_matches(a, b)
+                }
+                _ => other_matches(a, b),
+            })
+    }
+
     /// The resource's name in a diagnostic, with no argument or address
     /// spelling: the kernel has no source names for those.
     pub(crate) fn diagnostic_name(&self) -> &str {
