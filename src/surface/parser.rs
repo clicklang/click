@@ -16176,18 +16176,7 @@ impl Parser {
                 "aggregate struct and union field places are not supported; name a leaf field instead",
             ));
         }
-        if matches!(
-            field.interface_type,
-            InterfaceType::Int32Array(_)
-                | InterfaceType::CharArray(_, _)
-                | InterfaceType::UInt8Array(_)
-                | InterfaceType::Int128Array(_)
-                | InterfaceType::Int64Array(_, _)
-                | InterfaceType::UInt128Array(_)
-                | InterfaceType::UInt64Array(_, _)
-                | InterfaceType::Float32Array(_)
-                | InterfaceType::Float64Array(_)
-        ) {
+        if inline_array_element(field.interface_type).is_some() {
             let width = match field.interface_type {
                 InterfaceType::Int64Array(_, _)
                 | InterfaceType::UInt64Array(_, _)
@@ -20330,27 +20319,19 @@ fn field_has_direct_memory_place(field: &ResolvedField) -> bool {
     if field.struct_name.is_some() || field.union_name.is_some() {
         return false;
     }
-    matches!(
-        field.interface_type,
-        InterfaceType::Int8
-            | InterfaceType::Int16
-            | InterfaceType::Int32
-            | InterfaceType::Char(_)
-            | InterfaceType::UInt8
-            | InterfaceType::UInt16
-            | InterfaceType::UInt32
-            | InterfaceType::Int64(_)
-            | InterfaceType::UInt64(_)
-            | InterfaceType::Int32Array(_)
-            | InterfaceType::Int128Array(_)
-            | InterfaceType::Int64Array(_, _)
-            | InterfaceType::UInt128Array(_)
-            | InterfaceType::UInt64Array(_, _)
-            | InterfaceType::CharArray(_, _)
-            | InterfaceType::UInt8Array(_)
-            | InterfaceType::Float32Array(_)
-            | InterfaceType::Float64Array(_)
-    )
+    inline_array_element(field.interface_type).is_some()
+        || matches!(
+            field.interface_type,
+            InterfaceType::Int8
+                | InterfaceType::Int16
+                | InterfaceType::Int32
+                | InterfaceType::Char(_)
+                | InterfaceType::UInt8
+                | InterfaceType::UInt16
+                | InterfaceType::UInt32
+                | InterfaceType::Int64(_)
+                | InterfaceType::UInt64(_)
+        )
 }
 
 /// The written subscripts of a multidimensional array place, with the
@@ -20381,16 +20362,21 @@ fn scalar_array_field_element(field: &ResolvedField) -> Option<(u32, ProgramType
     if field.struct_name.is_some() || field.union_name.is_some() || field.array_shape.is_none() {
         return None;
     }
-    match field.interface_type {
-        InterfaceType::Int32Array(_) => Some((4, ProgramType::Int32)),
-        InterfaceType::Int64Array(_, _) => Some((8, ProgramType::Int64)),
-        InterfaceType::Int128Array(_) => Some((16, ProgramType::Int128)),
-        InterfaceType::UInt64Array(_, _) => Some((8, ProgramType::UInt64)),
-        InterfaceType::UInt128Array(_) => Some((16, ProgramType::UInt128)),
-        InterfaceType::CharArray(plain, _) => Some((1, plain.byte_type().to_kernel_type())),
-        InterfaceType::UInt8Array(_) => Some((1, ProgramType::UInt8)),
-        InterfaceType::Float32Array(_) => Some((4, ProgramType::Float32)),
-        InterfaceType::Float64Array(_) => Some((8, ProgramType::Float64)),
+    let element = inline_array_element(field.interface_type)?;
+    Some((element.byte_width(), element))
+}
+
+fn inline_array_element(ty: InterfaceType) -> Option<ProgramType> {
+    match ty {
+        InterfaceType::Int32Array(_)
+        | InterfaceType::Int64Array(..)
+        | InterfaceType::Int128Array(_)
+        | InterfaceType::UInt64Array(..)
+        | InterfaceType::UInt128Array(_)
+        | InterfaceType::CharArray(..)
+        | InterfaceType::UInt8Array(_)
+        | InterfaceType::Float32Array(_)
+        | InterfaceType::Float64Array(_) => Some(ty.pointee_type()?.to_kernel_type()),
         _ => None,
     }
 }
