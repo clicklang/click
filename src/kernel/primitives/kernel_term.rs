@@ -1297,13 +1297,9 @@ impl NodeKey {
     }
 }
 
-/// Immediate expression operands; unmigrated leaves remain opaque.
-/// Whether a leaf's native payload names a binder. Each answer reads the
-/// payload's own construction-time flag (an address, its offset, or an
-/// application identity), so this reads only the node being interned.
-// TODO(M5): written machine, imported scalar and native descriptor payloads
-// are native trees with no construction-time flag; a binder in them is not
-// seen here. They go away with the native machine type.
+/// Whether a retained payload names a binder. Each answer uses a flag
+/// stored on the selected producer, address or application at construction.
+// TODO(M5): native descriptors without a typed producer lack a scope flag.
 fn payload_mentions_binder(node: &KernelTermNode) -> bool {
     let pointer = |value: &SharedPointer| {
         let value = value.node();
@@ -1320,6 +1316,12 @@ fn payload_mentions_binder(node: &KernelTermNode) -> bool {
         }
         KernelTermNode::MemoryLoad { address, .. }
         | KernelTermNode::IntegerAddress { address, .. } => address.mentions_binder(),
+        KernelTermNode::WrittenMachine(word) => word.source.mentions_binder(),
+        KernelTermNode::ImportedScalar(scalar) => scalar.source.input.mentions_binder(),
+        KernelTermNode::MachineObservationInput { observation, .. } => {
+            observation.mentions_binder()
+        }
+        KernelTermNode::ApplicationCount(count) => count.application.mentions_binder(),
         KernelTermNode::CallArgument(argument) => argument.application.mentions_binder(),
         KernelTermNode::ObservedArgument(observed) => observed.0.mentions_binder(),
         _ => false,

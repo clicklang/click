@@ -23,15 +23,25 @@ pub(super) enum WrittenWordInput {
 pub(crate) struct WrittenWordCall {
     name: String,
     slots: Arc<[WrittenWordSlot]>,
+    mentions_binder: bool,
     argument: OnceLock<KernelTerm>,
     exact_key: OnceLock<Option<exact_call::ExactCallKey>>,
 }
 
 impl WrittenWordCall {
     fn new(name: String, slots: impl IntoIterator<Item = WrittenWordSlot>) -> Self {
+        let mut mentions_binder = false;
+        let slots: Arc<[_]> = slots
+            .into_iter()
+            .inspect(|slot| {
+                mentions_binder |= slot.mentions_binder();
+            })
+            .collect();
+        crate::instrumentation::record_deterministic_work(slots.len());
         Self {
             name,
-            slots: slots.into_iter().collect(),
+            slots,
+            mentions_binder,
             argument: OnceLock::new(),
             exact_key: OnceLock::new(),
         }
@@ -43,6 +53,7 @@ impl WrittenWordCall {
         Self {
             name: self.name.clone(),
             slots: self.slots.clone(),
+            mentions_binder: self.mentions_binder,
             argument: OnceLock::new(),
             exact_key: OnceLock::new(),
         }
@@ -85,6 +96,7 @@ impl WrittenWordCall {
 pub(crate) struct WrittenMixedCall {
     name: String,
     slots: Arc<[ApplicationSlot]>,
+    mentions_binder: bool,
     /// The callee's declared result type, kept from the written call.
     declared: crate::kernel::DeclaredResultType,
     argument: OnceLock<KernelTerm>,
@@ -98,14 +110,30 @@ impl WrittenMixedCall {
     ) -> Self {
         // Build each algebraic argument's key now, so the leaf's key
         // compares keys and never builds one while hashed.
+        let mut mentions_binder = false;
+        crate::instrumentation::record_deterministic_work(slots.len());
         for slot in slots.iter() {
-            if let ApplicationSlot::Input(PureFunctionArgument::Algebraic(argument)) = slot {
-                argument.storage_key();
-            }
+            mentions_binder |= match slot {
+                ApplicationSlot::Scalar { producer, .. } => producer
+                    .written_operand_root()
+                    .is_some_and(KernelTerm::mentions_binder),
+                ApplicationSlot::Input(PureFunctionArgument::SharedMachine(word)) => {
+                    word.0.mentions_binder()
+                }
+                ApplicationSlot::Input(PureFunctionArgument::Integer(value)) => {
+                    value.root().mentions_binder()
+                }
+                ApplicationSlot::Input(PureFunctionArgument::Algebraic(argument)) => {
+                    argument.storage_key();
+                    argument.root().is_some_and(KernelTerm::mentions_binder)
+                }
+                ApplicationSlot::Input(_) => false,
+            };
         }
         Self {
             name,
             slots,
+            mentions_binder,
             declared,
             argument: OnceLock::new(),
         }
@@ -168,6 +196,7 @@ impl WrittenMixedCall {
             let retained = Self {
                 name: self.name.clone(),
                 slots: self.slots.clone(),
+                mentions_binder: self.mentions_binder,
                 declared: self.declared.clone(),
                 argument: OnceLock::new(),
             };
@@ -180,6 +209,13 @@ impl WrittenMixedCall {
 }
 
 impl WrittenWordInput {
+    pub(super) fn mentions_binder(&self) -> bool {
+        match self {
+            Self::Word(slot) => slot.mentions_binder(),
+            Self::Call(call) => call.mentions_binder,
+        }
+    }
+
     pub(super) fn from_call(
         name: String,
         slots: impl IntoIterator<Item = WrittenWordSlot>,
@@ -364,6 +400,21 @@ impl WrittenWordSlot {
             arguments.into_iter().map(ApplicationSlot::new).collect(),
             declared,
         ))
+    }
+
+    // Read only this input. A nested call already summarized its own slots.
+    fn mentions_binder(&self) -> bool {
+        match self {
+            Self::Call(call) => call.mentions_binder,
+            Self::MixedCall(call) => call.mentions_binder,
+            Self::Produced(word) => word.operand_root().mentions_binder(),
+            Self::Leaf(leaf, ..) => leaf.argument().1.root().mentions_binder(),
+            Self::Float(root) => root.mentions_binder(),
+            Self::Read(read, _) => read.address().shared().mentions_binder(),
+            Self::Address(address, ..) => address.shared().mentions_binder(),
+            Self::IntegerConversion(value, ..) => value.root().mentions_binder(),
+            Self::BoolCast(_, guard, _) => guard.root().is_some_and(KernelTerm::mentions_binder),
+        }
     }
 
     /// The selected expression of an argument that has a root. Unsized
