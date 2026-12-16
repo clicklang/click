@@ -219,7 +219,9 @@ impl KernelTerm {
     ) -> Self {
         let root = KernelTermImport::for_exact_field_inputs().machine(format, value);
         if matches!(root.node(), KernelTermNode::MemoryLoad { .. }) {
-            root.0.machine_leaf.get_or_init(|| value.clone());
+            root.0.machine_leaf.select_read(|| {
+                WrittenMachineRead::from_word(value.clone()).expect("compared memory read")
+            });
         }
         root
     }
@@ -227,8 +229,12 @@ impl KernelTerm {
     /// A previously selected native read can outlive its load interner. Keep
     /// its existing load identity when projecting a storage key in another arena.
     pub(in crate::kernel) fn selected_read_load(&self) -> Option<&Load> {
+        Some(self.selected_read()?.borrowed_identity().0)
+    }
+
+    fn selected_read(&self) -> Option<&WrittenMachineRead> {
         match self.0.machine_leaf.0.get()? {
-            MachineLeaf::Old(OldMachineTerm::MemoryLoad(_, cell, _)) => Some(cell.load()),
+            MachineLeaf::Read(read) => Some(read),
             _ => None,
         }
     }
@@ -315,10 +321,9 @@ impl KernelTerm {
         else {
             return None;
         };
-        if let Some(MachineLeaf::Old(OldMachineTerm::MemoryLoad(point, address, kind))) =
-            self.0.machine_leaf.0.get()
-        {
-            return Some((point.point(), address.address().clone(), *kind));
+        if let Some(read) = self.selected_read() {
+            let (point, address, kind) = read.written_read_parts();
+            return Some((point, address.clone(), kind));
         }
         Some((point, address.export().ok()?, kind))
     }
@@ -333,10 +338,8 @@ impl KernelTerm {
         else {
             return None;
         };
-        if let Some(MachineLeaf::Old(OldMachineTerm::MemoryLoad(point, address, kind))) =
-            self.0.machine_leaf.0.get()
-        {
-            return Some((point.point(), address.address(), *kind));
+        if let Some(read) = self.selected_read() {
+            return Some(read.written_read_parts());
         }
         Some((point, address.written().ok()?, kind))
     }
@@ -369,12 +372,7 @@ impl KernelTerm {
 
     /// Recover a held read without initializing a compatibility leaf.
     pub(in crate::kernel) fn held_machine_read(&self) -> Option<WrittenMachineRead> {
-        let MachineLeaf::Old(word @ OldMachineTerm::MemoryLoad(..)) =
-            self.0.machine_leaf.0.get()?
-        else {
-            return None;
-        };
-        WrittenMachineRead::from_word(word.clone()).ok()
+        self.selected_read().cloned()
     }
 
     /// Inspect just the operand selected by a comparison. A raw descriptor can
@@ -428,9 +426,9 @@ impl KernelTerm {
         ))
     }
 
-    /// Selected native read leaf for consumers still using the native atom
-    /// interface. Never expands a surrounding shared arithmetic expression.
-    pub(crate) fn machine_read_leaf(&self) -> Option<&OldMachineTerm> {
+    /// Pin the addressed load on this root for consumers that require its
+    /// identity across arenas. Inspecting an unselected descriptor stays cold.
+    pub(in crate::kernel) fn cache_descriptor_read(&self) -> Option<&WrittenMachineRead> {
         let IntegerReadForm::Descriptor {
             point,
             address,
@@ -439,13 +437,12 @@ impl KernelTerm {
         else {
             return None;
         };
-        Some(self.0.machine_leaf.get_or_init(|| {
+        Some(self.0.machine_leaf.select_read(|| {
             WrittenMachineRead::exported(
                 point.clone(),
                 Box::new(address.export().expect("retained read address")),
                 kind,
             )
-            .into_word()
         }))
     }
 
@@ -454,12 +451,8 @@ impl KernelTerm {
         self.0.machine_leaf.0.get().is_some()
     }
 
-    /// Whether this root exported a machine leaf: a written word
-    /// (`MachineLeaf::Old`) or comparison operands
-    /// (`MachineLeaf::PredicateOperands`). A retained call application
-    /// (`MachineLeaf::Application`, `MachineLeaf::BooleanApplication`) is the
-    /// root's own producer descriptor, not an export. A new variant must
-    /// choose a side here.
+    /// True for written output and test comparison pairs. A retained read
+    /// or call stores the producer descriptor directly.
     #[cfg(test)]
     pub(crate) fn has_exported_machine_leaf(&self) -> bool {
         self.0.machine_leaf.has_export()

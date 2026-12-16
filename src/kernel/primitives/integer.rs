@@ -4366,11 +4366,14 @@ mod tests {
                 ))
             });
             assert_eq!(first, second);
-            let key =
-                crate::kernel::execution_value::storage_keys::ScalarStorageKey::mixed_call(&first);
+            let key = crate::kernel::execution_value::storage_keys::ScalarStorageKey::captured_call(
+                &first,
+            );
             assert_eq!(
                 key,
-                crate::kernel::execution_value::storage_keys::ScalarStorageKey::mixed_call(&second)
+                crate::kernel::execution_value::storage_keys::ScalarStorageKey::captured_call(
+                    &second
+                )
             );
             for application in [&first, &second] {
                 let ApplicationArguments::Slots { slots, .. } = &application.0.arguments else {

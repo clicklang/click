@@ -606,6 +606,7 @@ impl Hash for KernelObservedArgument {
 struct MachineLeafCache(std::sync::OnceLock<MachineLeaf>);
 enum MachineLeaf {
     Old(OldMachineTerm),
+    Read(WrittenMachineRead),
     Application(SharedPureApplication),
     BooleanApplication(Arc<PureApplicationIdentity>),
     #[cfg(test)]
@@ -616,16 +617,30 @@ impl MachineLeafCache {
         match self.0.get_or_init(|| MachineLeaf::Old(build())) {
             MachineLeaf::Old(value) => value,
             MachineLeaf::Application(application) => application.native_call(),
-            MachineLeaf::BooleanApplication(_) => unreachable!("machine operand"),
+            MachineLeaf::BooleanApplication(_) | MachineLeaf::Read(_) => {
+                unreachable!("written leaf")
+            }
             #[cfg(test)]
             MachineLeaf::PredicateOperands(..) => unreachable!("machine operand"),
         }
     }
+    fn select_read(&self, build: impl FnOnce() -> WrittenMachineRead) -> &WrittenMachineRead {
+        let MachineLeaf::Read(read) = self.0.get_or_init(|| MachineLeaf::Read(build())) else {
+            unreachable!("an integer read holds a read descriptor")
+        };
+        read
+    }
+
     #[cfg(test)]
     fn has_export(&self) -> bool {
         match self.0.get() {
             Some(MachineLeaf::Old(_) | MachineLeaf::PredicateOperands(..)) => true,
-            Some(MachineLeaf::Application(_) | MachineLeaf::BooleanApplication(_)) | None => false,
+            Some(
+                MachineLeaf::Read(_)
+                | MachineLeaf::Application(_)
+                | MachineLeaf::BooleanApplication(_),
+            )
+            | None => false,
         }
     }
     fn retain_application(&self, application: &SharedPureApplication) {
@@ -3518,7 +3533,7 @@ mod tests {
                 )
                 .scalar_storage_key()
             };
-            let key = ScalarStorageKey::mixed_call(&application);
+            let key = ScalarStorageKey::captured_call(&application);
             assert_eq!(key, call_key(direct));
             let signed = crate::kernel::RetainedInt64::from_read(read).expect("registered Int64");
             assert_ne!(

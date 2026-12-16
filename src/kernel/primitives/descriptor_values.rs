@@ -4916,7 +4916,7 @@ fn exact_written_read_names_only_a_registered_load() {
             .unwrap();
     assert!(wrong_carrier.exact_written_read().is_none());
     assert_eq!(KernelTermExport::machine_export_count(), exports);
-    assert!(raw.machine_read_leaf().is_some());
+    assert!(raw.cache_descriptor_read().is_some());
 }
 
 #[test]

@@ -441,7 +441,7 @@ mod tests {
                 for (slot, i) in order.into_iter().enumerate() {
                     let root = &roots[slot];
                     if warm {
-                        root.machine_read_leaf().unwrap();
+                        root.cache_descriptor_read().unwrap();
                     }
                     let observation = for_operand(MachineOperandView::Shared(root)).unwrap();
                     assert_eq!(observation.point.read_version_id(), site.read_version_id());

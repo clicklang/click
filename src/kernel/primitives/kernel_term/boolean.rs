@@ -951,24 +951,25 @@ impl KernelTermExport {
             KernelTermNode::BoolCast { .. } => {
                 term.written_bool_cast().ok_or("Boolean cast operand")
             }
-            KernelTermNode::MemoryLoad { .. } => {
-                Ok(term.machine_read_leaf().expect("read descriptor").clone())
-            }
+            KernelTermNode::MemoryLoad { .. } => Ok(term
+                .cache_descriptor_read()
+                .expect("read descriptor")
+                .clone()
+                .into_word()),
             KernelTermNode::MachineCast {
                 encoding: crate::kernel::MachineCastSpelling::Generic,
                 source,
                 destination,
                 operand,
             } if crate::kernel::is_narrow_widening32(*source, *destination)
-                && let Some(read @ OldMachineTerm::MemoryLoad(_, _, kind)) =
-                    operand.machine_read_leaf()
-                && LoadKind::of_type(source.program_type()) == Some(*kind) =>
+                && let Some(read) = operand.cache_descriptor_read()
+                && LoadKind::of_type(source.program_type()) == Some(read.borrowed_identity().1) =>
             {
                 Ok(OldMachineTerm::cast_node(
                     crate::kernel::MachineCastSpelling::Generic,
                     *source,
                     *destination,
-                    read.clone(),
+                    read.clone().into_word(),
                 ))
             }
             _ => Self::machine(term),

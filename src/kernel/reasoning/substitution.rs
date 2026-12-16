@@ -6356,7 +6356,7 @@ mod machine_integer_substitution_tests {
         let replacement_root = crate::kernel::test_terms::int32_literal(7);
         for warm in [false, true] {
             if warm {
-                read_root.machine_read_leaf();
+                read_root.cache_descriptor_read();
                 address_root.machine_conversion_leaf();
             }
             let rewrite = |root: &KernelTerm| {
