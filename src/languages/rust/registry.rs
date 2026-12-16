@@ -602,13 +602,26 @@ fn compile(
                 if proc_macro {
                     result.trust.proc_macros.insert(label(&package_id)?);
                 }
-                for path in filenames {
-                    let ext = path.extension().and_then(|e| e.to_str());
-                    if (proc_macro && matches!(ext, Some("so" | "dylib")))
-                        || (ext == Some("rlib") && path.starts_with(temp.join(TARGET)))
-                    {
-                        result.libraries.insert(package_id.clone(), path);
-                    }
+                // Cargo may put only a metadata stub in the rlib. Charon and
+                // dep-info need the target metadata, while a host proc macro
+                // must still be loaded from its dynamic library.
+                let artifact = if proc_macro {
+                    filenames.iter().find(|path| {
+                        matches!(
+                            path.extension().and_then(|ext| ext.to_str()),
+                            Some("so" | "dylib")
+                        )
+                    })
+                } else {
+                    ["rmeta", "rlib"].into_iter().find_map(|ext| {
+                        filenames.iter().find(|path| {
+                            path.starts_with(temp.join(TARGET))
+                                && path.extension().is_some_and(|actual| actual == ext)
+                        })
+                    })
+                };
+                if let Some(path) = artifact {
+                    result.libraries.insert(package_id, path.clone());
                 }
             }
             Message::Other => {}
@@ -762,12 +775,18 @@ pub(super) fn capture(
     runtime.check(&root, LIMITS)?;
     let keys = package_keys(&nodes, &names, root_id)?;
     let outputs = compile(runtime, &root, unit, temp.path(), &meta, root_id, &keys)?;
+    // Newer Cargo versions place each dependency in its own directory.
+    // Use the reported paths for transitive crates and proc macros too.
+    let mut flags: Vec<_> = outputs
+        .libraries
+        .values()
+        .filter_map(|path| path.parent())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .map(|dir| format!("-Ldependency={}", dir.display()))
+        .collect();
     for n in nodes {
         let (p, lib) = names[&n.id];
-        let mut flags = vec![
-            format!("-Ldependency={}/{TARGET}/debug/deps", temp.path().display()),
-            format!("-Ldependency={}/debug/deps", temp.path().display()),
-        ];
         let mut dependencies = Vec::new();
         for edge in n.normal() {
             let dep = &keys[&edge.pkg];
