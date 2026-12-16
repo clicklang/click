@@ -793,6 +793,7 @@ fn returned_proposition_event(
     proposition: Proposition,
 ) -> CheckedExecutionEvent {
     CheckedExecutionEvent::ReturnProposition(Box::new(CheckedReturnProposition {
+        openings: Default::default(),
         base: base.clone(),
         context: context.clone(),
         proof: super::super::CheckedProposition::new(
