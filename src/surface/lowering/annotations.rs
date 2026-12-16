@@ -5121,6 +5121,15 @@ pub(in crate::surface) fn lower_surface_integer_term(
         match expression {
             SyntaxTerm::IntegerContext(value) => lower(value, integer_values, locals, importer),
             SyntaxTerm::IntegerLiteral(value) => {
+                // A machine-sized decimal needs only a linear digit scan.
+                // Keep the arbitrary-precision parser for the full syntax
+                // and for values that do not fit in one word.
+                if value.len() <= 20
+                    && let Ok(word) = value.parse::<u64>()
+                {
+                    check_integer_lowering_work(value.len())?;
+                    return Ok(KernelTerm::integer_literal(num_bigint::BigInt::from(word)));
+                }
                 check_integer_lowering_work(
                     value.len().saturating_mul(value.len().saturating_add(4)),
                 )?;
