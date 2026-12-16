@@ -77,9 +77,11 @@ impl std::fmt::Debug for BooleanOperandView<'_> {
                 KernelFloatType::Float32 => "Float32",
                 KernelFloatType::Float64 => "Float64",
             };
-            let written =
-                predicate.map_operands(|operand| operand.written_operand().expect("float operand"));
-            return f.debug_tuple(name).field(&written).finish();
+            let operands = predicate.map_operands(|operand| match operand.producer() {
+                FloatOperandView::Native(_, word) => MachineOperandView::Old(word),
+                FloatOperandView::Shared(root) => MachineOperandView::Shared(root),
+            });
+            return f.debug_tuple(name).field(&operands).finish();
         }
         if let Some([left, right]) = self.written_algebraic_equality() {
             return f

@@ -2354,7 +2354,7 @@ impl SharedMachineIntegerTerm {
     /// compatibility reader has since materialized the retained producer.
     /// A structural read can recover a declaration supplied alongside a
     /// numeric observation even if extra compatibility outputs were requested.
-    pub(in crate::kernel) fn supplied_root(&self) -> Option<&KernelTerm> {
+    fn supplied_root(&self) -> Option<&KernelTerm> {
         let root = match &self.0.operand {
             MachineIntegerOperand::Shared { native_source, .. } => match native_source.get()? {
                 MachineIntegerNativeSource::Written(MachineWordSpelling::Supplied(input)) => input,
@@ -2367,6 +2367,12 @@ impl SharedMachineIntegerTerm {
             WrittenWordSlot::Produced(operator) => operator.operand_root(),
             _ => root,
         })
+    }
+
+    /// The occurrence supplied by this argument. A selected read may have an
+    /// arithmetic identity from another spelling of the same load.
+    pub(crate) fn written_producer(&self) -> &KernelTerm {
+        self.supplied_root().unwrap_or_else(|| self.producer())
     }
 
     /// Evidence order follows the supplied syntax when available. Computing

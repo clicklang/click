@@ -344,7 +344,7 @@ fn evaluate_bitvector_constant(operand: MachineOperandView<'_>) -> Option<u32> {
     let mut cache = crate::id_hash::U64Map::default();
     while let Some(work) = pending.pop() {
         match work {
-            Work::Read(mut view) => {
+            Work::Read(view) => {
                 if let MachineOperandView::Shared(root) = view {
                     if root.has_retained_machine_call_input() {
                         crate::instrumentation::record_deterministic_work(1);
@@ -355,16 +355,8 @@ fn evaluate_bitvector_constant(operand: MachineOperandView<'_>) -> Option<u32> {
                         continue;
                     }
                     pending.push(Work::Cache(root.id()));
-                    if let Some(input) = root
-                        .retained_machine_input()
-                        .or_else(|| root.written_machine_input())
-                    {
-                        view = MachineOperandView::Old(input);
-                    }
                 }
-                if matches!(view, MachineOperandView::Old(OldMachineTerm::SharedLeaf(_))) {
-                    return None;
-                }
+                let view = view.written_producer();
                 crate::instrumentation::record_deterministic_work(1);
                 if let Some(bits) = view.written_word32() {
                     values.push(bits);
@@ -1515,6 +1507,13 @@ mod tests {
                 let root = normalized.root().unwrap();
                 assert_eq!(root.ty(), cast.ty());
                 assert_eq!(normalized_word_constant(&field), expected);
+                let slot = t::written_slot(destination, cast.clone());
+                assert!(slot.node().written_word_boolean_cast().is_some());
+                assert_eq!(
+                    evaluate_bitvector_constant(MachineOperandView::Shared(&slot)),
+                    expected
+                );
+                assert!(!slot.node().written_boolean_cast_has_native_output());
                 match expected {
                     Some(bits) => assert_eq!(
                         normalized
@@ -1527,6 +1526,20 @@ mod tests {
                 }
                 assert_eq!(KernelTermExport::machine_export_count(), exports);
             }
+        }
+    }
+
+    #[test]
+    fn a_thread_handle_remains_symbolic_in_a_written_word_slot() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let handle = KernelTerm::thread_handle(crate::kernel::ThreadHandleId(13));
+        let slot = t::written_slot(MachineIntegerType::UInt64, handle.clone());
+        for root in [&handle, &slot] {
+            assert_eq!(
+                evaluate_bitvector_constant(MachineOperandView::Shared(root)),
+                None
+            );
+            assert!(!root.has_cached_machine_leaf());
         }
     }
 

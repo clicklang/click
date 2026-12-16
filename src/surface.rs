@@ -9847,22 +9847,9 @@ fn recorded_float_read(
     crate::kernel::KernelFloatType,
     crate::kernel::KernelMemoryRead,
 )> {
-    use crate::kernel::{FloatOperandView, KernelMemoryRead, KernelTermNode, OldMachineTerm};
     let format = operand.format();
-    if let FloatOperandView::Shared(root) = operand
-        && let KernelTermNode::FloatRead(read) = root.node()
-    {
-        return Some((format, read.clone()));
-    }
-    if let OldMachineTerm::MemoryLoad(read) = operand.written_input()?
-        && read.kind() == format.load_kind()
-    {
-        return Some((
-            format,
-            KernelMemoryRead::at(read.point().clone(), read.address()),
-        ));
-    }
-    None
+    let (read, kind) = operand.written_cell()?;
+    (kind == format.load_kind()).then_some((format, read))
 }
 
 fn same_named_machine_operand(

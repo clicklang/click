@@ -5174,6 +5174,41 @@ fn boolean_calls_conditionals_and_equalities_round_trip_in_both_polarities() {
 }
 
 #[test]
+fn a_shared_numeric_argument_keeps_its_local_name_and_refuses_an_opaque_pointer_word() {
+    use crate::kernel::{
+        KernelTermExport, PureFunctionArgument as Argument, SharedMachineIntegerTerm,
+    };
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let variable = Variable(941_805);
+    let format = MachineIntegerType::Int32;
+    let state = ExecutionState::new().with_local("n", format.symbolic_value(variable));
+    let root = crate::kernel::test_terms::int32_var(variable);
+    let shared = SharedMachineIntegerTerm::from_shared(format, root.clone()).unwrap();
+    let opaque = MachineIntegerType::UInt64
+        .symbolic_value(variable)
+        .complete_word(Address::symbolic(variable));
+    let exports = KernelTermExport::machine_export_count();
+    let raise = |argument: &Argument| {
+        synthesize_legacy_call_argument(
+            argument,
+            ParameterBinding::default(),
+            &state,
+            &BTreeMap::new(),
+        )
+    };
+    let raised = raise(&Argument::SharedMachine(shared.clone())).expect("named shared integer");
+    assert_eq!(
+        crate::surface::diagnostics::describe_contract_expression(&raised),
+        "n"
+    );
+    assert!(raise(&Argument::Value(opaque)).is_none());
+    assert!(!shared.has_boxed_operand());
+    assert!(!root.has_cached_machine_leaf());
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+}
+
+#[test]
 fn wide_boolean_argument_raises_its_nested_call_without_exporting_the_condition() {
     use crate::kernel::{
         KernelTerm, KernelTermImport, KernelType, PureFunctionArgument, StoredConditionTerm,
@@ -7980,6 +8015,21 @@ fn retained_unsized_word_calls_raise_without_building_the_native_call() {
     };
     assert_eq!(a, &"x".into());
     assert_eq!(b, &"y".into());
+    let wrapped = crate::kernel::test_terms::opaque_float_input(
+        crate::kernel::KernelFloatType::Float32,
+        &imported,
+    );
+    assert!(matches!(
+        wrapped.node(),
+        crate::kernel::KernelTermNode::ImportedScalar(_)
+    ));
+    let raised = raise_kernel_term(&wrapped, ParameterBinding::default(), &state, &bindings)
+        .expect("call retained under another carrier");
+    assert_eq!(
+        crate::surface::diagnostics::describe_contract_expression(&raised),
+        "f(g(x, y))"
+    );
+    assert!(!wrapped.node().written_call_has_native_output());
     assert!(!imported.node().written_call_has_native_output());
     assert_eq!(
         crate::kernel::KernelTermExport::machine_export_count(),

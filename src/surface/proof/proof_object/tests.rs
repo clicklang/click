@@ -152,11 +152,14 @@ fn recorded_float_names_keep_the_captured_cell_kind_and_declaration() {
         input.node(),
         crate::kernel::KernelTermNode::ImportedScalar(_)
     ));
-    let supplied = ExecutionValue::Native(crate::kernel::float64(input));
+    let supplied = ExecutionValue::Native(crate::kernel::float64(input.clone()));
+    assert!(crate::surface::recorded_float_read(supplied.float().unwrap()).is_none());
     assert!(matches!(
         DiagnosticSourceValue::of(&supplied),
         Some(DiagnosticSourceValue::Read((_, LoadKind::Int32)))
     ));
+    assert!(!input.has_cached_machine_leaf());
+    assert!(!input.has_cached_native_argument());
     assert_eq!(KernelTermExport::float_export_count(), exports);
 }
 

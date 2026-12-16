@@ -31,9 +31,9 @@ impl KernelTerm {
         let mut root = self;
         loop {
             root = match root.node() {
-                KernelTermNode::MachineObservationInput { observation, .. } => observation
-                    .supplied_root()
-                    .unwrap_or_else(|| observation.producer()),
+                KernelTermNode::MachineObservationInput { observation, .. } => {
+                    observation.written_producer()
+                }
                 node => match node.written_word_slot() {
                     Some(WrittenWordSlot::Produced(value)) => value.operand_root(),
                     Some(WrittenWordSlot::Float(value)) => value,
@@ -1892,9 +1892,7 @@ impl<'a> MachineOperandView<'a> {
                 | KernelTermNode::Match(_) => None,
                 KernelTermNode::MemoryLoad { kind, .. } => Some(CarrierWidth::of_load(*kind)),
                 KernelTermNode::MachineObservationInput { observation, .. } => {
-                    let producer = observation
-                        .supplied_root()
-                        .unwrap_or_else(|| observation.producer());
+                    let producer = observation.written_producer();
                     Self::Shared(producer).root_width()
                 }
                 KernelTermNode::WrittenMachine(_) => term.node().written_word_slot()?.root_width(),

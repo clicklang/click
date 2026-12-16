@@ -10,6 +10,20 @@ impl KernelFloatType {
     }
 }
 
+impl FloatOperandView<'_> {
+    /// Keep the actual load kind of imported inputs, even when it differs
+    /// from the float carrier. Only a typed float read implies its kind.
+    pub(crate) fn written_cell(self) -> Option<(KernelMemoryRead, LoadKind)> {
+        match self.producer() {
+            Self::Shared(root) if let KernelTermNode::FloatRead(read) = root.node() => {
+                Some((read.clone(), self.format().load_kind()))
+            }
+            Self::Shared(root) => MachineOperandView::Shared(root).written_cell(),
+            Self::Native(_, word) => MachineOperandView::Old(word).written_cell(),
+        }
+    }
+}
+
 impl KernelTerm {
     pub(crate) fn float_read(
         format: KernelFloatType,
@@ -142,13 +156,18 @@ mod tests {
         assert!(matches!(root.node(), KernelTermNode::ImportedScalar(_)));
         assert!(root.float_read_parts().is_none());
         let slot = root.node().written_word_slot().unwrap();
-        let WrittenWordSlot::Read(original, _) = slot else {
+        let WrittenWordSlot::Read(original, output) = slot else {
             panic!("integer read")
         };
         assert_eq!(
             original.written_read_parts(),
             (&point, &pointer, LoadKind::Int32)
         );
+        let view = FloatOperandView::Shared(&root);
+        let (actual, kind) = view.written_cell().unwrap();
+        assert_eq!(kind, LoadKind::Int32);
+        assert_eq!(actual.parts(), (&point, pointer.shared()));
+        assert!(output.get().is_none());
         let output = KernelTermExport::float_machine(&root).unwrap();
         assert_eq!(
             MachineOperandView::from(&output).written_read_parts(),

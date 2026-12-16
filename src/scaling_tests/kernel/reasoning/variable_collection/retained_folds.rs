@@ -190,6 +190,7 @@ fn float_arithmetic_reader_summaries_visit_shared_operands_once() {
                 )
                 .unwrap();
             }
+            let exports = crate::kernel::KernelTermExport::float_export_count();
             for mode in [
                 FoldVariableRead::IntegerFree,
                 FoldVariableRead::ExpressionFree,
@@ -209,11 +210,14 @@ fn float_arithmetic_reader_summaries_visit_shared_operands_once() {
                     "size={size}, mode={mode:?}, work={cold}"
                 );
                 assert!(warm <= 2, "warm={warm}");
-                assert!(
-                    crate::kernel::FloatOperandView::from_shared(&root)
-                        .unwrap()
-                        .old_form()
-                        .is_none()
+                assert!(matches!(
+                    root.node(),
+                    crate::kernel::KernelTermNode::FloatBinary { .. }
+                ));
+                assert!(!root.has_cached_machine_leaf());
+                assert_eq!(
+                    crate::kernel::KernelTermExport::float_export_count(),
+                    exports
                 );
             }
         }

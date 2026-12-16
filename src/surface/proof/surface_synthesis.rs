@@ -8506,32 +8506,55 @@ fn raise_kernel_term_dispatch(
                 });
             }
         }
-        Node::ImportedScalar(input) => match (term.ty(), input.value()) {
-            // A retained call has its own written signature and arguments.
-            // Its slot's machine format does not change that spelling.
-            (
-                _,
-                word @ (OldMachineTerm::ClickFunctionApplication { .. }
-                | OldMachineTerm::PureFunctionApplication { .. }),
-            ) => raise_old_word(None, word, parameter_binding, state, bound_variables)?,
-            // A read with an opaque index can keep its native descriptor.
-            // Spell the retained cell directly instead of importing it again.
-            (KernelType::Program(ProgramType::Int32), OldMachineTerm::MemoryLoad(read))
-                if read.kind() == crate::kernel::LoadKind::Int32 =>
+        Node::ImportedScalar(_) => {
+            // The slot's carrier need not be the signature of the supplied call.
+            let word = MachineOperandView::Shared(term).written_producer();
+            let MachineOperandView::Shared(producer) = word else {
+                unreachable!("an imported scalar retains its producer")
+            };
+            let mixed = producer.node().written_word_mixed_call();
+            let retained_call = matches!(
+                producer.node(),
+                Node::Call { .. } | Node::FloatCall(_) | Node::FloatConvert { .. }
+            );
+            if (mixed.is_some() || retained_call || word.word_call().is_some())
+                && let Some(held) =
+                    synthesize_bitvector_holding(word, parameter_binding, state, |cell_state| {
+                        raise_kernel_term(term, parameter_binding, cell_state, bound_variables)
+                    })
+            {
+                held?
+            } else if let Some(call) = mixed {
+                synthesize_surface_call_with_inputs(
+                    call.name(),
+                    0..call.arity(),
+                    |import, index| call.argument(index, import),
+                    parameter_binding,
+                    state,
+                    bound_variables,
+                )?
+            } else if retained_call {
+                recurse(producer)?
+            } else if word.word_call().is_some() {
+                raise_machine_word_call(word, inputs)?
+            } else if term.ty() == &KernelType::Program(ProgramType::Int32)
+                && let Some((point, cell, crate::kernel::LoadKind::Int32)) =
+                    word.written_read_parts()
             {
                 synthesize_typed_word_read(
-                    read.point(),
-                    read.address(),
+                    point,
+                    cell,
                     ProgramType::Int32,
                     parameter_binding,
                     state,
                     bound_variables,
                 )?
+            } else {
+                return None.or_declined(|| {
+                    format!("imported {:?} scalar: no kernel spelling", term.ty())
+                });
             }
-            (ty, _) => {
-                return None.or_declined(|| format!("imported {ty:?} scalar: no kernel spelling"));
-            }
-        },
+        }
         Node::ObservedPointer(value) => recurse(value.source())?,
         Node::CallArgument(argument) => synthesize_legacy_call_argument(
             argument.value(),
@@ -12796,28 +12819,20 @@ fn synthesize_legacy_call_argument(
         ) if crate::surface::diagnostics::exact_float_literal_spelling(value).is_some() => {
             SyntaxTerm::ProgramExpression(ProgramExpression::value(value.clone()))
         }
-        // A word argument's term carries its own width; the candidate's
-        // round trip confirms the call lowers it at the parameter's type.
-        crate::kernel::PureFunctionArgument::Value(
-            value @ (ProgramValue::Int8(_)
-            | ProgramValue::UInt8(_)
-            | ProgramValue::Int16(_)
-            | ProgramValue::UInt16(_)
-            | ProgramValue::Int32(_)
-            | ProgramValue::UInt32(_)
-            | ProgramValue::Int64(_)
-            | ProgramValue::UInt64(_)
-            | ProgramValue::Int128(_)
-            | ProgramValue::UInt128(_)),
-        ) => {
-            let (_, word) = value.written_integer_operand()?;
+        // A word carries its own width. A computed pointer address or tag
+        // lowers from its numeric operand. A complete pointer word has an
+        // independent identity that a spelling of the number would lose.
+        crate::kernel::PureFunctionArgument::Value(value)
+            if !matches!(value, ProgramValue::PointerInteger(record) if record.is_opaque_word())
+                && let Some((_, word)) = value.numeric_value().written_integer_operand() =>
+        {
             let raised = raise_written_word(word, parameter_binding, state, bound_variables)?;
             // As `raise_call`: an `int32` literal argument is written bare.
             unsuffixed_int32_literal(&raised).unwrap_or(raised)
         }
-        crate::kernel::PureFunctionArgument::SharedMachine(value) => raise_old_word(
-            Some(MachineIntegerType::of_format(value.ty().format())),
-            value.value(),
+        crate::kernel::PureFunctionArgument::SharedMachine(value) => raise_operand_word(
+            Some(value.ty()),
+            MachineOperandView::Shared(value.written_producer()),
             parameter_binding,
             state,
             bound_variables,
@@ -12828,18 +12843,6 @@ fn synthesize_legacy_call_argument(
         crate::kernel::PureFunctionArgument::Algebraic(value) => {
             synthesize_surface_algebraic(value, parameter_binding, state, bound_variables)?
         }
-        // A pointer's integer address, `address(p)`, or a tag on it,
-        // `address(p) + 1`, is spelled by the integer word it projects to,
-        // which lowering computes from the same pointer. A word that was
-        // passed in or loaded has an identity no spelling of its value keeps.
-        crate::kernel::PureFunctionArgument::Value(
-            value @ ProgramValue::PointerInteger(record),
-        ) if !record.is_opaque_word() => synthesize_legacy_call_argument(
-            &crate::kernel::PureFunctionArgument::Value(value.numeric_value().clone()),
-            parameter_binding,
-            state,
-            bound_variables,
-        )?,
         // A substituted call can retain its written array slot. Project that
         // slot to the same state-bearing operand as a freshly lowered call.
         crate::kernel::PureFunctionArgument::ArrayRef {

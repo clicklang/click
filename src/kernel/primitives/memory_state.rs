@@ -41,6 +41,11 @@ enum HavocIdentityTask {
 impl HavocIdentityTask {
     fn machine(operand: MachineOperandView<'_>) -> Self {
         match operand {
+            MachineOperandView::Shared(root)
+                if let Some(float) = FloatOperandView::from_shared(root) =>
+            {
+                Self::float(float)
+            }
             MachineOperandView::Shared(root) => Self::Machine(root.clone()),
             // Untyped word-call arguments retain their own written shape.
             MachineOperandView::Old(OldMachineTerm::FloatArithmetic(operation)) => {
@@ -51,8 +56,19 @@ impl HavocIdentityTask {
     }
 
     fn float(operand: FloatOperandView<'_>) -> Self {
+        let operand = operand.producer();
         if let FloatOperandView::Shared(root) = operand {
             match root.node() {
+                KernelTermNode::FloatRead(_)
+                | KernelTermNode::Variable(_)
+                | KernelTermNode::FloatConvert { .. } => return Self::Machine(root.clone()),
+                KernelTermNode::ImportedScalar(_)
+                    if MachineOperandView::Shared(root)
+                        .written_read_parts()
+                        .is_some() =>
+                {
+                    return Self::Machine(root.clone());
+                }
                 KernelTermNode::FloatLiteral { carrier, bits } => {
                     return Self::Literal(*carrier, *bits);
                 }
@@ -458,6 +474,13 @@ fn push_havoc_machine(
     } else if let Some((accumulator, item, children)) = operand.fold() {
         let _ = write!(identity, "tf({};{};", accumulator.0, item.0);
         push_havoc_connective(identity, tasks, "", children.map(Task::machine));
+    } else if let MachineOperandView::Shared(root) = operand
+        && let Some((name, input)) = root.numeric_conversion_call()
+    {
+        identity.push_str("tp(");
+        write_havoc_string(identity, "n", name);
+        tasks.push(Task::Text(")"));
+        tasks.push(Task::machine(MachineOperandView::Shared(input)));
     } else if let Some((name, arguments)) = operand.word_call() {
         identity.push_str("tp(");
         write_havoc_string(identity, "n", name);
@@ -877,6 +900,41 @@ mod call_havoc_local_retention_tests {
                 expected,
             );
             assert_eq!(KernelTermExport::float_export_count(), exports);
+        }
+    }
+
+    #[test]
+    fn floating_guard_keeps_conversion_and_leaf_names_without_output() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let source =
+            KernelTerm::variable(KernelType::Program(ProgramType::Float32), Variable(941_092));
+        let negated = KernelTerm::float_negate(KernelFloatType::Float32, source.clone()).unwrap();
+        let converted = KernelTerm::float_convert(
+            KernelFloatType::Float64,
+            ProgramType::Float32,
+            negated.clone(),
+        )
+        .unwrap();
+        let other =
+            KernelTerm::variable(KernelType::Program(ProgramType::Float64), Variable(941_093));
+        let guard = KernelTerm::float_identity(
+            KernelFloatType::Float64,
+            [converted.clone(), other.clone()],
+        )
+        .unwrap();
+        let exports = KernelTermExport::float_export_count();
+        let description = format!("{:?}", BooleanOperandView::Shared(&guard));
+        assert!(description.contains("Float64"));
+        assert_eq!(
+            write_havoc_identity(
+                String::new(),
+                vec![HavocIdentityTask::SharedCondition(guard)]
+            ),
+            "fc64identity(tp(n20:c_float32_to_float64tf32n(tv941092;)),tv941093;)"
+        );
+        assert_eq!(KernelTermExport::float_export_count(), exports);
+        for root in [source, negated, converted, other] {
+            assert!(!root.has_cached_machine_leaf());
         }
     }
 

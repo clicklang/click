@@ -1785,17 +1785,10 @@ fn diagnostic_value_variable(value: &ProgramValue) -> Option<Variable> {
 fn diagnostic_arithmetic_word(
     value: &ProgramValue,
 ) -> Option<crate::kernel::MachineOperandView<'_>> {
-    use crate::kernel::{FloatOperandView, MachineOperandView};
-
-    if let Some((_, word)) = value.written_integer_operand() {
-        return Some(word);
-    }
-    match value {
-        ProgramValue::Bool(word) => Some(word.operand_view()),
-        value => FloatOperandView::from_value(value)?
-            .written_input()
-            .map(MachineOperandView::Old),
-    }
+    use crate::surface::proof_diagnostics::render;
+    render::diagnostic_arithmetic_word(value).or_else(|| {
+        crate::kernel::FloatOperandView::from_value(value).map(render::float_label_operand)
+    })
 }
 
 fn diagnostic_result_variable(value: &crate::kernel::ExecutionValue) -> Option<Variable> {
@@ -1826,9 +1819,8 @@ fn diagnostic_result_variable(value: &crate::kernel::ExecutionValue) -> Option<V
     }
     if let Some(float) = value.float() {
         return float.variable().or_else(|| {
-            crate::surface::proof_diagnostics::render::diagnostic_machine_binder(
-                float.written_input()?.into(),
-            )
+            use crate::surface::proof_diagnostics::render;
+            render::diagnostic_machine_binder(render::float_label_operand(float))
         });
     }
     diagnostic_value_variable(&value.native())
@@ -1895,14 +1887,7 @@ impl DiagnosticSourceValue {
             if let Some(variable) = float.variable() {
                 return Some(Self::Variable(variable, float.format().program_type()));
             }
-            if let crate::kernel::FloatOperandView::Shared(root) = float
-                && let crate::kernel::KernelTermNode::FloatRead(read) = root.node()
-            {
-                return Some(Self::Read((read.clone(), float.format().load_kind())));
-            }
-            return crate::kernel::MachineOperandView::Old(float.written_input()?)
-                .written_cell()
-                .map(Self::Read);
+            return float.written_cell().map(Self::Read);
         }
         if let Some(root) = value.shared() {
             match (root.ty(), root.node()) {
