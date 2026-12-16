@@ -307,6 +307,22 @@ mod certificate_tests {
     }
 
     #[test]
+    fn source_lookup_counts_checked_headers_and_limits_only_nested_arms() {
+        let branch = ProofTactic::Branch(ProofBranch {
+            ensuring: None,
+            then_tactics: vec![ProofTactic::Step],
+            else_tactics: vec![ProofTactic::Step],
+        });
+        let proof = build_internal_proof(&[branch, ProofTactic::Step], "lookup").unwrap();
+        assert!(!SourceSearch::Continuation.contains(&proof, 0));
+        assert!(SourceSearch::Continuation.contains(&proof, 1));
+        assert!(SourceSearch::Checked(1).contains(&proof, 0));
+        assert!(!SourceSearch::Checked(1).contains(&proof, 1));
+        assert!(SourceSearch::Checked(2).contains(&proof, 2));
+        assert!(SourceSearch::Checked(1).contains(&proof, 3));
+    }
+
+    #[test]
     fn sequential_control_tactics_build_walk_clone_and_drop_without_deep_recursion() {
         // A script of N sequential `branch`es is a continuation chain N nodes
         // deep. Building, walking, copying and freeing it must not take a
@@ -1552,13 +1568,7 @@ fn source_tactic_width(tactic: &ProofTactic) -> usize {
                 .map(|arm| source_tactic_count(arm.tactics()))
                 .sum::<usize>()
         }
-        ProofTactic::SwitchBranch(branch) => {
-            1 + branch
-                .arms
-                .iter()
-                .map(|arm| source_tactic_count(&arm.tactics))
-                .sum::<usize>()
-        }
+        ProofTactic::SwitchBranch(branch) => switch_branch_width(branch),
         ProofTactic::Branch(proof_branch) => {
             1 + source_tactic_count(&proof_branch.then_tactics)
                 + source_tactic_count(&proof_branch.else_tactics)
@@ -1594,97 +1604,67 @@ fn indexed_tactic_contains_source_index(indexed: &IndexedTactic, wanted: usize) 
                 < source_tactic_count(std::slice::from_ref(&indexed.tactic)))
 }
 
-fn internal_proof_contains_source_index(node: &InternalProofNode, wanted: usize) -> bool {
-    let mut node = node;
-    loop {
-        node = match node {
-            InternalProofNode::Done => return false,
-            InternalProofNode::SwitchBranch {
-                source_index,
-                branch,
-                continuation,
-                ..
-            } => {
-                if wanted.checked_sub(*source_index).is_some_and(|offset| {
-                    offset
-                        < 1 + branch
-                            .arms
-                            .iter()
-                            .map(|arm| source_tactic_count(&arm.tactics))
-                            .sum::<usize>()
-                }) {
-                    return true;
-                }
-                continuation
-            }
-            InternalProofNode::Match {
-                source_index,
-                arms,
-                continuation,
-                ..
-            } => {
-                if *source_index == wanted
-                    || arms
-                        .iter()
-                        .any(|arm| internal_proof_contains_source_index(arm, wanted))
-                {
-                    return true;
-                }
-                continuation
-            }
-            InternalProofNode::Linear {
-                tactics,
-                continuation,
-            } => {
-                if tactics
-                    .iter()
-                    .any(|tactic| indexed_tactic_contains_source_index(tactic, wanted))
-                {
-                    return true;
-                }
-                continuation
-            }
-            InternalProofNode::Open {
-                body, continuation, ..
-            } => {
-                if internal_proof_contains_source_index(body, wanted) {
-                    return true;
-                }
-                continuation
-            }
-            InternalProofNode::If {
-                then_branch,
-                else_branch,
-                continuation,
-                ..
-            }
-            | InternalProofNode::Cases {
-                then_branch,
-                else_branch,
-                continuation,
-                ..
-            }
-            | InternalProofNode::Branch {
-                then_branch,
-                else_branch,
-                continuation,
-                ..
-            }
-            | InternalProofNode::CallOutcomes {
-                returned_branch: then_branch,
-                threw_branch: else_branch,
-                continuation,
-                ..
-            } => {
-                if internal_proof_contains_source_index(then_branch, wanted)
-                    || internal_proof_contains_source_index(else_branch, wanted)
-                {
-                    return true;
-                }
-                continuation
-            }
+fn switch_branch_width(branch: &ProofSwitchBranch) -> usize {
+    1 + branch
+        .arms
+        .iter()
+        .map(|arm| source_tactic_count(&arm.tactics))
+        .sum::<usize>()
+}
+
+#[derive(Clone, Copy)]
+enum SourceSearch {
+    /// Continuations count linear tactics, matches and switch spans.
+    Continuation,
+    /// Checked regions also include control headers. Only nested arms
+    /// consume the remaining depth.
+    Checked(usize),
+}
+
+impl SourceSearch {
+    fn contains(self, mut node: &InternalProofNode, wanted: usize) -> bool {
+        let nested = match self {
+            Self::Continuation => self,
+            Self::Checked(0) => return false,
+            Self::Checked(remaining) => Self::Checked(remaining - 1),
         };
+        while let Some(tail) = node.continuation() {
+            let found = match node {
+                InternalProofNode::Done => return false,
+                InternalProofNode::Linear { tactics, .. } => tactics
+                    .iter()
+                    .any(|tactic| indexed_tactic_contains_source_index(tactic, wanted)),
+                InternalProofNode::SwitchBranch {
+                    source_index,
+                    branch,
+                    ..
+                } => wanted
+                    .checked_sub(*source_index)
+                    .is_some_and(|offset| offset < switch_branch_width(branch)),
+                InternalProofNode::Match { source_index, .. } => *source_index == wanted,
+                InternalProofNode::Open { source_index, .. }
+                | InternalProofNode::If { source_index, .. }
+                | InternalProofNode::Cases { source_index, .. }
+                | InternalProofNode::Branch { source_index, .. }
+                | InternalProofNode::CallOutcomes { source_index, .. } => {
+                    matches!(self, Self::Checked(_)) && *source_index == wanted
+                }
+            };
+            if found
+                || node
+                    .nested_regions()
+                    .any(|arm| nested.contains(arm, wanted))
+            {
+                return true;
+            }
+            node = tail;
+        }
+        false
     }
+}
+
+fn internal_proof_contains_source_index(node: &InternalProofNode, wanted: usize) -> bool {
+    SourceSearch::Continuation.contains(node, wanted)
 }
 
 pub(super) fn proof_source_tactic_count(proof: &SourceProof) -> usize {

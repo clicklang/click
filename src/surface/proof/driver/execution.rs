@@ -1177,7 +1177,7 @@ fn checked_execution_region_is_empty(node: &InternalProofNode) -> bool {
 }
 
 fn checked_execution_region_contains_source(node: &InternalProofNode, source_index: usize) -> bool {
-    checked_execution_region_contains_source_at(node, source_index, 0)
+    SourceSearch::Checked(MAX_CHECKED_EXECUTION_REGION_DEPTH).contains(node, source_index)
 }
 
 /// Records that a dropped execution region held the selected source tactic.
@@ -1241,108 +1241,6 @@ fn note_dropped_execution_region(
     };
     if checked_execution_region_contains_source(region, wanted) {
         note_dropped_path_tactic_occurrence(expansion_capture);
-    }
-}
-
-/// Walks nested regions one level deeper and continuations at the same
-/// level, iteratively, exactly as `check_execution_region_depth` does.
-fn checked_execution_region_contains_source_at(
-    node: &InternalProofNode,
-    source_index: usize,
-    depth: usize,
-) -> bool {
-    if depth >= MAX_CHECKED_EXECUTION_REGION_DEPTH {
-        return false;
-    }
-    let nested = |region: &InternalProofNode| {
-        checked_execution_region_contains_source_at(region, source_index, depth + 1)
-    };
-    let mut node = node;
-    loop {
-        node = match node {
-            InternalProofNode::Done => return false,
-            InternalProofNode::SwitchBranch {
-                source_index: own,
-                branch,
-                continuation,
-                ..
-            } => {
-                if source_index
-                    .checked_sub(*own)
-                    .is_some_and(|offset| offset < switch_branch_width(branch))
-                {
-                    return true;
-                }
-                continuation
-            }
-            InternalProofNode::Match {
-                source_index: own,
-                arms,
-                continuation,
-                ..
-            } => {
-                if *own == source_index || arms.iter().any(&nested) {
-                    return true;
-                }
-                continuation
-            }
-            InternalProofNode::Linear {
-                tactics,
-                continuation,
-            } => {
-                if tactics
-                    .iter()
-                    .any(|indexed| indexed_tactic_contains_source_index(indexed, source_index))
-                {
-                    return true;
-                }
-                continuation
-            }
-            InternalProofNode::Branch {
-                source_index: own,
-                then_branch: first,
-                else_branch: second,
-                continuation,
-                ..
-            }
-            | InternalProofNode::CallOutcomes {
-                source_index: own,
-                returned_branch: first,
-                threw_branch: second,
-                continuation,
-                ..
-            }
-            | InternalProofNode::If {
-                source_index: own,
-                then_branch: first,
-                else_branch: second,
-                continuation,
-                ..
-            }
-            | InternalProofNode::Cases {
-                source_index: own,
-                then_branch: first,
-                else_branch: second,
-                continuation,
-                ..
-            } => {
-                if *own == source_index || nested(first) || nested(second) {
-                    return true;
-                }
-                continuation
-            }
-            InternalProofNode::Open {
-                source_index: own,
-                body,
-                continuation,
-                ..
-            } => {
-                if *own == source_index || nested(body) {
-                    return true;
-                }
-                continuation
-            }
-        };
     }
 }
 
@@ -6185,14 +6083,6 @@ fn switch_branch_region(
         default.ok_or_else(|| proof.step_error("switch `branch` needs a `default` arm"))?;
     bodies.push(default);
     Ok((conditions, bodies))
-}
-
-fn switch_branch_width(branch: &ProofSwitchBranch) -> usize {
-    1 + branch
-        .arms
-        .iter()
-        .map(|arm| source_tactic_count(&arm.tactics))
-        .sum::<usize>()
 }
 
 #[allow(clippy::too_many_arguments)]
