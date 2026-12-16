@@ -39,8 +39,10 @@ int32 evens(int32 n) {
         maintain by {
             step();
             if i % 2 == 1 {
+                finish();
                 step();
             } else {
+                finish();
                 step();
                 step();
             }

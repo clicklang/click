@@ -76,6 +76,7 @@ void countdown_two(int32 n) {
                     let { rest: r } = unfold(c);
                     step();
                     if n != 0 {
+                        finish();
                         match r.model {
                             Chain::Nil => { close(); },
                             Chain::Link(rest2_model) => {
@@ -85,6 +86,7 @@ void countdown_two(int32 n) {
                             },
                         }
                     } else {
+                        finish();
                         unfold(r);
                         step();
                         step();

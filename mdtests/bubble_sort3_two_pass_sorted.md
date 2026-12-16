@@ -94,6 +94,7 @@ int32 bubble_sort3_two_pass(int32 p[3]) {
         }
         maintain by {
             if p[(j + 1)] < p[j] {
+                finish();
                 step();
                 step();
                 step();
@@ -163,6 +164,7 @@ int32 bubble_sort3_two_pass(int32 p[3]) {
                     }
                 }
             } else {
+                finish();
                 step();
                 step();
                 step();
@@ -247,6 +249,7 @@ int32 bubble_sort3_two_pass(int32 p[3]) {
         }
         maintain by {
             if p[(j + 1)] < p[j] {
+                finish();
                 have j == 0 by {
                     have j <= 0;
                     deduce(
@@ -360,6 +363,7 @@ int32 bubble_sort3_two_pass(int32 p[3]) {
                     }
                 }
             } else {
+                finish();
                 have j == 0 by {
                     have j <= 0;
                     deduce(

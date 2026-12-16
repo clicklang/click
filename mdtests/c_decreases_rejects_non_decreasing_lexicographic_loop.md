@@ -37,10 +37,12 @@ int32 stuck_phase(int32 n) {
         initialize by close();
         maintain by {
             if j > 0 {
+                finish();
                 step();
                 step();
                 close();
             } else {
+                finish();
                 have 0 <= to_integer(i - 1);
                 step();
                 step();

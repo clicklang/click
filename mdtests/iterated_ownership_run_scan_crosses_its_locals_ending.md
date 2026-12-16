@@ -96,6 +96,7 @@ int32 scan_run(int32* data, int32* occupied, int32 capacity) {
             have 0 <= i;
             have to_integer(i + 1) <= to_integer(capacity);
             if occupied[i] == 0 {
+                finish();
                 have run_length < capacity by {
                     deduce(
                         run_length <= i,
@@ -188,6 +189,7 @@ int32 scan_run(int32* data, int32* occupied, int32 capacity) {
                     );
                 }
             } else {
+                finish();
                 branch {
                     true => {
                         close();

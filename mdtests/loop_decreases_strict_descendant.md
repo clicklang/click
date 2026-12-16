@@ -84,6 +84,7 @@ void countdown(int32 n) {
                     let { rest: r } = unfold(c);
                     match r.model {
                         Chain::Nil => {
+                            finish();
                             unfold(r);
                             step();
                             step();
@@ -91,6 +92,7 @@ void countdown(int32 n) {
                             let c = fold(chain(n), { model: Chain::Nil });
                         },
                         Chain::Link(rest2_model) => {
+                            finish();
                             let { rest: r2 } = unfold(r);
                             step();
                             step();

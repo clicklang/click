@@ -59,6 +59,7 @@ int32 count_run(int32 n) {
         maintain by {
             let iteration = statement(2).statement(0).entry;
             if i < 2 {
+                finish();
                 branch { true => { step(); } false => { close(); } }
                 step();
                 have 0 <= i and i <= n;
@@ -78,6 +79,7 @@ int32 count_run(int32 n) {
                     close();
                 }
             } else {
+                finish();
                 have 2 <= i by { deduce(not (i < 2)); }
                 have to_integer(2 + run) == to_integer(i) by {
                     cases {
