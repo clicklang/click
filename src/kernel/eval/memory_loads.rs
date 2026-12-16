@@ -2535,68 +2535,63 @@ fn evaluate_retained_memory_load_case(
         }];
     }
 
-    let prefers_symbolic = assumptions.should_prefer_symbolic_external_loads();
-    if allow_symbolic_external_load && (prefers_symbolic || reads_written_state) {
-        if let Some(origin) = origin
-            && let Some(version) = origin.entry_cell_version(&pointer, value_type)
-        {
-            let evaluate = if purpose == LoadPurpose::Program {
-                evaluate_program_indexed_read
+    let symbolic_fallback =
+        |memory: &SymbolicMemory, mut facts: ExecutionFacts, obligations, selected| {
+            let path = if let Some(origin) = origin
+                && let Some(version) = origin.entry_cell_version(&pointer, value_type)
+            {
+                let evaluate = if purpose == LoadPurpose::Program {
+                    evaluate_program_indexed_read
+                } else {
+                    evaluate_retained_indexed_read
+                };
+                evaluate(
+                    version,
+                    origin,
+                    pointer.clone(),
+                    value_type,
+                    facts,
+                    obligations,
+                )
             } else {
-                evaluate_retained_indexed_read
+                let Some(value) = symbolic_value(memory, &mut facts, assumptions) else {
+                    return vec![ExpressionPath {
+                        outcome: ExpressionOutcome::RuntimeError(RuntimeError::LoadTypeMismatch {
+                            pointer: pointer.clone(),
+                            value_type,
+                            stored: None,
+                        }),
+                        facts,
+                        obligations,
+                    }];
+                };
+                ExpressionPath {
+                    outcome: ExpressionOutcome::Value(value),
+                    facts,
+                    obligations,
+                }
             };
-            let path = evaluate(
-                version,
-                origin,
-                pointer.clone(),
-                value_type,
-                facts,
-                obligations,
-            );
-            return vec![with_selected_cell_equation(
+            vec![with_selected_cell_equation(
                 path,
-                alias_selected.take(),
+                selected,
                 &pointer,
                 value_type,
                 assumptions,
                 source,
                 purpose,
                 site,
-            )];
-        }
-        let Some(value) = symbolic_value(
+            )]
+        };
+
+    let prefers_symbolic = assumptions.should_prefer_symbolic_external_loads();
+    if allow_symbolic_external_load && (prefers_symbolic || reads_written_state) {
+        let fallback_memory =
             if purpose == LoadPurpose::Program && value_type.pointee_type().is_none() {
                 written
             } else {
                 memory
-            },
-            &mut facts,
-            assumptions,
-        ) else {
-            return vec![ExpressionPath {
-                outcome: ExpressionOutcome::RuntimeError(RuntimeError::LoadTypeMismatch {
-                    pointer: pointer.clone(),
-                    value_type,
-                    stored: None,
-                }),
-                facts,
-                obligations,
-            }];
-        };
-        return vec![with_selected_cell_equation(
-            ExpressionPath {
-                outcome: ExpressionOutcome::Value(value),
-                facts,
-                obligations,
-            },
-            alias_selected.take(),
-            &pointer,
-            value_type,
-            assumptions,
-            source,
-            purpose,
-            site,
-        )];
+            };
+        return symbolic_fallback(fallback_memory, facts, obligations, alias_selected);
     }
 
     let mut memory = memory.clone();
@@ -2687,58 +2682,7 @@ fn evaluate_retained_memory_load_case(
     }
 
     if pointer.has_symbolic_block() && allow_symbolic_external_load {
-        if let Some(origin) = origin
-            && let Some(version) = origin.entry_cell_version(&pointer, value_type)
-        {
-            let evaluate = if purpose == LoadPurpose::Program {
-                evaluate_program_indexed_read
-            } else {
-                evaluate_retained_indexed_read
-            };
-            let path = evaluate(
-                version,
-                origin,
-                pointer.clone(),
-                value_type,
-                facts,
-                obligations,
-            );
-            return vec![with_selected_cell_equation(
-                path,
-                alias_selected.take(),
-                &pointer,
-                value_type,
-                assumptions,
-                source,
-                purpose,
-                site,
-            )];
-        }
-        let Some(value) = symbolic_value(&memory, &mut facts, assumptions) else {
-            return vec![ExpressionPath {
-                outcome: ExpressionOutcome::RuntimeError(RuntimeError::LoadTypeMismatch {
-                    pointer: pointer.clone(),
-                    value_type,
-                    stored: None,
-                }),
-                facts,
-                obligations,
-            }];
-        };
-        return vec![with_selected_cell_equation(
-            ExpressionPath {
-                outcome: ExpressionOutcome::Value(value),
-                facts,
-                obligations,
-            },
-            alias_selected.take(),
-            &pointer,
-            value_type,
-            assumptions,
-            source,
-            purpose,
-            site,
-        )];
+        return symbolic_fallback(&memory, facts, obligations, alias_selected);
     }
 
     if purpose == LoadPurpose::Program
