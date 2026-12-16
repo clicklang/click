@@ -9574,7 +9574,7 @@ pub(super) fn describe_machine_operand(
             )
         };
     }
-    if operand.is_match() {
+    if operand.is_written_match() {
         return "match <algebraic value> { ... }".to_string();
     }
     let describe = |child| describe_machine_operand(child, parameter_binding);
@@ -9643,14 +9643,10 @@ pub(super) fn describe_machine_operand(
     {
         return conversion;
     }
-    match operand {
-        MachineOperandView::Old(_) => unreachable!("written machine operand head handled above"),
-        // A carried application can still have a written descriptor. Keep the
-        // bridge at the untyped input, away from its arithmetic parents.
-        MachineOperandView::Shared(_) => describe(MachineOperandView::Old(
-            &operand.written_predicate_operand(),
-        )),
+    if let Some(producer) = operand.written_argument_operand() {
+        return describe(producer);
     }
+    unreachable!("written machine operand head handled above")
 }
 
 fn describe_machine_variable(variable: Variable, binding: ParameterBinding<'_>) -> String {
@@ -10415,6 +10411,36 @@ mod float_diagnostic_tests {
         assert_eq!(KernelTermExport::algebraic_export_count(), algebraic);
         assert!(!call.has_cached_machine_leaf());
         assert!(!input.has_cached_native_argument() && !literal.has_cached_native_argument());
+    }
+
+    #[test]
+    fn observed_machine_arguments_render_the_selected_operation_without_export() {
+        use crate::kernel::{
+            MachineBinaryOp, PureFunctionArgument, SharedMachineIntegerTerm, test_terms as roots,
+        };
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let sum = KernelTerm::machine_binary_shared(
+            format,
+            MachineBinaryOp::Add,
+            [roots::int32_literal(3), roots::int32_literal(7)],
+        );
+        let word = SharedMachineIntegerTerm::from_shared(format, sum.clone()).unwrap();
+        let argument = KernelTerm::observed_written_argument_for_test(
+            PureFunctionArgument::SharedMachine(word),
+        );
+        let before = KernelTermExport::machine_export_count();
+        for term in [&argument, &sum] {
+            assert_eq!(
+                describe_machine_operand(
+                    MachineOperandView::Shared(term),
+                    ParameterBinding::default()
+                ),
+                "(3 + 7)"
+            );
+        }
+        assert!(!sum.has_cached_machine_leaf());
+        assert_eq!(KernelTermExport::machine_export_count(), before);
     }
 
     #[test]

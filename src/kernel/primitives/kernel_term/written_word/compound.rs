@@ -1181,6 +1181,13 @@ mod tests {
         };
         let before = outputs();
         let root = compound.opened(UInt64);
+        let compound = Arc::new(compound);
+        let slot = WrittenWordSlot::Compound(compound.clone());
+        let (Some(UInt64), MachineOperandView::Shared(selected)) = slot.argument() else {
+            panic!("cast argument")
+        };
+        assert_eq!(selected, &root);
+        assert!(std::ptr::eq(selected, compound.argument_root()));
         let KernelTermNode::MachineCast {
             source: Int32,
             destination: UInt64,
@@ -1279,6 +1286,12 @@ mod tests {
             panic!("original selection arguments")
         };
         assert!(Arc::ptr_eq(sibling, second));
+        let (_, words) = MachineOperandView::Shared(&input).word_call().unwrap();
+        let (None, MachineOperandView::Shared(selected)) = words.argument(1).unwrap() else {
+            panic!("unsized choice argument")
+        };
+        assert_eq!(selected, &expected);
+        assert!(std::ptr::eq(selected, sibling.argument_root()));
         assert!(!first.has_native_output() && !second.has_native_output());
         assert!(!input.node().written_call_has_native_output());
         assert!(!result.node().written_call_has_native_output());

@@ -130,6 +130,19 @@ pub(super) fn integer_operand_key(
     RetainedIntegerKey::integer(term, bindings, next_binder)
 }
 
+fn observed_word_key(
+    format: MachineIntegerType,
+    operand: &KernelTerm,
+    bindings: &mut AlphaBindings,
+    next_binder: &mut usize,
+) -> Option<AlphaIntegerNode> {
+    // The observation determines signedness. Walk the selected spelling even when it
+    // carries a different word type or still contains imported argument slots.
+    let key =
+        alpha_machine_key::<false>(MachineOperandView::Shared(operand), bindings, next_binder)?;
+    Some(AlphaIntegerNode::Machine(format, key))
+}
+
 #[derive(Default)]
 struct RetainedIntegerKey {
     nodes: Vec<AlphaIntegerNode>,
@@ -175,23 +188,7 @@ impl RetainedIntegerKey {
                 &bindings.integer,
             )?),
             Node::MachineObservation { format, operand } => {
-                let key = if operand.ty() == &KernelType::Program(format.program_type())
-                    && operand.is_shared_machine_operand()
-                {
-                    alpha_machine_key::<false>(
-                        MachineOperandView::Shared(operand),
-                        bindings,
-                        next_binder,
-                    )?
-                } else {
-                    let machine = KernelTermExport::machine(operand).ok()?;
-                    alpha_machine_key::<false>(
-                        MachineOperandView::Old(&machine),
-                        bindings,
-                        next_binder,
-                    )?
-                };
-                AlphaIntegerNode::Machine(*format, key)
+                observed_word_key(*format, operand, bindings, next_binder)?
             }
             Node::IntegerOperation {
                 operator,
@@ -456,6 +453,41 @@ mod tests {
     use crate::kernel::{IntegerRangeFoldIndex, KernelTermImport};
 
     /// The `int32` fold over `0..9` from `v80` with `body`, unsimplified.
+    #[test]
+    fn observed_word_keys_walk_imported_slots_without_reconstructing_a_word() {
+        use crate::kernel::{MachineBinaryOp, WrittenWordSlot};
+        let _session = crate::kernel::VerificationSession::enter();
+        let signed = MachineIntegerType::Int32;
+        let unsigned = MachineIntegerType::UInt32;
+        let source = int32_var(Variable(88112));
+        let slot = KernelTerm::owned_imported_scalar(
+            signed.program_type(),
+            WrittenWordSlot::rewritten_argument(source.clone()).unwrap(),
+        );
+        let sum = |root: KernelTerm| {
+            KernelTerm::machine_binary_shared(signed, MachineBinaryOp::Add, [root.clone(), root])
+        };
+        let repeated = sum(slot.clone());
+        assert!(!repeated.is_shared_machine_operand());
+        let key = |format, root: &KernelTerm| {
+            observed_word_key(format, root, &mut bindings(), &mut 0).unwrap()
+        };
+        let plain = sum(source);
+        let exports = KernelTermExport::machine_export_count();
+        assert_eq!(key(signed, &repeated), key(signed, &plain));
+        assert_eq!(key(unsigned, &repeated), key(unsigned, &plain));
+        assert_ne!(key(signed, &repeated), key(unsigned, &repeated));
+        assert_ne!(
+            key(signed, &repeated),
+            key(signed, &sum(int32_var(Variable(88113))))
+        );
+        let Some(WrittenWordSlot::Leaf(_, output)) = slot.node().written_word_slot() else {
+            panic!("selected variable")
+        };
+        assert!(output.get().is_none());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
     fn machine_fold(accumulator: u64, item: u64, body: KernelTerm) -> KernelFold {
         KernelFold::new(
             KernelFoldIndex::Int32,
