@@ -1298,30 +1298,25 @@ the script over both the examples and the mdtests and record its statistics
 there. Changing a work budget requires corpus measurements and a documented
 reason; it is not a way to make one difficult proof pass.
 
-### Counting old-format conversions
+### Counting native carrier conversions
 
-The run-time census of conversions to the old term format is the milestone
-metric for "nothing builds an old-format value at run time":
+Run `scripts/omt-census.sh [REPORT_DIR] [JOBS]` to find the callers that
+request native carriers from kernel terms. The script builds the mdtest and
+example harnesses in release mode with the `omt-census` Cargo feature. It
+runs them on up to `JOBS` CPUs (default 4) and prints the total, the count
+by kind and the 30 busiest sites. It replaces `REPORT_DIR` at startup.
+Omit that argument to use a fresh directory under `target/omt-census`.
 
-```text
-scripts/omt-census.sh [REPORT_DIR] [JOBS]
-```
+Each exporter calls `enter` in `src/omt_census.rs`. On each thread the
+report counts the outermost conversion once at the caller that requested
+it. For example, converting an argument can also convert its children.
+Those nested conversions contribute no additional rows. Cache fill order
+can vary across runs, so use deterministic work counts for scaling bounds.
 
-It builds the mdtest and example harnesses in release with the `omt-census`
-cargo feature, runs them on at most `JOBS` CPUs (default 4), and prints the
-total, the total per kind, and the 30 sites with the most conversions. Each
-exporter (`src/omt_census.rs` lists the kinds) counts its outermost
-conversion on a thread once, keyed by the location that requested it.
-Without the feature the counters compile to nothing. Counts drift by a few
-hundredths of a percent between runs, because fixtures in one harness process
-share caches that fill in thread order.
-
-The same run counts every call of a retiring route that calls
-`omt_census::count_call`, by call site, nesting included, and reports those
-calls apart from the conversion total. The report then lists the route's
-written call sites, so the callers it still has and how often the corpus
-reaches each are one report. `raise_old_word`, whose callers still hold an
-old-format word, is such a route until it is retired.
+Unit tests can compare `conversion_count()` before and after an operation
+to include nested calls, even without the feature. Tests of direct machine
+output also check `KernelTermExport::machine_export_count()` or inspect the
+owner's cache when it wraps a retained root directly.
 
 ### Adding a fixture harness
 

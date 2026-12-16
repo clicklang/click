@@ -109,11 +109,12 @@ fixture, into `DIR`. `scripts/measure-tactic-work.sh` sets it together with
 
 ### `CLICK_OMT_CENSUS`
 
-In a build with the `omt-census` cargo feature, set `CLICK_OMT_CENSUS=DIR` to
-have each process write its count of conversions to the old term format, one
-`count<TAB>kind<TAB>file:line` row per site, to `DIR/omt-<pid>.tsv` at exit.
-`scripts/omt-census.sh` sets it; see
-[Testing Click](../../internals/testing.md#counting-old-format-conversions).
+In a build with the `omt-census` Cargo feature, set `CLICK_OMT_CENSUS=DIR`
+to record the outermost conversions from kernel terms to native carriers.
+At exit a process with recorded conversions writes `DIR/omt-<pid>.tsv`
+with one `count<TAB>kind<TAB>file:line` row per site and kind.
+[Counting native carrier conversions](../../internals/testing.md#counting-native-carrier-conversions)
+explains how `scripts/omt-census.sh` sets this variable and combines the reports.
 
 `scripts/check.sh` and the fixture harnesses also read `CLICK_NIGHTLY`,
 `MDTEST_PARTITION`, `EXAMPLE_PARTITION`, `CLICK_REQUIRE_FRONTENDS`, and

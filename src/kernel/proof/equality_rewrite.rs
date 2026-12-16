@@ -3079,9 +3079,14 @@ mod tests {
             };
             let from = variable(1_009_500);
             let to = variable(1_009_501);
-            let bits = crate::omt_census::bits_conversion_count();
+            let machine_outputs = crate::kernel::KernelTermExport::machine_export_count();
+            let conversions = crate::omt_census::conversion_count();
             let rewritten = shared::rewrite(&choice(&from), &from, &to).unwrap();
-            assert_eq!(crate::omt_census::bits_conversion_count(), bits);
+            assert_eq!(crate::omt_census::conversion_count(), conversions);
+            assert_eq!(
+                crate::kernel::KernelTermExport::machine_export_count(),
+                machine_outputs
+            );
             assert_eq!(rewritten, choice(&to));
         }
     }

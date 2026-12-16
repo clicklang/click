@@ -2058,7 +2058,7 @@ mod tests {
         let observation = SharedMachineIntegerTerm::from_shared(format, producer).unwrap();
         let root = KernelTerm::machine_observation_leaf(format, observation);
         let exports = KernelTermExport::machine_export_count();
-        let conversions = crate::omt_census::bits_conversion_count();
+        let conversions = crate::omt_census::conversion_count();
         let mut absent = TermRewrite::for_bits_checked(&to, &from);
         assert_eq!(
             absent.shared_machine_operand(&root).unwrap().id(),
@@ -2071,7 +2071,7 @@ mod tests {
         assert_eq!(rewrite.refusal(), None);
         assert!(rewrite.replaced_anything());
         assert_eq!(result, int32_add(to.clone(), sibling));
-        assert_eq!(crate::omt_census::bits_conversion_count(), conversions);
+        assert_eq!(crate::omt_census::conversion_count(), conversions);
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
