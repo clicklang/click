@@ -2203,17 +2203,7 @@ fn annotate_function(
                 .map(|p| p.name().to_string())
                 .collect::<BTreeSet<_>>()
                 .into(),
-            program_parameter_types: parsed_function
-                .parameters()
-                .iter()
-                .map(|parameter| {
-                    (
-                        parameter.name().to_string(),
-                        parameter.interface_type().to_kernel_type(),
-                    )
-                })
-                .collect::<BTreeMap<_, _>>()
-                .into(),
+            program_parameter_types: program_parameter_types(parsed_function.parameters()).into(),
             parameter_pointer_structs: parameter_pointer_structs(parsed_function.parameters())
                 .into(),
             click_parameter_types: Default::default(),
@@ -2545,28 +2535,10 @@ pub(in crate::surface) fn lower_branch_interface_fact(
                 .map(|p| p.name().to_string())
                 .collect::<BTreeSet<_>>()
                 .into(),
-            program_parameter_types: parameters
-                .iter()
-                .map(|parameter| {
-                    (
-                        parameter.name().to_string(),
-                        parameter.interface_type().to_kernel_type(),
-                    )
-                })
-                .collect::<BTreeMap<_, _>>()
-                .into(),
+            program_parameter_types: program_parameter_types(parameters.iter().copied()).into(),
             parameter_pointer_structs: parameter_pointer_structs(parameters.iter().copied()).into(),
             click_parameter_types: Default::default(),
-            pointer_element_types: parameters
-                .iter()
-                .filter_map(|parameter| {
-                    Some((
-                        parameter.name().to_string(),
-                        click_array_element_type(parameter.interface_type())?,
-                    ))
-                })
-                .collect::<BTreeMap<_, _>>()
-                .into(),
+            pointer_element_types: parameter_array_element_types(parameters.iter().copied()).into(),
             parameter_pointer_element_widths: parameter_pointer_element_widths(
                 parameters.iter().copied(),
             )
@@ -3243,6 +3215,29 @@ pub(in crate::surface) fn elaborate_contract_proposition(
     lowerer.lower_elaborated_contract_proposition(&surface, elaboration_failure, &context)
 }
 
+fn program_parameter_types<'a>(
+    parameters: impl IntoIterator<Item = &'a crate::languages::interface::ImportedParameter>,
+) -> BTreeMap<String, ProgramType> {
+    parameters
+        .into_iter()
+        .map(|p| (p.name().to_owned(), p.interface_type().to_kernel_type()))
+        .collect()
+}
+
+fn parameter_array_element_types<'a>(
+    parameters: impl IntoIterator<Item = &'a crate::languages::interface::ImportedParameter>,
+) -> BTreeMap<String, ProgramType> {
+    parameters
+        .into_iter()
+        .filter_map(|p| {
+            Some((
+                p.name().to_owned(),
+                click_array_element_type(p.interface_type())?,
+            ))
+        })
+        .collect()
+}
+
 fn contract_term_lowerer<'a>(
     parameters: &[&crate::languages::interface::ImportedParameter],
     entry_state: &'a ExecutionState,
@@ -3259,28 +3254,10 @@ fn contract_term_lowerer<'a>(
             result_type: result_type.unwrap_or(ProgramType::Int32),
             entry_values: Default::default(),
             aggregate_parameters: Default::default(),
-            program_parameter_types: parameters
-                .iter()
-                .map(|parameter| {
-                    (
-                        parameter.name().to_string(),
-                        parameter.interface_type().to_kernel_type(),
-                    )
-                })
-                .collect::<BTreeMap<_, _>>()
-                .into(),
+            program_parameter_types: program_parameter_types(parameters.iter().copied()).into(),
             parameter_pointer_structs: parameter_pointer_structs(parameters.iter().copied()).into(),
             click_parameter_types: Default::default(),
-            pointer_element_types: parameters
-                .iter()
-                .filter_map(|parameter| {
-                    Some((
-                        parameter.name().to_string(),
-                        click_array_element_type(parameter.interface_type())?,
-                    ))
-                })
-                .collect::<BTreeMap<_, _>>()
-                .into(),
+            pointer_element_types: parameter_array_element_types(parameters.iter().copied()).into(),
             parameter_pointer_element_widths: parameter_pointer_element_widths(
                 parameters.iter().copied(),
             )
