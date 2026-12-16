@@ -6621,6 +6621,45 @@ mod tests {
 }
 
 #[cfg(test)]
+fn native_comparison(
+    state: &ExecutionState,
+    operator: ComparisonOperator,
+    left: &ExecutionValue,
+    right: &ExecutionValue,
+    context: &PureFactContext,
+) -> Vec<ExpressionPath> {
+    let left = left.clone().into_native();
+    let right = right.clone().into_native();
+    let facts = ExecutionFacts::default();
+    if matches!(
+        operator,
+        ComparisonOperator::Equal | ComparisonOperator::NotEqual
+    ) {
+        super::operators::apply_program_equality(
+            state,
+            operator,
+            left,
+            right,
+            facts,
+            Vec::new(),
+            context,
+        )
+    } else {
+        super::operators::apply_program_comparison(
+            state,
+            operator,
+            left,
+            right,
+            None,
+            None,
+            facts,
+            Vec::new(),
+            context,
+        )
+    }
+}
+
+#[cfg(test)]
 mod mixed_float_tests {
     use super::*;
     use crate::kernel::{KernelFloatType, KernelType};
@@ -6751,29 +6790,7 @@ mod mixed_float_tests {
                     &context,
                 )
                 .unwrap_or_else(|_| panic!("{operator:?} {left:?} {right:?}"));
-                let native = if matches!(operator, Equal | NotEqual) {
-                    super::super::operators::apply_program_equality(
-                        &state,
-                        operator,
-                        left.clone().into_native(),
-                        right.clone().into_native(),
-                        ExecutionFacts::default(),
-                        Vec::new(),
-                        &context,
-                    )
-                } else {
-                    super::super::operators::apply_program_comparison(
-                        &state,
-                        operator,
-                        left.clone().into_native(),
-                        right.clone().into_native(),
-                        None,
-                        None,
-                        ExecutionFacts::default(),
-                        Vec::new(),
-                        &context,
-                    )
-                };
+                let native = native_comparison(&state, operator, &left, &right, &context);
                 let retained: Vec<_> = retained
                     .into_iter()
                     .map(ExecutionValuePath::into_native)
@@ -6875,29 +6892,7 @@ mod promoted_integer_comparison_tests {
                     .into_iter()
                     .map(ExecutionValuePath::into_native)
                     .collect();
-                    let native = if matches!(operator, Equal | NotEqual) {
-                        super::super::operators::apply_program_equality(
-                            &state,
-                            operator,
-                            left.clone().into_native(),
-                            right.clone().into_native(),
-                            ExecutionFacts::default(),
-                            Vec::new(),
-                            &context,
-                        )
-                    } else {
-                        super::super::operators::apply_program_comparison(
-                            &state,
-                            operator,
-                            left.clone().into_native(),
-                            right.clone().into_native(),
-                            None,
-                            None,
-                            ExecutionFacts::default(),
-                            Vec::new(),
-                            &context,
-                        )
-                    };
+                    let native = native_comparison(&state, operator, left, right, &context);
                     assert_eq!(
                         format!("{retained:?}"),
                         format!("{native:?}"),
