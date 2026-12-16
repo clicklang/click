@@ -590,6 +590,7 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                         RbTree::Empty => { close(); },
                         RbTree::Node(nid, nparent, ncolor, nleft, nright) => {
                             if parent == 0 {
+                                finish();
                                 match c.model {
                                     Context::Left(cid, cgp, ccolor, csib, cup) => {
                                         have ctx_node_is(Context::Left(cid, cgp, ccolor, csib, cup), parent) == 1 by {
@@ -727,6 +728,7 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                     },
                                 }
                             } else {
+                                finish();
                                 match c.model {
                                     Context::Top => {
                                         have ctx_node_is(Context::Top, parent) == 1 by {
@@ -916,6 +918,7 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                     have separate(memory(parent->rb_left), memory(gparent->__rb_parent_color)) by { close(); }
                                                     have separate(memory(parent->rb_left), memory(parent->__rb_parent_color)) by { close(); }
                                                     if rb_root_black(usib) == 1 {
+                                                        finish();
                                                         match us.model ensuring {
                                                             owns un: rb_at(tmp);
                                                             fact un.model == usib;
@@ -1239,6 +1242,7 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                         step();
                                                         step();
                                                     } else {
+                                                        finish();
                                                         unfold(rotation_tag);
                                                         match us.model {
                                                             RbTree::Node(unid, unp, uncolor, unl, unr) => {
@@ -1442,6 +1446,7 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                         unfold(triangle_parent_link);
                                                         have tmp == parent by close();
                                                     if rb_root_black(usib) == 1 {
+                                                        finish();
                                                         match us.model ensuring {
                                                             owns un: rb_at(tmp);
                                                             fact un.model == usib;
@@ -2014,6 +2019,7 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                 },
                                                             }
                                                     } else {
+                                                        finish();
                                                         match us.model {
                                                             RbTree::Node(unid, unp, uncolor, unl, unr) => {
                                                                 let { left: ul, right: ur } = unfold(us);
@@ -2377,6 +2383,7 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                         have separate(memory(parent->rb_right), memory(gparent->__rb_parent_color)) by { close(); }
                                                         have separate(memory(parent->rb_right), memory(parent->__rb_parent_color)) by { close(); }
                                                     if rb_root_black(usib) == 1 {
+                                                        finish();
                                                         match us.model ensuring {
                                                             owns un: rb_at(tmp);
                                                                 owns read_tag: insert_parent_tag(gparent, ugp);
@@ -2936,6 +2943,7 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                 },
                                                             }
                                                     } else {
+                                                        finish();
                                                         match us.model {
                                                             RbTree::Node(unid, unp, uncolor, unl, unr) => {
                                                                 let { left: ul, right: ur } = unfold(us);
@@ -3143,6 +3151,7 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                         unfold(triangle_parent_link);
                                                         have tmp == parent by close();
                                                     if rb_root_black(usib) == 1 {
+                                                        finish();
                                                         match us.model ensuring {
                                                             owns un: rb_at(tmp);
                                                             fact un.model == usib;
@@ -3507,6 +3516,7 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                         step();
                                                         step();
                                                     } else {
+                                                        finish();
                                                         match us.model {
                                                             RbTree::Node(unid, unp, uncolor, unl, unr) => {
                                                                 let { left: ul, right: ur } = unfold(us);
