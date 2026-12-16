@@ -289,7 +289,7 @@ impl KernelTerm {
         Self::written_word_call(format, name, arguments)
     }
 
-    fn word_call_conversion(
+    pub(super) fn word_call_conversion(
         format: MachineIntegerType,
         name: &str,
         arguments: &[WrittenWordSlot],
@@ -762,6 +762,24 @@ impl WrittenWordCall {
     }
 }
 
+impl KernelTerm {
+    /// Use the width carried by the spelling of this argument. A bare
+    /// variable has no written width, even in a typed application.
+    pub(super) fn arithmetic_call_argument(&self) -> Option<Self> {
+        let width = match self.node() {
+            KernelTermNode::ApplicationCount(_) | KernelTermNode::ThreadHandle(_) => {
+                return Some(self.with_machine_observation_type(MachineIntegerType::UInt64));
+            }
+            KernelTermNode::MachineLiteral(literal) => literal.written_bits().0,
+            KernelTermNode::MachineUnary { format, .. }
+            | KernelTermNode::MachineBinary { format, .. } => *format,
+            KernelTermNode::MachineCast { destination, .. } => *destination,
+            _ => return None,
+        };
+        (!self.has_machine_conversions()).then(|| self.with_machine_observation_type(width))
+    }
+}
+
 impl WrittenWordSlot {
     /// Only arguments with a known format enter an arithmetic call. The
     /// result's observation width says nothing about an unsized operand.
@@ -774,26 +792,7 @@ impl WrittenWordSlot {
                 };
                 return Some(root.with_machine_observation_type(format?));
             }
-            Self::Produced(producer) => {
-                // This is the argument of a word-only call. Its written
-                // operator can have a different width from the field that
-                // stored it. A bare name supplies no argument width.
-                let root = producer.operand_root();
-                let format = match root.node() {
-                    KernelTermNode::ApplicationCount(_) => {
-                        return Some(
-                            root.with_machine_observation_type(MachineIntegerType::UInt64),
-                        );
-                    }
-                    KernelTermNode::ThreadHandle(_) => return Some(root.clone()),
-                    KernelTermNode::MachineLiteral(literal) => literal.written_bits().0,
-                    KernelTermNode::MachineUnary { format, .. }
-                    | KernelTermNode::MachineBinary { format, .. } => *format,
-                    KernelTermNode::MachineCast { destination, .. } => *destination,
-                    _ => return None,
-                };
-                root.with_machine_observation_type(format)
-            }
+            Self::Produced(producer) => return producer.operand_root().arithmetic_call_argument(),
             Self::Compound(compound) => {
                 let WrittenCompoundPart::Cast(_, _, destination) = compound.parts().first()? else {
                     return None;

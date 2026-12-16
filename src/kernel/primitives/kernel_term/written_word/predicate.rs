@@ -867,9 +867,7 @@ mod reinterpreted_read_tests {
     use crate::kernel::{Address, LoadKind, VerificationSession};
     use std::hash::DefaultHasher;
 
-    /// A `uint32` read of an `int32` cell keys as the `int32` read its
-    /// written word names: it orders and hashes as that word against reads,
-    /// variables and literals, with no conversion.
+    /// A uint32 view of an int32 cell keeps the selected load and its Int32 kind.
     #[test]
     fn a_reinterpreted_read_keys_as_the_read_it_writes() {
         use MachineIntegerType::UInt32;
@@ -877,12 +875,17 @@ mod reinterpreted_read_tests {
         let state = crate::kernel::ExecutionState::new().begin_function_entry_memory();
         let point = state.program_point();
         let cells = [99_481, 99_482].map(|cell| Address::symbolic(Variable(cell)));
-        let written = cells.each_ref().map(|cell| {
-            OldMachineTerm::read_named(
-                point.clone().for_exact_read(),
-                cell.clone(),
+        let loads = cells
+            .each_ref()
+            .map(|cell| Load::at(point.clone().for_exact_read(), cell));
+        let signed = cells.each_ref().map(|cell| {
+            KernelTerm::scalar_read_descriptor(
+                MachineIntegerType::Int32,
+                &point.clone().for_exact_read(),
+                cell,
                 LoadKind::Int32,
             )
+            .unwrap()
         });
         let views = cells.each_ref().map(|cell| {
             KernelTerm::scalar_read_descriptor(
@@ -900,46 +903,35 @@ mod reinterpreted_read_tests {
         );
         assert!(views.iter().all(|view| view.owned_integer_read().is_none()));
         let others = [
-            written[0].clone(),
-            written[1].clone(),
-            OldMachineTerm::var(Variable(99_483)),
-            OldMachineTerm::constant(5),
+            crate::kernel::test_terms::int32_variable(99_483),
+            crate::kernel::test_terms::int32_literal(5),
         ];
-        let words = views
-            .each_ref()
-            .map(|view| PredicateWord::from_operand(MachineOperandView::Shared(view)));
-        assert!(
-            words
-                .iter()
-                .all(|word| matches!(word, PredicateWord::Root(_)))
-        );
-        let hash = |word: PredicateWord<'_>| {
-            let mut state = DefaultHasher::new();
-            word.hash(&mut state);
-            state.finish()
-        };
         let before = crate::omt_census::conversion_count();
-        let orders = words.map(|word| {
-            (
-                hash(word),
-                words.map(|other| word.cmp(&other)),
-                others
-                    .each_ref()
-                    .map(|other| word.cmp(&PredicateWord::Native(other))),
-            )
-        });
-        assert_eq!(crate::omt_census::conversion_count(), before);
-        for (i, (hashed, against_views, against_words)) in orders.iter().enumerate() {
-            let export = MachineOperandView::Shared(&views[i]).written_predicate_operand();
-            assert_eq!(export.as_ref(), &written[i]);
-            assert_eq!(*hashed, hash(PredicateWord::Native(&written[i])));
-            for (j, order) in against_views.iter().enumerate() {
-                assert_eq!(*order, written[i].cmp(&written[j]), "{i} against view {j}");
+        for (i, view) in views.iter().enumerate() {
+            let word = PredicateWord::from_operand(MachineOperandView::Shared(view));
+            assert!(matches!(word, PredicateWord::Root(_)));
+            let mut actual = DefaultHasher::new();
+            word.hash(&mut actual);
+            let mut expected = DefaultHasher::new();
+            9isize.hash(&mut expected);
+            loads[i].hash(&mut expected);
+            LoadKind::Int32.hash(&mut expected);
+            assert_eq!(actual.finish(), expected.finish());
+            for (j, load) in loads.iter().enumerate() {
+                for root in [&views[j], &signed[j]] {
+                    let other = PredicateWord::from_operand(MachineOperandView::Shared(root));
+                    assert_eq!(word.cmp(&other), loads[i].cmp(load));
+                    assert_eq!(other.cmp(&word), load.cmp(&loads[i]));
+                }
             }
-            for (j, order) in against_words.iter().enumerate() {
-                assert_eq!(*order, written[i].cmp(&others[j]), "{i} against word {j}");
+            for root in &others {
+                let other = PredicateWord::from_operand(MachineOperandView::Shared(root));
+                assert_eq!(word.cmp(&other), Ordering::Greater);
+                assert_eq!(other.cmp(&word), Ordering::Less);
             }
+            assert!(view.owned_integer_read().is_none());
         }
+        assert_eq!(crate::omt_census::conversion_count(), before);
     }
 }
 
@@ -949,8 +941,8 @@ mod promotion_identity_tests {
     use crate::kernel::{KernelTermExport, MachineCastSpelling, VerificationSession};
     use std::hash::DefaultHasher;
 
-    /// A typed promotion root orders and hashes as the written cast word it
-    /// exports to, against every other word, without exporting.
+    /// Cast spelling precedes the operand. The format pairs follow it
+    /// from the innermost cast outwards.
     #[test]
     fn a_typed_promotion_orders_and_hashes_as_its_written_cast() {
         use MachineIntegerType as Ty;
@@ -1010,82 +1002,90 @@ mod promotion_identity_tests {
                 .iter()
                 .all(crate::kernel::machine_integer::comparison::is_promotion_atom)
         );
-        let words = roots.each_ref().map(|root| {
-            MachineOperandView::Shared(root)
-                .written_predicate_operand()
-                .into_owned()
-        });
-        let mut others = words.to_vec();
         use crate::kernel::test_terms::{int32_add, int32_literal, int32_variable};
-        others.extend(
-            [
-                int32_variable(1_041_000),
-                int32_variable(1_041_005),
-                int32_literal(7),
-                int32_add(int32_variable(1_041_000), int32_literal(1)),
-            ]
-            .map(|root| {
-                MachineOperandView::Shared(&root)
-                    .written_predicate_operand()
-                    .into_owned()
-            }),
-        );
-        let hash = |word: PredicateWord<'_>| {
-            let mut state = DefaultHasher::new();
-            word.hash(&mut state);
-            state.finish()
-        };
+        let others = [
+            int32_variable(1_041_000),
+            int32_variable(1_041_005),
+            int32_literal(7),
+            int32_add(int32_variable(1_041_000), int32_literal(1)),
+        ];
+        let formats = [
+            (Ty::Int32, Ty::UInt32),
+            (Ty::UInt32, Ty::Int32),
+            (Ty::UInt32, Ty::Int32),
+            (Ty::Int8, Ty::Int32),
+            (Ty::UInt16, Ty::UInt32),
+            (Ty::UInt16, Ty::Int32),
+            (Ty::UInt32, Ty::Int32),
+        ];
+        let variables = [0, 0, 1, 2, 2, 3, 4];
         let exports = KernelTermExport::machine_export_count();
-        for (root, word) in roots.iter().zip(&words) {
-            let view = MachineOperandView::Shared(root);
-            let typed = PredicateWord::from_predicate_view(view).expect("a promotion identity");
-            assert!(matches!(typed, PredicateWord::Root(_)));
-            assert_eq!(hash(typed), hash(PredicateWord::Native(word)));
-            for other in &others {
-                assert_eq!(typed.cmp(&PredicateWord::Native(other)), word.cmp(other));
-                assert_eq!(PredicateWord::Native(other).cmp(&typed), other.cmp(word));
+        let words = roots.each_ref().map(|root| {
+            PredicateWord::from_predicate_view(MachineOperandView::Shared(root))
+                .expect("a promotion identity")
+        });
+        for (i, word) in words.iter().enumerate() {
+            assert!(matches!(word, PredicateWord::Root(_)));
+            let mut actual = DefaultHasher::new();
+            word.hash(&mut actual);
+            let mut expected = DefaultHasher::new();
+            12isize.hash(&mut expected);
+            generic.hash(&mut expected);
+            if i == 6 {
+                12isize.hash(&mut expected);
+                MachineCastSpelling::UInt32From64.hash(&mut expected);
             }
-            for (other_root, other_word) in roots.iter().zip(&words) {
-                let other = PredicateWord::from_operand(MachineOperandView::Shared(other_root));
-                assert_eq!(typed.cmp(&other), word.cmp(other_word));
+            1isize.hash(&mut expected);
+            Variable(1_041_000 + variables[i]).hash(&mut expected);
+            if i == 6 {
+                (Ty::UInt64, Ty::UInt32).hash(&mut expected);
+            }
+            formats[i].hash(&mut expected);
+            assert_eq!(actual.finish(), expected.finish(), "promotion {i}");
+            for (j, other) in words.iter().enumerate() {
+                assert_eq!(word.cmp(other), i.cmp(&j), "promotion {i} against {j}");
+            }
+            for root in &others {
+                let other = PredicateWord::from_operand(MachineOperandView::Shared(root));
+                assert_eq!(word.cmp(&other), Ordering::Greater);
+                assert_eq!(other.cmp(word), Ordering::Less);
             }
         }
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
-    /// The written variant rank is the discriminant the derived hash writes
-    /// first, and words of different ranks order by rank.
     #[test]
-    fn variant_rank_is_the_derived_discriminant() {
+    fn variant_rank_is_the_first_hash_field_and_primary_order() {
+        use crate::kernel::test_terms::{int32_add, int32_literal, int32_variable, machine_if};
         use MachineIntegerType as Ty;
         let _session = VerificationSession::enter();
-        let variable = OldMachineTerm::var(Variable(1_041_010));
-        let OldMachineTerm::RetainedLiteral(leaf) = OldMachineTerm::constant(3) else {
-            panic!("retained literal");
-        };
-        let samples = [
-            OldMachineTerm::constant(3),
+        let variable = int32_variable(1_041_010);
+        let roots = [
+            int32_literal(3),
             variable.clone(),
-            OldMachineTerm::written_binary(
+            int32_add(variable.clone(), int32_literal(1)),
+            KernelTerm::machine_unary_shared(
                 Ty::Int32,
-                MachineBinaryOp::Add,
+                MachineUnaryOp::BitwiseNot,
                 variable.clone(),
-                OldMachineTerm::constant(1),
             ),
-            OldMachineTerm::written_unary(Ty::Int32, MachineUnaryOp::BitwiseNot, variable.clone()),
-            OldMachineTerm::If {
-                condition: StoredConditionTerm::variable(Variable(1_041_011)),
-                then_term: Box::new(variable.clone()),
-                else_term: Box::new(OldMachineTerm::constant(1)),
-            },
-            OldMachineTerm::Cast {
-                spelling: crate::kernel::MachineCastSpelling::Generic,
-                from: Ty::Int32,
-                to: Ty::UInt32,
-                value: Box::new(variable.clone()),
-            },
-            OldMachineTerm::SharedLeaf(leaf),
+            machine_if(
+                &StoredConditionTerm::variable(Variable(1_041_011)),
+                variable.clone(),
+                int32_literal(1),
+            ),
+            KernelTerm::machine_cast_shared(
+                MachineCastSpelling::Generic,
+                Ty::Int32,
+                Ty::UInt32,
+                variable,
+            ),
+            KernelTerm::thread_handle(ThreadHandleId(1_041_012)),
         ];
+        let samples = roots
+            .each_ref()
+            .map(|root| PredicateWord::from_operand(MachineOperandView::Shared(root)));
+        let ranks = [0isize, 1, 2, 3, 4, 12, 18];
         #[derive(Default)]
         struct FirstWrite(Option<Vec<u8>>);
         impl Hasher for FirstWrite {
@@ -1096,23 +1096,15 @@ mod promotion_identity_tests {
                 0
             }
         }
-        for word in &samples {
+        for (i, word) in samples.iter().enumerate() {
+            assert_eq!(word.variant_rank(), Some(ranks[i]));
             let mut first = FirstWrite::default();
             word.hash(&mut first);
-            assert_eq!(first.0, Some(word.variant_rank().to_ne_bytes().to_vec()));
-            for other in &samples {
-                if word.variant_rank() != other.variant_rank() {
-                    assert_eq!(
-                        word.cmp(other),
-                        word.variant_rank().cmp(&other.variant_rank())
-                    );
-                }
+            assert_eq!(first.0, Some(ranks[i].to_ne_bytes().to_vec()));
+            for (j, other) in samples.iter().enumerate() {
+                assert_eq!(word.cmp(other), ranks[i].cmp(&ranks[j]));
             }
         }
-        assert_eq!(
-            samples.each_ref().map(OldMachineTerm::variant_rank),
-            [0, 1, 2, 3, 4, 12, 18]
-        );
     }
 }
 

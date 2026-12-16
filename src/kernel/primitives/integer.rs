@@ -4039,6 +4039,28 @@ impl StoredConditionTerm {
 mod tests {
     use super::*;
 
+    #[test]
+    fn observation_storage_keys_follow_shared_operands_before_native_output() {
+        use crate::kernel::test_terms::{int32_add, int32_literal, int32_variable};
+        let _session = crate::kernel::VerificationSession::enter();
+        let ty = MachineIntegerType::Int32;
+        let literal = int32_literal(3);
+        let name = int32_variable(995_813);
+        let sum = int32_add(name.clone(), literal.clone());
+        let other = int32_add(name.clone(), int32_literal(4));
+        let exports = KernelTermExport::machine_export_count();
+        for root in [literal, name, sum] {
+            let observed = SharedMachineIntegerTerm::from_shared(ty, root.clone()).unwrap();
+            let held = KernelTerm::machine_observation_leaf(ty, observed.clone());
+            let key = held.scalar_storage_key();
+            assert_eq!(key, root.scalar_storage_key());
+            assert_ne!(key, other.scalar_storage_key());
+            assert!(!observed.has_boxed_operand());
+            assert!(!root.has_cached_machine_leaf());
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
     /// A Click call root is built from its application and keyed by it, so
     /// observing it, alone or inside a larger term, keeps its written
     /// arguments. Re-spelling a pointer argument as an observed pointer gave
