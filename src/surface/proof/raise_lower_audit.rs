@@ -319,6 +319,14 @@ mod tests {
     use crate::kernel::{CompareRelation, MachineIntegerType, Variable};
     use crate::surface::tests::raw_root_comparison;
 
+    fn source_pairs(fixture: &crate::cli::MdTest) -> Vec<(&str, &str)> {
+        fixture
+            .c_sources
+            .iter()
+            .map(|(name, source)| (name.as_str(), source.as_str()))
+            .collect()
+    }
+
     fn compare(relation: CompareRelation, value: bool) -> KernelProposition {
         KernelProposition::condition_is(
             raw_root_comparison(
@@ -1217,11 +1225,7 @@ pass
             ),
         ] {
             let fixture = crate::cli::parse_mdtest(std::path::Path::new(name), text).unwrap();
-            let sources = fixture
-                .c_sources
-                .iter()
-                .map(|(name, source)| (name.as_str(), source.as_str()))
-                .collect::<Vec<_>>();
+            let sources = source_pairs(&fixture);
             let lines = capture(|| {
                 let _ = crate::surface::verify_c_sources(
                     fixture.click_source.as_deref().unwrap(),
@@ -1292,11 +1296,7 @@ pass
             include_str!("../../../mdtests/call_step_retains_old_array_bound.md"),
         )
         .unwrap();
-        let sources = fixture
-            .c_sources
-            .iter()
-            .map(|(name, source)| (name.as_str(), source.as_str()))
-            .collect::<Vec<_>>();
+        let sources = source_pairs(&fixture);
         let lines = capture(|| {
             let _ = crate::surface::verify_c_sources(
                 fixture.click_source.as_deref().unwrap(),
@@ -1546,11 +1546,7 @@ pass
             include_str!("../../../mdtests/authority_mutex_locked_release.md"),
         )
         .unwrap();
-        let sources = fixture
-            .c_sources
-            .iter()
-            .map(|(name, source)| (name.as_str(), source.as_str()))
-            .collect::<Vec<_>>();
+        let sources = source_pairs(&fixture);
         let lines = capture(|| {
             crate::surface::verify_c_sources(fixture.click_source.as_deref().unwrap(), &sources)
                 .unwrap();
@@ -1592,11 +1588,7 @@ pass
     /// The records `fixture` keeps, as `(outcome, original, reasons)`.
     fn round_trip_reasons(name: &str, text: &str) -> Vec<(String, String, String)> {
         let fixture = crate::cli::parse_mdtest(std::path::Path::new(name), text).unwrap();
-        let sources = fixture
-            .c_sources
-            .iter()
-            .map(|(name, source)| (name.as_str(), source.as_str()))
-            .collect::<Vec<_>>();
+        let sources = source_pairs(&fixture);
         capture(|| {
             let _ = crate::surface::verify_c_sources(
                 fixture.click_source.as_deref().unwrap(),
@@ -1653,11 +1645,7 @@ pass
             include_str!("../../../mdtests/aggregate_return_initialized_verifies.md"),
         )
         .unwrap();
-        let sources = fixture
-            .c_sources
-            .iter()
-            .map(|(name, source)| (name.as_str(), source.as_str()))
-            .collect::<Vec<_>>();
+        let sources = source_pairs(&fixture);
         let lines = capture(|| {
             let _ = crate::surface::verify_c_sources(
                 fixture.click_source.as_deref().unwrap(),
@@ -1689,11 +1677,7 @@ pass
             include_str!("../../../mdtests/execute_order_reasoning_terminates.md"),
         )
         .unwrap();
-        let sources = fixture
-            .c_sources
-            .iter()
-            .map(|(name, source)| (name.as_str(), source.as_str()))
-            .collect::<Vec<_>>();
+        let sources = source_pairs(&fixture);
         let lines = capture(|| {
             let _ = crate::surface::verify_c_sources(
                 fixture.click_source.as_deref().unwrap(),
@@ -1726,11 +1710,7 @@ pass
             include_str!("../../../mdtests/volatile_read_event_results.md"),
         )
         .unwrap();
-        let sources = fixture
-            .c_sources
-            .iter()
-            .map(|(name, source)| (name.as_str(), source.as_str()))
-            .collect::<Vec<_>>();
+        let sources = source_pairs(&fixture);
         let lines = capture(|| {
             let _ = crate::surface::verify_c_sources(
                 fixture.click_source.as_deref().unwrap(),
@@ -2099,11 +2079,7 @@ void caller(struct node* child, int32* slot) {
             text,
         )
         .unwrap();
-        let sources = fixture
-            .c_sources
-            .iter()
-            .map(|(name, source)| (name.as_str(), source.as_str()))
-            .collect::<Vec<_>>();
+        let sources = source_pairs(&fixture);
         let rows = capture(|| {
             let _ = crate::surface::verify_c_sources(
                 fixture.click_source.as_deref().unwrap(),
@@ -2301,11 +2277,7 @@ void check(struct link* node, struct sized* other) {
     /// Every field of each audit line, in record order.
     fn round_trip_records(name: &str, text: &str) -> Vec<Vec<String>> {
         let fixture = crate::cli::parse_mdtest(std::path::Path::new(name), text).unwrap();
-        let sources = fixture
-            .c_sources
-            .iter()
-            .map(|(name, source)| (name.as_str(), source.as_str()))
-            .collect::<Vec<_>>();
+        let sources = source_pairs(&fixture);
         capture(|| {
             let _ = crate::surface::verify_c_sources(
                 fixture.click_source.as_deref().unwrap(),
@@ -5937,11 +5909,7 @@ int32 drain(uint32 x) {
             include_str!("../../../mdtests/copied_parameter_pointer_definedness_round_trips.md"),
         )
         .unwrap();
-        let sources = fixture
-            .c_sources
-            .iter()
-            .map(|(name, source)| (name.as_str(), source.as_str()))
-            .collect::<Vec<_>>();
+        let sources = source_pairs(&fixture);
         let lines = capture(|| {
             crate::surface::verify_c_sources(fixture.click_source.as_deref().unwrap(), &sources)
                 .unwrap();
@@ -6329,11 +6297,7 @@ int32 f(struct holder* h, uint64 n, uint64 k) {
             include_str!("../../../mdtests/a_loop_condition_s_call_and_test_are_the_loop_s_own.md"),
         )
         .unwrap();
-        let sources = fixture
-            .c_sources
-            .iter()
-            .map(|(name, source)| (name.as_str(), source.as_str()))
-            .collect::<Vec<_>>();
+        let sources = source_pairs(&fixture);
         let lines = capture(|| {
             let _ = crate::surface::verify_c_sources(
                 fixture.click_source.as_deref().unwrap(),
@@ -6716,11 +6680,7 @@ pass
             include_str!("../../../mdtests/a_hidden_record_is_shown_beside_its_resource.md"),
         )
         .unwrap();
-        let sources = fixture
-            .c_sources
-            .iter()
-            .map(|(name, source)| (name.as_str(), source.as_str()))
-            .collect::<Vec<_>>();
+        let sources = source_pairs(&fixture);
         let lines = capture(|| {
             let _ = crate::surface::verify_c_sources(
                 fixture.click_source.as_deref().unwrap(),

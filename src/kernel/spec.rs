@@ -6939,6 +6939,57 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
     let state = scope.state;
     let loop_entry_state = scope.loop_entry_state;
     budget.consume_expression_step()?;
+    type BinaryOp = fn(
+        ProgramValue,
+        ProgramValue,
+        ExecutionFacts,
+        Vec<ProofObligation>,
+        &PureFactContext,
+    ) -> Vec<ExpressionPath>;
+    let arithmetic = |left: &SpecExpression,
+                      right: &SpecExpression,
+                      op,
+                      apply: BinaryOp,
+                      budget: &mut SpecEvaluation<'_>| {
+        let division = match op {
+            MachineBinaryOp::Divide | MachineBinaryOp::Remainder => SpecDivision::of(budget),
+            _ => SpecDivision::Total,
+        };
+        evaluate_spec_scalar_binary_paths_in(
+            expression,
+            scope,
+            left,
+            right,
+            assumptions,
+            budget,
+            |left, right, facts, obligations| {
+                apply_spec_arithmetic_with(
+                    op,
+                    division,
+                    left,
+                    right,
+                    facts,
+                    obligations,
+                    assumptions,
+                    apply,
+                )
+            },
+        )
+    };
+    let bitwise =
+        |left: &SpecExpression, right: &SpecExpression, op, budget: &mut SpecEvaluation<'_>| {
+            evaluate_spec_scalar_binary_paths_in(
+                expression,
+                scope,
+                left,
+                right,
+                assumptions,
+                budget,
+                |left, right, facts, obligations| {
+                    apply_program_bitwise_binary(left, right, facts, obligations, assumptions, op)
+                },
+            )
+        };
     let paths = match expression {
         SpecExpression::Requires { requirement, value } => evaluate_spec_requires_paths_in(
             SpecScope { state, ..scope },
@@ -7513,71 +7564,27 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                 },
             )?
         }
-        SpecExpression::Multiply(left, right) => evaluate_spec_scalar_binary_paths_in(
-            expression,
-            SpecScope { state, ..scope },
+        SpecExpression::Multiply(left, right) => arithmetic(
             left,
             right,
-            assumptions,
+            MachineBinaryOp::Multiply,
+            apply_program_multiply,
             budget,
-            |left, right, facts, obligations| {
-                apply_spec_arithmetic(
-                    crate::kernel::MachineBinaryOp::Multiply,
-                    left,
-                    right,
-                    facts,
-                    obligations,
-                    assumptions,
-                    apply_program_multiply,
-                )
-            },
         )?,
-        SpecExpression::Divide(left, right) => {
-            let division = SpecDivision::of(budget);
-            evaluate_spec_scalar_binary_paths_in(
-                expression,
-                SpecScope { state, ..scope },
-                left,
-                right,
-                assumptions,
-                budget,
-                |left, right, facts, obligations| {
-                    apply_spec_arithmetic_with(
-                        crate::kernel::MachineBinaryOp::Divide,
-                        division,
-                        left,
-                        right,
-                        facts,
-                        obligations,
-                        assumptions,
-                        apply_program_divide,
-                    )
-                },
-            )?
-        }
-        SpecExpression::Remainder(left, right) => {
-            let division = SpecDivision::of(budget);
-            evaluate_spec_scalar_binary_paths_in(
-                expression,
-                SpecScope { state, ..scope },
-                left,
-                right,
-                assumptions,
-                budget,
-                |left, right, facts, obligations| {
-                    apply_spec_arithmetic_with(
-                        crate::kernel::MachineBinaryOp::Remainder,
-                        division,
-                        left,
-                        right,
-                        facts,
-                        obligations,
-                        assumptions,
-                        apply_program_remainder,
-                    )
-                },
-            )?
-        }
+        SpecExpression::Divide(left, right) => arithmetic(
+            left,
+            right,
+            MachineBinaryOp::Divide,
+            apply_program_divide,
+            budget,
+        )?,
+        SpecExpression::Remainder(left, right) => arithmetic(
+            left,
+            right,
+            MachineBinaryOp::Remainder,
+            apply_program_remainder,
+            budget,
+        )?,
         SpecExpression::RustShiftLeft(left, right)
         | SpecExpression::RustShiftRight(left, right) => evaluate_spec_scalar_binary_paths_in(
             expression,
@@ -7614,98 +7621,29 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                 vec![path]
             },
         )?,
-        SpecExpression::ShiftLeft(left, right) => evaluate_spec_scalar_binary_paths_in(
-            expression,
-            SpecScope { state, ..scope },
+        SpecExpression::ShiftLeft(left, right) => arithmetic(
             left,
             right,
-            assumptions,
+            MachineBinaryOp::ShiftLeft,
+            apply_program_shift_left,
             budget,
-            |left, right, facts, obligations| {
-                apply_spec_arithmetic(
-                    crate::kernel::MachineBinaryOp::ShiftLeft,
-                    left,
-                    right,
-                    facts,
-                    obligations,
-                    assumptions,
-                    apply_program_shift_left,
-                )
-            },
         )?,
-        SpecExpression::ShiftRight(left, right) => evaluate_spec_scalar_binary_paths_in(
-            expression,
-            SpecScope { state, ..scope },
+        SpecExpression::ShiftRight(left, right) => arithmetic(
             left,
             right,
-            assumptions,
+            MachineBinaryOp::ShiftRight,
+            apply_program_shift_right,
             budget,
-            |left, right, facts, obligations| {
-                apply_spec_arithmetic(
-                    crate::kernel::MachineBinaryOp::ShiftRight,
-                    left,
-                    right,
-                    facts,
-                    obligations,
-                    assumptions,
-                    apply_program_shift_right,
-                )
-            },
         )?,
-        SpecExpression::BitwiseAnd(left, right) => evaluate_spec_scalar_binary_paths_in(
-            expression,
-            SpecScope { state, ..scope },
-            left,
-            right,
-            assumptions,
-            budget,
-            |left, right, facts, obligations| {
-                apply_program_bitwise_binary(
-                    left,
-                    right,
-                    facts,
-                    obligations,
-                    assumptions,
-                    BitwiseOperation::And,
-                )
-            },
-        )?,
-        SpecExpression::BitwiseOr(left, right) => evaluate_spec_scalar_binary_paths_in(
-            expression,
-            SpecScope { state, ..scope },
-            left,
-            right,
-            assumptions,
-            budget,
-            |left, right, facts, obligations| {
-                apply_program_bitwise_binary(
-                    left,
-                    right,
-                    facts,
-                    obligations,
-                    assumptions,
-                    BitwiseOperation::Or,
-                )
-            },
-        )?,
-        SpecExpression::BitwiseXor(left, right) => evaluate_spec_scalar_binary_paths_in(
-            expression,
-            SpecScope { state, ..scope },
-            left,
-            right,
-            assumptions,
-            budget,
-            |left, right, facts, obligations| {
-                apply_program_bitwise_binary(
-                    left,
-                    right,
-                    facts,
-                    obligations,
-                    assumptions,
-                    BitwiseOperation::Xor,
-                )
-            },
-        )?,
+        SpecExpression::BitwiseAnd(left, right) => {
+            bitwise(left, right, BitwiseOperation::And, budget)?
+        }
+        SpecExpression::BitwiseOr(left, right) => {
+            bitwise(left, right, BitwiseOperation::Or, budget)?
+        }
+        SpecExpression::BitwiseXor(left, right) => {
+            bitwise(left, right, BitwiseOperation::Xor, budget)?
+        }
         SpecExpression::PointerCoercion(expression, target_type) => {
             evaluate_spec_scalar_unary_paths_in(
                 SpecScope { state, ..scope },

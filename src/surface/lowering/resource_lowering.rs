@@ -2418,55 +2418,32 @@ impl ClauseLowering<'_> {
                     [value] => value.pointer(),
                     _ => None,
                 };
-                if name == "mutex_guard" {
+                if name == "mutex_guard" || name == "mutex_live" {
                     let Some(mutex) = only_pointer() else {
-                        return Err(ClickError::new("mutex_guard expects one mutex pointer"));
+                        return Err(ClickError::new(format!("{name} expects one mutex pointer")));
                     };
-                    let guard = crate::kernel::program_mutex_guard_resource(
-                        state,
-                        mutex.address(),
-                        self.allow_symbolic_resource_arguments,
-                    )
-                    .ok_or_else(|| ClickError::new("mutex_guard requires a live acquisition"))?;
+                    let symbolic = self.allow_symbolic_resource_arguments;
+                    let resource = if name == "mutex_guard" {
+                        crate::kernel::program_mutex_guard_resource(
+                            state,
+                            mutex.address(),
+                            symbolic,
+                        )
+                        .ok_or_else(|| ClickError::new("mutex_guard requires a live acquisition"))?
+                    } else {
+                        crate::kernel::program_mutex_live_resource(state, mutex.address(), symbolic)
+                            .ok_or_else(|| {
+                                ClickError::new("mutex_live requires a live initialization")
+                            })?
+                    };
                     return Ok(match access {
-                        ResourceAccessMode::Own => guard,
-                        ResourceAccessMode::View => ResourceFact::View(guard.resource().clone()),
+                        ResourceAccessMode::Own => resource,
+                        ResourceAccessMode::View => ResourceFact::View(resource.resource().clone()),
                     });
                 }
                 if name == "authority" {
-                    let [protected] = resource_type_arguments.as_slice() else {
-                        return Err(ClickError::new(
-                            "authority expects one checked resource type",
-                        ));
-                    };
-                    let ResourceClause::Declared {
-                        type_schema: Some(schema),
-                        ..
-                    } = protected
-                    else {
-                        return Err(ClickError::new(
-                            "authority requires a checked resource type",
-                        ));
-                    };
-                    let mut anchor_clause = protected.clone();
-                    let population_arity = if let ResourceClause::Declared {
-                        arguments,
-                        parameter_types,
-                        ..
-                    } = &mut anchor_clause
-                    {
-                        if arguments.len() > 1 {
-                            let arity = arguments.len();
-                            arguments.truncate(1);
-                            parameter_types.truncate(1);
-                            Some(arity)
-                        } else {
-                            None
-                        }
-                    } else {
-                        None
-                    };
-                    let protected_fact = self.single(&anchor_clause)?;
+                    let anchor = crate::surface::AuthorityAnchor::new(resource_type_arguments)?;
+                    let protected_fact = self.single(&anchor.clause)?;
                     let (family, arguments) = match protected_fact.resource() {
                         Resource::Composite { name, arguments }
                         | Resource::Token { name, arguments } => (name, arguments),
@@ -2480,26 +2457,11 @@ impl ClauseLowering<'_> {
                         crate::kernel::ResourceDescription::population_authority(
                             family.clone(),
                             arguments.clone(),
-                            schema.clone(),
-                            population_arity,
+                            anchor.schema.clone(),
+                            anchor.population_arity,
                         )
                         .map_err(ClickError::new)?,
                     ));
-                }
-                if name == "mutex_live" {
-                    let Some(mutex) = only_pointer() else {
-                        return Err(ClickError::new("mutex_live expects one mutex pointer"));
-                    };
-                    let guard = crate::kernel::program_mutex_live_resource(
-                        state,
-                        mutex.address(),
-                        self.allow_symbolic_resource_arguments,
-                    )
-                    .ok_or_else(|| ClickError::new("mutex_live requires a live initialization"))?;
-                    return Ok(match access {
-                        ResourceAccessMode::Own => guard,
-                        ResourceAccessMode::View => ResourceFact::View(guard.resource().clone()),
-                    });
                 }
                 if let Some(side) = crate::kernel::PublicationSide::for_keyword(name) {
                     let Some(flag) = only_pointer() else {
