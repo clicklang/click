@@ -13,13 +13,7 @@ pub(super) fn with_graph_machine_operands<const N: usize, R>(
 ) -> R {
     let inputs = operands.map(|operand| match operand {
         MachineOperandView::Shared(root) if !root.is_shared_machine_operand() => {
-            match root.written_machine_input() {
-                Some(word) => GraphOperand::Borrowed(MachineOperandView::Old(word)),
-                None => GraphOperand::Prepared(graph_root(
-                    root,
-                    KernelTerm::retained_native_machine_operand,
-                )),
-            }
+            GraphOperand::Prepared(retained_graph_root(root))
         }
         _ => GraphOperand::Borrowed(operand),
     });
@@ -29,11 +23,16 @@ pub(super) fn with_graph_machine_operands<const N: usize, R>(
     }))
 }
 
+pub(super) fn retained_graph_root(root: &KernelTerm) -> KernelTerm {
+    let mut import = crate::kernel::KernelTermImport::default();
+    graph_root(root, |format, term| import.open_machine_input(format, term))
+}
+
 /// Only paths to a generic slot need new graph coordinates. Preserve the
 /// written operation and carrier on each such path, including repeated children.
 pub(super) fn graph_root(
     root: &KernelTerm,
-    mut import_slot: impl FnMut(MachineIntegerType, &OldMachineTerm) -> KernelTerm,
+    mut import_slot: impl FnMut(MachineIntegerType, &KernelTerm) -> KernelTerm,
 ) -> KernelTerm {
     use std::collections::HashMap;
     let mut ready = HashMap::<u64, KernelTerm>::new();
@@ -133,12 +132,12 @@ pub(super) fn graph_root(
                     Default::default(),
                 ),
             ),
-            _ => {
-                let word = term
-                    .written_machine_input()
-                    .expect("generic machine graph slot");
-                import_slot(carrier, word)
+            Node::ImportedScalar(input)
+                if MachineIntegerType::from_program_type(input.carrier()).is_some() =>
+            {
+                import_slot(carrier, term)
             }
+            _ => unreachable!("generic machine graph slot"),
         };
         ready.insert(term.id(), prepared);
     }

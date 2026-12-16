@@ -3374,20 +3374,21 @@ mod tests {
             (MachineIntegerType::Int32, LoadKind::Int32),
             (MachineIntegerType::Int64, LoadKind::Bits64),
         ] {
-            let word = OldMachineTerm::var(Variable(87654328));
-            let slot = KernelTerm::imported_scalar(format.program_type(), &word);
-            let binary = |op, a, b| KernelTerm::machine_binary_shared(format, op, [a, b]);
-            let native = |op, a, b| OldMachineTerm::written_binary(format, op, a, b);
-            let pair = binary(MachineBinaryOp::Add, slot.clone(), slot.clone());
-            let root = binary(MachineBinaryOp::BitwiseXor, pair, slot);
-            let written_pair = native(MachineBinaryOp::Add, word.clone(), word.clone());
-            let written = native(MachineBinaryOp::BitwiseXor, written_pair, word);
-            assert!(!root.is_shared_machine_operand());
-            let read = OldMachineTerm::read_named(
-                ProgramPoint::at(&crate::kernel::intern_memory(SymbolicMemory::new())),
-                Address::symbolic(Variable(87654329)),
-                kind,
+            let variable = roots::machine_variable(format, Variable(87654328));
+            let slot = KernelTerm::owned_imported_scalar(
+                format.program_type(),
+                WrittenWordSlot::rewritten_argument(variable.clone()).unwrap(),
             );
+            let binary = |op, a, b| KernelTerm::machine_binary_shared(format, op, [a, b]);
+            let pair = binary(MachineBinaryOp::Add, slot.clone(), slot.clone());
+            let root = binary(MachineBinaryOp::BitwiseXor, pair, slot.clone());
+            let sum = binary(MachineBinaryOp::Add, variable.clone(), variable.clone());
+            let plain = binary(MachineBinaryOp::BitwiseXor, sum, variable);
+            assert!(!root.is_shared_machine_operand());
+            assert!(plain.is_shared_machine_operand());
+            let point = ProgramPoint::at(&crate::kernel::intern_memory(SymbolicMemory::new()));
+            let address = Address::symbolic(Variable(87654329));
+            let read = KernelMemoryRead::at(point, &address).scalar_operand(format, kind);
             let mut graph = EqualityGraph::default();
             let checkpoint = graph.read_equality_checkpoint();
             let mut replay = graph.input_root();
@@ -3412,10 +3413,15 @@ mod tests {
             };
             assert_eq!(cited, &root);
             assert!(replay.append_inputs_from(&graph));
-            for operand in [V::Shared(&root), V::Old(&written)] {
+            for operand in [V::Shared(&root), V::Shared(&plain)] {
                 assert!(equal(&replay, operand));
                 assert!(!equal(&sibling, operand));
             }
+            let Some(WrittenWordSlot::Leaf(_, output)) = slot.node().written_word_slot() else {
+                panic!("expected a generic variable slot");
+            };
+            assert!(output.get().is_none());
+            assert!(!read.has_cached_machine_leaf());
             assert_eq!(KernelTermExport::machine_export_count(), exports);
         }
     }

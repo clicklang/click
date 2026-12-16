@@ -138,6 +138,20 @@ impl KernelMemoryRead {
 }
 
 impl KernelTermImport {
+    // An exact field preserves the written name. Its registered read has a
+    // separate reader scope and cannot share the field's output slot.
+    pub(super) fn registered_variable_read(
+        &mut self,
+        format: MachineIntegerType,
+        variable: &crate::kernel::Variable,
+    ) -> Option<KernelTerm> {
+        if self.exact_field_inputs || !crate::kernel::eval::is_load_variable(variable) {
+            return None;
+        }
+        self.machine_input_requires_export = true;
+        crate::kernel::eval::registered_scalar_read_term(variable, format)
+    }
+
     pub(super) fn scalar_read(
         &mut self,
         format: MachineIntegerType,
@@ -145,16 +159,8 @@ impl KernelTermImport {
     ) -> Option<KernelTerm> {
         match value {
             OldMachineTerm::MemoryLoad(read) => Some(KernelTerm::imported_read(format, read)),
-            // Exact field carriers retain the producer's written name. A
-            // registered name and its structural read have different native
-            // reader scopes and must not share a selected output slot.
-            OldMachineTerm::RetainedVariable(variable)
-                if !self.exact_field_inputs
-                    && crate::kernel::eval::is_load_variable(variable.variable()) =>
-            {
-                let variable = variable.variable();
-                self.machine_input_requires_export = true;
-                crate::kernel::eval::registered_scalar_read_term(variable, format)
+            OldMachineTerm::RetainedVariable(variable) => {
+                self.registered_variable_read(format, variable.variable())
             }
             _ => None,
         }
@@ -790,6 +796,23 @@ mod tests {
             .machine_arithmetic(format, &named)
             .unwrap();
         let general = KernelTermImport::default().machine(format, &named);
+        let variable = crate::kernel::test_terms::machine_variable(format, name);
+        let field = KernelTerm::owned_imported_scalar(
+            format.program_type(),
+            WrittenWordSlot::rewritten_argument(variable.clone()).unwrap(),
+        );
+        assert_eq!(
+            KernelTermImport::default().open_machine_input(format, &field),
+            general
+        );
+        assert_eq!(
+            KernelTermImport::for_exact_field_inputs().open_machine_input(format, &field),
+            variable,
+        );
+        let Some(WrittenWordSlot::Leaf(_, output)) = field.node().written_word_slot() else {
+            panic!("expected the registered variable")
+        };
+        assert!(output.get().is_none());
         assert_eq!(general, arithmetic);
         assert_eq!(KernelTermExport::machine(&general).unwrap(), descriptor);
         crate::kernel::eval::clear_load_variable_registry();

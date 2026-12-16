@@ -1257,7 +1257,27 @@ impl KernelTermImport {
         let arguments = (0..words.len())
             .map(|index| {
                 if let Some(slot) = words.retained_word_slot(index) {
-                    return slot.arithmetic_call_argument();
+                    let argument = slot.arithmetic_call_argument()?;
+                    // A typed argument keeps its written width. A numeric import
+                    // can still resolve registered names inside its arithmetic.
+                    if !self.exact_field_inputs
+                        && matches!(
+                            argument.node(),
+                            KernelTermNode::MachineBinary { .. }
+                                | KernelTermNode::MachineUnary { .. }
+                                | KernelTermNode::MachineCast { .. }
+                        )
+                    {
+                        let KernelType::Program(ty) = argument.ty() else {
+                            return None;
+                        };
+                        return self.import_written_operator(
+                            &argument,
+                            MachineIntegerType::from_program_type(*ty)?,
+                            written_unary::WrittenOperatorImport::Arithmetic,
+                        );
+                    }
+                    return Some(argument);
                 }
                 let (format, operand) = words.argument(index)?;
                 match operand {

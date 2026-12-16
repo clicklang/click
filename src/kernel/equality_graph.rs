@@ -4023,35 +4023,51 @@ fn select_graph_read(point: &ProgramPoint, address: &Address, kind: LoadKind) ->
 
 /// Select a graph input before taking the graph lock. A read is a
 /// coordinate of its own state, even when the cell holds a known value.
-fn selected_graph_word(format: MachineIntegerType, word: &OldMachineTerm) -> KernelTerm {
-    if let OldMachineTerm::MemoryLoad(input) = word {
+fn selected_graph_input(format: MachineIntegerType, operand: MachineOperandView<'_>) -> KernelTerm {
+    use crate::kernel::{KernelTermImport, WrittenWordSlot};
+    let read = match operand {
+        MachineOperandView::Old(OldMachineTerm::MemoryLoad(read)) => Some(read),
+        MachineOperandView::Shared(root)
+            if let Some(WrittenWordSlot::Read(read, _)) = root.node().written_word_slot() =>
+        {
+            Some(read)
+        }
+        _ => None,
+    };
+    if let Some(input) = read {
         let (point, address, kind) = input.written_read_parts();
         let read = match select_graph_read(point, address, kind) {
             GraphRead::Current => input.clone(),
             GraphRead::Selected(read) => read,
             GraphRead::Canonical => {
-                return crate::kernel::eval::canonical_machine_operand(
+                let root = KernelTerm::from_written_word_slot(
                     format,
-                    MachineOperandView::Old(word),
+                    WrittenWordSlot::Read(input.clone(), Default::default()),
                 );
+                return crate::kernel::eval::canonical_root(&root);
             }
         };
         return KernelTerm::from_owned_machine_read(format, read);
     }
     // Scalar constant lookup also probes addresses and floating operations.
     // The width of the index is independent of these opaque producers.
-    if let OldMachineTerm::IntegerAddress(address, class) = word {
+    if let Some(address) = operand.written_integer_address() {
+        let (_, class) = operand.integer_address_parts().expect("numeric address");
         return KernelTerm::numeric_address_term(
             MachineIntegerType::UInt64,
             address,
-            class.clone(),
+            crate::kernel::AddressObjectClass::new(class.cloned()),
         );
     }
-    if matches!(word, OldMachineTerm::FloatArithmetic(_)) {
-        return KernelTerm::written_machine_operand(format, word);
-    }
-    let root = crate::kernel::KernelTermImport::for_exact_field_inputs().machine(format, word);
-    if root.plain_word_depth().is_some() {
+    let mut import = KernelTermImport::for_exact_field_inputs();
+    let root = match operand {
+        MachineOperandView::Old(word @ OldMachineTerm::FloatArithmetic(_)) => {
+            return KernelTerm::written_machine_operand(format, word);
+        }
+        MachineOperandView::Old(word) => import.machine(format, word),
+        MachineOperandView::Shared(root) => import.open_machine_input(format, root),
+    };
+    if root.plain_word_depth().is_some() || operand.float_operation().is_some() {
         return root;
     }
     crate::kernel::memory_history::select_stored_integer_expression(&root)
@@ -4083,15 +4099,19 @@ fn selected_graph_operand(
     cited: &mut Option<KernelTerm>,
 ) -> KernelTerm {
     let root = match operand {
-        MachineOperandView::Old(word) => return selected_graph_word(format, word),
+        MachineOperandView::Old(_) => return selected_graph_input(format, operand),
         MachineOperandView::Shared(root) => root,
     };
     if !root.is_shared_machine_operand() {
-        if let Some(word) = root.written_machine_input() {
-            return selected_graph_word(format, word);
+        if let crate::kernel::KernelTermNode::ImportedScalar(input) = root.node()
+            && MachineIntegerType::from_program_type(input.carrier()).is_some()
+        {
+            return selected_graph_input(format, operand);
         }
         *cited = Some(root.clone());
-        return machine_inputs::graph_root(root, selected_graph_word);
+        return machine_inputs::graph_root(root, |carrier, input| {
+            selected_graph_input(carrier, MachineOperandView::Shared(input))
+        });
     }
     if let Some(read) = retained_comparison_read(root) {
         return read.with_machine_observation_type(format);
@@ -4207,7 +4227,7 @@ fn retained_exact_word_queries_follow_indexed_stores_cold() {
             KernelMemoryRead::at(version, &cell).written_read(kind),
         );
         let make = |point| KernelMemoryRead::at(point, &cell).scalar_operand(format, kind);
-        let retained = make(point);
+        let retained = make(point.clone());
         let overwritten = make(second.program_point().for_exact_read());
         let graph = EqualityGraph::default();
         let equal = |left: MachineOperandView<'_>, right: MachineOperandView<'_>| {
@@ -4234,6 +4254,19 @@ fn retained_exact_word_queries_follow_indexed_stores_cold() {
             MachineOperandView::Shared(&retained),
             MachineOperandView::Shared(&overwritten),
         ));
+        let read = KernelMemoryRead::at(point, &cell).written_read(kind);
+        let imported = KernelTerm::owned_imported_scalar(
+            format.program_type(),
+            crate::kernel::WrittenWordSlot::Read(read, Default::default()),
+        );
+        assert!(equal((&imported).into(), (&native).into()));
+        assert!(!equal((&imported).into(), (&overwritten).into()));
+        let Some(crate::kernel::WrittenWordSlot::Read(_, output)) =
+            imported.node().written_word_slot()
+        else {
+            panic!("expected the exact read slot")
+        };
+        assert!(output.get().is_none());
         assert!(!retained.has_cached_machine_leaf());
         assert!(!overwritten.has_cached_machine_leaf());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
