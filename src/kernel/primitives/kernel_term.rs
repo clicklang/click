@@ -3151,12 +3151,12 @@ mod tests {
         let root = KernelTerm::machine_word(format, bits)
             .with_machine_observation_type(MachineIntegerType::Int128);
         let weak = root.downgrade();
-        let borrowed = MachineOperandView::Shared(&root).literal().unwrap();
-        let MachineOperandView::Shared(borrowed_root) = MachineOperandView::from(&borrowed) else {
-            panic!("literal compatibility input lost its producer")
-        };
-        assert_eq!(borrowed_root, &root);
-        drop(borrowed);
+        let borrowed = MachineOperandView::Shared(&root);
+        assert!(std::ptr::eq(borrowed.literal_root().unwrap(), &root));
+        assert_eq!(
+            borrowed.direct_literal().unwrap().written_bits(),
+            (format, bits)
+        );
         let stored = StoredMachineTerm::from_root(root.clone()).unwrap();
         let output = stored.old_form();
         assert_eq!(output.written_literal_bits(), Some((format, bits)));

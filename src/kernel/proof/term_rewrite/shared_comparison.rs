@@ -803,7 +803,7 @@ impl TermRewrite<'_> {
             | WrittenWordSlot::BoolCast(format, _, _) => input.opened(*format),
             WrittenWordSlot::Address(..) => input.opened(MachineIntegerType::UInt64),
             WrittenWordSlot::Produced(producer) => producer.operand_root().clone(),
-            WrittenWordSlot::Compound(expression) => expression.argument_root(),
+            WrittenWordSlot::Compound(expression) => expression.argument_root().clone(),
             WrittenWordSlot::Call(_)
             | WrittenWordSlot::MixedCall(_)
             | WrittenWordSlot::Float(_) => unreachable!("handled before integer arguments"),

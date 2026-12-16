@@ -383,7 +383,7 @@ impl KernelTerm {
         use std::borrow::Cow;
 
         let mut root = self;
-        let word = loop {
+        loop {
             if let Some(argument) = root.captured_machine_argument() {
                 root = argument.producer();
                 continue;
@@ -391,21 +391,14 @@ impl KernelTerm {
             if let Some(read) = root.held_written_machine_read() {
                 return Some(read);
             }
-            match root.node() {
+            root = match root.node() {
                 KernelTermNode::MemoryLoad { .. } => return root.read_for_output().map(Cow::Owned),
-                KernelTermNode::MachineObservationInput { .. } => {
-                    break root.retained_non_call_input()?;
-                }
-                KernelTermNode::ObservedArgument(_) | KernelTermNode::CallArgument(_) => {
-                    break root.written_machine_input()?;
-                }
+                KernelTermNode::MachineObservationInput { observation, .. } => observation
+                    .supplied_root()
+                    .unwrap_or_else(|| observation.producer()),
                 _ => return None,
-            }
-        };
-        let OldMachineTerm::MemoryLoad(read) = word else {
-            return None;
-        };
-        Some(Cow::Borrowed(read))
+            };
+        }
     }
 
     /// An output read keeps its selected producer. A cold descriptor

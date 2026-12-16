@@ -1524,10 +1524,7 @@ impl StoredMachineTerm {
 }
 impl std::fmt::Debug for StoredMachineTerm {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self.0.written_machine_leaf() {
-            Some(leaf) => leaf.fmt_word(f),
-            None => self.old_form().fmt(f),
-        }
+        self.operand_view().fmt(f)
     }
 }
 impl PartialEq for StoredMachineTerm {
@@ -2043,6 +2040,7 @@ mod tests {
             ScalarAtom::Constant(format, 7),
         );
         assert_eq!(word_hash(&descriptor), word_hash(&expected));
+        assert_eq!(format!("{descriptor:?}"), format!("{root:?}"));
         assert!(!descriptor.has_written_output());
         assert_eq!(descriptor.operand_root(), &root);
     }
