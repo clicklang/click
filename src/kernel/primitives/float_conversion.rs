@@ -401,24 +401,6 @@ fn folded_numeric_conversion(
     }
 }
 
-// TODO(M5-delete): kernel/api.rs and term_operations.rs rebuild native calls.
-impl OldMachineTerm {
-    /// Rebuild an existing native application. Only recognized numeric float
-    /// conversions with literal operands simplify; ordinary calls keep identity.
-    /// Undefined float-to-integer constants stay symbolic: this operation never
-    /// manufactures or discharges the evaluator's finite/range obligations.
-    #[cfg(test)]
-    pub(crate) fn rebuild_pure_application(name: String, arguments: Vec<Self>) -> Self {
-        if let [operand] = arguments.as_slice()
-            && let Some((carrier, bits)) = operand.written_literal_bits()
-            && let Some((format, bits)) = folded_word_conversion(&name, carrier, bits)
-        {
-            return Self::literal_word(format, bits);
-        }
-        Self::PureFunctionApplication { name, arguments }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
