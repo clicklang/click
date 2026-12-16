@@ -652,9 +652,7 @@ impl TermRewrite<'_> {
                         KernelTermImport::for_exact_field_inputs().machine_call(format, &rewritten)
                     });
                 } else {
-                    let producer = observation
-                        .written_root()
-                        .expect("shared or selected observation");
+                    let producer = observation.producer();
                     let rewritten = self.shared_machine_operand(producer)?;
                     return Some(if rewritten == *producer {
                         term.clone()
@@ -2713,7 +2711,7 @@ mod call_tests {
                 retained.written_read().unwrap().written_read_parts(),
                 (&point, &address, LoadKind::Bits64)
             );
-            assert_eq!(shared.written_root(), Some(expected));
+            assert_eq!(shared.producer(), expected);
             assert!(a.get().is_none() && b.get().is_none());
             assert!(!inner.has_native_output());
             assert!(!outer.node().written_call_has_native_output());

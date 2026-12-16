@@ -1046,10 +1046,7 @@ impl<const SIGNED: bool> RetainedWord64<SIGNED> {
         }
         let mut root = root;
         while let Some(argument) = root.captured_machine_argument() {
-            let Some(producer) = argument.written_root() else {
-                return Self::from_exact_word(argument.retained_written_operand()?.clone());
-            };
-            root = producer;
+            root = argument.producer();
         }
         if let KernelTermNode::MachineLiteral(literal) = root.node()
             && literal.written_bits().0.format().bits() > 64

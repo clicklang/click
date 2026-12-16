@@ -161,10 +161,9 @@ impl OrderBoundIndex {
             .each_ref()
             .map(|operand| operand.operand_view());
         let [written_left, written_right] = view.operands.each_ref().map(|operand| {
-            if let ComparisonOperand::Observation(observation) = operand
-                && let Some(root) = observation.written_root()
-            {
-                return StoredMachineTerm::from_root(root.clone()).expect("order operand");
+            if let ComparisonOperand::Observation(observation) = operand {
+                return StoredMachineTerm::from_root(observation.producer().clone())
+                    .expect("order operand");
             }
             StoredMachineTerm::from_operand(view.format, operand.operand_view())
                 .expect("order operand")

@@ -2969,10 +2969,7 @@ fn diagnostic_index_root(view: MachineOperandView<'_>) -> IndexRoot {
 
 /// A scaled offset's index as a retained root.
 fn offset_index_root(index: &crate::kernel::SharedMachineIntegerTerm) -> IndexRoot {
-    match index.written_root() {
-        Some(root) => root.clone(),
-        None => diagnostic_index_root(index.operand_view()),
-    }
+    index.producer().clone()
 }
 
 /// A range's two bounds as retained roots.
@@ -6521,10 +6518,7 @@ fn with_diagnostic_offset_index<R>(
         }
         _ => return None,
     };
-    let view = match index.written_root() {
-        Some(root) => MachineOperandView::Shared(root),
-        None => index.operand_view(),
-    };
+    let view = MachineOperandView::Shared(index.producer());
     if wide
         && let Some((S::Int64From32 | S::UInt64From32 | S::Int64FromUInt32, _, _, narrow)) =
             view.cast()
@@ -10771,7 +10765,7 @@ mod wide_pointer_description_tests {
         assert_eq!(cell.text(), format!("p[{expected}]"));
         assert!(
             matches!(cell.index_term.unwrap().operand_view(), MachineOperandView::Shared(actual)
-            if actual == observed.written_root().unwrap())
+            if actual == observed.producer())
         );
         assert!(!observed.has_boxed_operand());
         assert_eq!(KernelTermExport::machine_export_count(), exports);

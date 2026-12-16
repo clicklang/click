@@ -4008,7 +4008,7 @@ fn collect_observation_bound_variables(
         collect_word_slot_bound_variables(std::slice::from_ref(slot), &mut roots, variables);
         collect_root_bound_variables(roots, variables);
     } else {
-        let root = observation.written_root().expect("selected word producer");
+        let root = observation.producer();
         collect_machine_bound_variables(root, variables);
     }
 }
@@ -4293,7 +4293,7 @@ fn collect_root_bound_variables(mut pending: Vec<&KernelTerm>, variables: &mut B
                         variables,
                     );
                 } else {
-                    pending.push(observation.written_root().expect("selected word producer"));
+                    pending.push(observation.producer());
                 }
             }
             node @ (KernelTermNode::WrittenMachine(_) | KernelTermNode::ImportedScalar(_)) => {

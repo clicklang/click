@@ -7098,7 +7098,7 @@ fn observation_may_read(observation: &crate::kernel::SharedMachineIntegerTerm) -
     if let Some(slot) = observation.written_slot() {
         return written_call_slot_may_read(slot);
     }
-    let producer = observation.written_root().expect("selected word producer");
+    let producer = observation.producer();
     operand_mentions_a_memory_load(MachineOperandView::Shared(producer))
 }
 

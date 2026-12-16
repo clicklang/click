@@ -388,11 +388,8 @@ impl KernelTerm {
         let mut root = self;
         let word = loop {
             if let Some(argument) = root.captured_machine_argument() {
-                if let Some(producer) = argument.written_root() {
-                    root = producer;
-                    continue;
-                }
-                break argument.retained_written_operand()?;
+                root = argument.producer();
+                continue;
             }
             if let Some(read) = root.held_written_machine_read() {
                 return Some(read);

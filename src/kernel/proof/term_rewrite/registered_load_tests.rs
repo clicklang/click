@@ -123,7 +123,7 @@ fn checked_program_substitution_reserves_free_integer_in_registered_load_pointer
         .expect("replacement load must retain its defining pointer");
     assert!(matches!(pointer.offset.clone().view(),
         crate::kernel::OffsetView::Int32Scaled { index: value, .. }
-            if value.written_root() == Some(&converted_index(free_integer))));
+            if value.producer() == &converted_index(free_integer)));
 }
 
 #[test]
@@ -161,7 +161,7 @@ fn checked_program_substitution_reserves_free_program_in_registered_load_pointer
         .expect("replacement load must retain its defining pointer");
     assert!(matches!(pointer.offset.clone().view(),
         crate::kernel::OffsetView::Int32Scaled { index: value, .. }
-            if value.written_root() == Some(&int32_var(free_c))));
+            if value.producer() == &int32_var(free_c)));
 }
 
 #[test]

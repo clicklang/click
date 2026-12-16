@@ -1205,9 +1205,7 @@ impl ComparisonOperand<'_> {
             if let Some(word) = machine.supplied_written_operand() {
                 return MachineOperandView::Old(word);
             }
-            if let Some(root) = machine.written_root() {
-                return MachineOperandView::Shared(root);
-            }
+            return MachineOperandView::Shared(machine.producer());
         }
         self.operand_view()
     }
@@ -1392,7 +1390,7 @@ impl NativeComparisonView<'_> {
         let atoms = self.operands.each_ref().map(|operand| {
             let view = match operand {
                 ComparisonOperand::Observation(machine) => {
-                    let root = machine.written_root()?;
+                    let root = machine.producer();
                     if !matches!(
                         root.node(),
                         KernelTermNode::Variable(_) | KernelTermNode::MachineLiteral(_)

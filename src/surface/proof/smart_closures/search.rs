@@ -8042,7 +8042,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                                     view.fixed_state.recorded_states,
                                 );
                             let pivot_surface = super::surface_synthesis::raise_kernel_term(
-                                pivot.written_root()?,
+                                pivot.producer(),
                                 view.parameter_binding,
                                 view.fixed_state.state,
                                 &BTreeMap::new(),

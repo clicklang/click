@@ -256,12 +256,7 @@ fn collect_word_input(
 ) {
     let slot = if let KernelTermNode::MachineObservationInput { observation, .. } = root.node() {
         let Some(slot) = observation.written_slot() else {
-            pending.push(
-                observation
-                    .written_root()
-                    .expect("selected word producer")
-                    .clone(),
-            );
+            pending.push(observation.producer().clone());
             return;
         };
         slot
@@ -432,11 +427,7 @@ fn collect_in(
             );
             collect_pending(pending, atoms, &mut visited);
         } else {
-            collect_predicate_word(
-                machine.written_root().expect("observation producer"),
-                atoms,
-                &mut visited,
-            );
+            collect_predicate_word(machine.producer(), atoms, &mut visited);
         }
         return;
     };

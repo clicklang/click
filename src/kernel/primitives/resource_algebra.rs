@@ -1621,7 +1621,7 @@ impl<'a> MemoryLoadFootprintWork<'a> {
     fn observation(index: &'a SharedMachineIntegerTerm, depth: usize) -> Self {
         match index.written_slot() {
             Some(slot) => Self::Slot(slot, depth),
-            None => Self::Shared(index.written_root().expect("selected index"), depth),
+            None => Self::Shared(index.producer(), depth),
         }
     }
 }
