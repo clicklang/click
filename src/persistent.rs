@@ -749,6 +749,14 @@ pub(crate) trait AvlNode: Sized {
         left: Option<Arc<Self>>,
         right: Option<Arc<Self>>,
     ) -> Arc<Self>;
+
+    fn with_children(
+        self: Arc<Self>,
+        left: Option<Arc<Self>>,
+        right: Option<Arc<Self>>,
+    ) -> Arc<Self> {
+        Self::make(self.key().clone(), self.value().clone(), left, right)
+    }
 }
 
 impl<K, V> AvlNode for Node<K, V> {
@@ -777,6 +785,21 @@ impl<K, V> AvlNode for Node<K, V> {
     ) -> Arc<Self> {
         make_node(key, value, left, right)
     }
+
+    fn with_children(
+        mut self: Arc<Self>,
+        left: Option<Arc<Self>>,
+        right: Option<Arc<Self>>,
+    ) -> Arc<Self> {
+        // A single rotation often promotes a node just built on the updated path.
+        // Reuse its allocation only when no snapshot or weak index refers to it.
+        if let Some(node) = Arc::get_mut(&mut self) {
+            record_persistent_work(1);
+            *node = build_node(node.key.clone(), node.value.clone(), left, right);
+            return self;
+        }
+        make_node(self.key.clone(), self.value.clone(), left, right)
+    }
 }
 
 pub(crate) fn node_height<N: AvlNode>(node: Option<&Arc<N>>) -> u16 {
@@ -792,15 +815,11 @@ pub(crate) fn balance_node<N: AvlNode>(
     let left_height = node_height(left.as_ref());
     let right_height = node_height(right.as_ref());
     if left_height > right_height + 1 {
-        let left_node = left.as_ref().expect("left-heavy node has a left child");
+        let left_node = left.expect("left-heavy node has a left child");
         if node_height(left_node.left().as_ref()) >= node_height(left_node.right().as_ref()) {
             let new_right = N::make(key, value, left_node.right().clone(), right);
-            return N::make(
-                left_node.key().clone(),
-                left_node.value().clone(),
-                left_node.left().clone(),
-                Some(new_right),
-            );
+            let outer = left_node.left().clone();
+            return left_node.with_children(outer, Some(new_right));
         }
         let middle = left_node
             .right()
@@ -821,15 +840,11 @@ pub(crate) fn balance_node<N: AvlNode>(
         );
     }
     if right_height > left_height + 1 {
-        let right_node = right.as_ref().expect("right-heavy node has a right child");
+        let right_node = right.expect("right-heavy node has a right child");
         if node_height(right_node.right().as_ref()) >= node_height(right_node.left().as_ref()) {
             let new_left = N::make(key, value, left, right_node.left().clone());
-            return N::make(
-                right_node.key().clone(),
-                right_node.value().clone(),
-                Some(new_left),
-                right_node.right().clone(),
-            );
+            let outer = right_node.right().clone();
+            return right_node.with_children(Some(new_left), outer);
         }
         let middle = right_node
             .left()
@@ -984,7 +999,16 @@ fn make_node<K, V>(
     record_persistent_work(1);
     #[cfg(test)]
     NODE_ALLOCATIONS.with(|allocations| allocations.set(allocations.get() + 1));
-    Arc::new(Node {
+    Arc::new(build_node(key, value, left, right))
+}
+
+fn build_node<K, V>(
+    key: Arc<K>,
+    value: Arc<V>,
+    left: Option<Arc<Node<K, V>>>,
+    right: Option<Arc<Node<K, V>>>,
+) -> Node<K, V> {
+    Node {
         key,
         value,
         height: 1 + node_height(left.as_ref()).max(node_height(right.as_ref())),
@@ -994,7 +1018,7 @@ fn make_node<K, V>(
             + right.as_ref().map_or(0, |node| node.subtree_len),
         left,
         right,
-    })
+    }
 }
 
 #[cfg(test)]

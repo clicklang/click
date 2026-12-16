@@ -1350,15 +1350,12 @@ impl TermClasses {
                     if mode == RootArgumentMode::Machine
                         && let KernelType::Program(ty) = root.ty()
                         && let Some(format) = MachineIntegerType::from_program_type(*ty)
-                        && let Some(value) = crate::kernel::SharedMachineIntegerTerm::from_shared(
-                            format,
-                            root.clone(),
-                        )
+                        && root.is_shared_machine_operand()
                     {
-                        pending.push(Work::Wrap(ArgumentTag::Value(value.ty().program_type())));
-                        // The retained word's shared operand is this root. Keep
-                        // nested calls on the worklist rather than recursing.
-                        debug_assert_eq!(value.shared_operand(), Some(root));
+                        // Register the supplied root directly. An address can
+                        // share its identity with a written operand that has
+                        // no shared root of its own.
+                        pending.push(Work::Wrap(ArgumentTag::Value(*ty)));
                         pending.push(Work::CommonMachine(root, W::of_machine_type(format)));
                         continue;
                     }
@@ -3236,6 +3233,36 @@ mod root_bool_call_tests {
         Address, BooleanOperandView, KernelTerm, KernelTermExport, KernelTermImport, KernelType,
         MachineOperandView::Shared, Pointer, ProgramType, Variable,
     };
+
+    #[test]
+    fn machine_calls_preserve_address_arguments_without_exporting_them() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let call = |id| {
+            let address = KernelTerm::shared_pointer_address_observation(
+                MachineIntegerType::UInt64,
+                Address::symbolic(Variable(id)).shared().clone(),
+                crate::kernel::AddressObjectClass::NONE,
+            );
+            KernelTerm::declared_call(
+                KernelType::Program(ProgramType::UInt64),
+                "observe_address".into(),
+                vec![address],
+                KernelType::Program(ProgramType::UInt64),
+            )
+        };
+        let mut graph = TermClasses::default();
+        let exports = KernelTermExport::machine_export_count();
+        let first = graph.intern_shared_machine(&call(995_851), W::Bits64);
+        assert_ne!(
+            first,
+            graph.intern_shared_machine(&call(995_852), W::Bits64)
+        );
+        assert_eq!(
+            first,
+            graph.intern_shared_machine(&call(995_851), W::Bits64)
+        );
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
 
     /// A machine root, a pointer and an array over that pointer.
     pub(super) fn root_call_arguments(base: u64) -> Vec<KernelTerm> {
