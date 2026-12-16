@@ -5,6 +5,8 @@ use crate::kernel::execution_value::storage_keys::{ScalarAtom, ScalarStorageKey}
 use std::cmp::Ordering;
 use std::hash::{Hash, Hasher};
 
+const BINARY_RANK: isize = 2;
+
 #[derive(Clone, Copy)]
 pub(in crate::kernel) enum PredicateWord<'a> {
     Native(&'a OldMachineTerm),
@@ -162,7 +164,7 @@ impl<'a> PredicateWord<'a> {
         Some(match self {
             Self::Native(word) => word.variant_rank(),
             Self::Arithmetic(root) => match root.node() {
-                KernelTermNode::MachineBinary { .. } => 2,
+                KernelTermNode::MachineBinary { .. } => BINARY_RANK,
                 _ => 3,
             },
             Self::Fold(_) => 5,
@@ -182,92 +184,41 @@ impl<'a> PredicateWord<'a> {
         (rank != other).then(|| rank.cmp(&other))
     }
 
-    /// Order two operator roots as their written words order: a binary by
-    /// operator, format and its operands as stored binary operands, before
-    /// any unary, and two unaries by storage key.
-    fn compare_arithmetic(left: &KernelTerm, right: &KernelTerm) -> Ordering {
-        match (left.node(), right.node()) {
-            (
-                KernelTermNode::MachineBinary {
-                    operator,
-                    format,
-                    arguments: [a, b],
-                },
-                KernelTermNode::MachineBinary {
-                    operator: op,
-                    format: ty,
-                    arguments: [c, d],
-                },
-            ) => (operator, format)
-                .cmp(&(op, ty))
-                .then_with(|| StoredBinaryOperand::compare_roots(a, c))
-                .then_with(|| StoredBinaryOperand::compare_roots(b, d)),
-            (KernelTermNode::MachineBinary { .. }, _) => Ordering::Less,
-            (_, KernelTermNode::MachineBinary { .. }) => Ordering::Greater,
-            _ => left.scalar_storage_key().cmp(&right.scalar_storage_key()),
+    fn operator_view(self) -> MachineOperandView<'a> {
+        match self {
+            Self::Native(word) => MachineOperandView::Old(word),
+            Self::Arithmetic(root) | Self::Fold(root) | Self::Match(root) => {
+                MachineOperandView::Shared(root)
+            }
+            Self::Root(_) | Self::Count(_) => {
+                unreachable!("root and count keys handled separately")
+            }
         }
     }
 
-    fn compare_native(root: &KernelTerm, other: &OldMachineTerm) -> Ordering {
-        match other {
-            OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::RetainedVariable(_) => {
-                Ordering::Greater
-            }
-            OldMachineTerm::RetainedBinary {
-                op,
-                format,
-                left,
-                right,
-            } => {
-                let KernelTermNode::MachineBinary {
-                    operator,
-                    format: ty,
-                    arguments: [a, b],
-                } = root.node()
-                else {
-                    return Ordering::Greater;
-                };
-                (operator, ty)
-                    .cmp(&(op, format))
-                    .then_with(|| StoredBinaryOperand::compare_roots(a, left.root()))
-                    .then_with(|| StoredBinaryOperand::compare_roots(b, right.root()))
-            }
-            OldMachineTerm::RetainedUnary(unary) => {
-                root.scalar_storage_key().cmp(unary.storage_key())
-            }
-            _ => Ordering::Less,
+    /// Discriminants settle unlike operators without visiting their operands.
+    /// For equal binary operators compare children in written order, so the
+    /// first difference can leave the rest of a shared expression untouched.
+    fn compare_operators(self, other: Self) -> Ordering {
+        let rank = self.variant_rank().expect("operator rank");
+        let order = rank.cmp(&other.variant_rank().expect("operator rank"));
+        if !order.is_eq() {
+            return order;
         }
-    }
-
-    fn compare_fold_native(root: &KernelTerm, other: &OldMachineTerm) -> Ordering {
-        match other {
-            OldMachineTerm::RangeFold { .. } => root
-                .scalar_storage_key()
-                .cmp(&ScalarStorageKey::native(other)),
-            OldMachineTerm::RetainedLiteral(_)
-            | OldMachineTerm::RetainedVariable(_)
-            | OldMachineTerm::RetainedBinary { .. }
-            | OldMachineTerm::RetainedUnary(_)
-            | OldMachineTerm::If { .. } => Ordering::Greater,
-            _ => Ordering::Less,
+        let (left, right) = (self.operator_view(), other.operator_view());
+        if matches!((left, right), (MachineOperandView::Shared(a), MachineOperandView::Shared(b)) if a == b)
+        {
+            return Ordering::Equal;
         }
-    }
-
-    fn compare_match_native(root: &KernelTerm, other: &OldMachineTerm) -> Ordering {
-        match other {
-            OldMachineTerm::AlgebraicMatch { .. } => root
-                .scalar_storage_key()
-                .cmp(&ScalarStorageKey::native(other)),
-            OldMachineTerm::RetainedLiteral(_)
-            | OldMachineTerm::RetainedVariable(_)
-            | OldMachineTerm::RetainedBinary { .. }
-            | OldMachineTerm::RetainedUnary(_)
-            | OldMachineTerm::If { .. }
-            | OldMachineTerm::RangeFold { .. }
-            | OldMachineTerm::PureFunctionApplication { .. }
-            | OldMachineTerm::ClickFunctionApplication { .. } => Ordering::Greater,
-            _ => Ordering::Less,
+        if rank == BINARY_RANK {
+            let (af, ao, [al, ar]) = left.binary_roots().expect("binary rank");
+            let (bf, bo, [bl, br]) = right.binary_roots().expect("binary rank");
+            return (ao, af)
+                .cmp(&(bo, bf))
+                .then_with(|| StoredBinaryOperand::compare_roots(al, bl))
+                .then_with(|| StoredBinaryOperand::compare_roots(ar, br));
         }
+        left.written_scalar_key().cmp(&right.written_scalar_key())
     }
 }
 
@@ -328,26 +279,7 @@ impl Ord for PredicateWord<'_> {
             (Self::Native(OldMachineTerm::PureApplicationCount(a)), Self::Count(b)) => a.cmp(b),
             (Self::Count(_), _) => Ordering::Greater,
             (_, Self::Count(_)) => Ordering::Less,
-            (Self::Fold(a), Self::Fold(b)) if a == b => Ordering::Equal,
-            (Self::Fold(a), Self::Fold(b)) => a.scalar_storage_key().cmp(&b.scalar_storage_key()),
-            (Self::Fold(a), Self::Native(b)) => Self::compare_fold_native(a, b),
-            (Self::Native(a), Self::Fold(b)) => Self::compare_fold_native(b, a).reverse(),
-            (Self::Fold(_), Self::Match(_)) | (Self::Arithmetic(_), Self::Fold(_)) => {
-                Ordering::Less
-            }
-            (Self::Match(_), Self::Fold(_)) | (Self::Fold(_), Self::Arithmetic(_)) => {
-                Ordering::Greater
-            }
-            (Self::Match(a), Self::Match(b)) if a == b => Ordering::Equal,
-            (Self::Match(a), Self::Match(b)) => a.scalar_storage_key().cmp(&b.scalar_storage_key()),
-            (Self::Match(a), Self::Native(b)) => Self::compare_match_native(a, b),
-            (Self::Native(a), Self::Match(b)) => Self::compare_match_native(b, a).reverse(),
-            (Self::Match(_), Self::Arithmetic(_)) => Ordering::Greater,
-            (Self::Arithmetic(_), Self::Match(_)) => Ordering::Less,
-            (Self::Arithmetic(a), Self::Arithmetic(b)) if a == b => Ordering::Equal,
-            (Self::Arithmetic(a), Self::Arithmetic(b)) => Self::compare_arithmetic(a, b),
-            (Self::Arithmetic(a), Self::Native(b)) => Self::compare_native(a, b),
-            (Self::Native(a), Self::Arithmetic(b)) => Self::compare_native(b, a).reverse(),
+            (left, right) => left.compare_operators(right),
         }
     }
 }
@@ -405,7 +337,7 @@ impl Hash for PredicateWord<'_> {
                     operator,
                     arguments,
                 } => {
-                    2isize.hash(state);
+                    BINARY_RANK.hash(state);
                     operator.hash(state);
                     format.hash(state);
                     for child in arguments {
