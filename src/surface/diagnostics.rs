@@ -9570,7 +9570,7 @@ pub(super) fn describe_machine_operand(
             )
         };
     }
-    if operand.is_written_match() {
+    if operand.is_match() {
         return "match <algebraic value> { ... }".to_string();
     }
     let describe = |child| describe_machine_operand(child, parameter_binding);

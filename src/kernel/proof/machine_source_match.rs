@@ -264,7 +264,7 @@ impl<'a> MachineSourceMatcher<'a> {
                     WrittenWordSlot::IntegerConversion(integer, destination, _) => {
                         Shape::IntegerToMachine(*destination, integer.clone())
                     }
-                    slot @ (WrittenWordSlot::Compound(_) | WrittenWordSlot::Produced(_)) => {
+                    slot @ WrittenWordSlot::Produced(_) => {
                         let KernelType::Program(ty) = term.ty() else {
                             return None;
                         };

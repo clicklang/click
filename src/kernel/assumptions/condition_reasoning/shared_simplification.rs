@@ -175,9 +175,8 @@ impl PureFactContext {
                 } else {
                     simplified
                 }
-            } else if let Some(
-                slot @ (WrittenWordSlot::Compound(_) | WrittenWordSlot::BoolCast(..)),
-            ) = root.node().written_word_slot()
+            } else if let Some(slot @ WrittenWordSlot::BoolCast(..)) =
+                root.node().written_word_slot()
             {
                 walk(facts, &slot.opened(format), format, preserve_written, memo)
             } else if root.node().written_word_slots().is_some() {

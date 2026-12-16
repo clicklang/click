@@ -325,7 +325,7 @@ mod tests {
                 assert!(!root.node().written_call_has_native_output());
             }
             assert!(load_free(V::Shared(&cast)));
-            assert!(!cast.written_compound_has_native_output());
+            assert!(!cast.has_exported_machine_leaf());
             assert_eq!(KernelTermExport::machine_export_count(), exports);
         }
     }

@@ -323,7 +323,6 @@ pub(super) fn operand(view: crate::kernel::MachineOperandView<'_>) -> MemoryEras
                     Slot::Address(address, ..) => {
                         intern(Node::Address(Box::new(memory_erased_address_key(address))))
                     }
-                    Slot::Compound(word) => operand(V::Shared(word.argument_root())),
                     Slot::Float(root) => float(F::Shared(root)),
                     Slot::Leaf(..) | Slot::Produced(_) => {
                         pending.push(Task::Enter(slot.argument().1));

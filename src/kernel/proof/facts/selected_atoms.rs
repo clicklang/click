@@ -269,9 +269,7 @@ fn collect_slots(
     seen: &mut BTreeSet<u64>,
     pending: &mut Vec<KernelTerm>,
 ) {
-    use crate::kernel::{
-        WrittenCompoundPart as Part, WrittenMachineLeaf as Leaf, WrittenWordSlot as Slot,
-    };
+    use crate::kernel::{WrittenMachineLeaf as Leaf, WrittenWordSlot as Slot};
     let atom = |leaf, atoms: &mut BTreeSet<_>| match leaf {
         Leaf::Variable(variable) => {
             atoms.insert(bitvector_variable_atom_key(&variable));
@@ -308,23 +306,6 @@ fn collect_slots(
                     name: name.into(),
                     identity: SharedPureApplication::identity_for_written_slots(name, arguments),
                 });
-            }
-            Slot::Compound(compound) => {
-                // Parts are stored in prefix order. The list already includes
-                // every fold input and match body, but no match declarations.
-                for part in compound.parts() {
-                    if crate::instrumentation::deadline_exceeded_with_work(1) {
-                        return;
-                    }
-                    match part {
-                        Part::Choice(guard) => {
-                            collect_condition_atoms(guard.producer_view(), atoms, seen)
-                        }
-                        Part::Atom(leaf) => atom(leaf.leaf(), atoms),
-                        Part::Leaf(slot) => inputs.push(slot),
-                        Part::Cast(..) | Part::Fold(..) | Part::Match(..) => {}
-                    }
-                }
             }
         }
     }

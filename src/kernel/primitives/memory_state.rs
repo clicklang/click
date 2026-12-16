@@ -493,7 +493,7 @@ fn push_havoc_machine(
         let producer = operand.written_producer();
         if producer.is_click_function_call() || producer.integer_conversion().is_some() {
             PredicateWord::from_operand(producer).hash(&mut hasher);
-        } else if producer.is_written_match()
+        } else if producer.is_match()
             || matches!(producer, MachineOperandView::Shared(root) if matches!(root.node(), KernelTermNode::FloatCall(_)))
         {
             PredicateWord::hash_structural_operand(producer, &mut hasher);
@@ -3078,43 +3078,22 @@ fn hash_held_call(term: &KernelTerm, hash: &mut impl Hasher) -> bool {
 }
 
 // Hash the holding bucket of a slot, or continue on the producer it owns.
-// A compound's head is sufficient even if none of its children are open.
-fn hash_held_slot<'a>(
-    mut slot: &'a WrittenWordSlot,
-    hash: &mut impl Hasher,
-) -> Option<&'a KernelTerm> {
-    use WrittenCompoundPart as Part;
+fn hash_held_slot<'a>(slot: &'a WrittenWordSlot, hash: &mut impl Hasher) -> Option<&'a KernelTerm> {
     use WrittenWordSlot as Slot;
     use std::hash::Hash;
-    let shape = loop {
-        break match slot {
-            Slot::Produced(value) => return Some(value.operand_root()),
-            Slot::Float(root) => return Some(root),
-            Slot::Leaf(leaf, ..) => {
-                leaf.leaf().hash(hash);
-                return None;
-            }
-            Slot::Call(_) => HeldMachineShape::WordCall,
-            Slot::MixedCall(_) => HeldMachineShape::Call,
-            Slot::Read(..) => HeldMachineShape::Read,
-            Slot::Address(..) => HeldMachineShape::Address,
-            Slot::IntegerConversion(..) => HeldMachineShape::IntegerToMachine,
-            Slot::BoolCast(..) => HeldMachineShape::BoolCast,
-            Slot::Compound(compound) => match compound.parts().first().expect("compound head") {
-                Part::Cast(encoding, ..) => HeldMachineShape::Cast(*encoding),
-                Part::Choice(_) => HeldMachineShape::Conditional,
-                Part::Fold(..) => HeldMachineShape::Fold,
-                Part::Match(..) => HeldMachineShape::Match,
-                Part::Atom(leaf) => {
-                    leaf.leaf().hash(hash);
-                    return None;
-                }
-                Part::Leaf(child) => {
-                    slot = child;
-                    continue;
-                }
-            },
-        };
+    let shape = match slot {
+        Slot::Produced(value) => return Some(value.operand_root()),
+        Slot::Float(root) => return Some(root),
+        Slot::Leaf(leaf, ..) => {
+            leaf.leaf().hash(hash);
+            return None;
+        }
+        Slot::Call(_) => HeldMachineShape::WordCall,
+        Slot::MixedCall(_) => HeldMachineShape::Call,
+        Slot::Read(..) => HeldMachineShape::Read,
+        Slot::Address(..) => HeldMachineShape::Address,
+        Slot::IntegerConversion(..) => HeldMachineShape::IntegerToMachine,
+        Slot::BoolCast(..) => HeldMachineShape::BoolCast,
     };
     shape.hash(hash);
     None
@@ -14427,7 +14406,7 @@ mod local_variable_spelling_tests {
         HeldMachineShape::WordCall.hash(&mut expected);
         let exports = KernelTermExport::machine_export_count();
         assert!(matched.machine_constant_reading().is_none());
-        assert!(!matched.written_compound_has_native_output());
+        assert!(!matched.has_exported_machine_leaf());
         for child in [matched.clone(), matched.opened_written_machine().unwrap()] {
             let root = KernelTerm::machine_binary_shared(format, op, [child, conversion.clone()]);
             let retained = crate::kernel::StoredMachineTerm::from_root(root.clone()).unwrap();
@@ -14438,7 +14417,7 @@ mod local_variable_spelling_tests {
             assert!(!retained.has_written_output());
             assert_eq!(held_kernel_term_fingerprint(&root), Some(expected.finish()));
         }
-        assert!(!matched.written_compound_has_native_output());
+        assert!(!matched.has_exported_machine_leaf());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 

@@ -344,7 +344,7 @@ fn opaque_scalar_match_keys_do_not_request_a_written_result() {
         key.numeric_key(),
         NumericWordKey::of_view(key.operand_view())
     );
-    assert!(!root.written_compound_has_native_output());
+    assert!(!root.has_exported_machine_leaf());
 }
 
 #[test]

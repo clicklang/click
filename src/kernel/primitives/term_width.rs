@@ -440,14 +440,6 @@ pub(in crate::kernel) fn retained_word64_width_mismatch(
             }
             KernelTermNode::MemoryLoad { kind, .. } => CarrierWidth::of_load(*kind),
             kind => match kind.written_word_slot() {
-                Some(WrittenWordSlot::Compound(compound)) => {
-                    if let Some(mismatch) =
-                        written_cast_width_mismatch(compound.parts(), expected, site)?
-                    {
-                        return Some(Some(mismatch));
-                    }
-                    continue;
-                }
                 Some(WrittenWordSlot::Read(read, _)) => {
                     CarrierWidth::of_load(read.written_read_parts().2)
                 }
@@ -467,50 +459,6 @@ pub(in crate::kernel) fn retained_word64_width_mismatch(
         }
     }
     Some(None)
-}
-
-fn written_cast_width_mismatch(
-    parts: &[WrittenCompoundPart],
-    mut expected: CarrierWidth,
-    mut site: &'static str,
-) -> Option<Option<WidthMismatch>> {
-    let (leaf, casts) = parts.split_last()?;
-    for part in casts {
-        let WrittenCompoundPart::Cast(encoding, source, destination) = part else {
-            return None;
-        };
-        let found = CarrierWidth::of_machine_type(*destination);
-        if found != expected {
-            return Some(Some(WidthMismatch {
-                site,
-                expected,
-                found,
-            }));
-        }
-        expected = CarrierWidth::of_machine_type(*source);
-        site = match encoding {
-            MachineCastSpelling::Generic => "MachineIntegerCast operand",
-            MachineCastSpelling::UInt32From64 => "64-to-32-bit conversion",
-            MachineCastSpelling::UInt64FromInt64 => "64-bit conversion",
-            _ => "32-to-64-bit conversion",
-        };
-    }
-    let found = match leaf {
-        WrittenCompoundPart::Leaf(WrittenWordSlot::Read(read, _)) => {
-            CarrierWidth::of_load(read.written_read_parts().2)
-        }
-        WrittenCompoundPart::Atom(atom) => match atom.leaf() {
-            WrittenMachineLeaf::Literal(format, _) => CarrierWidth::of_machine_type(format),
-            WrittenMachineLeaf::Variable(_) => return Some(None),
-            WrittenMachineLeaf::ThreadHandle(_) => CarrierWidth::Bits64,
-        },
-        _ => return None,
-    };
-    Some((found != expected).then_some(WidthMismatch {
-        site,
-        expected,
-        found,
-    }))
 }
 
 /// A `_Bool` constant outside `0..=1`: a `Bool` rides zero-extended in a
@@ -741,13 +689,6 @@ impl crate::kernel::WrittenWordSlot {
         }
         match self {
             Self::Produced(value) => value.operand_view().root_width(),
-            Self::Compound(compound) => {
-                let WrittenCompoundPart::Cast(spelling, from, to) = compound.parts().first()?
-                else {
-                    return None;
-                };
-                Some(cast_widths(*spelling, *from, *to).2)
-            }
             Self::Read(read, _) => Some(CarrierWidth::of_load(read.kind())),
             Self::IntegerConversion(_, format, _) | Self::BoolCast(format, ..) => {
                 Some(CarrierWidth::of_machine_type(*format))
@@ -781,107 +722,7 @@ fn slot_width(slot: &crate::kernel::WrittenWordSlot) -> WidthResult {
             Ok(Some(CarrierWidth::of_machine_type(*destination)))
         }
         Slot::Float(root) => term_width(MachineOperandView::Shared(root)),
-        Slot::Compound(compound) => compound_width(compound.parts()),
     }
-}
-
-// Parts are in prefix order. Visit the guard before either arm and report a
-// bad fold bound before looking at the body. A match itself has no width.
-fn compound_width(parts: &[WrittenCompoundPart]) -> WidthResult {
-    use WrittenCompoundPart as Part;
-    use WrittenMachineLeaf as Leaf;
-    enum Task {
-        Read,
-        Cast(&'static str, CarrierWidth, CarrierWidth),
-        Choice,
-        Bounds,
-        Fold,
-    }
-    let mut parts = parts.iter();
-    let mut pending = vec![Task::Read];
-    let mut values: Vec<(Option<CarrierWidth>, Option<Variable>)> = Vec::new();
-    while let Some(task) = pending.pop() {
-        let width = match task {
-            Task::Read => {
-                crate::instrumentation::record_deterministic_work(1);
-                note_width_read();
-                match parts.next().expect("compound operand") {
-                    Part::Cast(spelling, from, to) => {
-                        let (site, input, output) = cast_widths(*spelling, *from, *to);
-                        pending.extend([Task::Cast(site, input, output), Task::Read]);
-                        continue;
-                    }
-                    Part::Choice(guard) => {
-                        stored_condition_width_mismatch(guard).map_or(Ok(()), Err)?;
-                        pending.extend([Task::Choice, Task::Read, Task::Read]);
-                        continue;
-                    }
-                    Part::Fold(..) => {
-                        pending.extend([
-                            Task::Fold,
-                            Task::Read,
-                            Task::Read,
-                            Task::Bounds,
-                            Task::Read,
-                            Task::Read,
-                        ]);
-                        continue;
-                    }
-                    Part::Match(_, arms) => {
-                        let mut remaining = arms.len();
-                        while remaining != 0 {
-                            crate::instrumentation::record_deterministic_work(1);
-                            remaining = remaining - 1 + parts.next().expect("match arm").arity();
-                        }
-                        None
-                    }
-                    Part::Atom(leaf) => match leaf.leaf() {
-                        Leaf::Literal(format, _) => Some(CarrierWidth::of_machine_type(format)),
-                        Leaf::ThreadHandle(_) => Some(CarrierWidth::Bits64),
-                        Leaf::Variable(variable) => {
-                            values.push((None, Some(variable)));
-                            continue;
-                        }
-                    },
-                    Part::Leaf(slot) => {
-                        if let Some(Leaf::Variable(variable)) = slot.written_leaf() {
-                            values.push((None, Some(variable)));
-                            continue;
-                        }
-                        slot_width(slot)?
-                    }
-                }
-            }
-            Task::Cast(site, input, output) => {
-                let (width, variable) = values.pop().expect("cast input");
-                if let Some(variable) = variable {
-                    note_variable(variable, input)?;
-                } else {
-                    check_width(site, input, width)?;
-                }
-                Some(output)
-            }
-            Task::Choice => {
-                let (no, b) = values.pop().expect("else arm");
-                let (yes, a) = values.pop().expect("then arm");
-                choice_result([yes, no], [a, b])?
-            }
-            Task::Bounds => {
-                let (end, _) = values.pop().expect("end");
-                let (start, _) = values.pop().expect("start");
-                unify("RangeFold bounds", start, end)?;
-                continue;
-            }
-            Task::Fold => {
-                let (body, _) = values.pop().expect("body");
-                let (initial, _) = values.pop().expect("initial");
-                unify("RangeFold value", initial, body)?
-            }
-        };
-        values.push((width, None));
-    }
-    debug_assert!(parts.next().is_none() && values.len() == 1);
-    Ok(values.pop().expect("compound result").0)
 }
 
 fn operator_width(operand: MachineOperandView<'_>) -> WidthResult {

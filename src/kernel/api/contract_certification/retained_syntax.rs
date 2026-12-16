@@ -1093,9 +1093,13 @@ mod tests {
         let opaque = KernelTerm::observed_written_argument_for_test(A::from(ProgramValue::Void));
         let literal = roots::int32_literal(9);
         let other = roots::int32_literal(10);
-        let cast = KernelTerm::fixture_written_cast(Int32, UInt64, literal.clone());
-        let direct = cast.opened_written_machine().unwrap();
-        let changed = KernelTerm::fixture_written_cast(Int32, UInt64, other.clone());
+        let direct = KernelTerm::fixture_written_cast(Int32, UInt64, literal.clone());
+        let cast = roots::written_slot(UInt64, direct.clone());
+        let changed = roots::written_slot(
+            UInt64,
+            KernelTerm::fixture_written_cast(Int32, UInt64, other.clone()),
+        );
+        assert_ne!(cast, direct);
         let exports = KernelTermExport::machine_export_count();
         for (first, second, expected) in [
             (&held, &literal, true),
@@ -1115,8 +1119,8 @@ mod tests {
                 );
             }
         }
-        assert!(!cast.written_compound_has_native_output());
-        assert!(!changed.written_compound_has_native_output());
+        assert!(!cast.has_exported_machine_leaf());
+        assert!(!changed.has_exported_machine_leaf());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 

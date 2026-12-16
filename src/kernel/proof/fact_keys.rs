@@ -1553,14 +1553,6 @@ fn alpha_machine_key<const ALLOW_LOADS: bool>(
             Slot::Float(root) => {
                 return node::<ALLOW_LOADS>(V::Shared(root), bindings, next_binder, index);
             }
-            Slot::Compound(word) => {
-                return node::<ALLOW_LOADS>(
-                    V::Shared(word.argument_root()),
-                    bindings,
-                    next_binder,
-                    index,
-                );
-            }
             Slot::Produced(_) | Slot::Leaf(..) => {
                 return node::<ALLOW_LOADS>(slot.argument().1, bindings, next_binder, index);
             }
@@ -3081,7 +3073,6 @@ fn alpha_written_word_slot_key<const ALLOW_LOADS: bool>(
         | WrittenWordSlot::Float(_)
         | WrittenWordSlot::Call(_)
         | WrittenWordSlot::Produced(_)
-        | WrittenWordSlot::Compound(_)
         | WrittenWordSlot::Leaf(..) => {
             unreachable!("call edges and arithmetic producers are indexed as machine nodes")
         }
@@ -5175,7 +5166,7 @@ mod memory_state_alpha_tests {
             let key =
                 alpha_machine_key::<false>(MachineOperandView::Shared(root), &mut scope, &mut 3)
                     .unwrap();
-            assert!(!root.written_compound_has_native_output());
+            assert!(!root.has_exported_machine_leaf());
             key
         };
         let cast = KernelTerm::fixture_written_cast(Int32, UInt64, int32_var(binder));

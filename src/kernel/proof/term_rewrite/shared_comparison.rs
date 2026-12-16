@@ -702,7 +702,6 @@ impl TermRewrite<'_> {
             WrittenWordSlot::Leaf(..)
             | WrittenWordSlot::Address(..)
             | WrittenWordSlot::IntegerConversion(..)
-            | WrittenWordSlot::Compound(..)
             | WrittenWordSlot::BoolCast(..)
             | WrittenWordSlot::MixedCall(..)
             | WrittenWordSlot::Produced(..) => slot.opened(format),
@@ -812,7 +811,6 @@ impl TermRewrite<'_> {
             | WrittenWordSlot::BoolCast(format, _, _) => input.opened(*format),
             WrittenWordSlot::Address(..) => input.opened(MachineIntegerType::UInt64),
             WrittenWordSlot::Produced(producer) => producer.operand_root().clone(),
-            WrittenWordSlot::Compound(expression) => expression.argument_root().clone(),
             WrittenWordSlot::Call(_)
             | WrittenWordSlot::MixedCall(_)
             | WrittenWordSlot::Float(_) => unreachable!("handled before integer arguments"),
@@ -824,9 +822,6 @@ impl TermRewrite<'_> {
         Some(match input {
             WrittenWordSlot::Read(read, _) if rewritten == root => {
                 WrittenWordSlot::Read(read.clone(), Default::default())
-            }
-            WrittenWordSlot::Compound(expression) if rewritten == root => {
-                WrittenWordSlot::Compound(expression.clone())
             }
             WrittenWordSlot::Produced(producer) if rewritten == root => producer.clone().into(),
             _ => WrittenWordSlot::rewritten_argument(rewritten)?,

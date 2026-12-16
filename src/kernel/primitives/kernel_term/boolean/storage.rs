@@ -564,7 +564,7 @@ mod payload_tests {
             KernelTerm::nonzero_byte(choice)
         );
         assert!(!cast.node().written_boolean_cast_has_native_output());
-        assert!(!selected.written_compound_has_native_output());
+        assert!(!selected.has_exported_machine_leaf());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 

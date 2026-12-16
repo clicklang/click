@@ -3,7 +3,7 @@
 use super::*;
 use crate::kernel::constant_i64;
 use crate::kernel::constant_u32;
-use crate::kernel::{IntegerReadForm, MachineCastSpelling, ProgramPoint, WrittenCompoundPart};
+use crate::kernel::{IntegerReadForm, MachineCastSpelling, ProgramPoint};
 
 // Only written machine variables are cached. Registered-load dependencies are
 // resolved by each collector against its current registry, never cached here.
@@ -967,18 +967,8 @@ impl<'a> MachineOperandView<'a> {
         matches!(self, Self::Shared(root) if matches!(root.node(), KernelTermNode::Match(_)))
     }
 
-    /// The selected scrutinee alone; equality-premise selection does not need arms.
-    pub(crate) fn is_written_match(self) -> bool {
-        self.is_match()
-            || matches!(self, Self::Shared(root) if root.node().written_word_slot()
-                .is_some_and(|slot| slot.match_scrutinee().is_some()))
-    }
-
     pub(crate) fn match_scrutinee(self) -> Option<&'a AlgebraicTerm> {
         match self {
-            Self::Shared(root) if let Some(slot) = root.node().written_word_slot() => {
-                Some(slot.match_scrutinee()?.old_form())
-            }
             Self::Shared(root)
                 if let KernelTermNode::MachineObservationInput { observation, .. } =
                     root.node() =>
@@ -1015,21 +1005,8 @@ impl<'a> MachineOperandView<'a> {
         }
     }
 
-    /// A compound stores its operators in prefix order. Inspect its
-    /// first part before opening the selected children at their own widths.
-    fn compound_operand(self, select: fn(&WrittenCompoundPart) -> bool) -> Self {
-        let producer = self.written_producer();
-        if let Self::Shared(root) = producer
-            && let Some(WrittenWordSlot::Compound(word)) = root.node().written_word_slot()
-            && word.parts().first().is_some_and(select)
-        {
-            return Self::Shared(word.argument_root());
-        }
-        producer
-    }
-
     pub(crate) fn fold(self) -> Option<(Variable, Variable, [Self; 4])> {
-        match self.compound_operand(|head| matches!(head, WrittenCompoundPart::Fold(..))) {
+        match self.written_producer() {
             Self::Shared(root) => match root.node() {
                 KernelTermNode::Fold(fold) => Some((
                     fold.accumulator,
@@ -1043,7 +1020,7 @@ impl<'a> MachineOperandView<'a> {
 
     /// Borrow the guard and arms without exporting the guard's expression DAG.
     pub(crate) fn conditional_view(self) -> Option<(BooleanOperandView<'a>, [Self; 2])> {
-        match self.compound_operand(|head| matches!(head, WrittenCompoundPart::Choice(_))) {
+        match self.written_producer() {
             Self::Shared(root) => match root.node() {
                 KernelTermNode::If { arguments } => Some((
                     BooleanOperandView::Shared(&arguments[0]),
@@ -1353,7 +1330,7 @@ impl<'a> MachineOperandView<'a> {
         MachineIntegerType,
         Self,
     )> {
-        match self.compound_operand(|head| matches!(head, WrittenCompoundPart::Cast(..))) {
+        match self.written_producer() {
             Self::Shared(term) => match term.node() {
                 KernelTermNode::MachineCast {
                     encoding,
@@ -2321,8 +2298,8 @@ mod tests {
         assert_eq!(observation.ty(), Int64);
         assert_eq!(observation.shared_operand(), Some(&typed));
         assert_eq!(observation.written_producer(), &named);
-        assert!(!named.written_compound_has_native_output());
-        assert!(!literal.written_compound_has_native_output());
+        assert!(!named.has_exported_machine_leaf());
+        assert!(!literal.has_exported_machine_leaf());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 

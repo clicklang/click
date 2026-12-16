@@ -262,7 +262,7 @@ fn compound_widths_report_the_source_and_collect_selected_variable_widths_withou
         );
     }
     for input in [cast, choice, converted, selected] {
-        assert!(!input.written_compound_has_native_output());
+        assert!(!input.has_exported_machine_leaf());
     }
     assert_eq!(KernelTermExport::machine_export_count(), exports);
 }

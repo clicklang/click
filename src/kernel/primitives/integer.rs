@@ -1865,7 +1865,6 @@ impl SharedMachineIntegerTerm {
 
     fn written_call_identity(ty: MachineIntegerType, root: &KernelTerm) -> Option<Self> {
         let (name, slots) = root.node().written_word_slots()?;
-        use crate::kernel::WrittenCompoundPart as Part;
 
         if !matches!(root.node(), KernelTermNode::WrittenMachine(_))
             || crate::kernel::primitives::float_conversion::numeric_float_conversion_types(name)
@@ -1904,14 +1903,6 @@ impl SharedMachineIntegerTerm {
                         KernelTermNode::Match(_)
                             | KernelTermNode::Fold(_)
                             | KernelTermNode::If { .. }
-                    ) =>
-                {
-                    return Some(Self::word_call_identity(ty, root));
-                }
-                WrittenWordSlot::Compound(word)
-                    if matches!(
-                        word.parts().first(),
-                        Some(Part::Match(..) | Part::Fold(..) | Part::Choice(_))
                     ) =>
                 {
                     return Some(Self::word_call_identity(ty, root));
@@ -2272,9 +2263,7 @@ impl SharedMachineIntegerTerm {
 
     pub(crate) fn match_scrutinee(&self) -> Option<&AlgebraicTerm> {
         match &self.0.operand {
-            MachineIntegerOperand::ExactWritten { .. } => {
-                Some(self.written_slot()?.match_scrutinee()?.old_form())
-            }
+            MachineIntegerOperand::ExactWritten { .. } => None,
             MachineIntegerOperand::Shared { root, .. } => {
                 MachineOperandView::Shared(root.get(self.ty())).match_scrutinee()
             }
@@ -4853,12 +4842,7 @@ mod tests {
                     "{ty:?} {root:?}"
                 );
             }
-            if matches!(
-                selected.node().written_word_slot(),
-                Some(WrittenWordSlot::Compound(_))
-            ) {
-                assert!(!selected.written_compound_has_native_output());
-            }
+            assert!(!selected.has_exported_machine_leaf());
             assert_eq!(
                 machine_operand_syntax_cmp(
                     supplied.evidence_operand(),

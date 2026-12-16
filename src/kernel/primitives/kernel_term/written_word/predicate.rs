@@ -63,17 +63,6 @@ impl<'a> PredicateWord<'a> {
                     {
                         return Some(Self::Root(root));
                     }
-                    match node.written_word_slot() {
-                        Some(WrittenWordSlot::Compound(compound))
-                            if matches!(
-                                compound.parts().first(),
-                                Some(WrittenCompoundPart::Match(..))
-                            ) =>
-                        {
-                            return Some(Self::Match(root));
-                        }
-                        _ => {}
-                    }
                 }
             }
         }
@@ -118,12 +107,6 @@ impl<'a> PredicateWord<'a> {
             let root = match operand {
                 MachineOperandView::Shared(root) => root,
             };
-            if let Some(WrittenWordSlot::Compound(word)) = root.node().written_word_slot() {
-                fields.push(Field::Word(MachineOperandView::Shared(
-                    word.argument_root(),
-                )));
-                continue;
-            }
             if let Some((guard, [yes, no])) = operand.conditional_view() {
                 4isize.hash(state);
                 guard.stored_field().hash(state);
@@ -335,6 +318,9 @@ impl<'a> PredicateWord<'a> {
                 | KernelTermNode::MemoryLoad { .. }
                 | KernelTermNode::MachineBinary { .. }
                 | KernelTermNode::MachineUnary { .. }
+        ) || matches!(
+            operand.node().written_word_slot(),
+            Some(WrittenWordSlot::Leaf(..) | WrittenWordSlot::Read(..))
         ) || matches!(Self::direct_call(operand), Some((MIXED_CALL_RANK, _)))
     }
 

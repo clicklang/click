@@ -9652,17 +9652,15 @@ fn a_wide_written_cast_compound_raises_as_the_kernel_cast() {
     let _session = crate::kernel::VerificationSession::enter();
     let _synthesis = SurfaceSynthesisScope::enter();
     let variable = Variable(992_751);
-    let root = KernelTerm::fixture_written_cast(
+    let cast = KernelTerm::fixture_written_cast(
         MachineIntegerType::Int32,
         MachineIntegerType::Int64,
         int32_var(variable),
     );
     let names = BTreeMap::from([(variable, SurfaceBinder::from("count"))]);
     let state = ExecutionState::new();
-    let cast = root
-        .node()
-        .written_word_compound_term(MachineIntegerType::Int64)
-        .expect("a cast compound");
+    let root = crate::kernel::test_terms::written_slot(MachineIntegerType::Int64, cast.clone());
+    assert_eq!(root.opened_written_machine().unwrap(), cast);
     assert!(matches!(
         cast.node(),
         crate::kernel::KernelTermNode::MachineCast { .. }
@@ -9673,7 +9671,8 @@ fn a_wide_written_cast_compound_raises_as_the_kernel_cast() {
         Some(raised),
         raise_kernel_term(&cast, ParameterBinding::default(), &state, &names)
     );
-    assert!(!root.written_compound_has_native_output());
+    assert!(!cast.has_exported_machine_leaf());
+    assert!(!root.has_exported_machine_leaf());
 }
 
 /// A wide written choice raises as the kernel conditional of its guard over
@@ -9683,7 +9682,7 @@ fn a_wide_written_choice_compound_raises_as_the_kernel_conditional() {
     let _session = crate::kernel::VerificationSession::enter();
     let _synthesis = SurfaceSynthesisScope::enter();
     let [guard, left, right] = [992_752, 992_753, 992_754].map(Variable);
-    let root = KernelTerm::fixture_written_choice(
+    let choice = KernelTerm::fixture_written_choice(
         MachineIntegerType::Int64,
         StoredConditionTerm::variable(guard),
         [int32_var(left), int32_var(right)],
@@ -9694,19 +9693,20 @@ fn a_wide_written_choice_compound_raises_as_the_kernel_conditional() {
         (right, SurfaceBinder::from("right")),
     ]);
     let state = ExecutionState::new();
-    let choice = root
-        .node()
-        .written_word_compound_term(MachineIntegerType::Int64)
-        .expect("a choice compound");
+    let root = crate::kernel::test_terms::written_slot(MachineIntegerType::Int64, choice.clone());
+    assert_eq!(root.opened_written_machine().unwrap(), choice);
     assert!(matches!(
         choice.node(),
         crate::kernel::KernelTermNode::If { .. }
     ));
+    let raised = raise_kernel_term(&root, ParameterBinding::default(), &state, &names)
+        .expect("the choice raises");
     assert_eq!(
-        raise_kernel_term(&root, ParameterBinding::default(), &state, &names),
+        Some(raised),
         raise_kernel_term(&choice, ParameterBinding::default(), &state, &names)
     );
-    assert!(!root.written_compound_has_native_output());
+    assert!(!choice.has_exported_machine_leaf());
+    assert!(!root.has_exported_machine_leaf());
 }
 
 #[test]

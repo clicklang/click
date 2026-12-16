@@ -6670,7 +6670,7 @@ fn collect_written_call_read_points(
     points: &mut Vec<ProgramPoint>,
     seen: &mut BTreeSet<u64>,
 ) {
-    use crate::kernel::{WrittenCompoundPart as Part, WrittenWordSlot as Slot};
+    use crate::kernel::WrittenWordSlot as Slot;
 
     let mut pending = vec![slots.iter()];
     while let Some(slots) = pending.last_mut() {
@@ -6689,29 +6689,6 @@ fn collect_written_call_read_points(
                 let (point, _, _) = read.written_read_parts();
                 if !points.contains(point) {
                     points.push(point.clone());
-                }
-            }
-            Slot::Compound(compound) => {
-                for part in compound.parts() {
-                    crate::instrumentation::record_deterministic_work(1);
-                    match part {
-                        Part::Leaf(slot) => {
-                            collect_written_call_read_points(
-                                std::slice::from_ref(slot),
-                                points,
-                                seen,
-                            );
-                        }
-                        Part::Choice(condition) => {
-                            collect_condition_operand_read_points(
-                                condition.producer_view(),
-                                points,
-                            );
-                        }
-                        // Only arm bodies contribute search points. Their
-                        // prefix children are visited by this same iterator.
-                        Part::Match(..) | Part::Fold(..) | Part::Cast(..) | Part::Atom(_) => {}
-                    }
                 }
             }
             Slot::Leaf(..) => {}

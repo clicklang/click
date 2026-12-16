@@ -4061,7 +4061,7 @@ fn collect_word_slot_bound_variables<'a>(
     roots: &mut Vec<&'a KernelTerm>,
     variables: &mut BTreeSet<Variable>,
 ) {
-    use crate::kernel::{ApplicationSlot, WrittenCompoundPart as Part, WrittenWordSlot as Slot};
+    use crate::kernel::{ApplicationSlot, WrittenWordSlot as Slot};
 
     let mut pending = vec![slots.iter()];
     while let Some(slots) = pending.last_mut() {
@@ -4108,29 +4108,6 @@ fn collect_word_slot_bound_variables<'a>(
                         ApplicationSlot::Input(argument) => {
                             collect_call_argument_bound_variables(argument, variables);
                         }
-                    }
-                }
-            }
-            Slot::Compound(compound) => {
-                for part in compound.parts() {
-                    match part {
-                        Part::Leaf(slot) => pending.push(std::slice::from_ref(slot).iter()),
-                        Part::Choice(condition) => collect_condition_view_bound_variables(
-                            condition.variable_collection_view(),
-                            variables,
-                        ),
-                        Part::Fold(accumulator, item) => variables.extend([*accumulator, *item]),
-                        Part::Match(scrutinee, declarations) => {
-                            collect_algebraic_bound_variables(scrutinee.old_form(), variables);
-                            for declaration in declarations {
-                                for binding in &declaration.bindings {
-                                    if binding.machine_variable().is_none() {
-                                        collect_field_bound_variables(binding.field(), variables);
-                                    }
-                                }
-                            }
-                        }
-                        Part::Cast(..) | Part::Atom(_) => {}
                     }
                 }
             }
@@ -10062,7 +10039,7 @@ mod integer_match_substitution_scope_tests {
         assert_eq!(carriers, BTreeSet::from([selector, signed, unsigned]));
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         assert!(!root.node().written_call_has_native_output());
-        let Some((name, [slot @ WrittenWordSlot::Compound(_)])) = root.node().written_word_slots()
+        let Some((name, [slot @ WrittenWordSlot::Produced(_)])) = root.node().written_word_slots()
         else {
             panic!("written match argument");
         };

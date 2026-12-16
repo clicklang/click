@@ -450,20 +450,20 @@ mod tests {
                 (StoredConditionTerm::constant(false), None),
                 (StoredConditionTerm::variable(Variable(999946)), None),
             ] {
-                let choice = KernelTerm::fixture_written_choice(
-                    carrier,
-                    guard,
-                    [carrier, invalid]
-                        .map(|ty| KernelTerm::written_machine_literal(ty, u128::from(bits))),
-                );
+                // Keep the wrong carrier on the second branch, even when it
+                // has the same width as the first.
+                let [yes, no] = [carrier, invalid]
+                    .map(|ty| KernelTerm::written_machine_literal(ty, u128::from(bits)));
+                let choice =
+                    KernelTerm::machine_if_shared(carrier, [guard.kernel_operand(), yes, no]);
                 let input = KernelTerm::owned_imported_scalar(
                     format.program_type(),
-                    choice.node().written_word_slot().unwrap().retained_input(),
+                    WrittenWordSlot::rewritten_argument(choice.clone()).unwrap(),
                 );
                 let view = FloatOperandView::from_shared(&input).unwrap();
                 assert_eq!(view.constant_bits(), expected);
-                assert!(!choice.written_compound_has_native_output());
-                assert!(!input.written_compound_has_native_output());
+                assert!(!choice.has_exported_machine_leaf());
+                assert!(!input.has_exported_machine_leaf());
             }
         }
         assert_eq!(

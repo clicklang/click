@@ -3972,7 +3972,6 @@ impl WordVariables<'_, '_> {
                 Slot::IntegerConversion(value, _, _) => self.integer(value),
                 Slot::BoolCast(_, guard, _) => self.condition(guard),
                 Slot::Float(root) => self.float(root),
-                Slot::Compound(compound) => self.root(compound.argument_root()),
                 Slot::Call(call) => pending.extend(call.parts().1.iter().rev()),
                 Slot::MixedCall(call) => {
                     for argument in call.parts().1 {

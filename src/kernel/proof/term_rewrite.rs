@@ -3,7 +3,7 @@
 //! never a heap or an ambient proof state.
 use crate::kernel::CompareRelation;
 use crate::kernel::execution_value::storage_keys::OffsetKey;
-use crate::kernel::primitives::{ApplicationSlot, WrittenCompoundPart, WrittenWordSlot};
+use crate::kernel::primitives::{ApplicationSlot, WrittenWordSlot};
 use crate::kernel::reasoning::variable_collection::conversion_leaf;
 
 use crate::kernel::IntegerReadForm;
@@ -1270,9 +1270,6 @@ fn collect_written_word_carriers(slot: &WrittenWordSlot, variables: &mut Carrier
                 collect_machine_operand_carriers(root, variables);
             }
         }
-        WrittenWordSlot::Compound(compound) => {
-            collect_written_compound_carriers(&mut compound.parts().iter(), variables);
-        }
         WrittenWordSlot::MixedCall(call) => {
             if !variables.visit() {
                 return;
@@ -1340,71 +1337,6 @@ fn collect_written_call_carriers(slots: &[WrittenWordSlot], variables: &mut Carr
         if variables.exhausted() {
             return;
         }
-    }
-}
-
-fn collect_written_compound_carriers(
-    parts: &mut std::slice::Iter<'_, WrittenCompoundPart>,
-    variables: &mut CarrierVariables,
-) {
-    use WrittenCompoundPart as Part;
-    let part = parts.next().expect("written compound operand");
-    if let Part::Leaf(slot) = part {
-        collect_written_word_carriers(slot, variables);
-        return;
-    }
-    if !variables.visit() {
-        return;
-    }
-    let children = match part {
-        Part::Cast(..) => 1,
-        Part::Choice(condition) => {
-            collect_stored_condition_carriers(condition, variables);
-            2
-        }
-        Part::Fold(..) => 4,
-        Part::Atom(leaf) => {
-            if let WrittenMachineLeaf::Variable(variable) = leaf.leaf() {
-                collect_machine_variable_carriers(variable, variables);
-            }
-            0
-        }
-        Part::Match(scrutinee, arms) => {
-            let mut seen = BTreeSet::new();
-            collect_algebraic_carriers_seen(scrutinee.old_form(), variables, &mut seen);
-            for arm in arms {
-                if variables.exhausted() {
-                    return;
-                }
-                for binding in &arm.bindings {
-                    if let Some(variable) = binding.machine_variable() {
-                        if !variables.visit() {
-                            return;
-                        }
-                        collect_machine_variable_carriers(variable, variables);
-                    } else {
-                        collect_resource_field_root_carriers(binding.field(), variables, &mut seen);
-                    }
-                    if variables.exhausted() {
-                        return;
-                    }
-                }
-                collect_written_compound_carriers(parts, variables);
-            }
-            return;
-        }
-        Part::Leaf(_) => unreachable!("selected written leaf"),
-    };
-    for _ in 0..children {
-        if variables.exhausted() {
-            return;
-        }
-        collect_written_compound_carriers(parts, variables);
-    }
-    if !variables.exhausted()
-        && let Part::Fold(accumulator, item) = part
-    {
-        variables.program_values.extend([*accumulator, *item]);
     }
 }
 
