@@ -228,6 +228,19 @@ impl StepLog {
                 == before.previous.as_ref().map(Weak::as_ptr)
     }
 
+    /// Replay in execution order, retaining each step's position counted
+    /// from the newest. A single step has no prefix to buffer.
+    fn oldest_first(&self) -> impl Iterator<Item = (usize, &Self)> {
+        let prefix = std::iter::successors(self.previous.as_deref(), |log| log.previous.as_deref())
+            .collect::<Vec<_>>();
+        prefix
+            .into_iter()
+            .enumerate()
+            .rev()
+            .map(|(index, log)| (index + 1, log))
+            .chain(std::iter::once((0, self)))
+    }
+
     /// The steps, newest first, each with the memory it produced.
     #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn newest_first(&self) -> impl Iterator<Item = (&MemoryDerivation, &SharedMemory)> {
@@ -519,14 +532,8 @@ impl ExternalEntryWrites {
         } = edge;
         let mut record = Self::at_verified_view(from, source)?;
         if let Some(log) = steps {
-            if log.previous.is_none() {
-                record.record(log, id)?;
-            } else {
-                let effects = std::iter::successors(Some(log), |log| log.previous.as_deref())
-                    .collect::<Vec<_>>();
-                for effect in effects.into_iter().rev() {
-                    record.record(effect, id)?;
-                }
+            for (_, effect) in log.oldest_first() {
+                record.record(effect, id)?;
             }
         }
         Some(record)
@@ -718,14 +725,8 @@ impl ArrayBlockVersions {
             writes: PersistentMap::default(),
         });
         if let Some(log) = steps {
-            if log.previous.is_none() {
-                versions.record(&log.step, id)?;
-            } else {
-                let effects =
-                    std::iter::successors(steps, |log| log.previous.as_deref()).collect::<Vec<_>>();
-                for effect in effects.into_iter().rev() {
-                    versions.record(&effect.step, id)?;
-                }
+            for (_, effect) in log.oldest_first() {
+                versions.record(&effect.step, id)?;
             }
         }
         (versions.static_entry.is_some() || !versions.writes.is_empty()).then_some(versions)
@@ -1827,15 +1828,9 @@ fn point_read_index(
         return index;
     };
     let record_writes = transition != PointTransition::LoopHead;
-    if step.previous.is_none() {
-        record_point_read_effect(&mut index, &step.step, 0, id, record_writes);
-    } else {
-        let effects =
-            std::iter::successors(Some(step), |step| step.previous.as_deref()).collect::<Vec<_>>();
-        for (position, effect) in effects.into_iter().enumerate().rev() {
-            let position = u32::try_from(position).expect("a point's step log fits a u32");
-            record_point_read_effect(&mut index, &effect.step, position, id, record_writes);
-        }
+    for (position, effect) in step.oldest_first() {
+        let position = u32::try_from(position).expect("a point's step log fits a u32");
+        record_point_read_effect(&mut index, &effect.step, position, id, record_writes);
     }
     index
 }
