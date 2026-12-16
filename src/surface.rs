@@ -7795,6 +7795,19 @@ pub enum ComparisonOperator {
     GreaterEqual,
 }
 
+impl From<crate::kernel::CompareRelation> for ComparisonOperator {
+    fn from(relation: crate::kernel::CompareRelation) -> Self {
+        use crate::kernel::CompareRelation;
+        match relation {
+            CompareRelation::Equal => Self::Equal,
+            CompareRelation::LessThan => Self::LessThan,
+            CompareRelation::LessEqual => Self::LessEqual,
+            CompareRelation::GreaterThan => Self::GreaterThan,
+            CompareRelation::GreaterEqual => Self::GreaterEqual,
+        }
+    }
+}
+
 impl From<crate::kernel::IntegerComparisonOperator> for ComparisonOperator {
     fn from(operator: crate::kernel::IntegerComparisonOperator) -> Self {
         use crate::kernel::IntegerComparisonOperator as Op;
@@ -7810,6 +7823,18 @@ impl From<crate::kernel::IntegerComparisonOperator> for ComparisonOperator {
 }
 
 impl ComparisonOperator {
+    fn complement(self) -> Option<Self> {
+        Some(match self {
+            Self::Equal => Self::NotEqual,
+            Self::NotEqual => Self::Equal,
+            Self::LessThan => Self::GreaterEqual,
+            Self::LessEqual => Self::GreaterThan,
+            Self::GreaterThan => Self::LessEqual,
+            Self::GreaterEqual => Self::LessThan,
+            Self::In => return None,
+        })
+    }
+
     fn symbol(self) -> &'static str {
         match self {
             Self::Equal => "==",

@@ -7,24 +7,12 @@ pub(crate) use crate::kernel::proof::fact_reasoning::*;
 pub(super) fn negate_click_proposition(proposition: &SyntaxProposition) -> SyntaxProposition {
     match proposition {
         SyntaxProposition::Comparison {
-            operator: ComparisonOperator::In,
-            ..
-        } => SyntaxProposition::Not(Box::new(proposition.clone())),
-        SyntaxProposition::Comparison {
             left,
             operator,
             right,
-        } => SyntaxProposition::Comparison {
+        } if let Some(operator) = operator.complement() => SyntaxProposition::Comparison {
             left: left.clone(),
-            operator: match operator {
-                ComparisonOperator::Equal => ComparisonOperator::NotEqual,
-                ComparisonOperator::NotEqual => ComparisonOperator::Equal,
-                ComparisonOperator::LessThan => ComparisonOperator::GreaterEqual,
-                ComparisonOperator::LessEqual => ComparisonOperator::GreaterThan,
-                ComparisonOperator::GreaterThan => ComparisonOperator::LessEqual,
-                ComparisonOperator::GreaterEqual => ComparisonOperator::LessThan,
-                ComparisonOperator::In => unreachable!("handled above"),
-            },
+            operator,
             right: right.clone(),
         },
         SyntaxProposition::Not(body) => body.as_ref().clone(),

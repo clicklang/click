@@ -2797,13 +2797,10 @@ fn has_symbolic_machine_match_scrutinee(matched: &crate::kernel::KernelMatch) ->
 }
 
 fn comparison_mirror_and_converse(relation: CompareRelation) -> (CompareRelation, CompareRelation) {
-    match relation {
-        CompareRelation::LessThan => (CompareRelation::GreaterThan, CompareRelation::GreaterEqual),
-        CompareRelation::LessEqual => (CompareRelation::GreaterEqual, CompareRelation::GreaterThan),
-        CompareRelation::GreaterThan => (CompareRelation::LessThan, CompareRelation::LessEqual),
-        CompareRelation::GreaterEqual => (CompareRelation::LessEqual, CompareRelation::LessThan),
-        CompareRelation::Equal => unreachable!("equality handled above"),
-    }
+    (
+        relation.mirrored(),
+        relation.order_complement().expect("equality handled above"),
+    )
 }
 
 fn retained_overflow_word_key(operand: MachineOperandView<'_>) -> Option<NumericWordKey> {

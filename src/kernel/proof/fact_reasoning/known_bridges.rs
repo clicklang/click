@@ -110,14 +110,7 @@ fn guard_holds(
     // Lowering can store a negated native order as its complementary order.
     // Query it using the same retained operands as the conditional guard.
     if let Some((format, relation, operands)) = guard.comparison() {
-        let complement = match relation {
-            CompareRelation::LessThan => Some(CompareRelation::GreaterEqual),
-            CompareRelation::LessEqual => Some(CompareRelation::GreaterThan),
-            CompareRelation::GreaterThan => Some(CompareRelation::LessEqual),
-            CompareRelation::GreaterEqual => Some(CompareRelation::LessThan),
-            CompareRelation::Equal => None,
-        };
-        if let Some(complement) = complement {
+        if let Some(complement) = relation.order_complement() {
             let condition = crate::kernel::machine_integer::comparison::condition_for_operand_views(
                 format, complement, operands,
             );

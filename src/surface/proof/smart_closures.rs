@@ -328,15 +328,10 @@ fn surface_comparison_with_anchored_operands(proposition: &SyntaxProposition) ->
         return proposition.clone();
     };
     let operator = if negated {
-        match operator {
-            ComparisonOperator::LessEqual => ComparisonOperator::GreaterThan,
-            ComparisonOperator::LessThan => ComparisonOperator::GreaterEqual,
-            ComparisonOperator::GreaterEqual => ComparisonOperator::LessThan,
-            ComparisonOperator::GreaterThan => ComparisonOperator::LessEqual,
-            ComparisonOperator::Equal => ComparisonOperator::NotEqual,
-            ComparisonOperator::NotEqual => ComparisonOperator::Equal,
-            ComparisonOperator::In => return proposition.clone(),
-        }
+        let Some(operator) = operator.complement() else {
+            return proposition.clone();
+        };
+        operator
     } else {
         *operator
     };
@@ -5306,13 +5301,10 @@ fn mirrored_order_goal(goal: &Proposition) -> Option<Proposition> {
         ));
     }
     let (format, relation, [left, right]) = condition.producer_view().comparison()?;
-    let reversed = match relation {
-        CompareRelation::LessThan => CompareRelation::GreaterThan,
-        CompareRelation::LessEqual => CompareRelation::GreaterEqual,
-        CompareRelation::GreaterThan => CompareRelation::LessThan,
-        CompareRelation::GreaterEqual => CompareRelation::LessEqual,
-        CompareRelation::Equal => return None,
-    };
+    if relation == CompareRelation::Equal {
+        return None;
+    }
+    let reversed = relation.mirrored();
     Some(Proposition::condition_is(
         StoredConditionTerm::written_machine_comparison(format, reversed, [right, left]),
         *value,

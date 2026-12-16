@@ -464,15 +464,7 @@ pub(super) fn canonical_surface(surface: &SyntaxProposition) -> Option<SyntaxPro
         return None;
     };
     let operator = if negative {
-        match operator {
-            ComparisonOperator::Equal => ComparisonOperator::NotEqual,
-            ComparisonOperator::NotEqual => ComparisonOperator::Equal,
-            ComparisonOperator::LessEqual => ComparisonOperator::GreaterThan,
-            ComparisonOperator::LessThan => ComparisonOperator::GreaterEqual,
-            ComparisonOperator::GreaterEqual => ComparisonOperator::LessThan,
-            ComparisonOperator::GreaterThan => ComparisonOperator::LessEqual,
-            _ => return None,
-        }
+        operator.complement()?
     } else {
         *operator
     };

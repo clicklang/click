@@ -1010,13 +1010,7 @@ fn condition_complement(condition: &StoredConditionTerm) -> Option<StoredConditi
     else {
         return None;
     };
-    let complement = match relation {
-        CompareRelation::LessThan => CompareRelation::GreaterEqual,
-        CompareRelation::LessEqual => CompareRelation::GreaterThan,
-        CompareRelation::GreaterThan => CompareRelation::LessEqual,
-        CompareRelation::GreaterEqual => CompareRelation::LessThan,
-        CompareRelation::Equal => return None,
-    };
+    let complement = relation.order_complement()?;
     Some(StoredConditionTerm::word32_compare_views(
         MachineIntegerType::Int32,
         complement,

@@ -82,13 +82,7 @@ fn spell_signed_bound(
     {
         return None;
     }
-    let operator = match view.relation {
-        CompareRelation::Equal => ComparisonOperator::Equal,
-        CompareRelation::LessThan => ComparisonOperator::LessThan,
-        CompareRelation::LessEqual => ComparisonOperator::LessEqual,
-        CompareRelation::GreaterThan => ComparisonOperator::GreaterThan,
-        CompareRelation::GreaterEqual => ComparisonOperator::GreaterEqual,
-    };
+    let operator = ComparisonOperator::from(view.relation);
     let expected = term.try_retain(format)?;
     let side = |side: crate::kernel::MachineOperandView<'_>| {
         if side.retain(format) == expected {

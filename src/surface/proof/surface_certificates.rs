@@ -2944,13 +2944,7 @@ fn goal_exact_signed_order_parts(
     if format != MachineIntegerType::Int32 {
         return None;
     }
-    let mirror = match relation {
-        CompareRelation::LessThan => CompareRelation::GreaterThan,
-        CompareRelation::LessEqual => CompareRelation::GreaterEqual,
-        CompareRelation::GreaterThan => CompareRelation::LessThan,
-        CompareRelation::GreaterEqual => CompareRelation::LessEqual,
-        CompareRelation::Equal => CompareRelation::Equal,
-    };
+    let mirror = relation.mirrored();
     if written == relation {
         Some((left, right))
     } else if written == mirror {
