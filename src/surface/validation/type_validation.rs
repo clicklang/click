@@ -1727,7 +1727,7 @@ impl ScopedSpecTypes<'_> {
                     )));
                 }
                 Ok(SpecValueType::Scalar(
-                    scoped_scalar_type(&base).and_then(pointer_element_type),
+                    scoped_scalar_type(&base).and_then(InterfaceType::pointee_type),
                 ))
             }
             SyntaxTerm::If {
@@ -4044,7 +4044,7 @@ pub(super) fn infer_contract_expression_type(
             let _ = infer_contract_expression_type(index, variables, click_functions, context)?;
             let base = infer_contract_expression_type(base, variables, click_functions, context)?;
             refuse_untyped_pointer_operands([base], context)?;
-            Ok(base.and_then(pointer_element_type))
+            Ok(base.and_then(InterfaceType::pointee_type))
         }
         SyntaxTerm::If {
             then_branch,
@@ -4468,12 +4468,12 @@ pub(in crate::surface) fn infer_program_expression_type(
                 .map(|interface_type| scalar_arithmetic_result_type(interface_type, interface_type))
         }
         ProgramExpression::Load(pointer) => {
-            infer_program_expression_type(pointer, variables).and_then(pointer_element_type)
+            infer_program_expression_type(pointer, variables).and_then(InterfaceType::pointee_type)
         }
         ProgramExpression::TypedLoad { value_type, .. } => (*value_type != ProgramType::Void)
             .then(|| generics::interface_type_from_program_type(*value_type)),
         ProgramExpression::Index(base, _) => {
-            infer_program_expression_type(base, variables).and_then(pointer_element_type)
+            infer_program_expression_type(base, variables).and_then(InterfaceType::pointee_type)
         }
     }
 }
@@ -4770,46 +4770,10 @@ fn scalar_arithmetic_result_type(left: InterfaceType, right: InterfaceType) -> I
 }
 
 fn type_is_data_pointer(interface_type: InterfaceType) -> bool {
-    matches!(
-        interface_type,
-        InterfaceType::Int32Pointer
-            | InterfaceType::Int8Pointer
-            | InterfaceType::Int16Pointer
-            | InterfaceType::CharPointer(_)
-            | InterfaceType::UInt8Pointer
-            | InterfaceType::UInt16Pointer
-            | InterfaceType::UInt32Pointer
-            | InterfaceType::Int128Pointer
-            | InterfaceType::Int64Pointer(_)
-            | InterfaceType::UInt128Pointer
-            | InterfaceType::UInt64Pointer(_)
-            | InterfaceType::Int8PointerPointer
-            | InterfaceType::Int16PointerPointer
-            | InterfaceType::UInt16PointerPointer
-            | InterfaceType::Int32PointerPointer
-            | InterfaceType::CharPointerPointer(_)
-            | InterfaceType::UInt8PointerPointer
-            | InterfaceType::UInt32PointerPointer
-            | InterfaceType::Int128PointerPointer
-            | InterfaceType::Int64PointerPointer(_)
-            | InterfaceType::UInt128PointerPointer
-            | InterfaceType::UInt64PointerPointer(_)
-            | InterfaceType::Int32Array(_)
-            | InterfaceType::CharArray(_, _)
-            | InterfaceType::UInt8Array(_)
-            | InterfaceType::Int8Array(_)
-            | InterfaceType::Int16Array(_)
-            | InterfaceType::UInt16Array(_)
-            | InterfaceType::UInt32Array(_)
-            | InterfaceType::Int128Array(_)
-            | InterfaceType::Int64Array(_, _)
-            | InterfaceType::UInt128Array(_)
-            | InterfaceType::UInt64Array(_, _)
-    )
-}
-
-fn pointer_element_type(interface_type: InterfaceType) -> Option<InterfaceType> {
-    interface_type.pointee_type()
+    !matches!(interface_type, InterfaceType::PointerArray(..))
+        && interface_type
+            .pointee_type()
+            .is_some_and(InterfaceType::is_click_pointer_element)
 }
 
 fn validate_contract_segment_expression_types(
