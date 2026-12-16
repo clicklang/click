@@ -1487,10 +1487,8 @@ pub enum OldMachineTerm {
     /// `value` holds and 0 otherwise, which lie in every format, so it owes
     /// nothing and its word is 1 or 0 at every width. A specification `Bool`
     /// travels in a `ProgramValue::Bool` as its cast to `uint8`, the byte a `bool`
-    /// cell holds; its truth is `value`. Built by
-    /// [`OldMachineTerm::bool_cast`], which folds a constant. It follows
-    /// the preexisting variants, so the derived order of the terms before it is
-    /// unchanged.
+    /// cell holds. Its truth is `value`. This variant follows the preexisting
+    /// variants to preserve their relative order.
     /// Its discriminant also keeps the following atomic memory keys aligned
     /// with their existing cold hashes after retirement of the four float trees.
     BoolCast {

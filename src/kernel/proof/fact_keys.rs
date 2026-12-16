@@ -508,14 +508,6 @@ fn memory_erased_boolean_operand_key(
         return MemoryErasedConditionKey::Variable(*variable);
     }
     if let Some((format, relation, operands)) = condition.comparison() {
-        let operands = operands.map(|operand| match operand {
-            crate::kernel::MachineOperandView::Shared(root)
-                if let Some(input) = root.written_machine_input() =>
-            {
-                crate::kernel::MachineOperandView::Old(input)
-            }
-            _ => operand,
-        });
         return memory_erased_comparison_key(format, relation, operands);
     }
     if let Some((format, operation, [a, b])) = condition.overflow() {

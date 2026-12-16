@@ -13,8 +13,6 @@ use crate::kernel::{
     AlgebraicResultMatchArm, AlgebraicTerm, AlgebraicTermNode, AlgebraicValue, PureFunctionArgument,
 };
 use crate::kernel::{OffsetTree, OffsetView};
-#[cfg(test)]
-use num_traits::ToPrimitive;
 use std::collections::HashMap;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 

@@ -1329,19 +1329,15 @@ impl<'a> MachineOperandView<'a> {
     /// A produced word slot retains the whole written operand, even if the
     /// enclosing predicate observes it at a different width.
     pub(crate) fn written_input_view(self) -> Self {
-        if let Self::Shared(root) = self {
-            if let Some(producer) = root.written_machine_slot()
-                && matches!(
-                    producer.program_type(),
-                    ProgramType::Int32 | ProgramType::UInt32
-                )
-                && let Some(operand) = producer.written_operand_root()
-            {
-                return Self::Shared(operand);
-            }
-            if let Some(input) = root.written_machine_input() {
-                return Self::Old(input);
-            }
+        if let Self::Shared(root) = self
+            && let Some(producer) = root.written_machine_slot()
+            && matches!(
+                producer.program_type(),
+                ProgramType::Int32 | ProgramType::UInt32
+            )
+            && let Some(operand) = producer.written_operand_root()
+        {
+            return Self::Shared(operand);
         }
         self
     }

@@ -3586,8 +3586,9 @@ mod tests {
             KernelTerm::written_call_argument(&application, 1),
         )
         .unwrap();
+        let literal = KernelTerm::owned_imported_scalar(ProgramType::Int32, word);
         for left in [
-            KernelTerm::owned_imported_scalar(ProgramType::Int32, word),
+            literal.clone(),
             KernelTerm::written_call_argument(&application, 0),
         ] {
             let comparison = KernelTerm::boolean_comparison_raw(
@@ -3603,6 +3604,54 @@ mod tests {
             );
             assert!(!comparison.has_cached_native_argument());
         }
+        let Some(WrittenWordSlot::Leaf(_, output)) = literal.node().written_word_slot() else {
+            panic!("expected a literal slot")
+        };
+        assert!(output.get().is_none());
+    }
+
+    #[test]
+    fn closed_comparisons_check_imported_conversions_without_opening_call_output() {
+        use crate::kernel::machine_integer::comparison::closed_condition_value;
+        let format = MachineIntegerType::Int64;
+        let check = |slot, expected| {
+            let input = KernelTerm::owned_imported_scalar(ProgramType::Int64, slot);
+            let comparison = KernelTerm::boolean_comparison_raw(
+                format,
+                CompareRelation::Equal,
+                [input.clone(), roots::int64_literal(-1)],
+            );
+            assert_eq!(
+                closed_condition_value(BooleanOperandView::Shared(&comparison)),
+                expected
+            );
+            match input.node().written_word_slot().unwrap() {
+                WrittenWordSlot::IntegerConversion(_, _, output) => assert!(output.get().is_none()),
+                WrittenWordSlot::Call(call) => assert!(!call.has_native_output()),
+                _ => panic!("expected a conversion or call"),
+            }
+        };
+        for (destination, value, expected) in [
+            (MachineIntegerType::UInt64, i128::from(u64::MAX), Some(true)),
+            (MachineIntegerType::Int64, i128::from(u64::MAX), None),
+            (MachineIntegerType::Int32, -1, None),
+        ] {
+            check(
+                WrittenWordSlot::IntegerConversion(
+                    IntegerTerm::constant(value.into()).into(),
+                    destination,
+                    std::sync::OnceLock::new(),
+                ),
+                expected,
+            );
+        }
+        check(
+            WrittenWordSlot::untyped_call(
+                "no_literal".into(),
+                [WrittenWordSlot::rewritten_argument(roots::int64_literal(-1)).unwrap()],
+            ),
+            None,
+        );
     }
 
     #[test]

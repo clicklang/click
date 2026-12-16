@@ -6356,12 +6356,6 @@ fn source_load_state_for_proposition(
                 }
             }
             Work::Machine(operand) => {
-                let operand = match operand {
-                    Operand::Shared(root) => {
-                        root.written_machine_input().map_or(operand, Operand::Old)
-                    }
-                    Operand::Old(_) => operand,
-                };
                 let identity = if let Some(variable) = operand.variable() {
                     if !crate::kernel::is_load_variable(variable) {
                         continue;

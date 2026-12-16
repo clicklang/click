@@ -192,12 +192,7 @@ pub(crate) fn literal_machine_comparison_value(
     operands: [MachineOperandView<'_>; 2],
 ) -> Option<bool> {
     use crate::kernel::KernelMachineLiteral;
-    let [left, right] = operands.map(|operand| match operand {
-        MachineOperandView::Shared(root) if let Some(value) = root.written_machine_input() => {
-            MachineOperandView::Old(value)
-        }
-        _ => operand,
-    });
+    let [left, right] = operands;
     if format.format().bits() > 64 {
         return None;
     }

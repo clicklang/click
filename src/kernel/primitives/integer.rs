@@ -7,8 +7,6 @@
 use super::*;
 #[cfg(test)]
 use crate::kernel::MachineCastSpelling;
-#[cfg(test)]
-use crate::kernel::constant_u32;
 use crate::kernel::execution_value::storage_keys::{AddressKey, ArgumentKey, ScalarStorageKey};
 mod machine_view;
 mod operand_correspondence;

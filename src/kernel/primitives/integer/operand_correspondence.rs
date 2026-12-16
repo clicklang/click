@@ -391,10 +391,6 @@ pub(crate) fn machine_operand_syntax_cmp(
     // conditional. In-family comparisons below preserve written field order.
     #[derive(Eq, PartialEq, Ord, PartialOrd)]
     enum Family {
-        Literal,
-        Variable,
-        Binary,
-        Unary,
         Conditional,
         Fold,
         WordCall,
@@ -410,54 +406,40 @@ pub(crate) fn machine_operand_syntax_cmp(
         Count,
     }
 
-    fn native_family(word: &OldMachineTerm) -> Family {
-        match word {
-            OldMachineTerm::If { .. } => Family::Conditional,
-            OldMachineTerm::RangeFold { .. } => Family::Fold,
-            OldMachineTerm::PureFunctionApplication { .. } => Family::WordCall,
-            OldMachineTerm::ClickFunctionApplication { .. } => Family::ClickCall,
-            OldMachineTerm::AlgebraicMatch { .. } => Family::Match,
-            OldMachineTerm::MemoryLoad(..) => Family::Read,
-            OldMachineTerm::IntegerAddress(..) => Family::Address,
-            OldMachineTerm::IntegerToMachine { .. } => Family::IntegerConversion,
-            OldMachineTerm::Cast { .. } => Family::Cast,
-            OldMachineTerm::FloatArithmetic(_) => Family::FloatArithmetic,
-            OldMachineTerm::BoolCast { .. } => Family::BooleanCast,
-            OldMachineTerm::SharedLeaf(_) => Family::SharedLeaf,
-            OldMachineTerm::PureApplicationCount(_) => Family::Count,
-            OldMachineTerm::RetainedLiteral(_) => Family::Literal,
-            OldMachineTerm::RetainedVariable(_) => Family::Variable,
-            OldMachineTerm::RetainedBinary { .. } => Family::Binary,
-            OldMachineTerm::RetainedUnary(_) => Family::Unary,
-        }
-    }
+    fn family(view: V<'_>) -> Family {
+        use crate::kernel::WrittenCompoundPart as Part;
 
-    fn retained_family(view: V<'_>) -> Family {
-        let root = match view {
-            V::Old(word) => return native_family(word),
-            V::Shared(root) => root,
-        };
-        if root.integer_read_form().is_some() {
-            return Family::Read;
+        // Inspect just the head of a stored prefix sequence. Opening a cast
+        // or a conditional here would also walk all of its children.
+        if let V::Shared(root) = view.written_producer() {
+            if let Some(WrittenWordSlot::Compound(word)) = root.node().written_word_slot() {
+                return match word.parts().first().expect("compound head") {
+                    Part::Cast(..) => Family::Cast,
+                    Part::Choice(_) => Family::Conditional,
+                    Part::Fold(..) => Family::Fold,
+                    Part::Match(..) => Family::Match,
+                    Part::Atom(_) | Part::Leaf(_) => unreachable!("operation head"),
+                };
+            }
+            if matches!(root.node(), KernelTermNode::FloatConvert { .. }) {
+                return Family::WordCall;
+            }
         }
-        match root.node() {
-            KernelTermNode::ThreadHandle(_) => Family::SharedLeaf,
-            KernelTermNode::ApplicationCount(_) => Family::Count,
-            KernelTermNode::IntegerAddress { .. } => Family::Address,
-            KernelTermNode::FloatConvert { .. } => Family::WordCall,
+        match view {
+            _ if view.read_kind().is_some() => Family::Read,
+            _ if view.thread_handle().is_some() => Family::SharedLeaf,
+            _ if view.counted_application().is_some() => Family::Count,
+            _ if view.integer_address().is_some() => Family::Address,
             _ if view.conditional_view().is_some() => Family::Conditional,
             _ if view.fold().is_some() => Family::Fold,
             _ if view.word_call().is_some() => Family::WordCall,
             _ if view.is_click_function_call() => Family::ClickCall,
-            _ if view.is_match() => Family::Match,
+            _ if view.written_producer().is_match() => Family::Match,
             _ if view.integer_conversion().is_some() => Family::IntegerConversion,
             _ if view.cast().is_some() => Family::Cast,
+            _ if view.float_operation().is_some() => Family::FloatArithmetic,
             _ if view.boolean_conversion().is_some() => Family::BooleanCast,
-            _ => native_family(
-                root.retained_non_call_input()
-                    .or_else(|| root.written_machine_input())
-                    .expect("retained input"),
-            ),
+            _ => unreachable!("machine operand outside the arithmetic prefix"),
         }
     }
 
@@ -488,14 +470,33 @@ pub(crate) fn machine_operand_syntax_cmp(
     }
 
     fn scrutinee_key(view: V<'_>) -> AlgebraicStorageKey {
-        match view {
-            V::Old(OldMachineTerm::AlgebraicMatch { scrutinee, .. }) => {
-                AlgebraicStorageKey::native(scrutinee)
-            }
+        match view.written_producer() {
+            V::Old(_) => AlgebraicStorageKey::native(view.written_match().expect("match").0),
             V::Shared(root) if let KernelTermNode::Match(matched) = root.node() => {
                 algebraic_for_root(&matched.arguments[0])
             }
-            _ => unreachable!("machine match scrutinee"),
+            V::Shared(root) => {
+                let Some(WrittenWordSlot::Compound(word)) = root.node().written_word_slot() else {
+                    unreachable!("machine match")
+                };
+                let Some(crate::kernel::WrittenCompoundPart::Match(scrutinee, _)) =
+                    word.parts().first()
+                else {
+                    unreachable!("machine match scrutinee")
+                };
+                algebraic_for_root(&scrutinee.kernel_operand())
+            }
+        }
+    }
+
+    fn match_input(view: V<'_>) -> V<'_> {
+        match view.written_producer() {
+            V::Shared(root)
+                if let Some(WrittenWordSlot::Compound(word)) = root.node().written_word_slot() =>
+            {
+                V::Shared(word.argument_root())
+            }
+            input => input,
         }
     }
 
@@ -508,8 +509,8 @@ pub(crate) fn machine_operand_syntax_cmp(
         V<'a>,
     )> {
         let (variant, written, retained, body) = match view {
-            V::Old(OldMachineTerm::AlgebraicMatch { arms, .. }) => {
-                let arm = arms.get(index)?;
+            V::Old(_) => {
+                let arm = view.written_match().expect("match").1.get(index)?;
                 (
                     &arm.variant,
                     arm.bindings.as_slice(),
@@ -634,69 +635,73 @@ pub(crate) fn machine_operand_syntax_cmp(
             Prefix::Literal(..) | Prefix::Variable(_) => continue,
             Prefix::Other => {}
         }
-        if let (Some((at, av)), Some((bt, bv))) =
-            (a.stored_integer_conversion(), b.stored_integer_conversion())
-        {
-            let order = av.cmp(&bv).then(at.cmp(&bt));
-            if !order.is_eq() {
-                return order;
-            }
-            continue;
+        let left_family = family(a);
+        let order = left_family.cmp(&family(b));
+        if !order.is_eq() {
+            return order;
         }
-        if let (Some((at, av)), Some((bt, bv))) = (a.boolean_conversion(), b.boolean_conversion()) {
-            let order = at.cmp(&bt).then(av.cmp(&bv));
-            if !order.is_eq() {
-                return order;
+        let order = match left_family {
+            Family::IntegerConversion => {
+                let (at, av) = a.stored_integer_conversion().expect("integer conversion");
+                let (bt, bv) = b.stored_integer_conversion().expect("integer conversion");
+                av.cmp(&bv).then(at.cmp(&bt))
             }
-            continue;
-        }
-        if let (Some((ag, [at, ae])), Some((bg, [bt, be]))) =
-            (a.conditional_view(), b.conditional_view())
-        {
-            let order = ag.stored_field().cmp(&bg.stored_field());
-            if !order.is_eq() {
-                return order;
+            Family::BooleanCast => {
+                let (at, av) = a.boolean_conversion().expect("Boolean cast");
+                let (bt, bv) = b.boolean_conversion().expect("Boolean cast");
+                at.cmp(&bt).then(av.cmp(&bv))
             }
-            pending.push(Task::Pair(ae, be));
-            pending.push(Task::Pair(at, bt));
-            continue;
-        }
-        if let (Some((an, aa)), Some((bn, ba))) = (a.word_call(), b.word_call()) {
-            let order = an.cmp(bn);
-            if !order.is_eq() {
-                return order;
+            Family::Conditional => {
+                let (ag, [at, ae]) = a.conditional_view().expect("conditional");
+                let (bg, [bt, be]) = b.conditional_view().expect("conditional");
+                let order = ag.stored_field().cmp(&bg.stored_field());
+                if !order.is_eq() {
+                    return order;
+                }
+                pending.push(Task::Pair(ae, be));
+                pending.push(Task::Pair(at, bt));
+                continue;
             }
-            pending.push(Task::CallArguments(aa, ba, 0));
-            continue;
-        }
-        if a.is_match() && b.is_match() {
-            let order = scrutinee_key(a).cmp(&scrutinee_key(b));
-            if !order.is_eq() {
-                return order;
+            Family::WordCall
+                if let (Some((an, aa)), Some((bn, ba))) = (a.word_call(), b.word_call()) =>
+            {
+                let order = an.cmp(bn);
+                if !order.is_eq() {
+                    return order;
+                }
+                pending.push(Task::CallArguments(aa, ba, 0));
+                continue;
             }
-            pending.push(Task::MatchArms(a, b, 0));
-            continue;
-        }
-        if let (Some((aa, ai, ac)), Some((ba, bi, bc))) = (a.fold(), b.fold()) {
-            // Native field order: bounds, initial, binder identities, body.
-            pending.push(Task::Pair(ac[3], bc[3]));
-            pending.push(Task::Order(aa.cmp(&ba).then(ai.cmp(&bi))));
-            for i in (0..3).rev() {
-                pending.push(Task::Pair(ac[i], bc[i]));
+            Family::Match => {
+                let order = scrutinee_key(a).cmp(&scrutinee_key(b));
+                if !order.is_eq() {
+                    return order;
+                }
+                pending.push(Task::MatchArms(match_input(a), match_input(b), 0));
+                continue;
             }
-            continue;
-        }
-        if let (Some((ae, af, at, av)), Some((be, bf, bt, bv))) = (a.cast(), b.cast()) {
-            let order = ae.cmp(&be);
-            if !order.is_eq() {
-                return order;
+            Family::Fold => {
+                let (aa, ai, ac) = a.fold().expect("fold");
+                let (ba, bi, bc) = b.fold().expect("fold");
+                // The bounds and initial value precede the binders and body.
+                pending.push(Task::Pair(ac[3], bc[3]));
+                pending.push(Task::Order(aa.cmp(&ba).then(ai.cmp(&bi))));
+                for i in (0..3).rev() {
+                    pending.push(Task::Pair(ac[i], bc[i]));
+                }
+                continue;
             }
-            pending.push(Task::Order(af.cmp(&bf).then(at.cmp(&bt))));
-            pending.push(Task::Pair(av, bv));
-            continue;
-        }
-        let family = retained_family(a);
-        let order = family.cmp(&retained_family(b)).then_with(|| match family {
+            Family::Cast => {
+                let (ae, af, at, av) = a.cast().expect("cast");
+                let (be, bf, bt, bv) = b.cast().expect("cast");
+                let order = ae.cmp(&be);
+                if !order.is_eq() {
+                    return order;
+                }
+                pending.push(Task::Order(af.cmp(&bf).then(at.cmp(&bt))));
+                pending.push(Task::Pair(av, bv));
+                continue;
+            }
             Family::Read => read_key(a).cmp(&read_key(b)),
             Family::SharedLeaf => a.written_leaf().cmp(&b.written_leaf()),
             Family::Count => a.counted_application().cmp(&b.counted_application()),
@@ -715,8 +720,7 @@ pub(crate) fn machine_operand_syntax_cmp(
             Family::ClickCall | Family::WordCall | Family::FloatArithmetic => {
                 call_key(a).cmp(&call_key(b))
             }
-            _ => unreachable!("matching operator payloads handled above"),
-        });
+        };
         if !order.is_eq() {
             return order;
         }

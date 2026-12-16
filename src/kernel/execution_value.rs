@@ -372,7 +372,7 @@ impl ExecutionValue {
             if let KernelTermNode::ImportedScalar(input) = root.node() {
                 return Some((
                     MachineIntegerType::from_program_type(input.carrier())?,
-                    MachineOperandView::Old(input.value()),
+                    MachineOperandView::Shared(root),
                 ));
             }
         }
@@ -2858,6 +2858,30 @@ mod owned_integer_tests {
             assert!(!owner.has_written_machine_output());
             assert_eq!(KernelTermExport::machine_export_count(), exports);
         }
+    }
+
+    #[test]
+    fn imported_execution_inputs_keep_their_written_format_under_an_observation() {
+        use crate::kernel::{WrittenWordSlot, test_terms};
+        let _session = crate::kernel::VerificationSession::enter();
+        let leaf =
+            WrittenWordSlot::rewritten_argument(test_terms::int32_literal(u32::MAX)).unwrap();
+        let root = KernelTerm::owned_imported_scalar(ProgramType::Int32, leaf)
+            .with_machine_observation_type(MachineIntegerType::UInt32);
+        let value = ExecutionValue::Shared(root.clone());
+        assert_eq!(value.program_type(), ProgramType::UInt32);
+        let (written, operand) = value.written_machine().unwrap();
+        assert_eq!(written, MachineIntegerType::Int32);
+        let input = operand.written_input_view();
+        assert!(matches!(input, MachineOperandView::Shared(term) if term.id() == root.id()));
+        assert_eq!(
+            input.written_literal_bits(),
+            Some((written, u128::from(u32::MAX)))
+        );
+        let Some(WrittenWordSlot::Leaf(_, output)) = root.node().written_word_slot() else {
+            panic!("expected an imported literal");
+        };
+        assert!(output.get().is_none());
     }
 
     #[test]

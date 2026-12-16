@@ -10,33 +10,6 @@ impl KernelFloatType {
         }
     }
 
-    /// Evaluate closed scalar inputs at their written width and otherwise retain
-    /// the exact operand producers in a Boolean root.
-    // TODO(M5-delete): loadable_span_graph_tests and surface diagnostics still pass words.
-    #[cfg(test)]
-    pub(crate) fn comparison(
-        self,
-        left: OldMachineTerm,
-        right: OldMachineTerm,
-        operator: ComparisonOperator,
-    ) -> StoredConditionTerm {
-        let root = FloatOperandView::Native(self, &left)
-            .program_comparison(operator, FloatOperandView::Native(self, &right))
-            .expect("both comparison operands have the selected format");
-        StoredConditionTerm::from_root(root).expect("float comparison is Boolean")
-    }
-
-    // TODO(M5-delete): spec/float_comparison_tests still classifies written inputs.
-    #[cfg(test)]
-    pub(crate) fn classification(
-        self,
-        value: OldMachineTerm,
-        classification: FloatClassification,
-    ) -> StoredConditionTerm {
-        let root = FloatOperandView::Native(self, &value).evaluated_classification(classification);
-        StoredConditionTerm::from_root(root).expect("float classification is Boolean")
-    }
-
     pub(crate) fn classify_bits(self, bits: u64, classification: FloatClassification) -> bool {
         let (exponent_bits, fraction_bits) = self.exponent_and_fraction_widths();
         let exponent_mask = (1u64 << exponent_bits) - 1;
@@ -236,44 +209,6 @@ impl KernelTerm {
                 operand,
             },
         ))
-    }
-}
-
-#[cfg(test)]
-impl KernelTermImport {
-    pub(in crate::kernel::primitives::kernel_term) fn float_condition(
-        &mut self,
-        format: KernelFloatType,
-        value: &FloatCondition,
-    ) -> KernelTerm {
-        match value {
-            FloatCondition::Identity { left, right } => KernelTerm::float_identity(
-                format,
-                [self.float(format, left), self.float(format, right)],
-            ),
-            FloatCondition::Comparison {
-                operator,
-                left,
-                right,
-            } => KernelTerm::float_compare(
-                format,
-                *operator,
-                [self.float(format, left), self.float(format, right)],
-            ),
-            FloatCondition::Classification {
-                classification,
-                value,
-            } => KernelTerm::float_classify(format, *classification, self.float(format, value)),
-        }
-        .expect("imported float predicate operands")
-    }
-}
-
-#[cfg(test)]
-impl KernelFloatType {
-    pub(crate) fn written_predicate(self, predicate: &FloatCondition) -> StoredConditionTerm {
-        let root = KernelTermImport::for_exact_field_inputs().float_condition(self, predicate);
-        StoredConditionTerm::from_root(root).expect("float predicate")
     }
 }
 

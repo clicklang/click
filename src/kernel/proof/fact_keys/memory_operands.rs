@@ -779,6 +779,22 @@ mod tests {
             );
             let exports = KernelTermExport::machine_export_count();
             assert_stored_proposition_keys(equality.root().unwrap(), &expected);
+            let imported = KernelTerm::owned_imported_scalar(
+                source.program_type(),
+                crate::kernel::WrittenWordSlot::rewritten_argument(bound).unwrap(),
+            );
+            let predicate = KernelTerm::boolean_comparison_raw(
+                source,
+                CompareRelation::Equal,
+                [variable, imported.clone()],
+            );
+            assert_stored_proposition_keys(&predicate, &expected);
+            let Some(crate::kernel::WrittenWordSlot::Leaf(_, output)) =
+                imported.node().written_word_slot()
+            else {
+                panic!("expected an imported literal");
+            };
+            assert!(output.get().is_none());
             for truth in [true, false] {
                 let view = comparison_field_view(equality.producer_view(), truth).unwrap();
                 assert_eq!(
