@@ -604,13 +604,13 @@ impl Hash for KernelObservedArgument {
     }
 }
 
-/// A produced call already owns its native argument descriptors. Borrow that
-/// payload through its application handle instead of constructing a second
-/// native call tree when an unmigrated consumer requests the root reading.
+/// A term can retain one producer-specific payload, such as a call's
+/// supplied application or a read's selected descriptor.
 #[derive(Default)]
 struct MachineLeafCache(std::sync::OnceLock<MachineLeaf>);
 enum MachineLeaf {
     Old(OldMachineTerm),
+    Address(Address),
     Read(WrittenMachineRead),
     Application(SharedPureApplication),
     BooleanApplication(Arc<PureApplicationIdentity>),
@@ -622,7 +622,7 @@ impl MachineLeafCache {
         match self.0.get_or_init(|| MachineLeaf::Old(build())) {
             MachineLeaf::Old(value) => value,
             MachineLeaf::Application(application) => application.native_call(),
-            MachineLeaf::BooleanApplication(_) | MachineLeaf::Read(_) => {
+            MachineLeaf::BooleanApplication(_) | MachineLeaf::Read(_) | MachineLeaf::Address(_) => {
                 unreachable!("written leaf")
             }
             #[cfg(test)]
@@ -642,6 +642,7 @@ impl MachineLeafCache {
             Some(MachineLeaf::Old(_) | MachineLeaf::PredicateOperands(..)) => true,
             Some(
                 MachineLeaf::Read(_)
+                | MachineLeaf::Address(_)
                 | MachineLeaf::Application(_)
                 | MachineLeaf::BooleanApplication(_),
             )

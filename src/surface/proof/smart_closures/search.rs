@@ -2227,7 +2227,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         machine.ty(),
                         CompareRelation::Equal,
                         [
-                            machine.operand_view_preserving_casts(),
+                            machine.operand_view(),
                             crate::kernel::MachineOperandView::Shared(&literal),
                         ],
                     )

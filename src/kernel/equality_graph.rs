@@ -228,7 +228,7 @@ impl MachineAtom {
     }
 
     pub(in crate::kernel) fn operand_view(&self) -> crate::kernel::MachineOperandView<'_> {
-        self.0.operand_view_preserving_casts()
+        self.0.operand_view()
     }
     fn index_at(&self, carrier: MachineIntegerType) -> Option<SharedMachineIntegerTerm> {
         // Even an unsigned wide scale stores its index at Int64. The

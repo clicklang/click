@@ -235,7 +235,7 @@ pub(in crate::kernel) fn collect_machine_bitvector_variables(
     machine: &SharedMachineIntegerTerm,
     variables: &mut BTreeSet<Variable>,
 ) {
-    collect_operand_bitvector_variables(machine.operand_view_preserving_casts(), variables);
+    collect_operand_bitvector_variables(machine.operand_view(), variables);
 }
 
 /// A witness or a bound can be a whole expression, including a bare variable.
@@ -1676,7 +1676,7 @@ fn collect_integer_bound_identities(
             variables.insert(*variable);
         }
         IntegerTerm::Machine(value) => {
-            collect_bitvector_integer_variables(value.operand_view_preserving_casts(), variables);
+            collect_bitvector_integer_variables(value.operand_view(), variables);
         }
         IntegerTerm::PureFunctionApplication(application) => {
             for argument in application.arguments() {
@@ -1759,7 +1759,7 @@ fn collect_shared_integer_bound_identities(
             variables.insert(variable);
         }
         IntegerNode::Machine(value) => {
-            collect_bitvector_integer_variables(value.operand_view_preserving_casts(), variables);
+            collect_bitvector_integer_variables(value.operand_view(), variables);
         }
         IntegerNode::Application(application) => {
             for argument in application.arguments() {
@@ -1838,7 +1838,7 @@ fn collect_pure_argument_bound_identities(
 ) {
     match argument {
         PureFunctionArgument::SharedMachine(value) => {
-            collect_bitvector_integer_variables(value.operand_view_preserving_casts(), variables);
+            collect_bitvector_integer_variables(value.operand_view(), variables);
         }
         PureFunctionArgument::Value(value) => {
             collect_program_value_bound_identities(value, variables, integer_seen);
@@ -3596,7 +3596,7 @@ fn collect_integer_variables_seen(
             collect_integer_call_argument_variables(application.arguments(), variables, seen)
         }
         IntegerTerm::Machine(value) => collect_machine_term_variables(
-            value.operand_view_preserving_casts(),
+            value.operand_view(),
             EXECUTION_CEILING_ONLY.with(std::cell::Cell::get),
             variables,
         ),
@@ -3727,7 +3727,7 @@ fn collect_integer_root_variables(
                 .exact_shared_integer_observation()
                 .expect("Integer observation operand");
             collect_machine_term_variables(
-                observation.operand_view_preserving_casts(),
+                observation.operand_view(),
                 EXECUTION_CEILING_ONLY.with(std::cell::Cell::get),
                 variables,
             );
@@ -3777,7 +3777,7 @@ fn collect_shared_integer_variables(
             collect_integer_call_argument_variables(application.arguments(), variables, seen)
         }
         IntegerNode::Machine(value) => collect_machine_term_variables(
-            value.operand_view_preserving_casts(),
+            value.operand_view(),
             EXECUTION_CEILING_ONLY.with(std::cell::Cell::get),
             variables,
         ),
@@ -4252,11 +4252,9 @@ impl WordVariables<'_, '_> {
                 Self::Integer(out, seen) => visit_machine_carrier_leaves(&value, |leaf| {
                     collect_operand_integer_variables_seen(leaf, out, seen);
                 }),
-                Self::Capture(out, seen) => collect_machine_operand_capture_variables(
-                    value.operand_view_preserving_casts(),
-                    out,
-                    seen,
-                ),
+                Self::Capture(out, seen) => {
+                    collect_machine_operand_capture_variables(value.operand_view(), out, seen)
+                }
                 Self::Binders(binders) => {
                     visit_machine_carrier_leaves(&value, |leaf| binders.operand(leaf))
                 }
@@ -4713,7 +4711,7 @@ fn collect_pointer_offset_capture_variables(
         }
         OffsetView::Int32Scaled { index, .. } | OffsetView::Int64Scaled { index, .. } => {
             collect_machine_operand_capture_variables(
-                index.operand_view_preserving_casts(),
+                index.operand_view(),
                 variables,
                 integer_seen,
             );
@@ -5107,11 +5105,9 @@ fn collect_integer_bitvector_capture_variables(
     }
     match term {
         IntegerTerm::Constant(_) | IntegerTerm::Variable(_) => {}
-        IntegerTerm::Machine(value) => collect_machine_operand_capture_variables(
-            value.operand_view_preserving_casts(),
-            variables,
-            integer_seen,
-        ),
+        IntegerTerm::Machine(value) => {
+            collect_machine_operand_capture_variables(value.operand_view(), variables, integer_seen)
+        }
         IntegerTerm::PureFunctionApplication(application) => {
             for argument in application.arguments() {
                 if crate::instrumentation::checked_collection_exhausted() {
@@ -5441,7 +5437,7 @@ fn collect_machine_scope_summary(
     machine: &SharedMachineIntegerTerm,
     summaries: &mut ScopeSummaries,
 ) -> IntegerScopeSummary {
-    collect_machine_operand_scope_summary(machine.operand_view_preserving_casts(), summaries)
+    collect_machine_operand_scope_summary(machine.operand_view(), summaries)
 }
 
 fn collect_machine_operand_scope_summary(

@@ -990,13 +990,13 @@ impl KernelTerm {
     /// Reconstruct at most one arithmetic node from its written leaves for
     /// identity checks on comparisons that have no cached condition output.
     pub(crate) fn written_shallow_machine_arithmetic(&self) -> Option<OldMachineTerm> {
-        let atom = |root: &KernelTerm| match root.node() {
-            KernelTermNode::IntegerAddress { .. } => root.machine_conversion_leaf().cloned(),
-            _ => root.written_machine_atom(),
+        let is_atom = |root: &KernelTerm| {
+            matches!(root.node(), KernelTermNode::IntegerAddress { .. })
+                || root.written_machine_atom().is_some()
         };
         match self.node() {
             KernelTermNode::MachineUnary { operand, .. }
-                if self.0.key.0.known_machine_output || atom(operand).is_some() =>
+                if self.0.key.0.known_machine_output || is_atom(operand) =>
             {
                 Some(OldMachineTerm::RetainedUnary(
                     StoredMachineUnary::from_root(self),
@@ -1006,9 +1006,7 @@ impl KernelTerm {
                 format,
                 operator,
                 arguments: [left, right],
-            } if self.0.key.0.known_machine_output
-                || (atom(left).is_some() && atom(right).is_some()) =>
-            {
+            } if self.0.key.0.known_machine_output || (is_atom(left) && is_atom(right)) => {
                 Some(OldMachineTerm::RetainedBinary {
                     format: *format,
                     op: *operator,
@@ -1016,8 +1014,18 @@ impl KernelTerm {
                     right: StoredBinaryOperand::new(right.clone()),
                 })
             }
-            _ => atom(self),
+            _ => self.written_atom_or_address(),
         }
+    }
+
+    pub(super) fn written_atom_or_address(&self) -> Option<OldMachineTerm> {
+        if let KernelTermNode::IntegerAddress { object_class, .. } = self.node() {
+            return Some(OldMachineTerm::IntegerAddress(
+                Box::new(self.written_integer_address()?.clone()),
+                AddressObjectClass::new(object_class.clone()),
+            ));
+        }
+        self.written_machine_atom()
     }
 
     pub(crate) fn written_machine_atom(&self) -> Option<OldMachineTerm> {

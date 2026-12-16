@@ -57,6 +57,25 @@ impl KernelTerm {
         )
     }
 
+    /// Borrow an address with the written block identity. An inline call
+    /// block needs that identity established once in the observing arena.
+    pub(in crate::kernel) fn written_integer_address(&self) -> Option<&Address> {
+        let KernelTermNode::IntegerAddress { address, .. } = self.node() else {
+            return None;
+        };
+        if let Some(written) = address.borrow_written_address() {
+            return Some(written);
+        }
+        let MachineLeaf::Address(written) =
+            self.0.machine_leaf.0.get_or_init(|| {
+                MachineLeaf::Address(address.export().expect("address observation"))
+            })
+        else {
+            unreachable!("integer address holds an address")
+        };
+        Some(written)
+    }
+
     /// Retain the written address, including any producer-owned scaled index.
     pub(in crate::kernel) fn numeric_address_term(
         format: MachineIntegerType,
@@ -116,6 +135,41 @@ mod tests {
     /// and the observation nodes above an address term cache it. An address
     /// term is therefore shared within its arena and never handed to a later
     /// session while an earlier one still holds it; other terms are shared.
+    #[test]
+    fn address_observations_reuse_the_written_block_without_exporting_a_word() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let base = AddressBase::PureFunctionApplication(SharedPureApplication::intern(
+            "address_block".into(),
+            Vec::new(),
+        ));
+        let written = Address::new(base.clone(), AddressOffset::constant(7));
+        let inline = Address::range_bound(&base, AddressOffset::constant(7));
+        assert!(!inline.shared().export_keeps_handle());
+        for address in [inline, written.clone()] {
+            let root = KernelTerm::numeric_address_term(
+                MachineIntegerType::UInt64,
+                &address,
+                AddressObjectClass::NONE,
+            );
+            let exports = KernelTermExport::machine_export_count();
+            let view = MachineOperandView::Shared(&root);
+            let first = view.written_integer_address().unwrap();
+            assert_eq!(first, &written);
+            assert!(first.shared().export_keeps_handle());
+            assert!(
+                first
+                    .shared()
+                    .same_handle(view.written_integer_address().unwrap().shared())
+            );
+            assert_eq!(
+                first.shared().same_handle(address.shared()),
+                address.shared().export_keeps_handle()
+            );
+            assert!(!root.has_exported_machine_leaf());
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+        }
+    }
+
     #[test]
     fn address_terms_belong_to_their_memory_arena() {
         let address = Address::symbolic(Variable(1024011)).into_shared();

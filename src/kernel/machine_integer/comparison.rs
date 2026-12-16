@@ -1780,12 +1780,9 @@ fn comparison_view_at_format_from_sides(
         match side {
             ComparisonSide::Observation(machine)
                 if narrow
-                    && machine
-                        .operand_view_preserving_casts()
-                        .root_width()
-                        .is_some_and(|width| {
-                            width != crate::kernel::CarrierWidth::of_machine_type(ty)
-                        }) =>
+                    && machine.operand_view().root_width().is_some_and(|width| {
+                        width != crate::kernel::CarrierWidth::of_machine_type(ty)
+                    }) =>
             {
                 None
             }

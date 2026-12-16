@@ -3160,7 +3160,7 @@ fn describe_indexed_base_range(
     if base.contains("the pointer value at this program point") || base.contains('…') {
         return None;
     }
-    let index = describe_machine_operand(index.operand_view_preserving_casts(), parameter_binding);
+    let index = describe_machine_operand(index.operand_view(), parameter_binding);
     match (range.constant_start(), range.constant_end()) {
         (Some(0), Some(1)) => Some(format!("{base}[{index}]")),
         (Some(start), Some(end)) => Some(format!("{base}[({index} + {start})..({index} + {end})]")),
@@ -6119,7 +6119,7 @@ fn describe_parameter_struct_field_pointer(
             else {
                 return None;
             };
-            let operand = value.operand_view_preserving_casts();
+            let operand = value.operand_view();
             let loaded_at = if let Some((_, address, _)) = operand.written_read_parts() {
                 address.clone()
             } else {
@@ -6223,9 +6223,7 @@ fn describe_struct_member_from(
             _ => return None,
         }
     }
-    let element = element
-        .as_ref()
-        .map(|index| index.operand_view_preserving_casts());
+    let element = element.as_ref().map(|index| index.operand_view());
     // A constant past the first struct selects a later element.
     let (whole, inside) = (constant.div_euclid(size), constant.rem_euclid(size));
     let selected = match (element, whole) {
@@ -7933,7 +7931,7 @@ fn loaded_pointer_split(address: &Address) -> Option<(Address, IndexRoot)> {
     }
     let loaded = |summand: &AddressOffset| match summand.view() {
         OffsetView::Int32Scaled { index, .. } => {
-            let variable = index.operand_view_preserving_casts().variable()?;
+            let variable = index.operand_view().variable()?;
             (crate::kernel::is_load_variable(variable)
                 && crate::kernel::registered_load_for_variable(variable).is_some())
             .then_some(*variable)
@@ -8036,7 +8034,7 @@ fn describe_loaded_pointer_range(
         return is_place_spelling(&name).then(|| {
             format!(
                 "{name}[{}]",
-                describe_machine_operand(value.operand_view_preserving_casts(), parameter_binding)
+                describe_machine_operand(value.operand_view(), parameter_binding)
             )
         });
     }
@@ -9737,7 +9735,7 @@ fn describe_pointer_offset_with_context(
             byte_width,
         } => format!(
             "{} * {byte_width}",
-            describe_machine_operand(value.operand_view_preserving_casts(), parameter_binding)
+            describe_machine_operand(value.operand_view(), parameter_binding)
         ),
         OffsetView::Int64Scaled {
             index: value,
@@ -9747,7 +9745,7 @@ fn describe_pointer_offset_with_context(
             let signedness = if unsigned { "uint64" } else { "int64" };
             format!(
                 "{signedness}({}) * {byte_width}",
-                describe_machine_operand(value.operand_view_preserving_casts(), parameter_binding)
+                describe_machine_operand(value.operand_view(), parameter_binding)
             )
         }
         OffsetView::Constant(value) => value.to_string(),

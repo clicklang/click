@@ -1587,7 +1587,7 @@ impl Printer<'_> {
                 index, byte_width, ..
             } => {
                 let value = self
-                    .bitvector_operand(index.operand_view_preserving_casts(), None, depth + 1)
+                    .bitvector_operand(index.operand_view(), None, depth + 1)
                     .map_or_else(|| "…".into(), |value| operand(value, MULTIPLY));
                 if byte_width == 1 {
                     value
@@ -2526,11 +2526,7 @@ impl Printer<'_> {
                     spelled(format!("{} + {}", operand(data, ADD), bytes / width), ADD)
                 }
                 OffsetView::Int32Scaled { index, .. } | OffsetView::Int64Scaled { index, .. } => {
-                    let index = self.bitvector_operand(
-                        index.operand_view_preserving_casts(),
-                        None,
-                        depth + 1,
-                    )?;
+                    let index = self.bitvector_operand(index.operand_view(), None, depth + 1)?;
                     spelled(
                         format!("{} + {}", operand(data, ADD), operand(index, MULTIPLY)),
                         ADD,
@@ -2566,11 +2562,7 @@ impl Printer<'_> {
                 // plus the index, `b->content + b->offset`: `byte_offset`
                 // takes only a constant byte count.
                 OffsetView::Int32Scaled { index, .. } | OffsetView::Int64Scaled { index, .. } => {
-                    let index = self.bitvector_operand(
-                        index.operand_view_preserving_casts(),
-                        None,
-                        depth + 1,
-                    )?;
+                    let index = self.bitvector_operand(index.operand_view(), None, depth + 1)?;
                     spelled(
                         format!("{} + {}", operand(place, ADD), operand(index, MULTIPLY)),
                         ADD,
@@ -2602,11 +2594,7 @@ impl Printer<'_> {
             return Some(match pointer.offset.view() {
                 OffsetView::Constant(0) => call,
                 OffsetView::Int32Scaled { index, .. } | OffsetView::Int64Scaled { index, .. } => {
-                    let index = self.bitvector_operand(
-                        index.operand_view_preserving_casts(),
-                        None,
-                        depth + 1,
-                    )?;
+                    let index = self.bitvector_operand(index.operand_view(), None, depth + 1)?;
                     spelled(
                         format!("{} + {}", operand(call, ADD), operand(index, MULTIPLY)),
                         ADD,
@@ -2935,7 +2923,7 @@ impl Printer<'_> {
             | OffsetView::Int64Scaled {
                 index, byte_width, ..
             } if byte_width == width && width > 0 => {
-                self.bitvector_operand(index.operand_view_preserving_casts(), None, depth + 1)
+                self.bitvector_operand(index.operand_view(), None, depth + 1)
             }
             _ => None,
         };

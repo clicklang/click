@@ -94,17 +94,18 @@ fn mixed_call_arguments_import_structurally_and_keep_exact_native_forms() {
             IntegerTerm::PureFunctionApplication(application.clone())
         )
     );
-    assert_eq!(
-        format!("{:?}", machine.machine_conversion_leaf().unwrap()),
-        format!(
-            "{:?}",
-            OldMachineTerm::ClickFunctionApplication {
-                name: "mixed_result".into(),
-                arguments: arguments.clone(),
-                declared: crate::kernel::DeclaredResultType::int32(),
-            }
-        )
-    );
+    let KernelTermNode::Call {
+        name,
+        arguments: inputs,
+    } = machine.node()
+    else {
+        panic!("machine call");
+    };
+    assert_eq!(name, "mixed_result");
+    assert_eq!(machine.declared_result(), application.declared());
+    let actual = KernelTermExport::default().machine_call_arguments(inputs);
+    assert_eq!(format!("{actual:?}"), format!("{arguments:?}"));
+    assert!(!machine.has_exported_machine_leaf());
     assert_eq!(
         format!("{:?}", BooleanOperandView::Shared(&boolean)),
         format!("BoolApplication({application:?})")

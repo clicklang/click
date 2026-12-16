@@ -1288,10 +1288,7 @@ impl BitvectorEqualityDerivationStep {
             StoredConditionTerm::written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                [
-                    self.source.operand_view_preserving_casts(),
-                    self.target.operand_view_preserving_casts(),
-                ],
+                [self.source.operand_view(), self.target.operand_view()],
             ),
             true,
         )

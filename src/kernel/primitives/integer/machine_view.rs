@@ -571,11 +571,6 @@ impl SharedMachineIntegerTerm {
         .expect("cast over a machine producer")
     }
 
-    // TODO(M5-delete): remove the redundant spelling with the remaining call fixtures.
-    pub(crate) fn operand_view_preserving_casts(&self) -> MachineOperandView<'_> {
-        self.operand_view()
-    }
-
     /// Arithmetic reads a selected value through its observation identity.
     /// A call with its own producer keeps the exact argument spellings.
     pub(crate) fn operand_view(&self) -> MachineOperandView<'_> {
@@ -962,15 +957,10 @@ impl<'a> MachineOperandView<'a> {
         let word = match self {
             Self::Old(word) => word,
             Self::Shared(root) => {
-                if let KernelTermNode::IntegerAddress { address, .. } = root.node() {
-                    if let Some(address) = address.borrow_written_address() {
-                        return Some(address);
-                    }
-                    // Inline observation blocks still need their written identity.
-                    root.machine_conversion_leaf()?
-                } else {
-                    root.retained_machine_input()?
+                if let Some(address) = root.written_integer_address() {
+                    return Some(address);
                 }
+                root.retained_machine_input()?
             }
         };
         match word {
