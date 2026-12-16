@@ -239,19 +239,6 @@ impl IntegerOperationRangeBound {
     }
 }
 
-// TODO(M5-delete): remove when the shared-prefix scaling test supplies roots.
-#[cfg(test)]
-pub(crate) fn machine_operation_of_integer_value(
-    exact: &IntegerTerm,
-    ty: MachineIntegerType,
-) -> Option<(IntegerTerm, Vec<IntegerOperationRangeBound>)> {
-    let (observed, bounds) = machine_operation_of_integer_value_shared(&exact.clone().into(), ty)?;
-    let crate::kernel::IntegerNode::Machine(word) = observed.node() else {
-        unreachable!("an operation observation")
-    };
-    Some((IntegerTerm::Machine(word.clone()), bounds))
-}
-
 /// Recover the machine addition or subtraction at `ty` whose mathematical
 /// value is `exact`. Read each operand through its own value relation and
 /// keep only the bounds its range does not imply. For instance, the range
