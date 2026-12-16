@@ -551,8 +551,7 @@ fn condition_width_mismatch(condition: BooleanOperandView<'_>) -> Option<WidthMi
     )
 }
 
-/// A child of an operator retains its carrier independently of the
-/// operator's result type. Read it without materializing the operator.
+/// Check each floating operand against the width selected by the operation.
 fn float_operation_width(format: KernelFloatType, operands: &[KernelTerm]) -> WidthResult {
     let (site, width) = match format {
         KernelFloatType::Float32 => ("float32 operator", CarrierWidth::Bits32),

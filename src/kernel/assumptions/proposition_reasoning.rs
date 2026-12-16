@@ -4341,9 +4341,6 @@ impl PureFactContext {
     }
 }
 
-/// Flatten one additive form of the 32-bit `format` without using the Rust
-/// call stack: the addends of `format`'s `+` and the sum of its constants.
-/// A sum of the other 32-bit format is an addend of its own.
 #[cfg(test)]
 mod constant_prefix_certificate_tests {
     use super::*;
@@ -5693,7 +5690,6 @@ mod contradiction_condition_order_tests {
     use super::*;
     use crate::kernel::{KernelTerm, KernelType, MachineBinaryOp, MachineOperandView};
 
-    /// The previous normalization over exported written operands.
     #[test]
     fn contradiction_normalization_orders_equalities_and_reverses_signed_bounds() {
         use crate::kernel::{KernelTermExport, test_terms::root_condition as guard};

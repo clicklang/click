@@ -379,8 +379,6 @@ fn havoc_condition_identity(condition: &StoredConditionTerm, value: bool) -> Str
     )
 }
 
-/// Runs the havoc identity encoding of `tasks` (a stack, last task first)
-/// onto `identity`.
 fn push_havoc_machine(
     identity: &mut String,
     tasks: &mut Vec<HavocIdentityTask>,
@@ -503,6 +501,7 @@ fn push_havoc_machine(
     }
 }
 
+/// Append the havoc identity by consuming `tasks` in stack order.
 fn write_havoc_identity(mut identity: String, mut tasks: Vec<HavocIdentityTask>) -> String {
     let mut active_loads = BTreeSet::new();
     while let Some(task) = tasks.pop() {

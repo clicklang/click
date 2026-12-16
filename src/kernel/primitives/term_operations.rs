@@ -4905,8 +4905,6 @@ mod comparison_view_reader_tests {
         CompareRelation::Equal,
     ];
 
-    /// A comparison holds without facts on the typed operands exactly when it
-    /// did on the exported written operands.
     #[test]
     fn fact_free_comparisons_decide_literals_and_reflexivity_only() {
         let _session = crate::kernel::VerificationSession::enter();

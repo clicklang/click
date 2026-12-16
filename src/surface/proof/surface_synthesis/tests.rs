@@ -1588,15 +1588,14 @@ fn exact_external_zero_based_byte_range_rejects_ambiguous_alias() {
     );
 }
 
-/// The `forall_loadable_range` call requirement as the kernel emits it:
-/// every in-range byte of an external-argument pointer is loadable, its byte
-/// count left as the written `(k + 1) - k`.
 // Keep the written difference even when both endpoints are concrete.
 fn single_byte_span(index: crate::kernel::KernelTerm) -> crate::kernel::StoredMachineTerm {
     let end = binary_root!(Int32, Add, index.clone(), int32_literal(1));
     stored(binary_root!(Int32, Subtract, end, index))
 }
 
+/// The kernel's `forall_loadable_range` requirement covers each in-range
+/// byte of an external pointer and preserves the byte count `(k + 1) - k`.
 fn external_byte_range_requirement(
     binder: Variable,
     length: &crate::kernel::KernelTerm,
@@ -5389,12 +5388,6 @@ fn pointee_layout_spells_a_field_load_at_its_byte_offset() {
     );
 }
 
-/// The parameter naming index selects the same parameter the scan over
-/// every parameter does: the first in order whose argument the read is a
-/// constant distance from and whose name still holds that argument. Two
-/// parameters passed one pointer spell its field by the first; once that
-/// one is reassigned, by the second. Two integer parameters passed one word
-/// name it by the first.
 #[test]
 fn wide_variable_spelling_prefers_the_local_to_the_first_matching_parameter() {
     use crate::kernel::test_terms as t;
@@ -5427,6 +5420,10 @@ fn wide_variable_spelling_prefers_the_local_to_the_first_matching_parameter() {
     }
 }
 
+/// The index must agree with a scan in parameter order. A pointer field
+/// uses the first matching parameter whose name still holds the argument.
+/// Reassigning that name lets the next match win. Two integer parameters
+/// passed the same word use the first name.
 #[test]
 fn parameter_naming_index_picks_the_scan_s_parameter() {
     let _session = crate::kernel::VerificationSession::enter();

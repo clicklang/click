@@ -14314,9 +14314,6 @@ mod canonical_root_tests {
         (cell, entry, stored)
     }
 
-    /// Range folds, word calls (a literal conversion folds), Boolean casts
-    /// of predicates, address and offset guards, and plain operators below
-    /// a read all canonicalize as roots, as the written passes rewrite them.
     #[test]
     fn numeric_canonicalization_keeps_float_guard_stages_and_conversion_widths() {
         use crate::kernel::{FloatClassification, KernelFloatType, KernelTermExport};
@@ -14443,6 +14440,8 @@ mod canonical_root_tests {
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
+    /// Canonicalization also reaches folds, calls, casts and guards nested
+    /// under a read.
     #[test]
     fn canonical_root_covers_every_rewritten_node_kind() {
         let _session = VerificationSession::enter();

@@ -382,7 +382,7 @@ impl KernelTerm {
                     || observation.written_call_parts().is_some())
     }
 
-    /// Borrow a machine operand inside a generic scalar or argument descriptor.
+    /// Build a word conditional from a Boolean guard and two branch roots.
     pub(crate) fn machine_if_shared(format: MachineIntegerType, arguments: [Self; 3]) -> Self {
         debug_assert_eq!(arguments[0].ty(), &KernelType::Bool);
         Self::conditional_raw(KernelType::Program(format.program_type()), arguments)

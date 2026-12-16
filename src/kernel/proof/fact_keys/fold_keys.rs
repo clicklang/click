@@ -452,7 +452,6 @@ mod tests {
     use crate::kernel::test_terms::{int32_literal, int32_var, machine_variable, read_word};
     use crate::kernel::{IntegerRangeFoldIndex, KernelTermImport};
 
-    /// The `int32` fold over `0..9` from `v80` with `body`, unsimplified.
     #[test]
     fn observed_word_keys_walk_imported_slots_without_reconstructing_a_word() {
         use crate::kernel::{MachineBinaryOp, WrittenWordSlot};
@@ -488,6 +487,7 @@ mod tests {
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
+    /// The `int32` fold over `0..9` from `v80` with `body`, unsimplified.
     fn machine_fold(accumulator: u64, item: u64, body: KernelTerm) -> KernelFold {
         KernelFold::new(
             KernelFoldIndex::Int32,

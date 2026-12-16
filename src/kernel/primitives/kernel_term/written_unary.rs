@@ -46,7 +46,7 @@ impl KernelTerm {
     }
 }
 
-/// A node key retains the typed child without making a root own its cached output.
+/// How to interpret the operand roots while importing an operator.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum WrittenOperatorImport {
     Machine,

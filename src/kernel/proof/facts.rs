@@ -3154,9 +3154,7 @@ fn collect_condition_atoms(
     });
 }
 
-/// Collect the same visible atoms as the written comparison walk. Stored
-/// conditionals and conversions lend their inputs, and shared arithmetic
-/// surrounding them is visited once per producer.
+/// Both sides of the comparison share one set of visited Integer roots.
 fn collect_integer_comparison_atoms(
     operands: [&SharedIntegerTerm; 2],
     atoms: &mut BTreeSet<BitvectorEqualityAtomKey>,

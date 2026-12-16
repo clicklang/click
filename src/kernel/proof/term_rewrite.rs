@@ -8322,8 +8322,6 @@ impl<'a> TermRewrite<'a> {
         }
     }
 
-    /// Check the written variable-plus-literal shape whose graph coordinates
-    /// preserve the registered 64-bit read.
     fn pointer_comparison_claim(&mut self, root: KernelTerm, truth: bool) -> Proposition {
         // The word constructor can itself reduce a comparison with zero to
         // address equality. Apply the evidence rules to the resulting shape.

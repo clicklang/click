@@ -53,8 +53,6 @@ fn floating_values_keep_their_declared_width_and_opaque_payload() {
     );
 }
 
-/// Walks a term in value position: load atoms are legitimate here, but
-/// their pointers' offsets must satisfy the no-raw-load invariant.
 #[test]
 fn index_loaded_from_an_opaque_cell_takes_a_canonical_offset() {
     let len_cell = Address::new("len".into(), AddressOffset::constant(0));

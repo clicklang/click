@@ -427,11 +427,7 @@ pub(super) struct BoolCastLink {
     one: u64,
 }
 
-/// The identity of a product's shared kernel term: one hash-consed root,
-/// whichever handle names it. A legacy spelling is imported, which reads its
-/// two operands and attaches nothing to them.
-/// The product's shared kernel term. A map keyed by its id holds the term
-/// too: a dropped term can be built again under a new id.
+/// Narrow and wide spellings kept for each additive equivalence class.
 type AdditiveSpellings<T> = PersistentMap<u64, (Option<Arc<T>>, Option<Arc<T>>)>;
 
 /// The position of the symbolic index and the positive stride of an `int32`

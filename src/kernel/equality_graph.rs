@@ -657,7 +657,6 @@ pub(crate) fn logical_pointer_read_cell(
         &load.defining_address,
     ))
 }
-/// The native spelling for comparison in pointer-read regression tests.
 impl EqualityGraph {
     /// Naming consumes producer definitions, but cannot ask for stored-value
     /// equations: establishing those equations itself calls the naming walk.
@@ -1928,12 +1927,8 @@ impl EqualityGraph {
         for call in pointer_calls {
             pending.extend(call.argument_views().filter_map(argument_work));
         }
-        /// The pointer walk of an algebraic root, as its old form is walked:
-        /// constructor fields and call arguments are visited by kind, a
-        /// variable, match or conditional registers nothing, and a read or a
-        /// pointer field registers its address. `None` for a node with no
-        /// root reading here (a Bool or descriptor field, a parameter, a
-        /// stored argument, an address with an unwritten index).
+        /// Collect addresses from argument roots and queue their scalar children.
+        /// Return `None` when a root needs the caller's fallback.
         fn argument_root_work<'a>(
             root: &'a crate::kernel::KernelTerm,
             pending: &mut Vec<Work<'a>>,

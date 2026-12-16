@@ -101,8 +101,6 @@ fn offset_mentions_source(
     }
 }
 
-/// The census kind of the native route an opaque index root takes, by its
-/// node kind.
 fn constant(format: T, bits: u64) -> KernelTerm {
     KernelTerm::machine_word(format, u128::from(bits))
 }

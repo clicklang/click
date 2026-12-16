@@ -733,9 +733,6 @@ mod keyed_rank_tests {
     use super::*;
     use std::hash::DefaultHasher;
 
-    /// A call root, keyed exactly, orders against an operator word of
-    /// another variant by rank without exporting either, and every pair
-    /// orders and hashes as the written words do.
     #[test]
     fn captured_mixed_call_predicates_compare_selected_slots_without_opening_outputs() {
         use crate::kernel::test_terms as roots;
@@ -915,6 +912,7 @@ mod keyed_rank_tests {
         assert_eq!(KernelTermExport::machine_export_count(), before);
     }
 
+    /// A comparison by rank leaves the call's output unmaterialized.
     #[test]
     fn a_keyed_call_orders_against_operator_words_by_rank_without_export() {
         use crate::kernel::test_terms as roots;

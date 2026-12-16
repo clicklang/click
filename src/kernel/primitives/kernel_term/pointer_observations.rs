@@ -128,10 +128,6 @@ impl KernelTerm {
 mod tests {
     use super::*;
 
-    /// A machine observation of an address is interned per memory arena,
-    /// and the observation nodes above an address term cache it. An address
-    /// term is therefore shared within its arena and never handed to a later
-    /// session while an earlier one still holds it; other terms are shared.
     #[test]
     fn address_observations_reuse_the_written_block_without_exporting_a_word() {
         let _session = crate::kernel::VerificationSession::enter();
@@ -167,6 +163,9 @@ mod tests {
         }
     }
 
+    /// An address observation belongs to its memory arena. Nodes above it
+    /// must respect that boundary even if an earlier session still holds
+    /// the term. Terms independent of memory can be shared across sessions.
     #[test]
     fn address_terms_belong_to_their_memory_arena() {
         let address = Address::symbolic(Variable(1024011)).into_shared();

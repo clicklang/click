@@ -5052,7 +5052,7 @@ impl RootReadValue {
         }
     }
 
-    /// The selection memo's slot for this value.
+    /// Recover the point, address, kind and identity of a stored read.
     fn read_parts(&self) -> Option<(&ProgramPoint, &Address, LoadKind, Load)> {
         let (Self::Read(_, read) | Self::Produced(_, read)) = self else {
             return None;

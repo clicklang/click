@@ -1832,7 +1832,6 @@ fn memory_load_cell_footprint(
     ))
 }
 
-/// [`memory_load_cell_footprint`] for a read descriptor's shared address.
 impl MemorySplitOrigins {
     /// One indexed lookup, including after arbitrarily many successive splits.
     pub(crate) fn origin_of(&self, occurrence: ResourceOccurrenceId) -> ResourceOccurrenceId {

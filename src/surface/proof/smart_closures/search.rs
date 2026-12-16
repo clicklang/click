@@ -117,7 +117,7 @@ pub(in crate::surface::proof) fn region_naming_returned_read<'a>(
     region_writing_read(records, index)
 }
 
-/// The written comparison and its polarity without opening native operands.
+/// The location, selected state and kind of a comparison operand's read.
 struct ComparisonRead {
     point: ProgramPoint,
     address: Address,

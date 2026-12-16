@@ -759,9 +759,6 @@ mod tests {
         assert!(!qualifiers.object_type_evidence.as_ref().unwrap().checked);
         assert_eq!(shared.clone(), shared);
     }
-    /// A bounds width is its `int32` root whichever view built it: a written
-    /// word and the root it imports to make one bounds, equal and hashing
-    /// alike, and a different width makes a different one.
     #[test]
     fn subobject_bounds_use_the_exact_start_and_width_for_equality_order_and_hash() {
         use std::hash::{Hash, Hasher};

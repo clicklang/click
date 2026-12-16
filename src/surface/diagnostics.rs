@@ -11358,8 +11358,6 @@ mod typed_machine_operand_tests {
     use super::*;
     use crate::kernel::{KernelTerm, MachineBinaryOp as Op, MachineIntegerType as Ty};
 
-    /// A typed machine operation reads as its export reads, operand by
-    /// operand, without exporting the operation.
     #[test]
     fn typed_binary_diagnostics_keep_each_literal_width_and_the_written_cast() {
         use crate::kernel::test_terms::{
