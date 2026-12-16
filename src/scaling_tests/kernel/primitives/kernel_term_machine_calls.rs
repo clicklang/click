@@ -262,6 +262,39 @@ fn opaque_call_slots_scale_with_argument_count() {
 }
 
 #[test]
+fn a_retained_call_passes_its_binder_flag_to_its_parent_in_constant_work() {
+    use crate::instrumentation::measure_deterministic_work;
+    use crate::kernel::{StoredMachineTerm, VerificationSession};
+    let _session = VerificationSession::enter();
+    let ty = MachineIntegerType::Int32;
+    let exports = KernelTermExport::machine_export_count();
+    for arity in [2, 64, 1024] {
+        let mut slots = vec![];
+        for index in 0..arity {
+            let variable = if index + 1 == arity {
+                Variable::spec_fold_binder(0)
+            } else {
+                Variable(997_900 + index as u64)
+            };
+            slots.push(WrittenWordSlot::from(StoredMachineTerm::variable(
+                ty, variable,
+            )));
+        }
+        let (child, collect) =
+            measure_deterministic_work(|| WrittenWordSlot::untyped_call("child".into(), slots));
+        assert_eq!(collect, arity);
+        let (parent, retain) = measure_deterministic_work(|| {
+            WrittenWordSlot::untyped_call("parent".into(), [child.retained_input()])
+        });
+        assert_eq!(retain, 1);
+        let root = KernelTerm::written_word_call(ty, "outer".into(), [parent]);
+        assert!(root.mentions_binder());
+        assert!(!root.node().written_call_has_native_output());
+    }
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+}
+
+#[test]
 fn selecting_an_unsized_word_slot_is_constant_work_and_leaves_native_outputs_cold() {
     use crate::kernel::{StoredMachineTerm, VerificationSession};
     let _session = VerificationSession::enter();

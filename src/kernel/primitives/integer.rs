@@ -337,9 +337,7 @@ impl PureApplicationArgumentKey {
     // tree with no construction-time flag; such a binder is not seen here.
     fn mentions_binder(&self) -> bool {
         match self {
-            Self::Machine(word) => word
-                .shared_operand()
-                .is_some_and(KernelTerm::mentions_binder),
+            Self::Machine(word) => word.mentions_binder(),
             Self::AlgebraicVariable(_, variable) => variable.is_binder(),
             Self::BooleanCall(identity) => identity.mentions_binder,
             Self::Float(..) | Self::Descriptor(_) | Self::Array(_) => false,
@@ -2261,6 +2259,21 @@ impl SharedMachineIntegerTerm {
         }
     }
 
+    /// Read the producer's scope directly. An observation may have no
+    /// arithmetic root, or share its identity with another producer.
+    pub(super) fn mentions_binder(&self) -> bool {
+        match &self.0.operand {
+            MachineIntegerOperand::Shared { root, .. } => root.source.mentions_binder(),
+            MachineIntegerOperand::ExactShared { producer, .. } => producer.mentions_binder(),
+            MachineIntegerOperand::ExactWritten { root, .. } => root.mentions_binder(),
+            MachineIntegerOperand::Selected { producer, .. } => match producer {
+                WrittenObservation::Read(read) => read.address().shared().mentions_binder(),
+                WrittenObservation::Root(root) => root.mentions_binder(),
+                WrittenObservation::Address(address, _) => address.mentions_binder(),
+            },
+        }
+    }
+
     /// The exact selected producer. A written call borrows the same slot
     /// across traversals without opening its arguments or constructing output.
     pub(crate) fn producer(&self) -> &KernelTerm {
@@ -4117,6 +4130,60 @@ mod tests {
                 .expect("call root")
                 .mentions_binder()
         );
+    }
+
+    #[test]
+    fn a_fold_binder_in_a_word_argument_stays_scoped_in_the_enclosing_call() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let ty = MachineIntegerType::Int32;
+        let exports = KernelTermExport::machine_export_count();
+        for (variable, scoped) in [
+            (Variable(997_852), false),
+            (Variable::spec_fold_binder(0), true),
+        ] {
+            let word = crate::kernel::StoredMachineTerm::variable(ty, variable);
+            let root = word.root().expect("typed variable").clone();
+            assert_eq!(root.mentions_binder(), scoped);
+            for slot in [
+                crate::kernel::WrittenWordSlot::from(word),
+                crate::kernel::WrittenWordSlot::rewritten_argument(root.clone())
+                    .expect("bare variable"),
+            ] {
+                let inner = KernelTerm::written_word_call(ty, "scoped_word".into(), [slot]);
+                let arg = SharedMachineIntegerTerm::from_shared(ty, inner.clone())
+                    .expect("call argument");
+                let mixed = KernelTerm::written_mixed_call(
+                    ty,
+                    "nested_scope".into(),
+                    vec![PureFunctionArgument::from(arg.clone())],
+                    crate::kernel::DeclaredResultType::int32(),
+                );
+                let observation = KernelTerm::machine_observation_leaf(ty, arg.clone());
+                let application = SharedPureApplication::intern_carried(
+                    "scope_owner".into(),
+                    vec![PureFunctionArgument::from(arg)],
+                    crate::kernel::DeclaredResultType::int32(),
+                );
+                let outer =
+                    SharedMachineIntegerTerm::from_click_application(ty, application.clone());
+                assert_eq!(
+                    (
+                        inner.mentions_binder(),
+                        application.mentions_binder(),
+                        outer.producer().mentions_binder()
+                    ),
+                    (scoped, scoped, scoped),
+                );
+                assert_eq!(mixed.mentions_binder(), scoped);
+                assert_eq!(observation.mentions_binder(), scoped);
+                assert_eq!(
+                    KernelTerm::application_count(&application).mentions_binder(),
+                    scoped
+                );
+                assert!(!inner.node().written_call_has_native_output());
+            }
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]
