@@ -1011,8 +1011,8 @@ src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_prove_outcome
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_prove_outcome_conditional_guard	try_solve_closure	1
 src/surface/proof/driver/scripts.rs	driver	ProofScope::check_return_interface	driver	1
 src/surface/proof/driver/scripts.rs	driver	ProofDriver::run_joining_proposition_cases	driver	2
-src/surface/proof/driver/scripts.rs	driver	ProofDriver::run_joining_pure_match	driver	2
-src/surface/proof/driver/scripts.rs	driver	ProofDriver::run_proposition_arm	driver	2
+src/surface/proof/driver/scripts.rs	driver	ProofDriver::run_joining_pure_match	driver	1
+src/surface/proof/driver/scripts.rs	driver	ProofDriver::run_proposition_arm	driver	3
 src/surface/proof/driver/scripts.rs	driver	ProofDriver::run_proposition_interface_arm	driver	1
 src/surface/proof/driver/scripts.rs	driver	ProofDriver::check_interface_arm	driver	2
 src/surface/proof/driver/scripts.rs	driver	ProofDriver::complete_finishing_proposition_arm	driver	1

@@ -3206,12 +3206,17 @@ An arm that proves `false` can close as unreachable. A sole surviving arm
 still owes any written interface.
 
 At a returned or thrown outcome, `if ... ensuring` can join arms written with
-`have`, `apply`, and `close()` over the same resource state. Each arm proves the
+`have`, `apply`, and `close()` over the same resource state. Each joining arm proves the
 interface facts and the shared state supplies any listed resources. Click
 continues once on that outcome, retaining facts shared by the arms.
 The arms can use nested logical splits and point aliases. See
 `mdtests/return_join_with_nested_splits_and_alias.md` and
 [the checked return example](https://github.com/clicklang/click/blob/master/mdtests/if_ensuring_after_return.md).
+
+After return, an arm of `if`, `cases` or `match` can unfold a resource to
+prove `false` and end with `close()`. The resource stays folded on the
+surviving paths. They can rejoin with or without `ensuring`
+(`mdtests/partial_join_return_resource_refutation.md`).
 
 After execution, arms that establish facts over the same outcome state can
 rejoin. An arm can use local bindings from `obtain` to prove those facts.

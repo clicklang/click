@@ -23,7 +23,7 @@ pub(in crate::surface::proof) enum SourceContext {
 }
 
 impl SourceContext {
-    /// Resource steps allowed in the proof of an impossible constructor.
+    /// Resource steps allowed in the proof of an impossible split arm.
     pub(in crate::surface::proof) fn requires_outcome_resource(tactic: &ProofTactic) -> bool {
         matches!(
             tactic,

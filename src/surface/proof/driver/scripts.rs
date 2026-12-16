@@ -29,6 +29,14 @@ pub(in crate::surface::proof) struct ReturnJoinFacts(
     Option<BTreeMap<Proposition, Option<SyntaxProposition>>>,
 );
 
+// Measure each returned arm from the split, before its assumption was
+// added. A sole survivor can export that assumption to the continuation.
+struct ReturnedArm<'p, 'a> {
+    common: &'p mut ReturnJoinFacts,
+    root: &'p Proof<'a>,
+    assumption: Option<&'p SyntaxProposition>,
+}
+
 impl ReturnJoinFacts {
     pub(in crate::surface::proof) fn include(
         &mut self,
@@ -425,9 +433,37 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         sites: &[ProofStepSite],
         implicit_tail: bool,
         interface: Option<&PropositionArmInterface<'_>>,
-        returned: Option<&mut ReturnJoinFacts>,
+        returned: Option<ReturnedArm<'_, 'a>>,
     ) -> Result<Proof<'a>, ClickError> {
-        if let Some(common) = returned {
+        if let Some((ProofTactic::Close | ProofTactic::CloseUnreachable, prefix)) =
+            body.split_last()
+            && self.proof.focused_outcome_data().is_some()
+            && prefix.iter().any(SourceContext::requires_outcome_resource)
+        {
+            return self
+                .proof
+                .check_return_arm_refutation(|mut proof| {
+                    for (index, (step, site)) in prefix.iter().zip(sites).enumerate() {
+                        let tactic =
+                            crate::surface::proof::checked_drivers::flat_post_execution_tactic(
+                                step,
+                            )
+                            .ok_or_else(|| {
+                                proof.step_error("expected a resource refutation step")
+                            })?;
+                        proof = crate::surface::proof::claim_proofs::check_return_step(
+                            proof.at_site(site),
+                            &tactic,
+                            index,
+                            usize::MAX,
+                        )?;
+                    }
+                    Ok(proof)
+                })?
+                .driver()
+                .apply_step(ProofStep::CloseByFact);
+        }
+        if let Some(returned) = returned {
             // A deferred outcome split checks a shared fact interface. Capture
             // the last open context, even when the arm closes it explicitly.
             let mut end = self.proof.clone();
@@ -462,7 +498,9 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                         .step_error("return arm did not establish its interface"));
                 }
             };
-            common.include(self.proof, &end)?;
+            returned
+                .common
+                .include_with_case(returned.root, &end, returned.assumption)?;
             return Ok(done);
         }
         if matches!(body.first(), Some(ProofTactic::Finish)) {
@@ -642,9 +680,17 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             let locations = (0..body.len())
                 .map(|slot| site.in_arm(index, name, slot))
                 .collect::<Vec<_>>();
-            proof
-                .driver()
-                .run_proposition_arm(body, &locations, implicit_tail, interface, facts)
+            proof.driver().run_proposition_arm(
+                body,
+                &locations,
+                implicit_tail,
+                interface,
+                facts.map(|common| ReturnedArm {
+                    common,
+                    root: &prepared,
+                    assumption: Some(arm.assumption()),
+                }),
+            )
         };
         let left = split_proof.focus_branch(ids[0])?;
         let left = match leading {
@@ -708,40 +754,20 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             let sites = (0..pattern.tactics.len())
                 .map(|slot| site.in_arm(index, "case", slot))
                 .collect::<Vec<_>>();
-            entered = if let Some((ProofTactic::Close | ProofTactic::CloseUnreachable, prefix)) =
-                pattern.tactics.split_last()
-                && arm.focused_outcome_data().is_some()
-                && prefix.iter().any(SourceContext::requires_outcome_resource)
-            {
-                arm.check_constructor_refutation(|mut proof| {
-                    for (index, (step, site)) in prefix.iter().zip(&sites).enumerate() {
-                        let tactic =
-                            crate::surface::proof::checked_drivers::flat_post_execution_tactic(
-                                step,
-                            )
-                            .ok_or_else(|| {
-                                proof.step_error("expected a resource refutation step")
-                            })?;
-                        proof = crate::surface::proof::claim_proofs::check_return_step(
-                            proof.at_site(site),
-                            &tactic,
-                            index,
-                            usize::MAX,
-                        )?;
-                    }
-                    Ok(proof)
-                })?
-                .driver()
-                .apply_step(ProofStep::CloseByFact)?
-            } else {
-                arm.driver().run_proposition_arm(
-                    &pattern.tactics,
-                    &sites,
-                    implicit_tail,
-                    interface,
-                    returned.as_deref_mut(),
-                )?
-            };
+            let case = equation.as_ref().and_then(|equation| {
+                Proof::nullary_match_case_spelling(&source.scrutinee, pattern, equation)
+            });
+            entered = arm.driver().run_proposition_arm(
+                &pattern.tactics,
+                &sites,
+                implicit_tail,
+                interface,
+                returned.as_deref_mut().map(|common| ReturnedArm {
+                    common,
+                    root,
+                    assumption: case.as_ref(),
+                }),
+            )?;
             certificates.push(entered.certificate_since(&arm_marker)?);
             if let Some(trace) = &mut trace {
                 let equation = equation
@@ -751,9 +777,6 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     Some(entered.pure_match_arm_trace(&arm, &arm_marker, source, index, equation));
             }
             if !entered.focused_discharged() {
-                let case = equation.as_ref().and_then(|equation| {
-                    Proof::nullary_match_case_spelling(&source.scrutinee, pattern, equation)
-                });
                 common.include_with_case(root, &entered, case.as_ref())?;
             }
         }
@@ -1200,7 +1223,11 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                                 &locations,
                                 implicit_tail,
                                 interface.as_ref(),
-                                common.as_deref_mut(),
+                                common.as_deref_mut().map(|common| ReturnedArm {
+                                    common,
+                                    root: &proof,
+                                    assumption: Some(condition),
+                                }),
                             )?;
                         if !entered.focused_discharged() {
                             common_facts.include_with_case(&proof, &entered, Some(condition))?;
