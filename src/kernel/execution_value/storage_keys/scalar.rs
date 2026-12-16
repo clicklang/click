@@ -1073,12 +1073,14 @@ impl PartialOrd for ScalarStorageKey {
 }
 impl Ord for ScalarStorageKey {
     fn cmp(&self, other: &Self) -> Ordering {
-        if let (Some(left), Some(right)) = (self.atom(), other.atom())
-            && matches!(left, ScalarAtom::Constant(..) | ScalarAtom::Variable(_))
-            && matches!(right, ScalarAtom::Constant(..) | ScalarAtom::Variable(_))
-        {
-            // The native leaf comparison is fixed-width. Only compound
-            // operands need the bounded traversal below.
+        if Arc::ptr_eq(&self.0, &other.0) {
+            return Ordering::Equal;
+        }
+        let rank = self.0.shape.rank().cmp(&other.0.shape.rank());
+        if !rank.is_eq() {
+            return rank;
+        }
+        if let (Some(left), Some(right)) = (self.atom(), other.atom()) {
             return left.cmp(right);
         }
         // A range endpoint such as i + 1 has a fixed-size native key.
@@ -1096,11 +1098,7 @@ impl Ord for ScalarStorageKey {
             let ScalarShape::WordBinary(op, format, [left, right]) = &key.0.shape else {
                 return None;
             };
-            let leaf = |atom: &ScalarAtom| {
-                matches!(atom, ScalarAtom::Constant(..) | ScalarAtom::Variable(_))
-            };
-            let (left, right) = (left.atom()?, right.atom()?);
-            (leaf(left) && leaf(right)).then_some((*op, *format, left, right))
+            Some((*op, *format, left.atom()?, right.atom()?))
         }
         if let (Some(left), Some(right)) = (leaf_pair(self), leaf_pair(other)) {
             return left.cmp(&right);
