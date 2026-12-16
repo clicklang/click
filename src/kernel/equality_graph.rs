@@ -2242,11 +2242,10 @@ impl EqualityGraph {
                         N::WrittenMachine(_) => {
                             pending.push(Work::Machine(MachineOperandView::Shared(term)))
                         }
-                        N::ImportedScalar(_) => {
-                            pending.extend(
-                                term.written_machine_input()
-                                    .map(|word| Work::Machine(MachineOperandView::Old(word))),
-                            );
+                        N::ImportedScalar(input) => {
+                            if MachineIntegerType::from_program_type(input.carrier()).is_some() {
+                                pending.push(Work::Machine(MachineOperandView::Shared(term)));
+                            }
                         }
                         _ => unreachable!("shared machine operand fragment"),
                     }
@@ -5495,6 +5494,45 @@ mod tests {
 #[cfg(test)]
 mod boolean_cast_dependency_tests {
     use super::*;
+    #[test]
+    fn pointer_discovery_retains_the_selected_imported_read() {
+        use crate::kernel::{KernelTerm, LoadKind, ProgramType, WrittenWordSlot};
+        let _session = crate::kernel::VerificationSession::enter();
+        let pointer = Address::symbolic(Variable(999_585));
+        let point = crate::kernel::ExecutionState::new()
+            .program_point()
+            .for_exact_read();
+        let slot = WrittenWordSlot::Read(
+            crate::kernel::WrittenMachineRead::named(
+                point.clone(),
+                Box::new(pointer.clone()),
+                LoadKind::Int32,
+            ),
+            Default::default(),
+        );
+        let read = KernelTerm::owned_imported_scalar(ProgramType::Int32, slot);
+        let discover = || {
+            EqualityGraph::expression_pointer_operands(
+                [MachineOperandView::Shared(&read)],
+                [],
+                [],
+                [],
+                &mut Default::default(),
+            )
+        };
+        // An unrecorded word read can cover a whole pointer. Only a
+        // selected four-byte access may supply the graph's Int32 edge.
+        assert!(discover().is_empty());
+        crate::kernel::eval::record_read_access_width(&point, &pointer, LoadKind::Int32, 4);
+        assert_eq!(discover(), [pointer.clone()]);
+        crate::kernel::eval::record_read_access_width(&point, &pointer, LoadKind::Int32, 8);
+        assert!(discover().is_empty());
+        let Some(WrittenWordSlot::Read(_, output)) = read.node().written_word_slot() else {
+            panic!("expected a read slot");
+        };
+        assert!(output.get().is_none());
+    }
+
     #[test]
     fn machine_call_pointer_discovery_leaves_pointer_and_array_slots_cold() {
         use crate::kernel::{KernelTerm, KernelTermExport, KernelType, ProgramType};

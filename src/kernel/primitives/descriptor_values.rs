@@ -151,54 +151,6 @@ impl<const SIGNED: bool, const BITS: u8> RetainedWrittenInteger<SIGNED, BITS> {
         Self::from_admitted_root(root)
     }
 
-    #[cfg(test)]
-    pub(crate) fn from_written_word(word: OldMachineTerm) -> Self {
-        let root = match word {
-            OldMachineTerm::AlgebraicMatch { scrutinee, arms } => {
-                KernelMatch::from_written_machine_arms(Self::FORMAT, &scrutinee, arms).into_term()
-            }
-            word @ (OldMachineTerm::BoolCast { .. } | OldMachineTerm::IntegerToMachine { .. }) => {
-                KernelTermImport::for_exact_field_inputs().machine(Self::FORMAT, &word)
-            }
-            OldMachineTerm::RangeFold {
-                start,
-                end,
-                initial,
-                accumulator,
-                item,
-                body,
-            } if BITS == 32 => KernelFold::from_owned_machine_parts(
-                accumulator,
-                item,
-                [start, end, initial, body].map(|word| *word),
-            )
-            .into_term()
-            .with_machine_observation_type(Self::FORMAT),
-            word @ (OldMachineTerm::Cast { .. } | OldMachineTerm::If { .. }) if BITS <= 32 => {
-                crate::kernel::execution_value::machine_word_root(Self::FORMAT, word)
-            }
-            word @ OldMachineTerm::Cast { .. }
-                if matches!(
-                    cast_source(MachineOperandView::Old(&word)),
-                    Some((
-                        _,
-                        MachineOperandView::Old(
-                            OldMachineTerm::RetainedLiteral(_)
-                                | OldMachineTerm::RetainedVariable(_)
-                        )
-                    ))
-                ) =>
-            {
-                crate::kernel::execution_value::machine_word_root(Self::FORMAT, word)
-            }
-            word @ OldMachineTerm::PureFunctionApplication { .. } if BITS <= 16 => {
-                KernelTermImport::default().machine(Self::FORMAT, &word)
-            }
-            word => KernelTerm::owned_written_machine_operand(Self::FORMAT, word),
-        };
-        Self::from_admitted_root(root)
-    }
-
     /// A machine `match` producer at this format, admitted as written: its
     /// arms already carry their typed bodies.
     pub(in crate::kernel) fn from_match_root(root: KernelTerm) -> Option<Self> {

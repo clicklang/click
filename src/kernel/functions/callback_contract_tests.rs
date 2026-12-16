@@ -1900,6 +1900,19 @@ fn source_load_state_collection_keeps_the_selected_read_state() {
     );
     let mixed = comparison(read(&before), read(&after));
     assert_eq!(source_load_state_for_proposition(&mixed), Ok(None));
+
+    use crate::kernel::{KernelTerm, WrittenWordSlot};
+    let slot = WrittenWordSlot::rewritten_argument(read(&before)).unwrap();
+    let imported = KernelTerm::owned_imported_scalar(ProgramType::Int32, slot);
+    let selected = comparison(imported.clone(), t::int32_literal(5));
+    assert_eq!(
+        source_load_state_for_proposition(&selected),
+        Ok(Some(MemoryStateIdentity::of(before.memory()))),
+    );
+    let Some(WrittenWordSlot::Read(_, output)) = imported.node().written_word_slot() else {
+        panic!("expected the selected read");
+    };
+    assert!(output.get().is_none());
 }
 
 #[test]

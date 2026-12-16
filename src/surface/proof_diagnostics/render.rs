@@ -2819,11 +2819,9 @@ impl Renderer<'_> {
     fn written_machine_view(operand: MachineOperandView<'_>) -> MachineOperandView<'_> {
         let operand = operand.written_producer();
         match operand {
-            MachineOperandView::Shared(root) => root
-                .written_machine_input()
-                .map(MachineOperandView::Old)
-                .or_else(|| crate::surface::written_program_bool_root(root))
-                .unwrap_or(operand),
+            MachineOperandView::Shared(root) => {
+                crate::surface::written_program_bool_root(root).unwrap_or(operand)
+            }
             other => other,
         }
     }

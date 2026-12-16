@@ -416,20 +416,6 @@ impl KernelTerm {
                     || observation.written_call_parts().is_some())
     }
 
-    /// Inspect an operand whose shape cannot be a retained call. Call readers
-    /// borrow the application or its written slots separately.
-    pub(crate) fn retained_non_call_input(&self) -> Option<&OldMachineTerm> {
-        if self.has_retained_machine_call_input()
-            || self
-                .node()
-                .written_word_slot()
-                .is_some_and(WrittenWordSlot::is_float_arithmetic)
-        {
-            return None;
-        }
-        self.retained_machine_input()
-    }
-
     /// Borrow a machine operand inside a generic scalar or argument descriptor.
     pub(crate) fn written_machine_input(&self) -> Option<&OldMachineTerm> {
         let KernelTermNode::ImportedScalar(input) = self.node() else {

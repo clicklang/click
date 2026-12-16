@@ -628,22 +628,6 @@ impl OldMachineTerm {
     ) -> Self {
         WrittenMachineRead::named(point.into(), pointer.into(), kind).into_word()
     }
-
-    /// The source format and operand of a 32-bit widening of an 8- or
-    /// 16-bit value, if this term is one: a node of its own, whose word is
-    /// its operand's (rule K8, a relation). One match on the root.
-    #[cfg(test)]
-    pub(crate) fn narrow_widening32_operand(&self) -> Option<(MachineIntegerType, &Self)> {
-        match self {
-            Self::Cast {
-                spelling: MachineCastSpelling::Generic,
-                value,
-                from: source,
-                to: destination,
-            } if is_narrow_widening32(*source, *destination) => Some((*source, value)),
-            _ => None,
-        }
-    }
 }
 
 /// Whether a conversion from `source` to `destination` widens an 8- or

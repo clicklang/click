@@ -69,25 +69,6 @@ impl super::StoredConditionTerm {
 
 impl crate::kernel::OldMachineTerm {
     #[cfg(test)]
-    /// Cast a native predicate to its destination integer format.
-    pub(crate) fn bool_cast(
-        to: crate::kernel::MachineIntegerType,
-        value: StoredConditionTerm,
-    ) -> Self {
-        crate::instrumentation::record_deterministic_work(1);
-        Self::bool_cast_raw(to, value)
-    }
-
-    #[cfg(test)]
-    /// Keep a producer's written cast, including a cast of a literal.
-    pub(in crate::kernel) fn bool_cast_raw(
-        to: super::MachineIntegerType,
-        value: StoredConditionTerm,
-    ) -> Self {
-        Self::BoolCast { to, value }
-    }
-
-    #[cfg(test)]
     pub(crate) fn bool_cast_stored(
         to: super::MachineIntegerType,
         value: super::StoredConditionTerm,

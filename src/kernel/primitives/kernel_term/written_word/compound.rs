@@ -792,6 +792,85 @@ mod tests {
     use crate::kernel::test_terms::{int32_literal, int32_variable};
 
     #[test]
+    fn syntax_order_of_stored_matches_selects_the_scrutinee_before_the_body() {
+        use crate::kernel::{AlgebraicTermNode, KernelMatch, machine_operand_syntax_cmp};
+        use MachineIntegerType::Int32;
+        let _session = crate::kernel::VerificationSession::enter();
+        let make = |variable, body| {
+            let mut value = KernelMatch::test_scrutinee(vec![]);
+            value.node = AlgebraicTermNode::Variable(Variable(variable));
+            let slot = WrittenWordSlot::fixture_match_arm(
+                value,
+                "Arm",
+                vec![],
+                Default::default(),
+                int32_literal(body),
+            );
+            KernelTerm::from_written_word_slot(Int32, slot)
+        };
+        let left = make(1_023_205, 2);
+        let different = make(1_023_206, 1);
+        let same = make(1_023_205, 1);
+        let [a, b, c] = [&left, &different, &same].map(MachineOperandView::Shared);
+        assert!(machine_operand_syntax_cmp(a, b).is_lt());
+        for root in [&left, &different] {
+            let Some(WrittenWordSlot::Compound(word)) = root.node().written_word_slot() else {
+                panic!("expected a match input")
+            };
+            assert!(word.argument.get().is_none() && !word.has_native_output());
+        }
+        assert!(machine_operand_syntax_cmp(a, c).is_gt());
+        assert!(
+            !left.written_compound_has_native_output()
+                && !same.written_compound_has_native_output()
+        );
+    }
+
+    #[test]
+    fn syntax_order_of_different_operations_leaves_deep_arguments_unopened() {
+        use crate::kernel::machine_operand_syntax_cmp;
+        use MachineIntegerType::{Int32, UInt32};
+        use WrittenCompoundPart as Part;
+        let _session = crate::kernel::VerificationSession::enter();
+        let work = [2, 256].map(|depth| {
+            let mut parts = (0..depth)
+                .map(|index| {
+                    let (from, to) = if index % 2 == 0 {
+                        (UInt32, Int32)
+                    } else {
+                        (Int32, UInt32)
+                    };
+                    Part::Cast(MachineCastSpelling::Generic, from, to)
+                })
+                .collect::<Vec<_>>();
+            parts.push(Part::Atom(int32_literal(1).written_operand_leaf().unwrap()));
+            let word = Arc::new(WrittenCompound::from_parts(parts));
+            let cast =
+                KernelTerm::from_written_word_slot(Int32, WrittenWordSlot::Compound(word.clone()));
+            let choice = KernelTerm::fixture_written_choice(
+                Int32,
+                StoredConditionTerm::variable(Variable(1_023_201)),
+                [int32_literal(1), int32_literal(0)],
+            );
+            let [a, b] = [&cast, &choice].map(MachineOperandView::Shared);
+            let (order, work) = crate::instrumentation::measure_deterministic_work(|| {
+                [
+                    machine_operand_syntax_cmp(a, b),
+                    machine_operand_syntax_cmp(b, a),
+                ]
+            });
+            assert_eq!(
+                order,
+                [std::cmp::Ordering::Greater, std::cmp::Ordering::Less]
+            );
+            assert!(word.argument.get().is_none() && !word.has_native_output());
+            assert!(!choice.written_compound_has_native_output());
+            work
+        });
+        assert_eq!(work[0], work[1]);
+    }
+
+    #[test]
     fn constant_selection_reads_only_the_chosen_branch_and_immediate_literal() {
         use KernelMachineLiteral as Literal;
         use MachineCastSpelling as Cast;

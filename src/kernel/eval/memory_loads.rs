@@ -5163,15 +5163,10 @@ fn read_over_write_boolean(condition: BooleanOperandView<'_>) -> Option<KernelTe
     if yes.constant() != Some(false) || no.constant() != Some(true) {
         return None;
     }
-    let (MachineIntegerType::UInt8, CompareRelation::Equal, operands) = guard.comparison()? else {
+    let (MachineIntegerType::UInt8, CompareRelation::Equal, [left, right]) = guard.comparison()?
+    else {
         return None;
     };
-    let [left, right] = operands.map(|operand| match operand {
-        MachineOperandView::Shared(root) => root
-            .written_machine_input()
-            .map_or(operand, MachineOperandView::Old),
-        MachineOperandView::Old(_) => operand,
-    });
     if right.written_literal_bits()? != (MachineIntegerType::UInt8, 0) {
         return None;
     }
@@ -9547,8 +9542,27 @@ mod tests {
             );
             assert_eq!(
                 read_over_write_boolean(read.producer_view()),
+                Some(expected.clone())
+            );
+
+            let slot = WrittenWordSlot::Read(
+                crate::kernel::WrittenMachineRead::named(
+                    state.program_point().for_exact_read(),
+                    Box::new(cell.clone()),
+                    LoadKind::UInt8,
+                ),
+                std::sync::OnceLock::new(),
+            );
+            let byte = KernelTerm::owned_imported_scalar(ProgramType::UInt8, slot);
+            let test = KernelTerm::nonzero_byte(byte.clone());
+            assert_eq!(
+                read_over_write_boolean(BooleanOperandView::Shared(&test)),
                 Some(expected)
             );
+            let Some(WrittenWordSlot::Read(_, output)) = byte.node().written_word_slot() else {
+                panic!("expected an imported byte read");
+            };
+            assert!(output.get().is_none());
         }
         let byte_memory = entry.memory().clone().store(
             cell.clone(),
