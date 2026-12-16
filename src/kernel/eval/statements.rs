@@ -5966,12 +5966,9 @@ impl SwitchSelector {
             KernelTerm::boolean_cast(format, guard)
         } else {
             // A raw Bool or a pointer-derived integer can be supplied as a descriptor.
-            let native = value.native_payload().or_else(|| {
-                let PureFunctionArgument::Value(value) = value.shared()?.written_argument()? else {
-                    return None;
-                };
-                Some(value)
-            })?;
+            let native = value
+                .native_payload()
+                .or_else(|| value.shared()?.written_program_argument())?;
             promote_program_path_root(native, format)?
         };
         Some(Self { format, root })

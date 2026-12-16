@@ -209,10 +209,7 @@ impl<'a> FloatOperandView<'a> {
         let selected = if let Some(slot) = root.written_scalar_slot() {
             slot.value().float()?
         } else {
-            let PureFunctionArgument::Value(value) = root.written_argument()? else {
-                return None;
-            };
-            Self::from_value(value)?
+            Self::from_value(root.written_program_argument()?)?
         };
         let Self::Shared(root) = selected else {
             unreachable!("stored float values have retained roots")

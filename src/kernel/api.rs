@@ -244,7 +244,7 @@ pub(crate) fn retained_bool_cast_range_facts(value: &ExecutionValue) -> Option<V
         return None;
     }
     if let Some(root) = value.shared() {
-        if let Some(PureFunctionArgument::Value(written)) = root.written_argument() {
+        if let Some(written) = root.written_program_argument() {
             return program_bool_cast_range_facts(written);
         }
         if root.requires_stored_boolean() {

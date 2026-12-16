@@ -861,6 +861,34 @@ impl SharedPureApplication {
         Self::intern_identity(name, keys)
     }
 
+    pub(super) fn identity_for_call(
+        name: &str,
+        arguments: &[KernelTerm],
+        inputs: Option<&HashMap<&KernelTerm, PureFunctionArgument>>,
+    ) -> Option<Arc<PureApplicationIdentity>> {
+        let keys = arguments
+            .iter()
+            .map(|root| {
+                // For a plain, binder-free call, observation normalization
+                // selects its application identity. Admission just computed it
+                // for this exact producer. Captured applications keep their
+                // own arguments and still go through the ordinary reader.
+                if let Some(PureFunctionArgument::SharedMachine(word)) =
+                    inputs.and_then(|inputs| inputs.get(root))
+                    && matches!(root.node(), KernelTermNode::Call { .. })
+                    && !root.mentions_binder()
+                    && root.captured_machine_application().is_none()
+                    && word.producer() == root
+                    && root.call_application_identity().is_some()
+                {
+                    return Some(PureApplicationArgumentKey::Machine(word.clone()));
+                }
+                PureApplicationArgumentKey::from_root(root)
+            })
+            .collect::<Option<Vec<_>>>()?;
+        Some(Self::intern_identity(name, keys))
+    }
+
     pub(in crate::kernel) fn identity_for_argument_roots<'a>(
         name: &str,
         arguments: impl Iterator<Item = (&'a KernelTerm, Option<&'a SharedMachineIntegerTerm>)>,

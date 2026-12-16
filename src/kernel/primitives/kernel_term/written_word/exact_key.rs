@@ -92,7 +92,9 @@ impl ExactMixedCallKey {
                         return Some(PureFunctionArgument::SharedMachine(word));
                     }
                     if let Some(word) = producer.retained_uint64_payload() {
-                        return Some(PureFunctionArgument::Value(ProgramValue::UInt64(word)));
+                        return Some(PureFunctionArgument::from_program_value(
+                            ProgramValue::UInt64(word),
+                        ));
                     }
                     // The boxed machine producer retains its written root,
                     // so reading an admitted leaf need not open slot output.
@@ -139,8 +141,8 @@ impl ExactMixedCallKey {
     }
 
     fn for_roots(name: &str, arguments: &[KernelTerm]) -> Option<Self> {
-        // Assemble boxed call arguments from their selected producers in
-        // postorder. Nested calls can share argument roots across the DAG.
+        // Admit children before selecting a call. A shared subexpression
+        // is visited once, even if it supplies both arguments at every level.
         let mut written = std::collections::HashMap::new();
         let mut pending = arguments
             .iter()
@@ -160,20 +162,30 @@ impl ExactMixedCallKey {
                     pending.extend(arguments.iter().rev().map(|child| (child, false)));
                     continue;
                 }
-                let arguments = arguments
-                    .iter()
-                    .map(|child| written.get(child).cloned())
-                    .collect::<Option<Arc<[_]>>>()?;
-                let key = Self {
-                    name: name.clone(),
-                    arguments,
-                };
-                PureFunctionArgument::Value(ProgramValue::UInt64(
-                    RetainedUInt64::from_keyed_mixed_call(
-                        root.clone(),
-                        ExactWrittenKey::MixedCall(key),
-                    ),
-                ))
+                if !root.mentions_binder() && root.is_shared_machine_operand() {
+                    root.call_identity_with_inputs(Some(&written));
+                }
+                // The selected inputs came from this root. Recomputing its
+                // exact key here would re-enter this walk on each child.
+                if let Some(argument) =
+                    PureFunctionArgument::selected_machine_input(MachineIntegerType::UInt64, root)
+                {
+                    argument
+                } else {
+                    let key = Self {
+                        name: name.clone(),
+                        arguments: arguments
+                            .iter()
+                            .map(|child| written.get(child).cloned())
+                            .collect::<Option<_>>()?,
+                    };
+                    PureFunctionArgument::Value(ProgramValue::UInt64(
+                        RetainedUInt64::from_keyed_mixed_call(
+                            root.clone(),
+                            ExactWrittenKey::MixedCall(key),
+                        ),
+                    ))
+                }
             } else {
                 Self::for_root(root)?
             };
@@ -199,7 +211,7 @@ impl ExactMixedCallKey {
         {
             ArgumentKey::shared(root).hash(state);
         } else if let Some(view) = FloatOperandView::from_shared(root) {
-            PureFunctionArgument::Value(view.format().retain(root.clone())).hash(state);
+            PureFunctionArgument::hash_program_input(&view.format().retain(root.clone()), state);
         } else {
             Self::for_root(root)
                 .expect("non-machine argument field")
@@ -220,9 +232,9 @@ impl ExactMixedCallKey {
             return Self::accepts_argument(argument).then(|| argument.clone());
         }
         if root.ty() == &KernelType::Program(ProgramType::UInt64) {
-            return Some(PureFunctionArgument::Value(ProgramValue::UInt64(
-                RetainedUInt64::from_exact_root(root)?,
-            )));
+            return Some(PureFunctionArgument::from_program_value(
+                ProgramValue::UInt64(RetainedUInt64::from_exact_root(root)?),
+            ));
         }
         if let Some(value) = root.boolean_value() {
             return Some(PureFunctionArgument::Value(value));
@@ -1310,6 +1322,49 @@ mod tests {
             assert_ne!(keys[0], keys[1]);
             assert!(!keys[0].cmp(&keys[1]).is_eq());
         }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
+    fn mixed_call_keys_keep_repeated_uint64_producers_and_refuse_opaque_children() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::UInt64;
+        let pair = |child: KernelTerm| {
+            KernelTerm::fixture_call(
+                KernelType::Program(ProgramType::UInt64),
+                "pair".into(),
+                vec![child.clone(), child],
+            )
+        };
+        let leaf = crate::kernel::test_terms::uint64_literal(37);
+        let call = pair(leaf.clone());
+        let nested = pair(call.clone());
+        let inputs = [nested.clone(), leaf.clone(), call.clone(), nested.clone()];
+        let exports = KernelTermExport::machine_export_count();
+        let key = ExactMixedCallKey::for_roots("nested", &inputs).unwrap();
+        let from_roots = SharedPureApplication::identity_for_argument_roots(
+            "pair",
+            [(&call, None), (&call, None)].into_iter(),
+        )
+        .unwrap();
+        assert_eq!(nested.call_application_identity(), Some(&from_roots));
+        for (argument, original) in key.arguments.iter().zip(&inputs) {
+            let PureFunctionArgument::SharedMachine(word) = argument else {
+                panic!("expected a UInt64 producer");
+            };
+            assert_eq!(word.ty(), format);
+            assert_eq!(word.producer(), original);
+            use crate::kernel::execution_value::storage_keys::{ArgumentKey, ProgramStorageKey};
+            let expected = ArgumentKey::Program(ProgramStorageKey::machine(format, original));
+            assert_eq!(ArgumentKey::native(argument), expected);
+            assert_eq!(hash_writes(argument), hash_writes(&expected));
+            assert!(!original.has_cached_native_argument());
+            assert!(!original.has_cached_machine_leaf());
+        }
+        let opaque =
+            ProgramValue::uint64_literal(37).complete_word(Address::symbolic(Variable(997_697)));
+        let bad = KernelTermImport::default().argument(&PureFunctionArgument::Value(opaque));
+        assert!(ExactMixedCallKey::for_roots("nested", &[pair(pair(bad))]).is_none());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 

@@ -2735,19 +2735,24 @@ fn exhausted_sequence(term: &SequenceTerm) -> SequenceTerm {
     }
 }
 
+fn exhausted_machine_argument(ty: MachineIntegerType) -> PureFunctionArgument {
+    let root = KernelTerm::written_machine_literal(ty, 0);
+    PureFunctionArgument::SharedMachine(
+        SharedMachineIntegerTerm::from_shared(ty, root).expect("a literal of the argument type"),
+    )
+}
+
+fn exhausted_program_argument(value: &ProgramValue) -> PureFunctionArgument {
+    if let Some((ty, _)) = value.numeric_value().written_integer_root() {
+        return exhausted_machine_argument(ty);
+    }
+    PureFunctionArgument::Value(exhausted_program_value(value))
+}
+
 fn exhausted_argument(argument: &PureFunctionArgument) -> PureFunctionArgument {
     match argument {
-        PureFunctionArgument::Value(value) => {
-            PureFunctionArgument::Value(exhausted_program_value(value))
-        }
-        PureFunctionArgument::SharedMachine(value) => {
-            let ty = value.ty();
-            let zero = KernelTerm::written_machine_literal(ty, 0);
-            PureFunctionArgument::SharedMachine(
-                SharedMachineIntegerTerm::from_shared(ty, zero)
-                    .expect("a literal of the argument type"),
-            )
-        }
+        PureFunctionArgument::Value(value) => exhausted_program_argument(value),
+        PureFunctionArgument::SharedMachine(value) => exhausted_machine_argument(value.ty()),
         PureFunctionArgument::Integer(value) => {
             PureFunctionArgument::Integer(exhausted_integer(value.as_ref()).into())
         }
@@ -13848,6 +13853,38 @@ mod tests {
             assert!(!application.has_written_scalar_argument_output(arity - 1));
             assert!(!application.has_native_call_output());
         }
+    }
+
+    #[test]
+    fn exhausted_machine_arguments_keep_the_declared_format_without_opening_the_input() {
+        use MachineIntegerType::{
+            Int8, Int16, Int32, Int64, Int128, UInt8, UInt16, UInt32, UInt64, UInt128,
+        };
+        let _session = crate::kernel::VerificationSession::enter();
+        let exports = KernelTermExport::machine_export_count();
+        for format in [
+            Int8, UInt8, Int16, UInt16, Int32, UInt32, Int64, UInt64, Int128, UInt128,
+        ] {
+            let value = format.symbolic_value(Variable(1_041_932));
+            let (_, root) = value.written_integer_root().unwrap();
+            let word = SharedMachineIntegerTerm::from_shared(format, root.clone()).unwrap();
+            for output in [
+                exhausted_program_argument(&value),
+                exhausted_argument(&PureFunctionArgument::SharedMachine(word)),
+            ] {
+                let PureFunctionArgument::SharedMachine(zero) = output else {
+                    panic!("machine argument");
+                };
+                assert_eq!(zero.ty(), format);
+                assert_eq!(
+                    zero.producer(),
+                    &KernelTerm::written_machine_literal(format, 0)
+                );
+                assert!(!root.has_cached_native_argument());
+                assert!(!root.has_cached_machine_leaf());
+            }
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]

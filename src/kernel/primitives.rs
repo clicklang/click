@@ -5739,21 +5739,29 @@ impl PureFunctionArgument {
     fn is_machine_word(&self) -> bool {
         match self {
             Self::SharedMachine(_) => true,
-            Self::Value(value) => matches!(
-                value,
-                ProgramValue::Int8(_)
-                    | ProgramValue::Int16(_)
-                    | ProgramValue::Int32(_)
-                    | ProgramValue::UInt8(_)
-                    | ProgramValue::UInt16(_)
-                    | ProgramValue::UInt32(_)
-                    | ProgramValue::Int64(_)
-                    | ProgramValue::UInt64(_)
-                    | ProgramValue::Int128(_)
-                    | ProgramValue::UInt128(_)
-            ),
+            Self::Value(value) => value.written_integer_root().is_some(),
             _ => false,
         }
+    }
+
+    /// Hash the fields of a scalar argument without allocating a descriptor
+    /// or cloning a retained program value. Machine carriers use the storage
+    /// key of their written operand, including its declared format.
+    pub(in crate::kernel) fn hash_program_input(value: &ProgramValue, state: &mut impl Hasher) {
+        if let Some((format, root)) = value.written_integer_root() {
+            Self::hash_machine_input(format, root, state);
+        } else {
+            PureFunctionArgumentIdentity::Value(value).hash(state);
+        }
+    }
+
+    pub(in crate::kernel) fn hash_machine_input(
+        format: MachineIntegerType,
+        root: &KernelTerm,
+        state: &mut impl Hasher,
+    ) {
+        use crate::kernel::execution_value::storage_keys::{ArgumentKey, ProgramStorageKey};
+        ArgumentKey::Program(ProgramStorageKey::machine(format, root)).hash(state);
     }
 }
 
@@ -5787,12 +5795,14 @@ impl Ord for PureFunctionArgument {
         self.identity().cmp(&other.identity())
     }
 }
-impl std::hash::Hash for PureFunctionArgument {
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        if self.is_machine_word() {
-            crate::kernel::execution_value::storage_keys::ArgumentKey::native(self).hash(state);
-        } else {
-            self.identity().hash(state);
+impl Hash for PureFunctionArgument {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        match self {
+            Self::Value(value) => Self::hash_program_input(value, state),
+            Self::SharedMachine(word) => {
+                Self::hash_machine_input(word.ty(), word.arithmetic_root(), state)
+            }
+            _ => self.identity().hash(state),
         }
     }
 }
@@ -5828,12 +5838,18 @@ impl SharedMachineIntegerTerm {
 }
 
 impl PureFunctionArgument {
+    /// The caller has already selected the exact producer, including any
+    /// mixed-call key. Keep its spelling even when an observation is interned.
+    fn selected_machine_input(format: MachineIntegerType, root: &KernelTerm) -> Option<Self> {
+        let word = SharedMachineIntegerTerm::from_shared(format, root.clone())?;
+        (word.producer() == root).then_some(Self::SharedMachine(word))
+    }
+
     pub(in crate::kernel) fn from_program_value(value: ProgramValue) -> Self {
         if let Some((format, root)) = value.shared_call_root()
-            && let Some(word) = SharedMachineIntegerTerm::from_shared(format, root.clone())
-            && word.producer() == root
+            && let Some(argument) = Self::selected_machine_input(format, root)
         {
-            return Self::SharedMachine(word);
+            return argument;
         }
         Self::Value(value)
     }
