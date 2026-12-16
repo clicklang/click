@@ -308,6 +308,11 @@ int32 dfs(int32 *left, int32 *right, int32 *visited,
     }
     branch {
         true => {
+            step();
+            have 0 <= to and to < n and at(statement(3).entry, visited[to]) == 0;
+            have result != 0 implies 0 <= to and to < n and old(visited[to]) == 0 by {
+                intro() { close(); }
+            }
             have exists (path: Path) {
                 walk(at(statement(3).entry, left), at(statement(3).entry, right), at(statement(3).entry, left[cur]), path) == to
             } by {
@@ -315,23 +320,21 @@ int32 dfs(int32 *left, int32 *right, int32 *visited,
                     walk(at(statement(3).entry, left), at(statement(3).entry, right), at(statement(3).entry, left[cur]), path) == to
                 });
             }
-            let rest = obtain(exists (rest: Path) {
-                walk(at(statement(3).entry, left), at(statement(3).entry, right), at(statement(3).entry, left[cur]), rest) == to
-            });
-            have walk(at(statement(3).entry, left), at(statement(3).entry, right), cur, Path::Left(rest)) == to by {
-                reveal(walk(at(statement(3).entry, left), at(statement(3).entry, right), cur, Path::Left(rest)));
-                close();
-            }
-            apply(walk_frame(old(left), old(right), at(statement(3).entry, left), at(statement(3).entry, right), n, cur, Path::Left(rest)));
             have exists (path: Path) { walk(old(left), old(right), cur, path) == to } by {
+                let rest = obtain(exists (rest: Path) {
+                    walk(at(statement(3).entry, left), at(statement(3).entry, right), at(statement(3).entry, left[cur]), rest) == to
+                });
+                have walk(at(statement(3).entry, left), at(statement(3).entry, right), cur, Path::Left(rest)) == to by {
+                    reveal(walk(at(statement(3).entry, left), at(statement(3).entry, right), cur, Path::Left(rest)));
+                    close();
+                }
+                apply(walk_frame(old(left), old(right), at(statement(3).entry, left), at(statement(3).entry, right), n, cur, Path::Left(rest)));
                 witness(Path::Left(rest));
                 deduce(
                     walk(old(left), old(right), cur, Path::Left(rest)) == walk(at(statement(3).entry, left), at(statement(3).entry, right), cur, Path::Left(rest)),
                     walk(at(statement(3).entry, left), at(statement(3).entry, right), cur, Path::Left(rest)) == to
                 );
             }
-            have 0 <= to and to < n and at(statement(3).entry, visited[to]) == 0;
-            step();
             close();
         }
         false => {}
@@ -453,28 +456,7 @@ int32 dfs(int32 *left, int32 *right, int32 *visited,
         );
     }
     if right_result != 0 {
-        have exists (path: Path) {
-            walk(at(statement(4).entry, left), at(statement(4).entry, right), at(statement(4).entry, right[cur]), path) == to
-        } by {
-            apply(right_result != 0 implies exists (path: Path) {
-                walk(at(statement(4).entry, left), at(statement(4).entry, right), at(statement(4).entry, right[cur]), path) == to
-            });
-        }
-        let right_rest = obtain(exists (right_rest: Path) {
-            walk(at(statement(4).entry, left), at(statement(4).entry, right), at(statement(4).entry, right[cur]), right_rest) == to
-        });
-        have walk(at(statement(4).entry, left), at(statement(4).entry, right), cur, Path::Right(right_rest)) == to by {
-            reveal(walk(at(statement(4).entry, left), at(statement(4).entry, right), cur, Path::Right(right_rest)));
-            close();
-        }
-        apply(walk_frame(old(left), old(right), at(statement(4).entry, left), at(statement(4).entry, right), n, cur, Path::Right(right_rest)));
-        have exists (path: Path) { walk(old(left), old(right), cur, path) == to } by {
-            witness(Path::Right(right_rest));
-            deduce(
-                walk(old(left), old(right), cur, Path::Right(right_rest)) == walk(at(statement(4).entry, left), at(statement(4).entry, right), cur, Path::Right(right_rest)),
-                walk(at(statement(4).entry, left), at(statement(4).entry, right), cur, Path::Right(right_rest)) == to
-            );
-        }
+        step();
         have 0 <= to and to < n and at(statement(4).entry, visited[to]) == 0;
         have old(visited[to]) == 0 by {
             if old(visited[to]) != 0 {
@@ -485,8 +467,31 @@ int32 dfs(int32 *left, int32 *right, int32 *visited,
                 close();
             } else { close(); }
         }
-
-        step();
+        have result != 0 implies 0 <= to and to < n and old(visited[to]) == 0 by {
+            intro() { close(); }
+        }
+        have exists (path: Path) {
+            walk(at(statement(4).entry, left), at(statement(4).entry, right), at(statement(4).entry, right[cur]), path) == to
+        } by {
+            apply(right_result != 0 implies exists (path: Path) {
+                walk(at(statement(4).entry, left), at(statement(4).entry, right), at(statement(4).entry, right[cur]), path) == to
+            });
+        }
+        have exists (path: Path) { walk(old(left), old(right), cur, path) == to } by {
+            let right_rest = obtain(exists (right_rest: Path) {
+                walk(at(statement(4).entry, left), at(statement(4).entry, right), at(statement(4).entry, right[cur]), right_rest) == to
+            });
+            have walk(at(statement(4).entry, left), at(statement(4).entry, right), cur, Path::Right(right_rest)) == to by {
+                reveal(walk(at(statement(4).entry, left), at(statement(4).entry, right), cur, Path::Right(right_rest)));
+                close();
+            }
+            apply(walk_frame(old(left), old(right), at(statement(4).entry, left), at(statement(4).entry, right), n, cur, Path::Right(right_rest)));
+            witness(Path::Right(right_rest));
+            deduce(
+                walk(old(left), old(right), cur, Path::Right(right_rest)) == walk(at(statement(4).entry, left), at(statement(4).entry, right), cur, Path::Right(right_rest)),
+                walk(at(statement(4).entry, left), at(statement(4).entry, right), cur, Path::Right(right_rest)) == to
+            );
+        }
         close();
     } else {
         have forall (k: int32) {
