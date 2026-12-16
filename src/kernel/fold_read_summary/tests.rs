@@ -684,8 +684,8 @@ fn fold_interval_resolves_a_named_bound_at_its_selected_site_without_export() {
     };
     assert_eq!(start.shared_operand(), Some(&lower));
     assert_eq!(end.shared_operand(), Some(&definition));
-    // TODO(M5-delete): CheckedFoldReadSummary::instantiate selects a registered
-    // name only for Value(Int32). SharedMachine already supplies the selected read.
+    let shared_name = application(&memory, &parameter_base(V), lower.clone(), int32_var(name));
+    let ordinary = application(&memory, &parameter_base(V), bv(LO), bv(HI));
     let named = SharedPureApplication::intern(
         "unmarked".into(),
         vec![
@@ -696,7 +696,14 @@ fn fold_interval_resolves_a_named_bound_at_its_selected_site_without_export() {
     );
     let exports = crate::kernel::KernelTermExport::machine_export_count();
     let (expected, _, _) = view(&definition).read_point().unwrap();
-    for input in [&named, &call] {
+    let plain = summary.instantiate(&ordinary).unwrap();
+    assert_eq!(plain.start.producer(), &bv(LO));
+    assert_eq!(plain.end.producer(), &bv(HI));
+    assert_eq!(
+        summary.instantiate(&call).unwrap().end.producer(),
+        &definition
+    );
+    for input in [&named, &shared_name, &call] {
         let interval = summary.instantiate(input).unwrap();
         assert_eq!(interval.start.shared_operand(), Some(&lower));
         let (point, address, kind) = interval.end.operand_view().read_point().unwrap();

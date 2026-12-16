@@ -348,7 +348,16 @@ impl CheckedFoldReadSummary {
                 PureFunctionArgument::SharedMachine(value)
                     if value.ty() == MachineIntegerType::Int32 =>
                 {
-                    Some(value.clone())
+                    // Select a named load once. Other bounds already carry
+                    // the producer chosen by the application.
+                    let root = value.producer();
+                    if let crate::kernel::KernelTermNode::Variable(name) = root.node()
+                        && crate::kernel::eval::registered_load_kind_for_variable(name).is_some()
+                    {
+                        crate::kernel::eval::canonicalized_offset_index(root)
+                    } else {
+                        Some(value.clone())
+                    }
                 }
                 PureFunctionArgument::Value(ProgramValue::Int32(value)) => {
                     // Resolve a registered load name at the same selection
