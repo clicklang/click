@@ -219,101 +219,131 @@ fn return_proposition_script(body: &InternalProofNode, explicit: bool) -> Option
 // Fixed outcomes with an active claim can lower nested departures into
 // that claim. A fact-only interface has no surrounding claim to discharge.
 fn lower_return_script(
-    mut body: &InternalProofNode,
+    body: &InternalProofNode,
     explicit: bool,
     claim: bool,
 ) -> Option<Vec<ProofTactic>> {
-    if let InternalProofNode::Linear { tactics, .. } = body
-        && resource_refutation(body)
-    {
-        return Some(tactics.iter().map(|step| step.tactic.clone()).collect());
+    ReturnScriptLowering::new(claim).arm(body, explicit, false)
+}
+
+struct ReturnScriptLowering {
+    claim: bool,
+    borrows_outcome: bool,
+}
+
+impl ReturnScriptLowering {
+    fn new(claim: bool) -> Self {
+        Self {
+            claim,
+            borrows_outcome: false,
+        }
     }
-    let mut script = Vec::new();
-    loop {
-        body = match body {
-            InternalProofNode::Done => return Some(script),
-            InternalProofNode::Linear {
-                tactics,
-                continuation,
-            } => {
-                for step in tactics {
-                    if matches!(step.tactic, ProofTactic::Finish) {
-                        if !claim {
+
+    fn arm(
+        &mut self,
+        mut body: &InternalProofNode,
+        explicit: bool,
+        mut refuting: bool,
+    ) -> Option<Vec<ProofTactic>> {
+        let mut script = Vec::new();
+        loop {
+            body = match body {
+                InternalProofNode::Done => return Some(script),
+                InternalProofNode::Linear {
+                    tactics,
+                    continuation,
+                } => {
+                    for step in tactics {
+                        if matches!(step.tactic, ProofTactic::Finish) {
+                            if !self.claim {
+                                return None;
+                            }
+                        } else if SourceContext::requires_outcome_resource(&step.tactic) {
+                            // A local outcome operation commits this path to proving
+                            // impossibility. Its proof may itself contain splits.
+                            refuting = true;
+                            self.borrows_outcome = true;
+                        } else if refuting
+                            && matches!(
+                                step.tactic,
+                                ProofTactic::Close | ProofTactic::CloseUnreachable
+                            )
+                        {
+                            // Close the refuted path, even without an interface.
+                        } else if !SourceContext::admits_return_arm_step(
+                            &step.tactic,
+                            explicit || self.claim,
+                        ) {
                             return None;
                         }
-                    } else if !SourceContext::admits_return_arm_step(
-                        &step.tactic,
-                        explicit || claim,
-                    ) {
-                        return None;
+                        script.push(step.tactic.clone());
                     }
-                    script.push(step.tactic.clone());
+                    continuation
                 }
-                continuation
-            }
-            InternalProofNode::If {
-                condition,
-                ensuring,
-                then_branch,
-                else_branch,
-                continuation,
-                ..
-            } => {
-                let ensuring = return_fact_assertions(ensuring.as_deref())?;
-                script.push(ProofTactic::If(ProofIf {
-                    condition: condition.clone(),
-                    ensuring: ensuring.map(<[_]>::to_vec),
-                    then_tactics: lower_return_script(then_branch, ensuring.is_some(), claim)?,
-                    else_tactics: lower_return_script(else_branch, ensuring.is_some(), claim)?,
-                }));
-                continuation
-            }
-            InternalProofNode::Cases {
-                disjunction,
-                ensuring,
-                then_branch,
-                else_branch,
-                continuation,
-                ..
-            } => {
-                let ensuring = return_fact_assertions(ensuring.as_deref())?;
-                script.push(ProofTactic::Cases(ProofCases::from_binary_with_ensuring(
+                InternalProofNode::If {
+                    condition,
+                    ensuring,
+                    then_branch,
+                    else_branch,
+                    continuation,
+                    ..
+                } => {
+                    let ensuring = return_fact_assertions(ensuring.as_deref())?;
+                    script.push(ProofTactic::If(ProofIf {
+                        condition: condition.clone(),
+                        ensuring: ensuring.map(<[_]>::to_vec),
+                        then_tactics: self.arm(then_branch, ensuring.is_some(), refuting)?,
+                        else_tactics: self.arm(else_branch, ensuring.is_some(), refuting)?,
+                    }));
+                    continuation
+                }
+                InternalProofNode::Cases {
                     disjunction,
-                    ensuring.map(<[_]>::to_vec),
-                    lower_return_script(then_branch, ensuring.is_some(), claim)?,
-                    lower_return_script(else_branch, ensuring.is_some(), claim)?,
-                )));
-                continuation
-            }
-            InternalProofNode::Match {
-                proof_match,
-                arms,
-                continuation,
-                ..
-            } => {
-                let ensuring = return_fact_assertions(proof_match.ensuring.as_deref())?;
-                let arms = proof_match
-                    .arms
-                    .iter()
-                    .zip(arms)
-                    .map(|(arm, body)| {
-                        Some(crate::surface::ProofInductionArm {
-                            type_name: arm.type_name.clone(),
-                            variant: arm.variant.clone(),
-                            bindings: arm.bindings.clone(),
-                            tactics: lower_return_script(body, ensuring.is_some(), claim)?,
-                        })
-                    })
-                    .collect::<Option<_>>()?;
-                script.push(ProofTactic::Match(Arc::new(ProofMatch {
-                    scrutinee: proof_match.scrutinee.clone(),
-                    ensuring: ensuring.map(<[_]>::to_vec),
+                    ensuring,
+                    then_branch,
+                    else_branch,
+                    continuation,
+                    ..
+                } => {
+                    let ensuring = return_fact_assertions(ensuring.as_deref())?;
+                    script.push(ProofTactic::Cases(ProofCases::from_binary_with_ensuring(
+                        disjunction,
+                        ensuring.map(<[_]>::to_vec),
+                        self.arm(then_branch, ensuring.is_some(), refuting)?,
+                        self.arm(else_branch, ensuring.is_some(), refuting)?,
+                    )));
+                    continuation
+                }
+                InternalProofNode::Match {
+                    proof_match,
                     arms,
-                })));
-                continuation
-            }
-            _ => return None,
-        };
+                    continuation,
+                    ..
+                } => {
+                    let ensuring = return_fact_assertions(proof_match.ensuring.as_deref())?;
+                    let arms = proof_match
+                        .arms
+                        .iter()
+                        .zip(arms)
+                        .map(|(arm, body)| {
+                            Some(crate::surface::ProofInductionArm {
+                                type_name: arm.type_name.clone(),
+                                variant: arm.variant.clone(),
+                                bindings: arm.bindings.clone(),
+                                tactics: self.arm(body, ensuring.is_some(), refuting)?,
+                            })
+                        })
+                        .collect::<Option<_>>()?;
+                    script.push(ProofTactic::Match(Arc::new(ProofMatch {
+                        scrutinee: proof_match.scrutinee.clone(),
+                        ensuring: ensuring.map(<[_]>::to_vec),
+                        arms,
+                    })));
+                    continuation
+                }
+                _ => return None,
+            };
+        }
     }
 }
 
@@ -402,16 +432,6 @@ fn return_cases_fact_join(
     );
     let assertions = ensuring.unwrap_or_default();
     Some(return_fact_join(ProofTactic::Cases(split), assertions))
-}
-
-// A resource proof ending in a contradiction needs the returned
-// outcome locally. It does not require an outcome fork for its siblings.
-fn resource_refutation(body: &InternalProofNode) -> bool {
-    refuting_arm_prefix(body, false).is_some_and(|(prefix, _)| {
-        prefix
-            .iter()
-            .any(|step| SourceContext::requires_outcome_resource(&step.tactic))
-    })
 }
 
 fn return_match_fact_join(
@@ -934,13 +954,15 @@ fn defer_post_execution_match<'a>(
             expansion_capture,
         );
     }
-    if (arms.iter().any(|arm| arm.effect().nested)
-        || (arms.iter().any(|arm| arm.effect().direct) && arms.iter().any(resource_refutation)))
+    let mut lowering = ReturnScriptLowering::new(true);
+    let nested = arms.iter().any(|arm| arm.effect().nested);
+    if (nested || arms.iter().any(|arm| arm.effect().direct))
         && return_fact_assertions(proof_match.ensuring.as_deref()).is_some()
         && let Some(scripts) = arms
             .iter()
-            .map(|body| lower_return_script(body, true, true))
+            .map(|body| lowering.arm(body, true, false))
             .collect::<Option<Vec<_>>>()
+        && (nested || lowering.borrows_outcome)
     {
         let mut split = (**proof_match).clone();
         for (arm, script) in split.arms.iter_mut().zip(scripts) {

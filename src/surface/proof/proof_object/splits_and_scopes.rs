@@ -10,16 +10,29 @@ pub(in crate::surface::proof) struct CheckedBothSurfaceChild {
 }
 
 impl<'a> Proof<'a> {
-    /// Borrow this arm's outcome for a local resource proof. Only a
-    /// contradiction may escape it, never the changed resource state.
-    pub(in crate::surface::proof) fn check_return_arm_refutation(
+    /// The interface certificate already includes the contradiction.
+    /// Retire the enclosing goal on that evidence without recording a
+    /// second close after the arm's own closer.
+    pub(in crate::surface::proof) fn retire_refuted_interface(self) -> Result<Self, ClickError> {
+        if self.facts().holds_false() {
+            return Ok(self.with_kernel_state(self.apply_close_by_fact()?));
+        }
+        Ok(self)
+    }
+
+    /// Run one resource step on the outcome borrowed by this proposition.
+    /// Keep the updated outcome local to the arm for subsequent steps.
+    /// The driver requires a refutation before leaving this scope.
+    pub(in crate::surface::proof) fn check_return_arm_resource_step(
         &self,
         check: impl FnOnce(Self) -> Result<Self, ClickError>,
     ) -> Result<Self, ClickError> {
         let data = self
             .focused_outcome_data()
             .ok_or_else(|| self.step_error("resource refutation requires a returned outcome"))?;
-        let goal = self.focused_obligation().expect("open arm goal").clone();
+        let Some(Obligation::Proposition(mut goal)) = self.focused_obligation().cloned() else {
+            return Err(self.step_error("expected a proposition in a returned arm"));
+        };
         let local = self
             .state
             .replace_focused_obligation(Obligation::FunctionOutcome(OutcomeObligation::new(
@@ -28,12 +41,15 @@ impl<'a> Proof<'a> {
             )))
             .map_err(|_| self.step_error("split arm is no longer open"))?;
         let checked = check(self.with_kernel_state(local))?;
-        if !checked.facts().holds_false() {
-            return Err(checked.step_error("the split arm is still possible after this proof"));
-        }
+        goal.outcome = Some(
+            checked
+                .focused_outcome_data()
+                .ok_or_else(|| checked.step_error("resource step lost its outcome"))?
+                .clone(),
+        );
         let restored = checked
             .state
-            .replace_focused_obligation(goal)
+            .replace_focused_obligation(Obligation::Proposition(goal))
             .map_err(|_| self.step_error("split arm lost its enclosing goal"))?;
         Ok(checked.with_kernel_state(restored))
     }

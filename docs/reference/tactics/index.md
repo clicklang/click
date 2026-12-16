@@ -117,6 +117,12 @@ when the default misses or when a proof must not search.
   `match` splits on constructors and `branch` follows a C `if`. Arms that
   reach a common program point can rejoin and carry their common facts.
   An `ensuring` interface adds obligations at the join.
+  After return, an arm of `if`, `cases` or `match` can open a resource to
+  prove `false`. If every case of a nested split proves `false`, the whole
+  arm is impossible. Only the surviving arms contribute facts and resource
+  state to the join. Proving an ordinary `ensuring` fact still leaves the
+  arm responsible for restoring its resources.
+  See [nested resource refutations](https://github.com/clicklang/click/blob/master/mdtests/partial_join_return_resource_refutation.md).
 
 ## Automation and search
 

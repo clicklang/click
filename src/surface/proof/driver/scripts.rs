@@ -37,6 +37,29 @@ struct ReturnedArm<'p, 'a> {
     assumption: Option<&'p SyntaxProposition>,
 }
 
+// A discharged goal need not mean an impossible path. Once a nested
+// arm proves the goal normally, later facts no longer cover every case.
+struct ArmProgress<'a> {
+    end: Proof<'a>,
+    proved: bool,
+    refuted: bool,
+}
+
+impl<'a> ArmProgress<'a> {
+    fn new(entry: &Proof<'a>) -> Self {
+        Self {
+            end: entry.clone(),
+            proved: false,
+            refuted: false,
+        }
+    }
+}
+
+#[derive(Default)]
+struct Partition {
+    proved: bool,
+}
+
 impl ReturnJoinFacts {
     pub(in crate::surface::proof) fn include(
         &mut self,
@@ -434,39 +457,12 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         implicit_tail: bool,
         interface: Option<&PropositionArmInterface<'_>>,
         returned: Option<ReturnedArm<'_, 'a>>,
+        partition: &mut Partition,
     ) -> Result<Proof<'a>, ClickError> {
-        if let Some((ProofTactic::Close | ProofTactic::CloseUnreachable, prefix)) =
-            body.split_last()
-            && self.proof.focused_outcome_data().is_some()
-            && prefix.iter().any(SourceContext::requires_outcome_resource)
-        {
-            return self
-                .proof
-                .check_return_arm_refutation(|mut proof| {
-                    for (index, (step, site)) in prefix.iter().zip(sites).enumerate() {
-                        let tactic =
-                            crate::surface::proof::checked_drivers::flat_post_execution_tactic(
-                                step,
-                            )
-                            .ok_or_else(|| {
-                                proof.step_error("expected a resource refutation step")
-                            })?;
-                        proof = crate::surface::proof::claim_proofs::check_return_step(
-                            proof.at_site(site),
-                            &tactic,
-                            index,
-                            usize::MAX,
-                        )?;
-                    }
-                    Ok(proof)
-                })?
-                .driver()
-                .apply_step(ProofStep::CloseByFact);
-        }
+        let mut progress = ArmProgress::new(self.proof);
         if let Some(returned) = returned {
             // A deferred outcome split checks a shared fact interface. Capture
             // the last open context, even when the arm closes it explicitly.
-            let mut end = self.proof.clone();
             let mut pending = None;
             let done = self.run_linear_script(
                 body,
@@ -476,13 +472,16 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 implicit_tail,
                 false,
                 None,
-                Some(&mut end),
+                Some(&mut progress),
                 None,
             )?;
             let done = match (done, pending) {
                 (Some(proof), _) => proof,
                 (_, Some(proof)) => {
-                    end = proof.clone();
+                    if !progress.proved {
+                        progress.end = proof.clone();
+                        progress.refuted = proof.facts().holds_false();
+                    }
                     proof
                         .driver()
                         .apply_step(ProofStep::CloseByFact)
@@ -498,12 +497,18 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                         .step_error("return arm did not establish its interface"));
                 }
             };
-            returned
-                .common
-                .include_with_case(returned.root, &end, returned.assumption)?;
+            if !progress.refuted {
+                partition.proved = true;
+                returned.common.include_with_case(
+                    returned.root,
+                    &progress.end,
+                    returned.assumption,
+                )?;
+            }
             return Ok(done);
         }
         if matches!(body.first(), Some(ProofTactic::Finish)) {
+            partition.proved = true;
             return self.complete_finishing_proposition_arm(
                 &body[1..],
                 &sites[1..],
@@ -512,7 +517,13 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             );
         }
         if let Some(interface) = interface {
-            return self.run_proposition_interface_arm(body, sites, implicit_tail, interface);
+            return self.run_proposition_interface_arm(
+                body,
+                sites,
+                implicit_tail,
+                interface,
+                partition,
+            );
         }
         if body.is_empty() {
             return Ok(self.proof.clone());
@@ -527,13 +538,14 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             implicit_tail,
             false,
             None,
-            None,
+            Some(&mut progress),
             Some(&mut finish_at),
         )?;
         let proof = done.or(awaiting_join).ok_or_else(|| {
             self.proof
                 .step_error("proposition arm did not complete its proof")
         })?;
+        partition.proved |= progress.proved || finish_at.position.is_some();
         match finish_at.position {
             Some(index) => proof.driver().complete_finishing_proposition_arm(
                 &body[index + 1..],
@@ -577,12 +589,14 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         sites: &[ProofStepSite],
         implicit_tail: bool,
         interface: &PropositionArmInterface<'_>,
+        partition: &mut Partition,
     ) -> Result<Proof<'a>, ClickError> {
         let (proof, _, finish) =
             self.check_interface_arm(interface.goal.clone(), tactics, sites, implicit_tail)?;
         let Some(index) = finish else {
-            return Ok(proof);
+            return proof.retire_refuted_interface();
         };
+        partition.proved = true;
         proof.driver().complete_finishing_proposition_arm(
             &tactics[index + 1..],
             &sites[index + 1..],
@@ -601,7 +615,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         let scope = self.open_have(proposition)?;
         let entry = scope.body();
         let marker = entry.checkpoint();
-        let mut end = entry.clone();
+        let mut end = ArmProgress::new(entry);
         let mut pending = None;
         let mut finish_at = PropositionArmFinish::default();
         let completed = entry.driver().run_linear_script(
@@ -643,8 +657,15 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         let checked = completed.certificate_since(&marker)?;
         let mut common = ReturnJoinFacts::default();
         common.include(entry, all_cases)?;
-        let resumed =
-            scope.join_proposition_interface_arm(completed, common.into_common().collect())?;
+        let mut shared = common.into_common().collect::<Vec<_>>();
+        // A proof of the interface alone says nothing about reachability.
+        // Only a checked contradiction covering the entire arm can cross
+        // this scope as false, including a refutation by exhaustive cases.
+        if end.refuted {
+            let falsehood = SyntaxProposition::Value(crate::surface::bool_literal(false));
+            shared.push((entry.lower_proposition_spelling(&falsehood)?, falsehood));
+        }
+        let resumed = scope.join_proposition_interface_arm(completed, shared)?;
         Ok((resumed, checked, None))
     }
 
@@ -655,6 +676,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         implicit_tail: bool,
         interface: Option<&PropositionArmInterface<'_>>,
         mut returned: Option<&mut ReturnJoinFacts>,
+        partition: &mut Partition,
     ) -> Result<Proof<'a>, ClickError> {
         let (last, leading) = arms
             .split_last()
@@ -670,7 +692,8 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         let run_leaf = |proof: Proof<'a>,
                         index: usize,
                         arm: &ProofCaseArm,
-                        facts: Option<&mut ReturnJoinFacts>| {
+                        facts: Option<&mut ReturnJoinFacts>,
+                        partition: &mut Partition| {
             let body = arm.tactics();
             let name = if arms.len() == 2 {
                 ["left", "right"][index]
@@ -690,23 +713,25 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     root: &prepared,
                     assumption: Some(arm.assumption()),
                 }),
+                partition,
             )
         };
         let left = split_proof.focus_branch(ids[0])?;
         let left = match leading {
-            [first] => run_leaf(left, 0, first, returned.as_deref_mut())?,
+            [first] => run_leaf(left, 0, first, returned.as_deref_mut(), partition)?,
             _ => left.driver().run_joining_proposition_cases(
                 leading,
                 site,
                 implicit_tail,
                 interface,
                 returned.as_deref_mut(),
+                partition,
             )?,
         };
         let right = left
             .focus_branch(ids[1])?
             .restore_branch_local_scope_from(&split_proof);
-        let right = run_leaf(right, arms.len() - 1, last, returned)?;
+        let right = run_leaf(right, arms.len() - 1, last, returned, partition)?;
         let mut shared = ReturnJoinFacts::default();
         if !left.focused_discharged() {
             shared.include_with_case(&prepared, &left, Some(&leading_case))?;
@@ -738,6 +763,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         implicit_tail: bool,
         interface: Option<&PropositionArmInterface<'_>>,
         mut returned: Option<&mut ReturnJoinFacts>,
+        partition: &mut Partition,
     ) -> Result<Proof<'a>, ClickError> {
         let branches = plan.joining_arms();
         let marker = self.proof.checkpoint();
@@ -767,6 +793,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     root,
                     assumption: case.as_ref(),
                 }),
+                partition,
             )?;
             certificates.push(entered.certificate_since(&arm_marker)?);
             if let Some(trace) = &mut trace {
@@ -967,7 +994,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         implicit_tail: bool,
         close_on_end: bool,
         mut common: Option<&mut ReturnJoinFacts>,
-        mut arm_end: Option<&mut Proof<'a>>,
+        mut arm_end: Option<&mut ArmProgress<'a>>,
         mut finish_at: Option<&mut PropositionArmFinish<'a>>,
     ) -> Result<Option<Proof<'a>>, ClickError> {
         let driver_proof = self.proof;
@@ -1019,6 +1046,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             return Ok(None);
         }
         let mut proof = driver_proof.clone();
+        let mut borrowed = false;
         for (index, tactic) in tactics.iter().enumerate() {
             proof = proof.at_site(&sites[index]);
             if let Some(arm) = finish_at.as_deref_mut() {
@@ -1026,6 +1054,11 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     arm.all_cases = Some(proof.clone());
                 }
                 if matches!(tactic, ProofTactic::Finish) {
+                    if borrowed {
+                        return Err(
+                            proof.step_error("a resource refutation cannot leave through finish()")
+                        );
+                    }
                     arm.position = Some(index);
                     return finish(proof, unfinished);
                 }
@@ -1053,10 +1086,29 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             }
             // Save the last open context. A closer may refine its own goal
             // under additional assumptions, which belong to that proof only.
-            if let Some(end) = arm_end.as_deref_mut() {
-                *end = proof.clone();
+            if let Some(progress) = arm_end.as_deref_mut()
+                && !progress.proved
+            {
+                progress.end = proof.clone();
             }
+            let mut partition = Partition::default();
+            let split = matches!(
+                tactic,
+                ProofTactic::If(_) | ProofTactic::Cases(_) | ProofTactic::Match(_)
+            );
             match tactic {
+                step if arm_end.is_some() && SourceContext::requires_outcome_resource(step) => {
+                    let resource = SourceContext::PostExecution
+                        .leaf_step(step)
+                        .ok_or_else(|| proof.unsupported_operation_error(tactic_name(step)))?;
+                    proof = proof.check_return_arm_resource_step(|local| {
+                        local.driver().apply_step_at(resource, usize::MAX)
+                    })?;
+                    borrowed = true;
+                }
+                ProofTactic::CloseUnreachable if proof.facts().holds_false() => {
+                    proof = proof.driver().apply_step(ProofStep::CloseByFact)?;
+                }
                 ProofTactic::IntroBlock { binder, body } => {
                     proof =
                         proof
@@ -1228,6 +1280,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                                     root: &proof,
                                     assumption: Some(condition),
                                 }),
+                                &mut partition,
                             )?;
                         if !entered.focused_discharged() {
                             common_facts.include_with_case(&proof, &entered, Some(condition))?;
@@ -1332,6 +1385,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                             implicit_tail,
                             interface.as_ref(),
                             common.as_deref_mut(),
+                            &mut partition,
                         )?
                         .at_site(&sites[index]);
                 }
@@ -1349,6 +1403,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                             implicit_tail,
                             interface.as_ref(),
                             common.as_deref_mut(),
+                            &mut partition,
                         )?
                         .at_site(&sites[index]);
                 }
@@ -1384,11 +1439,28 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     proof = proof.driver().apply_step(step)?;
                 }
             }
+            if let Some(progress) = arm_end.as_deref_mut() {
+                progress.proved |= partition.proved;
+                if proof.focused_discharged() {
+                    progress.refuted =
+                        !progress.proved && (split || progress.end.facts().holds_false());
+                    progress.proved = !progress.refuted;
+                }
+            }
             if let Some(capture) = nested_capture {
                 capture.finish(&proof);
             }
         }
 
+        if borrowed {
+            if !proof.focused_discharged() && proof.facts().holds_false() {
+                proof = proof.driver().apply_step(ProofStep::CloseByFact)?;
+                let progress = arm_end.expect("borrowed outcome belongs to an arm");
+                progress.refuted = !progress.proved;
+            } else if !arm_end.is_some_and(|progress| progress.refuted) {
+                return Err(proof.step_error("the split arm is still possible and must restore its resource state before rejoining"));
+            }
+        }
         finish(proof, unfinished)
     }
 }
