@@ -28,12 +28,7 @@ fn effect() -> RepresentationCopyEffect {
 fn representation_copy_transfers_a_fully_covered_cell() {
     let source = heap_pointer("copy-source");
     let destination = heap_pointer("copy-destination");
-    let entry = SymbolicMemory::new().store(
-        source.clone(),
-        ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(old_word(
-            &int32_literal(7),
-        ))),
-    );
+    let entry = SymbolicMemory::new().store(source.clone(), uint32_value(int32_literal(7)));
 
     let result = transfer_representation_copy_cells(
         &entry,
@@ -44,9 +39,7 @@ fn representation_copy_transfers_a_fully_covered_cell() {
 
     assert_eq!(
         result.known_value(&destination),
-        Some(ProgramValue::UInt32(
-            crate::kernel::RetainedUInt32::from_written_word(old_word(&int32_literal(7)))
-        ))
+        Some(uint32_value(int32_literal(7)))
     );
 }
 
@@ -54,12 +47,7 @@ fn representation_copy_transfers_a_fully_covered_cell() {
 fn representation_copy_leaves_a_split_cell_unestablished() {
     let source = heap_pointer("split-source");
     let destination = heap_pointer("split-destination");
-    let entry = SymbolicMemory::new().store(
-        source.clone(),
-        ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(old_word(
-            &int32_literal(7),
-        ))),
-    );
+    let entry = SymbolicMemory::new().store(source.clone(), uint32_value(int32_literal(7)));
 
     let result = transfer_representation_copy_cells(
         &entry,
@@ -94,9 +82,7 @@ fn cell(block: &str, index: u32) -> Address {
 }
 
 fn cell_value(index: u32) -> ProgramValue {
-    ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(old_word(
-        &int32_literal(index),
-    )))
+    uint32_value(int32_literal(index))
 }
 
 fn source_with_cells(memory: SymbolicMemory, block: &str, cells: u32) -> SymbolicMemory {

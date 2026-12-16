@@ -549,12 +549,7 @@ fn compound_memory_words_keep_the_written_read_with_cold_keys() {
         let base = SymbolicMemory::new();
         let [first, second] = words.map(|word| base.clone().store(target.clone(), word));
         assert_eq!(first, second);
-        let second = second.store(
-            unrelated,
-            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(old_word(
-                &uint32_literal(1),
-            ))),
-        );
+        let second = second.store(unrelated, uint32_value(uint32_literal(1)));
         for (branch, exact) in [(&second, !exact_first), (&first, exact_first)] {
             let point = ProgramPoint::starting_at(branch);
             let seen_memory = point.seen_memory();
@@ -944,12 +939,7 @@ fn equal_match_keys_recover_each_arms_written_binding_name() {
         assert!(base.known_value(&address).is_none());
         let expected_key = ProgramStorageKey::native(&make(names[0]));
         let other_address = Address::symbolic(Variable(998950));
-        let second = second.store(
-            other_address,
-            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(old_word(
-                &uint32_literal(8),
-            ))),
-        );
+        let second = second.store(other_address, uint32_value(uint32_literal(8)));
         for (branch, name) in [(&second, names[1]), (&first, names[0])] {
             let point = ProgramPoint::starting_at(branch);
             let value = point
@@ -1112,12 +1102,7 @@ fn equal_memory_keys_keep_each_branch_read_and_address_declaration() {
                 )
         });
         assert_eq!(first, second);
-        let second = second.store(
-            unrelated_cell.clone(),
-            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(old_word(
-                &uint32_literal(1),
-            ))),
-        );
+        let second = second.store(unrelated_cell.clone(), uint32_value(uint32_literal(1)));
         for (branch, exact) in [(&second, !exact_first), (&first, exact_first)] {
             let point = ProgramPoint::starting_at(branch);
             let seen_memory = point.seen_memory();
@@ -1861,9 +1846,7 @@ fn float_calls_over_the_two_word_argument_forms_are_one_value() {
     let _session = VerificationSession::enter();
     let word = int32_var(Variable(998610));
     let arguments = [
-        PureFunctionArgument::Value(ProgramValue::UInt32(
-            crate::kernel::RetainedUInt32::from_written_word(old_word(&word.clone())),
-        )),
+        PureFunctionArgument::Value(uint32_value(word.clone())),
         PureFunctionArgument::SharedMachine(SharedMachineIntegerTerm::intern(
             MachineIntegerType::UInt32,
             old_word(&word),
@@ -2665,9 +2648,7 @@ fn memory_cells_over_the_two_word_argument_forms_are_one_cell() {
             },
         ))
     };
-    let a = call(PureFunctionArgument::Value(ProgramValue::UInt32(
-        crate::kernel::RetainedUInt32::from_written_word(old_word(&word.clone())),
-    )));
+    let a = call(PureFunctionArgument::Value(uint32_value(word.clone())));
     let b = call(PureFunctionArgument::SharedMachine(
         SharedMachineIntegerTerm::intern(MachineIntegerType::UInt32, old_word(&word)),
     ));

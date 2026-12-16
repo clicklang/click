@@ -963,7 +963,7 @@ mod tests {
     #[test]
     fn named_read_bounds_are_available_to_structural_indices() {
         use crate::kernel::{
-            Address, LoadKind, ProgramValue, SymbolicMemory, VerificationSession, intern_memory,
+            Address, LoadKind, SymbolicMemory, VerificationSession, intern_memory,
         };
         let _session = VerificationSession::enter();
         let int32 = MachineIntegerType::Int32;
@@ -1008,9 +1008,7 @@ mod tests {
             );
             let changed = intern_memory(memory.memory().clone().store(
                 address.clone(),
-                ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(
-                    17u32.into(),
-                )),
+                crate::kernel::test_terms::int32_literal_value(17),
             ));
             let other = KernelTerm::scalar_read_descriptor(
                 int32,

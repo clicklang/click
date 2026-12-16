@@ -1325,14 +1325,7 @@ fn canonicalize_retained_integer<const SIGNED: bool, const BITS: u8>(
     {
         return retained;
     }
-    let canonical = structural_root(word.operand_root());
-    RetainedWrittenInteger::from_exact_root(&canonical).unwrap_or_else(|| {
-        RetainedWrittenInteger::from_written_word(
-            MachineOperandView::Shared(&canonical)
-                .written_predicate_operand()
-                .into_owned(),
-        )
-    })
+    word.with_structural_reads()
 }
 
 /// A Boolean cell value with its reads canonicalized by the root walk, its
@@ -7809,9 +7802,7 @@ mod opaque_pointer_frame_tests {
         assert!(pointer_read_bounds_equal(&left, &right, &same_storage));
         let overwritten = intern_memory(memory.memory().clone().store(
             a.offset_by_bytes(4),
-            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                0u32.into(),
-            )),
+            crate::kernel::test_terms::uint32_value(int32_literal(0)),
         ));
         let changed = Address::loaded_value(&overwritten, &d);
         assert!(!pointer_read_provenance_equal(
@@ -7836,9 +7827,7 @@ mod opaque_pointer_frame_tests {
         let context = PureFactContext::new();
         let changed = intern_memory(base.memory().clone().store(
             field.offset_by_bytes(4),
-            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                0u32.into(),
-            )),
+            crate::kernel::test_terms::uint32_value(int32_literal(0)),
         ));
         assert!(!complete_pointer_reads_equal_across_frame(
             &a,
@@ -7889,9 +7878,7 @@ mod opaque_pointer_frame_tests {
         ));
         let changed = intern_memory(right.memory().clone().store(
             field.offset_by_bytes(4),
-            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                0u32.into(),
-            )),
+            crate::kernel::test_terms::uint32_value(int32_literal(0)),
         ));
         let c = read(&changed);
         assert!(c.as_loaded_value().is_some());
@@ -7907,7 +7894,7 @@ mod opaque_pointer_frame_tests {
         let before = intern_memory(SymbolicMemory::new());
         let after = intern_memory(before.memory().clone().store(
             buffer.clone().offset_by_bytes(4),
-            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(7u32.into())),
+            ProgramValue::Int32(RetainedInt32::literal(7)),
         ));
         let read = |retained_state: &SharedMemory| Address::loaded_value(retained_state, &field);
         let separation = |header_words: u32| Proposition::ResourceSeparate {
@@ -7933,7 +7920,7 @@ mod opaque_pointer_frame_tests {
         ));
         let overwritten = intern_memory(after.memory().clone().store(
             field.clone().offset_by_bytes(4),
-            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(0u32.into())),
+            ProgramValue::Int32(RetainedInt32::literal(0)),
         ));
         assert!(!pointer_read_provenance_equal(
             &read(&before),
@@ -7966,9 +7953,7 @@ mod opaque_pointer_frame_tests {
                 .without_possible_aliasing_cells(&write, 4, &PureFactContext::new())
                 .store(
                     write.clone(),
-                    ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(
-                        7u32.into(),
-                    )),
+                    ProgramValue::Int32(RetainedInt32::literal(7)),
                 ),
         );
         let read = |memory: &SharedMemory| {
@@ -8004,7 +7989,7 @@ mod opaque_pointer_frame_tests {
         assert!(!too_short.pointer_provenance_match(&read(&memory), &stored));
         let partial = intern_memory(memory.memory().clone().store(
             field.clone().offset_by_bytes(4),
-            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(0u32.into())),
+            ProgramValue::Int32(RetainedInt32::literal(0)),
         ));
         assert!(!context.pointer_provenance_match(&read(&partial), &stored));
     }
@@ -9298,10 +9283,7 @@ mod retained_offset_evidence_tests {
             ))
             .is_none()
         );
-        let changed = right.store(
-            read.clone(),
-            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(7u32.into())),
-        );
+        let changed = right.store(read.clone(), ProgramValue::Int32(RetainedInt32::literal(7)));
         let changed = offset(&load(&changed), 4);
         assert!(
             with_extended_dag_bridging(|| address_offset_equality_evidence(&a, &changed)).is_none()
@@ -9906,6 +9888,32 @@ fn retained_float_match_and_conversion_keep_the_written_read_points() {
     assert!(!machine.has_cached_machine_leaf());
     assert_eq!(KernelTermExport::machine_export_count(), before);
     assert_eq!(KernelMatch::scalar_output_count(), arm_outputs);
+}
+
+#[test]
+fn structural_reads_keep_the_declared_wide_call_producer() {
+    use crate::kernel::{KernelTermExport, VerificationSession};
+    let _session = VerificationSession::enter();
+    let call = KernelTerm::fixture_call(
+        KernelType::Program(ProgramType::Int128),
+        "signed_wide_result".into(),
+        vec![KernelTerm::int32_literal(7)],
+    );
+    let exports = KernelTermExport::machine_export_count();
+    let Some(ProgramValue::Int128(word)) = ProgramValue::from_wide_call_result(&call) else {
+        panic!("the call carries an Int128 result");
+    };
+    for keep_read in [true, false] {
+        let canonical = canonicalize_retained_integer(&word, keep_read);
+        assert_eq!(canonical.operand_root(), &call);
+        assert_eq!(
+            canonical.operand_root().declared_result().get(),
+            Some(&KernelType::Program(ProgramType::Int128))
+        );
+    }
+    assert!(!call.has_cached_native_argument());
+    assert!(!call.has_machine_leaf_output());
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
 }
 
 #[test]

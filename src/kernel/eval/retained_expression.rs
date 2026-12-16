@@ -4303,9 +4303,9 @@ mod tests {
             }
         }
         // A stored unsigned word can retain the signed spelling of its bits.
-        let value = ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-            OldMachineTerm::constant(u32::MAX),
-        ));
+        let value = crate::kernel::test_terms::uint32_value(
+            crate::kernel::test_terms::int32_literal(u32::MAX),
+        );
         let result = ExecutionValue::retain_native(value.clone());
         assert_eq!(
             MachineOperandView::Shared(result.machine().unwrap().1).written_leaf(),

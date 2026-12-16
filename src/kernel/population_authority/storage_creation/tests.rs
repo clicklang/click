@@ -262,14 +262,14 @@ fn caller_pending_malloc_resolved_in_helper_keeps_caller_origin() {
             saw_failure = true;
             assert_eq!(
                 *value.native(),
-                ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(0.into()))
+                crate::kernel::test_terms::int32_literal_value(0)
             );
             assert!(!resumed.population_storage_created_here(pointer));
         } else {
             saw_success = true;
             assert_eq!(
                 *value.native(),
-                ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(1.into()))
+                crate::kernel::test_terms::int32_literal_value(1)
             );
             assert!(matches!(pointer.base, AddressBase::Heap(_)));
             assert!(resumed.population_storage_created_here(pointer));

@@ -12312,20 +12312,11 @@ fn raise_old_word(
             )));
         }
     }
-    match term.written_literal_bits() {
-        Some((MachineIntegerType::Int32, _)) => {
-            return Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
-                crate::kernel::int32(term.clone()),
-            )));
-        }
-        Some((MachineIntegerType::UInt32, _)) => {
-            return Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
-                ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                    term.clone(),
-                )),
-            )));
-        }
-        _ => {}
+    if let MachineOperandView::Shared(root) = MachineOperandView::from(term)
+        && let Some((spelling @ (MachineIntegerType::Int32 | MachineIntegerType::UInt32), _)) =
+            term.written_literal_bits()
+    {
+        return Some(raise_literal_at(root, spelling));
     }
     // A holding names the word next.
     if let Some(held) = synthesize_bitvector_holding(

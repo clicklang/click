@@ -730,7 +730,7 @@ mod tests {
         let before = ExecutionState::new().with_memory(memory.clone());
         let after = ExecutionState::new().with_memory(memory.store(
             Address::symbolic(Variable(8_430_000)),
-            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(1u32.into())),
+            crate::kernel::test_terms::int32_literal_value(1),
         ));
         let footprint =
             crate::kernel::RegionFootprint::transition("selected".into(), &before, &after);
