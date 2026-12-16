@@ -308,19 +308,14 @@ pub(in crate::kernel) fn bool_cast_range_facts(cast: &KernelTerm) -> Option<Vec<
         literal_format
     };
     let compare = |relation, bits| {
-        let literal = literal_format
-            .constant_term(crate::kernel::MachineIntegerConstant::from_term_bits(
-                literal_format.format(),
-                bits,
-            ))
-            .expect("Boolean range endpoint");
+        let literal = KernelTerm::written_machine_literal(literal_format, bits);
         Proposition::condition_is(
             StoredConditionTerm::written_machine_comparison(
                 comparison_format,
                 relation,
                 [
                     MachineOperandView::Shared(cast),
-                    MachineOperandView::Old(&literal),
+                    MachineOperandView::Shared(&literal),
                 ],
             ),
             true,

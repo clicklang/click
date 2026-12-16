@@ -57,6 +57,7 @@ fn pointer_expressions_refuse_retained_scalar_matches_without_export() {
 
 #[test]
 fn logical_and_of_two_call_carriers_retains_both_operands() {
+    use crate::kernel::KernelTermExport;
     let _session = crate::kernel::VerificationSession::enter();
     let _scope = crate::kernel::eval::ConditionValueScope::enter();
     let calls = ["left_guard", "right_guard"]
@@ -78,8 +79,14 @@ fn logical_and_of_two_call_carriers_retains_both_operands() {
     let ExpressionOutcome::Value(ProgramValue::Int32(word)) = &paths[0].outcome else {
         panic!("expected one logical word");
     };
-    let written = word.export_written_word().unwrap();
-    let guard = written.bool_cast_operand().unwrap().root().unwrap();
+    let exports = KernelTermExport::machine_export_count();
+    let (format, condition) = word
+        .operand_view()
+        .boolean_conversion()
+        .expect("logical cast");
+    assert_eq!(format, crate::kernel::MachineIntegerType::Int32);
+    let guard = condition.root().unwrap();
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
     assert_eq!(
         guard.children(),
         &[

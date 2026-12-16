@@ -193,10 +193,7 @@ fn reflexive_variable_comparisons_do_not_walk_arithmetic_operands() {
             let _session = crate::kernel::VerificationSession::enter();
             let variable =
                 KernelTerm::variable(KernelType::Program(format.program_type()), Variable(999950));
-            let one = KernelTerm::retained_native_machine_operand(
-                format,
-                &crate::kernel::machine_integer::range::constant_word(format, &1.into()).unwrap(),
-            );
+            let one = crate::kernel::test_terms::machine_literal(format, 1);
             let mut arithmetic = variable.clone();
             for _ in 0..size {
                 arithmetic = KernelTerm::machine_binary_shared(
@@ -252,13 +249,8 @@ fn bitwise_conditional_arms_read_only_fixed_roots() {
             let _session = crate::kernel::VerificationSession::enter();
             let variable =
                 KernelTerm::variable(KernelType::Program(format.program_type()), Variable(999970));
-            let literal = |n: u64| {
-                KernelTerm::retained_native_machine_operand(
-                    format,
-                    &crate::kernel::machine_integer::range::constant_word(format, &n.into())
-                        .unwrap(),
-                )
-            };
+            let literal =
+                |n: u64| crate::kernel::test_terms::machine_literal(format, u128::from(n));
             let guard = KernelTerm::variable(KernelType::Bool, Variable(999971));
             let mut arithmetic = variable.clone();
             for _ in 0..size {
@@ -321,13 +313,8 @@ fn machine_comparison_and_guard_reads_are_bounded_on_hits_and_misses() {
                 KernelTerm::variable(KernelType::Program(format.program_type()), Variable(999980));
             let other =
                 KernelTerm::variable(KernelType::Program(format.program_type()), Variable(999981));
-            let literal = |n: u64| {
-                KernelTerm::retained_native_machine_operand(
-                    format,
-                    &crate::kernel::machine_integer::range::constant_word(format, &n.into())
-                        .unwrap(),
-                )
-            };
+            let literal =
+                |n: u64| crate::kernel::test_terms::machine_literal(format, u128::from(n));
             let mut arithmetic = variable.clone();
             for _ in 0..size {
                 arithmetic =
@@ -452,9 +439,7 @@ fn machine_comparison_and_guard_reads_are_bounded_on_hits_and_misses() {
                 );
                 if format.format().is_signed() {
                     let minus_one =
-                        crate::kernel::machine_integer::range::constant_word(format, &(-1).into())
-                            .unwrap();
-                    let minus_one = KernelTerm::retained_native_machine_operand(format, &minus_one);
+                        crate::kernel::test_terms::machine_literal(format, format.format().mask());
                     let exceptional = operation(variable.clone(), minus_one);
                     assert!(
                         bounded_comparison_operand(format, format, V::Shared(&exceptional), true)

@@ -5847,15 +5847,15 @@ mod checked_uint64_owning_tests {
         use std::hash::{DefaultHasher, Hash, Hasher};
 
         let _session = crate::kernel::VerificationSession::enter();
-        let variable = OldMachineTerm::var(Variable(994_601));
-        let one = OldMachineTerm::uint64_constant(1f64.to_bits());
-        let operand =
-            KernelFloatType::Float64.written_binary(FloatBinaryOperator::Add, [&variable, &one]);
-        let expected = OldMachineTerm::opaque_conversion("c_float64_to_uint64", operand.clone());
+        let format = KernelFloatType::Float64;
+        let variable = KernelTerm::variable(
+            crate::kernel::KernelType::Program(ProgramType::Float64),
+            Variable(994_601),
+        );
+        let one = format.literal_from_bits(1f64.to_bits());
+        let root =
+            KernelTerm::float_binary(format, FloatBinaryOperator::Add, [variable, one]).unwrap();
         let mut obligations = Vec::new();
-        let root = KernelTermImport::default().float(KernelFloatType::Float64, &operand);
-        // Construct the two bounds before any attempt to discharge them.
-        // The ordinary prover can still inspect the written float inputs.
         let mut domains = Vec::new();
         let exports = KernelTermExport::float_export_count();
         let explicit = float_to_integer_conversion_value(
@@ -5892,12 +5892,21 @@ mod checked_uint64_owning_tests {
         assert_eq!(obligations.len(), 2);
         assert!(matches!(value.operand_root().node(),
             KernelTermNode::FloatConvert { source: ProgramType::Float64, destination: ProgramType::UInt64, operand } if operand == &root));
-        let mut native_hash = DefaultHasher::new();
-        let mut retained_hash = DefaultHasher::new();
-        expected.hash(&mut native_hash);
-        value.hash(&mut retained_hash);
-        assert_eq!(retained_hash.finish(), native_hash.finish());
-        assert_eq!(value.export_written_word(), Some(expected));
+        assert_eq!(
+            value.operand_root().numeric_conversion_parts(),
+            Some(("c_float64_to_uint64".into(), &root))
+        );
+        // Independent written order: a unary word call (6), then its float arithmetic input (13).
+        let mut expected = DefaultHasher::new();
+        6isize.hash(&mut expected);
+        "c_float64_to_uint64".hash(&mut expected);
+        1usize.hash(&mut expected);
+        13isize.hash(&mut expected);
+        root.scalar_storage_key().hash(&mut expected);
+        let mut retained = DefaultHasher::new();
+        value.hash(&mut retained);
+        assert_eq!(retained.finish(), expected.finish());
+        assert_eq!(KernelTermExport::float_export_count(), exports);
     }
 
     #[test]

@@ -1071,19 +1071,25 @@ fn pure_function_application_retains_symbolic_algebraic_argument() {
     .expect("an ADT argument should remain one typed term");
 
     assert_eq!(paths.len(), 1);
-    let ProgramValue::Int32(word) = &paths[0].value.clone().into_native() else {
+    let exports = KernelTermExport::machine_export_count();
+    let algebraic_exports = KernelTermExport::algebraic_export_count();
+    let root = paths[0].value.shared().expect("typed call result");
+    assert_eq!(root.ty(), &KernelType::Program(ProgramType::Int32));
+    let KernelTermNode::Call { name, arguments } = root.node() else {
         panic!("pure call should remain an application");
     };
-    let written = word.export_written_word();
-    let Some(OldMachineTerm::ClickFunctionApplication { arguments, .. }) = written.as_ref() else {
-        panic!("pure call should remain an application");
-    };
+    assert_eq!(name, "tag");
     assert_eq!(
-        arguments,
-        &[PureFunctionArgument::algebraic(AlgebraicTerm {
-            algebraic_type,
-            node: AlgebraicTermNode::Variable(Variable(61)),
-        })]
+        arguments.as_slice(),
+        &[KernelTerm::variable(
+            KernelType::Algebraic(algebraic_type),
+            Variable(61)
+        )]
+    );
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+    assert_eq!(
+        KernelTermExport::algebraic_export_count(),
+        algebraic_exports
     );
 }
 

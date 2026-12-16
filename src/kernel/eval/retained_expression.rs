@@ -6170,19 +6170,16 @@ mod tests {
                 literal_format
             };
             let compare = |relation, bits| {
-                let endpoint = literal_format
-                    .constant_term(MachineIntegerConstant::from_term_bits(
-                        literal_format.format(),
-                        bits,
-                    ))
-                    .unwrap();
+                let endpoint = crate::kernel::KernelMachineLiteral::constant_term(
+                    MachineIntegerConstant::from_term_bits(literal_format.format(), bits),
+                );
                 Proposition::condition_is(
                     StoredConditionTerm::machine_compare(
                         comparison_format,
                         relation,
                         [
                             crate::kernel::MachineOperandView::Old(&word),
-                            crate::kernel::MachineOperandView::Old(&endpoint),
+                            crate::kernel::MachineOperandView::Shared(&endpoint),
                         ],
                     ),
                     true,

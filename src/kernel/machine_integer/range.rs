@@ -79,16 +79,3 @@ pub(crate) fn observation_range(value: &SharedMachineIntegerTerm) -> (BigInt, Bi
         _ => range(value.ty()),
     }
 }
-
-/// The word that spells the constant `value` at `ty`, or `None` when
-/// `value` is outside `ty`'s range.
-#[cfg(test)]
-pub(crate) fn constant_word(
-    ty: MachineIntegerType,
-    value: &BigInt,
-) -> Option<crate::kernel::OldMachineTerm> {
-    ty.constant_term(crate::kernel::MachineIntegerConstant::from_integer(
-        ty.format(),
-        value,
-    )?)
-}
