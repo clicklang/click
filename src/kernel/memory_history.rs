@@ -721,10 +721,10 @@ fn root_plan(term: &KernelTerm, stage: RootStage) -> RootPlan<'_> {
                 );
             }
             match term.written_argument() {
-                Some(PureFunctionArgument::SharedMachine(value)) => {
-                    RootPlan::Input(value.producer().clone())
-                }
-                Some(PureFunctionArgument::Value(value))
+                Some(PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(
+                    value,
+                ))) => RootPlan::Input(value.producer().clone()),
+                Some(crate::kernel::program_argument!(value))
                     if let Some((_, root)) = value.written_integer_root() =>
                 {
                     RootPlan::Input(root.clone())
@@ -1436,8 +1436,8 @@ fn canonical_memory_deep_uncached(memory: &SymbolicMemory) -> SymbolicMemory {
                 .insert((key, *program_type), value);
             continue;
         }
-        // TODO(M5-delete): X root node for a Boolean or float cell value and
-        // a wide pointer's written element count.
+        // TODO(M5): Keep booleans, floats and wide pointer counts on their typed roots during
+        // memory mapping.
         let mapped = match value.native() {
             ProgramValue::PointerInteger(record) => {
                 ProgramValue::PointerInteger(PointerIntegerValue {
@@ -5631,7 +5631,7 @@ fn retained_casts_and_conditionals_preserve_source_widths_and_guards() {
             KernelTerm::machine_word(narrow, 3),
         ],
     );
-    let expected_guard = StoredConditionTerm::from_written_machine_comparison(
+    let expected_guard = StoredConditionTerm::written_machine_comparison(
         narrow,
         CompareRelation::LessThan,
         [&expected_sum, &KernelTerm::machine_word(narrow, 4)].map(MachineOperandView::Shared),
@@ -7549,8 +7549,7 @@ pub(super) fn condition_with_canonicalized_loads(
     ) {
         return None;
     }
-    // A retained operand takes the root walk's structural pass; a written
-    // operand is still a written word.
+    // Apply the structural pass to both retained operand roots.
     let operands = operands.map(|operand| {
         let root = KernelTerm::written_machine_operand_view(format, operand);
         structural_root(&root)
@@ -9004,7 +9003,7 @@ fn certified_scalar_store_equations_name_the_read_at_its_actual_width() {
         assert_eq!(
             equations,
             vec![Proposition::condition_is(
-                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                crate::kernel::StoredConditionTerm::written_machine_comparison(
                     if format == MachineIntegerType::UInt64 {
                         MachineIntegerType::Int64
                     } else {

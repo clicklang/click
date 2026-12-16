@@ -221,7 +221,9 @@ fn common_call_root_readings_keep_wide_refusals_and_borrow_arguments() {
         assert_eq!(name, "borrowed_call");
         let identity = root.machine_call_identity().unwrap();
         let selected = KernelTermExport::default().machine_call_arguments(arguments);
-        let [PureFunctionArgument::SharedMachine(arg)] = selected.as_slice() else {
+        let [PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(arg))] =
+            selected.as_slice()
+        else {
             panic!("retained machine argument")
         };
         assert_eq!(arg.shared_operand(), Some(&roots::int32_variable(995810)));
@@ -411,7 +413,8 @@ fn check_call_argument(value: ProgramValue, expected: &KernelTerm) {
     let payload = call_arguments(vec![argument]).pop().unwrap();
     let explicit = KernelTermExport::default().argument(expected).unwrap();
     for slot in [payload, stored.pure_call_argument(), explicit] {
-        let PureFunctionArgument::SharedMachine(word) = &slot else {
+        let PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(word)) = &slot
+        else {
             panic!("expected a shared {format:?} argument");
         };
         assert_eq!(word.ty(), format);
@@ -578,7 +581,7 @@ fn word64_mixed_spec_arguments_keep_nested_signed_and_unsigned_keys() {
                 "nested_result".into(),
                 vec![
                     PureFunctionArgument::Integer(IntegerTerm::constant_i64(3).into()),
-                    PureFunctionArgument::Value(input.clone()),
+                    PureFunctionArgument::from(input.clone()),
                 ],
             )
             .unwrap();
@@ -620,7 +623,9 @@ fn word64_mixed_spec_arguments_check_the_selected_key_before_dropping_a_descript
     let exports = KernelTermExport::machine_export_count();
     let arg = SpecCallArgument::from_value(SpecValue::Native(value.clone()));
     let payload = call_arguments(vec![arg]).pop().unwrap();
-    let PureFunctionArgument::SharedMachine(selected) = &payload else {
+    let PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(selected)) =
+        &payload
+    else {
         panic!("selected direct call");
     };
     assert_eq!(selected.producer().id(), direct.id());
@@ -658,7 +663,7 @@ fn word64_mixed_spec_arguments_check_the_selected_key_before_dropping_a_descript
     check_call_argument(selected.clone(), root);
     let arg = SpecCallArgument::from_value(SpecValue::Native(selected.clone()));
     let payload = call_arguments(vec![arg]).pop().unwrap();
-    assert_eq!(payload, PureFunctionArgument::Value(selected.clone()));
+    assert_eq!(payload, PureFunctionArgument::from(selected.clone()));
     let imported = KernelTermImport::default().argument(&payload);
     assert_eq!(imported.id(), root.id());
     assert_eq!(
@@ -693,14 +698,16 @@ fn word64_spec_arguments_preserve_address_metadata_and_complete_word_refusals() 
             );
             let numeric = roots::machine_value(format, root.clone());
             check_call_argument(numeric.clone(), &root);
-            let descriptor = PureFunctionArgument::Value(numeric.clone());
+            let descriptor = PureFunctionArgument::from(numeric.clone());
             for input in [SpecValue::Native(numeric), SpecValue::Shared(root.clone())] {
                 let argument = SpecCallArgument::from_value(input);
                 let (operand, selected) = argument.clone().into_typed_call_operand();
                 assert_eq!(operand, root);
                 assert_eq!(selected.unwrap().producer().id(), root.id());
                 let payload = call_arguments(vec![argument]).pop().unwrap();
-                let PureFunctionArgument::SharedMachine(word) = &payload else {
+                let PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(word)) =
+                    &payload
+                else {
                     panic!("projected address argument")
                 };
                 assert_eq!(payload, descriptor);
@@ -719,7 +726,9 @@ fn word64_spec_arguments_preserve_address_metadata_and_complete_word_refusals() 
         let payload = call_arguments(vec![SpecCallArgument::from_value(SpecValue::Native(
             complete.clone(),
         ))]);
-        assert!(matches!(&payload[0], PureFunctionArgument::Value(value) if value == &complete));
+        assert!(
+            matches!(&payload[0], crate::kernel::program_argument!(value) if value == &complete)
+        );
         assert!(
             ProgramValue::machine_call(format, "reject_pointer_word".into(), payload).is_none()
         );
@@ -745,7 +754,9 @@ fn full_width_arguments_keep_high_bits_and_written_call_refusals() {
             assert!(call_cast_refused(&path.value, format.program_type()));
             let argument = SpecCallArgument::from_value(path.value.clone());
             let payload = call_arguments(vec![argument]);
-            let [PureFunctionArgument::SharedMachine(word)] = payload.as_slice() else {
+            let [PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(word))] =
+                payload.as_slice()
+            else {
                 panic!("shared wide call argument")
             };
             assert_eq!(word.ty(), format);

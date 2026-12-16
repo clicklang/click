@@ -612,9 +612,9 @@ fn exact_call_lookup_retains_shared_argument_prefixes() {
         let fact = |term| {
             Proposition::condition_is(root_condition::int32_equal(term, int32_literal(0)), true)
         };
-        let source = fact(call(PureFunctionArgument::Value(int32_value(inner))));
+        let source = fact(call(PureFunctionArgument::from(int32_value(inner))));
         let requested = fact(call(PureFunctionArgument::from(retained)));
-        // A fact over either word argument form is the same fact.
+        // The value and its observation construct the same argument and fact.
         assert_eq!(source, requested);
         let facts = PureFactStore::from_ordered(&[source]);
         let exports = KernelTermExport::machine_export_count();

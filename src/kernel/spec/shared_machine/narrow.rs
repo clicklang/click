@@ -76,7 +76,7 @@ pub(super) fn execution_shift_left(
     let written = match count {
         SpecValue::Native(value) => Some(value),
         SpecValue::Shared(root) => match root.written_argument() {
-            Some(PureFunctionArgument::Value(value)) => Some(value),
+            Some(crate::kernel::program_argument!(value)) => Some(value),
             _ => None,
         },
     };

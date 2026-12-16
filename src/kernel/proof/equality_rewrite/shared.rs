@@ -659,7 +659,7 @@ pub(in crate::kernel) fn transport_node(
 mod exact_normalization;
 pub(crate) use exact_normalization::{normalize_node, normalize_selected_node};
 
-/// Canonicalize an exact held read without opening its compatibility word.
+/// Rebuild a word call from its canonical inputs, folding literal float conversions.
 fn rebuilt_call(
     ty: T,
     name: &str,
@@ -1569,7 +1569,7 @@ mod tests {
             true,
         );
         let equality = Proposition::condition_is(
-            StoredConditionTerm::from_written_machine_comparison(
+            StoredConditionTerm::written_machine_comparison(
                 T::Int32,
                 CompareRelation::Equal,
                 [&source_root, &replacement_root].map(MachineOperandView::Shared),

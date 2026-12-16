@@ -722,13 +722,13 @@ impl TermRewrite<'_> {
         {
             let root = producer
                 .written_operand_root()
-                .expect("boxed numeric operand");
+                .expect("retained numeric operand");
             let replacement = if let Some(float) = FloatOperandView::from_shared(root) {
                 let rewritten = self.float_root(float);
                 (rewritten != *root).then(|| float.format().retain(rewritten))
             } else {
                 let format = MachineIntegerType::from_program_type(producer.program_type())
-                    .expect("boxed machine integer");
+                    .expect("retained machine integer");
                 self.rewritten_machine_value(format, root)
             };
             let producer = match replacement {
@@ -2680,7 +2680,9 @@ mod call_tests {
                         producer: selected,
                         output: b,
                     },
-                    ApplicationSlot::Input(PureFunctionArgument::SharedMachine(shared)),
+                    ApplicationSlot::Input(PureFunctionArgument::SharedMachine(
+                        crate::kernel::MachineCallArgument(shared),
+                    )),
                 ],
             ) = inner.parts()
             else {
@@ -3310,7 +3312,9 @@ mod call_tests {
         let result = result.captured_machine_application().unwrap();
         assert_eq!(result.name(), name);
         assert_eq!(result.arity(), 2);
-        let PureFunctionArgument::SharedMachine(word) = result.argument(0) else {
+        let PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(word)) =
+            result.argument(0)
+        else {
             panic!("machine argument sort");
         };
         assert_eq!(word.ty(), format);

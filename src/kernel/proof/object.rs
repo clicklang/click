@@ -3846,7 +3846,7 @@ mod tests {
                 Proposition::Implies(
                     Box::new(Proposition::And(
                         Box::new(Proposition::condition_is(
-                            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                            crate::kernel::StoredConditionTerm::written_machine_comparison(
                                 MachineIntegerType::Int32,
                                 CompareRelation::LessEqual,
                                 [
@@ -3857,7 +3857,7 @@ mod tests {
                             true,
                         )),
                         Box::new(Proposition::condition_is(
-                            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                            crate::kernel::StoredConditionTerm::written_machine_comparison(
                                 MachineIntegerType::Int32,
                                 CompareRelation::LessEqual,
                                 [

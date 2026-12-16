@@ -365,7 +365,7 @@ impl<'a> BooleanOperandView<'a> {
 
 impl KernelTerm {
     pub(crate) fn old_boolean_value(&self) -> Option<&ProgramValue> {
-        let PureFunctionArgument::Value(value) = self.old_boolean_argument()? else {
+        let crate::kernel::program_argument!(value) = self.old_boolean_argument()? else {
             unreachable!("Boolean storage descriptor")
         };
         Some(value)

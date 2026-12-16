@@ -2958,7 +2958,6 @@ fn describe_index_root(term: &IndexRoot, parameter_binding: ParameterBinding<'_>
 fn diagnostic_index_root(view: MachineOperandView<'_>) -> IndexRoot {
     match view {
         MachineOperandView::Shared(root) => root.clone(),
-        // TODO(M5-delete): a supplied written word goes with `MachineOperandView::Old`.
     }
 }
 

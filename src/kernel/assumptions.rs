@@ -4085,8 +4085,8 @@ impl PureFactContext {
                 AlgebraicOperand::Root(root) if AlgebraicArgument::is_root_argument(root) => {
                     PureFunctionArgument::Algebraic(AlgebraicArgument::from_root(root.clone()))
                 }
-                // TODO(M5-delete): an argument formed from a root with a
-                // written argument form, or a rootless term, is written.
+                // Use the retained algebraic form for a rootless argument or a root with an
+                // explicit argument descriptor.
                 AlgebraicOperand::Root(root) => PureFunctionArgument::algebraic(
                     crate::kernel::KernelTermExport::default()
                         .algebraic(root)
@@ -13619,7 +13619,7 @@ mod integer_observation_tests {
         // A native order the forward map spells the other way round, as
         // `x >= 1` is stated beside `1 <= x`, reads back as the same bound.
         let mirrored = Proposition::condition_is(
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            crate::kernel::StoredConditionTerm::written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::GreaterEqual,
                 [
@@ -13642,7 +13642,7 @@ mod integer_observation_tests {
         // `x >= 32u64` and a false `0u64 < x` read as their bounds.
         for (fact, reading) in [
             (
-                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                crate::kernel::StoredConditionTerm::written_machine_comparison(
                     MachineIntegerType::UInt64,
                     CompareRelation::GreaterEqual,
                     [
@@ -13654,7 +13654,7 @@ mod integer_observation_tests {
                     .written(constant(32), observe(MachineIntegerType::UInt64, 1)),
             ),
             (
-                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                crate::kernel::StoredConditionTerm::written_machine_comparison(
                     MachineIntegerType::UInt64,
                     CompareRelation::LessThan,
                     [
@@ -13947,7 +13947,7 @@ mod execution_variable_ceiling_tests {
         let memory = SymbolicMemory::new()
             .with_block("a", 8)
             .store(word(0), ProgramValue::int32_variable(variable));
-        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+        crate::kernel::StoredConditionTerm::written_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
             [
@@ -14951,7 +14951,7 @@ mod shared_load_atom_comparison_tests {
         context.equality_graph.add_checked_read_equality(&alias, &b);
         for (left, right) in [(&a, &alias), (&alias, &a)] {
             let operands = [left, right].map(crate::kernel::test_terms::integer_address);
-            let claim = StoredConditionTerm::from_written_machine_comparison(
+            let claim = StoredConditionTerm::written_machine_comparison(
                 MachineIntegerType::Int64,
                 CompareRelation::Equal,
                 operands
@@ -15579,8 +15579,8 @@ mod shared_load_atom_comparison_tests {
                     else {
                         unreachable!()
                     };
-                    // Fixed-size atom adapters may retain a native variable;
-                    // symbolic arithmetic must never acquire a boxed tree.
+                    // A leaf may retain a native variable. A symbolic operation
+                    // must leave its output cache empty.
                     if observation.operand_view().binary().is_some() {
                         assert!(!observation.has_boxed_operand(), "{ty:?} {operation:?}");
                     }

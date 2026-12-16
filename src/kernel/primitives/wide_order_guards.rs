@@ -258,7 +258,7 @@ mod tests {
                 if let Some((index, premises)) = rule {
                     expected[index] = Some(premises);
                 }
-                let native = StoredConditionTerm::from_written_machine_comparison(
+                let native = StoredConditionTerm::written_machine_comparison(
                     T::UInt64,
                     relation,
                     [V::Shared(&a), V::Shared(&b)],
@@ -286,7 +286,7 @@ mod tests {
                 assert_eq!(KernelTermExport::machine_export_count(), exports);
             }
         }
-        let reversed = StoredConditionTerm::from_written_machine_comparison(
+        let reversed = StoredConditionTerm::written_machine_comparison(
             T::UInt64,
             R::GreaterEqual,
             [V::Shared(&n), V::Shared(&k)],

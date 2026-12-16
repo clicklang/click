@@ -845,22 +845,36 @@ fn native_and_shared_word_arguments_have_the_same_typed_call_congruence() {
         )
         .unwrap(),
     );
-    let native = PureFunctionArgument::Value(int32_value(word));
+    let native = PureFunctionArgument::from(int32_value(word));
     assert_eq!(native.machine_identity(), shared.machine_identity());
     let native_application =
         crate::kernel::SharedPureApplication::intern("typed_call".into(), vec![native.clone()]);
     let shared_application =
         crate::kernel::SharedPureApplication::intern("typed_call".into(), vec![shared.clone()]);
     assert_eq!(native_application, shared_application);
-    let retained = native_application.written_machine_argument(0).unwrap();
-    assert_eq!(retained.written_operand_root(), Some(&root));
-    assert!(!native_application.has_written_scalar_argument_output(0));
+    assert!(native_application.written_machine_argument(0).is_none());
     assert!(shared_application.written_machine_argument(0).is_none());
-    for application in [&native_application, &shared_application] {
+    let retained = crate::kernel::SharedPureApplication::retained_slot_fixture(
+        "typed_call".into(),
+        &[crate::kernel::ApplicationSlot::scalar_fixture(int32_value(
+            root.clone(),
+        ))],
+        crate::kernel::DeclaredResultType::none(),
+    );
+    assert_eq!(retained, shared_application);
+    assert_eq!(
+        retained
+            .written_machine_argument(0)
+            .unwrap()
+            .written_operand_root(),
+        Some(&root)
+    );
+    assert!(!retained.has_written_scalar_argument_output(0));
+    for application in [&native_application, &shared_application, &retained] {
         let input = application.arguments()[0].machine_input().unwrap();
         assert_eq!(input.producer().id(), root.id());
     }
-    assert!(native_application.has_written_scalar_argument_output(0));
+    assert!(retained.has_written_scalar_argument_output(0));
     let held = eq(call("typed_call", vec![native]), var(998_731));
     let context = PureFactContext::new().assume_proposition(held);
     let exports = crate::kernel::KernelTermExport::machine_export_count();

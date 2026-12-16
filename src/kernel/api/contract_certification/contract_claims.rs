@@ -559,7 +559,7 @@ fn retained_values_equal_for_memory_resolution(
             .pointer_payload()
             .map(|pointer| pointer.export().expect("retained pointer result"))
             .or_else(|| match root.written_argument()? {
-                PureFunctionArgument::Value(ProgramValue::Pointer(pointer)) => {
+                crate::kernel::program_argument!(ProgramValue::Pointer(pointer)) => {
                     Some(pointer.clone())
                 }
                 _ => None,

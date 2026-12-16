@@ -120,7 +120,7 @@ fn written_order_premises_select_retained_promoted_call_bounds() {
             } else {
                 roots::int32_literal(48)
             };
-            let fact = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            let fact = crate::kernel::StoredConditionTerm::written_machine_comparison(
                 format,
                 CompareRelation::LessEqual,
                 [

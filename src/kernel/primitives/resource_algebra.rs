@@ -14563,8 +14563,7 @@ impl ResourceFact {
         }
     }
 
-    /// Whether this owns a quantity written as the signed literal `1`,
-    /// read from the stored operand without building its old word.
+    /// Whether the stored quantity is the signed 32-bit literal one.
     pub(crate) fn owned_quantity_is_unit(&self) -> bool {
         self.owned_quantity_stored().is_some_and(|quantity| {
             quantity.operand_view().written_literal_bits() == Some((MachineIntegerType::Int32, 1))

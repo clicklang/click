@@ -22,8 +22,6 @@ impl BooleanStorageKey {
         root.scalar_storage_key().into_boolean()
     }
 
-    // TODO(M5-delete): keys the old word `matches_written_integer` compares.
-
     pub(super) fn shared(root: &KernelTerm) -> Self {
         if root.ty() == &KernelType::Program(ProgramType::Bool) {
             return match root.node() {
@@ -33,7 +31,7 @@ impl BooleanStorageKey {
                 KernelTermNode::NativeDescriptor(_)
                 | KernelTermNode::ObservedArgument(_)
                 | KernelTermNode::CallArgument(_) => {
-                    let Some(PureFunctionArgument::Value(ProgramValue::Bool(word))) =
+                    let Some(crate::kernel::program_argument!(ProgramValue::Bool(word))) =
                         root.written_argument()
                     else {
                         unreachable!("raw Boolean argument");

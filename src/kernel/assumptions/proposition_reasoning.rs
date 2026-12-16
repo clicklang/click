@@ -2671,16 +2671,11 @@ impl PureFactContext {
         upper: MachineOperandView<'_>,
         strict: bool,
     ) -> Option<OrderDerivationStep> {
-        if let Some(source) = self.signed_order_bounds.exact_source(lower, upper, strict) {
-            return Some(OrderDerivationStep {
+        self.signed_order_bounds
+            .exact_source(lower, upper, strict)
+            .map(|source| OrderDerivationStep {
                 premise: source.clone(),
-            });
-        }
-        // Already-native callers retain the historical direct-condition
-        // constructor spellings. This boundary never exports a shared query.
-        match (lower, upper) {
-            _ => None,
-        }
+            })
     }
 
     fn exact_direct_operand_order_step(
@@ -4955,7 +4950,7 @@ mod annotated_alignment_conflict_tests {
             ),
         );
         let equal = |left: &crate::kernel::KernelTerm, right: &crate::kernel::KernelTerm| {
-            StoredConditionTerm::from_written_machine_comparison(
+            StoredConditionTerm::written_machine_comparison(
                 MachineIntegerType::Int64,
                 CompareRelation::Equal,
                 [View::Shared(left), View::Shared(right)],
@@ -5821,7 +5816,7 @@ mod atomic_memo_determinism_tests {
     }
 }
 
-/// The same operand in one form: one shared root, or one written word.
+/// Compare the retained operand roots.
 fn same_operand(left: MachineOperandView<'_>, right: MachineOperandView<'_>) -> bool {
     match (left, right) {
         (MachineOperandView::Shared(left), MachineOperandView::Shared(right)) => left == right,

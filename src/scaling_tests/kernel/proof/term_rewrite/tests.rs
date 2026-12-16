@@ -2397,8 +2397,6 @@ fn retained_rewrite_replacements_do_not_reindex_growing_prefixes() {
     }
 }
 
-// TODO(M5-delete): S2. Stays on written words until an int32 program value
-// can be retained over a read root.
 #[test]
 fn resource_read_collection_scales_with_selected_arguments() {
     let mut work = Vec::new();
@@ -2555,7 +2553,7 @@ fn compound_exact_replacement_ignores_only_call_argument_carrier() {
             SharedPureApplication::intern_fixture("compound_exact_call".into(), vec![argument]);
         KernelTermImport::default().machine_call(format, &application)
     };
-    let boxed_call = call(PureFunctionArgument::Value(int32_value(argument.clone())));
+    let boxed_call = call(PureFunctionArgument::from(int32_value(argument.clone())));
     let shared_call = call(PureFunctionArgument::from(
         SharedMachineIntegerTerm::from_shared(format, argument).unwrap(),
     ));
@@ -2666,7 +2664,9 @@ fn captured_call_replay_prepares_distinct_producers_and_preserves_slot_order() {
         assert_eq!(application.arity(), size);
         for i in 0..size {
             assert_eq!(before.argument(i), &children[i % 2]);
-            let PureFunctionArgument::SharedMachine(word) = application.argument(i) else {
+            let PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(word)) =
+                application.argument(i)
+            else {
                 panic!("expected a shared producer at {i}");
             };
             assert_eq!(word.ty(), format);

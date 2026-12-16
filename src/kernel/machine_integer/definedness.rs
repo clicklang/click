@@ -136,8 +136,7 @@ impl OverflowQueryView {
         ordinary_bounds(self.format, self.exact.clone())
     }
 
-    /// The operation's operands as the machine predicates over them read
-    /// them: a retained shared root, or the written word.
+    /// Borrow both operands with the same readings as the machine predicates.
     pub(crate) fn operand_views(&self) -> [MachineOperandView<'_>; 2] {
         self.operands
             .each_ref()
@@ -484,8 +483,6 @@ mod shared_query_tests {
         else {
             panic!("expected an observation and its literal bound");
         };
-        // TODO(M5-delete): remove this warm-cache check when the two
-        // descriptor output caches disappear.
         // Reading a bare variable warms the cache without changing its identity.
         let observed = IntegerTerm::Machine(machine.clone());
         assert!(std::ptr::eq(observed.value_read(), &observed));

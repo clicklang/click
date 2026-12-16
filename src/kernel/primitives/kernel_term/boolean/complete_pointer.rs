@@ -232,8 +232,8 @@ impl KernelTerm {
         }
     }
 
-    /// Compare the numeric operands without exposing an address application's
-    /// compatibility word. A selected load keeps its own point and decoding.
+    /// Compare the numeric operands of the retained addresses. Each load
+    /// keeps its own point and decoding.
     pub(crate) fn integer_address_equality(
         format: MachineIntegerType,
         addresses: [&SharedAddress; 2],

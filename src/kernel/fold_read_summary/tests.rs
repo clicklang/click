@@ -676,8 +676,8 @@ fn fold_interval_resolves_a_named_bound_at_its_selected_site_without_export() {
     );
     let [
         array,
-        PureFunctionArgument::SharedMachine(start),
-        PureFunctionArgument::SharedMachine(end),
+        PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(start)),
+        PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(end)),
     ] = call.arguments()
     else {
         panic!("shared fold bounds")

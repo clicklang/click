@@ -2788,8 +2788,7 @@ fn retained_overflow_word_key(operand: MachineOperandView<'_>) -> Option<Numeric
         // The native operator key already reads these same retained child keys.
         Node::MachineBinary { .. } | Node::MachineUnary { .. }
             if root.is_shared_machine_operand() => {}
-        // BooleanOperandView::overflow only exposes a boxed word call as a
-        // shared operand when its ordered nested slots passed the graph check.
+        // Overflow exposes a call only after its ordered slots pass the graph check.
         node @ Node::WrittenMachine(_) if node.written_word_slots().is_some() => {}
         _ => return None,
     }
@@ -3262,7 +3261,7 @@ fn stored_comparison_reuses_written_operands_on_a_warm_decision() {
         let root =
             KernelTerm::boolean_comparison_raw(format, relation, [value.clone(), value.clone()]);
         let view = BooleanOperandView::Shared(&root);
-        let written = StoredConditionTerm::from_written_machine_comparison(
+        let written = StoredConditionTerm::written_machine_comparison(
             format,
             relation,
             [
@@ -3312,7 +3311,7 @@ fn stored_comparison_memoizes_the_selected_read_over_write_answer() {
     let limit = KernelTerm::int32_literal(10);
     let root = KernelTerm::boolean_comparison_raw(format, relation, [load.clone(), limit.clone()]);
     let view = BooleanOperandView::Shared(&root);
-    let written = StoredConditionTerm::from_written_machine_comparison(
+    let written = StoredConditionTerm::written_machine_comparison(
         format,
         relation,
         [
@@ -3356,7 +3355,7 @@ fn stored_comparison_decision_cites_the_written_fact_without_export() {
     let left = crate::kernel::test_terms::int32_var(Variable(997_624));
     let right = crate::kernel::test_terms::int32_var(Variable(997_625));
     let relation = CompareRelation::Equal;
-    let fact = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+    let fact = crate::kernel::StoredConditionTerm::written_machine_comparison(
         MachineIntegerType::UInt32,
         relation,
         [

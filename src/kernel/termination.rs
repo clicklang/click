@@ -795,7 +795,6 @@ fn call_passes_witness_child(
             ProgramValue::typed_pointer(
                 Address::new(
                     AddressBase::ExternalArgument,
-                    // TODO(M5-delete): scaled offsets have no root constructor yet.
                     AddressOffset::int32_scaled(
                         SharedAddressOffset::exact_index(&KernelTerm::variable(
                             KernelType::Program(ProgramType::Int32),
@@ -2797,7 +2796,7 @@ impl RankingMachineTerm {
                 let written = match value {
                     ExecutionValue::Native(value) => value,
                     ExecutionValue::Shared(root) => match root.written_argument()? {
-                        PureFunctionArgument::Value(value) => value,
+                        crate::kernel::program_argument!(value) => value,
                         _ => return None,
                     },
                 };

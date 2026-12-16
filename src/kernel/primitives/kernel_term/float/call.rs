@@ -95,11 +95,18 @@ mod tests {
             };
             let integer = int32_add(int32_variable(1008200), int32_literal(1));
             let arguments = [
-                PureFunctionArgument::Value(int32_value(integer.clone())),
+                PureFunctionArgument::from(int32_value(integer.clone())),
                 PureFunctionArgument::from(
-                    SharedMachineIntegerTerm::from_shared(MachineIntegerType::Int32, integer)
-                        .unwrap(),
+                    SharedMachineIntegerTerm::from_shared(
+                        MachineIntegerType::Int32,
+                        integer.clone(),
+                    )
+                    .unwrap(),
                 ),
+                PureFunctionArgument::from(int32_value(int32_add(
+                    int32_literal(1),
+                    int32_variable(1008200),
+                ))),
             ];
             let roots = arguments.map(|argument| {
                 let seed = KernelTerm::float_call(
@@ -119,7 +126,7 @@ mod tests {
                 );
                 let expected = vec![
                     argument,
-                    PureFunctionArgument::Value(format.retain(seed.clone())),
+                    PureFunctionArgument::from(format.retain(seed.clone())),
                 ];
                 let declared =
                     DeclaredResultType::declared(KernelType::Program(format.program_type()));
@@ -155,13 +162,18 @@ mod tests {
                     .zip(&expected)
                 {
                     match (carrier, expected) {
-                        (Some(actual), PureFunctionArgument::SharedMachine(expected)) => {
+                        (
+                            Some(actual),
+                            PureFunctionArgument::SharedMachine(
+                                crate::kernel::MachineCallArgument(expected),
+                            ),
+                        ) => {
                             assert_eq!(actual, expected);
                             assert_eq!(actual.producer(), expected.producer());
                             assert_eq!(selected, expected.producer());
                             assert!(!actual.has_boxed_operand());
                         }
-                        (None, PureFunctionArgument::Value(expected)) => {
+                        (None, crate::kernel::program_argument!(expected)) => {
                             let actual = crate::kernel::ExecutionValue::Shared(selected.clone())
                                 .try_into_native()
                                 .unwrap();
@@ -177,9 +189,14 @@ mod tests {
                 );
                 root
             });
-            assert_ne!(roots[0], roots[1]);
+            assert_eq!(roots[0], roots[1]);
             assert!(
-                !FloatOperandView::Shared(&roots[0])
+                FloatOperandView::Shared(&roots[0])
+                    .syntax_equal(FloatOperandView::Shared(&roots[1]))
+            );
+            assert_ne!(roots[0], roots[2]);
+            assert!(
+                !FloatOperandView::Shared(&roots[2])
                     .syntax_equal(FloatOperandView::Shared(&roots[1]))
             );
         }

@@ -167,7 +167,7 @@ enum ApplicationArguments {
 /// One checked action for an argument at its original index.
 pub(in crate::kernel) enum ApplicationSlotRewrite {
     Keep,
-    BoxedMachine(KernelTerm),
+    MachineRoot(KernelTerm),
     Descriptor(PureFunctionArgument),
 }
 
@@ -236,10 +236,12 @@ impl ApplicationSlot {
 
     pub(in crate::kernel) fn new(argument: PureFunctionArgument) -> Self {
         match argument {
-            PureFunctionArgument::Value(value) if Self::retains_scalar(&value) => Self::Scalar {
-                producer: crate::kernel::RetainedProgramValue::boxed_scalar(value),
-                output: OnceLock::new(),
-            },
+            crate::kernel::program_argument!(value) if Self::retains_scalar(&value) => {
+                Self::Scalar {
+                    producer: crate::kernel::RetainedProgramValue::boxed_scalar(value),
+                    output: OnceLock::new(),
+                }
+            }
             other => Self::Input(other),
         }
     }
@@ -247,10 +249,7 @@ impl ApplicationSlot {
     fn retains_scalar(value: &ProgramValue) -> bool {
         matches!(
             value,
-            integer_c_value!(_)
-                | ProgramValue::Float32(_)
-                | ProgramValue::Float64(_)
-                | ProgramValue::PointerInteger(_)
+            ProgramValue::Float32(_) | ProgramValue::Float64(_) | ProgramValue::PointerInteger(_)
         )
     }
 
@@ -301,7 +300,7 @@ impl ApplicationSlot {
         matches!(root.node(), KernelTermNode::Match(_)).then_some(root)
     }
 
-    /// A boxed argument already owns the written match arms or call slots.
+    /// The scalar producer owns its match arms or call slots.
     pub(in crate::kernel) fn retained_compound_machine_argument(&self) -> Option<&KernelTerm> {
         let root = self.machine_producer()?.root()?;
         (matches!(
@@ -435,7 +434,7 @@ impl PureApplicationArgumentKey {
     }
 
     fn from_descriptor(argument: &PureFunctionArgument) -> Self {
-        if let PureFunctionArgument::Value(ProgramValue::Bool(word)) = argument
+        if let crate::kernel::program_argument!(ProgramValue::Bool(word)) = argument
             && let Some((MachineIntegerType::UInt8, condition)) = word.cast_operand()
             && let Some(identity) = BooleanOperandView::Shared(condition).call_identity()
         {
@@ -455,7 +454,7 @@ impl PureApplicationArgumentKey {
                 ),
             );
         }
-        if let PureFunctionArgument::Value(value) = argument
+        if let crate::kernel::program_argument!(value) = argument
             && let Some(crate::kernel::FloatOperandView::Shared(root)) =
                 crate::kernel::FloatOperandView::from_value(value)
         {
@@ -601,7 +600,7 @@ impl SharedPureApplication {
         // Calls with retained scalar producers assemble a slice on request.
         let arguments = if arguments
             .iter()
-            .any(|argument| matches!(argument, PureFunctionArgument::Value(value) if ApplicationSlot::retains_scalar(value)))
+            .any(|argument| matches!(argument, crate::kernel::program_argument!(value) if ApplicationSlot::retains_scalar(value)))
         {
             ApplicationArguments::Slots {
                 slots: arguments.into_iter().map(ApplicationSlot::new).collect(),
@@ -630,8 +629,8 @@ impl SharedPureApplication {
         }))
     }
 
-    /// Rebuild the ordered payload with the existing written-slot keys. A
-    /// retained boxed replacement remains a boxed argument on explicit output.
+    /// Rebuild in argument order. Preserve the original slot kind and derive
+    /// its key from the replacement producer or descriptor.
     pub(in crate::kernel) fn rebuild_slots(
         &self,
         rewrites: Vec<ApplicationSlotRewrite>,
@@ -661,7 +660,7 @@ impl SharedPureApplication {
                         ApplicationSlot::Input(self.descriptor_argument(index)?.clone())
                     }
                 }
-                Rewrite::BoxedMachine(root) => {
+                Rewrite::MachineRoot(root) => {
                     let original = self.written_machine_argument(index)?;
                     if root.ty() != &KernelType::Program(original.program_type())
                         || !root.is_shared_machine_operand()
@@ -677,16 +676,20 @@ impl SharedPureApplication {
                     match (self.descriptor_argument(index)?, &replacement) {
                         (PureFunctionArgument::Integer(_), PureFunctionArgument::Integer(_)) => {}
                         (
-                            PureFunctionArgument::SharedMachine(before),
-                            PureFunctionArgument::SharedMachine(after),
+                            PureFunctionArgument::SharedMachine(
+                                crate::kernel::MachineCallArgument(before),
+                            ),
+                            PureFunctionArgument::SharedMachine(
+                                crate::kernel::MachineCallArgument(after),
+                            ),
                         ) if before.ty() == after.ty() => {}
                         _ => return None,
                     }
                     ApplicationSlot::Input(replacement)
                 }
             };
-            // A rebuild must not materialize a kept or new boxed argument just
-            // to compute its key. Unsupported scalar shapes use the old path.
+            // Read the key directly from the slot. A scalar without a key
+            // cannot participate in this rebuild.
             let key = match &slot {
                 ApplicationSlot::Scalar { producer, .. } => {
                     PureApplicationArgumentKey::from_scalar_producer(producer)?
@@ -794,9 +797,8 @@ impl SharedPureApplication {
         Self::intern_declared(name, arguments, crate::kernel::DeclaredResultType::int32())
     }
 
-    /// Re-intern a Click function call from a carrier that kept its declared
-    /// result type: an old call, a written call or a call node's leaf. A
-    /// carrier that lost it names a producer that dropped the declaration.
+    /// Re-intern a Click call with its original result declaration. Every
+    /// producer must preserve that declaration.
     #[track_caller]
     pub(crate) fn intern_carried(
         name: String,
@@ -906,8 +908,9 @@ impl SharedPureApplication {
                 // selects its application identity. Admission just computed it
                 // for this exact producer. Captured applications keep their
                 // own arguments and still go through the ordinary reader.
-                if let Some(PureFunctionArgument::SharedMachine(word)) =
-                    inputs.and_then(|inputs| inputs.get(root))
+                if let Some(PureFunctionArgument::SharedMachine(
+                    crate::kernel::MachineCallArgument(word),
+                )) = inputs.and_then(|inputs| inputs.get(root))
                     && matches!(root.node(), KernelTermNode::Call { .. })
                     && !root.mentions_binder()
                     && root.captured_machine_application().is_none()
@@ -4179,7 +4182,7 @@ mod tests {
                 .rebuild_slots(vec![
                     Rewrite::Keep,
                     Rewrite::Keep,
-                    Rewrite::BoxedMachine(KernelTerm::machine_word(MachineIntegerType::UInt32, 7)),
+                    Rewrite::MachineRoot(KernelTerm::machine_word(MachineIntegerType::UInt32, 7)),
                 ])
                 .is_none()
         );
@@ -4187,7 +4190,7 @@ mod tests {
             source
                 .rebuild_slots(vec![
                     Rewrite::Keep,
-                    Rewrite::BoxedMachine(KernelTerm::machine_word(MachineIntegerType::UInt64, 7)),
+                    Rewrite::MachineRoot(KernelTerm::machine_word(MachineIntegerType::UInt64, 7)),
                     Rewrite::Keep,
                 ])
                 .is_none()
@@ -4198,7 +4201,7 @@ mod tests {
             .rebuild_slots(vec![
                 Rewrite::Keep,
                 Rewrite::Keep,
-                Rewrite::BoxedMachine(root.clone()),
+                Rewrite::MachineRoot(root.clone()),
             ])
             .unwrap();
         assert_ne!(rebuilt.payload_id(), source.payload_id());
@@ -4238,11 +4241,8 @@ mod tests {
 
     use std::collections::BTreeSet;
 
-    /// The shared root a lowering builds for `tree`: leaves as retained
-    /// operands, each operation and cast as its shared node over its children.
-    /// A machine value has one observation identity whether a producer
-    /// supplies it as a boxed tree or as a shared root, so a comparison can
-    /// hold the observation handle and compare operands by id.
+    /// The read descriptor and the stored read select the same guard, so the
+    /// conditional has one observation identity.
     #[test]
     fn stored_read_guards_keep_the_selected_conditional_observation() {
         use crate::kernel::{MachineOperandView::Shared, test_terms::int32_literal};
@@ -4257,7 +4257,7 @@ mod tests {
         let selected = read.producer(format);
         let zero = int32_literal(0);
         let before = KernelTermExport::machine_export_count();
-        let explicit = StoredConditionTerm::from_written_machine_comparison(
+        let explicit = StoredConditionTerm::written_machine_comparison(
             format,
             CompareRelation::Equal,
             [Shared(&selected), Shared(&zero)],
@@ -4387,7 +4387,7 @@ mod tests {
                 assert!(!application.has_native_call_output());
             }
             for (application, exact) in [(second, !exact_first), (first, exact_first)] {
-                let PureFunctionArgument::Value(ProgramValue::Float32(read)) =
+                let crate::kernel::program_argument!(ProgramValue::Float32(read)) =
                     application.argument(0)
                 else {
                     panic!("written float argument")
@@ -4472,8 +4472,9 @@ mod tests {
         assert_eq!(pointer.address(), &address);
         assert_eq!(pointer.object_class(), Some(class));
         assert!(at.written_read_key() == point.written_read_key());
-        let Some(ApplicationArgumentView::Descriptor(PureFunctionArgument::SharedMachine(word))) =
-            call.argument_slot(0)
+        let Some(ApplicationArgumentView::Descriptor(PureFunctionArgument::SharedMachine(
+            crate::kernel::MachineCallArgument(word),
+        ))) = call.argument_slot(0)
         else {
             panic!("selected machine descriptor")
         };

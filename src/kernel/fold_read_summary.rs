@@ -314,13 +314,10 @@ impl CheckedFoldReadSummary {
                         && self.parameter_types[position].pointee_type() == Some(*element_type)
                         && matches!(pointer, ProgramValue::Pointer(_))
                 }
-                PureFunctionArgument::SharedMachine(value) => {
+                PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(value)) => {
                     position != self.array_parameter
                         && *program_type == ProgramType::Int32
                         && value.ty() == MachineIntegerType::Int32
-                }
-                PureFunctionArgument::Value(ProgramValue::Int32(_)) => {
-                    position != self.array_parameter && *program_type == ProgramType::Int32
                 }
                 _ => false,
             };
@@ -345,7 +342,7 @@ impl CheckedFoldReadSummary {
                 .expect("an int32 literal endpoint"),
             ),
             FoldEndpointTemplate::Parameter(position) => match &arguments[position] {
-                PureFunctionArgument::SharedMachine(value)
+                PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(value))
                     if value.ty() == MachineIntegerType::Int32 =>
                 {
                     // Select a named load once. Other bounds already carry
@@ -358,14 +355,6 @@ impl CheckedFoldReadSummary {
                     } else {
                         Some(value.clone())
                     }
-                }
-                PureFunctionArgument::Value(ProgramValue::Int32(value)) => {
-                    // Resolve a registered load name at the same selection
-                    // boundary as an index used in the array address.
-                    Some(
-                        crate::kernel::eval::canonicalized_offset_index(value.operand_root())
-                            .expect("an int32 fold parameter"),
-                    )
                 }
                 _ => None,
             },

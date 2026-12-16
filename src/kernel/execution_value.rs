@@ -203,7 +203,9 @@ impl ExecutionValue {
                 }
                 matches!(
                     root.written_argument(),
-                    Some(PureFunctionArgument::Value(ProgramValue::PointerInteger(_)))
+                    Some(crate::kernel::program_argument!(
+                        ProgramValue::PointerInteger(_)
+                    ))
                 )
             }
         }
@@ -333,7 +335,7 @@ impl ExecutionValue {
         let Self::Shared(root) = self else {
             return None;
         };
-        let Some(PureFunctionArgument::Value(ProgramValue::Pointer(pointer))) =
+        let Some(crate::kernel::program_argument!(ProgramValue::Pointer(pointer))) =
             root.written_argument()
         else {
             return None;
@@ -676,7 +678,7 @@ impl ExecutionValue {
                 {
                     return KernelTermExport::machine_program_value(format, &term);
                 }
-                let PureFunctionArgument::Value(value) =
+                let crate::kernel::program_argument!(value) =
                     KernelTermExport::default().argument(&term)?
                 else {
                     unreachable!()
@@ -1778,8 +1780,8 @@ mod tests {
         }
     }
 
-    /// Calls over the two forms of one word argument are one native value
-    /// and one stored value, so refresh may keep either payload.
+    /// Calls built from the same word via its value and its observation have
+    /// equal native and stored values. Refresh may keep either payload.
     #[test]
     fn calls_over_the_two_word_argument_forms_are_one_native_value() {
         let _session = crate::kernel::VerificationSession::enter();
@@ -1792,7 +1794,7 @@ mod tests {
                 crate::kernel::DeclaredResultType::int32(),
             )))
         };
-        let native_argument = call(PureFunctionArgument::Value(ProgramValue::UInt32(
+        let native_argument = call(PureFunctionArgument::from(ProgramValue::UInt32(
             retained_uint32(argument.clone()),
         )));
         let shared_argument = call(PureFunctionArgument::from(shared_machine(
@@ -2200,9 +2202,6 @@ pub(crate) enum WrittenOperandLeaf {
 }
 
 impl WrittenOperandLeaf {
-    // TODO(M5-delete): import of a written leaf word for the still-old
-    // ingress paths (descriptor admission, exact keys, written slots).
-
     pub(in crate::kernel) fn leaf(&self) -> WrittenMachineLeaf {
         match self {
             Self::Variable(variable) => WrittenMachineLeaf::Variable(*variable.variable()),
@@ -2219,9 +2218,6 @@ impl WrittenOperandLeaf {
             Self::Literal(leaf) | Self::Shared(leaf) => leaf.word_argument(),
         }
     }
-
-    // TODO(M5-delete): the export behind `WrittenWordSlot::written` and the
-    // written compound's word output; dies with those old-word outputs.
 }
 
 /// The registered program value a written read reads at `carrier`.
@@ -2671,7 +2667,7 @@ impl RetainedProgramValue {
         use std::hash::Hash;
         match &self.0.value {
             StoredProgramPayload::PointerInteger { word, .. } => {
-                // PureFunctionArgumentIdentity::Value, including pointer evidence.
+                // Hash the entire program descriptor, including pointer evidence.
                 0isize.hash(state);
                 word.hash_native(state);
             }
@@ -2741,7 +2737,6 @@ impl RetainedProgramValue {
 
     /// Explicit compatibility output from a selected retained integer descriptor.
     /// The cache belongs to the boundary, outside the typed producer DAG.
-    // TODO(M5-delete): remove with `StoredMachineTerm::old_form`.
     #[cfg_attr(feature = "omt-census", track_caller)]
     pub(crate) fn old_form(&self) -> &ProgramValue {
         self.value().stored_native(&self.0.word_output)
@@ -2823,7 +2818,7 @@ mod owned_integer_tests {
                     "selected local read"
                 );
 
-                let boxed = PureFunctionArgument::Value(value);
+                let boxed = PureFunctionArgument::from(value);
                 let plain_identity =
                     SharedMachineIntegerTerm::registered_read_observation(format, &reads[index]);
                 assert_eq!(boxed.machine_identity(), Some(plain_identity));

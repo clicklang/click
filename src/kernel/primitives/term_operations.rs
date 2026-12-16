@@ -129,10 +129,8 @@ impl StoredConditionTerm {
         relation: CompareRelation,
         operands: [MachineOperandView<'_>; 2],
     ) -> Self {
-        let arguments = match operands {
-            // TODO(M5-delete): written word callers request the width-specific folds.
-            _ => operands.map(|operand| KernelTerm::retained_machine_operand(format, operand)),
-        };
+        let arguments =
+            operands.map(|operand| KernelTerm::retained_machine_operand(format, operand));
         Self::from_root(KernelTerm::boolean_comparison(format, relation, arguments))
             .expect("machine comparison is Boolean")
     }
@@ -2672,11 +2670,9 @@ impl SharedPureApplication {
             return None;
         }
         match self.argument_slot(0)? {
-            ApplicationArgumentView::Descriptor(PureFunctionArgument::SharedMachine(word))
-                if word.ty() == MachineIntegerType::UInt64 =>
-            {
-                Some(word.written_producer())
-            }
+            ApplicationArgumentView::Descriptor(PureFunctionArgument::SharedMachine(
+                crate::kernel::MachineCallArgument(word),
+            )) if word.ty() == MachineIntegerType::UInt64 => Some(word.written_producer()),
             ApplicationArgumentView::Scalar(word)
                 if word.program_type() == ProgramType::UInt64 && !word.is_pointer_integer() =>
             {
@@ -4204,7 +4200,7 @@ mod integer_equality_citation_tests {
             MachineIntegerType::Int64,
             MachineIntegerType::UInt64,
         ] {
-            let condition = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            let condition = crate::kernel::StoredConditionTerm::written_machine_comparison(
                 format,
                 CompareRelation::LessThan,
                 [

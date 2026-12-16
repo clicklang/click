@@ -246,8 +246,10 @@ impl<'a> ArgumentKey<'a> {
         match slot {
             ApplicationSlot::Scalar { producer, .. } => Self::Scalar(ScalarKey(producer)),
             ApplicationSlot::Input(argument) => match argument {
-                PureFunctionArgument::Value(value) => Self::Value(value),
-                PureFunctionArgument::SharedMachine(term) => Self::Machine(term),
+                crate::kernel::program_argument!(value) => Self::Value(value),
+                PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(term)) => {
+                    Self::Machine(term)
+                }
                 PureFunctionArgument::Integer(term) => Self::Integer(term),
                 PureFunctionArgument::Algebraic(argument) => {
                     Self::Algebraic(argument.storage_key())

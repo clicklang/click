@@ -127,7 +127,7 @@ mod tests {
             terms::int32_literal(3),
         );
         let variable = terms::int32_variable(994713);
-        let condition = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+        let condition = crate::kernel::StoredConditionTerm::written_machine_comparison(
             MachineIntegerType::UInt32,
             CompareRelation::Equal,
             [

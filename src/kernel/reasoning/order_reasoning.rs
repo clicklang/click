@@ -749,9 +749,7 @@ pub(in crate::kernel) fn count_fold_split_matches<'a>(
         );
         assumptions.decide_boolean_operand(condition.producer_view()) == Some(true)
     };
-    let equal = |a, b| match (a, b) {
-        _ => compare(CompareRelation::Equal, a, b),
-    };
+    let equal = |a, b| compare(CompareRelation::Equal, a, b);
     let same_callback = |part: &CountFoldParts<'a>| {
         whole.accumulator == part.accumulator
             && whole.item == part.item

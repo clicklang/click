@@ -500,9 +500,7 @@ mod tests {
         Some(KernelTerm::machine_word(format, constant.bits()))
     }
 
-    /// The opaque written word call `name(variable)` read at `format`, as an
-    /// old opaque conversion imports: a written call, not a typed word call.
-    /// TODO(M5-delete): the root form needs a written-call producer.
+    /// The opaque call `name(variable)` observed at the requested format.
     fn opaque(format: MachineIntegerType, name: &str, variable: Variable) -> KernelTerm {
         let slot = crate::kernel::WrittenWordSlot::rewritten_argument(roots::int32_var(variable))
             .expect("unsized variable argument");

@@ -506,7 +506,7 @@ impl<'a> AlgebraicOperand<'a> {
     pub(in crate::kernel) fn stored(term: &'a crate::kernel::StoredAlgebraicTerm) -> Self {
         match term.root() {
             Some(root) => Self::Root(root),
-            // TODO(M5-delete): a rootless algebraic term has only its written form.
+            // A rootless algebraic term carries its written form.
             None => Self::Written(term.old_form()),
         }
     }
@@ -1902,7 +1902,7 @@ impl EqualityGraph {
                 }
             }
         }
-        // TODO(M5-delete): read match, conditional and call subroots at their roots.
+        // TODO(M5): Read match, conditional and call subroots directly.
         let exported: Vec<AlgebraicTerm> = unread
             .into_iter()
             .map(|root| {
@@ -2077,10 +2077,12 @@ impl EqualityGraph {
                     _ => {}
                 },
                 Work::Argument(argument) => match argument {
-                    PureFunctionArgument::SharedMachine(value) => {
+                    PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(
+                        value,
+                    )) => {
                         pending.push(Work::SharedMachine(value.producer()));
                     }
-                    PureFunctionArgument::Value(value)
+                    crate::kernel::program_argument!(value)
                     | PureFunctionArgument::ArrayRef { pointer: value, .. } => {
                         pending.push(Work::Value(value))
                     }

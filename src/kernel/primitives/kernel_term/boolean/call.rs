@@ -5,8 +5,8 @@ use super::*;
 impl KernelTermImport {
     pub(crate) fn boolean_call_operand(&mut self, argument: PureFunctionArgument) -> KernelTerm {
         let root = self.argument(&argument);
-        // An opaque shared word and a boxed word can hold the same bits.
-        // Keep the supplied carrier when the scalar root alone loses it.
+        // Keep the supplied carrier when the scalar root alone loses the
+        // identity of an opaque input or its selected call slots.
         if matches!(argument, PureFunctionArgument::SharedMachine(_))
             && (root.requires_native_argument_input()
                 || root.written_argument().is_some()
@@ -20,8 +20,8 @@ impl KernelTermImport {
     pub(crate) fn boolean_call(&mut self, application: &SharedPureApplication) -> KernelTerm {
         let arguments = (0..application.arity())
             .map(|index| {
-                // A stored field preserves the producer's exact descriptor,
-                // including the distinction between boxed and shared words.
+                // A stored field preserves the exact descriptor of the selected
+                // producer, including its call slots.
                 if !self.exact_field_inputs
                     && let Some(root) = application.common_argument(index)
                 {
@@ -212,7 +212,8 @@ mod tests {
                 vec![guard.clone()],
             );
             let application = outer.boolean_call_application().unwrap();
-            let [PureFunctionArgument::Value(ProgramValue::Bool(word))] = application.arguments()
+            let [crate::kernel::program_argument!(ProgramValue::Bool(word))] =
+                application.arguments()
             else {
                 panic!("expected a Boolean word argument");
             };
@@ -328,7 +329,7 @@ mod tests {
         let KernelTermNode::Call { arguments, .. } = mapped.node() else {
             panic!("expected Boolean call");
         };
-        let PureFunctionArgument::SharedMachine(mapped) =
+        let PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(mapped)) =
             KernelTermExport::default().argument(&arguments[0]).unwrap()
         else {
             panic!("expected an opaque shared word");

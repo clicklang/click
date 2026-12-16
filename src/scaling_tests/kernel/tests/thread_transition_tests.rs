@@ -9,7 +9,7 @@ use crate::kernel::{CompareRelation, MachineIntegerType};
 #[test]
 fn pending_status_resolution_scales_with_explicit_intervening_work() {
     let status = roots::int32_var(Variable(890_000));
-    let zero = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+    let zero = crate::kernel::StoredConditionTerm::written_machine_comparison(
         MachineIntegerType::Int32,
         CompareRelation::Equal,
         [

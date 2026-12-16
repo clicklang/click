@@ -123,8 +123,8 @@ fn exact_call_carrier_equality_and_hash_are_constant_in_carrier_depth_once_keyed
         // Carriers that differ only in declaration metadata are one Click
         // call identity, as their native keys are equal.
         let (
-            PureFunctionArgument::SharedMachine(left_carrier),
-            PureFunctionArgument::SharedMachine(right_carrier),
+            PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(left_carrier)),
+            PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(right_carrier)),
         ) = (&left_argument, &right_argument)
         else {
             panic!("machine word carriers");

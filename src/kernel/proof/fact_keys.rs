@@ -1467,12 +1467,12 @@ fn alpha_machine_key<const ALLOW_LOADS: bool>(
             let scalar = match input {
                 Input::Machine(value)
                 | Input::Argument(Argument::Descriptor(PureFunctionArgument::SharedMachine(
-                    value,
+                    crate::kernel::MachineCallArgument(value),
                 ))) => Some((value.ty().program_type(), value.operand_view(), 1)),
                 Input::Argument(Argument::Scalar(producer)) => {
                     retained_scalar(producer).map(|(ty, operand)| (ty, operand, 2))
                 }
-                Input::Argument(Argument::Descriptor(PureFunctionArgument::Value(value))) => {
+                Input::Argument(Argument::Descriptor(crate::kernel::program_argument!(value))) => {
                     program_scalar(value).map(|(ty, operand)| (ty, operand, 2))
                 }
                 Input::Root(root)
@@ -1730,8 +1730,10 @@ fn alpha_machine_key<const ALLOW_LOADS: bool>(
                     retained_scalar(producer)?.1
                 } else {
                     match root.written_argument()? {
-                        PureFunctionArgument::Value(value) => program_scalar(value)?.1,
-                        PureFunctionArgument::SharedMachine(machine) => machine.operand_view(),
+                        crate::kernel::program_argument!(value) => program_scalar(value)?.1,
+                        PureFunctionArgument::SharedMachine(
+                            crate::kernel::MachineCallArgument(machine),
+                        ) => machine.operand_view(),
                         _ => return None,
                     }
                 };
@@ -2949,13 +2951,13 @@ fn alpha_pure_function_argument_key_with_bindings<const ALLOW_LOADS: bool>(
 ) -> Option<AlphaPureFunctionArgumentKey> {
     alpha_work_checkpoint(bindings, 1)?;
     Some(match argument {
-        PureFunctionArgument::SharedMachine(value) => {
+        PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(value)) => {
             AlphaPureFunctionArgumentKey::Value(AlphaProgramValueKey::Scalar(
                 value.ty().program_type(),
                 alpha_machine_key::<ALLOW_LOADS>(value.operand_view(), bindings, next_binder)?,
             ))
         }
-        PureFunctionArgument::Value(value) => AlphaPureFunctionArgumentKey::Value(
+        crate::kernel::program_argument!(value) => AlphaPureFunctionArgumentKey::Value(
             alpha_program_value_key_with_bindings::<ALLOW_LOADS>(value, bindings, next_binder)?,
         ),
         PureFunctionArgument::Integer(value) => AlphaPureFunctionArgumentKey::Integer(
@@ -5060,9 +5062,6 @@ mod memory_state_alpha_tests {
         assert!(address_output.get().is_none());
     }
 
-    // TODO(M5-delete): needs root API for a written mixed call slot
-    // (`WrittenWordSlot::MixedCall`); `owned_written_machine_operand` takes the
-    // written word.
     #[test]
     fn alpha_call_keys_keep_boxed_integer_arguments_cold() {
         use crate::kernel::{MachineOperandView, SharedPureApplication, WrittenWordSlot};
@@ -5126,7 +5125,7 @@ mod memory_state_alpha_tests {
             crate::kernel::ApplicationSlot::Input(_) => true,
         }));
 
-        let PureFunctionArgument::Value(ProgramValue::Bool(boolean)) = &arguments[3] else {
+        let crate::kernel::program_argument!(ProgramValue::Bool(boolean)) = &arguments[3] else {
             unreachable!()
         };
         assert!(!boolean.operand_root().has_exported_machine_leaf());

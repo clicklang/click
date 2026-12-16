@@ -1310,8 +1310,8 @@ impl TermClasses {
                 }
                 Work::Argument(argument) => {
                     match argument {
-                        A::Value(value) => pending.push(Work::Value(value)),
-                        A::SharedMachine(value) => {
+                        crate::kernel::program_argument!(value) => pending.push(Work::Value(value)),
+                        A::SharedMachine(crate::kernel::MachineCallArgument(value)) => {
                             let width = W::of_machine_type(value.ty());
                             pending.push(Work::Wrap(ArgumentTag::Value(value.ty().program_type())));
                             pending.push(Work::CommonMachine(value.arithmetic_root(), width));
@@ -1362,10 +1362,12 @@ impl TermClasses {
                             continue;
                         }
                         match argument {
-                            A::Value(ProgramValue::Parameter(term)) => {
+                            crate::kernel::program_argument!(ProgramValue::Parameter(term)) => {
                                 pending.push(Work::Algebraic(term))
                             }
-                            A::Value(value) => pending.push(Work::Value(value)),
+                            crate::kernel::program_argument!(value) => {
+                                pending.push(Work::Value(value))
+                            }
                             A::Algebraic(term) => pending.push(algebraic_argument_work(term)),
                             A::Integer(term) => {
                                 pending.push(Work::Wrap(ArgumentTag::Integer));
@@ -1420,13 +1422,9 @@ impl TermClasses {
                                     .expect("root call argument")
                             };
                             match argument {
-                                A::Value(value) => values.push(self.intern_expression(
-                                    None,
-                                    None,
-                                    Some(&value),
-                                    None,
-                                )),
-                                A::SharedMachine(value) => {
+                                crate::kernel::program_argument!(value) => values
+                                    .push(self.intern_expression(None, None, Some(&value), None)),
+                                A::SharedMachine(crate::kernel::MachineCallArgument(value)) => {
                                     pending.push(Work::Wrap(ArgumentTag::Value(
                                         value.ty().program_type(),
                                     )));
@@ -2277,13 +2275,6 @@ impl TermClasses {
     }
 
     fn opaque_argument(&mut self, argument: &A) -> u64 {
-        if let A::Value(ProgramValue::UInt64(term)) = argument {
-            return self.intern_node(Node::OpaqueMachineCount(MachineAtom::from_numeric_operand(
-                MachineIntegerType::UInt64,
-                crate::kernel::MachineOperandView::Shared(term.operand_root()),
-            )));
-        }
-        // Map comparisons use stable IDs, not full algebraic values/states.
         self.intern_node(Node::OpaqueArgument(SharedPureApplication::intern(
             String::new(),
             vec![argument.clone()],

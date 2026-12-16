@@ -104,13 +104,13 @@ impl MemoryLoadCollector<'_> {
                 | KernelTermNode::ObservedArgument(_)
                 | KernelTermNode::CallArgument(_) => match term.written_argument().unwrap() {
                     PureFunctionArgument::Integer(value) => self.shared_integer(value, width)?,
-                    PureFunctionArgument::SharedMachine(value) => {
-                        self.shared_machine(value, width)?
-                    }
-                    PureFunctionArgument::Value(ProgramValue::Bool(value)) => {
+                    PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(
+                        value,
+                    )) => self.shared_machine(value, width)?,
+                    crate::kernel::program_argument!(ProgramValue::Bool(value)) => {
                         pending.push((value.operand_root(), Some(ProgramType::Bool.byte_width())));
                     }
-                    PureFunctionArgument::Value(value) => self.program_value(value)?,
+                    crate::kernel::program_argument!(value) => self.program_value(value)?,
                     PureFunctionArgument::Algebraic(value) => self.algebraic(value)?,
                     PureFunctionArgument::ArrayRef { .. } => {
                         return Err("opaque fold operand may hide a current memory load".into());

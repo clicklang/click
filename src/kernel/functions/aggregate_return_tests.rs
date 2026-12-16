@@ -831,7 +831,7 @@ fn aggregate_copy_result_preserves_unrelated_entry_byte_history() {
     };
     let equality = |memory: &SymbolicMemory| {
         Proposition::condition_is(
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            crate::kernel::StoredConditionTerm::written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
                 [roots::view(&read(memory)), roots::view(&read(&before))],

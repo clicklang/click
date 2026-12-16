@@ -194,7 +194,7 @@ mod tests {
                 CompareRelation::GreaterEqual,
             ] {
                 inputs.push(
-                    crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                    crate::kernel::StoredConditionTerm::written_machine_comparison(
                         format,
                         relation,
                         [
@@ -315,7 +315,7 @@ mod tests {
         for format in crate::kernel::machine_integer::FORMATS {
             let zero = crate::kernel::test_terms::machine_literal(format, 0);
             let source = crate::kernel::test_terms::machine_variable(format, from);
-            let predicate = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            let predicate = crate::kernel::StoredConditionTerm::written_machine_comparison(
                 format,
                 CompareRelation::Equal,
                 [
@@ -376,7 +376,7 @@ mod tests {
         let large = IntegerTerm::Constant(num_bigint::BigInt::from(1) << 1024usize);
         let predicates = [
             (
-                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                crate::kernel::StoredConditionTerm::written_machine_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::Equal,
                     [
@@ -389,7 +389,7 @@ mod tests {
                 true,
             ),
             (
-                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                crate::kernel::StoredConditionTerm::written_machine_comparison(
                     MachineIntegerType::Int64,
                     CompareRelation::Equal,
                     [
@@ -476,7 +476,7 @@ mod tests {
     #[test]
     fn scalar_predicates_keep_contextual_lookup_and_other_leaf_boundaries_explicit() {
         let _session = VerificationSession::enter();
-        let input = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+        let input = crate::kernel::StoredConditionTerm::written_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
             [
@@ -491,7 +491,7 @@ mod tests {
         let root = KernelTermImport::for_exact_field_inputs().stored_condition(&input);
         let (format, relation, [left, right]) = input.producer_view().comparison().unwrap();
         let reversed =
-            StoredConditionTerm::from_written_machine_comparison(format, relation, [right, left]);
+            StoredConditionTerm::written_machine_comparison(format, relation, [right, left]);
         let facts = ConditionFacts::default()
             .with_inserted(input.clone(), true)
             .with_inserted(reversed, false);

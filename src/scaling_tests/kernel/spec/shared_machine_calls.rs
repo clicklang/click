@@ -136,7 +136,9 @@ fn casting_a_descriptor_only_call_keeps_its_first_read_independent_of_arity() {
         .expect("call observation");
         let call = observation.captured_machine_application().unwrap();
         assert!(std::ptr::eq(call, application));
-        let PureFunctionArgument::SharedMachine(selected) = call.argument(call.arity() - 1) else {
+        let PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(selected)) =
+            call.argument(call.arity() - 1)
+        else {
             panic!("selected read descriptor");
         };
         assert_eq!(selected.ty(), MachineIntegerType::UInt16);

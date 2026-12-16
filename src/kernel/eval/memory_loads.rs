@@ -5635,9 +5635,8 @@ pub(crate) fn registered_load_read_for_variable(variable: &Variable) -> Option<W
     Some(cell.written_read(kind))
 }
 
-/// The name's selected producer and access width, only when registration
-/// already had a checked load in this arena. Inspecting the name creates no
-/// load, compatibility word, or new observation.
+/// Look up the checked load and access width already registered for this
+/// name in the current arena. The lookup creates no load or observation.
 pub(in crate::kernel) fn registered_written_load_for_variable(
     variable: &Variable,
 ) -> Option<(crate::kernel::WrittenMachineRead, u32)> {
@@ -6876,10 +6875,10 @@ fn written_machine_leaf_may_read(root: &KernelTerm) -> Option<bool> {
                 )));
             }
             match root.written_argument()? {
-                crate::kernel::PureFunctionArgument::SharedMachine(value) => {
-                    observation_may_read(value)
-                }
-                crate::kernel::PureFunctionArgument::Value(value) => {
+                crate::kernel::PureFunctionArgument::SharedMachine(
+                    crate::kernel::MachineCallArgument(value),
+                ) => observation_may_read(value),
+                crate::kernel::program_argument!(value) => {
                     operand_mentions_a_memory_load(value.written_integer_operand()?.1)
                 }
                 _ => return None,
@@ -13401,7 +13400,9 @@ mod structural_read_connective_tests {
         }
         let producer = captured.captured_machine_application().unwrap();
         assert_eq!(producer.name(), "canonical_captured_call");
-        let PureFunctionArgument::SharedMachine(selected) = producer.argument(1) else {
+        let PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(selected)) =
+            producer.argument(1)
+        else {
             panic!("selected read descriptor");
         };
         assert_eq!(selected.ty(), narrow);

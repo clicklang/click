@@ -317,9 +317,9 @@ impl WrittenWordSlot {
                     .enumerate()
                     .map(|(index, slot)| {
                         let carrier = match slot {
-                            ApplicationSlot::Input(PureFunctionArgument::SharedMachine(value)) => {
-                                Some(value.clone())
-                            }
+                            ApplicationSlot::Input(PureFunctionArgument::SharedMachine(
+                                crate::kernel::MachineCallArgument(value),
+                            )) => Some(value.clone()),
                             _ => None,
                         };
                         (call.argument(index, &mut import), carrier)
@@ -944,8 +944,6 @@ impl WrittenWordSlot {
                 result,
                 WrittenWordInput::Word(Self::Float(root.clone())),
             ),
-            // TODO(M5-delete): a borrowed call still needs its argument slots
-            // when opened at the observation width.
             Self::Call(call) => call.opened(result),
         }
     }

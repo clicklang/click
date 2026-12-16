@@ -1058,7 +1058,7 @@ fn one_owned_member_does_not_trigger_store_alias_reasoning() {
         let mut context = PureFactContext::new()
             .assume_proposition(Proposition::ResourceComposition(resources))
             .assume_condition_field(
-                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                crate::kernel::StoredConditionTerm::written_machine_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::LessEqual,
                     [
@@ -1069,7 +1069,7 @@ fn one_owned_member_does_not_trigger_store_alias_reasoning() {
                 true,
             )
             .assume_condition_field(
-                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                crate::kernel::StoredConditionTerm::written_machine_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::LessThan,
                     [
@@ -1081,7 +1081,7 @@ fn one_owned_member_does_not_trigger_store_alias_reasoning() {
             );
         for unrelated in 0..size {
             context = context.assume_condition_field(
-                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                crate::kernel::StoredConditionTerm::written_machine_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::LessThan,
                     [

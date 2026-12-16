@@ -1415,8 +1415,8 @@ pub(crate) fn native_comparison_view(
 }
 
 /// Read a shared Integer comparison for the memory-erased fact index.
-/// The outer option is absent if a compatibility operand is still needed.
-/// The inner option is absent when this comparison has only an exact key.
+/// Return `None` to defer to the stored comparison and `Some(None)` when
+/// only the exact key applies.
 pub(crate) fn retained_integer_observation_comparison(
     operator: IntegerComparisonOperator,
     arguments: &[KernelTerm; 2],
@@ -1998,7 +1998,7 @@ fn narrow_promotion_preserves_literal_signedness() {
             CompareRelation::LessThan,
             [left.clone(), right.clone()],
         );
-        let written = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+        let written = crate::kernel::StoredConditionTerm::written_machine_comparison(
             format,
             CompareRelation::LessThan,
             [&left, &right].map(MachineOperandView::Shared),
@@ -2307,7 +2307,7 @@ mod borrowed_comparison_tests {
                 (R::GreaterThan, !signed),
                 (R::GreaterEqual, !signed),
             ] {
-                let condition = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                let condition = crate::kernel::StoredConditionTerm::written_machine_comparison(
                     format,
                     relation,
                     [&left, &right].map(MachineOperandView::Shared),
@@ -2334,7 +2334,7 @@ mod borrowed_comparison_tests {
                         expected != truth
                     );
                 }
-                let symbolic = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                let symbolic = crate::kernel::StoredConditionTerm::written_machine_comparison(
                     format,
                     relation,
                     [
@@ -2455,7 +2455,7 @@ mod borrowed_comparison_tests {
             terms::numeric_address(&Address::null(), AddressObjectClass::NONE),
             terms::uint64_literal(u64::MAX),
         );
-        let condition = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+        let condition = crate::kernel::StoredConditionTerm::written_machine_comparison(
             MachineIntegerType::Int64,
             R::Equal,
             [
@@ -2486,7 +2486,7 @@ mod borrowed_comparison_tests {
                 (R::GreaterEqual, true, Relation::LessEqual, true),
                 (R::GreaterEqual, false, Relation::Less, false),
             ] {
-                let condition = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                let condition = crate::kernel::StoredConditionTerm::written_machine_comparison(
                     format,
                     relation,
                     [

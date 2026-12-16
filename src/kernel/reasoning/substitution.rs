@@ -1988,14 +1988,31 @@ fn walk_pure_function_argument<S: VariableSubstitution + ?Sized>(
         PureFunctionArgument::Integer(value) => {
             PureFunctionArgument::Integer(s.integer(value.as_ref()).into())
         }
-        PureFunctionArgument::SharedMachine(value) => {
-            PureFunctionArgument::from(substitute_machine_operand(value, s))
+        PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(value)) => {
+            let next = substitute_machine_operand(value, s);
+            // Preserve the program argument's unsigned spelling on a changed
+            // word. A same-width rereading keeps the signed literal node.
+            if next.ty() == MachineIntegerType::UInt32
+                && next.producer() != value.producer()
+                && let Some((MachineIntegerType::Int32, bits)) =
+                    MachineOperandView::Shared(next.producer()).written_literal_bits()
+            {
+                let root = KernelTerm::written_machine_literal(
+                    next.ty(),
+                    u128::from(crate::kernel::constant_u32(bits)),
+                );
+                return PureFunctionArgument::from(
+                    SharedMachineIntegerTerm::from_shared(next.ty(), root)
+                        .expect("unsigned argument literal"),
+                );
+            }
+            PureFunctionArgument::from(next)
         }
-        PureFunctionArgument::Value(value) => {
+        crate::kernel::program_argument!(value) => {
             // The boxed integer walk already substitutes the stored root. It
             // also checks carrier admission and substitutes only the address
             // of a registered word32 read, never its name.
-            PureFunctionArgument::rewritten_program_value(value, s.program_value(value))
+            PureFunctionArgument::from(s.program_value(value))
         }
         PureFunctionArgument::Algebraic(value) => {
             PureFunctionArgument::algebraic(s.algebraic_term(value))
@@ -4136,10 +4153,10 @@ fn collect_call_argument_bound_variables(
     variables: &mut BTreeSet<Variable>,
 ) {
     match argument {
-        PureFunctionArgument::SharedMachine(value) => {
+        PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(value)) => {
             collect_observation_bound_variables(value, variables);
         }
-        PureFunctionArgument::Value(value) => {
+        crate::kernel::program_argument!(value) => {
             collect_program_value_bound_variables(value, variables)
         }
         // A root-formed argument is walked as its root, so its old form is
@@ -4441,10 +4458,12 @@ fn collect_algebraic_bound_variables(term: &AlgebraicTerm, variables: &mut BTree
         AlgebraicTermNode::PureFunctionApplication { arguments, .. } => {
             for argument in arguments {
                 match argument {
-                    PureFunctionArgument::SharedMachine(value) => {
+                    PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(
+                        value,
+                    )) => {
                         collect_observation_bound_variables(value, variables);
                     }
-                    PureFunctionArgument::Value(value) => {
+                    crate::kernel::program_argument!(value) => {
                         collect_program_value_bound_variables(value, variables)
                     }
                     PureFunctionArgument::Algebraic(term) => {
@@ -9574,13 +9593,15 @@ mod integer_function_traversal_tests {
             ),
         ] {
             let input =
-                PureFunctionArgument::Value(ProgramValue::from_word32_root(&original).unwrap());
+                PureFunctionArgument::from(ProgramValue::from_word32_root(&original).unwrap());
             let expected_value =
-                PureFunctionArgument::Value(ProgramValue::from_word32_root(&expected).unwrap());
+                PureFunctionArgument::from(ProgramValue::from_word32_root(&expected).unwrap());
             let exports = KernelTermExport::machine_export_count();
             let result = walk_pure_function_argument(&input, &substitution);
             assert_eq!(result, expected_value);
-            let PureFunctionArgument::SharedMachine(word) = &result else {
+            let PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(word)) =
+                &result
+            else {
                 panic!("typed replacement")
             };
             assert_eq!(word.producer().id(), expected.id());
@@ -9588,12 +9609,12 @@ mod integer_function_traversal_tests {
                 &KernelType::Program(word.ty().program_type()),
                 original.ty()
             );
-            let PureFunctionArgument::Value(same) =
+            let PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(same)) =
                 walk_pure_function_argument(&expected_value, &substitution)
             else {
                 panic!("unchanged carrier")
             };
-            assert_eq!(same.written_integer_root().unwrap().1.id(), expected.id());
+            assert_eq!(same.producer().id(), expected.id());
             assert_eq!(KernelTermExport::machine_export_count(), exports);
         }
     }
@@ -9628,11 +9649,14 @@ mod integer_function_traversal_tests {
                 let original = root(&source);
                 let input = roots::machine_value(format, original.clone());
                 for argument in [
-                    PureFunctionArgument::Value(input.clone()),
+                    PureFunctionArgument::from(input.clone()),
                     PureFunctionArgument::from(input),
                 ] {
                     let result = walk_pure_function_argument(&argument, &substitution);
-                    let PureFunctionArgument::SharedMachine(word) = &result else {
+                    let PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(
+                        word,
+                    )) = &result
+                    else {
                         panic!("typed wide address")
                     };
                     let actual = KernelTermImport::default().argument(&result);
@@ -9667,7 +9691,7 @@ mod integer_function_traversal_tests {
                     format,
                     "rewrite_wide_argument".into(),
                     vec![
-                        PureFunctionArgument::Value(roots::int32_value(roots::int32_var(id))),
+                        PureFunctionArgument::from(roots::int32_value(roots::int32_var(id))),
                         PureFunctionArgument::Integer(IntegerTerm::constant_i64(11).into()),
                     ],
                 )
@@ -9675,14 +9699,30 @@ mod integer_function_traversal_tests {
             };
             let original = call(from);
             let rewritten = call(to);
-            let expected = PureFunctionArgument::Value(rewritten.clone());
+            let expected = PureFunctionArgument::from(rewritten.clone());
             let expected_key = ArgumentKey::native(&expected);
+            let application = crate::kernel::SharedPureApplication::intern_carried(
+                "rewrite_wide_argument".into(),
+                vec![
+                    PureFunctionArgument::from(roots::int32_value(roots::int32_var(from))),
+                    PureFunctionArgument::Integer(IntegerTerm::constant_i64(11).into()),
+                ],
+                crate::kernel::DeclaredResultType::declared(crate::kernel::KernelType::Program(
+                    format.program_type(),
+                )),
+            );
+            let captured = KernelTermImport::click_call_root(format, &application);
+            assert!(captured.captured_machine_application().is_some());
+            let shared =
+                crate::kernel::SharedMachineIntegerTerm::from_shared(format, captured).unwrap();
             for input in [
-                PureFunctionArgument::Value(original.clone()),
                 PureFunctionArgument::from(original.clone()),
+                PureFunctionArgument::from(shared),
             ] {
                 let result = walk_pure_function_argument(&input, &substitution);
-                let PureFunctionArgument::SharedMachine(word) = &result else {
+                let PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(word)) =
+                    &result
+                else {
                     panic!("retained mixed call")
                 };
                 assert_eq!(word.ty(), format);
@@ -9708,8 +9748,10 @@ mod integer_function_traversal_tests {
                     assert_eq!(arguments[1].ty(), &crate::kernel::KernelType::Integer);
                     if let Some(call) = root.captured_machine_application() {
                         assert!(!call.has_native_call_output());
+                    } else {
+                        assert!(!root.has_machine_leaf_output());
                     }
-                    assert!(!root.has_machine_leaf_output());
+                    assert!(!root.has_exported_machine_leaf());
                 }
                 assert!(
                     !rewritten
@@ -10252,18 +10294,19 @@ mod integer_match_substitution_scope_tests {
             let value = crate::kernel::RetainedInt32::from_match_root(word.root().unwrap().clone())
                 .unwrap();
             walk_pure_function_argument(
-                &PureFunctionArgument::Value(ProgramValue::Int32(value)),
+                &PureFunctionArgument::from(ProgramValue::Int32(value)),
                 &BitvectorSubstitution::from_operand(x, &int32_var(y)),
             )
         };
-        let PureFunctionArgument::Value(same) = substitute_argument(&shadowed) else {
+        let PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(same)) =
+            substitute_argument(&shadowed)
+        else {
             panic!("shadowed argument")
         };
-        assert_eq!(
-            same.written_integer_root().unwrap().1,
-            shadowed.root().unwrap()
-        );
-        let PureFunctionArgument::SharedMachine(next) = substitute_argument(&capturing) else {
+        assert_eq!(same.producer(), shadowed.root().unwrap());
+        let PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(next)) =
+            substitute_argument(&capturing)
+        else {
             panic!("substituted argument")
         };
         let KernelTermNode::Match(next) = next.producer().node() else {
@@ -11895,7 +11938,7 @@ fn substitution_keeps_a_raw_boolean_byte_in_a_match_and_folds_logical_casts() {
         let [_, body] = matched.arguments.as_slice() else {
             panic!("one arm")
         };
-        let PureFunctionArgument::Value(value) =
+        let crate::kernel::program_argument!(value) =
             KernelTermExport::default().argument(body).unwrap()
         else {
             panic!("Boolean arm")

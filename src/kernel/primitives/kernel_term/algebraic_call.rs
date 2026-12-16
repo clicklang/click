@@ -1,7 +1,6 @@
-//! Algebraic calls retain argument roots and the native numeric carrier forms.
-//! Unlike SharedPureApplication, the native algebraic argument vector distinguishes
-//! Value(machine) from SharedMachine. Preserve the original immutable carrier
-//! handle: reconstructing it from its root can change native argument identity.
+//! Algebraic calls retain each argument root. The selected machine carrier
+//! also records the original producer, which can differ between arguments
+//! with the same arithmetic identity. Keep it through import and replay.
 use super::*;
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
@@ -26,7 +25,20 @@ impl KernelTerm {
         name: String,
         arguments: Vec<(KernelTerm, Option<SharedMachineIntegerTerm>)>,
     ) -> Self {
-        let (arguments, shared_machine_arguments) = arguments.into_iter().unzip();
+        let (arguments, shared_machine_arguments) = arguments
+            .into_iter()
+            .map(|(root, selected)| {
+                let selected = selected.or_else(|| {
+                    let KernelType::Program(ty) = root.ty() else {
+                        return None;
+                    };
+                    let format = MachineIntegerType::from_program_type(*ty)?;
+                    let value = SharedMachineIntegerTerm::from_shared(format, root.clone())?;
+                    (value.producer() == &root).then_some(value)
+                });
+                (root, selected)
+            })
+            .unzip();
         KernelAlgebraicCall {
             algebraic_type: ty,
             name,
@@ -43,7 +55,7 @@ mod tests {
     use crate::kernel::test_terms as roots;
 
     #[test]
-    fn algebraic_calls_over_either_word_argument_form_are_one_value_with_exact_payloads() {
+    fn algebraic_calls_keep_the_same_exact_producer_from_program_and_shared_inputs() {
         let _session = crate::kernel::VerificationSession::enter();
         let ty = KernelMatch::test_scrutinee(vec![]).algebraic_type;
         let word = roots::folded_add(roots::int32_var(Variable(999701)), roots::int32_literal(1));
@@ -52,7 +64,7 @@ mod tests {
             ProgramType::Int32Pointer,
         );
         let arguments = [
-            PureFunctionArgument::Value(roots::int32_value(word.clone())),
+            PureFunctionArgument::from(roots::int32_value(word.clone())),
             PureFunctionArgument::from(roots::shared_machine(MachineIntegerType::Int32, word)),
         ];
         assert_eq!(arguments[0], arguments[1]);
@@ -69,8 +81,24 @@ mod tests {
         let roots = sources
             .each_ref()
             .map(|source| KernelTermImport::default().algebraic(source));
-        assert_ne!(roots[0], roots[1]);
-        assert!(!roots[0].algebraic_syntax_equal(&roots[1]));
+        assert_eq!(roots[0], roots[1]);
+        assert!(roots[0].algebraic_syntax_equal(&roots[1]));
+        let KernelTermNode::AlgebraicCall(call) = roots[0].node() else {
+            panic!("expected a retained call")
+        };
+        let selected = call.shared_machine_arguments[0].as_ref().unwrap();
+        assert_eq!(selected.ty(), MachineIntegerType::Int32);
+        assert_eq!(selected.producer(), &call.arguments[0]);
+        assert!(call.shared_machine_arguments[1].is_none());
+        let mut changed = call.clone();
+        changed.arguments[0] = crate::kernel::test_terms::int32_literal(12);
+        changed.shared_machine_arguments[0] = Some(crate::kernel::test_terms::shared_machine(
+            MachineIntegerType::Int32,
+            changed.arguments[0].clone(),
+        ));
+        let other = changed.into_term();
+        assert_ne!(roots[0], other);
+        assert!(!roots[0].algebraic_syntax_equal(&other));
         for (root, source) in roots.iter().zip(&sources) {
             let output = KernelTermExport::default().algebraic(root).unwrap();
             assert_eq!(&output, source);
@@ -225,7 +253,7 @@ mod tests {
             panic!("expected call")
         };
         let [
-            PureFunctionArgument::Value(ProgramValue::Pointer(argument)),
+            crate::kernel::program_argument!(ProgramValue::Pointer(argument)),
             PureFunctionArgument::Integer(number),
         ] = arguments.as_slice()
         else {

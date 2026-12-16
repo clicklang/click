@@ -136,7 +136,7 @@ mod tests {
                 [left, KernelTerm::int32_literal(1)],
             );
             let argument = KernelTermExport::default().argument(&root).unwrap();
-            let PureFunctionArgument::Value(ProgramValue::Bool(word)) = argument else {
+            let crate::kernel::program_argument!(ProgramValue::Bool(word)) = argument else {
                 panic!("expected the written overflow predicate as a Boolean word");
             };
             assert_eq!(

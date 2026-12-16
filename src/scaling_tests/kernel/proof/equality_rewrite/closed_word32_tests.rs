@@ -154,7 +154,7 @@ fn selected_word32_literal_comparisons_ignore_unrelated_facts() {
                         // The existing signed rewrite folds closed comparisons.
                         crate::kernel::StoredConditionTerm::constant(true)
                     } else {
-                        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                        crate::kernel::StoredConditionTerm::written_machine_comparison(
                             format,
                             CompareRelation::LessEqual,
                             [
@@ -209,7 +209,7 @@ fn selected_word32_literal_comparisons_scale_with_selected_source() {
                         if format == MachineIntegerType::Int32 {
                             crate::kernel::StoredConditionTerm::constant(i <= 100)
                         } else {
-                            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                            crate::kernel::StoredConditionTerm::written_machine_comparison(
                                 format,
                                 CompareRelation::LessEqual,
                                 [

@@ -3846,13 +3846,13 @@ fn written_program_bool(
 fn written_program_bool_root(
     root: &crate::kernel::KernelTerm,
 ) -> Option<crate::kernel::MachineOperandView<'_>> {
-    use crate::kernel::{KernelType, MachineOperandView, PureFunctionArgument};
+    use crate::kernel::{KernelType, MachineOperandView};
 
     if root.ty() != &KernelType::Program(ProgramType::Bool) {
         return None;
     }
     let word = match root.written_argument() {
-        Some(PureFunctionArgument::Value(ProgramValue::Bool(word))) => word.operand_view(),
+        Some(crate::kernel::program_argument!(ProgramValue::Bool(word))) => word.operand_view(),
         _ => MachineOperandView::Shared(root),
     };
     Some(word)
@@ -5004,7 +5004,7 @@ impl RecordedStates {
             let written = match value.value() {
                 crate::kernel::ExecutionValue::Native(input) => Some(input),
                 crate::kernel::ExecutionValue::Shared(root) => match root.written_argument() {
-                    Some(crate::kernel::PureFunctionArgument::Value(input)) => Some(input),
+                    Some(crate::kernel::program_argument!(input)) => Some(input),
                     _ => None,
                 },
             };

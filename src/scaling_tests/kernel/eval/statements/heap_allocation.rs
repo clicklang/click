@@ -108,7 +108,7 @@ fn heap_object_extent_checks_keep_machine_match_bytes() {
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         assert_eq!(KernelMatch::scalar_output_count(), outputs);
 
-        let expected = StoredConditionTerm::from_written_machine_comparison(
+        let expected = StoredConditionTerm::written_machine_comparison(
             comparison_format,
             CompareRelation::LessEqual,
             [

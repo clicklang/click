@@ -1027,7 +1027,7 @@ mod tests {
         let expected = fold(Variable(971_005), accumulator);
         let source = crate::kernel::StoredConditionTerm::boolean_if_raw(
             crate::kernel::StoredConditionTerm::variable(free),
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            crate::kernel::StoredConditionTerm::written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::LessThan,
                 [
@@ -1275,7 +1275,7 @@ mod tests {
         let x = crate::kernel::test_terms::int32_variable(961_001);
         let zero = crate::kernel::test_terms::int32_literal(0);
         let comparison = |format| {
-            StoredConditionTerm::from_written_machine_comparison(
+            StoredConditionTerm::written_machine_comparison(
                 format,
                 CompareRelation::Equal,
                 [&x, &zero].map(crate::kernel::MachineOperandView::Shared),
@@ -1333,7 +1333,9 @@ mod tests {
                 assert!(matches!(term.node(), KernelTermNode::BoolCast { .. }));
                 assert_eq!(term.children()[0].ty(), &KernelType::Bool);
                 let argument = KernelTermExport::default().argument(&term).unwrap();
-                let PureFunctionArgument::SharedMachine(word) = &argument else {
+                let PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(word)) =
+                    &argument
+                else {
                     panic!("expected a shared Boolean conversion")
                 };
                 assert_eq!(word.ty(), destination);

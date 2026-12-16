@@ -1447,8 +1447,8 @@ fn collect_argument_reads(argument: &PureFunctionArgument, reads: &mut Vec<Resou
                 collect_operand_reads(crate::kernel::MachineOperandView::Shared(root), reads)
             });
         }
-        PureFunctionArgument::Value(value) => collect_value_reads(value, reads),
-        PureFunctionArgument::SharedMachine(value) => {
+        crate::kernel::program_argument!(value) => collect_value_reads(value, reads),
+        PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(value)) => {
             collect_operand_reads(value.operand_view(), reads)
         }
     }

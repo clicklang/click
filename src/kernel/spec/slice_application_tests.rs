@@ -103,7 +103,7 @@ fn count_observations_keep_each_producers_argument_descriptor() {
     let _session = VerificationSession::enter();
     let format = MachineIntegerType::UInt64;
     let word = roots::int32_variable(967_005);
-    let boxed = PureFunctionArgument::Value(roots::int32_value(word.clone()));
+    let boxed = PureFunctionArgument::from(roots::int32_value(word.clone()));
     let retained =
         PureFunctionArgument::from(roots::shared_machine(MachineIntegerType::Int32, word));
     for args in [[boxed.clone(), retained.clone()], [retained, boxed]] {

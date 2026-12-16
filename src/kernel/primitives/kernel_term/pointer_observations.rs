@@ -332,7 +332,7 @@ mod tests {
             };
             assert_eq!(application, &written);
             assert!(matches!(application.descriptor_argument(0),
-                Some(PureFunctionArgument::SharedMachine(word)) if word.producer() == &expected
+                Some(PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(word))) if word.producer() == &expected
             ));
             let slot = address.shared().integer_address_root().unwrap();
             assert_eq!(slot, &expected);

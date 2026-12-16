@@ -29,7 +29,7 @@ fn graph_condition_reduction_scales_with_the_expression_not_ambient_facts() {
         let many = |word| {
             click_call(
                 "many",
-                vec![PureFunctionArgument::Value(int32_value(word)); size],
+                vec![PureFunctionArgument::from(int32_value(word)); size],
                 DeclaredResultType::int32(),
             )
         };

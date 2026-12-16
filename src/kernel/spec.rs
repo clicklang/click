@@ -8470,7 +8470,7 @@ pub(super) fn pure_pointer_result_class<'a>(
     argument: impl Fn(usize) -> Option<&'a PureFunctionArgument>,
 ) -> (bool, Option<ObjectTypeEvidence>) {
     pure_pointer_result_class_from(result, |index| match argument(index)? {
-        PureFunctionArgument::Value(value)
+        crate::kernel::program_argument!(value)
         | PureFunctionArgument::ArrayRef { pointer: value, .. } => Some(value),
         _ => None,
     })
@@ -8680,7 +8680,7 @@ fn evaluate_spec_pure_function_argument_paths_in(
                     }
                     let value = match &mut path.value {
                         SpecCallArgument::Native(
-                            PureFunctionArgument::Value(value)
+                            crate::kernel::program_argument!(value)
                             | PureFunctionArgument::ArrayRef { pointer: value, .. },
                         ) => value,
                         _ => return None,
@@ -8827,7 +8827,7 @@ fn evaluate_spec_pure_function_argument_paths_in(
 /// it, including across calls confined to automatic objects.
 fn array_ref_argument_point(source: &ProgramPoint, value: &SpecValue) -> ProgramPoint {
     let pointer = value.shared_pointer().or_else(|| {
-        let PureFunctionArgument::Value(ProgramValue::Pointer(pointer)) =
+        let crate::kernel::program_argument!(ProgramValue::Pointer(pointer)) =
             value.shared()?.written_argument()?
         else {
             return None;

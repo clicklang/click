@@ -1141,7 +1141,7 @@ fn written_comparison_import_visits_shared_arithmetic_once_per_carrier() {
         let zero = KernelTerm::machine_word(format, 0);
         let exports = KernelTermExport::machine_export_count();
         let (condition, work) = crate::instrumentation::measure_deterministic_work(|| {
-            StoredConditionTerm::from_written_machine_comparison(
+            StoredConditionTerm::written_machine_comparison(
                 format,
                 CompareRelation::LessThan,
                 [

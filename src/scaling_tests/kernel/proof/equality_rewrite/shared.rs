@@ -51,7 +51,7 @@ fn exact_rewrite_keeps_cold_and_growing_shared_goals() {
                         KernelTerm::variable(KernelType::Program(format.program_type()), id)
                     });
                     let equality = Proposition::condition_is(
-                        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                        crate::kernel::StoredConditionTerm::written_machine_comparison(
                             format,
                             CompareRelation::Equal,
                             operands

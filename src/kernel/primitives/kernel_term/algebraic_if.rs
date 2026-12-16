@@ -64,7 +64,7 @@ mod tests {
         );
         for (condition, right) in [
             (
-                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                crate::kernel::StoredConditionTerm::written_machine_comparison(
                     MachineIntegerType::Int64,
                     CompareRelation::LessThan,
                     [
@@ -85,7 +85,7 @@ mod tests {
                 right.clone(),
             ),
             (
-                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                crate::kernel::StoredConditionTerm::written_machine_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::LessThan,
                     [
@@ -104,7 +104,7 @@ mod tests {
                 right.clone(),
             ),
             (
-                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                crate::kernel::StoredConditionTerm::written_machine_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::LessThan,
                     [

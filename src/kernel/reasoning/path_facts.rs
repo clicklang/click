@@ -340,7 +340,7 @@ fn algebraic_terms_equal(
     left_term: &StoredAlgebraicTerm,
     right_term: &StoredAlgebraicTerm,
 ) -> bool {
-    // TODO(M5-delete): B. Reflexivity and pure calls still read the written form.
+    // TODO(M5): Use algebraic roots for reflexivity and pure calls.
     let (left, right) = (left_term.old_form(), right_term.old_form());
     if !left.is_well_formed()
         || !right.is_well_formed()

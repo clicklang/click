@@ -75,9 +75,6 @@ impl PartialOrd for SignedArithmeticAtom {
 }
 
 impl SignedArithmeticAtom {
-    // TODO(M5-delete): written leaves inside shared roots
-    // (`atom_keys::shape`, `canonical_arithmetic`) and the `Old` operand
-    // arms still key through the written engine below.
     pub(crate) fn from_operand(value: MachineOperandView<'_>) -> Option<Self> {
         atom_keys::from_operand(value)
     }

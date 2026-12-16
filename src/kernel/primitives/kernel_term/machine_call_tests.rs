@@ -447,7 +447,7 @@ fn machine_call_roots_preserve_opaque_producer_payloads() {
     }
     for (call, expected) in [(&root, None), (&second_root, Some(class))] {
         let arguments = selected_call_arguments(call, "pointer_arg");
-        let PureFunctionArgument::Value(ProgramValue::Pointer(pointer)) = &arguments[0] else {
+        let crate::kernel::program_argument!(ProgramValue::Pointer(pointer)) = &arguments[0] else {
             panic!()
         };
         assert_eq!(pointer.object_class(), expected);
@@ -629,7 +629,9 @@ fn native_call_import_before_shared_production_keeps_argument_handles() {
         assert_eq!(imported, produced);
         let producer = produced.captured_machine_application().unwrap();
         assert_eq!(producer.payload_id(), retained.payload_id());
-        let PureFunctionArgument::SharedMachine(argument) = producer.argument(0) else {
+        let PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(argument)) =
+            producer.argument(0)
+        else {
             panic!("an earlier input must not materialize a retained prefix");
         };
         assert_eq!(argument.shared_operand(), Some(&child));
@@ -1105,7 +1107,7 @@ fn calls_differing_only_in_declared_object_class_share_one_identity_and_keep_eac
     // Declaration metadata is payload, not identity, as in native equality.
     assert_eq!(calls[0].id(), calls[1].id());
     let classes = calls.each_ref().map(|call| {
-        let PureFunctionArgument::Value(ProgramValue::Pointer(pointer)) = call
+        let crate::kernel::program_argument!(ProgramValue::Pointer(pointer)) = call
             .captured_machine_application()
             .expect("call producer")
             .argument(0)

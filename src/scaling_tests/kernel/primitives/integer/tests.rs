@@ -422,7 +422,7 @@ fn repeated_call_payloads_share_identity_without_accumulating_versions() {
             next_id: 0,
         };
         let variable = Variable(998_730);
-        let native = PureFunctionArgument::Value(crate::kernel::test_terms::uint32_value(
+        let native = PureFunctionArgument::from(crate::kernel::test_terms::uint32_value(
             crate::kernel::test_terms::uint32_var(variable),
         ));
         let shared = PureFunctionArgument::from(

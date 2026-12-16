@@ -150,7 +150,7 @@ fn selected_literal_comparison_operands_keep_their_native_encoding() {
                     } else {
                         [choice.clone(), literal.clone()]
                     };
-                    let input = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                    let input = crate::kernel::StoredConditionTerm::written_machine_comparison(
                         format,
                         relation,
                         [
@@ -207,7 +207,7 @@ fn selected_word32_literal_goal(format: MachineIntegerType, literal: u32) -> Pro
         ],
     );
     Proposition::condition_is(
-        StoredConditionTerm::from_written_machine_comparison(
+        StoredConditionTerm::written_machine_comparison(
             format,
             CompareRelation::LessEqual,
             [&choice, &KernelTerm::int32_literal(100)].map(MachineOperandView::Shared),

@@ -318,7 +318,7 @@ fn minted_scalar_comparison_readers_reuse_selected_read_work() {
         );
         let read = terms::read_word(ProgramPoint::at(&memory), pointer.clone(), LoadKind::Int32);
         let zero = terms::int32_literal(0);
-        let stored = StoredConditionTerm::from_written_machine_comparison(
+        let stored = StoredConditionTerm::written_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
             [&read, &zero].map(MachineOperandView::Shared),

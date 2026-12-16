@@ -1,7 +1,5 @@
-//! Thin test builders that construct `KernelTerm` producers and the program
-//! values holding them directly, with no old machine tree. Each builds the
-//! same term the corresponding old smart constructor imported to, for
-//! operands the old constructor does not fold.
+//! Test builders for typed machine producers and the values that hold them.
+//! Use the folding builders when the fixture depends on literal reduction.
 
 use crate::kernel::{
     Address, AllocationSize, KernelTerm, KernelType, MachineIntegerType, MemoryRange, ProgramValue,
@@ -126,8 +124,8 @@ pub(crate) fn uint64_stored_range(
     MemoryRange::from_bound_operands(base, start, end, element_width, RangeIndexKind::UInt64)
 }
 
-/// One `uint64` read of `address` in the entry memory, stored both as its
-/// rootless old word and rooted at its typed read descriptor.
+/// One unsigned 64-bit read in the entry memory, stored both as a named
+/// read and as its typed descriptor.
 pub(crate) fn uint64_entry_read_bound_forms(
     address: &Address,
 ) -> (StoredMachineTerm, StoredMachineTerm) {

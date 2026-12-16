@@ -260,7 +260,7 @@ fn a_bound_on_a_shared_value_costs_the_same_beside_any_number_of_dependents() {
 #[ignore = "nightly: 1.4s multi-domain high-degree bound scaling"]
 fn written_order_queries_are_flat_beside_a_high_degree_bound() {
     let order = |domain, strict, left: &KernelTerm, right: &KernelTerm| {
-        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+        crate::kernel::StoredConditionTerm::written_machine_comparison(
             match domain {
                 Domain::Int32 => MachineIntegerType::Int32,
                 Domain::Int64 => MachineIntegerType::Int64,
@@ -331,7 +331,7 @@ fn an_order_of_a_sign_cast_costs_what_the_order_of_its_word_costs() {
     let cast =
         |source, destination| roots::machine_cast(source, destination, typed_variable(source, 0));
     let order = |format, left: KernelTerm| {
-        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+        crate::kernel::StoredConditionTerm::written_machine_comparison(
             format,
             CompareRelation::LessEqual,
             [
@@ -390,7 +390,7 @@ fn an_order_of_a_sign_cast_costs_what_the_order_of_its_word_costs() {
 fn an_order_against_a_uint32_constant_costs_what_its_word_costs() {
     let i = super::variable(0);
     let order = |format, right: KernelTerm| {
-        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+        crate::kernel::StoredConditionTerm::written_machine_comparison(
             format,
             CompareRelation::LessThan,
             [
