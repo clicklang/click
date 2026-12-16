@@ -9075,7 +9075,7 @@ mod tests {
         assert_eq!(
             native.outcome,
             ExpressionOutcome::Value(ProgramValue::Int64(
-                crate::kernel::RetainedInt64::from_test_word(expected.clone().into_word())
+                crate::kernel::RetainedInt64::from_read(expected.clone()).unwrap()
             ))
         );
 
@@ -9095,9 +9095,7 @@ mod tests {
         };
         assert_eq!(
             *record.numeric,
-            ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(
-                expected.into_word()
-            ))
+            ProgramValue::Int64(crate::kernel::RetainedInt64::from_read(expected).unwrap())
         );
         assert_eq!(record.kind, PointerIntegerKind::unchanged_word());
         let pointer = Pointer::from_read_at(

@@ -69,20 +69,13 @@ fn nested_slice_rebuilds_grow_linearly() {
         for level in 0..depth {
             expression = SpecExpression::SliceFromRawParts {
                 data: Box::new(SpecExpression::SliceData(Box::new(expression))),
-                count: value(ProgramValue::UInt64(
-                    crate::kernel::RetainedUInt64::from_test_word(count(970_000 + level)),
-                )),
+                count: value(uint64_variable_value(970_000 + level)),
             };
         }
         let expression = SpecExpression::SliceLength(Box::new(expression));
         let (value, work) =
             crate::instrumentation::measure_deterministic_work(|| evaluated(&expression));
-        assert_eq!(
-            value,
-            Ok(ProgramValue::UInt64(
-                crate::kernel::RetainedUInt64::from_test_word(count(970_000 + depth - 1))
-            ))
-        );
+        assert_eq!(value, Ok(uint64_variable_value(970_000 + depth - 1)));
         work
     });
     for pair in costs.windows(2) {
@@ -97,7 +90,7 @@ fn reading_a_typed_application_count_does_not_walk_its_arguments() {
         let application = SharedPureApplication::intern(
             "bytes_of".into(),
             (0..size)
-                .map(|id| PureFunctionArgument::Value(crate::kernel::int32(count(id))))
+                .map(|id| PureFunctionArgument::Value(int32_variable_value(id)))
                 .collect(),
         );
         let pointer = pure_slice_application_value(&application, SliceElement::UInt8, bytes());

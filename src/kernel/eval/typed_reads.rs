@@ -231,9 +231,9 @@ mod tests {
         let exact = point.clone().for_exact_read();
         let indexed = point.clone().for_indexed_cell_read();
         let address = Address::symbolic(Variable(998911));
-        let native = ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(
-            OldMachineTerm::read_named(exact.clone(), address.clone(), LoadKind::Bits64),
-        ));
+        let read = crate::kernel::KernelMemoryRead::at(exact.clone(), &address)
+            .written_read(LoadKind::Bits64);
+        let native = ProgramValue::Int64(crate::kernel::RetainedInt64::from_read(read).unwrap());
         let root = KernelTerm::shared_scalar_read_descriptor(
             MachineIntegerType::UInt64,
             &indexed,
@@ -298,11 +298,7 @@ mod tests {
             record_at(
                 point,
                 address,
-                &crate::kernel::int32(OldMachineTerm::read_named(
-                    point.clone(),
-                    address.clone(),
-                    LoadKind::Int32,
-                )),
+                &crate::kernel::test_terms::int32_read_value(point.clone(), address.clone()),
             )
         };
         let shared = || shared_address(&before, &after, kind);

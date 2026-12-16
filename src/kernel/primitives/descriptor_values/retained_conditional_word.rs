@@ -35,6 +35,7 @@ impl RetainedConditionalWord {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn from_written<const SIGNED: bool>(
         word: OldMachineTerm,
     ) -> Option<RetainedWord64<SIGNED>> {
