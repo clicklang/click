@@ -2296,12 +2296,15 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         for source in formats {
             let bits = source.format().mask();
-            let native = OldMachineTerm::literal_word(source, bits);
-            assert_eq!(native.written_literal_bits(), Some((source, bits)));
+            let written = KernelTerm::written_machine_literal(source, bits);
+            assert_eq!(
+                MachineOperandView::Shared(&written).written_literal_bits(),
+                Some((source, bits))
+            );
             let typed = KernelTerm::machine_word(source, bits);
             let before = KernelTermExport::machine_export_count();
             for view in [
-                MachineOperandView::from(&native),
+                MachineOperandView::Shared(&written),
                 MachineOperandView::Shared(&typed),
             ] {
                 let literal = view.direct_literal().unwrap();
@@ -2345,21 +2348,29 @@ mod tests {
             assert_eq!(view.written_literal_bits(), Some((format, bits)));
             assert!(view.written_literal().is_none());
             assert_ne!(root, KernelTerm::machine_word(format, bits));
-            let stored = root.retained_machine_leaf().unwrap();
-            assert_eq!(stored.written_literal_bits(), Some((format, bits)));
-            assert_eq!(KernelTermExport::machine(&root).unwrap(), stored);
-            assert!(stored.as_machine_constant().is_none());
             let before = KernelTermExport::machine_export_count();
-            let observed = SharedMachineIntegerTerm::intern(MachineIntegerType::UInt64, stored);
+            let stored = crate::kernel::StoredMachineTerm::from_root(root.clone()).unwrap();
+            assert_eq!(stored.operand_root(), &root);
             assert_eq!(
-                observed.value().written_literal_bits(),
+                stored.operand_view().written_literal_bits(),
                 Some((format, bits))
             );
-            let MachineOperandView::Shared(producer) = MachineOperandView::from(observed.value())
-            else {
-                panic!("expected the supplied literal producer");
-            };
-            assert_eq!(producer, &root);
+            assert!(
+                stored
+                    .operand_view()
+                    .direct_literal()
+                    .unwrap()
+                    .constant_at(format)
+                    .is_none()
+            );
+            let observed = stored.operand_view().retain(MachineIntegerType::UInt64);
+            assert_eq!(observed.ty(), MachineIntegerType::UInt64);
+            let producer = observed.written_producer();
+            assert_eq!(
+                MachineOperandView::Shared(producer).written_literal_bits(),
+                Some((format, bits))
+            );
+            assert_eq!(producer.with_machine_observation_type(format), root);
             assert_eq!(KernelTermExport::machine_export_count(), before);
         }
     }

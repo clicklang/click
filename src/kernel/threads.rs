@@ -819,13 +819,7 @@ mod handle_tests {
         let stored = super::super::StoredProgramValue::from(super::super::ExecutionValue::from(
             shared.clone(),
         ));
-        let ProgramValue::UInt64(word) = stored.old_form() else {
-            panic!("uint64 handle")
-        };
-        assert!(
-            super::super::MachineOperandView::Shared(word.operand_root()).thread_handle()
-                == Some(id)
-        );
+        assert!(!stored.retained().has_written_machine_output());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         assert!(!shared.has_cached_native_argument());
         assert!(
@@ -841,6 +835,25 @@ mod handle_tests {
         assert_eq!(held, &observed);
         assert_eq!(KernelTermImport::default().argument(&argument), shared);
         assert!(!held.has_boxed_operand());
+        assert!(!stored.retained().has_written_machine_output());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+
+        // Only the explicit program output should fill the owner's cache.
+        let output = stored.old_form();
+        let ProgramValue::UInt64(word) = output else {
+            panic!("uint64 handle")
+        };
+        assert!(
+            super::super::MachineOperandView::Shared(word.operand_root()).thread_handle()
+                == Some(id)
+        );
+        assert!(stored.retained().has_written_machine_output());
+        assert!(held.has_boxed_operand());
+        assert!(!shared.has_cached_native_argument());
+        let warm = stored.pure_call_argument();
+        assert_eq!(warm.machine_input(), Some(held));
+        assert_eq!(KernelTermImport::default().argument(&warm), shared);
+        assert!(std::ptr::eq(output, stored.old_form()));
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         for number in [0, 42, 43] {
             let equality = t::conditions::uint64_equal(shared.clone(), t::uint64_literal(number));
