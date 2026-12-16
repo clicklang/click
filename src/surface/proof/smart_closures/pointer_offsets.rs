@@ -376,7 +376,13 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             return Ok(None);
         };
         if ![&a, &b].into_iter().any(|c| {
-            c.indices.len() > 1 || c.indices.iter().any(|index| matches!(index, E::Add(..)))
+            c.indices.len() > 1
+                || c.indices.iter().any(|index| {
+                    matches!(
+                        index,
+                        E::Add(..) | E::ProgramExpression(ProgramExpression::Add(..))
+                    )
+                })
         }) {
             return Ok(None);
         }
