@@ -667,7 +667,7 @@ impl KernelTerm {
                     {
                         match shared {
                             Some(value) => {
-                                visit(&value.producer_root());
+                                visit(value.producer());
                             }
                             None => pending.push(argument),
                         }

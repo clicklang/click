@@ -149,8 +149,8 @@ fn incompatible_machine_offsets(
             }
             IntegerNode::Machine(machine) => {
                 let format = machine.ty();
-                let producer = machine.producer_root();
-                let mut base = MachineOperandView::Shared(&producer);
+                let producer = machine.producer();
+                let mut base = MachineOperandView::Shared(producer);
                 let mut delta = BigInt::zero();
                 while let Some((
                     operation_format,

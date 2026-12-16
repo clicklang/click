@@ -133,7 +133,7 @@ pub(crate) fn word32_rewrite_replacement(
     let [_, right] = equality_operands(condition, value)?;
     let format = MachineIntegerType::UInt32;
     if let IntegerNode::Machine(machine) = right.node() {
-        return Some((machine.ty(), machine.producer_root().into_owned()));
+        return Some((machine.ty(), machine.producer().clone()));
     }
     let mut projection = ResidueProjection::new(format, true);
     let Residue(root) = projection.word(&right)?;
@@ -179,7 +179,7 @@ impl ResidueProjection {
                 if machine.ty().format().bits() == modulus.format().bits() =>
             {
                 self.observed = true;
-                let root = machine.producer_root();
+                let root = machine.producer();
                 if self.preserve_observation {
                     Residue(root.checking_machine_cast_preserving_sign_pairs(machine.ty(), modulus))
                 } else {

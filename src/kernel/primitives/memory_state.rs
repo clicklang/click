@@ -564,9 +564,7 @@ fn write_havoc_identity(mut identity: String, mut tasks: Vec<HavocIdentityTask>)
                             byte_width,
                         )));
                         tasks.push(HavocIdentityTask::Text(","));
-                        tasks.push(HavocIdentityTask::Machine(
-                            index.producer_root().into_owned(),
-                        ));
+                        tasks.push(HavocIdentityTask::Machine(index.producer().clone()));
                     }
                 }
             }

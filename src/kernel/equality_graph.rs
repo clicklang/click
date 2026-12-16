@@ -220,10 +220,7 @@ impl MachineAtom {
     fn index_at(&self, carrier: MachineIntegerType) -> Option<SharedMachineIntegerTerm> {
         // Even an unsigned wide scale stores its index at Int64. The
         // offset node records the interpretation of those bits separately.
-        let root = self
-            .0
-            .producer_root()
-            .with_machine_observation_type(carrier);
+        let root = self.0.producer().with_machine_observation_type(carrier);
         SharedMachineIntegerTerm::from_shared(carrier, root)
     }
 }

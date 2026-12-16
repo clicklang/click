@@ -1496,7 +1496,7 @@ fn expand_load_variables_shallow(root: &KernelTerm) -> Option<KernelTerm> {
 fn expand_offset_load_variables_shallow(value: &AddressOffset) -> Option<AddressOffset> {
     Some(match value.view() {
         OffsetView::Int32Scaled { index, byte_width } => {
-            let expanded = expand_load_variables_shallow(&index.producer_root())?;
+            let expanded = expand_load_variables_shallow(index.producer())?;
             AddressOffset::int32_scaled(
                 SharedMachineIntegerTerm::from_shared(index.ty(), expanded)?,
                 byte_width,

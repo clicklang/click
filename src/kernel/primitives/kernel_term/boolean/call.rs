@@ -334,7 +334,7 @@ mod tests {
             panic!("expected an opaque shared word");
         };
         assert_eq!(mapped.ty(), MachineIntegerType::UInt32);
-        assert_eq!(mapped.producer_root().as_ref(), &opaque(seven));
+        assert_eq!(mapped.producer(), &opaque(seven));
     }
 
     #[test]

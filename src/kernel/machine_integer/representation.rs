@@ -83,7 +83,7 @@ pub(crate) fn operation_observation(
     use crate::kernel::{IntegerTerm, KernelTerm, KernelTermNode, SharedMachineIntegerTerm};
     let format = operator_format(ty)?;
     let operand = |value: &SharedMachineIntegerTerm| {
-        let term = value.producer_root();
+        let term = value.producer();
         if format == MachineIntegerType::Int32
             && let KernelTermNode::MachineLiteral(literal) = term.node()
             && let (MachineIntegerType::UInt32, bits) = literal.written_bits()

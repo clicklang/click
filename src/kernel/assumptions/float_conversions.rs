@@ -276,7 +276,7 @@ pub(super) fn collect_load_keys(root: &KernelTerm, keys: &mut BTreeSet<(AddressB
                 if let Some(slot) = observation.written_slot() {
                     collect_slot_keys(std::slice::from_ref(slot), &mut pending, keys);
                 } else {
-                    pending.push(observation.producer_root().into_owned());
+                    pending.push(observation.producer().clone());
                 }
             }
             node @ (Node::ImportedScalar(_) | Node::WrittenMachine(_)) => {

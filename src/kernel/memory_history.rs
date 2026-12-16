@@ -712,7 +712,7 @@ fn root_plan(term: &KernelTerm, stage: RootStage) -> RootPlan<'_> {
         Node::MachineWordCall { arguments, .. } => RootPlan::Children(arguments, stage),
         Node::WrittenMachine(_) | Node::ImportedScalar(_) => RootPlan::Slots,
         Node::MachineObservationInput { observation, .. } => {
-            RootPlan::Input(observation.producer_root().into_owned())
+            RootPlan::Input(observation.producer().clone())
         }
         Node::ObservedArgument(_) | Node::CallArgument(_) | Node::NativeDescriptor(_) => {
             if let Some(producer) = term.written_machine_slot() {
@@ -722,7 +722,7 @@ fn root_plan(term: &KernelTerm, stage: RootStage) -> RootPlan<'_> {
             }
             match term.written_argument() {
                 Some(PureFunctionArgument::SharedMachine(value)) => {
-                    RootPlan::Input(value.producer_root().into_owned())
+                    RootPlan::Input(value.producer().clone())
                 }
                 Some(PureFunctionArgument::Value(value))
                     if let Some((_, root)) = value.written_integer_root() =>
@@ -3758,8 +3758,8 @@ pub(crate) fn pointer_load_offset_proven_equal(
     let OffsetView::Int32Scaled { index: value, .. } = left.view() else {
         return false;
     };
-    let root = value.producer_root();
-    let view = MachineOperandView::Shared(&root);
+    let root = value.producer();
+    let view = MachineOperandView::Shared(root);
     let read = if let Some(variable) = view.variable() {
         crate::kernel::eval::registered_load_origin_read_for_variable(variable)
     } else {

@@ -8018,7 +8018,7 @@ fn fold_predecessors_keep_the_written_machine_producer_for_both_argument_forms()
                 panic!()
             };
             assert_eq!(word.ty(), format);
-            assert_eq!(word.producer_root().as_ref(), &expected);
+            assert_eq!(word.producer(), &expected);
             assert!(integer_range_fold_predecessor_application(&whole, 0).is_none());
             assert!(integer_range_fold_predecessor_application(&whole, 2).is_none());
         }

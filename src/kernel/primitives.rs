@@ -5297,7 +5297,7 @@ impl AlgebraicTerm {
             PureFunctionArgument::Value(v) | PureFunctionArgument::ArrayRef { pointer: v, .. } => {
                 OperandNode::Value(v)
             }
-            PureFunctionArgument::SharedMachine(v) => return visit(&v.producer_root()),
+            PureFunctionArgument::SharedMachine(v) => return visit(v.producer()),
             PureFunctionArgument::Algebraic(v) => OperandNode::Algebraic(v),
             PureFunctionArgument::Integer(_) => return,
         };
@@ -5345,7 +5345,7 @@ impl AlgebraicTerm {
                                     Node::Value(v)
                                 }
                                 PureFunctionArgument::SharedMachine(v) => {
-                                    visit(&v.producer_root());
+                                    visit(v.producer());
                                     continue;
                                 }
                                 PureFunctionArgument::Algebraic(v) => Node::Algebraic(v),
@@ -5406,7 +5406,7 @@ impl AlgebraicTerm {
                     }
                     OffsetView::Int32Scaled { .. } | OffsetView::Int64Scaled { .. } => {
                         for value in offset.scaled_operands() {
-                            visit(&value.producer_root());
+                            visit(value.producer());
                         }
                     }
                 },
