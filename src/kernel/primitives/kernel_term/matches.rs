@@ -468,10 +468,10 @@ impl KernelMatch {
                         KernelTermExport::condition_machine_operand(word.operand_root())
                     }
                     PureFunctionArgument::Value(ProgramValue::Float32(word)) => {
-                        Ok(word.old_form().clone())
+                        KernelTermExport::float_machine(word.root())
                     }
                     PureFunctionArgument::Value(ProgramValue::Float64(word)) => {
-                        Ok(word.old_form().clone())
+                        KernelTermExport::float_machine(word.root())
                     }
                     _ => Err("expected scalar match arm"),
                 }

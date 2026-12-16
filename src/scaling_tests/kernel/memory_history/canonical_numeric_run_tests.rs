@@ -55,21 +55,9 @@ fn deep_canonicalization_preserves_numeric_load_and_copy_runs() {
                 assert_eq!(canonical, memory);
                 for index in [0, 1, size - 1] {
                     let value = run.value(index);
-                    let bits = match &value {
-                        ProgramValue::Float32(bits) => MachineOperandView::Old(bits.old_form()),
-                        ProgramValue::Float64(bits) => MachineOperandView::Old(bits.old_form()),
-                        value @ (ProgramValue::Int32(_)
-                        | ProgramValue::UInt32(_)
-                        | ProgramValue::Int8(_)
-                        | ProgramValue::UInt8(_)
-                        | ProgramValue::Int16(_)
-                        | ProgramValue::UInt16(_)
-                        | ProgramValue::Int64(_)
-                        | ProgramValue::UInt64(_)
-                        | ProgramValue::Int128(_)
-                        | ProgramValue::UInt128(_)) => value.written_integer_operand().unwrap().1,
-                        _ => unreachable!("numeric cell"),
-                    };
+                    assert_eq!(value.program_type(), element_type);
+                    let bits = crate::kernel::spec::program_value_bitvector_input(&value)
+                        .expect("numeric cell");
                     // Scalar run values retain the read even when checking
                     // can resolve its source to a stored literal.
                     assert!(bits.written_read_point().is_some() || bits.variable().is_some());

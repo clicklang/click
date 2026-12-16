@@ -25,6 +25,25 @@ pub(crate) fn clear_shared_machine_variable_cache() {
 }
 
 impl KernelTerm {
+    /// Follow selected occurrences through observation and operator slots.
+    /// An arithmetic key can be shared by several distinct producers.
+    pub(in crate::kernel) fn written_machine_producer(&self) -> &Self {
+        let mut root = self;
+        loop {
+            root = match root.node() {
+                KernelTermNode::MachineObservationInput { observation, .. } => observation
+                    .supplied_root()
+                    .unwrap_or_else(|| observation.producer()),
+                node => match node.written_word_slot() {
+                    Some(WrittenWordSlot::Produced(value)) => value.operand_root(),
+                    Some(WrittenWordSlot::Float(value)) => value,
+                    _ => return root,
+                },
+            };
+            crate::instrumentation::record_deterministic_work(1);
+        }
+    }
+
     /// Borrow the completed syntax summary when another reader already indexed this root.
     pub(in crate::kernel) fn cached_machine_syntax_variables(
         &self,
@@ -786,6 +805,9 @@ impl<'a> MachineOperandView<'a> {
         let written = match self.written_producer() {
             Self::Shared(root) => match root.node() {
                 KernelTermNode::ThreadHandle(id) => return Some(Leaf::ThreadHandle(*id)),
+                KernelTermNode::FloatLiteral { carrier, bits } => {
+                    return Some(Leaf::Literal(*carrier, *bits));
+                }
                 KernelTermNode::Variable(var) => return Some(Leaf::Variable(*var)),
                 KernelTermNode::MachineLiteral(literal) => {
                     let (format, bits) = literal.written_bits();
@@ -1161,12 +1183,7 @@ impl<'a> MachineOperandView<'a> {
                     BooleanOperandView::Shared(&arguments[0]),
                     [Self::Shared(&arguments[1]), Self::Shared(&arguments[2])],
                 )),
-                node => {
-                    let WrittenWordSlot::Float(value) = node.written_word_slot()? else {
-                        return None;
-                    };
-                    Self::Shared(value).conditional_view()
-                }
+                _ => None,
             },
             Self::Old(OldMachineTerm::If {
                 condition,
@@ -1273,6 +1290,9 @@ impl<'a> MachineOperandView<'a> {
     /// Read kind alone does not require a native address compatibility view.
     pub(crate) fn read_kind(self) -> Option<LoadKind> {
         match self.written_producer() {
+            Self::Shared(root) if matches!(root.node(), KernelTermNode::FloatRead(_)) => {
+                Some(FloatOperandView::from_shared(root)?.format().load_kind())
+            }
             Self::Shared(root) => match root.integer_read_form()? {
                 IntegerReadForm::Descriptor { kind, .. } => Some(kind),
                 IntegerReadForm::Slot(read, _) => Some(read.kind()),
@@ -1288,24 +1308,11 @@ impl<'a> MachineOperandView<'a> {
         Some((point.seen_memory(), address, kind))
     }
 
-    /// Follow selected occurrences through observation and operator slots.
-    /// An arithmetic key can be shared by several distinct producers.
-    pub(crate) fn written_producer(mut self) -> Self {
-        while let Self::Shared(root) = self {
-            self = match root.node() {
-                KernelTermNode::MachineObservationInput { observation, .. } => Self::Shared(
-                    observation
-                        .supplied_root()
-                        .unwrap_or_else(|| observation.producer()),
-                ),
-                node if let Some(WrittenWordSlot::Produced(value)) = node.written_word_slot() => {
-                    value.operand_view()
-                }
-                _ => break,
-            };
-            crate::instrumentation::record_deterministic_work(1);
+    pub(crate) fn written_producer(self) -> Self {
+        match self {
+            Self::Shared(root) => Self::Shared(root.written_machine_producer()),
+            Self::Old(_) => self,
         }
-        self
     }
 
     /// Inspect the original word inside a generic scalar or call argument.
@@ -1337,9 +1344,13 @@ impl<'a> MachineOperandView<'a> {
                     let (point, address, kind) = slot.written_read_parts()?;
                     return Some((point, address.clone(), kind));
                 }
-                match root.node().written_word_slot() {
-                    Some(slot) => slot.written_read_point(),
-                    None => root.written_read_descriptor(),
+                match root.node() {
+                    KernelTermNode::FloatRead(_) => {
+                        let (point, address, kind) = root.float_read_parts()?;
+                        Some((point, address.clone(), kind))
+                    }
+                    node if let Some(slot) = node.written_word_slot() => slot.written_read_point(),
+                    _ => root.written_read_descriptor(),
                 }
             }
             Self::Old(OldMachineTerm::MemoryLoad(read)) => {
@@ -1380,6 +1391,9 @@ impl<'a> MachineOperandView<'a> {
             Self::Shared(root) => {
                 if let Some(slot) = root.written_machine_slot() {
                     return slot.written_read_parts();
+                }
+                if matches!(root.node(), KernelTermNode::FloatRead(_)) {
+                    return root.float_read_parts();
                 }
                 match root.integer_read_form()? {
                     IntegerReadForm::Slot(read, _) => Some(read.written_read_parts()),
@@ -1524,11 +1538,6 @@ impl<'a> MachineOperandView<'a> {
                         crate::kernel::execution_value::WrittenOperandLeaf::Variable(variable),
                         _,
                     ) => Some(variable.variable()),
-                    WrittenWordSlot::Float(root)
-                        if let KernelTermNode::Variable(variable) = root.node() =>
-                    {
-                        Some(variable)
-                    }
                     _ => None,
                 },
             },
@@ -2008,9 +2017,6 @@ impl<'a> MachineOperandView<'a> {
         }
     }
 
-    /// Select one read for the existing read-over-write adapter. Shared reads
-    /// lend their retained native leaf; compatibility variables cost O(1).
-    /// Explicit shared operators are never recursively resolved here.
     /// Whether a source can be selected as one atom. Keep literal roots
     /// separate: a written word is already a source, a typed literal is a
     /// value. Classifying a call or a conversion must not write its inputs.
@@ -2027,7 +2033,11 @@ impl<'a> MachineOperandView<'a> {
             | KernelTermNode::MachineObservationInput { .. }
             | KernelTermNode::WrittenMachine(_)
             | KernelTermNode::BoolCast { .. }
-            | KernelTermNode::IntegerToMachine { .. } => true,
+            | KernelTermNode::IntegerToMachine { .. }
+            | KernelTermNode::FloatRead(_) => true,
+            KernelTermNode::ImportedScalar(_) => {
+                self.variable().is_some() || self.read_kind().is_some()
+            }
             KernelTermNode::Call { .. } => {
                 matches!(root.ty(), KernelType::Program(ty) if MachineIntegerType::from_program_type(*ty).is_some())
             }

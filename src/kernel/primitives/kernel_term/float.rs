@@ -52,10 +52,6 @@ impl<const WIDE: bool> RetainedFloat<WIDE> {
         FloatOperandView::Shared(&self.root)
     }
 
-    pub(crate) fn old_form(&self) -> &OldMachineTerm {
-        self.root.float_written_word().expect("written float")
-    }
-
     fn written_key(&self) -> &crate::kernel::execution_value::storage_keys::ScalarStorageKey {
         self.written.get_or_init(|| self.root.scalar_storage_key())
     }

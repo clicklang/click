@@ -1157,11 +1157,15 @@ impl ComparisonOperand {
         self.operand_view()
     }
 
-    pub(crate) fn operand_view(&self) -> crate::kernel::MachineOperandView<'_> {
+    pub(in crate::kernel) fn operand_root(&self) -> &KernelTerm {
         match self {
-            Self::Observation(machine) => machine.operand_view(),
-            Self::Stored(value) => value.operand_view(),
+            Self::Observation(machine) => machine.arithmetic_root(),
+            Self::Stored(value) => value.operand_root(),
         }
+    }
+
+    pub(crate) fn operand_view(&self) -> MachineOperandView<'_> {
+        MachineOperandView::Shared(self.operand_root())
     }
 }
 

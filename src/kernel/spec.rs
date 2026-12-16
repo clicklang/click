@@ -8947,27 +8947,16 @@ fn indexed_array_version(source: &ProgramPoint, block: &AddressBase) -> Option<P
     )
 }
 
-#[cfg(test)]
-pub(in crate::kernel) fn program_value_bitvector_term(
-    value: &ProgramValue,
-) -> Option<OldMachineTerm> {
-    match program_value_bitvector_input(value.numeric_value())? {
-        MachineOperandView::Old(word) => Some(word.clone()),
-        MachineOperandView::Shared(root) => KernelTermExport::condition_machine_operand(root).ok(),
-    }
-}
-
-/// Borrow the scalar's written bitvector, including the legacy Bool and float
-/// bit patterns. A caller must explicitly project a complete pointer word.
 pub(in crate::kernel) fn program_value_bitvector_input(
     value: &ProgramValue,
 ) -> Option<MachineOperandView<'_>> {
-    match value {
-        ProgramValue::Bool(word) => Some(word.operand_view()),
-        ProgramValue::Float32(word) => Some(MachineOperandView::Old(word.old_form())),
-        ProgramValue::Float64(word) => Some(MachineOperandView::Old(word.old_form())),
-        _ => value.written_integer_operand().map(|(_, word)| word),
-    }
+    let root = match value {
+        ProgramValue::Bool(word) => word.operand_root(),
+        ProgramValue::Float32(word) => word.root(),
+        ProgramValue::Float64(word) => word.root(),
+        _ => value.written_integer_root()?.1,
+    };
+    Some(MachineOperandView::Shared(root))
 }
 
 pub(super) fn integer_machine_bounds(

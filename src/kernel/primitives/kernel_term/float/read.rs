@@ -93,6 +93,33 @@ mod tests {
                     panic!("retained float operand");
                 };
                 assert_eq!(operand, &root);
+                let scalar = crate::kernel::spec::program_value_bitvector_input(&value).unwrap();
+                assert!(
+                    matches!(scalar, MachineOperandView::Shared(selected) if selected == &root)
+                );
+                assert!(scalar.has_read_source());
+                assert_eq!(
+                    scalar.written_read_parts(),
+                    Some((read_point, &pointer, format.load_kind()))
+                );
+                // In a machine argument the outer carrier does not determine
+                // which read was selected by the floating producer.
+                let slot = KernelTerm::from_written_word_slot(
+                    MachineIntegerType::UInt32,
+                    WrittenWordSlot::Float(root.clone()),
+                );
+                let view = MachineOperandView::Shared(&slot);
+                assert_eq!(view.read_kind(), Some(format.load_kind()));
+                assert_eq!(
+                    view.written_read_parts(),
+                    Some((read_point, &pointer, format.load_kind()))
+                );
+                let selected =
+                    crate::kernel::eval::written_read_operand(view).expect("selected float input");
+                assert_eq!(
+                    selected.written_read_parts(),
+                    (read_point, &pointer, format.load_kind())
+                );
                 assert!(root.0.machine_leaf.0.get().is_none());
                 assert_eq!(KernelTermExport::float_export_count(), exports);
                 let source = KernelTermExport::float_machine(&root).unwrap();
