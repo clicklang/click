@@ -1,0 +1,10 @@
+{
+  "units": {
+    "parse": {
+      "language": "rust",
+      "sources": {
+        "parse.rs": {}
+      }
+    }
+  }
+}

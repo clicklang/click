@@ -82,6 +82,11 @@
     "diagnostic": ""
   },
   {
+    "sidecar": "examples/rust-parse-u32/parse.click",
+    "outcome": "verified",
+    "diagnostic": ""
+  },
+  {
     "sidecar": "examples/rust-slices/bytes.click",
     "outcome": "verified",
     "diagnostic": ""

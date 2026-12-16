@@ -2316,6 +2316,10 @@ id = "library.predicate.permutation::permutation"
 path = "reference/library/index.md#permutationpermutation"
 
 [[item]]
+id = "library.function.bytes::decimal_value"
+path = "reference/library/index.md#bytesdecimal_value"
+
+[[item]]
 id = "library.function.bytes::count"
 path = "reference/library/index.md#bytescount"
 
@@ -2402,6 +2406,14 @@ path = "reference/library/index.md#bytesequal_range"
 [[item]]
 id = "library.predicate.bytes::all_equal"
 path = "reference/library/index.md#bytesall_equal"
+
+[[item]]
+id = "library.predicate.bytes::decimal_u32_prefix"
+path = "reference/library/index.md#bytesdecimal_u32_prefix"
+
+[[item]]
+id = "library.predicate.bytes::valid_decimal_u32"
+path = "reference/library/index.md#bytesvalid_decimal_u32"
 
 [[item]]
 id = "library.predicate.bytes::ascii_digit"
