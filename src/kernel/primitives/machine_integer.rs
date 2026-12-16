@@ -7,8 +7,6 @@
 
 use super::{MachineIntegerType, OldMachineTerm, ProgramValue};
 use crate::kernel::MachineCastSpelling;
-use crate::kernel::constant_u32;
-use crate::kernel::machine_integer::format_audit::{self, WordIdentity};
 use num_bigint::BigInt;
 use num_traits::ToPrimitive;
 
@@ -707,37 +705,6 @@ impl OldMachineTerm {
             _ => None,
         }
     }
-
-    /// A `uint32` constant as its word's `Constant` (rule K1); every other
-    /// term unchanged. The raw 32-bit operator builders apply it to their
-    /// operands, so an operator never holds a formatted constant.
-    #[track_caller]
-    pub(crate) fn constant_word32(self) -> Self {
-        match self {
-            literal_word
-                if let Some((crate::kernel::MachineIntegerType::UInt32, value)) =
-                    literal_word.written_literal_bits() =>
-            {
-                format_audit::record(
-                    WordIdentity::UInt32ConstantPeeled,
-                    std::panic::Location::caller(),
-                );
-                Self::constant(constant_u32(value))
-            }
-            term => term,
-        }
-    }
-
-    /// A `uint32` constant as its word's `Constant`; every other term,
-    /// σ included, unchanged. The signed 32-bit operator, comparison and
-    /// overflow constructors read their operands through it. σ is a node of
-    /// its own ("Every format its own nodes", step 4b); a 32-bit constant
-    /// keeps one spelling per format until constants carry their format
-    /// (decision G9). One match on the root.
-    #[track_caller]
-    pub(crate) fn into_word32(self) -> Self {
-        self.constant_word32()
-    }
 }
 
 /// Whether a conversion from `source` to `destination` widens an 8- or
@@ -1049,6 +1016,7 @@ mod tests {
     /// constant.
     #[test]
     fn a_32_bit_constant_takes_its_value_s_format() {
+        use crate::kernel::{KernelTerm, MachineBinaryOp, MachineOperandView};
         use MachineIntegerType as M;
         for bits in [0u32, 1, 0x7FFF_FFFF, 0x8000_0000, 4_000_000_000, u32::MAX] {
             let word = OldMachineTerm::constant(bits);
@@ -1060,7 +1028,10 @@ mod tests {
                     assert_eq!(literal.word_at(ty), L::Word32(bits), "{ty:?}");
                 }
             }
-            assert_eq!(formatted.clone().into_word32(), word);
+            assert_eq!(
+                KernelTerm::comparison_uint32_literal(M::Int32, bits),
+                KernelTerm::int32_literal(bits)
+            );
             assert_eq!(
                 crate::kernel::MachineOperandView::from(&formatted).written_word32(),
                 Some(bits)
@@ -1072,8 +1043,15 @@ mod tests {
             let signed = M::Int32.constant_from_term(&word).unwrap();
             assert_eq!(M::Int32.constant_term(signed), Some(word.clone()));
             assert_eq!(
-                OldMachineTerm::add(formatted.clone(), OldMachineTerm::constant(1)),
-                OldMachineTerm::constant(bits.wrapping_add(1))
+                KernelTerm::machine_binary_folded(
+                    M::Int32,
+                    MachineBinaryOp::Add,
+                    [
+                        MachineOperandView::Shared(&machine_literal(M::UInt32, u128::from(bits))),
+                        MachineOperandView::Shared(&KernelTerm::int32_literal(1))
+                    ],
+                ),
+                KernelTerm::int32_literal(bits.wrapping_add(1))
             );
             for (source, target) in [(M::Int32, M::UInt32), (M::UInt32, M::Int32)] {
                 let root = machine_literal(source, u128::from(bits));

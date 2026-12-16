@@ -181,6 +181,25 @@ impl KernelTerm {
         self.clone()
     }
 
+    /// Comparisons read an unsigned 32-bit literal as the signed word of
+    /// the same bits (K1), at the comparison's observation type.
+    #[track_caller]
+    pub(in crate::kernel) fn comparison_uint32_literal(
+        format: MachineIntegerType,
+        bits: u32,
+    ) -> Self {
+        use crate::kernel::machine_integer::format_audit::{self, WordIdentity};
+        debug_assert_eq!(format.format().bits(), 32);
+        format_audit::record(
+            WordIdentity::UInt32ConstantPeeled,
+            std::panic::Location::caller(),
+        );
+        Self::intern(
+            KernelType::Program(format.program_type()),
+            KernelTermNode::MachineLiteral(KernelMachineLiteral::Word32(bits)),
+        )
+    }
+
     pub(crate) fn int32_literal(bits: u32) -> Self {
         Self::intern(
             KernelType::Program(ProgramType::Int32),

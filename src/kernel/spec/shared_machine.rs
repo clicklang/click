@@ -212,21 +212,30 @@ pub(in crate::kernel) fn bitwise_not(
         .or_else(|| bitwise::not(value))
 }
 
-fn retained_operand(format: MachineIntegerType, value: MachineOperandView<'_>) -> KernelTerm {
-    match value {
-        MachineOperandView::Shared(value) => value.with_machine_observation_type(format),
-        MachineOperandView::Old(value) => {
-            // Native 32-bit operators read the low word and use the result
-            // format's literal spelling. Normalize at this input boundary,
-            // never by exporting a previously produced shared prefix.
-            let value = if format.format().bits() == 32 {
-                OldMachineTerm::operand32(format, value.clone())
-            } else {
-                value.clone()
-            };
-            KernelTerm::retained_native_machine_operand(format, &value)
+pub(super) fn retained_operand(
+    format: MachineIntegerType,
+    value: MachineOperandView<'_>,
+) -> KernelTerm {
+    use MachineIntegerType::{Int32, UInt32};
+    let word = match value {
+        MachineOperandView::Shared(root) => return root.with_machine_observation_type(format),
+        MachineOperandView::Old(word) => word,
+    };
+    // A native 32-bit constant takes the operator's spelling. Keep every
+    // nonliteral producer intact, including an explicit change of signedness.
+    if matches!(format, Int32 | UInt32)
+        && let Some((source @ (Int32 | UInt32), bits)) = word.written_literal_bits()
+    {
+        if source == UInt32 {
+            use crate::kernel::machine_integer::format_audit::{self, WordIdentity};
+            format_audit::record(
+                WordIdentity::UInt32ConstantPeeled,
+                std::panic::Location::caller(),
+            );
         }
+        return KernelTerm::machine_word(format, bits);
     }
+    KernelTerm::retained_native_machine_operand(format, word)
 }
 
 pub(super) fn prepare(

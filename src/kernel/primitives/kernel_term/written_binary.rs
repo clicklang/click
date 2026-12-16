@@ -296,7 +296,7 @@ mod tests {
     }
 
     #[test]
-    fn cancelling_a_written_difference_materializes_only_the_surviving_operand() {
+    fn cancelling_a_written_difference_reuses_the_surviving_root() {
         let _session = crate::kernel::VerificationSession::enter();
         let format = MachineIntegerType::Int32;
         let base = roots::int32_variable(1024929);
@@ -312,15 +312,18 @@ mod tests {
         let OldMachineTerm::RetainedBinary { left, right, .. } = &difference else {
             unreachable!()
         };
-        assert_eq!(
-            OldMachineTerm::add(
-                selected.retained_machine_leaf().unwrap(),
-                difference.clone()
-            ),
-            base.retained_machine_leaf().unwrap()
+        let exports = KernelTermExport::machine_export_count();
+        let survivor = KernelTerm::machine_add_folded32(
+            format,
+            [
+                MachineOperandView::Shared(&selected),
+                MachineOperandView::Old(&difference),
+            ],
         );
-        assert!(left.0.written.get().is_some());
-        assert!(right.0.written.get().is_none());
+        assert_eq!(survivor, base);
+        assert_eq!(&survivor, left.root());
+        assert!(left.0.written.get().is_none() && right.0.written.get().is_none());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
 
         let sum = roots::binary(
             format,

@@ -3,8 +3,6 @@
 
 use super::*;
 use crate::kernel::MachineCastSpelling;
-#[cfg(test)]
-use crate::kernel::cast_op;
 use crate::kernel::{CompareRelation, MachineBinaryOp, MachineUnaryOp, OverflowOperation};
 
 /// A two-operand arithmetic operator.
@@ -160,6 +158,7 @@ impl OldMachineTerm {
 impl OldMachineTerm {
     /// The bare legacy-spelled conversion node of `value`, at the formats
     /// its spelling fixes ([`MachineCastSpelling::legacy_formats`]).
+    #[cfg(test)]
     pub(crate) fn legacy_cast(spelling: MachineCastSpelling, value: Box<Self>) -> Self {
         let (from, to) = spelling
             .legacy_formats()
@@ -231,22 +230,11 @@ impl BitvectorBinaryOp {
         )
     }
 
-    /// Applies the operator as the bare node, without folding or
-    /// normalization.
     #[cfg(test)]
-    pub(crate) fn build_raw(self, left: OldMachineTerm, right: OldMachineTerm) -> OldMachineTerm {
-        // A 32-bit operator's constant operands are spelled in its format.
-        let (left, right) = match self {
-            Self::Machine(format @ (MachineIntegerType::Int32 | MachineIntegerType::UInt32), _) => {
-                (left.constant_in32(format), right.constant_in32(format))
-            }
-            _ => (left, right),
-        };
-        let (left, right) = (Box::new(left), Box::new(right));
+    fn on_variables(self, left: Variable, right: Variable) -> OldMachineTerm {
+        let [left, right] = [left, right].map(OldMachineTerm::var);
         match self {
-            Self::Machine(format, op) => {
-                OldMachineTerm::written_binary(format, op, *(left), *(right))
-            }
+            Self::Machine(format, op) => OldMachineTerm::written_binary(format, op, left, right),
             Self::Float32(operator) => {
                 crate::kernel::KernelFloatType::Float32.written_binary(operator, [&left, &right])
             }
@@ -263,24 +251,14 @@ impl BitvectorUnaryOp {
         matches!(self, Self::Cast { .. })
     }
 
-    /// Applies the operator as the bare node, without folding or
-    /// normalization.
     #[cfg(test)]
-    pub(crate) fn build_raw(self, value: OldMachineTerm) -> OldMachineTerm {
-        let value = match self {
-            Self::Machine(MachineIntegerType::Int32 | MachineIntegerType::UInt32, _)
-            | cast_op!(Int64From32)
-            | cast_op!(UInt64From32)
-            | cast_op!(Int64FromUInt32)
-            | cast_op!(UInt64FromInt32) => value.constant_word32(),
-            _ => value,
-        };
-        let value = Box::new(value);
+    pub(crate) fn on_variable(self, variable: Variable) -> OldMachineTerm {
+        let value = OldMachineTerm::var(variable);
         match self {
-            Self::Machine(format, op) => OldMachineTerm::written_unary(format, op, *value),
+            Self::Machine(format, op) => OldMachineTerm::written_unary(format, op, value),
             Self::Cast { spelling, from, to } => OldMachineTerm::Cast {
                 spelling,
-                value,
+                value: Box::new(value),
                 from,
                 to,
             },
@@ -630,7 +608,7 @@ mod tests {
     #[test]
     fn every_binary_operator_splits_back_from_its_bare_node() {
         for op in binary_ops() {
-            let node = op.build_raw(variable(1), variable(2));
+            let node = op.on_variables(Variable(1), Variable(2));
             assert_eq!(
                 node.as_binary(),
                 Some((op, &variable(1), &variable(2))),
@@ -643,7 +621,7 @@ mod tests {
     #[test]
     fn every_unary_operator_splits_back_from_its_bare_node() {
         for op in unary_ops() {
-            let node = op.build_raw(variable(1));
+            let node = op.on_variable(Variable(1));
             assert_eq!(node.as_unary(), Some((op, &variable(1))), "{op:?}");
             assert_eq!(node.as_binary(), None, "{op:?}");
         }

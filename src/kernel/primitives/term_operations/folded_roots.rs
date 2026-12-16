@@ -579,8 +579,7 @@ impl KernelTerm {
     ) -> Self {
         use MachineBinaryOp as Op;
         let signed = format == MachineIntegerType::Int32;
-        // The signed operators read their operands' words (`into_word32`);
-        // the unsigned ones respell an `int32` constant at `uint32`.
+        // Each operator reads a 32-bit literal at its own signedness.
         let operand = |view| operand32(format, view);
         let (left, right) = (operand(left), operand(right));
         let constant = |bits: u32| Self::machine_word(format, u128::from(bits));

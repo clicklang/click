@@ -113,12 +113,7 @@ impl ScalarOperandKey {
             && let Some((MachineIntegerType::UInt32, bits)) =
                 view.direct_literal().map(|literal| literal.written_bits())
         {
-            use crate::kernel::machine_integer::format_audit::{self, WordIdentity};
-            format_audit::record(
-                WordIdentity::UInt32ConstantPeeled,
-                std::panic::Location::caller(),
-            );
-            let word = KernelTerm::int32_literal(bits as u32).with_machine_observation_type(ty);
+            let word = KernelTerm::comparison_uint32_literal(ty, bits as u32);
             return Self::Shared(MachineAtom::from_numeric_operand(
                 ty,
                 MachineOperandView::Shared(&word),

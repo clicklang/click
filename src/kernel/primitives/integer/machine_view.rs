@@ -2799,7 +2799,7 @@ mod cast_tests {
             assert!(!machine.has_boxed_operand());
             let explicit = encoding
                 .unary(source, destination)
-                .build_raw(OldMachineTerm::var(Variable(985005)));
+                .on_variable(Variable(985005));
             assert_eq!(explicit.int64_width_interval(), expected);
         }
     }

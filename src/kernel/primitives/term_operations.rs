@@ -1,4 +1,5 @@
 use super::*;
+#[cfg(test)]
 use crate::kernel::execution_value::machine_word_root;
 use crate::kernel::{CompareRelation, MachineBinaryOp, MachineUnaryOp};
 use crate::kernel::{MachineCastSpelling, OldMachineTerm, cast_term};
@@ -207,25 +208,13 @@ impl StoredConditionTerm {
             {
                 KernelTerm::compared_read_operand(format, word)
             }
-            // `into_word32`: a `uint32` literal names its word's `int32` literal.
-            MachineOperandView::Shared(_)
-                if let Some((MachineIntegerType::UInt32, bits)) =
-                    operand.written_literal_bits() =>
-            {
-                KernelTerm::from_written_leaf(
-                    format,
-                    WrittenMachineLeaf::Literal(MachineIntegerType::Int32, bits),
-                )
-                .expect("a uint32 literal fits int32 bits")
+            // Rule K1 gives a comparison one spelling for each 32-bit word.
+            _ if let Some((MachineIntegerType::UInt32, bits)) = operand.written_literal_bits() => {
+                KernelTerm::comparison_uint32_literal(format, bits as u32)
             }
             MachineOperandView::Shared(root) => root.with_machine_observation_type(format),
             MachineOperandView::Old(word) => {
-                let mut import = KernelTermImport::for_exact_field_inputs();
-                if let Some((MachineIntegerType::UInt32, _)) = operand.written_literal_bits() {
-                    import.machine(format, &word.clone().into_word32())
-                } else {
-                    import.machine(format, word)
-                }
+                KernelTermImport::for_exact_field_inputs().machine(format, word)
             }
         });
         if format == MachineIntegerType::Int32 && relation != CompareRelation::Equal {
@@ -843,125 +832,10 @@ impl OldMachineTerm {
             })
     }
 
-    /// `left + right` at `int32`, folded (`Self::add_at`).
-    pub(crate) fn add(left: Self, right: Self) -> Self {
-        Self::add_at(MachineIntegerType::Int32, left, right)
-    }
-
-    /// An operand of a 32-bit operator at `format`: its word (σ and a narrow
-    /// widening name their operand's word, rules K1 and K8), with a root
-    /// constant in `format` (`design/machine-integers.md`, "Every
-    /// format its own nodes").
-    pub(crate) fn operand32(format: MachineIntegerType, term: Self) -> Self {
-        match (format, term.into_word32()) {
-            (MachineIntegerType::UInt32, literal_word)
-                if let Some((crate::kernel::MachineIntegerType::Int32, value)) =
-                    literal_word.written_literal_bits() =>
-            {
-                Self::uint32_constant(constant_u32(value))
-            }
-            (_, word) => word,
-        }
-    }
-
-    /// `self` with a root 32-bit constant spelled in `format`; any other
-    /// term unchanged.
+    // TODO(M5-delete): remaining written fixtures need a symbolic sum.
     #[cfg(test)]
-    pub(crate) fn constant_in32(self, format: MachineIntegerType) -> Self {
-        use MachineIntegerType::{Int32, UInt32};
-        match self.written_literal_bits() {
-            Some((Int32, bits)) if format == UInt32 => Self::uint32_constant(bits as u32),
-            Some((UInt32, bits)) if format != UInt32 => Self::constant(bits as u32),
-            _ => self,
-        }
-    }
-
-    /// The constant `value` in `format`'s spelling.
-    pub(crate) fn constant_at32(format: MachineIntegerType, value: u32) -> Self {
-        match format {
-            MachineIntegerType::UInt32 => Self::uint32_constant(value),
-            _ => Self::constant(value),
-        }
-    }
-
-    /// The bits of a root 32-bit constant, either spelling.
-    fn word_constant(&self) -> Option<u32> {
-        MachineOperandView::from(self).written_word32()
-    }
-
-    /// The 32-bit operator node `left op right` at `format`, unfolded.
-    fn node32(format: MachineIntegerType, op: MachineBinaryOp, left: Self, right: Self) -> Self {
-        Self::written_binary(format, op, left, right)
-    }
-
-    fn operands_at32(
-        &self,
-        format: MachineIntegerType,
-        operator: MachineBinaryOp,
-    ) -> Option<(
-        &kernel_term::StoredBinaryOperand,
-        &kernel_term::StoredBinaryOperand,
-    )> {
-        match self {
-            Self::RetainedBinary {
-                op,
-                format: found,
-                left,
-                right,
-            } if matches!(
-                format,
-                MachineIntegerType::Int32 | MachineIntegerType::UInt32
-            ) && *found == format
-                && *op == operator =>
-            {
-                Some((left, right))
-            }
-            _ => None,
-        }
-    }
-
-    /// `left + right` at the 32-bit `format`, folded: constants, `x + 0`,
-    /// and the cancellations `x + (y - x)`, `(y - x) + x`, `(0 - x) + (x + y)`
-    /// and their mirrors, matching operands of `format` only.
-    pub(crate) fn add_at(format: MachineIntegerType, left: Self, right: Self) -> Self {
-        let (left, right) = (
-            Self::operand32(format, left),
-            Self::operand32(format, right),
-        );
-        if let (Some(left), Some(right)) = (left.word_constant(), right.word_constant()) {
-            return Self::constant_at32(format, left.wrapping_add(right));
-        }
-        if let Some((base, subtrahend)) = right.operands_at32(format, MachineBinaryOp::Subtract)
-            && subtrahend.key().matches_native(&left)
-        {
-            return base.written().clone();
-        }
-        if let Some((base, subtrahend)) = left.operands_at32(format, MachineBinaryOp::Subtract)
-            && subtrahend.key().matches_native(&right)
-        {
-            return base.written().clone();
-        }
-        for (negation, sum) in [(&left, &right), (&right, &left)] {
-            if let (Some((zero, subtrahend)), Some((first, second))) = (
-                negation.operands_at32(format, MachineBinaryOp::Subtract),
-                sum.operands_at32(format, MachineBinaryOp::Add),
-            ) && MachineOperandView::Shared(zero.root()).written_word32() == Some(0)
-            {
-                if subtrahend == first {
-                    return second.written().clone();
-                }
-                if subtrahend == second {
-                    return first.written().clone();
-                }
-            }
-        }
-        if right.word_constant() == Some(0) {
-            return left;
-        }
-        if left.word_constant() == Some(0) {
-            return right;
-        }
-        Self::node32(format, MachineBinaryOp::Add, left, right)
+    pub(crate) fn add(left: Self, right: Self) -> Self {
+        Self::written_binary(MachineIntegerType::Int32, MachineBinaryOp::Add, left, right)
     }
 
     pub fn if_then_else(condition: StoredConditionTerm, then_term: Self, else_term: Self) -> Self {
@@ -997,12 +871,12 @@ fn int64_constant(term: &OldMachineTerm) -> Option<i64> {
         {
             Some(bits as i64)
         }
-        cast_term!(Int64From32, value) => value
-            .word_constant()
+        cast_term!(Int64From32, value) => MachineOperandView::from(value.as_ref())
+            .written_word32()
             .map(|bits| i64::from(bits as i32))
             .or_else(|| int64_constant(value)),
-        cast_term!(Int64FromUInt32, value) => value
-            .word_constant()
+        cast_term!(Int64FromUInt32, value) => MachineOperandView::from(value.as_ref())
+            .written_word32()
             .map(i64::from)
             .or_else(|| int64_constant(value)),
         OldMachineTerm::RetainedBinary {
@@ -1589,26 +1463,6 @@ fn float_binary_bits(
 }
 
 impl OldMachineTerm {
-    pub(crate) fn int64_from_32(value: Self) -> Self {
-        let value = value.into_word32();
-        match value {
-            literal_word
-                if let Some((crate::kernel::MachineIntegerType::Int32, value)) =
-                    literal_word.written_literal_bits() =>
-            {
-                Self::int64_constant(i64::from(constant_u32(value) as i32))
-            }
-            literal_word
-                if let Some((crate::kernel::MachineIntegerType::Int64, _)) =
-                    literal_word.written_literal_bits() =>
-            {
-                literal_word
-            }
-            cast_term!(Int64From32, _) => value,
-            value => OldMachineTerm::legacy_cast(MachineCastSpelling::Int64From32, Box::new(value)),
-        }
-    }
-
     pub(crate) fn int64_as_const(&self) -> Option<i64> {
         int64_constant(self)
     }
@@ -1627,6 +1481,7 @@ impl OldMachineTerm {
     }
 
     /// Construct the binary operator as written, without evaluating either operand.
+    #[cfg(test)]
     pub(crate) fn written_binary(
         format: MachineIntegerType,
         op: MachineBinaryOp,

@@ -4759,7 +4759,10 @@ mod tests {
                 binary(
                     Ty::Int64,
                     O::Add,
-                    OldMachineTerm::int64_from_32(variable(954003)),
+                    OldMachineTerm::legacy_cast(
+                        MachineCastSpelling::Int64From32,
+                        Box::new(variable(954003)),
+                    ),
                     variable(954000),
                 ),
             ),

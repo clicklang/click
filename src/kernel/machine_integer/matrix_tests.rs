@@ -931,12 +931,9 @@ fn a_narrow_cast_word_is_the_carrier_of_its_value_at_every_narrow_format() {
     assert!(checked > 4 * 8 * 6 * 200, "{checked} words checked");
 }
 
-/// Rule K8, value by value: the widening of every value `n` of an 8- or
-/// 16-bit format into `int32` or `uint32` has the 32-bit word of `n`'s zero
-/// or sign extension (exhaustive at 8 bits, sampled at 16), and the
-/// constructors fold the widening of the native constant to that word; and
-/// symbolically the widening is a node of its own (K8 is a relation), which
-/// `word32` and `into_word32` keep, so an operator over it keeps it.
+/// Rule K8. A widening to 32 bits folds a literal to its zero or sign
+/// extension. Check all 8-bit values and sample the 16-bit formats.
+/// An operator over a symbolic widening keeps the widening node.
 #[test]
 fn a_narrow_widening_into_32_bits_has_its_operand_word_at_every_narrow_format() {
     use num_traits::ToPrimitive;
