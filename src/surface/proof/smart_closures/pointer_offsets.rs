@@ -137,7 +137,15 @@ fn chain(input: &Proof<'_>, expression: &E) -> Option<Chain> {
     }
     indices.reverse();
     Some(Chain {
-        original: expression.clone(),
+        // This addition produces a pointer. Spell it as a surface sum
+        // so the C arithmetic printer cannot cast it to the index type.
+        original: match expression {
+            E::ProgramExpression(ProgramExpression::Add(a, b)) => add(
+                E::ProgramExpression((**a).clone()),
+                E::ProgramExpression((**b).clone()),
+            ),
+            _ => expression.clone(),
+        },
         base,
         indices,
     })
@@ -269,11 +277,19 @@ impl<'a> Emitter<'a> {
                 .proof
                 .step_error("pointer index source depth bound reached"));
         }
-        if let E::Add(a, b) = index {
-            self.prepare_index(a, kind, depth + 1)?;
-            self.prepare_index(b, kind, depth + 1)?;
-            self.index_sum(a.as_ref().clone(), b.as_ref().clone(), kind)?;
-        }
+        // A written index can arrive as a program expression after the
+        // pointer operands are elaborated. Its sum needs the same bounds.
+        let (a, b) = match index {
+            E::Add(a, b) => (a.as_ref().clone(), b.as_ref().clone()),
+            E::ProgramExpression(ProgramExpression::Add(a, b)) => (
+                E::ProgramExpression((**a).clone()),
+                E::ProgramExpression((**b).clone()),
+            ),
+            _ => return Ok(()),
+        };
+        self.prepare_index(&a, kind, depth + 1)?;
+        self.prepare_index(&b, kind, depth + 1)?;
+        self.index_sum(a, b, kind)?;
         Ok(())
     }
     fn normalize(&mut self, chain: &Chain, kind: Index) -> Result<E, ClickError> {
