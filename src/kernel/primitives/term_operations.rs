@@ -518,16 +518,6 @@ impl OldMachineTerm {
         Self::literal_word(MachineIntegerType::Int32, bits.into())
     }
 
-    #[cfg(test)]
-    pub(crate) fn int64_constant(value: i64) -> Self {
-        Self::literal_word(MachineIntegerType::Int64, value as u64 as u128)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn uint64_constant(value: u64) -> Self {
-        Self::literal_word(MachineIntegerType::UInt64, value.into())
-    }
-
     /// A root constant as a checked [`MachineIntegerConstant`] of its
     /// format, if this term is one. One match on the root; it charges no
     /// work, as matching the constant's node does not.
